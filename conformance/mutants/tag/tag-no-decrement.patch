@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -1956,8 +1956,7 @@
+       cb.checkcast(CD_CON);
+       cb.getfield(CD_CON, "info", CD_INFO);
+       cb.getfield(CD_INFO, "tag", CD_int);
+-      cb.ldc(1);
+-      cb.isub();
++      // MUTANT: tag-no-decrement -- 1-based tag leaks (missing -1).
+       cb.i2l();
+       Local tag = rm.alloc(false);
+       cb.lstore(tag.slot());
