@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * H2a: NUL-terminated static literals, {@code plusAddr#}/{@code eqAddr#}/
@@ -69,6 +70,11 @@ public final class H2aCStringCheck {
       terminator();
     } catch (Throwable t) {
       check("h2a-terminator-ran", false, t.toString());
+    }
+    try {
+      staticOffset();
+    } catch (Throwable t) {
+      check("h2a-static-offset-ran", false, t.toString());
     }
     List<Addr> linked = List.of();
     try {
@@ -184,6 +190,66 @@ public final class H2aCStringCheck {
     expectRefused(() -> hello.readCharOff(-1), "h2a-read-negative-refused");
     expectRefused(() -> hello.plus(1).readCharOff(L_HELLO.length), "h2a-read-past-end-via-plus-refused");
     expectRefused(() -> empty.readCharOff(1), "h2a-read-empty-past-end-refused");
+  }
+
+  // ================================================= static offset (H2-1)
+
+  private static final byte[] L_OFFSET = "hello".getBytes(StandardCharsets.UTF_8);
+
+  /**
+   * A static address is its owner plus the token offset: every byte consumer
+   * observes the suffix {@code [token, len)}, as native {@code write(2)}
+   * from {@code plusAddr# lit n#} writes the suffix. The positive write
+   * runs in a child {@link FdWriteProbe} so the captured bytes cannot
+   * pollute this check's stdout line count; the refusal paths throw before
+   * any byte is written, so they run in-process.
+   */
+  private static void staticOffset() {
+    Addr hello = Addr.staticBytes(L_OFFSET);
+    check("h2a-static-payload-suffix",
+        Arrays.equals(hello.plus(3).staticPayload(), new byte[] {'l', 'o'}),
+        HexFormat.of().formatHex(hello.plus(3).staticPayload()));
+    check("h2a-static-payload-at-end-empty", hello.plus(L_OFFSET.length).staticPayload().length == 0,
+        HexFormat.of().formatHex(hello.plus(L_OFFSET.length).staticPayload()));
+    expectRefused(() -> hello.plus(-1).staticPayload(), "h2a-static-payload-negative-refused");
+    expectRefused(
+        () -> hello.plus(L_OFFSET.length + 1).staticPayload(), "h2a-static-payload-past-end-refused");
+    fdWriteSuffix();
+    expectRefused(() -> FdWrite.write(1, hello.plus(3), 3), "h2a-fdwrite-count-past-suffix-refused");
+    expectRefused(() -> FdWrite.write(1, hello.plus(-1), 1), "h2a-fdwrite-negative-token-refused");
+    try {
+      long n = FdWrite.write(1, hello.plus(L_OFFSET.length), 0);
+      check("h2a-fdwrite-empty-suffix-zero-count", n == 0, "n=" + n);
+    } catch (Throwable t) {
+      check("h2a-fdwrite-empty-suffix-zero-count", false, t.toString());
+    }
+    expectRefused(
+        () -> FdWrite.write(1, hello.plus(L_OFFSET.length), 1), "h2a-fdwrite-token-at-end-count-refused");
+  }
+
+  /** Writes 2 bytes from {@code plusAddr# "hello"# 3#} in a child; expects exactly {@code "lo"}. */
+  private static void fdWriteSuffix() {
+    String name = "h2a-fdwrite-suffix-write";
+    try {
+      String javaBin = System.getProperty("java.home") + "/bin/java";
+      String cp = System.getProperty("java.class.path");
+      String hex = HexFormat.of().formatHex(L_OFFSET);
+      Process p =
+          new ProcessBuilder(javaBin, "-cp", cp, "ghcjvm.rts.FdWriteProbe", hex, "3", "2").start();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      if (!exited) {
+        p.destroyForcibly();
+        check(name, false, "probe timed out after 60s");
+        return;
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      byte[] err = p.getErrorStream().readAllBytes();
+      check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {'l', 'o'}),
+          "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
+              + new String(err, StandardCharsets.UTF_8));
+    } catch (Throwable t) {
+      check(name, false, t.toString());
+    }
   }
 
   // =========================================================== strict link

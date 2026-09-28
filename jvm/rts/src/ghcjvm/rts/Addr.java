@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.Arrays;
+
 /**
  * Address profiles (Goal 0011 / W1.14). Native addresses wrap a segment offset;
  * pure addresses are opaque tokens. Cross-profile operations fail closed with a
@@ -25,8 +27,14 @@ public final class Addr {
      * {@code eqAddr#} compares owner identity and offset, so distinct static
      * objects are distinct addresses even when their bytes agree (GHC:
      * usually {@code 0#}). {@code indexCharOffAddr#} reads the payload with
-     * the NUL-terminator read rule; every other operation stays refused, as
-     * does any cross-profile comparison.
+     * the NUL-terminator read rule from the token offset; {@link
+     * Addr#staticPayload} and {@link FdWrite} likewise observe the suffix
+     * {@code [token, len)} and refuse a token outside {@code [0, len]}
+     * (native: a {@code write(2)} from {@code plusAddr# lit n#} writes the
+     * suffix). {@code minusAddr#} on static addresses stays REFUSED
+     * (target-defined: native defines it within one literal; H2b may lift
+     * this). Every other operation stays refused, as does any cross-profile
+     * comparison.
      */
     STATIC
   }
@@ -67,12 +75,23 @@ public final class Addr {
     return new Addr(Profile.STATIC, 0L, copy);
   }
 
-  /** A copy of the static payload. Refuses a native or pure address. */
+  /**
+   * A copy of the static suffix visible from this address: bytes {@code
+   * [token, len)} (H2a fix H2-1: native {@code write(2)} from {@code
+   * plusAddr# lit n#} writes the suffix, so the offset is honoured, not
+   * ignored). Refuses a native or pure address, and a token outside {@code
+   * [0, len]}.
+   */
   public byte[] staticPayload() {
     if (profile != Profile.STATIC) {
       throw new IllegalStateException("REFUSED: staticPayload on " + profile + " Addr");
     }
-    return ((byte[]) owner).clone();
+    byte[] bytes = (byte[]) owner;
+    if (token < 0 || token > bytes.length) {
+      throw new IllegalStateException(
+          "REFUSED: staticPayload token " + token + " outside [0," + bytes.length + "]");
+    }
+    return Arrays.copyOfRange(bytes, (int) token, bytes.length);
   }
 
   public long asNativeOffset() {
@@ -118,7 +137,10 @@ public final class Addr {
   }
 
   /**
-   * {@code minusAddr#}. Same profile and (for native) same owner; otherwise REFUSED.
+   * {@code minusAddr#}. Same profile and (for native) same owner; otherwise
+   * REFUSED. On static addresses stays REFUSED (target-defined: native
+   * defines it within one literal, e.g. {@code minusAddr# (plusAddr# lit 3#)
+   * lit == 3}; this runtime keeps no byte-span identity yet).
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
