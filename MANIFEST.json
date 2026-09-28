@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11629,
+  "file_count": 11668,
   "files": [
     {
       "path": ".envrc",
@@ -4771,8 +4771,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 25690,
-      "sha256": "dbcc301dc00336fbe235fce9bb2e209af858b9e61c731dfed26f1263488ac5c6"
+      "bytes": 28816,
+      "sha256": "321fb263d2832e2dd3aa466b89d2df33fd87774147b2af97a2232827d28b3eb2"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
@@ -4983,6 +4983,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/ByteArrayCorpusProbe.java",
       "bytes": 7711,
       "sha256": "30e6314d0194805062348707d63a99d6b4d040099069a81d11fd1bed9e7820b6"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/CafProbe.java",
+      "bytes": 6069,
+      "sha256": "d6b2d0c335d4865d1d1be14a99f55cc63302fa71fb839e0f6bdbc80cba99222e"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/HarnessClaimedScenarios.java",
@@ -56340,6 +56345,191 @@
       "sha256": "33e3169ccdf34e56818b676f1b5b38938ca80d96c6e6c8d7bb049c1c144f7b49"
     },
     {
+      "path": "tests/e2e/fixtures/caf-xmod/README.md",
+      "bytes": 2365,
+      "sha256": "1be419ac1e10ead06c59a4bf8118146e25b54428a2cc4903c99455d0dd8b3a72"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/E2.hs",
+      "bytes": 273,
+      "sha256": "6e828ba071066e65d9f96f8743dea6ed8eceb4f9cb98c28d75a6f94474ed61f9"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/EXPECTED-O0.out",
+      "bytes": 5,
+      "sha256": "4f71bb761ace37c88826cd8cc1c948e1cf5b5d0cd153dc651a6efdb3dfb9f2b1"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/EXPECTED-O1.out",
+      "bytes": 5,
+      "sha256": "4f71bb761ace37c88826cd8cc1c948e1cf5b5d0cd153dc651a6efdb3dfb9f2b1"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/M0.hs",
+      "bytes": 424,
+      "sha256": "d0c71ff7aecf9254f18d65e5feefb5b7445e25338a3dc8042e9484858a60544c"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/M1.hs",
+      "bytes": 339,
+      "sha256": "850dd8bc8985ce95b8360050d838835bf6adbb21740ec93ca1a54e7e35bfc818"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/chain/Main.hs",
+      "bytes": 326,
+      "sha256": "41434fc993e741c47de244f103bd5d8512582cee1290e5ae64ab4327c92296af"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/EXPECTED-O0.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/EXPECTED-O1.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/Main.hs",
+      "bytes": 323,
+      "sha256": "c2e14f09c168b0655d834fec48b1b29eb7c6eaa422c40b4b8ad37668c58f1ccb"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/PA.hs",
+      "bytes": 432,
+      "sha256": "226005f05d8815e570a26f288aa5f65e1189a681b49aa3e9f31be405d0744707"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p1/PB.hs",
+      "bytes": 387,
+      "sha256": "2f264fe28a01a3573dc48a5eeed08f30955a9b659275246e97d33bc20b15495d"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/D.hs",
+      "bytes": 472,
+      "sha256": "4511059094414c8713651d2f54801d0e4155c23e0e5883f42e4bbd00500fbbeb"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/E.hs",
+      "bytes": 377,
+      "sha256": "8884a5f3b5fb1b679e0da25d8ae5dffc523b89c006991469b5325caeab65984e"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/EXPECTED-O0.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/EXPECTED-O1.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5/Main.hs",
+      "bytes": 322,
+      "sha256": "f6e6d502d044923935be31d53f9657eb20eb96d355fbfc283d71efef94ee127d"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5control/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5control/D2.hs",
+      "bytes": 579,
+      "sha256": "496217a6dbe3d6c9c9f569f303e65d54f506ec462966b3c324d99ce50608967a"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5control/EXPECTED-O0.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5control/EXPECTED-O1.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/p5control/Main.hs",
+      "bytes": 330,
+      "sha256": "d1e29652363a7dcd1722802119df3cd33891af2188e0c2e900440b4bf2835b55"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/ARGS",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/EXPECTED-O0.out",
+      "bytes": 3,
+      "sha256": "ea243e5457028e97f9bc93b37a72f8e80ea61ae081911bb037765590ee6aa435"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/EXPECTED-O1.out",
+      "bytes": 3,
+      "sha256": "ea243e5457028e97f9bc93b37a72f8e80ea61ae081911bb037765590ee6aa435"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/L.hs",
+      "bytes": 505,
+      "sha256": "459301890e01675822c240501f33f948752ef9a91657bf77169371fac7c73c81"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/Main.hs",
+      "bytes": 326,
+      "sha256": "90b6ac31b46d5eb33da4fe21004ba95c1a421da2e116d8ddb725ba8461be4390"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/shared/R.hs",
+      "bytes": 308,
+      "sha256": "83a87b6e52fed3e804e3b19f5dadd15fd673f492cc824c5052783a8b85ed42e3"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/ARGS",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/EXPECTED-O0.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/EXPECTED-O1.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/Main.hs",
+      "bytes": 329,
+      "sha256": "95dfe0c6d914b6f929b0311649dbda634d26eeb0e2a474ee74eacc274994bab0"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/U.hs",
+      "bytes": 426,
+      "sha256": "b8b823b609e1b1c7328614904ea4c69e3e93f43549032801787e1f84ba10ed69"
+    },
+    {
+      "path": "tests/e2e/fixtures/caf-xmod/unreached/V.hs",
+      "bytes": 415,
+      "sha256": "e0eee7920560af1bd8c7015f318505f298f0522930713baf44b0ae965a22b3d1"
+    },
+    {
       "path": "tests/e2e/fixtures/review-1215/R1Refused/R1Refused.hs",
       "bytes": 531,
       "sha256": "b216d2382bc8ba7686bb11eb4d686d7c940f0325cb60c61d10db0c594a6b5136"
@@ -56393,6 +56583,11 @@
       "path": "tests/e2e/fixtures/x0-strictcon/X0StrictTuple.hs",
       "bytes": 447,
       "sha256": "d659bf9ce1556e2e70908885a8a128ba7600a12888316c209281f16baab8a05f"
+    },
+    {
+      "path": "tests/e2e/test_caf_xmod.py",
+      "bytes": 9861,
+      "sha256": "e628ee2b2d3b95eb7cfabfc770f62cdda7600680bd62893a87562153e138d7f2"
     },
     {
       "path": "tests/e2e/test_compiler_regressions.py",
