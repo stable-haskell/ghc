@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11594,
+  "file_count": 11595,
   "files": [
     {
       "path": ".envrc",
@@ -9851,13 +9851,18 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/README.md",
-      "bytes": 13962,
-      "sha256": "5a6e5af682fb5dea2e37a963c7c253899ffd4280d4c2edd22ca9fa77a9c9bb8d"
+      "bytes": 19354,
+      "sha256": "f9a2c69a29152592deb01626731a664ad66297e4af02d2323d4df12339158390"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/REMOVAL-LOG.txt",
+      "bytes": 10811,
+      "sha256": "89d8e4f3e18415f2fbfc6ec6cf27dfe8255bd6288cc24da557671a2fbafc9b96"
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt",
-      "bytes": 8773,
-      "sha256": "48c3fcb2a0c20d262d7fa51af967adc77c3fb0a4e414cf8633de5d64e7149e79"
+      "bytes": 9693,
+      "sha256": "e21983478c57c009c6c9a188810b1720a9f4bba3b2cb20bac8cd14bd098b0324"
     },
     {
       "path": "oracle/0001/contract.json",
