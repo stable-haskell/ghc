@@ -34,6 +34,7 @@ MUTANTS: dict[str, str] = {
     "device-boundthreads-false": "FAIL boundthreads: threaded profile",
     "device-errno-zero": "FAIL errno: thread-local",
     "device-exit-noflush": "FAIL exit: hsExit flushes stdout and stderr",
+    "device-exit-done-noflush": "FAIL exit: DONE path flushes stdout and stderr",
 }
 
 ALLOWED_PREFIXES = (
@@ -68,6 +69,10 @@ class DeviceMutations(unittest.TestCase):
 
     def test_mutant_table_is_not_empty(self) -> None:
         self.assertGreaterEqual(len(MUTANTS), 8)
+
+    def test_mutant_table_matches_device_patches_on_disk(self) -> None:
+        on_disk = {p.stem for p in PATCH_DIR.glob("device-*.patch")}
+        self.assertEqual(set(MUTANTS), on_disk)
 
     def test_patches_are_single_hunk_and_slice_local(self) -> None:
         for name in MUTANTS:
