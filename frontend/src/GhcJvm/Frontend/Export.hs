@@ -491,11 +491,11 @@ expr = \case
   StgLit l -> do
     lj <- lit l
     pure (obj [("e", JStr "lit"), ("lit", lj)])
-  StgConApp dc _conNumber as reps -> do
+  StgConApp dc _conNumber as _reps -> do
     cj <- conRef dc
     aj <- mapM arg as
-    rj <- mapM (fmap JArr . mapM repJ) reps
-    pure (obj [("e", JStr "con"), ("con", cj), ("args", JArr aj), ("arg_reps", JArr rj)])
+    rj <- conAppReps dc
+    pure (obj [("e", JStr "con"), ("con", cj), ("args", JArr aj), ("arg_reps", rj)])
   StgOpApp op as ty -> do
     oj <- opJ op
     aj <- mapM arg as
@@ -535,6 +535,33 @@ arg :: StgArg -> Ex J
 arg = \case
   StgVarArg i -> (\j -> obj [("var", j)]) <$> useId i
   StgLitArg l -> (\j -> obj [("lit", j)]) <$> lit l
+
+-- | The @arg_reps@ of a constructor application, derived from the 'DataCon'
+-- representation and argument types rather than the 'StgConApp' field.
+--
+-- GHC's 'StgConApp' carries a @[[PrimRep]]@ field, but at codegen input it
+-- is never a usable value: the unariser writes @[]@ at every 'StgConApp' it
+-- builds, and 'GHC.Stg.EnforceEpt' replaces the field with a bottom
+-- (@panic "mkSeqs shouldn't use the type arg"@) when it rebuilds a
+-- strict-field application with possibly untagged arguments. Native codegen
+-- never reads the field, and neither do we: the pattern above ignores it.
+--
+-- Only unboxed sums ever carry a non-empty field (Note [Representations in
+-- StgConApp] in GHC.Stg.Unarise), and unarise eliminates those before
+-- codegen, so in codegen-input STG the derived value is always @[]@
+-- (spec V6.2). The sum branch reconstructs the per-alternative
+-- representations from the 'TyCon' instead of forcing the field, so the
+-- derivation stays total if it ever fires.
+conAppReps :: DataCon -> Ex J
+conAppReps dc
+  | isUnboxedSumDataCon dc =
+      JArr <$> forM (tyConDataCons (dataConTyCon dc)) altReps
+  | otherwise = pure (JArr [])
+  where
+    altReps alt = fmap (JArr . concat) . forM (dataConRepArgTys alt) $ \st ->
+      case typePrimRep_maybe (scaledThing st) of
+        Just rs -> mapM repJ rs
+        Nothing -> (: []) <$> failWith ("sum alternative representation not known: " ++ occNameString (nameOccName (dataConName alt)))
 
 altType :: AltType -> Ex J
 altType = \case
