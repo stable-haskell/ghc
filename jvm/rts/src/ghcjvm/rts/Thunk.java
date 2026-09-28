@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -173,7 +174,40 @@ public final class Thunk implements Blocker {
     payload = value;
     owner = null;
     STATE.setRelease(this, INDIRECTION);
+    awaitPublishGateForTest();
     wakeWaiters();
+  }
+
+  /**
+   * M7 litmus gate: when {@link #publishGateForTest} is armed, the
+   * publishing thread counts down {@link #arrived} and blocks on
+   * {@link #release} between the state store and the wake, so a test can
+   * deterministically observe the store-before-wake order. The lost-wakeup
+   * window is nanoseconds wide (8000 stress trials never hit it), hence a
+   * plant in the style of ADR 0013 §5 instead of a timing test.
+   */
+  static final class PublishGateForTest {
+    final CountDownLatch arrived = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+  }
+
+  /**
+   * Armed only by {@code ThunkPublishOrderCheck}; null in every other run,
+   * where {@link #publish} pays one volatile read for the gate.
+   */
+  static volatile PublishGateForTest publishGateForTest;
+
+  private static void awaitPublishGateForTest() {
+    PublishGateForTest gate = publishGateForTest;
+    if (gate == null) {
+      return;
+    }
+    gate.arrived.countDown();
+    try {
+      gate.release.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /**
