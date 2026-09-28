@@ -44,9 +44,10 @@ public final class EmitterSupport {
   public static final MethodTypeDesc I_F = MethodTypeDesc.of(CD_float, CD_int);
   public static final MethodTypeDesc F_I = MethodTypeDesc.of(CD_int, CD_float);
   public static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
+  /** AR-7 / AS-6: Int# → Java int must not silently truncate via {@code l2i}. */
   public static final MethodTypeDesc MT_TO_INT_EXACT =
       MethodTypeDesc.of(CD_int, CD_long);
-  /** Shared by the exception and MVar families (raise/getMaskingState/try paths). */
+  /** Shared by the exception, MVar and STM families (raise/try paths, TVar descriptors). */
   public static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
 
   /** Two word-lane operands, one word-lane result. */
