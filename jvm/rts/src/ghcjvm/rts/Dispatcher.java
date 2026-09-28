@@ -21,8 +21,23 @@ package ghcjvm.rts;
 public final class Dispatcher {
   private Dispatcher() {}
 
-  /** Run until the fiber is done or faults. Returns DONE or FAULT. */
+  /**
+   * Run until the fiber is done or faults. Returns DONE or FAULT. Binds the
+   * fiber as the carrier's running Haskell thread for the device errno cell
+   * (ADR 0015 version 3) and restores the previous binding on return; the
+   * bind touches no Fiber field, so the WE-1 park window is unaffected.
+   */
   public static int run(Fiber f) {
+    Fiber prev = DeviceErrno.bindFiber(f);
+    try {
+      return runInner(f);
+    } finally {
+      DeviceErrno.unbindFiber(prev);
+    }
+  }
+
+  /** The dispatch loop; {@link #run} binds the fiber around it. */
+  private static int runInner(Fiber f) {
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;

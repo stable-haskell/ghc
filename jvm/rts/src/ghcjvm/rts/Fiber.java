@@ -142,6 +142,17 @@ public final class Fiber implements Stack {
    */
   public int mask;
 
+  /**
+   * This Haskell thread's device errno (ADR 0015 version 3). GHC saves and
+   * restores C errno across thread switches ({@code rts/Schedule.c}); here
+   * the value lives in the TSO, so switches need no copy. The dispatcher
+   * binds the running fiber ({@link DeviceErrno}) on entry; device shims
+   * read and write this field through {@link DeviceErrno#get}/
+   * package-private set. Plain {@code int}: only the owning carrier touches
+   * it while bound. 0 until a shim sets it.
+   */
+  public int deviceErrno;
+
   /** The exception being unwound, or null. Not a {@link Throwable}. */
   public HsException raised;
 
