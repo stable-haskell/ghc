@@ -20,8 +20,13 @@ public final class Addr {
     /**
      * Immutable static bytes (H0 / H1). Top-level and expression-level string
      * literals, and {@code TrNameS} {@code Addr#} fields, point here. Not a
-     * machine address: arithmetic and {@code eqAddr#} are refused.
-     * {@code indexCharOffAddr#} is not this profile.
+     * machine address: the address is the owner object plus the token offset
+     * (H2a). {@code plusAddr#} moves the offset within the same owner;
+     * {@code eqAddr#} compares owner identity and offset, so distinct static
+     * objects are distinct addresses even when their bytes agree (GHC:
+     * usually {@code 0#}). {@code indexCharOffAddr#} reads the payload with
+     * the NUL-terminator read rule; every other operation stays refused, as
+     * does any cross-profile comparison.
      */
     STATIC
   }
@@ -96,10 +101,15 @@ public final class Addr {
   }
 
   /**
-   * {@code plusAddr#}. Same-profile only; native requires a live owner.
+   * {@code plusAddr#}. Same-profile only; native requires a live owner. On a
+   * static address the owner is kept and the token offset moves, like GHC
+   * pointer arithmetic over the literal bytes; the offset is unchecked here
+   * and bounds-checked on read.
    */
   public Addr plus(long bytes) {
-    refuseIfStatic("plusAddr#");
+    if (profile == Profile.STATIC) {
+      return new Addr(Profile.STATIC, token + bytes, owner);
+    }
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
       return new Addr(Profile.NATIVE, token + bytes, owner);
@@ -134,13 +144,18 @@ public final class Addr {
   /**
    * {@code eqAddr#}. Cross-profile is REFUSED (target-defined; nullAddr# is PURE).
    * Distinct native owners compare absolute addresses (GHC: usually {@code 0#}).
+   * Static addresses compare owner identity and token offset.
    */
   public boolean eq(Addr other) {
-    if (profile == Profile.STATIC || (other != null && other.profile == Profile.STATIC)) {
-      throw new IllegalStateException("REFUSED: eqAddr# on a static Addr# byte region");
-    }
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
+    }
+    if (profile == Profile.STATIC || other.profile == Profile.STATIC) {
+      if (profile != other.profile) {
+        throw new IllegalStateException(
+            "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
+      }
+      return owner == other.owner && token == other.token;
     }
     if (profile != other.profile) {
       throw new IllegalStateException(
@@ -219,6 +234,32 @@ public final class Addr {
     require(Profile.NATIVE);
     requireOpenOwner();
     return ((NativeSegment) owner).getByte(token + offset);
+  }
+
+  /**
+   * Static {@code indexCharOffAddr#} at {@code this + offset} (H2a). The
+   * stored bytes are the literal payload exactly; the NUL terminator is a
+   * read rule, so the read at one past the end yields {@code '\0'} while the
+   * payload bytes read back unchanged. Reads before the base or past the
+   * terminator are REFUSED: GHC would read adjacent object bytes there, which
+   * this runtime cannot observe honestly. Non-static addresses stay refused;
+   * a native/pinned extension is a later work package, not this one.
+   */
+  public char readCharOff(long offset) {
+    if (profile != Profile.STATIC) {
+      throw new IllegalStateException(
+          "REFUSED: indexCharOffAddr# on a " + profile + " Addr (static literals only)");
+    }
+    byte[] bytes = (byte[]) owner;
+    long i = token + offset;
+    if (i < 0 || i > bytes.length) {
+      throw new IllegalStateException(
+          "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+    }
+    if (i == bytes.length) {
+      return '\0';
+    }
+    return (char) (bytes[(int) i] & 0xff);
   }
 
   private void refuseIfStatic(String op) {
