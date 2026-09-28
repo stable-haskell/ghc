@@ -40,9 +40,13 @@ import java.util.jar.JarFile;
  * 3 or 5 (RC-9/RC-10/L20-2).
  *
  * <p>Every exit path flushes {@code System.out} and {@code System.err} via
- * {@link #hsExit} (the stand-in for GHC's {@code hs_exit} stdio flush)
- * before the status is returned. Device writes (FdWrite/DeviceWrite) are
- * unbuffered host streams and need no flush.
+ * {@link #hsExit} before the status is returned. That is the launcher's
+ * own Java streams only (decimal results, diagnostics, usage); it is not
+ * GHC's {@code hs_exit}, which runs the Haskell {@code flushStdHandles}
+ * action over the {@code stdout}/{@code stderr} Handle buffers. Flushing
+ * the Haskell Handles is H3's job (XU-D5); until then a block-buffered
+ * {@code putStr} to a pipe is still lost at exit. Device writes
+ * (FdWrite/DeviceWrite) are unbuffered host streams and need no flush.
  */
 public final class Main {
   private Main() {}
@@ -52,9 +56,11 @@ public final class Main {
   }
 
   /**
-   * The stand-in for GHC's {@code hs_exit} stdio flush: flush the launcher's
-   * own {@code System.out} and {@code System.err} (decimal results,
-   * diagnostics, usage) on every exit path and return the status unchanged.
+   * Flush the launcher's own {@code System.out} and {@code System.err}
+   * (decimal results, diagnostics, usage) on every exit path and return
+   * the status unchanged. Java streams only: the Haskell
+   * {@code stdout}/{@code stderr} Handle buffers are flushed by H3's
+   * {@code flushStdHandles}, not here.
    */
   static int hsExit(int status) {
     System.out.flush();

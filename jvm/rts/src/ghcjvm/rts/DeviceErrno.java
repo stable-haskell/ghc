@@ -2,7 +2,7 @@
 package ghcjvm.rts;
 
 /**
- * ADR 0015 allowlist version 3: the thread-local device errno cell.
+ * ADR 0015 allowlist version 3: the per-Haskell-thread device errno cell.
  *
  * <p>{@code __hscore_get_errno} (HsBase.h: {@code return errno}) reads this
  * cell. The device shims ({@link DeviceWrite}, {@link DeviceTty},
