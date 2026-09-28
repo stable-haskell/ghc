@@ -11,7 +11,7 @@ import ghcjvm.compiler.Jstg.OpE;
  * {@code Handler} registered for its primop name(s) — a move-only step proven
  * by the S2 class-bytes golden — and the dispatch chain in
  * {@code Codegen.primop} becomes a {@code Map<String, Handler>} lookup filled
- * from {@link PrimopFamily#handlers}.
+ * from {@link PrimopFamilySpi#handlers}.
  *
  * <p>Keying (external primop names): {@code catch#} takes the exception
  * family's catch handler; each {@code mask*} name takes its own handler

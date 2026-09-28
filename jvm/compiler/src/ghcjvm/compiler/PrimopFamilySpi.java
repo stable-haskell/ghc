@@ -21,8 +21,13 @@ import java.util.Set;
  * {@code parks} stays a JSON-declared Codegen obligation with no Java set:
  * return-frame behavior lives in handler code, and S2b's SG3-7 golden covers
  * per-handler reachability (tail and non-tail positions) instead.
+ *
+ * <p>Naming (S2-2): this interface deliberately does not end in
+ * {@code Family}. The SG16-6 reverse arm globs {@code *Family.java} in this
+ * package, so a {@code *Family} SPI name would read as an undeclared S2b
+ * family class once the check runs against the live tree.
  */
-public interface PrimopFamily {
+public interface PrimopFamilySpi {
   /** Family id, matching the family JSON's {@code family} key. */
   String id();
 

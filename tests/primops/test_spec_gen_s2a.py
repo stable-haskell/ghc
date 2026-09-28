@@ -20,7 +20,7 @@ Checkable subset (stated per the S2a task): no live per-name ``parks``
 accessor exists pre-S2 — return-frame behavior lives in handler bodies —
 so live parks equality awaits S2b's handler registry plus the SG3-7
 golden. S2b also re-points the Java side of the bijection at
-``PrimopFamily.codegenOwned()/handlers()`` (S3 gates it).
+``PrimopFamilySpi.codegenOwned()/handlers()`` (S3 gates it).
 
 Every check bites on seeded divergence: one single-hunk flag flip per
 flag goes red naming the diverged primop, plus a synthetic live-side
@@ -321,6 +321,35 @@ class SpecGenS2aTests(unittest.TestCase):
             check_equal("owned-vs-dispatch", self.json["codegen_owned"], tampered)
         with self.assertRaisesRegex(AssertionError, r"takeMVar#"):
             check_equal("refusing-vs-dispatch", self.probe["refusing"], tampered)
+
+    # S2b-shape simulation (S2-2): the SG16-6 scan passes once S2b lands.
+    def test_scan_passes_with_family_classes_and_spi_present(self) -> None:
+        """All declared family stubs plus the live S2a SPI files scan green.
+
+        Simulates the post-S2b tree shape: every declared ``java_class``
+        stub plus the SPI files share the scan directory. The SPI files
+        must not trip the reverse arm (none is named ``*Family.java``);
+        an undeclared family class still fails closed.
+        """
+        td = tempfile.mkdtemp(prefix="specgen-s2a-s2bshape-", dir="/tmp")
+        self.addCleanup(shutil.rmtree, td, True)
+        dest = Path(td) / "compiler"
+        dest.mkdir()
+        families = spec_gen.load_families(FAMILIES)
+        for fam in families:
+            cls = str(fam["java_class"])
+            (dest / f"{cls}.java").write_text(f"// S2b-shape stub {cls}\n", encoding="utf-8")
+        live_dir = SRC_ROOT / "ghcjvm" / "compiler"
+        for name in ("Handler.java", "CodegenCtx.java", "PrimopFamilySpi.java"):
+            src = live_dir / name
+            self.assertTrue(src.is_file(), f"S2a SPI file missing: {name}")
+            shutil.copy(src, dest / name)
+        spec_gen.validate_java_classes(families, dest)
+        (dest / "BogusFamily.java").write_text("// undeclared\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            spec_gen.SpecGenError, r"undeclared Java family class BogusFamily\.java"
+        ):
+            spec_gen.validate_java_classes(families, dest)
 
 
 if __name__ == "__main__":
