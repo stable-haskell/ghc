@@ -171,6 +171,9 @@ final class Codegen {
   /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
   private Ident owner;
 
+  /** The {@link CodegenCtx} this codegen offers family handlers (S2-3 adapter). */
+  private final CodegenCtx ctx = new CtxAdapter();
+
   record Import(Ident id, int arity, List<Rep> argReps, List<Rep> resultReps) {}
 
   /** A block: its descriptor fields and the code that fills its method. */
@@ -1491,6 +1494,104 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
+  /** S2 dispatch: the handler registries of the 12 families by external primop name. */
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    List<PrimopFamilySpi> families = List.of(
+        new ArrayFamily(),
+        new ByteArrayFamily(),
+        new CharFamily(),
+        new DoubleFamily(),
+        new ExceptionFamily(),
+        new FloatFamily(),
+        new IntFamily(),
+        new MutVarFamily(),
+        new MVarFamily(),
+        new SizedFamily(),
+        new StmFamily(),
+        new WordFamily());
+    for (PrimopFamilySpi fam : families) {
+      for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {
+        if (out.put(e.getKey(), e.getValue()) != null) {
+          throw new IllegalStateException("duplicate handler for " + e.getKey());
+        }
+      }
+    }
+    return Map.copyOf(out);
+  }
+
+  /**
+   * S2-3: this codegen provides {@link CodegenCtx} to family handlers through
+   * this private inner adapter object (Codegen itself cannot implement it
+   * without widening same-named private helpers to public).
+   */
+  private final class CtxAdapter implements CodegenCtx {
+    @Override
+    public Val argVal(Arg arg, Method m) throws Failure {
+      return Codegen.this.argVal(arg, m);
+    }
+
+    @Override
+    public void pushReturnFrameIfNeeded(Cont k, Method m) throws Failure {
+      Codegen.this.pushReturnFrameIfNeeded(k, m);
+    }
+
+    @Override
+    public void enterNullary(int targetSlot, Method m) {
+      Codegen.this.enterNullary(targetSlot, m);
+    }
+
+    @Override
+    public java.util.function.Consumer<CodeBuilder> infoLoad(int label) {
+      return Codegen.this.infoLoad(label);
+    }
+
+    @Override
+    public int catchHandlerTrampoline() {
+      return Codegen.this.catchHandlerTrampoline();
+    }
+
+    @Override
+    public int catchPopFrame() {
+      return Codegen.this.catchPopFrame();
+    }
+
+    @Override
+    public void deliver(List<Val> vals, Cont k, Method m) throws Failure {
+      Codegen.this.deliver(vals, k, m);
+    }
+
+    @Override
+    public String ownerPretty(String fallback) {
+      return owner == null ? fallback : owner.pretty();
+    }
+
+    @Override
+    public Set<Ident> freeCont(Cont k, Method m) throws Failure {
+      return Codegen.this.freeCont(k, m);
+    }
+
+    @Override
+    public int[] laneCountsOfIdents(List<Ident> ids, Method m) throws Failure {
+      return Codegen.laneCountsOfIdents(ids, m);
+    }
+
+    @Override
+    public void load(Val v, CodeBuilder cb) {
+      Codegen.this.load(v, cb);
+    }
+
+    @Override
+    public int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
+        throws Failure {
+      throw new AssertionError(
+          "dataToTagReturnBlock is unavailable until HELLO-DATATAG integrates "
+              + "(S2b follow-up); no handler calls it");
+    }
+  }
+
   /**
    * Lower a primop using {@link Primops.Spec} lanes (W0.8 / W1.10). Word results stay
    * in {@code long} locals; reference results use {@code Object} locals.
@@ -1505,40 +1606,9 @@ final class Codegen {
     if (args.size() != spec.arity()) {
       throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
     }
-    if ("catch#".equals(op.op().name())) {
-      emitCatch(op, k, m);
-      return;
-    }
-    if ("atomically#".equals(op.op().name())) {
-      emitAtomically(op, k, m);
-      return;
-    }
-    if ("retry#".equals(op.op().name())) {
-      emitRetry(m);
-      return;
-    }
-    if ("catchRetry#".equals(op.op().name())) {
-      emitCatchRetry(op, k, m);
-      return;
-    }
-    if ("maskAsyncExceptions#".equals(op.op().name())) {
-      emitMask(op, k, m, Abi.MASKED_INTERRUPTIBLE);
-      return;
-    }
-    if ("maskUninterruptible#".equals(op.op().name())) {
-      emitMask(op, k, m, Abi.MASKED_UNINTERRUPTIBLE);
-      return;
-    }
-    if ("unmaskAsyncExceptions#".equals(op.op().name())) {
-      emitMask(op, k, m, Abi.UNMASKED);
-      return;
-    }
-    // MV17-1 / RC-2: blocking MVar primops in non-tail position must push a
-    // return frame before the RTS call (same pattern as emitCatch).
-    if ("takeMVar#".equals(op.op().name())
-        || "readMVar#".equals(op.op().name())
-        || "putMVar#".equals(op.op().name())) {
-      emitMVarBlocking(op, k, m);
+    Handler h = HANDLERS.get(op.op().name());
+    if (h != null) {
+      h.lower(op, k, m, ctx);
       return;
     }
     int[] argSlots = new int[spec.argSlots()];
@@ -1588,254 +1658,6 @@ final class Codegen {
         32 + argSlots.length * 8 + resultSlots.length * 8);
     spec.emitter().emit(m.cb, argSlots, resultSlots);
     deliver(results, k, m);
-  }
-
-  /**
-   * {@code catch# io handler s}: push {@link ghcjvm.rts.CatchFrame}, enter {@code io},
-   * pop the frame on success; on raise the trampoline applies {@code handler} to the
-   * exception (W1.10 / Goal 0007 frame protocol).
-   *
-   * <p>Stack (bottom→top): optional continuation return frame; handler closure;
-   * CatchFrame; pop-catch return point. Success returns through pop-catch into the
-   * continuation. Raise unwinds pop-catch then CatchFrame, which installs the trampoline.
-   */
-  private void emitCatch(OpE op, Cont k, Method m) throws Failure {
-    Val io = argVal(op.args().get(0), m);
-    Val handler = argVal(op.args().get(1), m);
-    if (!io.ref() || io.local() == null || !handler.ref() || handler.local() == null) {
-      throw new Failure("catch# expects reference-lane io and handler locals");
-    }
-    ClassLimits.requireMethodCode(owner == null ? "catch#" : owner.pretty(), 256);
-
-    int trampoline = catchHandlerTrampoline();
-    int popCatch = catchPopFrame();
-
-    // Non-tail: push the real continuation frame first (results come from IO registers).
-    pushReturnFrameIfNeeded(k, m);
-
-    CodeBuilder cb = m.cb;
-    // Handler closure under CatchFrame.
-    cb.aload(1);
-    cb.ldc(0);
-    cb.ldc(1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-    Label ok0 = cb.newLabel();
-    cb.ifne(ok0);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok0);
-    cb.aload(1);
-    cb.aload(handler.local().slot());
-    cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-
-    // CatchFrame.push(f, trampoline, f.mask)
-    cb.aload(1);
-    infoLoad(trampoline).accept(cb);
-    cb.aload(1);
-    cb.getfield(CD_FIBER, "mask", CD_int);
-    cb.invokestatic(CD_CATCH_FRAME, "push",
-        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_INFO, CD_int));
-    Label ok1 = cb.newLabel();
-    cb.ifne(ok1);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok1);
-
-    // pop-catch return point (0 saved slots).
-    cb.aload(1);
-    cb.ldc(0);
-    cb.ldc(1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-    Label ok2 = cb.newLabel();
-    cb.ifne(ok2);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok2);
-    cb.aload(1);
-    infoLoad(popCatch).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-
-    enterNullary(io.local().slot(), m);
-  }
-
-  /**
-   * {@code maskAsyncExceptions#}/{@code maskUninterruptible#}/{@code unmaskAsyncExceptions#}
-   * {@code action s}: push {@link ghcjvm.rts.MaskFrame} with the previous mask, set
-   * {@code Fiber.mask}, enter {@code action}. MaskFrame restores on return/unwind.
-   */
-  private void emitMask(OpE op, Cont k, Method m, int newMask) throws Failure {
-    Val action = argVal(op.args().get(0), m);
-    if (!action.ref() || action.local() == null) {
-      throw new Failure(op.op().name() + " expects a reference-lane action local");
-    }
-    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 192);
-
-    pushReturnFrameIfNeeded(k, m);
-
-    CodeBuilder cb = m.cb;
-    // MaskFrame.push(f, f.mask); then assign the new mask.
-    cb.aload(1);
-    cb.aload(1);
-    cb.getfield(CD_FIBER, "mask", CD_int);
-    cb.invokestatic(CD_MASK_FRAME, "push",
-        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_int));
-    Label okPush = cb.newLabel();
-    cb.ifne(okPush);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(okPush);
-    cb.aload(1);
-    cb.ldc(newMask);
-    cb.putfield(CD_FIBER, "mask", CD_int);
-
-    enterNullary(action.local().slot(), m);
-  }
-
-  /**
-   * MV17-1 / RC-2 / INV-STACK-003: blocking {@code takeMVar#}/{@code readMVar#}/
-   * {@code putMVar#}. Non-tail continuations push a return frame carrying live
-   * free variables before the RTS call; on BLOCK, {@link ghcjvm.rts.ContinueResume}
-   * returns {@link Abi#RETURN} into that frame. On CONTINUE without parking,
-   * return through the same frame (or deliver to {@link Tail}).
-   */
-  private void emitMVarBlocking(OpE op, Cont k, Method m) throws Failure {
-    String name = op.op().name();
-    Primops.Spec spec = Primops.spec(name);
-    List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(owner == null ? name : owner.pretty(), 192);
-
-    boolean isPut = "putMVar#".equals(name);
-    boolean hasValue = !"putMVar#".equals(name); // take/read deliver r[0]
-    Val mvar = argVal(args.get(0), m);
-    if (!mvar.ref() || mvar.local() == null) {
-      throw new Failure(name + " expects an MVar# reference local");
-    }
-    Val putArg = null;
-    if (isPut) {
-      putArg = argVal(args.get(1), m);
-      if (!putArg.ref() || putArg.local() == null) {
-        throw new Failure("putMVar# expects a lifted value local");
-      }
-    }
-
-    boolean nonTail = !(k instanceof Tail);
-    pushReturnFrameIfNeeded(k, m);
-
-    CodeBuilder cb = m.cb;
-    // f.next = ContinueResume.frame()
-    cb.aload(1);
-    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
-    cb.putfield(CD_FIBER, "next", CD_INFO);
-    if (isPut) {
-      cb.aload(1);
-      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-      cb.iconst_1();
-      cb.aload(putArg.local().slot());
-      cb.aastore();
-    }
-    cb.aload(mvar.local().slot());
-    cb.checkcast(CD_MVAR);
-    cb.aload(1);
-    String method = isPut ? "put" : ("readMVar#".equals(name) ? "read" : "take");
-    cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
-    Label cont = cb.newLabel();
-    cb.dup();
-    cb.ldc(Abi.BLOCK);
-    cb.if_icmpne(cont);
-    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
-    cb.labelBinding(cont);
-    cb.pop(); // CONTINUE
-
-    if (nonTail) {
-      // Results already in fiber registers (r[0] for take/read). Enter return frame.
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-      return;
-    }
-
-    // Tail: deliver into caller registers.
-    List<Val> results = new ArrayList<>();
-    for (int i = 0; i < spec.results(); i++) {
-      if (spec.resultReps().get(i).isVoid()) {
-        continue;
-      }
-      boolean ref = spec.resultIsRef(i);
-      Local r = m.alloc(ref);
-      if (hasValue && ref) {
-        cb.aload(1);
-        cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-        cb.iconst_0();
-        cb.aaload();
-        cb.astore(r.slot());
-      }
-      results.add(new Val(r, null));
-    }
-    deliver(results, k, m);
-  }
-
-  /**
-   * {@code atomically# action s}: push {@link ghcjvm.rts.AtomicallyFrame}, enter
-   * {@code action}. Frame commits on return; STM retry parks or aborts.
-   */
-  private void emitAtomically(OpE op, Cont k, Method m) throws Failure {
-    Val action = argVal(op.args().get(0), m);
-    if (!action.ref() || action.local() == null) {
-      throw new Failure("atomically# expects a reference-lane action local");
-    }
-    ClassLimits.requireMethodCode(owner == null ? "atomically#" : owner.pretty(), 192);
-    pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(action.local().slot());
-    cb.invokestatic(CD_ATOMICALLY_FRAME, "push",
-        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_Object));
-    Label ok = cb.newLabel();
-    cb.ifne(ok);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok);
-    enterNullary(action.local().slot(), m);
-  }
-
-  /** {@code retry# s}: mark txn + raise {@link ghcjvm.rts.HsException#STM_RETRY}. */
-  private void emitRetry(Method m) throws Failure {
-    ClassLimits.requireMethodCode(owner == null ? "retry#" : owner.pretty(), 32);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.invokestatic(CD_STM, "retry", MethodTypeDesc.of(CD_int, CD_FIBER));
-    cb.ireturn();
-  }
-
-  /**
-   * {@code catchRetry# left right s}: push {@link ghcjvm.rts.CatchRetryFrame},
-   * enter left; on STM retry enter right (saturated Spec shape).
-   */
-  private void emitCatchRetry(OpE op, Cont k, Method m) throws Failure {
-    Val left = argVal(op.args().get(0), m);
-    Val right = argVal(op.args().get(1), m);
-    if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {
-      throw new Failure("catchRetry# expects reference-lane left and right locals");
-    }
-    ClassLimits.requireMethodCode(owner == null ? "catchRetry#" : owner.pretty(), 192);
-    pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(left.local().slot());
-    cb.aload(right.local().slot());
-    cb.invokestatic(CD_CATCH_RETRY_FRAME, "push",
-        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_Object, CD_Object));
-    Label ok = cb.newLabel();
-    cb.ifne(ok);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok);
-    enterNullary(left.local().slot(), m);
   }
 
   /**
