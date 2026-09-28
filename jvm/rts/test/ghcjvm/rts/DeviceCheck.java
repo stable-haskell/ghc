@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * ADR 0015 allowlist version 3 checks: the device shims and the launcher
+ * exit flush.
+ *
+ * <p>No arguments runs every check and exits 1 on any failure, printing one
+ * {@code ok}/{@code FAIL} line per check. Checks that observe file-descriptor
+ * routing fork this class as a subprocess ({@code probe ...}) with controlled
+ * redirections and capture its fds; everything else runs in-process. The
+ * {@code probe} verbs mirror the native differential probes line for line
+ * (see {@code tests/device/fixtures/Probe*.hs}); the shared cells must be
+ * byte-identical under identical redirections.
+ */
+public final class DeviceCheck {
+  private DeviceCheck() {}
+
+  private static final List<String> FAILURES = new ArrayList<>();
+
+  private static void check(String name, boolean ok, String detail) {
+    System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
+    if (!ok) {
+      FAILURES.add(name);
+    }
+  }
+
+  public static void main(String[] argv) throws Exception {
+    if (argv.length >= 1 && "probe".equals(argv[0])) {
+      probe(List.of(argv).subList(1, argv.length));
+      return;
+    }
+    if (argv.length != 0) {
+      System.err.println("usage: DeviceCheck [probe <op>]");
+      System.exit(2);
+    }
+    errno();
+    write();
+    writeNative();
+    tty();
+    poll();
+    locale();
+    threads();
+    launcherExit();
+    if (!FAILURES.isEmpty()) {
+      System.exit(1);
+    }
+  }
+
+  // ---- errno ----
+
+  private static void errno() throws Exception {
+    AtomicInteger fresh = new AtomicInteger(-1);
+    Thread t = new Thread(() -> fresh.set(DeviceErrno.get()));
+    t.start();
+    t.join(5000);
+    check("errno: fresh thread starts 0", fresh.get() == 0, "got " + fresh.get());
+    // Thread-locality: A holds EBADF while B still reads 0.
+    CountDownLatch aSet = new CountDownLatch(1);
+    CountDownLatch bRead = new CountDownLatch(1);
+    AtomicInteger bSeen = new AtomicInteger(-1);
+    AtomicInteger aAfter = new AtomicInteger(-1);
+    Thread a = new Thread(() -> {
+      DeviceWrite.write(99L, Addr.staticBytes(new byte[0]), 0L);
+      aSet.countDown();
+      try {
+        if (!bRead.await(5, TimeUnit.SECONDS)) {
+          return;
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      aAfter.set(DeviceErrno.get());
+    });
+    Thread b = new Thread(() -> {
+      try {
+        if (!aSet.await(5, TimeUnit.SECONDS)) {
+          return;
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      bSeen.set(DeviceErrno.get());
+      bRead.countDown();
+    });
+    a.start();
+    b.start();
+    a.join(5000);
+    b.join(5000);
+    check("errno: thread-local (B reads 0 while A holds EBADF)",
+        bSeen.get() == 0 && aAfter.get() == DeviceErrno.EBADF,
+        "B=" + bSeen.get() + " A=" + aAfter.get());
+  }
+
+  // ---- write ----
+
+  /** Marker payloads. ASCII so the differential stays byte-exact. */
+  private static final byte[] OUT_MARK = new byte[] {'o', 'u', 't', '\n'};
+  private static final byte[] ERR_MARK = new byte[] {'e', 'r', 'r', '\n'};
+
+  private static void write() throws Exception {
+    long bad = DeviceWrite.write(99L, Addr.staticBytes(OUT_MARK), 4L);
+    check("write: bad fd returns -1 with EBADF",
+        bad == -1L && DeviceErrno.get() == DeviceErrno.EBADF,
+        "ret=" + bad + " errno=" + DeviceErrno.get());
+    // Success preserves errno (matches C): EBADF above must survive. count 0
+    // keeps this check byte-free on DeviceCheck's own stdout.
+    long zero = DeviceWrite.write(1L, Addr.staticBytes(OUT_MARK), 0L);
+    check("write: success preserves errno",
+        zero == 0L && DeviceErrno.get() == DeviceErrno.EBADF,
+        "ret=" + zero + " errno=" + DeviceErrno.get());
+    boolean overrun = false;
+    try {
+      DeviceWrite.write(1L, Addr.staticBytes(OUT_MARK), 5L);
+    } catch (IllegalStateException e) {
+      overrun = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("write: count past payload is a loud fault", overrun, "no fault");
+    boolean profile = false;
+    try {
+      DeviceWrite.write(1L, Addr.pure(7L), 0L);
+    } catch (IllegalStateException e) {
+      profile = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("write: non-static/native Addr is a loud fault", profile, "no fault");
+    // Routing through a forked probe with captured fds.
+    Forked routed = fork(ForkStdin.DEVNULL, "probe", "write");
+    String expectOut = "out\nfd=99 ret=-1 errno=9\nfd=1 ret=4 errno=9\nfd=2 ret=4 errno=9\n";
+    check("write: fd1 bytes and report reach stdout",
+        routed.rc == 0 && expectOut.equals(routed.stdout()),
+        "rc=" + routed.rc + " out=" + quoted(routed.stdout()));
+    check("write: fd2 bytes reach stderr",
+        routed.rc == 0 && "err\n".equals(routed.stderr()),
+        "rc=" + routed.rc + " err=" + quoted(routed.stderr()));
+  }
+
+  private static void writeNative() throws Exception {
+    // Byte-free contract checks on a NATIVE Addr (error paths only).
+    NativeSegment seg = new NativeSegment(8L);
+    try {
+      Addr base = seg.addr(0L);
+      long zero = DeviceWrite.write(2L, base, 0L);
+      check("write: NATIVE zero write returns 0", zero == 0L, "ret=" + zero);
+      boolean overrun = false;
+      try {
+        DeviceWrite.write(1L, base, 9L);
+      } catch (IllegalStateException e) {
+        overrun = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+      }
+      check("write: NATIVE overrun is a loud fault", overrun, "no fault");
+    } finally {
+      seg.close();
+    }
+    // An Addr taken before close, written after: DeviceWrite's own path faults.
+    NativeSegment seg2 = new NativeSegment(8L);
+    Addr beforeClose = seg2.addr(0L);
+    seg2.close();
+    boolean closed = false;
+    try {
+      DeviceWrite.write(1L, beforeClose, 0L);
+    } catch (IllegalStateException e) {
+      closed = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("write: NATIVE closed owner is a loud fault", closed, "no fault");
+    Forked routed = fork(ForkStdin.DEVNULL, "probe", "write-native");
+    check("write: NATIVE bytes reach fd1",
+        routed.rc == 0 && "native-out\n".equals(routed.stdout()),
+        "rc=" + routed.rc + " out=" + quoted(routed.stdout()));
+    check("write: NATIVE bytes reach fd2",
+        routed.rc == 0 && "native-err\n".equals(routed.stderr()),
+        "rc=" + routed.rc + " err=" + quoted(routed.stderr()));
+  }
+
+  // ---- isatty ----
+
+  private static void tty() throws Exception {
+    long bad = DeviceTty.isatty(99L);
+    check("isatty: bad fd answers 0 with EBADF",
+        bad == 0L && DeviceErrno.get() == DeviceErrno.EBADF,
+        "ret=" + bad + " errno=" + DeviceErrno.get());
+    // Piped stdio is never a tty, whatever the parent's redirections are.
+    Forked piped = fork(ForkStdin.DEVNULL, "probe", "isatty");
+    String expect = "fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n";
+    check("isatty: piped fds answer 0 with ENOTTY",
+        piped.rc == 0 && expect.equals(piped.stdout()),
+        "rc=" + piped.rc + " out=" + quoted(piped.stdout()));
+  }
+
+  // ---- fdReady ----
+
+  private static void poll() throws Exception {
+    check("fdready: write-poll fd1 answers 1", DevicePoll.ready(1L, 1L, 0L, 0L) == 1L, "not 1");
+    check("fdready: write-poll fd2 answers 1", DevicePoll.ready(2L, 1L, 0L, 0L) == 1L, "not 1");
+    boolean badFd = false;
+    try {
+      DevicePoll.ready(99L, 0L, 0L, 0L);
+    } catch (IllegalStateException e) {
+      badFd = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("fdready: unknown fd is a loud fault", badFd, "no fault");
+    boolean readOut = false;
+    try {
+      DevicePoll.ready(1L, 0L, 0L, 0L);
+    } catch (IllegalStateException e) {
+      readOut = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("fdready: read-poll fd1 is a loud fault", readOut, "no fault");
+    boolean writeIn = false;
+    try {
+      DevicePoll.ready(0L, 1L, 0L, 0L);
+    } catch (IllegalStateException e) {
+      writeIn = String.valueOf(e.getMessage()).startsWith("REFUSED: ");
+    }
+    check("fdready: write-poll fd0 is a loud fault", writeIn, "no fault");
+    // Read-poll of fd 0 under controlled stdin.
+    Forked empty = fork(ForkStdin.EMPTY_PIPE, "probe", "fdready");
+    String expectEmpty = "read-fd0-poll ret=0 errno=9\n"
+        + "write-fd1-poll ret=1 errno=9\n"
+        + "write-fd2-poll ret=1 errno=9\n"
+        + "read-fd0-wait100 ret=0 errno=9\n";
+    check("fdready: empty pipe answers 0, writable fds 1",
+        empty.rc == 0 && expectEmpty.equals(empty.stdout()),
+        "rc=" + empty.rc + " out=" + quoted(empty.stdout()) + " err=" + quoted(empty.stderr()));
+    Forked data = fork(ForkStdin.DATA_PIPE, "probe", "fdready");
+    String expectData = "read-fd0-poll ret=1 errno=9\n"
+        + "write-fd1-poll ret=1 errno=9\n"
+        + "write-fd2-poll ret=1 errno=9\n"
+        + "read-fd0-wait100 ret=1 errno=9\n";
+    check("fdready: data pipe answers 1",
+        data.rc == 0 && expectData.equals(data.stdout()),
+        "rc=" + data.rc + " out=" + quoted(data.stdout()) + " err=" + quoted(data.stderr()));
+    Forked intr = fork(ForkStdin.EMPTY_PIPE, "probe", "fdready-interrupt");
+    check("fdready: interrupt answers -1 with EINTR",
+        intr.rc == 0 && "interrupted ret=-1 errno=4\n".equals(intr.stdout()),
+        "rc=" + intr.rc + " out=" + quoted(intr.stdout()) + " err=" + quoted(intr.stderr()));
+  }
+
+  // ---- locale / bound threads ----
+
+  private static void locale() {
+    byte[] got = DeviceLocale.encodingBytes();
+    byte[] want = new byte[] {'U', 'T', 'F', '-', '8', 0};
+    boolean eq = got.length == want.length;
+    for (int i = 0; eq && i < want.length; i++) {
+      eq = got[i] == want[i];
+    }
+    check("locale: NUL-terminated UTF-8", eq, "got " + quoted(new String(got, StandardCharsets.US_ASCII)));
+    got[0] = 'x';
+    check("locale: fresh copy per call", DeviceLocale.encodingBytes()[0] == 'U', "aliasing");
+  }
+
+  private static void threads() {
+    check("boundthreads: threaded profile", DeviceThreads.boundThreads(), "false");
+  }
+
+  // ---- launcher exit flush ----
+
+  /**
+   * Run {@code body} with {@code System.err} replaced by a NON-autoflush
+   * capture. Bytes visible afterwards prove the launcher flushed: without
+   * {@code hsExit}, the capture would still hold them buffered.
+   */
+  private static int runWithCapturedErr(String[] err, java.util.function.IntSupplier body) {
+    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    PrintStream prev = System.err;
+    System.setErr(new PrintStream(buf, false, StandardCharsets.UTF_8));
+    try {
+      return body.getAsInt();
+    } finally {
+      err[0] = buf.toString(StandardCharsets.UTF_8);
+      System.setErr(prev);
+    }
+  }
+
+  private static int runWithCapturedOut(String[] out, java.util.function.IntSupplier body) {
+    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    PrintStream prev = System.out;
+    System.setOut(new PrintStream(buf, false, StandardCharsets.UTF_8));
+    try {
+      return body.getAsInt();
+    } finally {
+      out[0] = buf.toString(StandardCharsets.UTF_8);
+      System.setOut(prev);
+    }
+  }
+
+  /** Counts flushes: proves hsExit flushed even if PrintStream never buffers. */
+  private static final class FlushCounting extends ByteArrayOutputStream {
+    int flushes;
+
+    @Override
+    public void flush() {
+      flushes++;
+    }
+  }
+
+  private static void launcherExit() {
+    String[] err = new String[1];
+    int usage = runWithCapturedErr(err, () -> Main.run(new String[] {"--bogus"}));
+    check("exit: usage path returns 2 and flushes stderr",
+        usage == Abi.EXIT_USAGE && err[0].contains("usage: ghcjvm.rts.Main"),
+        "rc=" + usage + " err=" + quoted(err[0]));
+    int missing = runWithCapturedErr(err,
+        () -> Main.run(new String[] {"--link-only", "/nonexistent-device-v3.jar", "A.entry", "0"}));
+    check("exit: missing jar returns 5 and flushes stderr",
+        missing == Abi.EXIT_LOAD && err[0].contains("load failed"),
+        "rc=" + missing + " err=" + quoted(err[0]));
+    int badN = runWithCapturedErr(err, () -> Main.run(new String[] {"p.jar", "A.e", "xx"}));
+    check("exit: bad N returns 2 and flushes stderr",
+        badN == Abi.EXIT_USAGE && err[0].contains("decimal Int#"),
+        "rc=" + badN + " err=" + quoted(err[0]));
+    Fiber uncaught = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    uncaught.raised = new HsException(HsException.USER, null);
+    int raised = runWithCapturedErr(err, () -> Main.classify(uncaught, Abi.FAULT, "prog"));
+    check("exit: uncaught Haskell returns 1 and flushes stderr",
+        raised == Abi.EXIT_UNCAUGHT && err[0].contains("Uncaught exception"),
+        "rc=" + raised + " err=" + quoted(err[0]));
+    Fiber faulted = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    int fault = runWithCapturedErr(err, () -> Main.classify(faulted, Abi.FAULT, "prog"));
+    check("exit: fault returns 4 and flushes stderr",
+        fault == Abi.EXIT_FAULT && err[0].contains("fault:"),
+        "rc=" + fault + " err=" + quoted(err[0]));
+    String[] out = new String[1];
+    Fiber done = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    done.w[0] = 42L;
+    int doneRc = runWithCapturedOut(out, () -> Main.classify(done, Abi.DONE, "prog"));
+    check("exit: DONE prints the result, returns 0, flushes stdout",
+        doneRc == Abi.EXIT_OK && "42\n".equals(out[0]),
+        "rc=" + doneRc + " out=" + quoted(out[0]));
+    check("exit: hsExit returns the status unchanged", Main.hsExit(3) == 3, "changed");
+    FlushCounting cout = new FlushCounting();
+    FlushCounting cerr = new FlushCounting();
+    PrintStream prevOut = System.out;
+    PrintStream prevErr = System.err;
+    System.setOut(new PrintStream(cout, false, StandardCharsets.UTF_8));
+    System.setErr(new PrintStream(cerr, false, StandardCharsets.UTF_8));
+    int flushed;
+    try {
+      flushed = Main.hsExit(0);
+    } finally {
+      System.setOut(prevOut);
+      System.setErr(prevErr);
+    }
+    check("exit: hsExit flushes stdout and stderr",
+        flushed == 0 && cout.flushes >= 1 && cerr.flushes >= 1,
+        "rc=" + flushed + " out=" + cout.flushes + " err=" + cerr.flushes);
+  }
+
+  // ---- fork machinery ----
+
+  /** How the forked probe's stdin is wired. */
+  private enum ForkStdin {
+    DEVNULL,
+    EMPTY_PIPE,
+    DATA_PIPE
+  }
+
+  private record Forked(int rc, byte[] stdoutBytes, byte[] stderrBytes) {
+    String stdout() {
+      return new String(stdoutBytes, StandardCharsets.UTF_8);
+    }
+
+    String stderr() {
+      return new String(stderrBytes, StandardCharsets.UTF_8);
+    }
+  }
+
+  private static Forked fork(ForkStdin stdin, String... args) throws Exception {
+    String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(java);
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.DeviceCheck");
+    cmd.addAll(List.of(args));
+    ProcessBuilder pb = new ProcessBuilder(cmd);
+    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+    pb.redirectError(ProcessBuilder.Redirect.PIPE);
+    if (stdin == ForkStdin.DEVNULL) {
+      pb.redirectInput(new File("/dev/null"));
+    } else {
+      pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+    }
+    Process p = pb.start();
+    if (stdin == ForkStdin.DATA_PIPE) {
+      p.getOutputStream().write("hello\n".getBytes(StandardCharsets.UTF_8));
+      p.getOutputStream().close();
+    }
+    boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+    byte[] out = p.getInputStream().readAllBytes();
+    byte[] err = p.getErrorStream().readAllBytes();
+    if (!exited) {
+      p.destroyForcibly();
+      throw new IllegalStateException("probe timed out: " + List.of(args));
+    }
+    if (stdin == ForkStdin.EMPTY_PIPE) {
+      // The write end stayed open for the child's whole life: its stdin was a
+      // live pipe with no data.
+      p.getOutputStream().close();
+    }
+    return new Forked(p.exitValue(), out, err);
+  }
+
+  private static String quoted(String s) {
+    if (s == null) {
+      return "null";
+    }
+    String q = s.length() > 200 ? s.substring(0, 200) + "..." : s;
+    return "\"" + q.replace("\n", "\\n") + "\"";
+  }
+
+  // ---- probes ----
+
+  private static void probe(List<String> args) throws Exception {
+    if (args.size() != 1) {
+      System.err.println("usage: DeviceCheck probe <write|write-native|isatty|fdready|fdready-interrupt|locale|boundthreads>");
+      System.exit(2);
+    }
+    switch (args.get(0)) {
+      case "write" -> probeWrite();
+      case "write-native" -> probeWriteNative();
+      case "isatty" -> probeIsatty();
+      case "fdready" -> probeFdready();
+      case "fdready-interrupt" -> probeFdreadyInterrupt();
+      case "locale" -> probeLocale();
+      case "boundthreads" -> probeBoundThreads();
+      default -> {
+        System.err.println("unknown probe " + args.get(0));
+        System.exit(2);
+      }
+    }
+    System.out.flush();
+  }
+
+  /** Mirror of the native ProbeWrite: bad-first order proves preservation. */
+  private static void probeWrite() {
+    Addr out = Addr.staticBytes(OUT_MARK);
+    Addr err = Addr.staticBytes(ERR_MARK);
+    long rb = DeviceWrite.write(99L, out, 4L);
+    int eb = DeviceErrno.get();
+    long r1 = DeviceWrite.write(1L, out, 4L);
+    int e1 = DeviceErrno.get();
+    long r2 = DeviceWrite.write(2L, err, 4L);
+    int e2 = DeviceErrno.get();
+    System.out.println("fd=99 ret=" + rb + " errno=" + eb);
+    System.out.println("fd=1 ret=" + r1 + " errno=" + e1);
+    System.out.println("fd=2 ret=" + r2 + " errno=" + e2);
+  }
+
+  private static void probeWriteNative() {
+    NativeSegment seg = new NativeSegment(64L);
+    try {
+      byte[] o = "native-out\n".getBytes(StandardCharsets.US_ASCII);
+      byte[] e = "native-err\n".getBytes(StandardCharsets.US_ASCII);
+      for (int i = 0; i < o.length; i++) {
+        seg.setByte(i, o[i]);
+      }
+      for (int i = 0; i < e.length; i++) {
+        seg.setByte(32L + i, e[i]);
+      }
+      DeviceWrite.write(1L, seg.addr(0L), o.length);
+      DeviceWrite.write(2L, seg.addr(32L), e.length);
+    } finally {
+      seg.close();
+    }
+  }
+
+  /**
+   * Mirror of the native ProbeTty: bad-first order proves preservation.
+   * Capture-then-print, like the native probe.
+   */
+  private static void probeIsatty() {
+    long[] fds = new long[] {99L, 0L, 1L, 2L};
+    long[] rets = new long[fds.length];
+    int[] errs = new int[fds.length];
+    for (int i = 0; i < fds.length; i++) {
+      rets[i] = DeviceTty.isatty(fds[i]);
+      errs[i] = DeviceErrno.get();
+    }
+    for (int i = 0; i < fds.length; i++) {
+      System.out.println("fd=" + fds[i] + " ret=" + rets[i] + " errno=" + errs[i]);
+    }
+  }
+
+  /**
+   * The shared fdReady cells (same line format as the native ProbePoll; the
+   * native badfd lines have no Java counterpart: v3 refuses unknown fds). A
+   * bad-fd write first pins errno=EBADF; fdReady preserves it, so every line
+   * shows errno=9. Capture-then-print, like the native probe.
+   */
+  private static void probeFdready() {
+    DeviceWrite.write(99L, Addr.staticBytes(OUT_MARK), 4L);
+    long p = DevicePoll.ready(0L, 0L, 0L, 0L);
+    int pe = DeviceErrno.get();
+    long w1 = DevicePoll.ready(1L, 1L, 0L, 0L);
+    int w1e = DeviceErrno.get();
+    long w2 = DevicePoll.ready(2L, 1L, 0L, 0L);
+    int w2e = DeviceErrno.get();
+    long w100 = DevicePoll.ready(0L, 0L, 100L, 0L);
+    int w100e = DeviceErrno.get();
+    System.out.println("read-fd0-poll ret=" + p + " errno=" + pe);
+    System.out.println("write-fd1-poll ret=" + w1 + " errno=" + w1e);
+    System.out.println("write-fd2-poll ret=" + w2 + " errno=" + w2e);
+    System.out.println("read-fd0-wait100 ret=" + w100 + " errno=" + w100e);
+  }
+
+  private static void probeFdreadyInterrupt() throws Exception {
+    AtomicReference<long[]> result = new AtomicReference<>();
+    Thread waiter = new Thread(() -> {
+      long r = DevicePoll.ready(0L, 0L, -1L, 0L);
+      result.set(new long[] {r, DeviceErrno.get()});
+    });
+    waiter.start();
+    Thread.sleep(200);
+    waiter.interrupt();
+    waiter.join(5000);
+    long[] got = result.get();
+    System.out.println("interrupted ret=" + got[0] + " errno=" + got[1]);
+  }
+
+  private static void probeLocale() {
+    byte[] raw = DeviceLocale.encodingBytes();
+    String name = new String(raw, 0, raw.length - 1, StandardCharsets.US_ASCII);
+    System.out.println("codeset=" + name);
+  }
+
+  private static void probeBoundThreads() {
+    // Haskell spelling (show True), matching the native ProbeThreads.
+    System.out.println("boundThreads=" + (DeviceThreads.boundThreads() ? "True" : "False"));
+  }
+}
