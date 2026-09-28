@@ -1,0 +1,25 @@
+
+=== failing-first: HELLO-DATATAG refusal->admission flip ===
+base: aa2f6892 (scratch jars from git-archive)
+tip: ca724883 (ca724883 Re-pin A1 gate for dataToTag rows (governor-reviewed oracle change per A1-3).)
+
+--- 1. same fixture bytes vs aa2f6892 jars (pre-change) ---
+ghc-jvm-compiler: DataTagTrue: refused DataTagTrue.tag#0: primop dataToTagSmall# is not supported
+compiler exit: 0
+
+--- 2. link at aa2f6892 (behavior cannot run pre-change) ---
+ghc-jvm: link refused: reachable binding DataTagTrue.tag#0 is refused: primop dataToTagSmall# is not supported
+link exit: 3
+
+--- 3. same fixture bytes vs tip jars (post-change) ---
+compiler exit: 0
+
+--- 4. new admission tests vs aa2f6892 jars: 5 red pre-change (word-lane guard is row-independent, stays green) ---
+test_arity_two_refused (test_ff_pre.DataTagAdmission.test_arity_two_refused) ... FAIL
+test_large_row_admitted (test_ff_pre.DataTagAdmission.test_large_row_admitted) ... FAIL
+test_small_row_admitted (test_ff_pre.DataTagAdmission.test_small_row_admitted) ... FAIL
+test_two_results_refused (test_ff_pre.DataTagAdmission.test_two_results_refused) ... FAIL
+test_void_arg_refused (test_ff_pre.DataTagAdmission.test_void_arg_refused) ... FAIL
+test_word_lane_arg_refused_not_miscompiled (test_ff_pre.DataTagAdmission.test_word_lane_arg_refused_not_miscompiled) ... ok
+Ran 6 tests in 13.359s
+FAILED (failures=5)

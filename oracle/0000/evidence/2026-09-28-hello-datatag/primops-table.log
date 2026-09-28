@@ -1,0 +1,52 @@
+..generate_primops: pinned primops.txt.pp not found or hash mismatch (fail closed).
+expected sha256=8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a
+tried:
+  - hash-mismatch:/tmp/primops-nopin-5vzcv1xc/bad.txt.pp:043f68103bedb6b3fafddcbcb00c0b3c8bed705a3fa299b147883fbde8720236
+obtain:
+  - Preferred: copy from a worktree that already has the pinned GHC tree at .cache/ghc-native/src/compiler/GHC/Builtin/primops.txt.pp (same rev as sources/manifest.json ghc-src).
+  - Or: nix develop --offline, then realise flake input ghc-src and copy compiler/GHC/Builtin/primops.txt.pp into primops/vendor/, updating sha256 in this file only when the pin changes.
+  - Or: git clone --branch stable-ghc-9.14 https://github.com/stable-haskell/ghc and check out rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, then copy the file.
+  - scripts/generate_primops.py and scripts/check_primops.py fail closed if no source matching this sha256 is found.
+.FF...Fgenerate_primops: unknown top-level token 'future_cpp_directive' at line 2 (fail closed; known=['addr_access_ops', 'bytearray_access_ops', 'defaults', 'haddock', 'primop', 'primtype', 'pseudoop', 'section', 'thats_all_folks'])
+..generate_primops: pinned primops.txt.pp not found or hash mismatch (fail closed).
+expected sha256=8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a
+tried:
+  - hash-mismatch:/tmp/primops-badhash-dfv_5uwi/primops.txt.pp:77ab413bb25606d30db3baf8fb1e782db5ce6b579256d08b817097f5a0330275
+obtain:
+  - Preferred: copy from a worktree that already has the pinned GHC tree at .cache/ghc-native/src/compiler/GHC/Builtin/primops.txt.pp (same rev as sources/manifest.json ghc-src).
+  - Or: nix develop --offline, then realise flake input ghc-src and copy compiler/GHC/Builtin/primops.txt.pp into primops/vendor/, updating sha256 in this file only when the pin changes.
+  - Or: git clone --branch stable-ghc-9.14 https://github.com/stable-haskell/ghc and check out rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, then copy the file.
+  - scripts/generate_primops.py and scripts/check_primops.py fail closed if no source matching this sha256 is found.
+.
+======================================================================
+FAIL: test_implemented_count_matches_names_file (tests.primops.test_primop_table.PrimopTableTests.test_implemented_count_matches_names_file)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-datatag/tests/primops/test_primop_table.py", line 226, in test_implemented_count_matches_names_file
+    self.assertEqual(len(names), gen.IMPLEMENTED_COUNT)
+AssertionError: 384 != 382
+
+======================================================================
+FAIL: test_module_gate (tests.primops.test_primop_table.PrimopTableTests.test_module_gate)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-datatag/tests/primops/test_primop_table.py", line 113, in test_module_gate
+    self.fail(proc.stdout + proc.stderr)
+AssertionError: check_primops: expected 382 implemented specs, found 384
+
+
+======================================================================
+FAIL: test_tmpdir_sibling_prefix_is_not_inside_tree (tests.primops.test_primop_table.PrimopTableTests.test_tmpdir_sibling_prefix_is_not_inside_tree)
+GATE attempt 3: ``jvm-ghc-gates/...`` must not match ``jvm-ghc``.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-datatag/tests/primops/test_primop_table.py", line 131, in test_tmpdir_sibling_prefix_is_not_inside_tree
+    self.assertEqual(
+AssertionError: 1 != 0 : sibling TMPDIR under *-gates must not trip the tree fence:
+check_primops: expected 382 implemented specs, found 384
+
+
+----------------------------------------------------------------------
+Ran 12 tests in 1.397s
+
+FAILED (failures=3)

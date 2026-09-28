@@ -1,0 +1,11 @@
+test_arity_two_refused (tests.primops.test_datatag_admission.DataTagAdmission.test_arity_two_refused) ... ok
+test_large_row_admitted (tests.primops.test_datatag_admission.DataTagAdmission.test_large_row_admitted) ... ok
+test_small_row_admitted (tests.primops.test_datatag_admission.DataTagAdmission.test_small_row_admitted) ... ok
+test_two_results_refused (tests.primops.test_datatag_admission.DataTagAdmission.test_two_results_refused) ... ok
+test_void_arg_refused (tests.primops.test_datatag_admission.DataTagAdmission.test_void_arg_refused) ... ok
+test_word_lane_arg_refused_not_miscompiled (tests.primops.test_datatag_admission.DataTagAdmission.test_word_lane_arg_refused_not_miscompiled) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 6.011s
+
+OK
