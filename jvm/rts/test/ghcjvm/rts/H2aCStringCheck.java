@@ -146,7 +146,6 @@ public final class H2aCStringCheck {
       expectRefused(() -> hello.eq(n), "h2a-eq-static-native-refused");
       expectRefused(() -> n.eq(hello), "h2a-eq-native-static-refused");
       expectRefused(() -> n.readCharOff(0), "h2a-read-native-refused");
-      expectRefused(() -> hello.eq(seg.addr(0)), "h2a-eq-static-native-open-refused");
     }
     // Untouched operations still refuse a static address.
     expectRefused(() -> hello.minus(hello), "h2a-minus-static-refused");

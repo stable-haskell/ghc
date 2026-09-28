@@ -3,9 +3,11 @@
 """Apply scripted RTS source mutations in scratch exports and assert RED.
 
 Each mutant under scripts/rts_mutations/<name>.patch is applied into
-BUILD_ROOT/mutants/<name>, built with host javac, and run against
-ghcjvm.rts.OwnershipCheck. The named FAIL substring must appear and the
-process must exit non-zero. Production sources are never modified.
+BUILD_ROOT/mutants/<name>, built with host javac, and run against its
+check class from CHECKS (default ghcjvm.rts.OwnershipCheck; the h2a-*
+mutants run against ghcjvm.rts.H2aCStringCheck). The named FAIL
+substring must appear and the process must exit non-zero. Production
+sources are never modified.
 """
 from __future__ import annotations
 
