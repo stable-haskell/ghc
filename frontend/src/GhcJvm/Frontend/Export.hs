@@ -456,7 +456,10 @@ idReps i = repsOf ("binder " ++ occOf i) (idType i)
 -- for levity polymorphism), and unknowable lanes are written as the
 -- @"lifted"@ representative. Foreign and primcall results are always
 -- concrete (Note [Foreign call results] in GHC.StgToCmm.Prim), so those
--- keep the whole-type derivation and its refusal.
+-- keep the whole-type derivation and its refusal. Closure @type_reps@ (the
+-- 'StgRhsClosure' result type, optional in the schema) omits the field when
+-- any lane is unknowable, matching the scalar rule; that also avoids the
+-- tuple panic there.
 opResultReps :: StgOp -> Type -> Ex J
 opResultReps (StgPrimOp _) ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
@@ -480,6 +483,17 @@ laneReps :: Type -> Ex [J]
 laneReps t = case typePrimRep_maybe t of
   Just rs -> mapM repJ rs
   Nothing -> pure [JStr "lifted"]
+
+-- | The @type_reps@ of a closure RHS: the exact derivation when every lane
+-- is known, omitted otherwise.
+closureTypeReps :: Type -> Ex [(String, J)]
+closureTypeReps ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
+      Nothing -> pure []
+  | otherwise = case mapM typePrimRep_maybe (laneTypes ty) of
+      Just rss -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ (concat rss)
+      Nothing -> pure []
 
 -- ---------------------------------------------------------------------------
 -- Bindings and expressions
@@ -510,9 +524,7 @@ rhs = \case
     free <- mapM useId (dVarSetElems fvs)
     as <- mapM introLocal args
     b <- expr body
-    tyReps <- case typePrimRep_maybe ty of
-      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
-      Nothing -> pure []
+    tyReps <- closureTypeReps ty
     pure . obj $
       [ ("kind", JStr "closure")
       , ("update", JStr (updName upd))
