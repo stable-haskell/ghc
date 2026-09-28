@@ -33,11 +33,22 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   The -O1 shape was verified, not assumed: the tail is still
   ``App other []`` (only the scrutinee becomes ``$wg``).
 
+- Q17 (T9-3 boundary, reviewer probe P10): ``idA a = a`` over
+  ``Addr#``. A ref-lane tail local that is not a closure must RETURN
+  raw, never ENTER. Native ``45``/``45``; JVM ``45``/``45`` on the tip
+  and on the base. Kills the always-ENTER mutant (unconditional ENTER
+  at the ``:1099`` tail-local site), which passes every other test in
+  this file but faults here with ``ENTER of non-closure`` (exit 4).
+
 The single-hunk revert mutant lives in
 ``tests/e2e/fixtures/tl9/tl9-revert.patch``: applied to a scratch export
 it must turn ``test_q14_jvm_prints_45`` RED (``ClassCastException``,
 exit 4, both levels); the X-statics work package re-runs the kill
-against q15 once q15 is green.
+against q15 once q15 is green. The single-hunk always-ENTER mutant
+lives in ``tests/e2e/fixtures/tl9/tl9-always-enter.patch``: applied to
+a scratch export it must turn ``test_q17_jvm_prints_45`` RED (``ENTER
+of non-closure: ghcjvm.rts.Addr``, exit 4, both levels) while every
+other test in this file stays green.
 """
 from __future__ import annotations
 
@@ -151,6 +162,24 @@ def assert_tail_top_var_case_shape(test: unittest.TestCase, rhs: dict, what: str
     test.assertTrue(tails, f"{what} has no tail `App {tail_var} []` of top-level {module}: {body['alts']}")
 
 
+def assert_tail_addr_local_shape(test: unittest.TestCase, rhs: dict, what: str, binder: str) -> None:
+    """Assert ``<name> = \\r [<binder>] App <binder> []`` over a ref-lane local.
+
+    The T9-3 q17 shape: a function whose body is a zero-arg tail App of
+    its own ref-lane parameter (here ``Addr#``), reaching the ``:1099``
+    tail-local site with a value that is not a closure.
+    """
+    args = rhs.get("args") or []
+    test.assertEqual(len(args), 1, f"{what} is not a single-argument function: {rhs}")
+    test.assertEqual(args[0].get("reps"), ["addr"], f"{what} argument is not Addr#: {rhs}")
+    test.assertEqual(args[0]["id"].get("name"), binder, f"{what} binds {args}, not {binder}")
+    body = rhs["body"]
+    test.assertEqual(body.get("e"), "app", f"{what} body is not an application: {body}")
+    test.assertEqual(body.get("args"), [], f"{what} body takes arguments: {body}")
+    test.assertNotIn("module", body["fun"], f"{what} tail is a top-level, not a local: {body['fun']}")
+    test.assertEqual(body["fun"].get("name"), binder, f"{what} tail is {body['fun']}, not {binder}")
+
+
 def native_output(sources: list[Path], level: str) -> bytes:
     """Build the fixture's native harness with the pinned oracle and run it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -202,6 +231,24 @@ class TailThunkResult(unittest.TestCase):
         for level in LEVELS:
             with self.subTest(level=level):
                 out = native_output([FIXTURES / "Q16" / "B.hs", FIXTURES / "Q16" / "Main.hs"], level)
+                self.assertEqual(out, b"45\n")
+
+    def test_q17_jvm_prints_45(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q17" / "Q17.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = closures_of(docs, "Q17")
+                self.assertIn("idA", rhs, "the fixture no longer binds idA")
+                assert_tail_addr_local_shape(self, rhs["idA"], "Q17.idA", "a")
+                r = launch(jar, "Q17.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "45\n")
+
+    def test_q17_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q17" / "Q17.hs", FIXTURES / "Q17" / "Main.hs"], level)
                 self.assertEqual(out, b"45\n")
 
     def test_q15_native_differential(self) -> None:
