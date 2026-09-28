@@ -24,6 +24,12 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   print a wrong value. X-statics flips this test to the ``6`` positive;
   the TL-9 fix is necessary for that flip (revert-mutant evidence is
   quoted in the TL-9 READY draft) but not sufficient here.
+
+The single-hunk revert mutant lives in
+``tests/e2e/fixtures/tl9/tl9-revert.patch``: applied to a scratch export
+it must turn ``test_q14_jvm_prints_45`` RED (``ClassCastException``,
+exit 4, both levels); the X-statics work package re-runs the kill
+against q15 once q15 is green.
 """
 from __future__ import annotations
 
