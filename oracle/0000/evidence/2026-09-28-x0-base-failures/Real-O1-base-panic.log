@@ -1,0 +1,78 @@
+/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Stack/Decode.hs:12:14: warning: [GHC-53692] [-Wdeprecated-flags]
+    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead
+   |
+12 | {-# LANGUAGE TypeInType #-}
+   |              ^^^^^^^^^^
+
+/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Stack/Decode.hs:12:14: warning: [GHC-53692] [-Wdeprecated-flags]
+    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead
+   |
+12 | {-# LANGUAGE TypeInType #-}
+   |              ^^^^^^^^^^
+
+[  1 of 227] Compiling GHC.Internal.Prim ( /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/GHC/Internal/Prim.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Prim.o )
+[  2 of 227] Compiling GHC.Internal.Types ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Types.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Types.o )
+[  3 of 227] Compiling GHC.Internal.Tuple ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Tuple.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Tuple.o )
+[  4 of 227] Compiling GHC.Internal.Data.Tuple ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Data/Tuple.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Data/Tuple.o )
+[  5 of 227] Compiling GHC.Internal.Prim.PtrEq ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Prim/PtrEq.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Prim/PtrEq.o )
+[  6 of 227] Compiling GHC.Internal.Prim.Ext ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Prim/Ext.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Prim/Ext.o )
+[  7 of 227] Compiling GHC.Internal.Prim.Exception ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Prim/Exception.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Prim/Exception.o )
+[  8 of 227] Compiling GHC.Internal.Magic.Dict ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Magic/Dict.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Magic/Dict.o )
+[  9 of 227] Compiling GHC.Internal.Magic ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Magic.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Magic.o )
+[ 10 of 227] Compiling GHC.Internal.Debug ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Debug.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Debug.o )
+[ 11 of 227] Compiling GHC.Internal.Data.Coerce ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Data/Coerce.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Data/Coerce.o )
+[ 12 of 227] Compiling GHC.Internal.CString ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/CString.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/CString.o )
+[ 13 of 227] Compiling GHC.Internal.Classes ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Classes.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Classes.o )
+[ 14 of 227] Compiling GHC.Internal.Stack.Types ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Stack/Types.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Stack/Types.o )
+[ 15 of 227] Compiling GHC.Internal.Maybe ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Maybe.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Maybe.o )
+[ 16 of 227] Compiling GHC.Internal.Bignum.Primitives ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Primitives.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Primitives.o )
+[ 17 of 227] Compiling GHC.Internal.Bignum.WordArray ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/WordArray.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/WordArray.o )
+[ 18 of 227] Compiling GHC.Internal.Bignum.BigNat[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/BigNat.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/BigNat.o-boot )
+[ 19 of 227] Compiling GHC.Internal.Bignum.Natural[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Natural.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Natural.o-boot )
+[ 20 of 227] Compiling GHC.Internal.Bignum.Integer[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Integer.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Integer.o-boot )
+[ 21 of 227] Compiling GHC.Internal.Bignum.Backend.Native ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Backend/Native.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Backend/Native.o )
+[ 22 of 227] Compiling GHC.Internal.Bignum.Backend.Selected ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Backend/Selected.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Backend/Selected.o )
+[ 23 of 227] Compiling GHC.Internal.Bignum.Backend ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Backend.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Backend.o )
+[ 24 of 227] Compiling GHC.Internal.Bignum.BigNat ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/BigNat.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/BigNat.o )
+[ 25 of 227] Compiling GHC.Internal.Bignum.Natural ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Natural.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Natural.o )
+[ 26 of 227] Compiling GHC.Internal.Bignum.Integer ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Bignum/Integer.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Bignum/Integer.o )
+[ 27 of 227] Compiling GHC.Internal.Natural ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Natural.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Natural.o )
+[ 28 of 227] Compiling GHC.Internal.Integer ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Integer.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Integer.o )
+[ 29 of 227] Compiling GHC.Internal.ByteOrder[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/ByteOrder.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/ByteOrder.o-boot )
+[ 30 of 227] Compiling GHC.Internal.Exception.Context[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Exception/Context.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Exception/Context.o-boot )
+[ 31 of 227] Compiling GHC.Internal.Exception.Type[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Exception/Type.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Exception/Type.o-boot )
+[ 32 of 227] Compiling GHC.Internal.IO[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/IO.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/IO.o-boot )
+[ 33 of 227] Compiling GHC.Internal.IO.Handle.Types[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/IO/Handle/Types.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/IO/Handle/Types.o-boot )
+[ 34 of 227] Compiling GHC.Internal.Enum[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Enum.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Enum.o-boot )
+[ 35 of 227] Compiling GHC.Internal.Exception[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Exception.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Exception.o-boot )
+[ 36 of 227] Compiling GHC.Internal.Err ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Err.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Err.o )
+[ 37 of 227] Compiling GHC.Internal.Num[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Num.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Num.o-boot )
+[ 38 of 227] Compiling GHC.Internal.Real[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Real.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Real.o-boot )
+[ 39 of 227] Compiling GHC.Internal.Base ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Base.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Base.o )
+[ 40 of 227] Compiling GHC.Internal.Stack[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Stack.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Stack.o-boot )
+[ 41 of 227] Compiling GHC.Internal.Data.Version[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Data/Version.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Data/Version.o-boot )
+[ 42 of 227] Compiling GHC.Internal.Unicode.Version ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Unicode/Version.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Unicode/Version.o )
+[ 43 of 227] Compiling GHC.Internal.IO.Exception[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/IO/Exception.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/IO/Exception.o-boot )
+[ 44 of 227] Compiling GHC.Internal.IO.Handle.Text[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/IO/Handle/Text.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/IO/Handle/Text.o-boot )
+[ 45 of 227] Compiling GHC.Internal.Num ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Num.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Num.o )
+[ 46 of 227] Compiling GHC.Internal.Data.Maybe ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Data/Maybe.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Data/Maybe.o )
+[ 47 of 227] Compiling GHC.Internal.List ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/List.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/List.o )
+[ 48 of 227] Compiling GHC.Internal.Show ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Show.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Show.o )
+[ 49 of 227] Compiling GHC.Internal.Debug.Trace[boot] ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Debug/Trace.hs-boot, /tmp/x0/r2/Real-O1/out/GHC/Internal/Debug/Trace.o-boot )
+[ 50 of 227] Compiling GHC.Internal.Text.Show ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Text/Show.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Text/Show.o )
+[ 51 of 227] Compiling GHC.Internal.Data.NonEmpty ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Data/NonEmpty.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Data/NonEmpty.o )
+[ 52 of 227] Compiling GHC.Internal.Control.Monad.Fail ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Control/Monad/Fail.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Control/Monad/Fail.o )
+[ 53 of 227] Compiling GHC.Internal.Float.RealFracMethods ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Float/RealFracMethods.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Float/RealFracMethods.o )
+[ 54 of 227] Compiling GHC.Internal.Float.ConversionUtils ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Float/ConversionUtils.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Float/ConversionUtils.o )
+[ 55 of 227] Compiling GHC.Internal.Char ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Char.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Char.o )
+[ 56 of 227] Compiling GHC.Internal.Enum ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Enum.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Enum.o )
+[ 57 of 227] Compiling GHC.Internal.Real ( /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-internal/src/GHC/Internal/Real.hs, /tmp/x0/r2/Real-O1/out/GHC/Internal/Real.o )
+<no location info>: error:
+    panic! (the 'impossible' happened)
+  GHC version 9.14:
+	mkSeqs shouldn't use the type arg
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+
+rc=1

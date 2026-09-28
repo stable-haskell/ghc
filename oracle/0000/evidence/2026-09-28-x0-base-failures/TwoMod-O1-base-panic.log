@@ -1,0 +1,10 @@
+[1 of 2] Compiling X0StrictLib      ( X0StrictLib.hs, /tmp/x0/r1/TwoMod-O1v1/out/X0StrictLib.o )
+<no location info>: error:
+    panic! (the 'impossible' happened)
+  GHC version 9.14:
+	mkSeqs shouldn't use the type arg
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+
+rc=1

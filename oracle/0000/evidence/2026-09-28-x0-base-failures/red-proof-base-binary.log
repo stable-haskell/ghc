@@ -1,0 +1,46 @@
+test_ill_typed_module_fails_with_exit_1_and_no_document (test_frontend_strictcon.AdjacentNegatives.test_ill_typed_module_fails_with_exit_1_and_no_document) ... ok
+test_missing_module_fails_with_no_document (test_frontend_strictcon.AdjacentNegatives.test_missing_module_fails_with_no_document) ... ok
+test_tuple_tagged_and_lazy_shapes_export (test_frontend_strictcon.AdjacentPositives.test_tuple_tagged_and_lazy_shapes_export) ... ok
+test_jvm_agrees_with_native_at_both_levels (test_frontend_strictcon.StrictConDifferential.test_jvm_agrees_with_native_at_both_levels) ... ok
+test_reproducer_exports_at_both_levels (test_frontend_strictcon.StrictConRegression.test_reproducer_exports_at_both_levels) ... 
+  test_reproducer_exports_at_both_levels (test_frontend_strictcon.StrictConRegression.test_reproducer_exports_at_both_levels) (level='-O0') ... FAIL
+  test_reproducer_exports_at_both_levels (test_frontend_strictcon.StrictConRegression.test_reproducer_exports_at_both_levels) (level='-O1') ... FAIL
+
+======================================================================
+FAIL: test_reproducer_exports_at_both_levels (test_frontend_strictcon.StrictConRegression.test_reproducer_exports_at_both_levels) (level='-O0')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-x0-frontend-fix/tests/e2e/test_frontend_strictcon.py", line 116, in test_reproducer_exports_at_both_levels
+    self.assertEqual(r.returncode, 0, f"frontend failed:\n{r.stderr}")
+AssertionError: 1 != 0 : frontend failed:
+<no location info>: error:
+    panic! (the 'impossible' happened)
+  GHC version 9.14:
+	mkSeqs shouldn't use the type arg
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+
+
+
+======================================================================
+FAIL: test_reproducer_exports_at_both_levels (test_frontend_strictcon.StrictConRegression.test_reproducer_exports_at_both_levels) (level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-x0-frontend-fix/tests/e2e/test_frontend_strictcon.py", line 116, in test_reproducer_exports_at_both_levels
+    self.assertEqual(r.returncode, 0, f"frontend failed:\n{r.stderr}")
+AssertionError: 1 != 0 : frontend failed:
+<no location info>: error:
+    panic! (the 'impossible' happened)
+  GHC version 9.14:
+	mkSeqs shouldn't use the type arg
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+
+
+
+----------------------------------------------------------------------
+Ran 5 tests in 30.906s
+
+FAILED (failures=2)

@@ -1,0 +1,9 @@
+<no location info>: error:
+    panic! (the 'impossible' happened)
+  GHC version 9.14:
+	mkSeqs shouldn't use the type arg
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+
+rc=1
