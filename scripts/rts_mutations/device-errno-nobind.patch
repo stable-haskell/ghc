@@ -10,5 +10,5 @@
 +    // MUTANT: device-errno-nobind -- never bind the fiber (DeviceCheck).
 +    return BOUND.get();
    }
- 
+
    /** Restore the binding saved by {@link #bindFiber}. Touches no Fiber field. */
