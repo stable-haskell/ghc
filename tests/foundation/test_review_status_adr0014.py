@@ -29,22 +29,23 @@ class ReviewStatusClockTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("TREE_STOP = 200", text)
         self.assertIn("MODULE_STOP = 50", text)
-        self.assertIn("MODULE_CLOCK_START", text)
+        self.assertIn("module clock baseline: {last_tag}", text)
         self.assertIn("review-stop-waiver.json", text)
         # Old tree-wide-50 stop must not remain as the sole gate.
         self.assertNotIn("if n >= 50:", text)
 
-    def test_waiver_file_is_active_and_bounded(self) -> None:
+    def test_waiver_file_records_expiry_at_review_1751(self) -> None:
         path = ROOT / "state" / "review-stop-waiver.json"
         self.assertTrue(path.is_file())
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertTrue(data["active"])
+        self.assertFalse(data["active"])
+        self.assertEqual(data["expired_by"], "review-1751")
         self.assertEqual(data["since_review_tag"], "review-1421")
         self.assertTrue(data["no_wave_2_before_expiry"])
         self.assertIn("UNTRUSTED", data["audit_input"]["trust"])
 
-    def test_live_review_status_exits_zero_under_waiver(self) -> None:
-        """On this tree the event trigger is due; waiver must keep exit 0."""
+    def test_live_review_status_exits_zero_after_review_tag(self) -> None:
+        """After review-1751 the numeric clocks are inside the new interval."""
         proc = subprocess.run(
             [sys.executable, str(SCRIPT)],
             cwd=ROOT,
@@ -52,9 +53,11 @@ class ReviewStatusClockTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("review-stop waiver ACTIVE", proc.stdout)
-        self.assertIn("REVIEW DUE (waived", proc.stdout)
+        self.assertIn("last review tag: review-1751", proc.stdout)
+        self.assertIn("module clock baseline: review-1751", proc.stdout)
+        self.assertNotIn("review-stop waiver ACTIVE", proc.stdout)
         self.assertNotIn("stop feature work", proc.stderr)
+        self.assertNotIn("REVIEW REQUIRED", proc.stderr)
 
     def test_waiver_expires_when_review_tag_moves(self) -> None:
         rs = _load_review_status()

@@ -22,8 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# WAVE0-CLOSE-7a012aa4: "Per-module review clocks start at 7a012aa4".
-MODULE_CLOCK_START = "7a012aa4"
+# The interval that began at WAVE0-CLOSE 7a012aa4 closed when review-1751
+# was created. Module clocks use the same range as the tree-wide clock:
+# commits since the last review-* tag.
 
 # Code / gate modules counted toward the per-module 50. Evidence trees
 # (oracle/) are deliberately excluded — they are not code modules under ADR 0014.
@@ -127,17 +128,8 @@ def main() -> int:
         print(f"last review tag: {last_tag}")
         print(f"commits since review (tree-wide): {tree_n}")
         since_for_events = last_tag
-        module_range = f"{MODULE_CLOCK_START}..HEAD"
-        # If the module clock start is not an ancestor (shallow / odd clone),
-        # fall back to the last review tag so we still measure something.
-        if run("git", "merge-base", "--is-ancestor", MODULE_CLOCK_START, "HEAD").returncode != 0:
-            module_range = f"{last_tag}..HEAD"
-            print(
-                f"module clock baseline {MODULE_CLOCK_START} not an ancestor; "
-                f"using {last_tag}"
-            )
-        else:
-            print(f"module clock baseline: {MODULE_CLOCK_START}")
+        module_range = f"{last_tag}..HEAD"
+        print(f"module clock baseline: {last_tag}")
     else:
         last_tag = None
         tree_n = rev_count("HEAD")
