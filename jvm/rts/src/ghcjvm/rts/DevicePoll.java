@@ -23,7 +23,10 @@ import java.io.IOException;
  *       up to {@code msecs} ({@code msecs < 0} waits until ready). An
  *       EOF/closed stdin (e.g. {@code /dev/null}, where {@code available()}
  *       is 0 at end of input) answers 0 where C answers 1 (documented
- *       boundary, pinned by a marked test).</li>
+ *       boundary, pinned by a marked test). {@code msecs < 0} on an EOF
+ *       stdin never returns: {@code available()} stays 0 at end of input,
+ *       where native answers 1 at once. Hello never waits infinitely on
+ *       stdin, so v3 leaves the wait unbounded.</li>
  *   <li>Read-poll of fd 1/2 and write-poll of fd 0 are loud faults: C answers
  *       there vary by object kind and v3 refuses rather than emulates.</li>
  * </ul>
@@ -45,9 +48,12 @@ public final class DevicePoll {
    * @param fd file descriptor; only 0, 1 and 2 are this row
    * @param write nonzero to poll for writing, zero to poll for reading
    * @param msecs wait budget; 0 polls once, negative waits until ready
+   *     (never returns on EOF stdin)
    * @param isSock ignored (the POSIX C branch ignores it too)
    * @return 1 ready, 0 not ready, -1 with EINTR when interrupted. errno is
-   *     preserved on 1 and 0, matching C.
+   *     preserved on 1 and 0, matching C. (C instead retries poll on EINTR
+   *     and never surfaces it; v3 surfaces the host interrupt. See the
+   *     allowlist row.)
    */
   public static long ready(long fd, long write, long msecs, long isSock) {
     if (fd != 0L && fd != 1L && fd != 2L) {
@@ -90,6 +96,9 @@ public final class DevicePoll {
     }
   }
 
+  // Wall-clock millis, not nanoTime: Hello waits are short bounded probes
+  // and scheduling jitter is tolerated by design (answers, not latency,
+  // are asserted).
   private static long deadlineAfter(long msecs) {
     long now = System.currentTimeMillis();
     if (msecs > Long.MAX_VALUE - now) {

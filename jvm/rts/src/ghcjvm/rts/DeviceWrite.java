@@ -14,8 +14,9 @@ import java.util.Arrays;
  * descriptor is 1, or to {@link FileDescriptor#err} when it is 2. Never
  * {@code System.out}/{@code System.err}. Never {@code java.nio.charset}.
  * Returns the count as {@code Int#}: there are no short writes (the host
- * stream takes all bytes or throws). A descriptor other than 1 or 2, or a
- * host {@link IOException} (closed stream), returns -1 with
+ * stream takes all bytes or throws). A descriptor other than 1 or 2 --
+ * including fd 0, where a native write may succeed when the descriptor is
+ * writable -- or any host {@link IOException} returns -1 with
  * {@link DeviceErrno#EBADF}. A successful call preserves the device errno,
  * matching C. An address that is neither STATIC nor NATIVE, or a count past
  * the payload/segment, is a loud fault. A write that would block the host
