@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35598,
-      "sha256": "4e5d6223a79e2cf0c682239ad24e80ed9522f632cffad37d69954916880ea69a"
+      "bytes": 35800,
+      "sha256": "575d4b98a56ea6e2fe99c27c0187ac2b99d872b1d7b4b59af717a36d49184f62"
     },
     {
       "path": "README.md",
@@ -57116,8 +57116,8 @@
     },
     {
       "path": "state/review-stop-waiver.json",
-      "bytes": 617,
-      "sha256": "1dec40a75823ab66ae19b80ef2f96f2c7f2c78952e273c91328da088ee3e0a72"
+      "bytes": 645,
+      "sha256": "aef6c7badc93d84dbdbe1c5647715995c5b6149225d04f926f9589f8e1fa2ef8"
     },
     {
       "path": "tests/bench/test_harness_smoke.py",
@@ -57861,8 +57861,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7357,
-      "sha256": "9ed4496db056f42a20001905ba3caa8656efdcaf9a7c3e3dc81116a9b71c2dfe"
+      "bytes": 7367,
+      "sha256": "edbfb5eef57d58fb144e3b2b1e0482a40a36817508756f716a44f8969694a769"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
