@@ -46,6 +46,14 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   DT-2 probe consumes through ``dataToTag#``, which is not implemented
   on this tree (HELLO-DATATAG is not integrated); re-run that probe
   once it lands.
+- Q19 (T9-2 DT-3 case-twin, reviewer TQ3Case): ``mkBad`` raises under
+  ``catch#``, twice, consumed by ``case``. Native ``4747``/``4747``;
+  JVM ``4747``/``4747`` on the tip. RED without the ``:1107`` guard at
+  -O1 only (the exception is silently lost: ``101``); GREEN without
+  the ``:1099`` guard at both levels and without the ``:1107`` guard
+  at -O0. The verbatim DT-3 probe consumes through ``dataToTag#``,
+  which is not implemented on this tree (HELLO-DATATAG is not
+  integrated); re-run that probe once it lands.
 
 The single-hunk revert mutant lives in
 ``tests/e2e/fixtures/tl9/tl9-revert.patch``: applied to a scratch export
@@ -187,6 +195,57 @@ def assert_tail_addr_local_shape(test: unittest.TestCase, rhs: dict, what: str, 
     test.assertEqual(body["fun"].get("name"), binder, f"{what} tail is {body['fun']}, not {binder}")
 
 
+def assert_raise_caf_tail_shape(test: unittest.TestCase, rhs_all: dict[str, dict], what: str,
+                                worker: str, caf: str, module: str) -> None:
+    """Assert ``<worker> = \\r [n] case n of {0# -> App <caf> []}`` with a ``raise#`` CAF.
+
+    The T9-2 q19 -O1 shape: the worker/wrapper split floats the branch
+    that raises into the CAF ``<caf>``, and the ``0#`` alternative of the
+    tail case is a zero-arg App of that top-level thunk, reaching the
+    ``:1107`` tail top-level site.
+    """
+    test.assertIn(worker, rhs_all, f"{what} no longer binds {worker}")
+    body = rhs_all[worker]["body"]
+    test.assertEqual(body.get("e"), "case", f"{what} {worker} body is not a case: {body}")
+    zero = [a["rhs"] for a in body["alts"]
+            if a["con"].get("c") == "lit" and a["con"].get("lit", {}).get("value") == "0"]
+    test.assertEqual(len(zero), 1, f"{what} {worker} has no single 0# alternative: {body['alts']}")
+    alt = zero[0]
+    test.assertEqual(alt.get("e"), "app", f"{what} {worker} 0# branch is not an application: {alt}")
+    test.assertEqual(alt.get("args"), [], f"{what} {worker} 0# branch takes arguments: {alt}")
+    test.assertEqual(alt["fun"].get("module"), module, f"{what} {worker} 0# branch is not top-level: {alt['fun']}")
+    test.assertEqual(alt["fun"].get("name"), caf, f"{what} {worker} 0# branch is {alt['fun']}, not {caf}")
+    test.assertIn(caf, rhs_all, f"{what} no longer binds the {caf} CAF")
+    caf_rhs = rhs_all[caf]
+    test.assertEqual(caf_rhs.get("args"), [], f"{what} {caf} is not a thunk: {caf_rhs}")
+    test.assertEqual((caf_rhs["body"].get("op") or {}).get("name"), "raise#",
+                     f"{what} {caf} body is not raise#: {caf_rhs['body']}")
+
+
+def assert_inline_raise_shape(test: unittest.TestCase, rhs_all: dict[str, dict], what: str, fun: str) -> None:
+    """Assert ``<fun> = \\r [n] case n of {0# -> <raise, inline>}`` with no floated CAF.
+
+    The T9-2 q19 -O0 shape: the ``raise#`` stays inline in the ``0#``
+    branch, so the ``:1107`` tail top-level site is not reached at this
+    level (the ``:1107`` revert stays green here).
+    """
+    test.assertIn(fun, rhs_all, f"{what} no longer binds {fun}")
+    body = rhs_all[fun]["body"]
+    test.assertEqual(body.get("e"), "case", f"{what} {fun} body is not a case: {body}")
+    zero = [a["rhs"] for a in body["alts"]
+            if a["con"].get("c") == "lit" and a["con"].get("lit", {}).get("value") == "0"]
+    test.assertEqual(len(zero), 1, f"{what} {fun} has no single 0# alternative: {body['alts']}")
+
+    def has_raise(node: object) -> bool:
+        if isinstance(node, dict):
+            return (node.get("op") or {}).get("name") == "raise#" or any(has_raise(v) for v in node.values())
+        if isinstance(node, list):
+            return any(has_raise(v) for v in node)
+        return False
+
+    test.assertTrue(has_raise(zero[0]), f"{what} {fun} 0# branch has no inline raise#: {zero[0]}")
+
+
 def native_output(sources: list[Path], level: str) -> bytes:
     """Build the fixture's native harness with the pinned oracle and run it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -275,6 +334,26 @@ class TailThunkResult(unittest.TestCase):
             with self.subTest(level=level):
                 out = native_output([FIXTURES / "Q18" / "Q18.hs", FIXTURES / "Q18" / "Main.hs"], level)
                 self.assertEqual(out, b"85\n")
+
+    def test_q19_jvm_prints_4747(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q19" / "Q19.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = closures_of(docs, "Q19")
+                if level == "-O1":
+                    assert_raise_caf_tail_shape(self, rhs, "Q19", "$wmkBad", "lvl1", "Q19")
+                else:
+                    assert_inline_raise_shape(self, rhs, "Q19", "mkBad")
+                r = launch(jar, "Q19.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "4747\n")
+
+    def test_q19_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q19" / "Q19.hs", FIXTURES / "Q19" / "Main.hs"], level)
+                self.assertEqual(out, b"4747\n")
 
     def test_q15_native_differential(self) -> None:
         for level in LEVELS:
