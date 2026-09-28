@@ -57581,8 +57581,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 30760,
-      "sha256": "87c356f5329227b57ffe10d89d2daef8839342578fc56ddf584ed3ea8ce3597f"
+      "bytes": 31235,
+      "sha256": "cdc4bbb309089c30087cde021a73d223b510e5e5306db25a70741f169c1994b7"
     },
     {
       "path": "tests/foundation/test_oracle.py",
