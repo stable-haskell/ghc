@@ -1,0 +1,17 @@
+warning: Git tree '/private/tmp/w71-red' is dirty
+ok BH-1 fault: waiter parks
+FAIL BH-1 fault: owner fault reverts and wakes: step=true state=1 blockedOn=ghcjvm.rts.Thunk@135fbaa4
+FAIL BH-1 fault: waiter completes with shared value: state=BLOCKED r0=ghcjvm.rts.Thunk@135fbaa4
+ok BH-1 catch: waiter parks
+ghc-jvm: fault: java.lang.RuntimeException: bh1-catch-boom
+ok BH-1 catch: exception reverts and wakes
+ok BH-1 catch: waiter completes with shared value
+ok BH-2 publish: waiter parks
+ok BH-2 publish: no foreign r0 clobber
+ok BH-2 revert: waiter parks
+ok BH-2 revert: no foreign r0 clobber
+ok BH-6 nested: async packages two ApStacks
+ok BH-6 nested: re-forcing outer re-enters inner
+ok hello-share: owner publishes
+ok hello-share: waiter obtains shared indirectee
+failed: [BH-1 fault: owner fault reverts and wakes, BH-1 fault: waiter completes with shared value]
