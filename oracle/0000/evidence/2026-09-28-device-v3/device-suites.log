@@ -1,0 +1,53 @@
+test_threaded_profile_matches (tests.conformance.test_device_v3_native.BoundThreadsDifferential.test_threaded_profile_matches) ... ok
+test_badfd_write_then_get_matches (tests.conformance.test_device_v3_native.ErrnoDifferential.test_badfd_write_then_get_matches) ... ok
+test_data_pipe_matches (tests.conformance.test_device_v3_native.FdReadyDifferential.test_data_pipe_matches) ... ok
+test_devnull_stdin_eof_boundary (tests.conformance.test_device_v3_native.FdReadyDifferential.test_devnull_stdin_eof_boundary) ... ok
+test_empty_pipe_matches (tests.conformance.test_device_v3_native.FdReadyDifferential.test_empty_pipe_matches) ... /nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 80496 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3/tests/conformance/test_device_v3_native.py:316: ResourceWarning: unclosed file <_io.BufferedReader name=3>
+  writer = self.empty_pipe()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 80521 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3/tests/conformance/test_device_v3_native.py:321: ResourceWarning: unclosed file <_io.BufferedReader name=4>
+  writer2 = self.empty_pipe()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 80549 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/case.py:589: ResourceWarning: unclosed file <_io.BufferedReader name=5>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 80588 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_native_badfd_cells_documented (tests.conformance.test_device_v3_native.FdReadyDifferential.test_native_badfd_cells_documented) ... ok
+test_mixed_redirection_boundary (tests.conformance.test_device_v3_native.IsattyDifferential.test_mixed_redirection_boundary) ... /nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/subprocess.py:822: ResourceWarning: unclosed file <_io.BufferedReader name=3>
+  _cleanup()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_piped_fds_match (tests.conformance.test_device_v3_native.IsattyDifferential.test_piped_fds_match) ... ok
+test_pty_fds_match (tests.conformance.test_device_v3_native.IsattyDifferential.test_pty_fds_match) ... ok
+test_codeset_matches_across_locale_environments (tests.conformance.test_device_v3_native.LocaleDifferential.test_codeset_matches_across_locale_environments) ... ok
+test_fd_routing_bytes_and_errno_match (tests.conformance.test_device_v3_native.WriteDifferential.test_fd_routing_bytes_and_errno_match) ... ok
+test_c_signatures_match_the_pinned_ghc_source (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_c_signatures_match_the_pinned_ghc_source) ... ok
+test_every_row_has_the_six_required_fields (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_every_row_has_the_six_required_fields) ... ok
+test_h1_row_carried_unchanged (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_h1_row_carried_unchanged) ... ok
+test_java_classes_exist (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_java_classes_exist) ... ok
+test_new_rows_point_at_device_shims_and_pending_census_labels (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_new_rows_point_at_device_shims_and_pending_census_labels) ... ok
+test_profile_names_every_inv_comp_003_axis (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_profile_names_every_inv_comp_003_axis) ... ok
+test_test_fields_name_real_tests (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_test_fields_name_real_tests) ... ok
+test_version_is_3 (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_version_is_3) ... ok
+test_bad_n_exits_2 (tests.conformance.test_device_v3_launcher.LauncherExit.test_bad_n_exits_2) ... ok
+test_device_check_is_green (tests.conformance.test_device_v3_launcher.LauncherExit.test_device_check_is_green) ... ok
+test_missing_jar_exits_5 (tests.conformance.test_device_v3_launcher.LauncherExit.test_missing_jar_exits_5) ... ok
+test_no_args_exits_2_with_usage (tests.conformance.test_device_v3_launcher.LauncherExit.test_no_args_exits_2_with_usage) ... ok
+test_unknown_option_exits_2 (tests.conformance.test_device_v3_launcher.LauncherExit.test_unknown_option_exits_2) ... ok
+
+----------------------------------------------------------------------
+Ran 24 tests in 69.939s
+
+OK

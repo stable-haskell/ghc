@@ -1,0 +1,24 @@
+test_baseline_device_check_is_green (tests.conformance.test_device_v3_mutations.DeviceMutations.test_baseline_device_check_is_green) ... ok
+test_mutant_table_is_not_empty (tests.conformance.test_device_v3_mutations.DeviceMutations.test_mutant_table_is_not_empty) ... ok
+test_patches_are_single_hunk_and_slice_local (tests.conformance.test_device_v3_mutations.DeviceMutations.test_patches_are_single_hunk_and_slice_local) ... ok
+test_red_device_boundthreads_false (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_boundthreads_false)
+Mutant device-boundthreads-false goes RED with 'FAIL boundthreads: threaded profile'. ... ok
+test_red_device_errno_zero (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_errno_zero)
+Mutant device-errno-zero goes RED with 'FAIL errno: thread-local'. ... ok
+test_red_device_exit_noflush (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_exit_noflush)
+Mutant device-exit-noflush goes RED with 'FAIL exit: hsExit flushes stdout and stderr'. ... ok
+test_red_device_fdready_write_zero (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_fdready_write_zero)
+Mutant device-fdready-write-zero goes RED with 'FAIL fdready: write-poll fd1 answers 1'. ... ok
+test_red_device_isatty_pipe_tty (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_isatty_pipe_tty)
+Mutant device-isatty-pipe-tty goes RED with 'FAIL isatty: piped fds answer 0 with ENOTTY'. ... ok
+test_red_device_locale_ascii (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_locale_ascii)
+Mutant device-locale-ascii goes RED with 'FAIL locale: NUL-terminated UTF-8'. ... ok
+test_red_device_write_badfd_errno (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_write_badfd_errno)
+Mutant device-write-badfd-errno goes RED with 'FAIL write: bad fd returns -1 with EBADF'. ... ok
+test_red_device_write_route_fd2 (tests.conformance.test_device_v3_mutations.DeviceMutations.test_red_device_write_route_fd2)
+Mutant device-write-route-fd2 goes RED with 'FAIL write: fd2 bytes reach stderr'. ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 157.176s
+
+OK

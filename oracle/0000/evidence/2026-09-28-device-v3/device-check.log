@@ -1,0 +1,34 @@
+ok errno: fresh thread starts 0
+ok errno: thread-local (B reads 0 while A holds EBADF)
+ok write: bad fd returns -1 with EBADF
+ok write: success preserves errno
+ok write: count past payload is a loud fault
+ok write: non-static/native Addr is a loud fault
+ok write: fd1 bytes and report reach stdout
+ok write: fd2 bytes reach stderr
+ok write: NATIVE zero write returns 0
+ok write: NATIVE overrun is a loud fault
+ok write: NATIVE closed owner is a loud fault
+ok write: NATIVE bytes reach fd1
+ok write: NATIVE bytes reach fd2
+ok isatty: bad fd answers 0 with EBADF
+ok isatty: piped fds answer 0 with ENOTTY
+ok fdready: write-poll fd1 answers 1
+ok fdready: write-poll fd2 answers 1
+ok fdready: unknown fd is a loud fault
+ok fdready: read-poll fd1 is a loud fault
+ok fdready: write-poll fd0 is a loud fault
+ok fdready: empty pipe answers 0, writable fds 1
+ok fdready: data pipe answers 1
+ok fdready: interrupt answers -1 with EINTR
+ok locale: NUL-terminated UTF-8
+ok locale: fresh copy per call
+ok boundthreads: threaded profile
+ok exit: usage path returns 2 with usage on stderr
+ok exit: missing jar returns 5 with diagnostic on stderr
+ok exit: bad N returns 2 with diagnostic on stderr
+ok exit: uncaught Haskell returns 1 with report on stderr
+ok exit: fault returns 4 with diagnostic on stderr
+ok exit: DONE prints the result and returns 0
+ok exit: hsExit returns the status unchanged
+ok exit: hsExit flushes stdout and stderr
