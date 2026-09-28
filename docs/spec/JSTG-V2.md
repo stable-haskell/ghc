@@ -26,6 +26,20 @@ binder whose unit or module differs from the document, including an ordinal
 on `:Main.main`, a unit other than `main`, a name other than `main`, module
 `Main`, and a second `:Main.main`.
 
+**Revision 2 — 2026-09-29 — V6.6 result type constructors.** An `op`
+expression whose primop result type is an enumeration type carries
+`result_tycon`, the `TYCON` identity of that type (§6 table row, V6.1,
+V6.6). A type constructor is used when it is named by `result_tycon`
+(V9.2), and the §10 `StgOpApp` row exports the result type there.
+Authority: ADR 0017 over operator decision
+`OPERATOR-DECISION-TAGTOENUM-2026-09-29` items 1–2. A reader must accept
+the field exactly on enumeration-result `op` sites and must still refuse
+every document that lacks it there (including every pre-Revision 2
+document with such a site), carries it on a non-enumeration result,
+names an unknown or non-enumeration type constructor, or applies
+`tagToEnum#` to an out-of-range tag at runtime (thrown error,
+target-defined; see V6.6).
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
@@ -227,7 +241,7 @@ An expression `EXPR` is an object with key `e`:
 | `app` | `fun` (binding identity), `args` (array of `ARG`) |
 | `lit` | `lit` (`LIT`) |
 | `con` | `con` (constructor identity), `args` (array of `ARG`), `arg_reps` (array of `REPS`) |
-| `op` | `op` (`OP`), `args` (array of `ARG`), `result_reps` (`REPS`) |
+| `op` | `op` (`OP`), `args` (array of `ARG`), `result_reps` (`REPS`), and optionally `result_tycon` (`TYCON`, V6.6) |
 | `case` | `scrut` (`EXPR`), `binder` (`BINDER`), `alt_type` (`ALTTYPE`), `alts` (array of `ALT`) |
 | `let` | `rec` (boolean), `binds` (array of `{"binder": BINDER, "rhs": RHS}`), `body` (`EXPR`) |
 | `let-no-escape` | as `let` |
@@ -264,6 +278,35 @@ every `data` alternative names a constructor of that type constructor. Under
 
 **V6.5 — let groups.** A non-recursive `let` or `let-no-escape` has exactly one
 element in `binds`.
+
+**V6.6 — result type constructors (Revision 2).** A primop result type is
+an enumeration type when its head is a `TyCon` all of whose constructors
+are nullary. `tagToEnum#` is the only such primop in the pinned GHC; the
+rules below are stated generally.
+
+- The frontend MUST emit `result_tycon` on an `op` expression exactly
+  when the `StgOpApp` result type is an enumeration type, with the
+  `TYCON` identity of that type's head. It MUST NOT emit the key
+  otherwise — not on `primcall` or `foreign` operations, and not on a
+  `primop` whose result is not an enumeration.
+- The validator MUST refuse an `op` expression that carries
+  `result_tycon` unless its `op` is `{"k": "primop"}`. It MUST refuse a
+  `tagToEnum#` `op` expression — the only enumeration-result primop in
+  the pinned GHC — that lacks `result_tycon`, including every
+  pre-Revision 2 document with such a site: a missing field is never
+  defaulted. It MUST refuse a `result_tycon` that names no entry
+  of `tycons` (V9.2), or that names an entry any of whose constructors
+  takes fields. `TYCON` identity shape follows §3 and V3.1.
+- The reader MUST resolve the result value through the named type
+  constructor's `tycons` entry and the matching `constructors` entries
+  (V9.1, V9.3): tag *t* denotes the constructor with `"tag": t`.
+- Out-of-range rule: a `tagToEnum#` application whose tag argument is
+  outside the constructor range of the named result type constructor
+  MUST fail closed with a thrown error. The error's class and message
+  are target-defined in the compatibility profile. SHOULD: the profile
+  SHOULD record the concrete error so differential runs can match on it
+  rather than on native GHC, where the case is undefined and `-O0` and
+  `-O1` differ.
 
 ## 7. Arguments and literals
 
@@ -311,8 +354,9 @@ the type, described or not.
 `id`, without duplicates. An entry is `{"constructors": [{"id": CONSTRUCTOR,
 "tag": number}, …], "id": TYCON}`, with tags 1, 2, …, n in order. Every type
 constructor identity used in the document appears. A type constructor is used
-when it is the `tycon` of an `alg` alternative type or of a `constructors`
-entry. An entry that nothing uses is allowed.
+when it is the `tycon` of an `alg` alternative type, of a `constructors`
+entry, or named by an `op` expression's `result_tycon` (Revision 2, V6.6).
+An entry that nothing uses is allowed.
 
 **V9.3 — agreement.** A constructor entry's `tycon` lists that constructor with
 the same `tag`.
@@ -346,7 +390,7 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `StgLit` | `lit` |
 | `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (always empty in codegen-input STG, V6.2) |
 | `StgConApp` `ConstructorNumber` | dropped: as for `StgRhsCon` |
-| `StgOpApp` operation, arguments, result type | `op`, `args`, `result_reps` |
+| `StgOpApp` operation, arguments, result type | `op`, `args`, `result_reps`, and `result_tycon` when the result type is an enumeration (Revision 2, V6.6) |
 | `StgCase` | `case` |
 | `StgLet`, `StgLetNoEscape` | `let`, `let-no-escape`; the extension field is empty in the codegen pass |
 | `StgTick` | `tick`, kind only (feature `ticks`) |
