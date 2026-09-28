@@ -13,7 +13,7 @@
   "measured_on": {
     "os": "Darwin arm64 (aarch64-apple-darwin)",
     "oracle": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O1 -threaded",
-    "errno_note": "EBADF=9, ENOTTY=25, EINTR=4 agree on Linux and Darwin; locale row re-measure per profile"
+    "errno_note": "EBADF=9, ENOTTY=25, EINTR=4, EPIPE=32, ENOSPC=28 agree on Linux and Darwin; EAGAIN is 11 on Linux, 35 on Darwin; locale row re-measure per profile"
   },
   "rows": [
     {
@@ -47,8 +47,8 @@
       "jstg_label": null,
       "jstg_label_status": "pending-D-census: run the pinned frontend over ghc-internal; expected pattern ghczuwrapperZC<unique>ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZC<wrapper>. No reader admits this row until the label is pinned.",
       "java": "ghcjvm.rts.DeviceWrite.write(long fd, Object addr, long count)",
-      "java_behaviour": "fd 1 writes count bytes to FileDescriptor.out; fd 2 writes count bytes to FileDescriptor.err. Never System.out/System.err. Never java.nio.charset. addr must be a STATIC Addr (expression/top-level literal bytes) or a NATIVE Addr (live NativeSegment owner, offset+count inside the segment); anything else, or a count past the payload/segment, is a loud fault. Returns count as Int# (no short writes: the host stream takes all bytes or throws). Any host IOException returns -1 with EBADF (on a live Hello stdio the only failure is a closed stream). fd 0 (and any fd other than 1 or 2) is refused with -1/EBADF although a native write(2) to fd 0 may succeed when the descriptor is writable: v3 routes only Hello's stdout/stderr and refuses the rest rather than probing host writability. Safe and unsafe rows share this implementation; a write that would block the host thread (full pipe) is a version-3 boundary (Hello writes less than pipe capacity).",
-      "errno_mapping": "Preserved on success (matches C: a successful write leaves errno untouched; proven by the bad-first differential where errno stays EBADF across successful fd-1/fd-2 writes). EBADF with -1 on a bad fd or a host IOException. Loud faults set nothing.",
+      "java_behaviour": "fd 1 writes count bytes to FileDescriptor.out; fd 2 writes count bytes to FileDescriptor.err. Never System.out/System.err. Never java.nio.charset. addr must be a STATIC Addr (expression/top-level literal bytes) or a NATIVE Addr (live NativeSegment owner, offset+count inside the segment); anything else, or a count past the payload/segment, is a loud fault. Open dependency (DV-6): hPutStr writes from mallocForeignPtrBytes/newPinnedByteArray#+byteArrayContents# buffers, which are neither STATIC nor NATIVE today; admitting Hello's real write needs a third address class (a Java-behaviour change: allowlist version bump). Returns count as Int# (no short writes: the host stream takes all bytes or throws). A host IOException returns -1 with the platform errno for the failure, read off the JDK message (C-locale strerror text): Broken pipe is EPIPE (GHC's TopHandler exits 0 silently on an EPIPE stdout error), a full disk is ENOSPC, a full nonblocking pipe is EAGAIN (the Haskell throwErrnoIfMinus1RetryMayBlock layer waits and retries; the shim does not block), a closed stream is EBADF; anything unrecognized defaults to EPIPE, the common live-stdio failure. fd 0 (and any fd other than 1 or 2) is refused with -1/EBADF although a native write(2) to fd 0 may succeed when the descriptor is writable: v3 routes only Hello's stdout/stderr and refuses the rest rather than probing host writability. Safe and unsafe rows share this implementation; a write that would block the host thread (full pipe) is a version-3 boundary (Hello writes less than pipe capacity).",
+      "errno_mapping": "Preserved on success (matches C: a successful write leaves errno untouched; proven by the bad-first differential where errno stays EBADF across successful fd-1/fd-2 writes). EBADF with -1 on a bad fd; the platform errno (EPIPE/ENOSPC/EAGAIN/EBADF) with -1 on a host IOException. Loud faults set nothing.",
       "test": "tests/conformance/test_device_v3_native.py::WriteDifferential",
       "version_added": 3,
       "carried": false,
@@ -66,8 +66,8 @@
       "jstg_label": null,
       "jstg_label_status": "pending-D-census (same module as the unsafe row; distinct wrapper label).",
       "java": "ghcjvm.rts.DeviceWrite.write(long fd, Object addr, long count)",
-      "java_behaviour": "Same implementation as the unsafe write row. The threaded RTS takes this row (GHC.Internal.IO.FD writes via safe_write when rtsSupportsBoundThreads). No Haskell-side suspension is involved: the call performs no park and keeps no continuation. Same loud faults and same full-pipe boundary as the unsafe row. Same fd-0 boundary as the unsafe row: refused with -1/EBADF although native may succeed.",
-      "errno_mapping": "Same as the unsafe write row: preserved on success; EBADF with -1 on a bad fd or host IOException.",
+      "java_behaviour": "Same implementation as the unsafe write row. The threaded RTS takes this row (GHC.Internal.IO.FD writes via safe_write when rtsSupportsBoundThreads). No Haskell-side suspension is involved: the call performs no park and keeps no continuation. Same platform-errno mapping (EPIPE/ENOSPC/EAGAIN/EBADF), same loud faults, same DV-6 third address class open dependency and same full-pipe boundary as the unsafe row. Same fd-0 boundary as the unsafe row: refused with -1/EBADF although native may succeed.",
+      "errno_mapping": "Same as the unsafe write row: preserved on success; EBADF with -1 on a bad fd, platform errno with -1 on a host IOException.",
       "test": "tests/conformance/test_device_v3_native.py::WriteDifferential",
       "version_added": 3,
       "carried": false,
@@ -85,12 +85,12 @@
       "jstg_label": null,
       "jstg_label_status": "pending-D-census (same module as c_write; distinct wrapper label).",
       "java": "ghcjvm.rts.DeviceTty.isatty(long fd)",
-      "java_behaviour": "fd in {0,1,2}: 1 when System.console() is non-null (all standard fds on a terminal), else 0. Any other fd: 0. No per-fd tty query exists in pure Java, so mixed redirection (only some of fds 0-2 on a terminal) answers 0 for a tty fd where C answers 1; that is the documented version-3 boundary (Hello runs under uniform redirection). Never java.nio.charset (no bytes involved).",
-      "errno_mapping": "Preserved when returning 1 (matches C). ENOTTY when returning 0 for fd 0-2. EBADF when returning 0 for any other fd. Matches the pinned oracle in pipe, pty, /dev/null and mixed-redirection captures (mixed redirection differs in the answer, not the errno rule).",
+      "java_behaviour": "fd in {0,1,2}: answered per fd. A seekable descriptor (regular file, /dev/null) is never a terminal and answers 0; a non-seekable one (terminal, pipe) answers 1 when System.console() is non-null, else 0. Any other fd: 0. The probe is a side-effect-free position query on never-closed channels; terminals never support lseek, so a successful query rules out a terminal on Linux and Darwin. Mixed redirection where a terminal fd is not the console (only some of fds 0-2 on a terminal) still answers 0 for a tty fd where C answers 1; that is the documented version-3 boundary (Hello runs under uniform redirection). The false-positive direction is gone: every remaining mismatch answers 0 where C answers 1. Never java.nio.charset (no bytes involved).",
+      "errno_mapping": "Preserved when returning 1 (matches C). ENOTTY when returning 0 for fd 0-2. EBADF when returning 0 for any other fd. Matches the pinned oracle in pipe, pty, /dev/null and 2>file captures; the >file and </dev/null pty captures differ only in the documented direction (cells pinned as explicit pairs).",
       "test": "tests/conformance/test_device_v3_native.py::IsattyDifferential",
       "version_added": 3,
       "carried": false,
-      "test_note": "pipe + pty + mixed-redirection captures; bad-first order proves preservation"
+      "test_note": "pipe + pty + 2>file + >file + </dev/null captures; bad-first order proves preservation"
     },
     {
       "symbol": "fdReady",
@@ -161,7 +161,7 @@
       "jstg_label": null,
       "jstg_label_status": "pending-D-census (one label per importing module; each needs its own pin before admission).",
       "java": "ghcjvm.rts.DeviceThreads.boundThreads()",
-      "java_behaviour": "Returns true: this RTS is the threaded profile (the differential oracle is GHC -threaded, which answers True). Pure function of no arguments, matching the pure Haskell import.",
+      "java_behaviour": "Returns true: this RTS is the threaded profile (the differential oracle is GHC -threaded, which answers True). Pure function of no arguments, matching the pure Haskell import. True selects the threaded IO path in GHC.Internal.IO.FD (safe_write; threadWaitWrite on a not-ready fd), so those wrappers join Hello's strict-link closure: the D-census must list them (DV-10).",
       "errno_mapping": "No effect (C sets nothing; device errno preserved).",
       "test": "tests/conformance/test_device_v3_native.py::BoundThreadsDifferential",
       "version_added": 3,
@@ -180,12 +180,12 @@
       "jstg_label": null,
       "jstg_label_status": "pending-D-census.",
       "java": "ghcjvm.rts.DeviceErrno.get()",
-      "java_behaviour": "Returns the calling thread's device errno cell (0 until a shim sets it). The cell is thread-local, matching C errno; per-Haskell-thread save/restore across scheduler migration is future scheduler integration, not this row. __hscore_set_errno is NOT a version-3 row (governor follow-up if Hello needs resetErrno).",
+      "java_behaviour": "Returns the calling Haskell thread's device errno cell: the value lives in the running Fiber (the TSO), bound by the dispatcher around every dispatch; with no fiber bound (harness probes) the calling host thread's cell is used, matching C errno. 0 until a shim sets it. __hscore_set_errno is NOT a version-3 row (governor follow-up if Hello needs resetErrno).",
       "errno_mapping": "This binding IS the errno read; it sets nothing and preserves the cell.",
       "test": "tests/conformance/test_device_v3_native.py::ErrnoDifferential",
       "version_added": 3,
       "carried": false,
-      "test_note": "bad-fd write then get on both sides; plus DeviceCheck errno: thread-locality in-process check"
+      "test_note": "bad-fd write then get on both sides; plus the DeviceCheck thread-locality, per-fiber scheduler-yield and dispatcher-bind checks"
     }
   ]
 }

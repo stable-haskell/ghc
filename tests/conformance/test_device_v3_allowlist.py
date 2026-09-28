@@ -158,6 +158,18 @@ class AllowlistV3(unittest.TestCase):
                 f"row {key}: {method}{params} not found in {src.name}",
             )
 
+    def test_write_rows_name_the_dv6_buffer_dependency(self) -> None:
+        for row in self.doc["rows"]:
+            if row["symbol"] == "write" and not row.get("carried"):
+                self.assertIn("DV-6", row["java_behaviour"], f"row {row['safety']}")
+                self.assertIn("third address class", row["java_behaviour"], f"row {row['safety']}")
+
+    def test_boundthreads_row_names_the_threaded_path_closure(self) -> None:
+        rows = [r for r in self.doc["rows"] if r["symbol"] == "rtsSupportsBoundThreads"]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("DV-10", rows[0]["java_behaviour"])
+        self.assertIn("threadWaitWrite", rows[0]["java_behaviour"])
+
     def test_test_fields_name_real_tests(self) -> None:
         import importlib
 
