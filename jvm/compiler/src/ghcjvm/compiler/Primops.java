@@ -257,6 +257,7 @@ public final class Primops {
       case "newTVar#" -> i == 0; // a_levpoly
       case "readTVar#", "readTVarIO#" -> false;
       case "writeTVar#" -> i == 1; // a_levpoly
+      case "dataToTagSmall#", "dataToTagLarge#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -861,6 +862,9 @@ public final class Primops {
     registerMVarFamily();
     // W1.4 STM corpus surface (atomically/retry/catchRetry/TVar).
     registerStmFamily();
+    // HELLO dataToTag family (census-top): tag reads are Codegen-owned
+    // (the argument is evaluated via ENTER, H3); Spec emitters throw.
+    registerDataToTagFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -2362,5 +2366,23 @@ public final class Primops {
           cb.invokestatic(CD_STM, "readTVarIO", MT_STM_READ_TVAR_IO);
           cb.astore(r[0]);
         }));
+  }
+
+  /**
+   * HELLO dataToTag family: {@code dataToTagSmall#} / {@code dataToTagLarge#}
+   * ({@code a_levpoly -> Int#}, saturated shape (1, 1)). The representative
+   * Spec arg is {@link Rep#LIFTED}; the position is rep-polymorphic
+   * ({@link #argRepPoly}). Both return the zero-indexed constructor tag.
+   * Lowering is Codegen-owned (ENTER the argument, read {@code info.tag - 1}),
+   * so the Spec emitters throw.
+   */
+  private static void registerDataToTagFamily() {
+    Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("dataToTag primop must be emitted by Codegen");
+    };
+    SPECS.put("dataToTagSmall#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+    SPECS.put("dataToTagLarge#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
   }
 }
