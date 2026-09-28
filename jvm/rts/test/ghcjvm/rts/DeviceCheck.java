@@ -3,11 +3,13 @@ package ghcjvm.rts;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,9 +50,12 @@ public final class DeviceCheck {
       System.exit(2);
     }
     errno();
+    errnoFibers();
     write();
     writeNative();
+    writeErrnos();
     tty();
+    ttyFiles();
     poll();
     locale();
     threads();
@@ -105,6 +110,137 @@ public final class DeviceCheck {
     check("errno: thread-local (B reads 0 while A holds EBADF)",
         bSeen.get() == 0 && aAfter.get() == DeviceErrno.EBADF,
         "B=" + bSeen.get() + " A=" + aAfter.get());
+  }
+
+  // ---- errno on fibers (DV-3) ----
+
+  /** A, first block: fail a real shim (EBADF into our own cell), then yield. */
+  private static final class FailYield extends Code {
+    final Info self = Info.block(this, 0, Abi.FUNCTION, "failYield", 0, 0, 0, 0);
+    private final Info resume;
+
+    FailYield(Info resume) {
+      this.resume = resume;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      DeviceWrite.write(99L, Addr.staticBytes(new byte[0]), 0L);
+      f.next = resume;
+      return Abi.YIELD;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** A, second block: read our errno back after B ran on this carrier. */
+  private static final class ReadBack extends Code {
+    final Info self = Info.block(this, 0, Abi.FUNCTION, "readBack", 0, 0, 0, 0);
+    private final AtomicInteger out;
+
+    ReadBack(AtomicInteger out) {
+      this.out = out;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      out.set(DeviceErrno.get());
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * B: record ENOTTY, then finish. A direct cell write: no shim sets
+   * ENOTTY deterministically under arbitrary harness stdio (isatty of a
+   * std fd depends on whether the harness itself runs on a terminal).
+   */
+  private static final class NoteOther extends Code {
+    final Info self = Info.block(this, 0, Abi.FUNCTION, "noteOther", 0, 0, 0, 0);
+    private final AtomicInteger out;
+
+    NoteOther(AtomicInteger out) {
+      this.out = out;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      DeviceErrno.set(DeviceErrno.ENOTTY);
+      out.set(DeviceErrno.get());
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Fail a real shim inside one dispatch, then finish. */
+  private static final class FailRecord extends Code {
+    final Info self = Info.block(this, 0, Abi.FUNCTION, "failRecord", 0, 0, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      DeviceWrite.write(99L, Addr.staticBytes(new byte[0]), 0L);
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void errnoFibers() throws Exception {
+    // Two Haskell threads on one capability: A fails, yields, B records a
+    // different errno on the same carrier, A resumes and must still read
+    // its own. On a shared host-thread cell A would read ENOTTY.
+    Scheduler s = new Scheduler(1);
+    try {
+      AtomicInteger aRead = new AtomicInteger(-1);
+      AtomicInteger bRead = new AtomicInteger(-1);
+      Fiber a = s.newFiber(0);
+      Fiber b = s.newFiber(0);
+      ReadBack resume = new ReadBack(aRead);
+      a.next = new FailYield(resume.self).self;
+      b.next = new NoteOther(bRead).self;
+      s.runUntilIdle();
+      check("errno: per-fiber cells across a scheduler yield",
+          aRead.get() == DeviceErrno.EBADF && bRead.get() == DeviceErrno.ENOTTY,
+          "A=" + aRead.get() + " B=" + bRead.get());
+    } finally {
+      s.shutdown();
+      s.unbindCarrier(0);
+    }
+    // A failing shim inside Dispatcher.run lands in the fiber cell and
+    // leaves the carrier host cell alone. Fresh thread, so the host cell
+    // starts 0; reading 0 afterwards also proves the binding was restored.
+    AtomicInteger fiberCell = new AtomicInteger(-1);
+    AtomicInteger hostCell = new AtomicInteger(-1);
+    Thread t = new Thread(() -> {
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      if (!f.reserve(0, 1)) {
+        return;
+      }
+      f.pushInfo(Stop.frame(0, 0));
+      f.next = new FailRecord().self;
+      Dispatcher.run(f);
+      fiberCell.set(f.deviceErrno);
+      hostCell.set(DeviceErrno.get());
+    });
+    t.start();
+    t.join(5000);
+    check("errno: dispatcher binds the running fiber",
+        fiberCell.get() == DeviceErrno.EBADF && hostCell.get() == 0,
+        "fiber=" + fiberCell.get() + " host=" + hostCell.get());
   }
 
   // ---- write ----
@@ -186,6 +322,67 @@ public final class DeviceCheck {
         "rc=" + routed.rc + " err=" + quoted(routed.stderr()));
   }
 
+  // ---- write errno mapping (DV-2, DV-7) ----
+
+  private static void writeErrnos() throws Exception {
+    // The host-failure -> platform-errno table, vector by vector. The exact
+    // JDK message texts are pinned here; the live checks below prove the
+    // JDK actually throws them on a broken pipe. EAGAIN is platform-valued
+    // (11 Linux, 35 Darwin): membership here, exact value in the native
+    // differential against the C library.
+    String[][] vectors = {
+      {"Broken pipe", "32"},
+      {"No space left on device", "28"},
+      {"Resource temporarily unavailable", "eagain"},
+      {"Stream Closed", "9"},
+      {"Bad file descriptor", "9"},
+      {"Input/output error", "32"},
+      {null, "32"},
+    };
+    StringBuilder bad = new StringBuilder();
+    for (String[] v : vectors) {
+      int want = "eagain".equals(v[1]) ? DeviceErrno.EAGAIN : Integer.parseInt(v[1]);
+      int got = DeviceWrite.errnoFor(new IOException(v[0]));
+      if (got != want) {
+        bad.append("[").append(v[0]).append("->").append(got).append(" want ").append(want).append("]");
+      }
+    }
+    boolean consts = DeviceErrno.EPIPE == 32 && DeviceErrno.ENOSPC == 28
+        && (DeviceErrno.EAGAIN == 11 || DeviceErrno.EAGAIN == 35);
+    if (!consts) {
+      bad.append("[consts EPIPE=").append(DeviceErrno.EPIPE)
+          .append(" ENOSPC=").append(DeviceErrno.ENOSPC)
+          .append(" EAGAIN=").append(DeviceErrno.EAGAIN).append("]");
+    }
+    check("write: errno mapping vectors", bad.length() == 0, bad.toString());
+    // Live broken pipe: stdout into a pipe whose reader is already gone.
+    // The JVM ignores SIGPIPE, so the write fails with EPIPE instead of
+    // killing the probe. The report goes to stderr (stdout is broken).
+    String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(java);
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.DeviceCheck");
+    cmd.add("probe");
+    cmd.add("write-broken");
+    ProcessBuilder pb = new ProcessBuilder(cmd);
+    pb.redirectInput(new File("/dev/null"));
+    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+    pb.redirectError(ProcessBuilder.Redirect.PIPE);
+    Process p = pb.start();
+    p.getInputStream().close();
+    boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+    if (!exited) {
+      p.destroyForcibly();
+      throw new IllegalStateException("probe timed out: [write-broken]");
+    }
+    String report = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+    check("write: broken pipe reports EPIPE",
+        p.exitValue() == 0 && "fd=1 ret=-1 errno=32\n".equals(report),
+        "rc=" + p.exitValue() + " err=" + quoted(report));
+  }
+
   // ---- isatty ----
 
   private static void tty() throws Exception {
@@ -199,6 +396,27 @@ public final class DeviceCheck {
     check("isatty: piped fds answer 0 with ENOTTY",
         piped.rc == 0 && expect.equals(piped.stdout()),
         "rc=" + piped.rc + " out=" + quoted(piped.stdout()));
+  }
+
+  private static void ttyFiles() throws Exception {
+    // DV-1: file-backed stdout/stderr answer 0 through the seekability
+    // branch (stdin stays /dev/null). Pipes would answer 0 here too, so
+    // the fork wires real files: this pins the seekable branch against
+    // crash regressions. The branch LOGIC (pty with 2>file answers 0 for
+    // fd 2 where the console-only code answered 1) is pinned by the native
+    // differential, which is the only harness with a pty.
+    Path outFile = Files.createTempFile("device-v3-isatty-out", ".txt");
+    Path errFile = Files.createTempFile("device-v3-isatty-err", ".txt");
+    try {
+      Forked f = forkFiles(ForkStdin.DEVNULL, outFile, errFile, "probe", "isatty");
+      String expect = "fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n";
+      check("isatty: file-backed stdio answers 0 with ENOTTY",
+          f.rc == 0 && expect.equals(f.stdout()) && "".equals(f.stderr()),
+          "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
+    } finally {
+      Files.deleteIfExists(outFile);
+      Files.deleteIfExists(errFile);
+    }
   }
 
   // ---- fdReady ----
@@ -508,6 +726,36 @@ public final class DeviceCheck {
     return new Forked(p.exitValue(), out, err);
   }
 
+  /** Like {@link #fork}, but the probe's stdout/stderr go to real files. */
+  private static Forked forkFiles(ForkStdin stdin, Path outFile, Path errFile, String... args)
+      throws Exception {
+    String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(java);
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.DeviceCheck");
+    cmd.addAll(List.of(args));
+    ProcessBuilder pb = new ProcessBuilder(cmd);
+    pb.redirectOutput(outFile.toFile());
+    pb.redirectError(errFile.toFile());
+    if (stdin == ForkStdin.DEVNULL) {
+      pb.redirectInput(new File("/dev/null"));
+    } else {
+      pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+    }
+    Process p = pb.start();
+    boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+    if (!exited) {
+      p.destroyForcibly();
+      throw new IllegalStateException("probe timed out: " + List.of(args));
+    }
+    if (stdin == ForkStdin.EMPTY_PIPE) {
+      p.getOutputStream().close();
+    }
+    return new Forked(p.exitValue(), Files.readAllBytes(outFile), Files.readAllBytes(errFile));
+  }
+
   private static String quoted(String s) {
     if (s == null) {
       return "null";
@@ -520,12 +768,13 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|isatty|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|isatty|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
       case "write" -> probeWrite();
       case "write-native" -> probeWriteNative();
+      case "write-broken" -> probeWriteBroken();
       case "isatty" -> probeIsatty();
       case "fdready" -> probeFdready();
       case "fdready-interrupt" -> probeFdreadyInterrupt();
@@ -552,6 +801,29 @@ public final class DeviceCheck {
     System.out.println("fd=99 ret=" + rb + " errno=" + eb);
     System.out.println("fd=1 ret=" + r1 + " errno=" + e1);
     System.out.println("fd=2 ret=" + r2 + " errno=" + e2);
+  }
+
+  /**
+   * Mirror of the native ProbeBroken: hammer fd 1 with 64 KiB writes until
+   * the first -1 (at most 4 MiB), then report the last (ret, errno) on
+   * stderr (stdout is the broken pipe under test, so the report cannot go
+   * there). Capture-then-print, like the native probe.
+   */
+  private static void probeWriteBroken() {
+    byte[] big = new byte[65536];
+    Arrays.fill(big, (byte) 'x');
+    Addr addr = Addr.staticBytes(big);
+    long ret = 0L;
+    int err = 0;
+    for (int i = 0; i < 64; i++) {
+      ret = DeviceWrite.write(1L, addr, big.length);
+      err = DeviceErrno.get();
+      if (ret == -1L) {
+        break;
+      }
+    }
+    System.err.println("fd=1 ret=" + ret + " errno=" + err);
+    System.err.flush();
   }
 
   private static void probeWriteNative() {
