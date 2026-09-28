@@ -60,8 +60,16 @@ public final class H2aCStringCheck {
   /** Runs every section; returns the failure count. Callable from {@link SelfCheck}. */
   public static int run() {
     FAILURES.clear();
-    addrOps();
-    terminator();
+    try {
+      addrOps();
+    } catch (Throwable t) {
+      check("h2a-addr-ops-ran", false, t.toString());
+    }
+    try {
+      terminator();
+    } catch (Throwable t) {
+      check("h2a-terminator-ran", false, t.toString());
+    }
     List<Addr> linked = List.of();
     try {
       linked = strictLink();

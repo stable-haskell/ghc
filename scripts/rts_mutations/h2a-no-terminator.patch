@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Addr.java
++++ b/jvm/rts/src/ghcjvm/rts/Addr.java
+@@ -256,9 +256,6 @@ public final class Addr {
+       throw new IllegalStateException(
+           "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+     }
+-    if (i == bytes.length) {
+-      return '\0';
+-    }
+     return (char) (bytes[(int) i] & 0xff);
+   }
+ 

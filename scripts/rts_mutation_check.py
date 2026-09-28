@@ -31,6 +31,21 @@ MUTANTS: dict[str, str] = {
     "takers-LIFO": "taker-fifo: older got A (FIFO)",
     "readers-FIFO": "reader-order: newer posted before older (LIFO; red on FIFO)",
     "value-hand-off": "hand-off: taker saw H",
+    # H2a: static-literal Addr ops — H2aCStringCheck (RTS behaviour + CString link).
+    "h2a-read-off-by-one": "h2a-plus-read-offset",
+    "h2a-no-terminator": "h2a-differential-unpack-hello",
+    "h2a-plus-ignores-delta-static": "h2a-plus-one-differs",
+    "h2a-eq-token-only": "h2a-eq-distinct-owners-differ",
+    "h2a-read-past-end-allowed": "h2a-read-past-end-refused",
+}
+
+# name -> check main class. Mutants absent here run under OwnershipCheck.
+CHECKS: dict[str, str] = {
+    "h2a-read-off-by-one": "ghcjvm.rts.H2aCStringCheck",
+    "h2a-no-terminator": "ghcjvm.rts.H2aCStringCheck",
+    "h2a-plus-ignores-delta-static": "ghcjvm.rts.H2aCStringCheck",
+    "h2a-eq-token-only": "ghcjvm.rts.H2aCStringCheck",
+    "h2a-read-past-end-allowed": "ghcjvm.rts.H2aCStringCheck",
 }
 
 
@@ -125,8 +140,9 @@ def run_one(name: str, expect_fail: str, evidence: Path | None) -> None:
     out_test = mut_root / "out-test"
     compile_tree(mut_root, out_rts, out_test)
     java = java_tool("java")
+    check = CHECKS.get(name, "ghcjvm.rts.OwnershipCheck")
     proc = subprocess.run(
-        [java, "-cp", f"{out_rts}:{out_test}", "ghcjvm.rts.OwnershipCheck"],
+        [java, "-cp", f"{out_rts}:{out_test}", check],
         capture_output=True,
         text=True,
     )
