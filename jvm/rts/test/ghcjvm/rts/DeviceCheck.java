@@ -270,8 +270,10 @@ public final class DeviceCheck {
 
   /**
    * Run {@code body} with {@code System.err} replaced by a NON-autoflush
-   * capture. Bytes visible afterwards prove the launcher flushed: without
-   * {@code hsExit}, the capture would still hold them buffered.
+   * capture. Bytes visible afterwards prove the content reached the stream;
+   * the flush mechanism itself is proven by the flush-counting check (a
+   * no-flush mutant leaves these bytes visible: PrintStream does not buffer
+   * here).
    */
   private static int runWithCapturedErr(String[] err, java.util.function.IntSupplier body) {
     ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -310,34 +312,34 @@ public final class DeviceCheck {
   private static void launcherExit() {
     String[] err = new String[1];
     int usage = runWithCapturedErr(err, () -> Main.run(new String[] {"--bogus"}));
-    check("exit: usage path returns 2 and flushes stderr",
+    check("exit: usage path returns 2 with usage on stderr",
         usage == Abi.EXIT_USAGE && err[0].contains("usage: ghcjvm.rts.Main"),
         "rc=" + usage + " err=" + quoted(err[0]));
     int missing = runWithCapturedErr(err,
         () -> Main.run(new String[] {"--link-only", "/nonexistent-device-v3.jar", "A.entry", "0"}));
-    check("exit: missing jar returns 5 and flushes stderr",
+    check("exit: missing jar returns 5 with diagnostic on stderr",
         missing == Abi.EXIT_LOAD && err[0].contains("load failed"),
         "rc=" + missing + " err=" + quoted(err[0]));
     int badN = runWithCapturedErr(err, () -> Main.run(new String[] {"p.jar", "A.e", "xx"}));
-    check("exit: bad N returns 2 and flushes stderr",
+    check("exit: bad N returns 2 with diagnostic on stderr",
         badN == Abi.EXIT_USAGE && err[0].contains("decimal Int#"),
         "rc=" + badN + " err=" + quoted(err[0]));
     Fiber uncaught = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     uncaught.raised = new HsException(HsException.USER, null);
     int raised = runWithCapturedErr(err, () -> Main.classify(uncaught, Abi.FAULT, "prog"));
-    check("exit: uncaught Haskell returns 1 and flushes stderr",
+    check("exit: uncaught Haskell returns 1 with report on stderr",
         raised == Abi.EXIT_UNCAUGHT && err[0].contains("Uncaught exception"),
         "rc=" + raised + " err=" + quoted(err[0]));
     Fiber faulted = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     int fault = runWithCapturedErr(err, () -> Main.classify(faulted, Abi.FAULT, "prog"));
-    check("exit: fault returns 4 and flushes stderr",
+    check("exit: fault returns 4 with diagnostic on stderr",
         fault == Abi.EXIT_FAULT && err[0].contains("fault:"),
         "rc=" + fault + " err=" + quoted(err[0]));
     String[] out = new String[1];
     Fiber done = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     done.w[0] = 42L;
     int doneRc = runWithCapturedOut(out, () -> Main.classify(done, Abi.DONE, "prog"));
-    check("exit: DONE prints the result, returns 0, flushes stdout",
+    check("exit: DONE prints the result and returns 0",
         doneRc == Abi.EXIT_OK && "42\n".equals(out[0]),
         "rc=" + doneRc + " out=" + quoted(out[0]));
     check("exit: hsExit returns the status unchanged", Main.hsExit(3) == 3, "changed");
