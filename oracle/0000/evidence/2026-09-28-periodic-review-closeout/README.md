@@ -2,8 +2,9 @@
 # Periodic review close-out — 2026-09-28
 
 **Status:** record corrected under `FIX-THEN-TAG`
-(`coord/verdicts/PERIODIC-REVIEW-CLOSEOUT-c54e52f7.md`). The `review-*`
-tag is not created here.
+(`coord/verdicts/PERIODIC-REVIEW-CLOSEOUT-15e57cc6.md`). The tag is
+`review-1751`, on the hash-refresh commit that follows this record.
+`1751` is `git rev-list --count` of that commit.
 **Authority:** that verdict, and
 `coord/verdicts/OPERATOR-DECISION-REVIEW-CLOSE-NOW-2026-09-28.md`.
 **Reviewed tip:** `c54e52f7`. Code repairs already on master after that
@@ -125,13 +126,17 @@ the operator's tag.
 | HR-4 | HIGH | OPEN. M5 reader-order. | W1.1 completion, same decision |
 | C3 / R-6 | MEDIUM | OPEN. MG-1, MG-3, MG-4. | R-6 re-cut. Frozen DNI tip `8ecec25c` |
 | SF-2 | HIGH | OPEN on master. Fixed only on the DNI branch. | W1.6-lowering re-cut. Frozen DNI tip `e3268497`. Blocks fork# / killThread# admission |
-| TL-1..TL-7 | HIGH | OPEN on master, except TL-8. | W1.6-lowering re-cut (`e3268497`), except TL-1's blackhole half which is W1.7 |
-| TM-1, TM-2 | HIGH | OPEN. `delay#` does not delay. | W1.5 re-cut. Frozen DNI tip `a47f7e14` |
-| BH-1 (= MF-7), BH-2, BH-3, BH-4 | HIGH | OPEN. | W1.7 re-cut. Frozen DNI tip `4bcee1bb` |
+| TL-1, TL-2, TL-3 | HIGH | OPEN on master. | W1.6-lowering re-cut (`e3268497`). TL-1's blackhole half is W1.7 |
+| TL-4, TL-5, TL-6, TL-7 | MEDIUM | OPEN on master. | W1.6-lowering re-cut (`e3268497`) |
+| TM-1 | HIGH | OPEN. `delay#` does not delay. | W1.5 re-cut. Frozen DNI tip `a47f7e14` |
+| TM-2 | MEDIUM | OPEN. Same family. | W1.5 re-cut. Frozen DNI tip `a47f7e14` |
+| BH-1 (= MF-7), BH-2, BH-3, BH-4, BH-6 | HIGH | OPEN. BH-6: nested ApStack resume passes `null` to the continuation. | W1.7 re-cut. Frozen DNI tip `4bcee1bb` |
 | SP-1..SP-3 | HIGH | OPEN. Unbounded spark pool. | W1.8 re-cut. Frozen DNI tip `a7b91ea4` |
-| AT15-1, AT15-2 | HIGH | OPEN. Lost updates. Storage note still pending. | W1.15. Frozen DNI tip `a2d88442`. No atomics code until the operator accepts the note |
-| SX-1 | HIGH | OPEN. `catchSTM#` refused. | W1.18 re-cut. Frozen DNI tip `f1551b13` |
-| DL-2 | HIGH | OPEN. Match native. | W1.19 re-cut. Frozen DNI tip `b8eaadaf` |
+| AT15-1, AT15-2, AT15-3 | HIGH | OPEN. Lost updates. AT15-3: the AR-6 gate was weakened to a subset. Storage note still pending. | W1.15. Frozen DNI tip `a2d88442`. No atomics code until the operator accepts the note |
+| SX-1, SX-2 | HIGH | OPEN. `catchSTM#` refused. SX-2: the stm-primops corpus assigned to this family was dismissed. | W1.18 re-cut. Frozen DNI tip `f1551b13` |
+| DL-1, DL-2, DL-3 | HIGH | OPEN. DL-1: `waitRead#` / `waitWrite#` tests pass for a no-op. DL-2: match native. DL-3: AR-6 weakened back to a subset. | W1.19 re-cut. Frozen DNI tip `b8eaadaf` |
+| EZ-1, EZ-2 | HIGH | OPEN. EZ-1: the explore decision protocol does not fix the signature set. EZ-2: "observed outcome class" is undefined. | W1.1-explore, after HELLO. Same deferral as EX-1. Tip `b2efa9f3` |
+| HZ-1 | HIGH | OPEN. The H0 tip edited `docs/spec/JSTG-V2.md` without moving the freeze pin. | Governor spec revision, not the DNI tip. Frozen DNI tip `4736681c` stays DNI |
 | CP-2 | interim | OPEN. Placeholders, not base closures. Pattern match faults. | Cross-unit linking. `HELLO-rts-exceptions-fix-3c799edc.md`. Not closed by `5ab65393` |
 | RX-2, RX-3, RX-4, RX-6 | follow-up | OPEN. | HELLO RTS follow-ups, after the tag |
 | H2 | path | NOT STARTED. Frozen with the other feature WPs. | H2-addr-ops, after the tag |
@@ -150,6 +155,15 @@ Closed, so they are not open work:
 | MV17-1 | CLOSED | `d2bc4e82`, `29dfb900` |
 | ST4-1..4 / ST4-8 | CLOSED | `613d0187`, `dc19b315`, `51bb01c6` |
 | TL-8 | CLOSED | `66bec260`, record `b7f7b6ee` |
+
+## Verdict inventory
+
+`VERDICTS-SINCE-REVIEW-1421.txt` lists every file in `coord/verdicts`.
+Columns: outcome, tip, whether that tip is an ancestor of master, the
+file name, and `integrated-as`. For an INTEGRATE verdict, `integrated-as`
+is the master commit: the tip itself when it is an ancestor, otherwise
+the cherry-pick or required recut, matched by patch-id or by the same
+subject. The file is an inventory, not a second verdict.
 
 ## Process breaches
 
@@ -198,38 +212,66 @@ Measured on this machine, before cleanup (the review) and after:
 
 | Item | Before | After |
 |---|---|---|
-| `.cache` | 179G | 178G |
+| `.cache` (inside the main checkout) | 179G | 178G |
 | `.build` | 418M | 418M |
-| `.worktrees` | 30G | 12G |
-| `.claude/worktrees` | 1.3G | 1.3G |
+| `.worktrees` | 30G | 11.94 GiB |
+| `.claude/worktrees` | 1.3G | 1.27 GiB |
+| sibling `jvm-ghc-wt-*` | 170.5 GiB | 83.50 GiB |
 | registered worktrees | 228 | 117 |
-| sibling `jvm-ghc-wt-*` | 170.5 GiB | 97G |
 
-The hard cap in `docs/operations/RESOURCE-BUDGETS.md` is 100 GiB for
-all active worktrees. The sibling set is the figure the review compared
-to that cap. It is now under it.
+`docs/operations/RESOURCE-BUDGETS.md` caps **all active worktrees** at
+60 GiB soft and 100 GiB hard. That total is the siblings plus the
+in-tree `.worktrees` plus `.claude/worktrees`. It is not the sibling
+set alone, and it does not include the main checkout's `.cache`.
+
+After the two leftover deletes below, that sum is
+83.50 + 11.94 + 1.27 = 96.71 GiB. That is over the soft cap and under
+the hard cap. Before those two deletes the same sum was about 110 GiB,
+which was over the hard cap. One registered path (a locked temporary
+worktree) did not report a size and is not in the 96.71.
+
+The count reconciles as follows. The removal log has 166 attempts:
+101 `REMOVED`, 54 `SKIP_TRACKED`, 10 `FAIL`, and 1 locked tree that
+stayed registered. 228 − 166 = 62 were not on the removal list.
+228 − 101 removed − 10 whose registrations did not survive the failed
+remove and the following `git worktree prune` = 117.
+The same 117 is 54 dirty keeps + 1 locked keep + 62 never attempted.
 
 What was removed: worktrees whose HEAD is an ancestor of master, or
-whose patches match master (`git cherry`), plus the integrated
-cherry-picks that are not byte-ancestors (`h1-expr-write`,
-`rts-exceptions`, `tl8-catch-payload`, `w1.6-ab-fix`, `w1.6-tf1`,
-`r8-r11-fix`, `w1.20-rts-link`). 101 removed by `git worktree remove`.
-Eight leftover directories that were no longer registered were deleted
-after `chmod u+w` (their nix copies were mode `0555`). Branches were
-not deleted. `agent/grok/h1-expr-write` is still `4abcbd59`.
+whose patches match master, plus integrated cherry-picks that are not
+byte-ancestors (`h1-expr-write`, `rts-exceptions`, `tl8-catch-payload`,
+`w1.6-ab-fix`, `w1.6-tf1`, `r8-r11-fix`, `w1.20-rts-link`). Branches
+were not deleted. `agent/grok/h1-expr-write` is still `4abcbd59`.
 `agent/grok/h0-string-addr` is still `4736681c`.
+
+Eight unregistered directories from the `FAIL` rows were deleted earlier
+after `chmod u+w` (mode `0555` nix copies). Two more unregistered
+directories were still on disk, `jvm-ghc-wt-r8-r11-target-array` and
+`jvm-ghc-wt-r9-r10-linker-reader`, about 6.6 GiB each. Both are
+integrated slices of this repository, with no `.git` and no worktree
+registration. They were deleted the same way. The 83.50 GiB sibling
+figure is after that delete.
+
+The per-directory removal log, with no absolute paths, is
+`REMOVAL-LOG.txt` in this directory.
 
 Kept: the main checkout; frozen DNI tips `4736681c`, `8ecec25c`,
 `a2d88442`, `f1551b13`, `b8eaadaf`, `a47f7e14`, `e3268497`, `4bcee1bb`,
-`a7b91ea4`, `b2efa9f3`; the W3.4a tip `68970b5b`. 54 other integrated
-worktrees were left in place because they have uncommitted tracked
-edits. Forcing those deletes would discard that work. They are recorded
-in the removal log, not hidden.
+`a7b91ea4`, `b2efa9f3`; the W3.4a tip `68970b5b`. The 54 dirty
+worktrees stay because they have uncommitted tracked edits.
 
-Orphan process: pid 58345,
-`ghc-jvm-native-oracle-9.14/bin/ghc --make -O1 -threaded -outputdir out -o prog Main.hs`,
-PPID 1, elapsed 4d14h, state Ss, no children. Sent SIGTERM. It is dead.
-It was not restarted.
+Orphan that belonged to this project's native oracle: pid 58345,
+`ghc-jvm-native-oracle-9.14/bin/ghc --make -O1 -threaded ... Main.hs`,
+PPID 1, elapsed 4d14h. Sent SIGTERM. It is dead.
+
+Left alone, not this project's compiler: pid 15311,
+`ghc-9.8.4 ... -B/.../ghc-9.8.4/lib`, parent zsh pid 15295, that zsh's
+parent is 1, elapsed 34d. The pinned oracle for this repository is
+ghc-jvm-native-oracle-9.14, not ghc 9.8.4. It was not killed.
+
+Also left alone: five `tail` processes with parent 1, following old
+scratch logs (four `tail -F` at about 10 days, one `tail -1` at about
+28 days). They were not killed.
 
 ## Gates
 
@@ -277,9 +319,59 @@ On a clean clone the reviewer saw `adapter-tests` and
 On this tree both passed. That failure class belongs to
 `make worktree-bootstrap`, not to this record.
 
-`make ready` is quoted after this record's hash refresh, on that tip.
-`review-status` inside it stays red until the tag. The clock test is
-not weakened.
+`make ready` on `15e57cc6`, `nix develop --offline`, wall about 6113 s,
+exit 2. Spikes passed. `check-report` then failed, so `make` did not
+run `conformance-mutation-check`, `manifest-fresh-check`,
+`review-status`, or `resources`. Quoted from that run:
 
-`make ready` also runs `review-status`, which stays red until the tag.
-The clock test is not weakened.
+```
+spikes: all gates passed (6 ran: classfile, deadlock, ffi, reachability, stack, storage)
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                PASS
+  backend-tests                                PASS
+  foundation-tests                             FAIL (rc=2)
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  PASS
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            PASS
+  jstg2-tests                                  PASS
+  goal0000-tests                               PASS
+  goal0005-tests                               PASS
+  goal0006-tests                               PASS
+  goal0007-tests                               PASS
+  goal0008-tests                               PASS
+  goal0009-tests                               PASS
+  goal0010-tests                               PASS
+  goal0011-tests                               PASS
+  e2e                                          PASS
+  bench-check                                  PASS
+  primops-check                                PASS
+  conformance-check                            PASS
+  jstg-reader-check                            PASS
+  rts-iface-check                              PASS
+  compiler-test                                PASS
+  nix-gate-path-check                          FAIL (rc=2)
+  rts-wait-litmus                              PASS
+
+check-report: 34/36 passed, 2 failed
+make: *** [Makefile:173: check-report] Error 1
+```
+
+The two reds are the review clock (`foundation-tests`) and
+`nix-gate-path-check`. The operator accepted the Nix red for this tag
+(`PERIODIC-REVIEW-CLOSEOUT-15e57cc6.md`, RD-5): it is the Wave 0
+offline JVM-module fallback, owner W0.3j, and the four
+`W0.3-NIX-OFFLINE-FALLBACK-*.txt` markers stay. The clock test is not
+weakened. The earlier `check-report` block in this file is an excerpt
+of the run on `c04b8352`; the block above is the full leaf list from
+`make ready`.

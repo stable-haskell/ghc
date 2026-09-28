@@ -1,0 +1,168 @@
+action	name	note
+REMOVED	lifecycle-may	worktree removed; branch kept
+REMOVED	review-146	worktree removed; branch kept
+REMOVED	review-196	worktree removed; branch kept
+REMOVED	stage2-diag-may	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-0010	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-0010-ready	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-cm-numeric-clean	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-docs-2026-09-22	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-h0-recut	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-r1-r2-rec-let	worktree removed; branch kept
+FAIL	jvm-ghc-wt-r4-r5-stm	git: not a working tree; directory handled separately
+REMOVED	jvm-ghc-wt-r8-fix2-int	worktree removed; branch kept
+FAIL	jvm-ghc-wt-r8-r11-fix	git: not a working tree; directory handled separately
+FAIL	jvm-ghc-wt-r9-r10-fix	git: not a working tree; directory handled separately
+REMOVED	jvm-ghc-wt-review-1334-infra3	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-rts-exceptions	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-tl8-catch-payload	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-tl8-recut	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.3-build-layout-r2	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.3-build-layout-r3	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-bare-fiber-audit	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-bare-fiber-extend	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-mvar-reg-fiber	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-n05atomic	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-test-order	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.11-gov-recut	worktree removed; branch kept
+FAIL	jvm-ghc-wt-w1.12-r3-integrate	git: not a working tree; directory handled separately
+REMOVED	jvm-ghc-wt-w1.17-mvar-fix	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.20-rts-link	worktree removed; branch kept
+SKIP_TRACKED	jvm-ghc-wt-w1.4-stm-fix	tracked local edits; worktree kept
+REMOVED	jvm-ghc-wt-w1.6-ab-fix	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.6-batch-int	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.6-tf1	worktree removed; branch kept
+FAIL	jvm-ghc-wt-w1.gov-n05mutvar	git: not a working tree; directory handled separately
+SKIP_TRACKED	g0005-a6	tracked local edits; worktree kept
+SKIP_TRACKED	g0005-f4	tracked local edits; worktree kept
+SKIP_TRACKED	g0005-options	tracked local edits; worktree kept
+SKIP_TRACKED	0001-classfile-r7	tracked local edits; worktree kept
+REMOVED	0001-dead004-thread-handle	worktree removed; branch kept
+SKIP_TRACKED	0001-deadlock-regrade	tracked local edits; worktree kept
+SKIP_TRACKED	0001-deadlock-repair	tracked local edits; worktree kept
+SKIP_TRACKED	0001-ffi-005-race	tracked local edits; worktree kept
+SKIP_TRACKED	0001-ffi-007-probes	tracked local edits; worktree kept
+SKIP_TRACKED	0001-ffi-forbidden-hole	tracked local edits; worktree kept
+SKIP_TRACKED	0001-ffi-regrade	tracked local edits; worktree kept
+SKIP_TRACKED	0001-ffi-repair	tracked local edits; worktree kept
+REMOVED	0001-interface-map	worktree removed; branch kept
+REMOVED	0001-reference-model	worktree removed; branch kept
+SKIP_TRACKED	0001-regrade-selected-semantics	tracked local edits; worktree kept
+SKIP_TRACKED	0001-review-repairs	tracked local edits; worktree kept
+REMOVED	0001-spike-classfile	worktree removed; branch kept
+REMOVED	0001-spike-deadlock	worktree removed; branch kept
+REMOVED	0001-spike-ffi	worktree removed; branch kept
+REMOVED	0001-spike-reachability	worktree removed; branch kept
+REMOVED	0001-spike-stack	worktree removed; branch kept
+REMOVED	0001-spike-storage	worktree removed; branch kept
+SKIP_TRACKED	0001-spikes-in-root-gate	tracked local edits; worktree kept
+SKIP_TRACKED	0001-stack-claims	tracked local edits; worktree kept
+SKIP_TRACKED	0001-stack-declared-env	tracked local edits; worktree kept
+SKIP_TRACKED	0001-storage-repairs	tracked local edits; worktree kept
+SKIP_TRACKED	0002-bundle	tracked local edits; worktree kept
+REMOVED	0002-bundle-b	worktree removed; branch kept
+SKIP_TRACKED	0002-corpus	tracked local edits; worktree kept
+REMOVED	0002-hook-sentinel	worktree removed; branch kept
+REMOVED	0002-overlay	worktree removed; branch kept
+SKIP_TRACKED	0002-reject	tracked local edits; worktree kept
+SKIP_TRACKED	0002-symbols	tracked local edits; worktree kept
+REMOVED	0002-symbols-b	worktree removed; branch kept
+REMOVED	0003-ac1-ac9-adversarial	worktree removed; branch kept
+REMOVED	0003-ac1-node-gap	worktree removed; branch kept
+REMOVED	0003-ac4-closed-map	worktree removed; branch kept
+REMOVED	0003-ac5-possible-vs-absent	worktree removed; branch kept
+REMOVED	0003-h8-reproducible	worktree removed; branch kept
+SKIP_TRACKED	0003-m1-corpus-pins	tracked local edits; worktree kept
+SKIP_TRACKED	0003-r17-residuals	tracked local edits; worktree kept
+REMOVED	0003-r34-r35-tension	worktree removed; branch kept
+REMOVED	0003-r42-r51a-gaps	worktree removed; branch kept
+SKIP_TRACKED	0003-r928-mechanical	tracked local edits; worktree kept
+REMOVED	0003-verify-corrections	worktree removed; branch kept
+REMOVED	0004-ac1	worktree removed; branch kept
+REMOVED	0004-adversarial	worktree removed; branch kept
+REMOVED	0004-cache-retarget	worktree removed; branch kept
+SKIP_TRACKED	0004-casetag	tracked local edits; worktree kept
+SKIP_TRACKED	0004-consolidate	tracked local edits; worktree kept
+REMOVED	0004-emitter	worktree removed; branch kept
+SKIP_TRACKED	0004-estimator	tracked local edits; worktree kept
+SKIP_TRACKED	0004-evidence-review	tracked local edits; worktree kept
+REMOVED	0004-lowering	worktree removed; branch kept
+SKIP_TRACKED	0004-mediums	tracked local edits; worktree kept
+REMOVED	0004-naming-manifest	worktree removed; branch kept
+SKIP_TRACKED	0004-profile-minimal	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair1	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair10	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair11	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair12	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair13	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair15	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair2	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair3	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair4	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair5	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair6	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair7	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair8	tracked local edits; worktree kept
+SKIP_TRACKED	0004-repair9	tracked local edits; worktree kept
+SKIP_TRACKED	0004-sandbox	tracked local edits; worktree kept
+SKIP_TRACKED	0004-sandbox-write	tracked local edits; worktree kept
+SKIP_TRACKED	0004-split	tracked local edits; worktree kept
+REMOVED	0004-twins	worktree removed; branch kept
+SKIP_TRACKED	0004-verify	tracked local edits; worktree kept
+REMOVED	0020-p-det-optp-stage2-actual-capture-review	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-base-capture-review	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-base-install-capture-proposal	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-base-install-capture-review	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-base-semantic	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-base-semantic-review	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-capture-enablement-review	worktree removed; branch kept
+REMOVED	class-sweep	worktree removed; branch kept
+REMOVED	flake-rates	worktree removed; branch kept
+REMOVED	hook-make-ready	worktree removed; branch kept
+REMOVED	hook-nix-load	worktree removed; branch kept
+REMOVED	hook-phase0-overlap	worktree removed; branch kept
+SKIP_TRACKED	review-646-p1	tracked local edits; worktree kept
+REMOVED	review-repairs	worktree removed; branch kept
+REMOVED	sweep-remainder	worktree removed; branch kept
+SKIP_TRACKED	t-01cbd05de1	tracked local edits; worktree kept
+REMOVED	t-1a14301601	worktree removed; branch kept
+SKIP_TRACKED	t-1d0712aa0f	tracked local edits; worktree kept
+SKIP_TRACKED	t-2d1a055530	tracked local edits; worktree kept
+SKIP_TRACKED	t-c69026336b	tracked local edits; worktree kept
+MISSING_TRY	128	locked working tree; registration kept
+NOTE	locked-worktree	remove refused: locked (initializing); registration kept
+REMOVED	stage2-configure	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-0006-corpus	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-0006-thunks	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-h1-expr-write	worktree removed; branch kept
+FAIL	jvm-ghc-wt-r8-r11-target-array	git: not a working tree; directory handled separately
+FAIL	jvm-ghc-wt-r9-r10-linker-reader	git: not a working tree; directory handled separately
+REMOVED	jvm-ghc-wt-w0.10-bench	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.5-primop-table	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.6-conformance	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.7-rts-iface	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w0.9-jstg-fe235-r2	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-ar6-names	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-cm-ready	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-conformance-mutation	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-conformance-mutation-fix	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-mr10-g1	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-review-parallel	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-rt-mr10	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1-gov-trailer-check	worktree removed; branch kept
+FAIL	jvm-ghc-wt-w1-ro-rts	permission denied on mode 0555 nix copy; later chmod and delete
+REMOVED	jvm-ghc-wt-w1.1-harness-r3	worktree removed; branch kept
+FAIL	jvm-ghc-wt-w1.10-n05	permission denied on mode 0555 nix copy; later chmod and delete
+REMOVED	jvm-ghc-wt-w1.10-n05-fix	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.10-state-ref-r2	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.11-mutvar-r3-recut	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.13-integrate	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.16-numeric	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.16-numeric-fix	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.2-o2t-r2	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.2-o2t-r3	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.2-ownership-r2	worktree removed; branch kept
+REMOVED	jvm-ghc-wt-w1.3-fix	worktree removed; branch kept
+FAIL	jvm-ghc-wt-w1.3-mvar	permission denied on mode 0555 nix copy; later chmod and delete
+REMOVED	jvm-ghc-wt-w1.gov-pg1	worktree removed; branch kept
+REMOVED	0020-p-det-optp-stage2-make-semantic-review	worktree removed; branch kept
