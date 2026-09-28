@@ -151,6 +151,43 @@ clock. `ByteArrayCorpusProbe` is no longer in the failure list. The spike
 failure, so it does not exercise the later leaves. `check-report` is the
 no-fail-fast pass.
 
+## check-report on c54e52f7
+
+Quoted, `nix develop --offline`, wall about 4873 s, exit 2:
+
+```
+check-report: 32/36 passed, 4 failed
+  foundation-tests                             FAIL (rc=2)
+  e2e                                          FAIL (rc=2)
+  primops-check                                FAIL (rc=2)
+  nix-gate-path-check                          FAIL (rc=2)
+```
+
+Every other leaf in `CHECKS` passed, including `rts-iface-check`
+(the probe) and `goal0005-tests`.
+
+`foundation-tests` is the clock, quoted above.
+`nix-gate-path-check` is the four fallback markers, quoted in the run.
+They were not deleted.
+
+`e2e` had four failures. Three driver-diagnostic tests copied
+`ghc_jvm.py` into a temp root without `build_root_guard.py`, so import
+exited 1 before the planted exit (3, 6, or 4). The copies now include
+that module, and the temp root is a git repo so the guard can decide
+isolation. `test_every_self_check_passes` still expected 161 lines.
+`SelfCheck` on the integrated jars prints 194 lines, all `ok `, exit 0,
+and still contains every phrase that test names. The constant is now 194.
+That is the count after W1.20's 161 plus the later RTS checks, not a
+dropped assertion.
+
+`primops-check` failed `382 != 367`. `IMPLEMENTED_COUNT` and
+`implemented-names.txt` were already 382 (W1.4 Spec-union, `ad54d300`).
+The test's first assertion against the generator passed. The leftover
+literal 367 is now 382, matching the generator and the file.
+
+A second `check-report` after those repairs is the confirmation. The
+clock and the Nix markers stay red.
+
 ## Gates still open
 
 Four `W0.3-NIX-OFFLINE-FALLBACK-*.txt` markers sit under `.build`

@@ -380,6 +380,8 @@ class DriverDiagnostics(unittest.TestCase):
             (root / "scripts").mkdir(parents=True)
             shutil.copy(DRIVER, root / "scripts" / DRIVER.name)
             shutil.copy(ROOT / "scripts" / "procgroup.py", root / "scripts" / "procgroup.py")
+            shutil.copy(ROOT / "scripts" / "build_root_guard.py", root / "scripts" / "build_root_guard.py")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
             (root / ".build").symlink_to(ROOT / ".build")
             stub = root / "jstg2"
             stub.mkdir()
@@ -408,6 +410,8 @@ class DriverDiagnostics(unittest.TestCase):
         (root / "scripts").mkdir(parents=True)
         shutil.copy(DRIVER, root / "scripts" / DRIVER.name)
         shutil.copy(ROOT / "scripts" / "procgroup.py", root / "scripts" / "procgroup.py")
+        shutil.copy(ROOT / "scripts" / "build_root_guard.py", root / "scripts" / "build_root_guard.py")
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
         (root / "jstg2").mkdir()
         (root / "jstg2" / "__init__.py").write_text("")
         (root / "jstg2" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
