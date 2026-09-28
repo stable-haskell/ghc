@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "DataToTagLargeOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "DataToTagSmallOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "tag",
+  "java_class": "TagFamily",
+  "schema_version": 1
+}
