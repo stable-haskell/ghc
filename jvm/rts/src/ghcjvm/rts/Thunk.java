@@ -150,6 +150,39 @@ public final class Thunk implements Blocker {
   }
 
   /**
+   * A published re-raise closure (W7-3; GHC {@code raiseExceptionHelper}).
+   * Entering a thunk updated with one raises the stored exception instead
+   * of re-running the body.
+   */
+  static final class RaiseClosure {
+    private final HsException exception;
+
+    RaiseClosure(HsException exception) {
+      if (exception == null) {
+        throw new NullPointerException("raise closure requires an exception");
+      }
+      this.exception = exception;
+    }
+
+    HsException exception() {
+      return exception;
+    }
+  }
+
+  /**
+   * Publish a synchronous failure as the thunk's result (W7-3). The thunk
+   * becomes {@link #INDIRECTION} over a {@link RaiseClosure}: the owner and
+   * every woken waiter re-raise the same exception; the body never re-runs.
+   * Like {@link #publish}, this is a blind store: among concurrent updaters
+   * (duplicate evaluation, resumed async suspensions) the last writer wins.
+   */
+  public void publishRaise(HsException ex) {
+    payload = new RaiseClosure(ex);
+    STATE.setRelease(this, INDIRECTION);
+    wakeWaiters();
+  }
+
+  /**
    * Publish an {@link ApStack} as the thunk result after asynchronous
    * interruption (Goal 0008). Waiters wake exactly once; the body is not
    * reverted to {@link #UNEVALUATED}.
@@ -347,6 +380,9 @@ public final class Thunk implements Blocker {
   }
 
   private int enterIndirectee(Fiber f, Object p) {
+    if (p instanceof RaiseClosure rc) {
+      return f.raise(rc.exception());
+    }
     if (p instanceof ApStack ap) {
       f.next = ap.entry();
       f.r[0] = null;
