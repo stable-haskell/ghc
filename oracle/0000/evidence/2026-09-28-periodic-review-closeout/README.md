@@ -1,159 +1,240 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Periodic review close-out — 2026-09-28
 
-**Status:** record written. Feature integrations are frozen. The `review-*`
+**Status:** record corrected under `FIX-THEN-TAG`
+(`coord/verdicts/PERIODIC-REVIEW-CLOSEOUT-c54e52f7.md`). The `review-*`
 tag is not created here.
-**Authority:** `coord/verdicts/OPERATOR-DECISION-REVIEW-CLOSE-NOW-2026-09-28.md`.
-**Snapshot:** master `1f798b3d`. Last tag `review-1421`
-(`714763ee`, 2026-09-22).
-**Supersedes** the 2026-09-26 ledger at
-`oracle/0000/evidence/2026-09-26-periodic-review-closeout/`, which predates
-the numeric-clock stop and the H1 / RTS integrates.
+**Authority:** that verdict, and
+`coord/verdicts/OPERATOR-DECISION-REVIEW-CLOSE-NOW-2026-09-28.md`.
+**Reviewed tip:** `c54e52f7`. Code repairs already on master after that
+tip: `237a5ff5` (e2e driver copies, SelfCheck line count 194, primop
+name count 382) and hash refresh `c04b8352`. This file is the record
+correction. It does not create the tag.
+**Last tag:** `review-1421` (`714763ee`, 2026-09-22).
+**Module-clock baseline:** `7a012aa4` (`WAVE0-CLOSE-7a012aa4.md`).
+Tree-wide counts are `review-1421..HEAD`. Module counts are
+`7a012aa4..HEAD`. They are not the same interval.
 
-The external audit is untrusted input. Dispositions below are the
-operator-side verification reports
-`coord/reviews/AUDIT-2026-09-23-VERIFY-*.md`.
+The 2026-09-26 directory
+`oracle/0000/evidence/2026-09-26-periodic-review-closeout/` is
+untracked. It is not part of this record and is not cited as evidence.
 
-## Scope
+The external audit is untrusted input. Dispositions below follow the
+operator-side verification reports and the verdicts that closed them.
 
-Commits since `review-1421`: 320 tree-wide at this snapshot
-(`make review-status`). Module clocks: `jvm/rts` 58, `tests` 52,
-`conformance` 39, `scripts` 37, `jvm/compiler` 32. The 2026-09-23 waiver
-covers the event trigger only. Numeric stops are not waivable. Wave 2
-stays behind the next tag.
+## Live clocks
 
-## Live clocks (quoted)
+Quoted from `make review-status` on master after `c04b8352` (exit 2):
 
 ```
-REVIEW REQUIRED: tree-wide 320 >= 200 (ADR 0014)
+REVIEW REQUIRED: tree-wide 326 >= 200 (ADR 0014)
 REVIEW REQUIRED: module jvm/rts 58 >= 50 (ADR 0014)
-REVIEW REQUIRED: module tests 52 >= 50 (ADR 0014)
+REVIEW REQUIRED: module tests 53 >= 50 (ADR 0014)
 REVIEW REQUIRED: stop feature work
 last review tag: review-1421
-review-stop waiver ACTIVE (...OPERATOR-DECISION-REVIEW-IN-PARALLEL-2026-09-23.md)
-make: *** [review-status] Error 1
+commits since review (tree-wide): 326
+module clock baseline: 7a012aa4
+module jvm/rts: 58 commits
+module jvm/compiler: 32 commits
+module frontend: 0 commits
+module jstg2: 1 commits
+module primops: 11 commits
+module conformance: 39 commits
+module scripts: 37 commits
+module tests: 53 commits
 ```
 
-The decision text recorded 310 / `jvm/rts` 56 on this same tip. The live
-command above is the reading used here. `tests` is also past 50.
+The 2026-09-23 waiver covers the event trigger only. Numeric stops are
+not waivable. `tests` moved from 52 to 53, and `primops` from 10 to 11,
+because the gate-count repairs touched those trees.
 
 ## ByteArrayCorpusProbe
 
-The class has `main` and was compiled by `make jvm`, and no check-reachable
-recipe named it. It does not duplicate `SelfCheck`. It is the unit-test
-mirror of the bytearray LEWidths / Compare / Char fingerprints.
-
-It now runs from `rts-iface-check`, which `check` reaches. Quoted:
+The class `main` is named by `rts-iface-check`, which `check` reaches.
+Direct run on the integrated jars:
 
 ```
-leWidths=105799952348839391 expected=105799952348839391 OK
-compare=12 expected=12 OK
-char=131596551 expected=131596551 OK
 BYTEARRAY-CORPUS-PROBE: GREEN
 PROBE_EXIT:0
 ```
 
-`test_every_jvm_test_entry_is_named_by_a_makefile_target`: `Ran 1 test` / `OK`.
+`rts-iface-check` passed in the `check-report` quoted below.
 
 ## Audit dispositions
 
-Severity in the table is the verifier's, not the audit's, when they differ.
+Severity is the verifier's. "Fixed" means the commit is an ancestor of
+master. Only C3 stays open.
 
-| ID | Verifier | Disposition | Owner |
+| ID | Was | Disposition | Commit on master | Verdict |
+|---|---|---|---|---|
+| C4 | RTS-CORE | REFUTED as a crash. Loud exit 4. | — | — |
+| C4b | RTS-CORE | REFUTED as a defect. | — | — |
+| C9 | RTS-CORE | FIXED. Retained references. | `e8d97a97` | `R-8-R-11-FIX2-af37a5d6.md` |
+| C9b / MM-5 | RTS-CORE | FIXED. Pinned view follows Haskell writes. | `78b8f470`, `8f354177` | same |
+| C9c / MM-12 | RTS-CORE | FIXED. Overflow-safe bounds. | `e8d97a97` | same |
+| C2 | RTS-CONC | FIXED. Torn read (R-5). Verifier MEDIUM. | `56b859d1` | `R-4-R-5-56b859d1.md` |
+| C3 | RTS-CONC | OPEN. Inbox FIFO. Verifier MEDIUM, not HIGH. | — | owner R-6 re-cut; tip `8ecec25c` is DNI. Blockers MG-1, MG-3, MG-4 |
+| C3b | RTS-CONC | FIXED. throwTo non-owner path. | W1.6 batch `fcc81bd3`, `84576080`, `a3efadb7`, `d5e6e437` | `W1.6-TF1-3c5f9ba9.md` |
+| STM ABBA | RTS-CONC | FIXED. Unique `lockOrderId` (R-4). | `56b859d1` | `R-4-R-5-56b859d1.md` |
+| C5 | COMPILER | FIXED. Mixed rec let (R-1). | `fd0437be` | `R-1-R-2-fix-56f62880.md` |
+| NEW-1 | COMPILER | FIXED. Mutual fun-values (R-2). | `1ba1e9f0` | same |
+| C6 | COMPILER | FIXED. Hand-written JSTG (R-10). | `b8f44149` | `R-9-R-10-fix-787b6033.md` |
+| C10 | COMPILER | REFUTED. | — | — |
+| C-V6.1 | COMPILER | FIXED (R-10). | `b8f44149` | same |
+| NEW-2 | COMPILER | FIXED. Reader V6.5 (R-10). | `b8f44149` | same |
+| C1 | LINKER | FIXED (R-9). | `dd6e1985` | `R-9-R-10-fix-787b6033.md` |
+| C7 | LINKER | FIXED (R-9). | `dd6e1985` | same |
+| C8 | LINKER | FIXED (R-9). | `dd6e1985` | same |
+| FE-06 | LINKER | REFUTED. | — | — |
+| FE-07 | LINKER | REFUTED for depth. Regex cost is informational. | — | — |
+| FE-08 | LINKER | FIXED (R-9). | `dd6e1985` | same |
+| G1 | GOVERNANCE | This close-out is the response. The tag is still the operator's. | this record | — |
+| G2 | GOVERNANCE | Process breach, repaired at later hash commits. See breaches. | — | — |
+| G3 | GOVERNANCE | Floor cut ratified as Goal 0005 revision 5. Do not restore 26. | — | operator decision |
+| G4 | GOVERNANCE | Fallback markers are designed until W0.3j. They are present again. Owner W0.3j. | — | — |
+
+No audit row remains at the verifier's CRITICAL. The only open audit row
+is C3, verifier MEDIUM.
+
+## R-1..R-11
+
+| ID | Disposition | On master | Verdict | Residual |
+|---|---|---|---|---|
+| R-1 | FIXED | `fd0437be` | `R-1-R-2-fix-56f62880.md` INTEGRATE | — |
+| R-2 | FIXED | `1ba1e9f0` | same | — |
+| R-3 | FIXED | W1.6 batch above | `W1.6-TF1-3c5f9ba9.md` INTEGRATE | — |
+| R-4 | FIXED | `56b859d1` | `R-4-R-5-56b859d1.md` INTEGRATE | — |
+| R-5 | FIXED | `56b859d1` | same | — |
+| R-6 | OPEN | tip `8ecec25c` is not on master | `R-7-R-6-recut-8ecec25c.md` split, R-6 DNI | MG-1, MG-3, MG-4. Owner: R-6 re-cut |
+| R-7 | FIXED | `6d20e088` | same verdict, R-7 INTEGRATE | MF-7 owned by W1.7-blackhole (tip `4bcee1bb` is DNI) |
+| R-8 | FIXED | `ecd4656c`, `dae8c65a` | `R-8-R-11-FIX2-af37a5d6.md` INTEGRATE | R8-04 OOM row stays `"tested": false` (TB-6). Not a silent close |
+| R-9 | FIXED | `dd6e1985` | `R-9-R-10-fix-787b6033.md` INTEGRATE | — |
+| R-10 | FIXED | `b8f44149` | same | — |
+| R-11 | FIXED | `e8d97a97`, `78b8f470`, `8f354177` | `R-8-R-11-FIX2-af37a5d6.md` INTEGRATE | — |
+
+## Open CRITICAL/HIGH and family blockers
+
+Every open row names an owner. Feature integration stays frozen until
+the operator's tag.
+
+| ID | Severity | State | Owner |
 |---|---|---|---|
-| C4 | RTS-CORE | REFUTED as a crash. Loud exit 4. | — |
-| C4b | RTS-CORE | REFUTED as a defect. Java exceptions are not Haskell exceptions. | — |
-| C9 | RTS-CORE | CONFIRMED retained references. REFUTED as a catastrophic leak. | open, no code WP |
-| C9b | RTS-CORE | CONFIRMED. Pinned bytearray native view goes stale (MM-5). HIGH. Unfixed. | W1.15 storage note is for the operator; no atomics code until accepted |
-| C9c | RTS-CORE | CONFIRMED overflow in the bounds check. REFUTED as a memory-safety bug (MM-12, LOW). | — |
-| C2 | RTS-CONC | Audit mechanism REFUTED. A different torn read is CONFIRMED, verifier MEDIUM, latent when written. | open; STM is now on the shipped path via W1.4, so the latency claim needs a fresh read |
-| C3 | RTS-CONC | CONFIRMED inbox FIFO inversion. Lost-wakeup impact only PLAUSIBLE. | `R-6-fifo-recut` (parent `8ecec25c` is DNI; not started) |
-| C3b | RTS-CONC | Audit wording mostly REFUTED. A `throwTo` race is CONFIRMED, HIGH once `killThread#` is wired. | no live WP |
-| STM ABBA | RTS-CONC | CONFIRMED new finding. HIGH once STM is reachable. | no live WP (W1.18 is `catchSTM#` only, and that tip is DNI) |
-| C5 | COMPILER | CONFIRMED clean refusal, not a miscompile. HIGH as a coverage gap. | no live WP |
-| NEW-1 | COMPILER | CONFIRMED. Mutually recursive fun-values always refused. HIGH coverage. | no live WP |
-| C6 | COMPILER | CONFIRMED on hand-written JSTG. Unreachable from pinned GHC. LOW. | — |
-| C10 | COMPILER | REFUTED. | — |
-| C-V6.1 | COMPILER | CONFIRMED, mitigated on the `ghc_jvm.py` path. LOW-MEDIUM. | — |
-| NEW-2 | COMPILER | CONFIRMED. Reader skips V6.5. LOW. | — |
-| C1 | LINKER | CONFIRMED. Verifier MEDIUM (tampered JAR / malformed JSTG). | no live WP |
-| C7 | LINKER | CONFIRMED, impact overstated. LOW. | — |
-| C8 | LINKER | CONFIRMED at the linker. Compiler-level risk REFUTED. LOW. | — |
-| FE-06 | LINKER | REFUTED. | — |
-| FE-07 | LINKER | REFUTED for depth. Regex cost CONFIRMED, info. | — |
-| FE-08 | LINKER | CONFIRMED. LOW. | — |
-| G1 | GOVERNANCE | CONFIRMED. The review was overdue. This close-out is the response. | this record |
-| G2 | GOVERNANCE | TRUE WHEN WRITTEN, stale after the hash-refresh batches. Process breach, repaired at integrate tips including `1f798b3d`. | governor, at each integrate |
-| G3 | GOVERNANCE | PARTLY CONFIRMED. Floor cut before authorization, later ratified. Recorded as Goal 0005 revision 5. Do not restore 26. | closed by the operator decision |
-| G4 | GOVERNANCE | CONFIRMED designed behaviour. Fallback markers stay until W0.3j. | W0.3j |
+| EX-1 | CRITICAL | OPEN, deferred. K table circular. Tip `b2efa9f3` REJECT, third time. | W1.1-explore, after HELLO. Resume shape: one S2, table first. `OPERATOR-DECISION-EXPLORE-DEFER-HELLO-2026-09-26.md` |
+| HG-1 | HIGH | OPEN. Asserted FN bound. | W1.1 completion, same decision |
+| HG-3 | HIGH | OPEN. M10 mechanism. | W1.1 completion, same decision |
+| HR-4 | HIGH | OPEN. M5 reader-order. | W1.1 completion, same decision |
+| C3 / R-6 | MEDIUM | OPEN. MG-1, MG-3, MG-4. | R-6 re-cut. Frozen DNI tip `8ecec25c` |
+| SF-2 | HIGH | OPEN on master. Fixed only on the DNI branch. | W1.6-lowering re-cut. Frozen DNI tip `e3268497`. Blocks fork# / killThread# admission |
+| TL-1..TL-7 | HIGH | OPEN on master, except TL-8. | W1.6-lowering re-cut (`e3268497`), except TL-1's blackhole half which is W1.7 |
+| TM-1, TM-2 | HIGH | OPEN. `delay#` does not delay. | W1.5 re-cut. Frozen DNI tip `a47f7e14` |
+| BH-1 (= MF-7), BH-2, BH-3, BH-4 | HIGH | OPEN. | W1.7 re-cut. Frozen DNI tip `4bcee1bb` |
+| SP-1..SP-3 | HIGH | OPEN. Unbounded spark pool. | W1.8 re-cut. Frozen DNI tip `a7b91ea4` |
+| AT15-1, AT15-2 | HIGH | OPEN. Lost updates. Storage note still pending. | W1.15. Frozen DNI tip `a2d88442`. No atomics code until the operator accepts the note |
+| SX-1 | HIGH | OPEN. `catchSTM#` refused. | W1.18 re-cut. Frozen DNI tip `f1551b13` |
+| DL-2 | HIGH | OPEN. Match native. | W1.19 re-cut. Frozen DNI tip `b8eaadaf` |
+| CP-2 | interim | OPEN. Placeholders, not base closures. Pattern match faults. | Cross-unit linking. `HELLO-rts-exceptions-fix-3c799edc.md`. Not closed by `5ab65393` |
+| RX-2, RX-3, RX-4, RX-6 | follow-up | OPEN. | HELLO RTS follow-ups, after the tag |
+| H2 | path | NOT STARTED. Frozen with the other feature WPs. | H2-addr-ops, after the tag |
+| W3.4a | plan | REVISE. Tip `68970b5b` kept. | HELLO plan, `OPERATOR-DECISION-HELLO-PATH-2026-09-27.md` |
 
-No audit finding remains at the verifier's CRITICAL. Open HIGH rows are
-C9b, C3, C3b, the STM ABBA deadlock, C5, and NEW-1.
+HELLO path decisions, same file: strict link policy; staged H0..H3a;
+device-layer ADR still a draft for operator acceptance. H0 tip
+`4736681c` is DNI. H1 is on master as `dab09df8` (reviewed tip
+`4abcbd59`). HW-2..HW-6 remain with H1's verdict.
 
-## Verdicts since review-1421
+Closed, so they are not open work:
 
-143 verdict files under `coord/verdicts/` have a filesystem mtime on or
-after 2026-09-22. The list is `VERDICTS-SINCE-REVIEW-1421.txt` in this
-directory. That is an inventory of the files, not a second verdict.
+| ID | State | Commit |
+|---|---|---|
+| TT-2 / DN-3 | CLOSED | `W1.6-AB-fix-0c77bb13.md`, on master via the W1.6 batch |
+| MV17-1 | CLOSED | `d2bc4e82`, `29dfb900` |
+| ST4-1..4 / ST4-8 | CLOSED | `613d0187`, `dc19b315`, `51bb01c6` |
+| TL-8 | CLOSED | `66bec260`, record `b7f7b6ee` |
 
 ## Process breaches
 
 1. Integrations without a verdict. W1.14-r2 and GOV-CM
-   (`coord/verdicts/POSTHOC-W1.14-GOVCM-d026d413.md`). H0 and the check
-   fixes at `1cc0356b` (`coord/verdicts/POSTHOC-H0-and-checkfixes-1cc0356b.md`),
-   the third occurrence.
-2. A READY tip moved under review. `aa9209c8` became `49ed9cf4` before the
-   verdict. The reviewer retargeted. The later fix tip `3c799edc` was
-   verdicted INTEGRATE and is on master as `5ab65393`. The rule stands:
-   freeze a tip once READY.
-3. Frozen author dates. 181 commits in `review-1421..1f798b3d` still carry
-   author date `2026-09-21T20:09:19+09:00` (PG-10). History was not
-   rewritten. Commits made on 2026-09-27 by the governor carry real author
-   dates. Cherry-picks keep the original author date and a later committer
-   date.
-4. MANIFEST drift. Eleven integrations skipped the hash refresh (G2). Later
-   integrate tips refresh `MANIFEST.json` / `SHA256SUMS`. `1f798b3d` is
-   such a refresh.
+   (`POSTHOC-W1.14-GOVCM-d026d413.md`). H0 and the check fixes at
+   `1cc0356b` (`POSTHOC-H0-and-checkfixes-1cc0356b.md`).
+2. `POSTHOC-a14384a0.md`: the waiver, ADR 0014 clocks, manifest check,
+   nix marker, and Goal 0005 revision 5 landed without a verdict.
+   Recorded. `a14384a0` is on master.
+3. `POSTHOC-GUARDS-2e202584.md`: `62d27306` (AR-6), `8d580e0f` (ADR 0015
+   accepted), `77e71584` (BUILD_ROOT guard) landed without a verdict.
+   That batch also broke `make check` (PX-1, later fixed).
+4. Moved READY tips. `b6dbb472` retargeted to `cc1798dc`
+   (`W1.6-freeze-rev-cc1798dc` review). `aa9209c8` became `49ed9cf4`
+   before the verdict. The later fix tip `3c799edc` was a new tip and
+   is on master as `5ab65393`. Freeze a tip once READY.
+5. A WP build leaked into the main `.build`
+   (`W1.18-f1551b13.md`). `build_root_guard` is the later control.
+6. Frozen author dates. 181 commits in `review-1421..1f798b3d` still
+   carry author date `2026-09-21T20:09:19+09:00` (PG-10). History was
+   not rewritten. Commits dated 2026-09-26 or later are not frozen.
+7. MANIFEST drift, two episodes. Eleven integrations skipped the hash
+   refresh up to `894aa6e5` (G2). After that repair, `9c206f19` had 14
+   SHA failures (PG-1); only `a14384a0` touched MANIFEST between them.
+   The GOAL-0024 freeze pin was stale across the Spec-union integrates
+   (PX-5). Later integrate tips refresh the hashes. `1cdb1fa7` itself
+   failed `validate`; `9a1014ef` repaired it.
+8. `PROTOCOL-NOTE-2026-09-22-master-90cae61d.md`: master contained a
+   DO-NOT-INTEGRATE tip. No history rewrite.
 
-## Resource state (quoted)
+## Resource state
+
+`make resources` after the cleanup (exit 0):
 
 ```
 physical memory: 32.0 GiB
 filesystem total: 3.6 TiB
-filesystem used:  2.3 TiB
+filesystem used:  2.4 TiB
 filesystem free:  1.3 TiB
 default agent cap: 2 writers + 1 read-only reviewer
 default heavy jobs: 1
 soft/hard memory incidents: 70% / 88% of physical memory
-make resources EXIT:0
 ```
 
-## Foundation tests after the probe gate
+Measured on this machine, before cleanup (the review) and after:
 
-Quoted on `9a1014ef`, inside `nix develop --offline`:
+| Item | Before | After |
+|---|---|---|
+| `.cache` | 179G | 178G |
+| `.build` | 418M | 418M |
+| `.worktrees` | 30G | 12G |
+| `.claude/worktrees` | 1.3G | 1.3G |
+| registered worktrees | 228 | 117 |
+| sibling `jvm-ghc-wt-*` | 170.5 GiB | 97G |
 
-```
-FAIL: test_live_review_status_exits_zero_under_waiver
-AssertionError: 1 != 0 : REVIEW REQUIRED: tree-wide 322 >= 200 (ADR 0014)
-REVIEW REQUIRED: module jvm/rts 58 >= 50 (ADR 0014)
-REVIEW REQUIRED: module tests 52 >= 50 (ADR 0014)
-REVIEW REQUIRED: stop feature work
-Ran 289 tests in 407.637s
-FAILED (failures=1)
-```
+The hard cap in `docs/operations/RESOURCE-BUDGETS.md` is 100 GiB for
+all active worktrees. The sibling set is the figure the review compared
+to that cap. It is now under it.
 
-The tree-wide count moved from 320 to 322 because this close-out and its
-hash refresh are two commits after `1f798b3d`. The only failure is the
-clock. `ByteArrayCorpusProbe` is no longer in the failure list. The spike
-`CC` test in this run printed `ok`.
+What was removed: worktrees whose HEAD is an ancestor of master, or
+whose patches match master (`git cherry`), plus the integrated
+cherry-picks that are not byte-ancestors (`h1-expr-write`,
+`rts-exceptions`, `tl8-catch-payload`, `w1.6-ab-fix`, `w1.6-tf1`,
+`r8-r11-fix`, `w1.20-rts-link`). 101 removed by `git worktree remove`.
+Eight leftover directories that were no longer registered were deleted
+after `chmod u+w` (their nix copies were mode `0555`). Branches were
+not deleted. `agent/grok/h1-expr-write` is still `4abcbd59`.
+`agent/grok/h0-string-addr` is still `4736681c`.
 
-`make check` still stops at `foundation-tests` because of that one
-failure, so it does not exercise the later leaves. `check-report` is the
-no-fail-fast pass.
+Kept: the main checkout; frozen DNI tips `4736681c`, `8ecec25c`,
+`a2d88442`, `f1551b13`, `b8eaadaf`, `a47f7e14`, `e3268497`, `4bcee1bb`,
+`a7b91ea4`, `b2efa9f3`; the W3.4a tip `68970b5b`. 54 other integrated
+worktrees were left in place because they have uncommitted tracked
+edits. Forcing those deletes would discard that work. They are recorded
+in the removal log, not hidden.
 
-## check-report on c54e52f7
+Orphan process: pid 58345,
+`ghc-jvm-native-oracle-9.14/bin/ghc --make -O1 -threaded -outputdir out -o prog Main.hs`,
+PPID 1, elapsed 4d14h, state Ss, no children. Sent SIGTERM. It is dead.
+It was not restarted.
 
-Quoted, `nix develop --offline`, wall about 4873 s, exit 2:
+## Gates
+
+`check-report` on `c54e52f7`, before the e2e and primop count repairs,
+`nix develop --offline`, wall about 4873 s, exit 2:
 
 ```
 check-report: 32/36 passed, 4 failed
@@ -163,37 +244,42 @@ check-report: 32/36 passed, 4 failed
   nix-gate-path-check                          FAIL (rc=2)
 ```
 
-Every other leaf in `CHECKS` passed, including `rts-iface-check`
-(the probe) and `goal0005-tests`.
+`foundation-tests` is the clock (`test_live_review_status_exits_zero_under_waiver`).
+`e2e` and `primops-check` are repaired at `237a5ff5`: the planted driver
+root now includes `build_root_guard.py` and is a git repo; SelfCheck's
+constant is 194 `ok` lines; the primop literal is 382, matching
+`IMPLEMENTED_COUNT`. Those five tests were re-run and passed
+(`Ran 5 tests in 8.290s` / `OK`).
+`nix-gate-path-check` is the four `W0.3-NIX-OFFLINE-FALLBACK-*.txt`
+markers. They were not deleted. Owner W0.3j (G4).
 
-`foundation-tests` is the clock, quoted above.
-`nix-gate-path-check` is the four fallback markers, quoted in the run.
-They were not deleted.
+Confirmation `check-report` on `c04b8352`, `nix develop --offline`,
+wall about 7500 s, exit 2:
 
-`e2e` had four failures. Three driver-diagnostic tests copied
-`ghc_jvm.py` into a temp root without `build_root_guard.py`, so import
-exited 1 before the planted exit (3, 6, or 4). The copies now include
-that module, and the temp root is a git repo so the guard can decide
-isolation. `test_every_self_check_passes` still expected 161 lines.
-`SelfCheck` on the integrated jars prints 194 lines, all `ok `, exit 0,
-and still contains every phrase that test names. The constant is now 194.
-That is the count after W1.20's 161 plus the later RTS checks, not a
-dropped assertion.
+```
+check-report: 34/36 passed, 2 failed
+  foundation-tests                             FAIL (rc=2)
+  e2e                                          PASS
+  primops-check                                PASS
+  nix-gate-path-check                          FAIL (rc=2)
+  rts-iface-check                              PASS
+  adapter-tests                                PASS
+  native-ghc-recipe                            PASS
+```
 
-`primops-check` failed `382 != 367`. `IMPLEMENTED_COUNT` and
-`implemented-names.txt` were already 382 (W1.4 Spec-union, `ad54d300`).
-The test's first assertion against the generator passed. The leftover
-literal 367 is now 382, matching the generator and the file.
+Every other leaf passed, including `goal0005-tests` and
+`rts-iface-check`. The two reds are the review clock and the four
+W0.3 fallback markers (owner W0.3j). The markers were not deleted.
 
-A second `check-report` after those repairs is the confirmation. The
-clock and the Nix markers stay red.
+On a clean clone the reviewer saw `adapter-tests` and
+`native-ghc-recipe` fail because they read untracked files
+(`patches/ghc/sentinel/build/Sentinel.o`, and the native hub objects).
+On this tree both passed. That failure class belongs to
+`make worktree-bootstrap`, not to this record.
 
-## Gates still open
+`make ready` is quoted after this record's hash refresh, on that tip.
+`review-status` inside it stays red until the tag. The clock test is
+not weakened.
 
-Four `W0.3-NIX-OFFLINE-FALLBACK-*.txt` markers sit under `.build`
-(rts, compiler, rts-test, compiler-test). `nix-gate-path-check` stays
-red while they exist. That is G4 / W0.3j. The markers were not deleted.
 `make ready` also runs `review-status`, which stays red until the tag.
-
-The clock test stays red until the operator's tag. This close-out does
-not weaken it.
+The clock test is not weakened.
