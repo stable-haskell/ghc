@@ -24,6 +24,12 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   print a wrong value. X-statics flips this test to the ``6`` positive;
   the TL-9 fix is necessary for that flip (revert-mutant evidence is
   quoted in the TL-9 READY draft) but not sufficient here.
+- Q16 (TL-9B failing-first, sibling of q14 via a top-level variable):
+  ``c = case g 1# of P _ _ -> other`` where ``other = mk 40#`` is a
+  top-level thunk. Native ``45``/``45``; JVM before the fix faulted with
+  ``ClassCastException`` (exit 4) at both levels, and prints ``45`` after.
+  The -O1 shape was verified, not assumed: the tail is still
+  ``App other []`` (only the scrutinee becomes ``$wg``).
 
 The single-hunk revert mutant lives in
 ``tests/e2e/fixtures/tl9/tl9-revert.patch``: applied to a scratch export
@@ -123,6 +129,26 @@ def assert_tail_var_case_shape(test: unittest.TestCase, rhs: dict, what: str, ta
     test.assertTrue(tails, f"{what} has no tail {want} of a local: {body['alts']}")
 
 
+def assert_tail_top_var_case_shape(test: unittest.TestCase, rhs: dict, what: str, tail_var: str, module: str) -> None:
+    """Assert ``<name> = \\u [] case ... of ... -> <topvar>`` with a zero-arg tail App of a top-level.
+
+    The TL-9B sibling of ``assert_tail_var_case_shape``: the tail fun must
+    name a top-level binding (it carries a ``module``), here pinned to
+    ``other`` in ``B``. The scrutinee is not pinned: q16's ``g`` becomes
+    ``$wg`` under the -O1 worker/wrapper split.
+    """
+    test.assertEqual(rhs.get("args"), [], f"{what} is not a thunk: {rhs}")
+    body = rhs["body"]
+    test.assertEqual(body.get("e"), "case", f"{what} body is not a case: {body}")
+    scrut = body["scrut"]
+    test.assertEqual(scrut.get("e"), "app", f"{what} scrutinee is not an application: {scrut}")
+    tails = [a["rhs"] for a in body["alts"]
+             if a["rhs"].get("e") == "app" and a["rhs"].get("args") == []
+             and a["rhs"]["fun"].get("module") == module
+             and a["rhs"]["fun"].get("name") == tail_var]
+    test.assertTrue(tails, f"{what} has no tail `App {tail_var} []` of top-level {module}: {body['alts']}")
+
+
 def native_output(sources: list[Path], level: str) -> bytes:
     """Build the fixture's native harness with the pinned oracle and run it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -156,6 +182,24 @@ class TailThunkResult(unittest.TestCase):
         for level in LEVELS:
             with self.subTest(level=level):
                 out = native_output([FIXTURES / "Q14" / "Q14.hs", FIXTURES / "Q14" / "Main.hs"], level)
+                self.assertEqual(out, b"45\n")
+
+    def test_q16_jvm_prints_45(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q16" / "B.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = closures_of(docs, "B")
+                self.assertIn("c", rhs, "the fixture no longer binds the c CAF")
+                assert_tail_top_var_case_shape(self, rhs["c"], "B.c", "other", "B")
+                r = launch(jar, "B.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "45\n")
+
+    def test_q16_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q16" / "B.hs", FIXTURES / "Q16" / "Main.hs"], level)
                 self.assertEqual(out, b"45\n")
 
     def test_q15_native_differential(self) -> None:
