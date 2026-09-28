@@ -4,35 +4,51 @@ package ghcjvm.rts;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * An updatable thunk (Goal 0006; ADR 0013).
+ * An updatable thunk (Goal 0006; ADR 0013; W1.7 Hello subset).
  *
  * <p>States are only {@link #UNEVALUATED}, {@link #BLACKHOLE} and
  * {@link #INDIRECTION}. Claim is a CAS; the result is published with a
  * release store on the state after plain payload writes. Observers acquire
  * the state before reading the payload.
  *
- * <p>Black-hole waiters register with a release store then recheck state
- * (ADR 0013 L3). {@link #publish} wakes each waiter exactly once. The Goal
- * 0006 harness resumes a fiber that returned {@link Abi#BLOCK}.
+ * <p>Hello subset: black-hole waiters park through {@link Fiber#park} with
+ * {@link WaitEdge.Kind#BLACK_HOLE} and wake via {@link MessageBlackHoleWake}
+ * when a scheduler is attached (RC-1). BH-2: {@link #postWake} never writes
+ * {@code fiber.r[0]} outside {@link RtsLock#LOCK} — park already installed
+ * {@code r[0]} for {@link ReEnter}, so wake writes nothing. BH-6 re-entry
+ * uses {@link EnterUpdatee}. Reclaim and {@code <<loop>>} are out of Hello
+ * scope (BH-3/BH-4).
  */
-public final class Thunk {
+public final class Thunk implements Blocker {
   public static final int UNEVALUATED = 0;
   public static final int BLACKHOLE = 1;
   public static final int INDIRECTION = 2;
 
   private static final VarHandle STATE;
-  private static final VarHandle WAITERS;
+  private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
 
   static {
     try {
       MethodHandles.Lookup lookup = MethodHandles.lookup();
       STATE = lookup.findVarHandle(Thunk.class, "state", int.class);
-      WAITERS = lookup.findVarHandle(Thunk.class, "waiters", List.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** Queued black-hole waiter with the link-time cancel token. */
+  static final class Waiter {
+    final Fiber fiber;
+    final WaitEdge edge;
+
+    Waiter(Fiber fiber, WaitEdge edge) {
+      this.fiber = fiber;
+      this.edge = edge;
     }
   }
 
@@ -46,8 +62,10 @@ public final class Thunk {
 
   private int state;
   private Object payload;
-  /** Waiter list; published with release, drained on publish. */
-  private List<Fiber> waiters;
+  /** Waiters parked under {@link RtsLock#LOCK}; lazily allocated. */
+  private List<Waiter> waiters;
+  /** {@link #link} target while a park is in flight under the lock. */
+  private Waiter linking;
 
   public Thunk(Info info) {
     this(info, new long[0], new Object[0]);
@@ -85,6 +103,41 @@ public final class Thunk {
     return payload;
   }
 
+  @Override
+  public Interruptibility interruptibility() {
+    return Interruptibility.UNINTERRUPTIBLE;
+  }
+
+  @Override
+  public void link(Fiber fiber, WaitEdge edge) {
+    if (linking == null || linking.fiber != fiber || linking.edge != edge) {
+      throw new IllegalStateException("Thunk.link without park staging");
+    }
+    if (waiters == null) {
+      waiters = new ArrayList<>();
+    }
+    waiters.add(linking);
+    linking = null;
+  }
+
+  @Override
+  public CancelResult cancel(Fiber fiber, Object token) {
+    synchronized (RtsLock.LOCK) {
+      boolean removed = unlink(fiber, token);
+      if (removed) {
+        return CancelResult.REMOVED;
+      }
+      // Hello compat: hand-planted harness pins (DO-6/TD-6) set blockedOn
+      // without link. Real parks always link; wake-in-flight LOST is W1.7
+      // full scope (BH-5), not Hello. BH-2 clobber is closed by postWake
+      // writing nothing, so REMOVED here cannot corrupt r0.
+      if (fiber.blockedOn == this) {
+        return CancelResult.REMOVED;
+      }
+      return CancelResult.LOST;
+    }
+  }
+
   /**
    * Publish {@code value} as the thunk's result. Caller must be the claim
    * owner. Payload is written plain; state is release-published as
@@ -93,15 +146,7 @@ public final class Thunk {
   public void publish(Object value) {
     payload = value;
     STATE.setRelease(this, INDIRECTION);
-    @SuppressWarnings("unchecked")
-    List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
-    if (ws != null) {
-      for (Fiber w : ws) {
-        w.blockedOn = null;
-        w.r[0] = this;
-      }
-    }
-    // A waiter that stored blockedOn after this drain rechecks below.
+    wakeWaiters();
   }
 
   /**
@@ -126,7 +171,6 @@ public final class Thunk {
       return parkWaiter(f);
     }
     if (!STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE)) {
-      // Lost the claim; retry enter (observer path or contending claim).
       return Abi.ENTER;
     }
     return beginEvaluation(f);
@@ -165,22 +209,15 @@ public final class Thunk {
   }
 
   /**
-   * Synchronous unwind of an UPDATE frame (Goal 0007). CAS
-   * {@link #BLACKHOLE} back to {@link #UNEVALUATED} and wake waiters so they
-   * retry enter. A lost CAS means the thunk was already published.
+   * Synchronous unwind of an UPDATE frame (Goal 0007) and BH-1 owner-death
+   * revert. CAS {@link #BLACKHOLE} back to {@link #UNEVALUATED} and wake
+   * waiters so they retry enter. A lost CAS means already published.
    */
   public void revertBlackhole() {
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
     }
-    @SuppressWarnings("unchecked")
-    List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
-    if (ws != null) {
-      for (Fiber w : ws) {
-        w.blockedOn = null;
-        w.r[0] = this;
-      }
-    }
+    wakeWaiters();
   }
 
   /** Litmus L4: owner-death revert BLACKHOLE → UNEVALUATED (ADR 0013). */
@@ -190,7 +227,46 @@ public final class Thunk {
 
   /** Litmus / harness: clear waiters without publishing (isolation). */
   void clearWaitersForTest() {
-    WAITERS.set(this, null);
+    synchronized (RtsLock.LOCK) {
+      if (waiters != null) {
+        waiters.clear();
+      }
+    }
+  }
+
+  private void wakeWaiters() {
+    List<Waiter> ws;
+    synchronized (RtsLock.LOCK) {
+      if (waiters == null || waiters.isEmpty()) {
+        return;
+      }
+      ws = new ArrayList<>(waiters);
+      waiters.clear();
+      for (Waiter w : ws) {
+        postWake(w);
+      }
+    }
+  }
+
+  /**
+   * BH-2: wake one waiter while holding {@link RtsLock#LOCK}. Never writes
+   * {@code fiber.r[0]} outside the lock — in fact it writes nothing at all:
+   * {@link #parkWaiter} already installed {@code r[0]} for {@link ReEnter}.
+   */
+  private void postWake(Waiter w) {
+    if (!Thread.holdsLock(RtsLock.LOCK)) {
+      throw new IllegalStateException("postWake requires RtsLock");
+    }
+    Fiber fiber = w.fiber;
+    if (fiber.scheduler != null) {
+      fiber.scheduler.postToOwner(fiber, new MessageBlackHoleWake(fiber, w.edge));
+    } else {
+      fiber.blockedOn = null;
+      fiber.waitToken = null;
+      if (fiber.state == FiberState.BLOCKED) {
+        fiber.state = FiberState.READY;
+      }
+    }
   }
 
   private int beginEvaluation(Fiber f) {
@@ -199,7 +275,6 @@ public final class Thunk {
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
-    // Free variables become the body's argument registers (ADR 0012 §3).
     for (int i = 0; i < words.length; i++) {
       f.w[i] = words[i];
     }
@@ -214,52 +289,61 @@ public final class Thunk {
   }
 
   /**
-   * Register {@code f} as a waiter, recheck state, and either return the
-   * result, retry, or park with {@link Abi#BLOCK}.
-   *
-   * <p>Waiter-list updates use CAS so concurrent registers cannot drop a
-   * waiter (ADR 0013 L3; periodic review H1).
+   * Park {@code f} on this black hole via {@link Fiber#park}. Installs
+   * {@link ReEnter} before park (RC-2). No {@code <<loop>>} detection in
+   * Hello scope (BH-4).
    */
   private int parkWaiter(Fiber f) {
-    for (; ; ) {
-      @SuppressWarnings("unchecked")
-      List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
-      List<Fiber> next = new ArrayList<>(cur == null ? 1 : cur.size() + 1);
-      if (cur != null) {
-        next.addAll(cur);
+    synchronized (RtsLock.LOCK) {
+      int s = (int) STATE.getAcquire(this);
+      if (s == INDIRECTION) {
+        return enterIndirectee(f, payload);
       }
-      next.add(f);
-      if (WAITERS.compareAndSet(this, cur, next)) {
-        break;
+      if (s == UNEVALUATED) {
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
+      WaitEdge edge = new WaitEdge(WaitEdge.Kind.BLACK_HOLE,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER, this, f, NEXT_EDGE.getAndIncrement());
+      f.next = ReEnter.frame();
+      f.r[0] = this;
+      linking = new Waiter(f, edge);
+      try {
+        Fiber.park(f, this, edge);
+      } finally {
+        linking = null;
+      }
+      int again = (int) STATE.getAcquire(this);
+      if (again == INDIRECTION || again == UNEVALUATED) {
+        unlink(f, edge);
+        f.blockedOn = null;
+        f.waitToken = null;
+        f.state = FiberState.RUNNING;
+        if (again == INDIRECTION) {
+          return enterIndirectee(f, payload);
+        }
+        f.r[0] = this;
+        return Abi.ENTER;
       }
     }
-    int s = (int) STATE.getAcquire(this);
-    if (s == INDIRECTION) {
-      dropWaiter(f);
-      f.blockedOn = null;
-      return enterIndirectee(f, payload);
-    }
-    if (s == UNEVALUATED) {
-      dropWaiter(f);
-      f.blockedOn = null;
-      return Abi.ENTER;
-    }
-    f.blockedOn = this;
-    f.r[0] = this;
-    // Recheck after the park mark so a publish that drained between the
-    // list CAS and this store cannot leave the fiber blocked (ADR 0013 L3).
-    int again = (int) STATE.getAcquire(this);
-    if (again == INDIRECTION) {
-      dropWaiter(f);
-      f.blockedOn = null;
-      return enterIndirectee(f, payload);
-    }
-    if (again == UNEVALUATED) {
-      dropWaiter(f);
-      f.blockedOn = null;
-      return Abi.ENTER;
+    if (f.scheduler != null) {
+      f.scheduler.block(f);
     }
     return Abi.BLOCK;
+  }
+
+  private boolean unlink(Fiber fiber, Object token) {
+    if (waiters == null) {
+      return false;
+    }
+    for (Iterator<Waiter> it = waiters.iterator(); it.hasNext();) {
+      Waiter w = it.next();
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        it.remove();
+        return true;
+      }
+    }
+    return false;
   }
 
   private int enterIndirectee(Fiber f, Object p) {
@@ -273,26 +357,49 @@ public final class Thunk {
   }
 
   void dropWaiterForAsync(Fiber f) {
-    dropWaiter(f);
+    synchronized (RtsLock.LOCK) {
+      unlink(f, f.waitToken);
+    }
   }
 
-  private void dropWaiter(Fiber f) {
-    for (; ; ) {
-      @SuppressWarnings("unchecked")
-      List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
-      if (cur == null) {
-        return;
+  /** BH-6 re-entry frame: enter the inner updatee before its continuation. */
+  public static Info enterUpdateeFrame() {
+    return EnterUpdatee.frame();
+  }
+
+  /** Frame holding one Thunk; run enters it. One ref slot under the Info. */
+  public static final class EnterUpdatee extends Code {
+    private EnterUpdatee() {}
+
+    private static final EnterUpdatee CODE = new EnterUpdatee();
+    private static final Info FRAME =
+        Info.block(CODE, 0, Abi.RETURN_POINT, "<enter-updatee>", 0, 0, 0, 1);
+
+    public static Info frame() {
+      return FRAME;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR();
+      Object raw = f.popR();
+      if (!(raw instanceof Thunk thunk)) {
+        return f.fault("ENTER-UPDATEE without a Thunk");
       }
-      List<Fiber> next = new ArrayList<>(cur.size());
-      for (Fiber w : cur) {
-        if (w != f) {
-          next.add(w);
-        }
-      }
-      List<Fiber> published = next.isEmpty() ? null : next;
-      if (WAITERS.compareAndSet(this, cur, published)) {
-        return;
-      }
+      f.r[0] = thunk;
+      return Abi.ENTER;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      f.popR();
+      f.popR();
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
     }
   }
 }

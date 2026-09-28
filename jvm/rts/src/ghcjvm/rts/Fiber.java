@@ -491,9 +491,7 @@ public final class Fiber implements Stack {
       // LOST / NOT_INTERRUPTIBLE: leave wait state; see Dispatcher.pollAsync.
       return result;
     }
-    if (block instanceof Thunk thunk) {
-      thunk.dropWaiterForAsync(this);
-    } else if (block instanceof TVar) {
+    if (block instanceof TVar) {
       Stm.cancel(this);
     } else if (block instanceof NioWait.Registration reg) {
       if (reg.cancelSelf()) {
@@ -514,6 +512,33 @@ public final class Fiber implements Stack {
       state = FiberState.READY;
     }
     return CancelResult.REMOVED;
+  }
+
+  /**
+   * BH-1/MF-7: revert black holes owned by this dead fiber and wake waiters.
+   * Called from Scheduler fault arms (FAULT and catch Exception) after DONE.
+   * Walks the explicit stack for UPDATE frames; each updatee is reverted
+   * (BLACKHOLE to UNEVALUATED) and its waiters woken to retry enter.
+   * Already-published thunks are left alone (lost CAS).
+   */
+  void revertOwnedBlackholes() {
+    Object[] curRs = rs;
+    int curRsp = rsp;
+    for (int seg = 0; seg < 1024; seg++) {
+      for (int i = 1; i < curRsp; i++) {
+        if (curRs[i] == ThunkUpdate.frame() && curRs[i - 1] instanceof Thunk t) {
+          t.revertBlackhole();
+        }
+      }
+      if (curRsp >= 2
+          && curRs[1] == UnderflowFrame.frame()
+          && curRs[0] instanceof SavedSegment prev) {
+        curRs = prev.rs;
+        curRsp = prev.rsp;
+        continue;
+      }
+      break;
+    }
   }
 
   /** Package-private stack peeks for async unwind packaging. */
