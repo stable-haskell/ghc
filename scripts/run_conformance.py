@@ -76,6 +76,7 @@ class NativeCapture:
 
 def native_capture(case: lib.Case, level: str) -> NativeCapture:
     """Compile with the pinned oracle GHC and run the binary under the sandbox."""
+    lib.check_timeout_bound(case)
     if case.rts not in lib.RTS_ALLOWED:
         raise lib.ConformanceError(
             f"{case.case_id}: rts={case.rts!r} refused at capture; only "
@@ -440,8 +441,13 @@ def cmd_check_native(cases: list[lib.Case], jobs: int) -> int:
     return 1 if failed else 0
 
 
-def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
-    """Compile via ghc_jvm and run the declared ``jvm_entry`` under the sandbox."""
+def jvm_run_record(case: lib.Case, level: str) -> jvm_sandbox.Record:
+    """Compile via ghc_jvm and run the declared ``jvm_entry``; full record.
+
+    Unlike ``jvm_capture_bytes`` this keeps the exit status and both streams,
+    so gates that compare stderr (RX-3) or non-zero exits can use it.
+    """
+    lib.check_timeout_bound(case)
     if not case.jvm_entry:
         raise lib.ConformanceError(f"{case.case_id}: no jvm_entry in TEST.toml")
     modules = case.jvm_hs_sources()
@@ -486,17 +492,23 @@ def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
             raise lib.ConformanceError(
                 f"{case.case_id} {level}: JVM run ended by the {record.ended}"
             )
-        if case.oracle_mode == "status":
-            return f"{record.status}\n".encode()
-        if record.status != 0:
-            err = record.stderr.decode("utf-8", "replace") if record.stderr else ""
-            raise lib.ConformanceError(
-                f"{case.case_id} {level}: JVM run exited {record.status}\n{err}"
-            )
-        out_b = record.stdout if isinstance(record.stdout, bytes) else record.stdout.encode()
-        return out_b
+        return record
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
+    """Compile via ghc_jvm and run the declared ``jvm_entry`` under the sandbox."""
+    record = jvm_run_record(case, level)
+    if case.oracle_mode == "status":
+        return f"{record.status}\n".encode()
+    if record.status != 0:
+        err = record.stderr.decode("utf-8", "replace") if record.stderr else ""
+        raise lib.ConformanceError(
+            f"{case.case_id} {level}: JVM run exited {record.status}\n{err}"
+        )
+    out_b = record.stdout if isinstance(record.stdout, bytes) else record.stdout.encode()
+    return out_b
 
 
 def cmd_check_jvm(cases: list[lib.Case], jobs: int) -> int:

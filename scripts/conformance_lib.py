@@ -530,6 +530,57 @@ def jvm_unsupported_runtime_flags(flags: tuple[str, ...]) -> list[str]:
     return bad
 
 
+# Every run the harness starts (oracle build, native run, each JVM build step,
+# JVM run, tool probes) carries a wall timeout of at most this many seconds.
+# A TEST.toml or adapter timeout_s above it is refused at validate and at
+# run time, so no harness-started run can outlive `timeout 600`.
+HARNESS_TIMEOUT_MAX_S = 600
+
+
+def check_timeout_bound(case: Case) -> None:
+    """Refuse a case whose ``timeout_s`` exceeds the harness run bound."""
+    if case.timeout_s > HARNESS_TIMEOUT_MAX_S:
+        raise ConformanceError(
+            f"{case.case_id}: timeout_s={case.timeout_s} exceeds the harness "
+            f"bound of {HARNESS_TIMEOUT_MAX_S} s: every run the harness "
+            f"starts must stay within timeout 600"
+        )
+
+
+# RX-3: uncaught-exception stderr is compared as BYTES against the native
+# oracle run, after canonicalising ONLY the argv[0]-derived `<prog>:` prefix.
+#
+# Program-name rule (harness-defined; both names are chosen by this harness):
+# the native oracle binary is linked as `prog` (run_conformance.native_capture
+# passes `-o prog`, so GHC's errorBelch prints `prog: ...`), while the JVM
+# launcher reports the program-jar basename without `.jar` (Main.jarBase over
+# the `program.jar` the driver writes), so it prints `program: ...`. The
+# canonical form is the oracle's `prog:`: the JVM side is normalised toward
+# the native oracle, never the reverse.
+#
+# The comparison is exact bytes after that one substitution. It is NOT a
+# substring or "contains" check: extra, missing, or reordered bytes anywhere
+# else — including a second `...:` line or trailing output — are a mismatch.
+UNCAUGHT_PROG_PREFIX_RE = re.compile(rb"\A[^\x00:\n]*:")
+UNCAUGHT_PROG_CANON = b"prog:"
+
+
+def normalize_uncaught_stderr(data: bytes) -> bytes:
+    """Canonicalise the leading `<prog>:` prefix of an uncaught-exception record.
+
+    Only the first line's up-to-first-colon span is rewritten, and only when
+    the record starts with one; anything else (empty input, no colon, a NUL or
+    newline before the colon) passes through unchanged. Operates on bytes with
+    no decoding, so the result is locale-independent.
+    """
+    return UNCAUGHT_PROG_PREFIX_RE.sub(UNCAUGHT_PROG_CANON, data, count=1)
+
+
+def uncaught_stderr_equal(native_stderr: bytes, jvm_stderr: bytes) -> bool:
+    """True when both stderr records are byte-equal after RX-3 normalisation."""
+    return normalize_uncaught_stderr(native_stderr) == normalize_uncaught_stderr(jvm_stderr)
+
+
 def parse_test_toml(case_dir: Path, feature: str) -> Case:
     toml_path = case_dir / "TEST.toml"
     if not toml_path.is_file():
@@ -652,6 +703,7 @@ def validate_cases(cases: Sequence[Case]) -> list[str]:
                     f"{sorted(RTS_ALLOWED)} admitted "
                     f"(OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23)"
                 )
+            check_timeout_bound(case)
             validate_runtime_flags_content(case.runtime_flags, case.case_id)
             refuse_unobservable(case)
             if case.adapter is None and case.imported is None:
