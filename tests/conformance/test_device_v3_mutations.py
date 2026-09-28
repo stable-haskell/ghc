@@ -28,11 +28,13 @@ PATCH_DIR = ROOT / "scripts" / "rts_mutations"
 MUTANTS: dict[str, str] = {
     "device-write-route-fd2": "FAIL write: fd2 bytes reach stderr",
     "device-write-badfd-errno": "FAIL write: bad fd returns -1 with EBADF",
+    "device-write-epipe-ebadf": "FAIL write: errno mapping vectors",
     "device-isatty-pipe-tty": "FAIL isatty: piped fds answer 0 with ENOTTY",
     "device-fdready-write-zero": "FAIL fdready: write-poll fd1 answers 1",
     "device-locale-ascii": "FAIL locale: NUL-terminated UTF-8",
     "device-boundthreads-false": "FAIL boundthreads: threaded profile",
     "device-errno-zero": "FAIL errno: thread-local",
+    "device-errno-nobind": "FAIL errno: per-fiber cells across a scheduler yield",
     "device-exit-noflush": "FAIL exit: hsExit flushes stdout and stderr",
     "device-exit-done-noflush": "FAIL exit: DONE path flushes stdout and stderr",
 }

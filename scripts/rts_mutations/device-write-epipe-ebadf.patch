@@ -1,0 +1,25 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
+@@ -74,20 +74,8 @@
+    * matches a real platform for exactly this wiring.
+    */
+   static int errnoFor(IOException ex) {
+-    String m = ex.getMessage();
+-    if ("Broken pipe".equals(m)) {
+-      return DeviceErrno.EPIPE;
+-    }
+-    if ("No space left on device".equals(m)) {
+-      return DeviceErrno.ENOSPC;
+-    }
+-    if ("Resource temporarily unavailable".equals(m)) {
+-      return DeviceErrno.EAGAIN;
+-    }
+-    if ("Stream Closed".equals(m) || "Bad file descriptor".equals(m)) {
+-      return DeviceErrno.EBADF;
+-    }
+-    return DeviceErrno.EPIPE;
++    // MUTANT: device-write-epipe-ebadf -- blanket EBADF (DeviceCheck).
++    return DeviceErrno.EBADF;
+   }
+ 
+   private static byte[] payload(Object addr, long count) {
