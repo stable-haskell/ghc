@@ -602,19 +602,12 @@ arg = \case
 -- Only unboxed sums ever carry a non-empty field (Note [Representations in
 -- StgConApp] in GHC.Stg.Unarise), and unarise eliminates those before
 -- codegen, so in codegen-input STG the derived value is always @[]@
--- (spec V6.2). The sum branch reconstructs the per-alternative
--- representations from the 'TyCon' instead of forcing the field, so the
--- derivation stays total if it ever fires.
+-- (spec V6.2). The sum case is unreachable and fails loudly if it ever
+-- fires.
 conAppReps :: DataCon -> Ex J
 conAppReps dc
-  | isUnboxedSumDataCon dc =
-      JArr <$> forM (tyConDataCons (dataConTyCon dc)) altReps
+  | isUnboxedSumDataCon dc = failWith "unboxed sum application in codegen-input STG"
   | otherwise = pure (JArr [])
-  where
-    altReps alt = fmap (JArr . concat) . forM (dataConRepArgTys alt) $ \st ->
-      case typePrimRep_maybe (scaledThing st) of
-        Just rs -> mapM repJ rs
-        Nothing -> (: []) <$> failWith ("sum alternative representation not known: " ++ occNameString (nameOccName (dataConName alt)))
 
 altType :: AltType -> Ex J
 altType = \case
