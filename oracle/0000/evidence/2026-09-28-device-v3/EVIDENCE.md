@@ -8,16 +8,18 @@ on the branch tip unless noted. Oracle: pinned GHC 9.14
 Measured on aarch64-darwin.
 
 - `device-check.log`: `java -cp .build/jvm/rts:.build/jvm/rts-test
-  ghcjvm.rts.DeviceCheck` — 34/34 `ok`, exit 0.
+  ghcjvm.rts.DeviceCheck` — 40/40 `ok`, exit 0 (incl. the 5 per-path
+  exit-flush checks and the link-refused check).
 - `device-suites.log`: `python3 -m unittest
   tests.conformance.test_device_v3_native
   tests.conformance.test_device_v3_allowlist
-  tests.conformance.test_device_v3_launcher` — 24/24 OK (native
-  differentials 11, allowlist schema 8, launcher 5).
+  tests.conformance.test_device_v3_launcher` — 25/25 OK (native
+  differentials 11, allowlist schema 9, launcher 5).
 - `device-mutations.log`: `python3 -m unittest
-  tests.conformance.test_device_v3_mutations` — 11/11 OK: green baseline
-  plus 8 RED mutant kills, each with its named `FAIL` line, plus the
-  patch-hygiene checks (single hunk, slice-local paths).
+  tests.conformance.test_device_v3_mutations` — 13/13 OK: green baseline
+  plus 9 RED mutant kills, each with its named `FAIL` line, plus the
+  patch-hygiene checks (single hunk, slice-local paths, table == patches
+  on disk).
 - `FAILING-FIRST.md`: the same suites on base `aa2f6892` (scratch worktree
   with only the test files copied over) — red as required, with the exact
   failing test names.

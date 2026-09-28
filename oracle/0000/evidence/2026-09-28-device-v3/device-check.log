@@ -32,3 +32,9 @@ ok exit: fault returns 4 with diagnostic on stderr
 ok exit: DONE prints the result and returns 0
 ok exit: hsExit returns the status unchanged
 ok exit: hsExit flushes stdout and stderr
+ok exit: DONE path flushes stdout and stderr
+ok exit: uncaught path flushes stdout and stderr
+ok exit: fault path flushes stdout and stderr
+ok exit: usage path flushes stdout and stderr
+ok exit: load path flushes stdout and stderr
+ok exit: link-refused returns 3 with diagnostic and flush
