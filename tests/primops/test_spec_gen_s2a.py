@@ -45,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "primops" / "generated" / "table.jsonl"
 FAMILIES = ROOT / "primops" / "families"
 SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
+RTS_ROOT = ROOT / "jvm" / "rts" / "src"
 CODEGEN = SRC_ROOT / "ghcjvm" / "compiler" / "Codegen.java"
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -108,7 +109,8 @@ def run_live_probe(src_root: Path) -> dict:
         out.mkdir()
         compiled = subprocess.run(
             [javac(), "--release", "25", "-d", str(out),
-             "--source-path", str(src_root), str(root / "SpecGenS2aProbe.java")],
+             "--source-path", str(src_root) + os.pathsep + str(RTS_ROOT),
+             str(root / "SpecGenS2aProbe.java")],
             capture_output=True, text=True, timeout=300,
         )
         if compiled.returncode != 0:

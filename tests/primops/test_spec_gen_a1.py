@@ -36,6 +36,7 @@ FAMILIES = ROOT / "primops" / "families"
 NAMES = ROOT / "primops" / "implemented-names.txt"
 GEN = ROOT / "scripts" / "spec_gen.py"
 SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
+RTS_ROOT = ROOT / "jvm" / "rts" / "src"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import spec_gen  # noqa: E402
@@ -113,7 +114,8 @@ def run_live_probe(src_root: Path) -> dict:
         out.mkdir()
         compiled = subprocess.run(
             [javac(), "--release", "25", "-d", str(out),
-             "--source-path", str(src_root), str(root / "SpecGenProbe.java")],
+             "--source-path", str(src_root) + os.pathsep + str(RTS_ROOT),
+             str(root / "SpecGenProbe.java")],
             capture_output=True, text=True, timeout=300,
         )
         if compiled.returncode != 0:
@@ -522,20 +524,21 @@ class SpecGenA1Tests(ScratchDirs):
 
     def test_discrimination_live_probe_sees_primops_change(self) -> None:
         """The live arm compares against live code: a single-hunk Spec
-        change in a scratch Primops.java copy goes red."""
+        change in a scratch tree copy goes red."""
         td = tempfile.mkdtemp(prefix="specgen-src-", dir="/tmp")
         self.addCleanup(shutil.rmtree, td, True)
-        pkg = Path(td) / "ghcjvm" / "compiler"
-        pkg.mkdir(parents=True)
-        live_primops = SRC_ROOT / "ghcjvm" / "compiler" / "Primops.java"
+        # Post-S2b Primops resolves emitters from the family classes, so the
+        # scratch tree is a full live copy with one shape hunk flipped.
+        scratch = Path(td) / "src"
+        shutil.copytree(SRC_ROOT, scratch)
+        live_primops = scratch / "ghcjvm" / "compiler" / "Primops.java"
         text = live_primops.read_text(encoding="utf-8")
-        hunk = 'binary("+#", Rep.INT, CodeBuilder::ladd);'
+        hunk = 'binarySpec(intEmitters, "+#", Rep.INT);'
         self.assertIn(hunk, text)
-        mutated = text.replace(hunk, 'binary("+#", Rep.WORD, CodeBuilder::ladd);', 1)
+        mutated = text.replace(hunk, 'binarySpec(intEmitters, "+#", Rep.WORD);', 1)
         self.assertNotEqual(mutated, text)
-        (pkg / "Primops.java").write_text(mutated, encoding="utf-8")
-        shutil.copyfile(SRC_ROOT / "ghcjvm" / "compiler" / "Jstg.java", pkg / "Jstg.java")
-        live = run_live_probe(Path(td))
+        live_primops.write_text(mutated, encoding="utf-8")
+        live = run_live_probe(scratch)
         with self.assertRaises(AssertionError):
             check_digest(self.rows, live)
         with self.assertRaises(AssertionError):
