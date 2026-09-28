@@ -29,6 +29,19 @@ public final class DeviceErrno {
   /** Interrupted call (4 on Linux and Darwin). */
   public static final int EINTR = 4;
 
+  /** Broken pipe (32 on Linux and Darwin). */
+  public static final int EPIPE = 32;
+
+  /** No space left on device (28 on Linux and Darwin). */
+  public static final int ENOSPC = 28;
+
+  /** Try again: 11 on Linux, 35 on Darwin (selected from {@code os.name}). */
+  public static final int EAGAIN = eagain();
+
+  private static int eagain() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 35 : 11;
+  }
+
   /** The calling host thread's cell, used when no fiber is bound. */
   private static final ThreadLocal<Integer> HOST = ThreadLocal.withInitial(() -> Integer.valueOf(0));
 

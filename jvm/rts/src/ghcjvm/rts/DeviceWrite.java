@@ -16,12 +16,14 @@ import java.util.Arrays;
  * Returns the count as {@code Int#}: there are no short writes (the host
  * stream takes all bytes or throws). A descriptor other than 1 or 2 --
  * including fd 0, where a native write may succeed when the descriptor is
- * writable -- or any host {@link IOException} returns -1 with
- * {@link DeviceErrno#EBADF}. A successful call preserves the device errno,
- * matching C. An address that is neither STATIC nor NATIVE, or a count past
- * the payload/segment, is a loud fault. A write that would block the host
- * thread (full pipe) is a version-3 boundary: Hello writes less than pipe
- * capacity.
+ * writable -- returns -1 with {@link DeviceErrno#EBADF}. A host
+ * {@link IOException} returns -1 with the platform errno for the failure
+ * ({@link #errnoFor}: broken pipe is EPIPE, which GHC's silent-exit rule
+ * for stdout requires), never a blanket EBADF. A successful call preserves
+ * the device errno, matching C. An address that is neither STATIC nor
+ * NATIVE, or a count past the payload/segment, is a loud fault. A write
+ * that would block the host thread (full pipe) is a version-3 boundary:
+ * Hello writes less than pipe capacity.
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
@@ -37,7 +39,8 @@ public final class DeviceWrite {
    * @param addr a STATIC {@link Addr} (literal bytes) or a NATIVE {@link Addr}
    *     (live {@link NativeSegment} owner, {@code offset + count} inside it)
    * @param count unsigned number of bytes
-   * @return the count, or -1 with EBADF on a bad fd or host failure
+   * @return the count, or -1 with EBADF on a bad fd, or -1 with the
+   *     platform errno ({@link #errnoFor}) on a host failure
    */
   public static long write(long fd, Object addr, long count) {
     if (fd != 1L && fd != 2L) {
@@ -51,10 +54,40 @@ public final class DeviceWrite {
         dst.write(bytes, 0, bytes.length);
       }
     } catch (IOException ex) {
-      DeviceErrno.set(DeviceErrno.EBADF);
+      DeviceErrno.set(errnoFor(ex));
       return -1L;
     }
     return count;
+  }
+
+  /**
+   * The platform errno for a host write failure, read off the JDK exception
+   * message (the C-locale strerror text: the JVM never sets LC_MESSAGES, so
+   * it is English on every host locale). "Broken pipe" is EPIPE: GHC's
+   * TopHandler exits 0 silently on an EPIPE stdout error, so the mapping
+   * must get this case right. "Resource temporarily unavailable" is EAGAIN:
+   * the Haskell layer ({@code throwErrnoIfMinus1RetryMayBlock}) waits and
+   * retries, so the shim returns -1 without blocking. A closed stream is
+   * EBADF, matching a native write to a closed fd. Anything unrecognized
+   * defaults to EPIPE: on live stdio that is the overwhelmingly common
+   * failure (a reader that went away), and XU-D3 admits it because it
+   * matches a real platform for exactly this wiring.
+   */
+  static int errnoFor(IOException ex) {
+    String m = ex.getMessage();
+    if ("Broken pipe".equals(m)) {
+      return DeviceErrno.EPIPE;
+    }
+    if ("No space left on device".equals(m)) {
+      return DeviceErrno.ENOSPC;
+    }
+    if ("Resource temporarily unavailable".equals(m)) {
+      return DeviceErrno.EAGAIN;
+    }
+    if ("Stream Closed".equals(m) || "Bad file descriptor".equals(m)) {
+      return DeviceErrno.EBADF;
+    }
+    return DeviceErrno.EPIPE;
   }
 
   private static byte[] payload(Object addr, long count) {
