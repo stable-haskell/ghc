@@ -1,7 +1,7 @@
 --- a/jvm/rts/src/ghcjvm/rts/DeviceThreads.java
 +++ b/jvm/rts/src/ghcjvm/rts/DeviceThreads.java
 @@ -16,5 +16,6 @@
- 
+
    /** True: the threaded profile. */
    public static boolean boundThreads() {
 -    return true;

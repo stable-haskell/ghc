@@ -23,6 +23,7 @@ state uniformly via System.console()). Everything else must agree exactly.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -200,17 +201,19 @@ class DifferentialBase(unittest.TestCase):
             timeout=timeout,
         )
 
+    @contextlib.contextmanager
     def empty_pipe(self):
-        """A live pipe with no data: read end for the child, writer killed after."""
+        """A live pipe with no data: read end for the child, writer reaped after."""
         writer = subprocess.Popen(
             ["/bin/sleep", "120"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True
         )
         assert writer.stdout is not None
-        return writer
-
-    def shared_lines(self, text: bytes, skip_prefixes: tuple[str, ...] = ()) -> list[str]:
-        lines = text.decode("utf-8").splitlines()
-        return [ln for ln in lines if not ln.startswith(skip_prefixes)]
+        try:
+            yield writer.stdout
+        finally:
+            writer.stdout.close()
+            writer.kill()
+            writer.wait(timeout=60)
 
 
 class WriteDifferential(DifferentialBase):
@@ -313,16 +316,10 @@ class FdReadyDifferential(DifferentialBase):
     def test_empty_pipe_matches(self) -> None:
         for level in LEVELS:
             with self.subTest(level=level):
-                writer = self.empty_pipe()
-                try:
-                    nrc, nout, _ = self.runner.run([str(self.progs[("ProbePoll", level)])], stdin=writer.stdout)
-                finally:
-                    writer.kill()
-                writer2 = self.empty_pipe()
-                try:
-                    jrc, jout, _ = self.java_probe("fdready", stdin=writer2.stdout)
-                finally:
-                    writer2.kill()
+                with self.empty_pipe() as stdin:
+                    nrc, nout, _ = self.runner.run([str(self.progs[("ProbePoll", level)])], stdin=stdin)
+                with self.empty_pipe() as stdin:
+                    jrc, jout, _ = self.java_probe("fdready", stdin=stdin)
                 self.assertEqual((nrc, jrc), (0, 0))
                 self.check_shared(nout, jout)
                 self.assertIn(b"read-fd0-poll ret=0 errno=9", nout)
@@ -383,6 +380,9 @@ class FdReadyDifferential(DifferentialBase):
 
 class LocaleDifferential(DifferentialBase):
     def test_codeset_matches_across_locale_environments(self) -> None:
+        # The allowlist row and the READY evidence claim 7 environments; pin
+        # the count so a silent add/drop fails here.
+        self.assertEqual(len(LOCALE_ENVS), 7)
         for level in LEVELS:
             for loc in LOCALE_ENVS:
                 with self.subTest(level=level, loc=loc):
