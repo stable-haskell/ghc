@@ -1,0 +1,704 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""SPEC-GEN slice S2b gate: move-only class-bytes golden + SG3-7 arm.
+
+Proves the S2b move (handlers onto per-family classes, emitters onto
+per-family ``emitters()``, shared helpers into ``EmitterSupport``) is
+behavior-identical:
+
+- **Emitter golden:** every production ``Primops`` emitter (372) emits
+  byte-identical class bytes, and every refusing emitter (10) refuses
+  with the identical message, as the committed golden.
+- **Compile golden:** every JSTG fixture (15, incl. the stable H1Bad
+  refusal) plus the generated per-key corpus (17) compiles to
+  byte-identical class + manifest entries.
+- **SG3-7 arm:** the combined corpus reaches every live handler-registry
+  key in tail AND non-tail position, measured with a test-only
+  instrumented tree copy (logging patch, never committed).
+
+The golden (``s2b_golden.json``) was generated from base ``aed0816d``
+via ``test_spec_gen_s2b.py --regen <base-tree>``; see the READY. Two
+in-test single-hunk wrong-move mutants (one emitter, one handler) prove
+each golden arm bites. The dataToTag 7th-family move is a follow-up
+after HELLO-DATATAG integrates: it extends the generator, the corpus
+shape pin, and the golden.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FAMILIES = ROOT / "primops" / "families"
+TABLE = ROOT / "primops" / "generated" / "table.jsonl"
+SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
+RTS_ROOT = ROOT / "jvm" / "rts" / "src"
+FIXTURES = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtures"
+GOLDEN = Path(__file__).resolve().parent / "s2b_golden.json"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import spec_gen  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Corpus-B generator: per-key tail / non-tail JSTG docs.
+# ---------------------------------------------------------------------------
+
+SHORT = {"takeMVar#": "Take", "readMVar#": "Read", "putMVar#": "Put",
+         "catch#": "Catch", "maskAsyncExceptions#": "MaskA",
+         "maskUninterruptible#": "MaskU", "unmaskAsyncExceptions#": "Unmask",
+         "atomically#": "Atom", "retry#": "Retry", "catchRetry#": "CatchRetry"}
+
+# key -> (closure args [(name, rep)], op arg names in order with None = void#,
+#         result_reps, closure type_reps)
+TAILS: dict[str, tuple[list, list, list, list]] = {
+    "takeMVar#": ([("mv", "unlifted")], ["mv", None], ["lifted"], ["lifted"]),
+    "readMVar#": ([("mv", "unlifted")], ["mv", None], ["lifted"], ["lifted"]),
+    "putMVar#": ([("mv", "unlifted"), ("v", "lifted")], ["mv", "v", None], [], []),
+    "catch#": ([("io", "lifted"), ("h", "lifted")], ["io", "h", None],
+               ["lifted"], ["lifted"]),
+    "maskAsyncExceptions#": ([("action", "lifted")], ["action", None],
+                             ["lifted"], ["lifted"]),
+    "maskUninterruptible#": ([("action", "lifted")], ["action", None],
+                             ["lifted"], ["lifted"]),
+    "unmaskAsyncExceptions#": ([("action", "lifted")], ["action", None],
+                               ["lifted"], ["lifted"]),
+    "atomically#": ([("action", "lifted")], ["action", None], ["lifted"], ["lifted"]),
+    "retry#": ([("dummy", "int")], [None], ["lifted"], ["lifted"]),
+    "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None],
+                    ["lifted"], ["lifted"]),
+}
+
+# key -> (extra entry args, op arg names); take/read/put non-tail come from
+# the committed Bc fixtures, so only the remaining seven are generated.
+NONTAILS: dict[str, tuple[list, list]] = {
+    "catch#": ([("io", "lifted"), ("h", "lifted")], ["io", "h", None]),
+    "maskAsyncExceptions#": ([("action", "lifted")], ["action", None]),
+    "maskUninterruptible#": ([("action", "lifted")], ["action", None]),
+    "unmaskAsyncExceptions#": ([("action", "lifted")], ["action", None]),
+    "atomically#": ([("action", "lifted")], ["action", None]),
+    "retry#": ([], [None]),
+    "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None]),
+}
+
+EXPECTED_GENERATED = sorted(
+    [f"S2b{SHORT[k]}T.jstg.json" for k in TAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in NONTAILS]
+)
+
+VOID_ID = {"entity": "binding", "module": "GHC.Internal.Prim", "name": "void#",
+           "ns": "v", "unit": "ghc-internal"}
+
+
+def _void_var() -> dict:
+    return {"var": dict(VOID_ID)}
+
+
+def _gen_base_doc(module: str, skeleton: dict) -> dict:
+    d = {k: skeleton[k] for k in
+         ("format", "opt", "opt_flags", "producer", "profile", "version")}
+    d.update({
+        "bindings": [],
+        "constructors": [],
+        "externals": [{"arity": 0, "details": "other", "id": dict(VOID_ID),
+                       "lf": "absent", "reps": []}],
+        "interface": {"hash": "00" * 16, "imports": []},
+        "module": {"name": module, "unit": "main"},
+        "requires": [],
+        "tycons": [],
+    })
+    return d
+
+
+def _gen_entry(module: str, args: list, body: dict, type_reps: list) -> dict:
+    return {
+        "binds": [{
+            "binder": {"exported": True,
+                       "id": {"entity": "binding", "module": module,
+                              "name": "entry", "ns": "v", "unit": "main"},
+                       "reps": ["lifted"]},
+            "rhs": {"args": [{"id": {"entity": "binding", "name": n, "ns": "v",
+                                     "ord": i},
+                              "reps": [r]} for i, (n, r) in enumerate(args)],
+                    "body": body, "ccs": "dont-care", "free": [],
+                    "kind": "closure", "type_reps": type_reps,
+                    "update": "reentrant"}}],
+        "kind": "bind", "rec": False}
+
+
+def _gen_op(name: str, arg_names: list, ords: dict, result_reps: list) -> dict:
+    args = []
+    for a in arg_names:
+        if a is None:
+            args.append(_void_var())
+        else:
+            args.append({"var": {"entity": "binding", "name": a, "ns": "v",
+                                 "ord": ords[a]}})
+    return {"args": args, "e": "op", "op": {"k": "primop", "name": name},
+            "result_reps": result_reps}
+
+
+def _find_op(e, name: str):
+    if isinstance(e, dict):
+        if e.get("e") == "op" and e.get("op", {}).get("name") == name:
+            return e
+        for v in e.values():
+            r = _find_op(v, name)
+            if r is not None:
+                return r
+    elif isinstance(e, list):
+        for x in e:
+            r = _find_op(x, name)
+            if r is not None:
+                return r
+    return None
+
+
+def _write_doc(path: Path, doc: dict) -> None:
+    # The Json reader takes compact form only (no whitespace).
+    path.write_text(json.dumps(doc, sort_keys=True, separators=(",", ":")),
+                    encoding="utf-8")
+
+
+def generate_corpus(root: Path, outdir: Path) -> list[str]:
+    """Generate corpus B (per-key tail/non-tail docs) under outdir.
+
+    Tail docs are minimal single-closure modules; non-tail docs clone the
+    BcTake entry (proven case shape) with the scrutinee op swapped. Returns
+    the sorted filenames.
+    """
+    skeleton = json.loads(
+        (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
+         / "fixtures" / "mvar-block-cont" / "BcTake.jstg.json").read_text(
+             encoding="utf-8"))
+    names: list[str] = []
+    for key, (args, op_args, res, ty) in TAILS.items():
+        mod = f"S2b{SHORT[key]}T"
+        d = _gen_base_doc(mod, skeleton)
+        ords = {n: i for i, (n, _r) in enumerate(args)}
+        d["bindings"] = [_gen_entry(mod, args, _gen_op(key, op_args, ords, res), ty)]
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (extra_args, op_args) in NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        text = json.dumps(skeleton, sort_keys=True, separators=(",", ":"))
+        text = text.replace("BcTake", mod)
+        text = text.replace("426354616b65", mod.encode().hex())
+        d = json.loads(text)
+        entry = None
+        for b in d["bindings"]:
+            for bind in b.get("binds", []):
+                if bind["binder"]["id"].get("name") == "entry":
+                    entry = bind
+        assert entry is not None, mod
+        base_ord = len(entry["rhs"]["args"])
+        ords = {}
+        for n, (an, ar) in zip(range(base_ord, base_ord + len(extra_args)),
+                               extra_args):
+            entry["rhs"]["args"].append(
+                {"id": {"entity": "binding", "name": an, "ns": "v", "ord": n},
+                 "reps": [ar]})
+            ords[an] = n
+        op = _find_op(entry["rhs"], "takeMVar#")
+        assert op is not None, mod
+        op["op"]["name"] = key
+        op["args"] = [_void_var() if a is None else
+                      {"var": {"entity": "binding", "name": a, "ns": "v",
+                               "ord": ords[a]}}
+                      for a in op_args]
+        assert op["result_reps"] == ["lifted"], (mod, op["result_reps"])
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
+# Live probe (in-package: Main.compile + Primops + registries).
+# ---------------------------------------------------------------------------
+
+PROBE = r"""
+package ghcjvm.compiler;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+public class SpecGenS2bProbe {
+  static String hex(byte[] b) {
+    StringBuilder sb = new StringBuilder(b.length * 2);
+    for (byte x : b) {
+      sb.append(Character.forDigit((x >> 4) & 0xF, 16));
+      sb.append(Character.forDigit(x & 0xF, 16));
+    }
+    return sb.toString();
+  }
+  static String sha(byte[] b) throws Exception {
+    return hex(MessageDigest.getInstance("SHA-256").digest(b));
+  }
+  public static void main(String[] args) throws Exception {
+    switch (args[0]) {
+      case "emitters" -> emitters();
+      case "compile" -> compile(Path.of(args[1]));
+      case "registry" -> registry(Arrays.copyOfRange(args, 1, args.length));
+      default -> throw new IllegalArgumentException(args[0]);
+    }
+  }
+  static void emitters() throws Exception {
+    for (String n : Primops.names()) {
+      if (n.startsWith("__test_")) {
+        continue;
+      }
+      Primops.Spec s = Primops.spec(n);
+      int na = s.argSlots();
+      int nr = s.resultSlots();
+      int[] a = new int[na];
+      for (int i = 0; i < na; i++) {
+        a[i] = i;
+      }
+      int[] r = new int[nr];
+      for (int i = 0; i < nr; i++) {
+        r[i] = na + i;
+      }
+      String payload;
+      try {
+        String cls = "E" + n.replaceAll("[^A-Za-z0-9]", "_");
+        byte[] bytes = java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(cls),
+            cb -> cb.withMethod("run",
+                java.lang.constant.MethodTypeDesc.of(
+                    java.lang.constant.ConstantDescs.CD_void),
+                9,
+                mb -> mb.withCode(mcb -> {
+                  s.emitter().emit(mcb, a, r);
+                  mcb.return_();
+                })));
+        payload = sha(bytes);
+      } catch (IllegalStateException e) {
+        payload = "REFUSING:" + e.getMessage();
+      }
+      System.out.println("EMIT " + n + "\t" + payload);
+    }
+  }
+  static void compile(Path dir) throws Exception {
+    List<Path> docs = new ArrayList<>();
+    try (var st = Files.walk(dir)) {
+      st.filter(p -> Files.isRegularFile(p)
+          && p.getFileName().toString().endsWith(".jstg.json"))
+          .sorted().forEach(docs::add);
+    }
+    for (Path doc : docs) {
+      String file = dir.relativize(doc).toString();
+      try {
+        Map<String, byte[]> entries = Main.compile(List.of(doc));
+        for (var e : new TreeMap<>(entries).entrySet()) {
+          System.out.println("ENTRY " + file + "\t" + e.getKey() + "\t" + sha(e.getValue()));
+        }
+      } catch (Throwable t) {
+        String msg = (t.getClass().getName() + ": " + t.getMessage())
+            .replace("\t", " ").replace("\n", " ").replace("\r", " ");
+        System.out.println("FAIL " + file + "\t" + msg);
+      }
+    }
+  }
+  static void registry(String[] classes) throws Exception {
+    for (String cls : classes) {
+      var f = (PrimopFamilySpi) Class.forName("ghcjvm.compiler." + cls)
+          .getDeclaredConstructor().newInstance();
+      System.out.println("FAM " + f.id());
+      for (String h : new java.util.TreeSet<>(f.handlers().keySet())) {
+        System.out.println("HANDLER " + h);
+      }
+    }
+  }
+}
+"""
+
+COVERAGE_LOG = r"""
+package ghcjvm.compiler;
+public final class S2bCoverageLog {
+  private S2bCoverageLog() {}
+  public static void log(String name, boolean tail) {
+    System.out.println("HIT " + name + "\t" + (tail ? "tail" : "nontail"));
+  }
+}
+"""
+
+# The dispatch call the SG3-7 arm instruments (fails loudly on rot).
+COVERAGE_ANCHOR = "      h.lower(op, k, m, ctx);\n"
+
+
+def javac() -> str:
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        return str(Path(home) / "bin" / "javac")
+    return "javac"
+
+
+def java() -> str:
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        return str(Path(home) / "bin" / "java")
+    return "java"
+
+
+def build_probe(compiler_src: Path, rts_src: Path, extra: dict[str, str],
+                tag: str) -> Path:
+    """Compile the probe against a source tree; return the classes dir.
+
+    ``extra`` maps compiler-package filenames to additional sources
+    (coverage logger). The classes dir lives under /tmp.
+    """
+    td = Path(tempfile.mkdtemp(prefix=f"specgen-s2b-{tag}-", dir="/tmp"))
+    (td / "SpecGenS2bProbe.java").write_text(PROBE, encoding="utf-8")
+    units = [td / "SpecGenS2bProbe.java"]
+    for name, text in extra.items():
+        p = td / name
+        p.write_text(text, encoding="utf-8")
+        units.append(p)
+    out = td / "out"
+    out.mkdir()
+    compiled = subprocess.run(
+        [javac(), "--release", "25", "-d", str(out), "--source-path",
+         str(compiler_src) + os.pathsep + str(rts_src) + os.pathsep + str(td),
+         *[str(u) for u in units]],
+        capture_output=True, text=True, timeout=300,
+    )
+    if compiled.returncode != 0:
+        raise AssertionError(
+            "probe javac failed:\n" + compiled.stdout + compiled.stderr)
+    return out
+
+
+def copy_tree(compiler_src: Path, rts_src: Path, tag: str) -> tuple[Path, Path]:
+    """Copy the compiler+RTS trees to /tmp for patching; return src roots."""
+    td = Path(tempfile.mkdtemp(prefix=f"specgen-s2b-{tag}-tree-", dir="/tmp"))
+    comp = td / "compiler"
+    rts = td / "rts"
+    shutil.copytree(compiler_src, comp)
+    shutil.copytree(rts_src, rts)
+    return comp, rts
+
+
+def run_probe(classes: Path, *args: str, timeout: int = 300) -> str:
+    proc = subprocess.run(
+        [java(), "-cp", str(classes), "ghcjvm.compiler.SpecGenS2bProbe", *args],
+        capture_output=True, text=True, timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise AssertionError("probe run failed:\n" + proc.stdout + proc.stderr)
+    return proc.stdout
+
+
+_HEX64 = frozenset("0123456789abcdef")
+
+
+def _check_sha(what: str, sha: str) -> None:
+    if len(sha) != 64 or any(c not in _HEX64 for c in sha):
+        raise AssertionError(f"probe: bad sha for {what}: {sha!r}")
+
+
+def parse_emitters(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.startswith("EMIT "):
+            if line.strip():
+                raise AssertionError(f"probe: unexpected line: {line!r}")
+            continue
+        rest = line[len("EMIT "):]
+        name, _, payload = rest.partition("\t")
+        if not name or not payload or name in out:
+            raise AssertionError(f"probe: bad/duplicate EMIT: {line!r}")
+        if not payload.startswith("REFUSING:"):
+            _check_sha(name, payload)
+        out[name] = payload
+    return out
+
+
+def parse_compiles(text: str) -> dict[str, dict]:
+    """file -> {"entries": {name: sha}} or {"fail": msg}."""
+    out: dict[str, dict] = {}
+    for line in text.splitlines():
+        if line.startswith("ENTRY "):
+            rest = line[len("ENTRY "):]
+            file, _, tail = rest.partition("\t")
+            entry, _, sha = tail.partition("\t")
+            if not file or not entry or not sha:
+                raise AssertionError(f"probe: bad ENTRY: {line!r}")
+            _check_sha(f"{file}/{entry}", sha)
+            cur = out.setdefault(file, {"entries": {}})
+            if "fail" in cur or entry in cur["entries"]:
+                raise AssertionError(f"probe: duplicate ENTRY: {line!r}")
+            cur["entries"][entry] = sha
+        elif line.startswith("FAIL "):
+            rest = line[len("FAIL "):]
+            file, _, msg = rest.partition("\t")
+            if not file or not msg or file in out:
+                raise AssertionError(f"probe: bad/duplicate FAIL: {line!r}")
+            out[file] = {"fail": msg}
+        elif line.startswith("HIT "):
+            continue  # coverage runs share the compile mode; parsed separately
+        elif line.strip():
+            raise AssertionError(f"probe: unexpected line: {line!r}")
+    return out
+
+
+def parse_registry(text: str) -> tuple[set[str], set[str]]:
+    fams: set[str] = set()
+    handlers: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith("FAM "):
+            fam = line[len("FAM "):]
+            if not fam or fam in fams:
+                raise AssertionError(f"probe: bad/duplicate FAM: {line!r}")
+            fams.add(fam)
+        elif line.startswith("HANDLER "):
+            name = line[len("HANDLER "):]
+            if not name or "\t" in name or " " in name:
+                raise AssertionError(f"probe: bad HANDLER: {line!r}")
+            handlers.add(name)
+        elif line.strip():
+            raise AssertionError(f"probe: unexpected line: {line!r}")
+    return fams, handlers
+
+
+def parse_hits(text: str) -> set[tuple[str, str]]:
+    hits: set[tuple[str, str]] = set()
+    for line in text.splitlines():
+        if line.startswith("HIT "):
+            rest = line[len("HIT "):]
+            name, _, pos = rest.partition("\t")
+            if not name or pos not in ("tail", "nontail"):
+                raise AssertionError(f"probe: bad HIT: {line!r}")
+            hits.add((name, pos))
+    return hits
+
+
+def live_registry_keys(classes: Path) -> set[str]:
+    """Handler keys from the live registries; family ids cross-checked."""
+    fams = spec_gen.load_families(FAMILIES)
+    out = run_probe(classes, "registry",
+                    *[str(f["java_class"]) for f in sorted(
+                        fams, key=lambda x: str(x["family"]))])
+    fam_ids, handlers = parse_registry(out)
+    want = {str(f["family"]) for f in fams}
+    if fam_ids != want:
+        raise AssertionError(
+            f"registry families {sorted(fam_ids)} != JSON {sorted(want)}")
+    return handlers
+
+
+# ---------------------------------------------------------------------------
+# Comparisons (raise with diff detail; mutants wrap in assertRaises).
+# ---------------------------------------------------------------------------
+
+def check_emitters(golden: dict[str, str], live: dict[str, str]) -> None:
+    only_golden = sorted(set(golden) - set(live))
+    only_live = sorted(set(live) - set(golden))
+    changed = sorted(n for n in set(golden) & set(live) if golden[n] != live[n])
+    if only_golden or only_live or changed:
+        raise AssertionError(
+            "emitters differ: only-golden=%s only-live=%s changed=%s"
+            % (only_golden[:5], only_live[:5], changed[:5]))
+
+
+def check_compiles(golden: dict[str, dict], live: dict[str, dict]) -> None:
+    only_golden = sorted(set(golden) - set(live))
+    only_live = sorted(set(live) - set(golden))
+    changed: list[str] = []
+    for name in sorted(set(golden) & set(live)):
+        if golden[name] != live[name]:
+            changed.append(name)
+    if only_golden or only_live or changed:
+        raise AssertionError(
+            "compiles differ: only-golden=%s only-live=%s changed=%s"
+            % (only_golden[:5], only_live[:5], changed[:5]))
+
+
+def check_coverage(keys: set[str], hits: set[tuple[str, str]]) -> None:
+    missing = sorted(f"{k}/{p}" for k in keys for p in ("tail", "nontail")
+                     if (k, p) not in hits)
+    if missing:
+        raise AssertionError(f"SG3-7 coverage missing: {missing}")
+
+
+def instrumented_classes() -> tuple[Path, Path]:
+    """Test-only instrumented build: dispatch logs (name, position).
+
+    Copies the live trees, applies the one-line logging patch at the
+    handler call site (failing loudly when the anchor is not unique),
+    and builds the probe against the copy. Returns (classes, tree) so
+    callers can clean the tree.
+    """
+    comp, rts = copy_tree(SRC_ROOT, RTS_ROOT, "cov")
+    codegen = comp / "ghcjvm" / "compiler" / "Codegen.java"
+    text = codegen.read_text(encoding="utf-8")
+    if text.count(COVERAGE_ANCHOR) != 1:
+        raise AssertionError(
+            "coverage anchor not unique: dispatch shape changed?")
+    patched = text.replace(
+        COVERAGE_ANCHOR,
+        "      S2bCoverageLog.log(op.op().name(), k instanceof Tail);\n"
+        + COVERAGE_ANCHOR, 1)
+    codegen.write_text(patched, encoding="utf-8")
+    classes = build_probe(comp, rts, {"S2bCoverageLog.java": COVERAGE_LOG},
+                          "cov")
+    return classes, comp.parent
+
+
+class SpecGenS2bTests(unittest.TestCase):
+    maxDiff = 4096
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not GOLDEN.is_file():
+            raise AssertionError(f"missing golden {GOLDEN}")
+        cls.golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+        cls.classes = build_probe(SRC_ROOT, RTS_ROOT, {}, "golden")
+        cls.corpus_dir = Path(tempfile.mkdtemp(prefix="specgen-s2b-corpus-",
+                                               dir="/tmp"))
+        cls.generated = generate_corpus(ROOT, cls.corpus_dir)
+        cls.live_emitters = parse_emitters(run_probe(cls.classes, "emitters"))
+        cls.live_fixtures = parse_compiles(
+            run_probe(cls.classes, "compile", str(FIXTURES)))
+        cls.live_generated = parse_compiles(
+            run_probe(cls.classes, "compile", str(cls.corpus_dir)))
+        cls.registry_keys = live_registry_keys(cls.classes)
+        cls.cov_classes, cls.cov_tree = instrumented_classes()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.corpus_dir, ignore_errors=True)
+        shutil.rmtree(cls.cov_tree, ignore_errors=True)
+
+    def test_inputs_nonvacuous(self) -> None:
+        self.assertTrue(self.golden["emitters"], "golden emitters empty")
+        self.assertTrue(self.golden["fixtures"], "golden fixtures empty")
+        self.assertTrue(self.golden["generated"], "golden generated empty")
+        self.assertTrue(self.registry_keys, "live registry keys empty")
+        self.assertEqual(self.generated, EXPECTED_GENERATED)
+
+    def test_emitters_match_golden(self) -> None:
+        check_emitters(self.golden["emitters"], self.live_emitters)
+
+    def test_fixture_compiles_match_golden(self) -> None:
+        check_compiles(self.golden["fixtures"], self.live_fixtures)
+
+    def test_generated_corpus_compiles_match_golden(self) -> None:
+        check_compiles(self.golden["generated"], self.live_generated)
+
+    def test_sg37_handler_coverage(self) -> None:
+        """Every live handler key is reached in tail and non-tail position.
+
+        Measured on a test-only instrumented tree copy: the dispatch call
+        site logs (name, position) and the combined corpus (fixtures +
+        generated) is compiled with it.
+        """
+        both = Path(tempfile.mkdtemp(prefix="specgen-s2b-covcorpus-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, both, True)
+        for src in sorted(FIXTURES.rglob("*.jstg.json")):
+            dest = both / "fixtures" / src.relative_to(FIXTURES)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        for name in self.generated:
+            shutil.copyfile(self.corpus_dir / name, both / name)
+        out = run_probe(self.cov_classes, "compile", str(both))
+        hits = parse_hits(out)
+        self.assertTrue(hits, "no handler hits observed")
+        check_coverage(self.registry_keys, hits)
+
+    def test_sg37_fixtures_alone_red(self) -> None:
+        """The arm bites: the committed fixtures alone miss positions."""
+        out = run_probe(self.cov_classes, "compile", str(FIXTURES))
+        hits = parse_hits(out)
+        self.assertTrue(hits, "no handler hits observed")
+        with self.assertRaisesRegex(AssertionError, r"takeMVar\#/tail"):
+            check_coverage(self.registry_keys, hits)
+
+    def _mutant_tree(self, relpath: str, hunk: str, replacement: str,
+                     tag: str) -> tuple[Path, Path]:
+        comp, rts = copy_tree(SRC_ROOT, RTS_ROOT, tag)
+        self.addCleanup(shutil.rmtree, comp.parent, True)
+        target = comp / "ghcjvm" / "compiler" / relpath
+        text = target.read_text(encoding="utf-8")
+        self.assertIn(hunk, text)
+        target.write_text(text.replace(hunk, replacement, 1), encoding="utf-8")
+        return comp, rts
+
+    def test_mutant_emitter_move_red(self) -> None:
+        """A single-hunk emitter landing (ladd->lsub) breaks the golden naming +#."""
+        comp, rts = self._mutant_tree(
+            "IntFamily.java",
+            'out.put("+#", EmitterSupport.binary(CodeBuilder::ladd));',
+            'out.put("+#", EmitterSupport.binary(CodeBuilder::lsub));',
+            "mut-emit")
+        classes = build_probe(comp, rts, {}, "mut-emit")
+        live = parse_emitters(run_probe(classes, "emitters"))
+        with self.assertRaisesRegex(AssertionError, r"\+\#"):
+            check_emitters(self.golden["emitters"], live)
+
+    def test_mutant_handler_move_red(self) -> None:
+        """A single-hunk handler landing (BLOCK->CONTINUE) breaks compiles."""
+        comp, rts = self._mutant_tree(
+            "MVarFamily.java", "cb.ldc(Abi.BLOCK);", "cb.ldc(Abi.CONTINUE);",
+            "mut-handler")
+        classes = build_probe(comp, rts, {}, "mut-handler")
+        live = parse_compiles(run_probe(classes, "compile", str(self.corpus_dir)))
+        with self.assertRaisesRegex(AssertionError, r"S2bTakeT"):
+            check_compiles(self.golden["generated"], live)
+
+
+# ---------------------------------------------------------------------------
+# Golden regeneration (explicit only; never during a test run).
+# ---------------------------------------------------------------------------
+
+def build_golden(root: Path) -> dict:
+    """Compile the probe against root's tree; collect emitter+compile goldens."""
+    compiler_src = root / "jvm" / "compiler" / "src"
+    rts_src = root / "jvm" / "rts" / "src"
+    fixtures = (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
+                / "fixtures")
+    classes = build_probe(compiler_src, rts_src, {}, "regen")
+    emitters = parse_emitters(run_probe(classes, "emitters"))
+    fixture_compiles = parse_compiles(run_probe(classes, "compile", str(fixtures)))
+    corpus_dir = Path(tempfile.mkdtemp(prefix="specgen-s2b-regen-", dir="/tmp"))
+    try:
+        generated = generate_corpus(root, corpus_dir)
+        if sorted(generated) != EXPECTED_GENERATED:
+            raise AssertionError(f"corpus shape drift: {sorted(generated)}")
+        generated_compiles = parse_compiles(
+            run_probe(classes, "compile", str(corpus_dir)))
+    finally:
+        shutil.rmtree(corpus_dir, ignore_errors=True)
+    return {"emitters": emitters, "fixtures": fixture_compiles,
+            "generated": generated_compiles}
+
+
+def regen_main(argv: list[str]) -> int:
+    if len(argv) != 4 or argv[1] != "--regen":
+        print("usage: test_spec_gen_s2b.py --regen <tree-root> <base-sha>",
+              file=sys.stderr)
+        return 2
+    root = Path(argv[2]).resolve()
+    golden = {"generated_from": argv[3],
+              "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. "
+                      "Regenerate only as a reviewed oracle change.",
+              **build_golden(root)}
+    GOLDEN.write_text(json.dumps(golden, indent=2, sort_keys=True) + "\n",
+                      encoding="utf-8")
+    print(f"wrote {GOLDEN}: {len(golden['emitters'])} emitters, "
+          f"{len(golden['fixtures'])} fixtures, {len(golden['generated'])} generated")
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--regen":
+        sys.exit(regen_main(sys.argv))
+    unittest.main()
