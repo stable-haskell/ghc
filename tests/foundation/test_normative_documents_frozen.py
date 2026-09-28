@@ -233,7 +233,7 @@ NORMATIVE_DOCS = {
     # OPERATOR-DECISION-HELLO-PATH-2026-09-27 item 2. A reader must accept
     # that one binder and still refuse every other mismatched top-level
     # binder. Was 8e158cedf3d2b55e.
-    "docs/spec/JSTG-V2.md": "9cc288de19ecc683",
+    "docs/spec/JSTG-V2.md": "79d4aca993806d99",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status

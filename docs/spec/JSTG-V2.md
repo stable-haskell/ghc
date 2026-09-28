@@ -235,8 +235,8 @@ An expression `EXPR` is an object with key `e`:
 
 **V6.1 — keys.** An expression has exactly the keys its `e` names.
 
-**V6.2 — constructor applications.** In `con`, `arg_reps` is copied from GHC's
-`StgConApp`. In codegen-input STG it is always empty: the unariser writes `[]`
+**V6.2 — constructor applications.** In `con`, `arg_reps` is derived from the
+constructor's `DataCon`. In codegen-input STG it is always empty: the unariser writes `[]`
 at every `StgConApp` it builds (`GHC/Stg/Unarise.hs`, lines 579 and 1167, pinned
 revision). A reader refuses a non-empty `arg_reps`. Each argument's own
 representation decides its lane.
