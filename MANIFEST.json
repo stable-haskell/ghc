@@ -9851,8 +9851,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/README.md",
-      "bytes": 7628,
-      "sha256": "28baf6bf603d9eb412ae66522dd077a78ae17cc8564a5359c65ca2ea578c9bf5"
+      "bytes": 9188,
+      "sha256": "f54a36b61f40c3c0a00e29d7c624549be015b889dfe683ffb8cb546f8b0d0df6"
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt",
@@ -54902,7 +54902,7 @@
     {
       "path": "primops/README.md",
       "bytes": 3349,
-      "sha256": "1bf5ca659e993113d6847b27749d554720de82454269b91aad270c00d8426463"
+      "sha256": "c29773b94f8651e3acd8e27105430b45176c1338f50380cdff66105b757b370e"
     },
     {
       "path": "primops/generated/SOURCE_SHA256",
@@ -56236,8 +56236,8 @@
     },
     {
       "path": "tests/e2e/test_execution.py",
-      "bytes": 23346,
-      "sha256": "8dacee47118054cd16921bddf8793898d9028fb6870b04813bc65b8949a47fe9"
+      "bytes": 23700,
+      "sha256": "0be1fed12577225f92ea0ff3f96213e9b643dd84caf13a4b12bb9f0ba9e103e9"
     },
     {
       "path": "tests/e2e/test_frontend.py",
@@ -56261,8 +56261,8 @@
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2965,
-      "sha256": "5bb92b3acef7435cc1554ea381a30013316c81c8def136d896007fab250d49a8"
+      "bytes": 3034,
+      "sha256": "eb7af2a1de2799d79077c8514974bb158929ac24e4a49bf31b00e38e48f98b6d"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
@@ -56797,7 +56797,7 @@
     {
       "path": "tests/primops/test_primop_table.py",
       "bytes": 10235,
-      "sha256": "9cd35f963415d5f8d948e385240850ef8ea25dc4c559422e7fc723639bf541cd"
+      "sha256": "317f58150f1f9cf9b15478b39af8bebc85c2c616e26ede5c500f0b32df4a22d7"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
