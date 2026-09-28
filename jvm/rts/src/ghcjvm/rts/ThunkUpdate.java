@@ -28,7 +28,15 @@ public final class ThunkUpdate extends Code {
     f.popR();
     Object raw = f.popR();
     if (raw instanceof Thunk thunk) {
-      thunk.revertBlackhole();
+      // W7-3 (disclosed non-owned touch): a synchronous failure updates the
+      // thunk with a re-raise closure (GHC raiseExceptionHelper) instead of
+      // reverting it, so the body never re-runs. Owner death still reverts
+      // via Fiber.revertOwnedBlackholes. A null raise keeps the old revert.
+      if (f.raised != null) {
+        thunk.publishRaise(f.raised);
+      } else {
+        thunk.revertBlackhole();
+      }
     }
     return Abi.RAISE;
   }
