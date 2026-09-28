@@ -29,6 +29,7 @@ import GHC.Builtin.PrimOps (PrimCall (..), primOpOcc)
 import GHC.Core (AltCon (..))
 import GHC.Core.DataCon
   ( DataCon
+  , dataConInstArgTys
   , dataConName
   , dataConRepArgTys
   , dataConRepArity
@@ -37,6 +38,8 @@ import GHC.Core.DataCon
   , isUnboxedSumDataCon
   , isUnboxedTupleDataCon
   )
+import GHC.Core.Type (splitTyConApp_maybe)
+import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Core.TyCon
   ( PrimElemRep (..)
@@ -45,6 +48,7 @@ import GHC.Core.TyCon
   , isAlgTyCon
   , isClassTyCon
   , isNewTyCon
+  , isUnboxedTupleTyCon
   , tyConDataCons
   , tyConName
   )
@@ -77,7 +81,7 @@ import GHC.Types.Name.Occurrence
 import GHC.Types.RepType (runtimeRepPrimRep_maybe, typePrimRep_maybe)
 import GHC.Types.Tickish (GenTickish (..), StgTickish)
 import GHC.Types.Unique (getKey, getUnique)
-import GHC.Types.Var.Set (dVarSetElems)
+import GHC.Types.Var.Set (dVarSetElems, isEmptyVarSet)
 import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
 
@@ -428,6 +432,55 @@ repsOf what t = case typePrimRep_maybe t of
 idReps :: Id -> Ex J
 idReps i = repsOf ("binder " ++ occOf i) (idType i)
 
+-- Note [Representation-polymorphic operation results]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A primop application can reach codegen input with a
+-- representation-polymorphic result type: GHC tolerates representation
+-- polymorphism in a primop's result (positive) position, e.g. @raise# ::
+-- a_levpoly -> b_reppoly@ (Note [Positional information in
+-- representation-polymorphism errors] in GHC.Tc.Types.Origin), so @error@,
+-- @undefined@ and @throw@ end in @raise#@ at @a :: TYPE r@. On such a type
+-- 'typePrimRep_maybe' answers 'Nothing' for a scalar result and panics for
+-- an unboxed-tuple one (@raiseIO#@), because the TupleRep mapping applies
+-- the panicking 'runtimeRepPrimRep' per element ('tupleRepDataCon' in
+-- GHC.Builtin.Types).
+--
+-- Native codegen assigns no result registers from @res_ty@ for these
+-- out-of-line never-returning operators ('cmmPrimOpApp' takes the external
+-- path in GHC.StgToCmm.Prim), and the backend carries a LIFTED
+-- representative per result lane ('Primops.resultRepPoly' checks void
+-- against non-void only). So a closed result type keeps the whole-type
+-- derivation (identical output), while a result type mentioning variables
+-- is split into unboxed-tuple lanes: lanes with a known representation
+-- keep their exact derivation (including @[]@ for 'State#' and @"boxed"@
+-- for levity polymorphism), and unknowable lanes are written as the
+-- @"lifted"@ representative. Foreign and primcall results are always
+-- concrete (Note [Foreign call results] in GHC.StgToCmm.Prim), so those
+-- keep the whole-type derivation and its refusal.
+opResultReps :: StgOp -> Type -> Ex J
+opResultReps (StgPrimOp _) ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> JArr <$> mapM repJ rs
+      Nothing -> failWith "representation not known: operation result"
+  | otherwise = JArr . concat <$> mapM laneReps (laneTypes ty)
+opResultReps _ ty = repsOf "operation result" ty
+
+-- | The unboxed-tuple lanes of a result type, recursively; any other type
+-- is its own single lane. Instantiation is through the tuple 'DataCon', so
+-- kind and levity arguments never surface as lanes.
+laneTypes :: Type -> [Type]
+laneTypes t = case splitTyConApp_maybe t of
+  Just (tc, args)
+    | isUnboxedTupleTyCon tc
+    , [dc] <- tyConDataCons tc ->
+        concatMap (laneTypes . scaledThing) (dataConInstArgTys dc args)
+  _ -> [t]
+
+laneReps :: Type -> Ex [J]
+laneReps t = case typePrimRep_maybe t of
+  Just rs -> mapM repJ rs
+  Nothing -> pure [JStr "lifted"]
+
 -- ---------------------------------------------------------------------------
 -- Bindings and expressions
 
@@ -499,7 +552,7 @@ expr = \case
   StgOpApp op as ty -> do
     oj <- opJ op
     aj <- mapM arg as
-    rr <- repsOf "operation result" ty
+    rr <- opResultReps op ty
     pure (obj [("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)])
   StgCase scrut b at alts -> do
     sj <- expr scrut
