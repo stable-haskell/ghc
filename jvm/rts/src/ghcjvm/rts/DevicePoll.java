@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.IOException;
+
+/**
+ * ADR 0015 allowlist version 3: the ghc-internal {@code ccall} {@code fdReady}
+ * rows (safe and unsafe share this implementation).
+ *
+ * <p>C ({@code inputReady.c}, POSIX {@code poll(2)}) returns 1 ready, 0 on
+ * timeout, -1 on error. This shim covers the Hello-needed cells for fd 0, 1
+ * and 2; any other fd is a loud fault (C answers 1 via POLLNVAL for a closed
+ * fd; pure Java cannot observe foreign fds, so v3 refuses instead of
+ * guessing). {@code isSock} is ignored, matching the POSIX C branch.
+ *
+ * <ul>
+ *   <li>Write-poll of fd 1/2 answers 1 immediately. Pipe capacity is not
+ *       inspected: a full pipe answers 1 where C with {@code msecs == 0}
+ *       answers 0 (documented boundary).</li>
+ *   <li>Read-poll of fd 0 answers whether input bytes are available, waiting
+ *       up to {@code msecs} ({@code msecs < 0} waits until ready). An
+ *       EOF/closed stdin (e.g. {@code /dev/null}, where {@code available()}
+ *       is 0 at end of input) answers 0 where C answers 1 (documented
+ *       boundary, pinned by a marked test).</li>
+ *   <li>Read-poll of fd 1/2 and write-poll of fd 0 are loud faults: C answers
+ *       there vary by object kind and v3 refuses rather than emulates.</li>
+ * </ul>
+ *
+ * <p>No Haskell-side suspension is involved: the call performs no park and
+ * keeps no continuation (the {@code msecs} wait is a bounded host sleep
+ * inside the call, as in C).
+ */
+public final class DevicePoll {
+  private DevicePoll() {}
+
+  /** Sleep slice for the msecs wait loop. */
+  private static final long SLICE_MS = 1L;
+
+  /** One stream on fd 0, for availability probes. Never closed. */
+  private static final FileInputStream IN = new FileInputStream(FileDescriptor.in);
+
+  /**
+   * @param fd file descriptor; only 0, 1 and 2 are this row
+   * @param write nonzero to poll for writing, zero to poll for reading
+   * @param msecs wait budget; 0 polls once, negative waits until ready
+   * @param isSock ignored (the POSIX C branch ignores it too)
+   * @return 1 ready, 0 not ready, -1 with EINTR when interrupted. errno is
+   *     preserved on 1 and 0, matching C.
+   */
+  public static long ready(long fd, long write, long msecs, long isSock) {
+    if (fd != 0L && fd != 1L && fd != 2L) {
+      throw fault("fdReady fd " + fd + " is not 0, 1 or 2");
+    }
+    if (write != 0L) {
+      if (fd == 0L) {
+        throw fault("fdReady write-poll of fd 0 is not this row");
+      }
+      return 1L;
+    }
+    if (fd != 0L) {
+      throw fault("fdReady read-poll of fd " + fd + " is not this row");
+    }
+    long deadline = msecs > 0L ? deadlineAfter(msecs) : 0L;
+    for (;;) {
+      int avail;
+      try {
+        avail = IN.available();
+      } catch (IOException ex) {
+        DeviceErrno.set(DeviceErrno.EBADF);
+        return -1L;
+      }
+      if (avail > 0) {
+        return 1L;
+      }
+      if (msecs == 0L) {
+        return 0L;
+      }
+      if (msecs > 0L && System.currentTimeMillis() >= deadline) {
+        return 0L;
+      }
+      try {
+        Thread.sleep(SLICE_MS);
+      } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        DeviceErrno.set(DeviceErrno.EINTR);
+        return -1L;
+      }
+    }
+  }
+
+  private static long deadlineAfter(long msecs) {
+    long now = System.currentTimeMillis();
+    if (msecs > Long.MAX_VALUE - now) {
+      return Long.MAX_VALUE;
+    }
+    return now + msecs;
+  }
+
+  private static IllegalStateException fault(String why) {
+    return new IllegalStateException("REFUSED: " + why);
+  }
+}
