@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""SPEC-GEN slice A1: per-family Spec-block generator.
+
+Reads the pinned ``primops/generated/table.jsonl`` plus the per-family claim
+files ``primops/families/*.json`` (sorted glob, no index) and emits the Spec
+block deterministically (sorted, ``\\n``, UTF-8).
+
+Design: ``coord/tasks/SPEC-GEN-NOTE.md`` sections Design + Revision R1-R9 +
+Round 3 (R3 wins on conflicts). This slice implements the SG-16 fail-closed
+schema rules; the migration slices S1..S7 wire the emission into the build.
+
+Derivation (verified against the live tree at base ``aa2f6892``):
+
+- Claims are keyed by ``internal_name`` (R8); external names are derived.
+- Call arity/results come from the single-definition saturation rule
+  ``generate_primops.stg_call_arity`` (never restated per family).
+- Table reps map to ``Rep`` lanes via ``table_rep_to_lane`` (stream-A-owned
+  default map): ``State#`` to ``VOID``; ``Int#``/``Word#``/``Char#`` (no
+  separate Char lane yet, so ``WORD``)/``Double#``/``Float#``/sized widths to
+  word lanes; array/mutvar/mvar/tvar/bytearray carriers to ``UNLIFTED``;
+  function types and bare type variables to representative ``LIFTED``.
+- A position is rep-polymorphic iff its saturated rep is a bare type
+  variable; this reproduces ``argRepPoly``/``resultRepPoly`` for all rows.
+- ``codegen_owned``/``control_effect``/``parks`` are split per-claim flags
+  (R7); ``parks`` implies ``codegen_owned`` (Round 3 (b)).
+
+Fail-closed rules (SG-16), each with a single-hunk mutant in the A1 gate:
+
+- SG16-1: duplicate ``internal_name`` across family files (or twice in one
+  file) fails.
+- SG16-2: a claimed ``internal_name`` absent from ``table.jsonl`` fails.
+- SG16-3: claiming a vector row fails (the AR-6 trap survives migration).
+- SG16-4: an unknown key (family file top level or per-claim) fails.
+- SG16-5: an invalid value fails (non-boolean flag, missing required key,
+  ``schema_version`` mismatch, ``family``/filename mismatch, malformed
+  ``java_class``, empty or non-object ``claims``, unknown table rep).
+- SG16-6: Java family-class correspondence fails either way (a declared
+  class file missing, or an undeclared ``*Family.java`` present). The
+  classes land in S2; until then this check runs against an explicit
+  ``--java-dir`` (scratch fixtures in the A1 gate).
+
+Nothing reads the emitted block yet (S4 wires the build); the A1 gate
+proves emission equals the live inventory instead of consuming it.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import generate_primops as gen  # noqa: E402
+
+SCHEMA_VERSION = 1
+FAMILIES_DIRNAME = "families"
+TABLE_PATH = ROOT / "primops" / "generated" / "table.jsonl"
+FAMILIES_DIR = ROOT / "primops" / FAMILIES_DIRNAME
+NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
+
+_TOP_KEYS = ("schema_version", "family", "java_class", "claims")
+_CLAIM_KEYS = ("codegen_owned", "control_effect", "parks")
+_FAMILY_ID = re.compile(r"[a-z][a-z0-9]*")
+_JAVA_CLASS = re.compile(r"[A-Z][A-Za-z0-9]*")
+_BARE_VAR = re.compile(r"[a-z][A-Za-z0-9_']*")
+
+_WORD_LANES = {
+    "Int#": "INT",
+    "Word#": "WORD",
+    # No separate Char lane yet: live Spec uses WORD for Char# positions.
+    "Char#": "WORD",
+    "Double#": "DOUBLE",
+    "Float#": "FLOAT",
+    "Int8#": "INT8",
+    "Int16#": "INT16",
+    "Int32#": "INT32",
+    "Int64#": "INT64",
+    "Word8#": "WORD8",
+    "Word16#": "WORD16",
+    "Word32#": "WORD32",
+    "Word64#": "WORD64",
+}
+_CARRIER_HEADS = frozenset(
+    {
+        "Array#",
+        "SmallArray#",
+        "MutableArray#",
+        "SmallMutableArray#",
+        "MutVar#",
+        "MVar#",
+        "TVar#",
+        "ByteArray#",
+        "MutableByteArray#",
+    }
+)
+
+
+class SpecGenError(Exception):
+    """Fail-closed SPEC-GEN validation failure."""
+
+
+def _fail(msg: str) -> None:
+    raise SpecGenError(msg)
+
+
+def _no_dup_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            _fail(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def load_json_strict(path: Path) -> object:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        _fail(f"{path}: cannot read: {exc}")
+    try:
+        return json.loads(text, object_pairs_hook=_no_dup_object)
+    except SpecGenError:
+        raise
+    except json.JSONDecodeError as exc:
+        _fail(f"{path}: invalid JSON: {exc}")
+    raise AssertionError("unreachable")
+
+
+def load_table(path: Path = TABLE_PATH) -> dict[str, dict[str, object]]:
+    """Load table.jsonl keyed by internal_name (SG16-2/3 need exact rows)."""
+    if not path.is_file():
+        _fail(f"missing table {path}")
+    table: dict[str, dict[str, object]] = {}
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _fail(f"{path}:{lineno}: invalid JSON: {exc}")
+        if not isinstance(row, dict):
+            _fail(f"{path}:{lineno}: row is not an object")
+        assert isinstance(row, dict)
+        for key in ("internal_name", "name", "operand_reps", "result_reps", "vector"):
+            if key not in row:
+                _fail(f"{path}:{lineno}: row missing {key!r}")
+        internal = row["internal_name"]
+        if not isinstance(internal, str) or not internal:
+            _fail(f"{path}:{lineno}: bad internal_name")
+        if internal in table:
+            _fail(f"{path}:{lineno}: duplicate internal_name {internal!r}")
+        if not isinstance(row["name"], str) or not row["name"]:
+            _fail(f"{path}:{lineno}: bad name for {internal!r}")
+        for key in ("operand_reps", "result_reps"):
+            reps = row[key]
+            if not isinstance(reps, list) or not all(isinstance(x, str) for x in reps):
+                _fail(f"{path}:{lineno}: bad {key} for {internal!r}")
+        if not isinstance(row["vector"], str):
+            _fail(f"{path}:{lineno}: bad vector for {internal!r}")
+        table[internal] = row
+    if not table:
+        _fail(f"{path}: empty table")
+    return table
+
+
+def load_family_file(path: Path) -> dict[str, object]:
+    """Load and schema-check one family file (SG16-4/5)."""
+    data = load_json_strict(path)
+    if not isinstance(data, dict):
+        _fail(f"{path}: top level is not an object")
+    assert isinstance(data, dict)
+    for key in data:
+        if key not in _TOP_KEYS:
+            _fail(f"{path}: unknown top-level key {key!r} (SG16-4)")
+    for key in _TOP_KEYS:
+        if key not in data:
+            _fail(f"{path}: missing required key {key!r} (SG16-5)")
+    if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
+        _fail(f"{path}: schema_version {data['schema_version']!r} != {SCHEMA_VERSION} (SG16-5)")
+    family = data["family"]
+    if not isinstance(family, str) or not _FAMILY_ID.fullmatch(family):
+        _fail(f"{path}: bad family id {family!r} (SG16-5)")
+    if family != path.stem:
+        _fail(f"{path}: family {family!r} != filename stem {path.stem!r} (SG16-5)")
+    java_class = data["java_class"]
+    if not isinstance(java_class, str) or not _JAVA_CLASS.fullmatch(java_class):
+        _fail(f"{path}: bad java_class {java_class!r} (SG16-5)")
+    claims = data["claims"]
+    if not isinstance(claims, dict) or not claims:
+        _fail(f"{path}: claims is not a non-empty object (SG16-5)")
+    assert isinstance(claims, dict)
+    for internal, claim in claims.items():
+        if not isinstance(internal, str) or not internal:
+            _fail(f"{path}: bad claim key {internal!r} (SG16-5)")
+        if not isinstance(claim, dict):
+            _fail(f"{path}: claim {internal!r} is not an object (SG16-5)")
+        assert isinstance(claim, dict)
+        for key in claim:
+            if key not in _CLAIM_KEYS:
+                _fail(f"{path}: claim {internal!r} unknown key {key!r} (SG16-4)")
+        for key in _CLAIM_KEYS:
+            if key not in claim:
+                _fail(f"{path}: claim {internal!r} missing {key!r} (SG16-5)")
+            if type(claim[key]) is not bool:
+                _fail(f"{path}: claim {internal!r} key {key!r} is not a boolean (SG16-5)")
+    return {"schema_version": data["schema_version"], "family": family,
+            "java_class": java_class, "claims": claims, "path": str(path)}
+
+
+def load_families(families_dir: Path = FAMILIES_DIR) -> list[dict[str, object]]:
+    """Load all family files via sorted glob; fail on duplicate claims."""
+    if not families_dir.is_dir():
+        _fail(f"missing families dir {families_dir}")
+    files = sorted(families_dir.glob("*.json"))
+    if not files:
+        _fail(f"no family files in {families_dir}")
+    families = [load_family_file(p) for p in files]
+    seen: dict[str, str] = {}
+    for fam in families:
+        claims = fam["claims"]
+        assert isinstance(claims, dict)
+        for internal in claims:
+            if internal in seen:
+                _fail(
+                    f"duplicate internal_name {internal!r}: "
+                    f"{seen[internal]} and {fam['family']} (SG16-1)"
+                )
+            seen[internal] = str(fam["family"])
+    return families
+
+
+def table_rep_to_lane(rep: str) -> str:
+    """Map one saturated table rep to a Rep lane name (SG16-5 on unknown)."""
+    r = gen.normalize_rep(rep)
+    if r.startswith("State#"):
+        return "VOID"
+    if r in _WORD_LANES:
+        return _WORD_LANES[r]
+    head = r.split()[0].split("(")[0]
+    if head in _CARRIER_HEADS:
+        return "UNLIFTED"
+    if "->" in r or r.startswith("("):
+        # Function-typed positions are concrete lifted closures.
+        return "LIFTED"
+    if _BARE_VAR.fullmatch(r):
+        # Bare type variables carry representative LIFTED in the Spec.
+        return "LIFTED"
+    _fail(f"unknown table rep {rep!r} (SG16-5: no lane mapping)")
+    raise AssertionError("unreachable")
+
+
+def is_poly_rep(rep: str) -> bool:
+    """True iff the saturated rep is a bare (rep-polymorphic) type variable."""
+    return _BARE_VAR.fullmatch(gen.normalize_rep(rep)) is not None
+
+
+def build_inventory(
+    table: dict[str, dict[str, object]],
+    families: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Resolve claims to Spec rows, sorted by external name (R8)."""
+    rows: list[dict[str, object]] = []
+    for fam in families:
+        claims = fam["claims"]
+        assert isinstance(claims, dict)
+        for internal, claim in sorted(claims.items()):
+            assert isinstance(claim, dict)
+            if internal not in table:
+                _fail(f"family {fam['family']}: unknown internal_name {internal!r} (SG16-2)")
+            row = table[internal]
+            vector = row["vector"]
+            assert isinstance(vector, str)
+            if gen.is_vector_row(vector):
+                _fail(f"family {fam['family']}: vector-row claim {internal!r} (SG16-3)")
+            operand_reps = row["operand_reps"]
+            result_reps = row["result_reps"]
+            assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+            call_ops, call_res = gen.stg_call_arity(
+                [str(x) for x in operand_reps], [str(x) for x in result_reps]
+            )
+            rows.append(
+                {
+                    "family": fam["family"],
+                    "internal_name": internal,
+                    "name": row["name"],
+                    "arity": len(call_ops),
+                    "results": len(call_res),
+                    "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                    "result_reps": [table_rep_to_lane(x) for x in call_res],
+                    "arg_poly": [is_poly_rep(x) for x in call_ops],
+                    "res_poly": [is_poly_rep(x) for x in call_res],
+                    "codegen_owned": claim["codegen_owned"],
+                    "control_effect": claim["control_effect"],
+                    "parks": claim["parks"],
+                }
+            )
+    names = [str(r["name"]) for r in rows]
+    if len(set(names)) != len(names):
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        _fail(f"duplicate external names in claims: {dupes[:5]} (SG16-1)")
+    rows.sort(key=lambda r: str(r["name"]))
+    for row in rows:
+        if row["parks"] and not row["codegen_owned"]:
+            _fail(
+                f"{row['name']}: parks without codegen_owned "
+                "(Round 3 (b): a parking primop with a plain emitter is unsound)"
+            )
+    return rows
+
+
+def emit_spec_block(rows: list[dict[str, object]]) -> str:
+    """Digest lines ``name|arity|results|argReps|resultReps`` (sorted, LF)."""
+    lines = [
+        "%s|%d|%d|%s|%s\n"
+        % (
+            row["name"],
+            row["arity"],
+            row["results"],
+            ",".join(str(x) for x in row["arg_reps"]),  # type: ignore[union-attr]
+            ",".join(str(x) for x in row["result_reps"]),  # type: ignore[union-attr]
+        )
+        for row in rows
+    ]
+    return "".join(lines)
+
+
+def emit_names(rows: list[dict[str, object]]) -> str:
+    """Implemented name set, one per line (sorted, LF, trailing newline)."""
+    return "".join(f"{row['name']}\n" for row in rows)
+
+
+def inventory_digest(rows: list[dict[str, object]]) -> str:
+    """SHA-256 over the emitted block bytes (the ``inventoryDigest`` formula)."""
+    return hashlib.sha256(emit_spec_block(rows).encode("utf-8")).hexdigest()
+
+
+def validate_java_classes(
+    families: list[dict[str, object]], java_primops_dir: Path
+) -> None:
+    """Either-way family file <-> Java class check (SG16-6).
+
+    ``java_primops_dir`` is the ``ghcjvm/compiler/primops`` source directory
+    (lands in S2). The reverse arm only considers ``*Family.java`` so a
+    future stream-A-owned support class with another name is unaffected.
+    """
+    if not java_primops_dir.is_dir():
+        _fail(f"missing java primops dir {java_primops_dir} (SG16-6)")
+    declared = {}
+    for fam in families:
+        java_class = str(fam["java_class"])
+        if java_class in declared:
+            _fail(f"java_class {java_class} declared twice (SG16-6)")
+        declared[java_class] = str(fam["family"])
+        if not (java_primops_dir / f"{java_class}.java").is_file():
+            _fail(
+                f"family {fam['family']}: missing Java class {java_class}.java (SG16-6)"
+            )
+    for candidate in sorted(java_primops_dir.glob("*Family.java")):
+        if candidate.stem not in declared:
+            _fail(f"undeclared Java family class {candidate.name} (SG16-6)")
+
+
+def check(
+    table_path: Path = TABLE_PATH,
+    families_dir: Path = FAMILIES_DIR,
+    java_primops_dir: Path | None = None,
+) -> list[dict[str, object]]:
+    table = load_table(table_path)
+    families = load_families(families_dir)
+    rows = build_inventory(table, families)
+    if java_primops_dir is not None:
+        validate_java_classes(families, java_primops_dir)
+    return rows
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--table", type=Path, default=TABLE_PATH)
+    parser.add_argument("--families", type=Path, default=FAMILIES_DIR)
+    parser.add_argument(
+        "--java-dir",
+        type=Path,
+        default=None,
+        help="ghcjvm/compiler/primops source dir for the SG16-6 either-way check",
+    )
+    parser.add_argument(
+        "action",
+        choices=("block", "names", "check"),
+        help="emit the Spec block, emit the name set, or validate and print digest/count",
+    )
+    args = parser.parse_args(argv)
+    try:
+        rows = check(args.table, args.families, args.java_dir)
+    except SpecGenError as exc:
+        print(f"spec_gen: {exc}", file=sys.stderr)
+        return 1
+    if args.action == "block":
+        sys.stdout.write(emit_spec_block(rows))
+    elif args.action == "names":
+        sys.stdout.write(emit_names(rows))
+    else:
+        print(f"spec_gen: {len(rows)} rows digest={inventory_digest(rows)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
