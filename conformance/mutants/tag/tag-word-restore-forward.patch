@@ -1,0 +1,28 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -1934,23 +1934,24 @@
+       List<Ident> words = new ArrayList<>();
+       for (Ident v : saved) {
+         (outerLocals.get(v.key()).ref() ? refs : words).add(v);
+       }
+       for (int i = refs.size() - 1; i >= 0; i--) {
+         Local l = rm.alloc(true);
+         rm.locals.put(refs.get(i).key(), l);
+         cb.aload(1);
+         cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+         cb.astore(l.slot());
+       }
+-      for (int i = words.size() - 1; i >= 0; i--) {
++      // MUTANT: tag-word-restore-forward -- word locals restored forward instead of reverse.
++      for (int i = 0; i < words.size(); i++) {
+         Local l = rm.alloc(false);
+         rm.locals.put(words.get(i).key(), l);
+         cb.aload(1);
+         cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+         cb.lstore(l.slot());
+       }
+       Counter ctr = new Counter();
+       Local value = rm.alloc(true);
+       loadParam(cb, value, ctr);
+       cb.aload(value.slot());
+       cb.checkcast(CD_CON);
