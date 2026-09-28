@@ -1,0 +1,102 @@
+{
+  "claims": {
+    "WordAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordAndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordMulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordNotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordOrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordQuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordQuotRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordSllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordSrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordXorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "word",
+  "java_class": "WordFamily",
+  "schema_version": 1
+}

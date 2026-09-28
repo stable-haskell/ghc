@@ -1,0 +1,137 @@
+{
+  "claims": {
+    "ChrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntAndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntMulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntNegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntNotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntOrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntQuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntQuotRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntSllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntSraOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntSrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToDoubleOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToFloatOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToWordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntXorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToDoubleOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToFloatOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "int",
+  "java_class": "IntFamily",
+  "schema_version": 1
+}

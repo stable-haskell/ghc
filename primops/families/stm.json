@@ -1,0 +1,42 @@
+{
+  "claims": {
+    "AtomicallyOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
+    "CatchRetryOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
+    "NewTVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadTVarIOOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadTVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "RetryOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": false
+    },
+    "WriteTVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "stm",
+  "java_class": "StmFamily",
+  "schema_version": 1
+}

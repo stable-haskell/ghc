@@ -1,0 +1,42 @@
+{
+  "claims": {
+    "CharEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CharGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CharGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CharLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CharLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CharNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "OrdOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "char",
+  "java_class": "CharFamily",
+  "schema_version": 1
+}

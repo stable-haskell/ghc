@@ -1,0 +1,42 @@
+{
+  "claims": {
+    "CatchOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
+    "MaskAsyncExceptionsOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
+    "MaskStatus": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "MaskUninterruptibleOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
+    "RaiseIOOp": {
+      "codegen_owned": false,
+      "control_effect": true,
+      "parks": false
+    },
+    "RaiseOp": {
+      "codegen_owned": false,
+      "control_effect": true,
+      "parks": false
+    },
+    "UnmaskAsyncExceptionsOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    }
+  },
+  "family": "exception",
+  "java_class": "ExceptionFamily",
+  "schema_version": 1
+}

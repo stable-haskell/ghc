@@ -1,0 +1,77 @@
+{
+  "claims": {
+    "CastFloatToWord32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CastWord32ToFloatOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatDivOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatFabsOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatMulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatNegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "float",
+  "java_class": "FloatFamily",
+  "schema_version": 1
+}
