@@ -1,0 +1,430 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Device v3: each shim against the pinned native oracle.
+
+For every ADR 0015 version-3 row, a Haskell probe built by the pinned GHC
+(-O0 and -O1, threaded RTS) runs next to the matching ghcjvm.rts.DeviceCheck
+probe verb (DeviceWrite, DeviceTty, DevicePoll, DeviceLocale,
+DeviceThreads, DeviceErrno) under IDENTICAL redirections, and the two
+outputs must be byte-identical. The probes print the same line format; the
+write probes emit the same marker bytes on the same fds.
+
+Runs are argv-style with timeouts (no shell). The sandbox helper cannot wire
+the varied stdin/stdout wirings this differential needs (empty live pipe,
+data pipe, /dev/null, pty, mixed redirection) or the per-case locale
+environment, so this module drives subprocess.Popen directly with a
+sanitized environment (scripts/agent_env.py); the native binaries are built
+from committed fixtures by the pinned oracle. No network is involved.
+
+Two documented version-3 boundaries are asserted as explicit (native, java)
+pairs, marked BOUNDARY: read-poll of an EOF stdin (/dev/null answers 0 on
+Java where C answers 1) and mixed tty redirection (Java answers per-fd tty
+state uniformly via System.console()). Everything else must agree exactly.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import pty
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+FIXTURES = ROOT / "tests" / "conformance" / "device_v3"
+
+LEVELS = ("-O0", "-O1")
+LOCALE_ENVS = ("C.UTF-8", "C", "POSIX", "en_US.UTF-8", "en_SG.ISO8859-1", "en_US.US-ASCII", None)
+
+
+def load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def oracle_ghc(root: Path) -> Path:
+    manifest = json.loads((root / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))
+    return Path(manifest["nix_output_path"]) / "bin" / "ghc"
+
+
+def build_root() -> Path:
+    raw = os.environ.get("BUILD_ROOT")
+    if raw:
+        p = Path(raw)
+        return p if p.is_absolute() else ROOT / p
+    return ROOT / ".build"
+
+
+class Runner:
+    """Argv-style bounded runs with a sanitized environment."""
+
+    def __init__(self, agent_env) -> None:
+        self.agent_env = agent_env
+
+    def env(self, extra: dict[str, str] | None = None, drop: tuple[str, ...] = ()) -> dict[str, str]:
+        e = self.agent_env.sanitize_env()
+        for key in drop:
+            e.pop(key, None)
+        if extra:
+            e.update(extra)
+        return e
+
+    def run(self, argv: list[str], stdin=None, env=None, timeout: int = 60, cwd=None):
+        proc = subprocess.Popen(
+            argv,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env if env is not None else self.env(),
+            cwd=cwd,
+            start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+            raise AssertionError(f"timed out: {argv}")
+        return proc.returncode, out, err
+
+    def run_pty(self, argv: list[str], env=None, timeout: int = 60) -> tuple[int, bytes]:
+        """Run with stdin/stdout/stderr all on one pty; CR/LF normalised."""
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env=env if env is not None else self.env(),
+            close_fds=True,
+        )
+        os.close(slave)
+        out = b""
+        try:
+            while True:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+        finally:
+            os.close(master)
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise AssertionError(f"pty timed out: {argv}")
+        return rc, out.replace(b"\r\n", b"\n")
+
+
+class ProbeBed:
+    """Module-singleton bed: oracle GHC, Java, and build-once native probes."""
+
+    def __init__(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        self.procgroup = load_module("procgroup_dv3", SCRIPTS / "procgroup.py")
+        agent_env = load_module("agent_env_dv3", SCRIPTS / "agent_env.py")
+        self.runner = Runner(agent_env)
+        self.ghc = oracle_ghc(ROOT)
+        assert self.ghc.is_file(), f"oracle ghc missing: {self.ghc}"
+        java_home = os.environ.get("JAVA_HOME")
+        assert java_home, "JAVA_HOME is not set"
+        self.java = str(Path(java_home) / "bin" / "java")
+        br = build_root()
+        rts, rts_test = br / "jvm" / "rts", br / "jvm" / "rts-test"
+        assert rts.is_dir(), f"RTS classes missing: {rts} (run make rts-build-fast rts-test-build-fast)"
+        assert rts_test.is_dir(), f"RTS test classes missing: {rts_test}"
+        self.cp = os.pathsep.join([str(rts), str(rts_test)])
+        self.work = Path(tempfile.mkdtemp(prefix="device-v3-"))
+        self.progs: dict[tuple[str, str], Path] = {}
+        for name in ("ProbeWrite", "ProbeTty", "ProbePoll", "ProbeLocale", "ProbeThreads"):
+            for level in LEVELS:
+                self.progs[(name, level)] = self._build(name, level)
+
+    def _build(self, name: str, level: str) -> Path:
+        outdir = self.work / f"{name}-{level}"
+        outdir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(FIXTURES / f"{name}.hs", outdir / f"{name}.hs")
+        prog = outdir / "prog"
+        build = self.procgroup.run(
+            [str(self.ghc), "--make", level, "-threaded", "-outputdir", "out", "-o", str(prog), f"{name}.hs"],
+            cwd=outdir,
+            timeout=180,
+            env=self.runner.env(),
+        )
+        assert build.returncode == 0, f"{name} {level} build failed\n{build.stderr}"
+        return prog
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+_BED: ProbeBed | None = None
+
+
+def bed() -> ProbeBed:
+    global _BED
+    if _BED is None:
+        _BED = ProbeBed()
+        import atexit
+
+        atexit.register(_BED.cleanup)
+    return _BED
+
+
+class DifferentialBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.bed = bed()
+        cls.runner = cls.bed.runner
+        cls.progs = cls.bed.progs
+        cls.java = cls.bed.java
+        cls.cp = cls.bed.cp
+
+    def java_probe(self, op: str, stdin=None, env=None, timeout: int = 60):
+        return self.runner.run(
+            [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", op],
+            stdin=stdin,
+            env=env,
+            timeout=timeout,
+        )
+
+    def empty_pipe(self):
+        """A live pipe with no data: read end for the child, writer killed after."""
+        writer = subprocess.Popen(
+            ["/bin/sleep", "120"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True
+        )
+        assert writer.stdout is not None
+        return writer
+
+    def shared_lines(self, text: bytes, skip_prefixes: tuple[str, ...] = ()) -> list[str]:
+        lines = text.decode("utf-8").splitlines()
+        return [ln for ln in lines if not ln.startswith(skip_prefixes)]
+
+
+class WriteDifferential(DifferentialBase):
+    def test_fd_routing_bytes_and_errno_match(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                nrc, nout, nerr = self.runner.run(
+                    [str(self.progs[("ProbeWrite", level)])], stdin=subprocess.DEVNULL
+                )
+                jrc, jout, jerr = self.java_probe("write", stdin=subprocess.DEVNULL)
+                self.assertEqual(nrc, 0)
+                self.assertEqual(jrc, 0)
+                self.assertEqual(jout, nout)
+                self.assertEqual(jerr, nerr)
+                self.assertEqual(nout, b"out\nfd=99 ret=-1 errno=9\nfd=1 ret=4 errno=9\nfd=2 ret=4 errno=9\n")
+                self.assertEqual(nerr, b"err\n")
+
+
+class IsattyDifferential(DifferentialBase):
+    def test_piped_fds_match(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                nrc, nout, nerr = self.runner.run(
+                    [str(self.progs[("ProbeTty", level)])], stdin=subprocess.DEVNULL
+                )
+                jrc, jout, jerr = self.java_probe("isatty", stdin=subprocess.DEVNULL)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jout, nout)
+                self.assertEqual(nout, b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n")
+                self.assertEqual(nerr, b"")
+                self.assertEqual(jerr, b"")
+
+    def test_pty_fds_match(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                nrc, nout = self.runner.run_pty([str(self.progs[("ProbeTty", level)])])
+                jrc, jout = self.runner.run_pty(
+                    [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", "isatty"]
+                )
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jout, nout)
+                self.assertEqual(
+                    nout, b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=1 errno=9\n"
+                )
+
+    def test_mixed_redirection_boundary(self) -> None:
+        # BOUNDARY (allowlist isatty row): stdin on a pty, stdout on a pipe.
+        # C answers per-fd (fd 0 is a tty); Java answers uniformly via
+        # System.console(), which is null once stdout is redirected.
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.Popen(
+                [str(self.progs[("ProbeTty", "-O1")])],
+                stdin=slave,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.runner.env(),
+                close_fds=True,
+            )
+            os.close(slave)
+            slave = -1
+            nout, _ = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 0)
+        finally:
+            if slave != -1:
+                os.close(slave)
+            os.close(master)
+        master2, slave2 = pty.openpty()
+        try:
+            proc = subprocess.Popen(
+                [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+                stdin=slave2,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.runner.env(),
+                close_fds=True,
+            )
+            os.close(slave2)
+            slave2 = -1
+            jout, _ = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 0)
+        finally:
+            if slave2 != -1:
+                os.close(slave2)
+            os.close(master2)
+        self.assertIn(b"fd=0 ret=1 errno=", nout)
+        self.assertIn(b"fd=0 ret=0 errno=25", jout)
+
+
+class FdReadyDifferential(DifferentialBase):
+    SHARED = ("read-fd0-poll", "write-fd1-poll", "write-fd2-poll", "read-fd0-wait100")
+
+    def check_shared(self, nout: bytes, jout: bytes) -> None:
+        nlines = {ln.split(" ")[0]: ln for ln in nout.decode().splitlines() if ln.split(" ")[0] in self.SHARED}
+        jlines = {ln.split(" ")[0]: ln for ln in jout.decode().splitlines() if ln.split(" ")[0] in self.SHARED}
+        # Full-line equality: tags, ret values AND errno values.
+        self.assertEqual(set(nlines), set(self.SHARED))
+        self.assertEqual(jlines, nlines)
+
+    def test_empty_pipe_matches(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                writer = self.empty_pipe()
+                try:
+                    nrc, nout, _ = self.runner.run([str(self.progs[("ProbePoll", level)])], stdin=writer.stdout)
+                finally:
+                    writer.kill()
+                writer2 = self.empty_pipe()
+                try:
+                    jrc, jout, _ = self.java_probe("fdready", stdin=writer2.stdout)
+                finally:
+                    writer2.kill()
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.check_shared(nout, jout)
+                self.assertIn(b"read-fd0-poll ret=0 errno=9", nout)
+
+    def test_data_pipe_matches(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                native = subprocess.Popen(
+                    [str(self.progs[("ProbePoll", level)])],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self.runner.env(),
+                    start_new_session=True,
+                )
+                nout, _ = native.communicate(input=b"hello\n", timeout=60)
+                self.assertEqual(native.returncode, 0)
+                java = subprocess.Popen(
+                    [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", "fdready"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self.runner.env(),
+                    start_new_session=True,
+                )
+                jout, _ = java.communicate(input=b"hello\n", timeout=60)
+                self.assertEqual(java.returncode, 0)
+                self.check_shared(nout, jout)
+                self.assertIn(b"read-fd0-poll ret=1 errno=9", nout)
+
+    def test_devnull_stdin_eof_boundary(self) -> None:
+        # BOUNDARY (allowlist fdReady row): at end of input, available() is 0,
+        # so Java read-poll answers 0 where poll(2) answers 1 (POLLIN at EOF).
+        for level in LEVELS:
+            with self.subTest(level=level):
+                nrc, nout, _ = self.runner.run(
+                    [str(self.progs[("ProbePoll", level)])], stdin=subprocess.DEVNULL
+                )
+                jrc, jout, _ = self.java_probe("fdready", stdin=subprocess.DEVNULL)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertIn(b"read-fd0-poll ret=1 errno=9", nout)
+                self.assertIn(b"read-fd0-poll ret=0 errno=9", jout)
+                self.assertIn(b"write-fd1-poll ret=1 errno=9", nout)
+                self.assertIn(b"write-fd1-poll ret=1 errno=9", jout)
+
+    def test_native_badfd_cells_documented(self) -> None:
+        # Native poll(2) on a closed fd returns POLLNVAL, a positive count, so
+        # C fdReady answers 1. Java refuses unknown fds instead (loud fault,
+        # covered in-process by ghcjvm.rts.DeviceCheck); this pins the native
+        # side of that deliberate non-mirror.
+        nrc, nout, _ = self.runner.run(
+            [str(self.progs[("ProbePoll", "-O1")])], stdin=subprocess.DEVNULL
+        )
+        self.assertEqual(nrc, 0)
+        self.assertIn(b"badfd-read ret=1 errno=9", nout)
+        self.assertIn(b"badfd-write ret=1 errno=9", nout)
+
+
+class LocaleDifferential(DifferentialBase):
+    def test_codeset_matches_across_locale_environments(self) -> None:
+        for level in LEVELS:
+            for loc in LOCALE_ENVS:
+                with self.subTest(level=level, loc=loc):
+                    if loc is None:
+                        env = self.runner.env(drop=("LC_ALL", "LC_CTYPE", "LANG"))
+                    else:
+                        env = self.runner.env(
+                            extra={"LC_ALL": loc}, drop=("LC_CTYPE", "LANG")
+                        )
+                    nrc, nout, _ = self.runner.run([str(self.progs[("ProbeLocale", level)])], env=env)
+                    jrc, jout, _ = self.java_probe("locale", env=env)
+                    self.assertEqual((nrc, jrc), (0, 0))
+                    self.assertEqual(jout, nout)
+                    self.assertEqual(nout, b"codeset=UTF-8\n")
+
+
+class BoundThreadsDifferential(DifferentialBase):
+    def test_threaded_profile_matches(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                nrc, nout, _ = self.runner.run([str(self.progs[("ProbeThreads", level)])])
+                jrc, jout, _ = self.java_probe("boundthreads")
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jout, nout)
+                self.assertEqual(nout, b"boundThreads=True\n")
+
+
+class ErrnoDifferential(DifferentialBase):
+    def test_badfd_write_then_get_matches(self) -> None:
+        # The errno read IS __hscore_get_errno on both sides (Haskell getErrno
+        # calls it; Java DeviceErrno.get is the row). Bad-first order proves
+        # success preserves the cell.
+        for level in LEVELS:
+            with self.subTest(level=level):
+                _, nout, _ = self.runner.run(
+                    [str(self.progs[("ProbeWrite", level)])], stdin=subprocess.DEVNULL
+                )
+                _, jout, _ = self.java_probe("write", stdin=subprocess.DEVNULL)
+                ntriples = [ln.split(" ") for ln in nout.decode().splitlines() if ln.startswith("fd=")]
+                jtriples = [ln.split(" ") for ln in jout.decode().splitlines() if ln.startswith("fd=")]
+                self.assertEqual(jtriples, ntriples)
+                by_fd = {t[0]: (t[1], t[2]) for t in ntriples}
+                self.assertEqual(by_fd["fd=99"], ("ret=-1", "errno=9"))
+                self.assertEqual(by_fd["fd=1"], ("ret=4", "errno=9"))
+                self.assertEqual(by_fd["fd=2"], ("ret=4", "errno=9"))
