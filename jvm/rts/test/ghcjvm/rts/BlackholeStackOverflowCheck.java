@@ -13,10 +13,13 @@ import java.util.List;
  * forever. Red while {@link ThunkUpdate} routes the overflow through
  * {@code publishRaise}.
  *
- * <p>The deep case pins the routing choice: a data frame sits above the
- * {@code <update>} when the overflow fires, so a ThunkUpdate-local async
- * freeze would resume without it. The revert re-runs the whole body
- * (body count 2), which is correct for every shape.
+ * <p>The deep case pins the routing choice: the body runs two blocks; the
+ * first pushes a data frame that rewrites the result (42 to 1042) and the
+ * second overflows above it. Frames above the {@code <update>} are already
+ * sync-popped when {@link ThunkUpdate} sees the raise, so a ThunkUpdate-local
+ * async freeze would resume the second block without its continuation and
+ * yield 42. The revert re-runs the whole body (count 2) and yields 1042,
+ * which is correct for every shape.
  */
 public final class BlackholeStackOverflowCheck {
   private BlackholeStackOverflowCheck() {}
@@ -46,7 +49,9 @@ public final class BlackholeStackOverflowCheck {
   private static void overflowThenReforce(boolean deep) {
     String tag = deep ? "deep" : "shallow";
     Con value = con42();
-    CountingBody body = new CountingBody(value, deep);
+    Con big = con1042();
+    CountingBody body = new CountingBody(value, big, deep);
+    Con want = deep ? big : value;
 
     Fiber tight = new Fiber(Abi.DEFAULT_FUEL, 48, false);
     tight.pushInfo(Stop.frame(0, 0));
@@ -73,7 +78,7 @@ public final class BlackholeStackOverflowCheck {
     roomy.next = new EnterThunk(t).entry();
     int st2 = Dispatcher.run(roomy);
     check("stack-overflow: " + tag + " re-force with more stack yields value",
-        st2 == Abi.DONE && roomy.r[0] == value && body.count == 2,
+        st2 == Abi.DONE && roomy.r[0] == want && body.count == 2,
         "st=" + st2 + " r0=" + roomy.r[0] + " count=" + body.count);
   }
 
@@ -82,19 +87,33 @@ public final class BlackholeStackOverflowCheck {
     return Con.make(ci, new long[] {42}, new Object[0]);
   }
 
-  /** Thunk body: count evaluations, then demand more ref slots than fit. */
+  private static Con con1042() {
+    Info ci = Info.constructor("I#", 1, new byte[] {Abi.REP_INT});
+    return Con.make(ci, new long[] {1042}, new Object[0]);
+  }
+
+  /**
+   * Thunk body: count evaluations, then demand more ref slots than fit.
+   * Deep shape is two blocks: block 0 pushes a data frame whose
+   * continuation rewrites the result, then continues to block 2, which
+   * overflows above the pushed frame.
+   */
   private static final class CountingBody extends Code {
     private final Con value;
+    private final Con big;
     private final boolean deep;
     private final Info self;
     private final Info dataFrame;
+    private final Info second;
     int count;
 
-    CountingBody(Con value, boolean deep) {
+    CountingBody(Con value, Con big, boolean deep) {
       this.value = value;
+      this.big = big;
       this.deep = deep;
       this.self = Info.thunk(this, 0, "counting-body");
       this.dataFrame = Info.block(this, 1, Abi.FUNCTION, "data-frame", 0, 0, 0, 0);
+      this.second = Info.block(this, 2, Abi.FUNCTION, "second-block", 0, 0, 0, 0);
     }
 
     Info entry() {
@@ -104,7 +123,13 @@ public final class BlackholeStackOverflowCheck {
     @Override
     public int run(int label, Fiber f) {
       if (label == 1) {
-        return f.fault("data frame must never run");
+        // Data-frame continuation: pop the frame, rewrite the result.
+        f.popR();
+        f.r[0] = big;
+        return Abi.RETURN;
+      }
+      if (label == 2) {
+        return runSecond(f);
       }
       count++;
       if (deep) {
@@ -112,7 +137,13 @@ public final class BlackholeStackOverflowCheck {
           return f.reserveFailed();
         }
         f.pushInfo(dataFrame);
+        f.next = second;
+        return Abi.CONTINUE;
       }
+      return runSecond(f);
+    }
+
+    private int runSecond(Fiber f) {
       if (!f.reserve(0, 60)) {
         return f.reserveFailed();
       }
@@ -122,7 +153,7 @@ public final class BlackholeStackOverflowCheck {
 
     @Override
     public Info info(int label) {
-      return label == 1 ? dataFrame : self;
+      return label == 1 ? dataFrame : label == 2 ? second : self;
     }
   }
 
