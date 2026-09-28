@@ -2,8 +2,10 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Ident;
 import java.lang.classfile.CodeBuilder;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -25,10 +27,14 @@ import java.util.function.Consumer;
  * source dir (see the A1-4 retarget).
  *
  * <p>The members below are exactly the {@code Codegen}-private helpers
- * today's six handlers use (traced per member; line numbers at base
- * {@code 540ee06b}). Everything else stays {@code Codegen}-private. S2b
- * implements this interface on {@code Codegen} by delegating to the existing
- * private methods. Handler bodies move verbatim and keep using the following
+ * the seven handlers use (traced per member): eight for the six handlers at
+ * base {@code 540ee06b} (line numbers there), plus four for the in-flight
+ * seventh handler {@code emitDataToTag} ({@code dataToTagSmall#}/
+ * {@code dataToTagLarge#}, read at HELLO-DATATAG tip {@code ca724883},
+ * which integrates before S2b). Everything else stays
+ * {@code Codegen}-private. S2b implements this interface on {@code Codegen}
+ * by delegating to the existing private methods. Handler bodies move
+ * verbatim and keep using the following
  * directly (no context member needed): same-package types ({@code Cont},
  * {@code Tail}, {@code Method}, {@code Val}, {@code Local}, {@code Jstg.*}),
  * the package-visible {@code CD_*}/{@code MT_*} constants,
@@ -85,9 +91,42 @@ public interface CodegenCtx {
   /**
    * The current method owner's pretty name for budget errors:
    * {@code owner == null ? fallback : owner.pretty()} (today inlined at each
-   * handler's {@code ClassLimits.requireMethodCode} call site; all six
+   * handler's {@code ClassLimits.requireMethodCode} call site; all seven
    * handlers). Handlers keep calling public
    * {@code ClassLimits.requireMethodCode} directly.
    */
   String ownerPretty(String fallback);
+
+  /**
+   * Today's {@code Codegen.freeCont} (Codegen.java:2413). Used by the
+   * {@code dataToTag#} handler: the continuation's free variables saved
+   * across the ENTER.
+   */
+  Set<Ident> freeCont(Codegen.Cont k, Codegen.Method m) throws Codegen.Failure;
+
+  /**
+   * Today's {@code Codegen.laneCountsOfIdents} (Codegen.java:2984). Used by
+   * the {@code dataToTag#} handler: word/ref lane counts of the saved
+   * variables for the frame reserve.
+   */
+  int[] laneCountsOfIdents(List<Ident> ids, Codegen.Method m) throws Codegen.Failure;
+
+  /**
+   * Today's {@code Codegen.load} (Codegen.java:2669). Used by the
+   * {@code dataToTag#} handler: pushes the ENTER target.
+   */
+  void load(Codegen.Val v, CodeBuilder cb);
+
+  /**
+   * HELLO-DATATAG's {@code Codegen.dataToTagReturnBlock} (Codegen.java:1914
+   * at tip {@code ca724883}, integrating before S2b). Used by the
+   * {@code dataToTag#} handler: builds the {@code RETURN_POINT} block that
+   * restores the saved locals, reads the zero-indexed tag, and delivers to
+   * the outer continuation. Its body keeps using block-building internals
+   * ({@code newBlock}, {@code guarded}, {@code loadParam}) that stay
+   * {@code Codegen}-private, so the whole builder sits behind this one
+   * member; S2b's adapter delegates to it once HELLO-DATATAG lands.
+   */
+  int dataToTagReturnBlock(String name, Codegen.Cont k, List<Ident> saved, Codegen.Method m)
+      throws Codegen.Failure;
 }
