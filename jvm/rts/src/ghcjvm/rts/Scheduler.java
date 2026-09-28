@@ -573,6 +573,7 @@ public final class Scheduler implements Waker {
         f.state = FiberState.DONE;
         trace.add("fault " + f.id);
       }
+      f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
       return;
@@ -604,6 +605,7 @@ public final class Scheduler implements Waker {
         f.state = FiberState.DONE;
         trace.add("fault " + f.id);
       }
+      f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
     } else {

@@ -386,6 +386,7 @@ public final class BlackholeHelloCheck {
       if (!sawValue) {
         return f.fault("K got non-value r0=" + got);
       }
+      f.popR();
       f.r[0] = expect;
       return Abi.RETURN;
     }

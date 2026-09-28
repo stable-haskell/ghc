@@ -41,6 +41,8 @@ public final class AsyncUnwind {
           Collections.reverse(chunk); // bottom-first
           thunk.publishApStack(new ApStack(chunk));
           accum.clear();
+          accum.add(
+              new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
         }
         continue;
       }
