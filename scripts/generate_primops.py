@@ -618,7 +618,7 @@ def stg_call_arity(
 
 
 # Distinct names in Primops.java / implemented-names.txt (W1.4 = 375 + STM family (7)).
-IMPLEMENTED_COUNT = 384
+IMPLEMENTED_COUNT = 385
 
 
 def is_vector_row(vector: str) -> bool:
