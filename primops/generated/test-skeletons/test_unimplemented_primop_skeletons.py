@@ -329,8 +329,6 @@ UNIMPLEMENTED = [
     "getSpark#",
     "numSparks#",
     "keepAlive#",
-    "dataToTagSmall#",
-    "dataToTagLarge#",
     "tagToEnum#",
     "addrToAny#",
     "anyToAddr#",
@@ -400,7 +398,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 383)
+        self.assertEqual(len(UNIMPLEMENTED), 381)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2301,18 +2299,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_keepAlive_(self) -> None:
         self.fail(
             'primop keepAlive# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_dataToTagSmall_(self) -> None:
-        self.fail(
-            'primop dataToTagSmall# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_dataToTagLarge_(self) -> None:
-        self.fail(
-            'primop dataToTagLarge# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
