@@ -39,6 +39,13 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   and on the base. Kills the always-ENTER mutant (unconditional ENTER
   at the ``:1099`` tail-local site), which passes every other test in
   this file but faults here with ``ENTER of non-closure`` (exit 4).
+- Q18 (T9-2 DT-2 case-twin, reviewer TQ10CafCase): the q14 shape
+  consumed twice via ``case``. Native ``85``/``85``; JVM ``85``/``85``
+  on the tip. RED without the ``:1099`` guard (``ClassCastException``,
+  exit 4, both levels); GREEN without the ``:1107`` guard. The verbatim
+  DT-2 probe consumes through ``dataToTag#``, which is not implemented
+  on this tree (HELLO-DATATAG is not integrated); re-run that probe
+  once it lands.
 
 The single-hunk revert mutant lives in
 ``tests/e2e/fixtures/tl9/tl9-revert.patch``: applied to a scratch export
@@ -250,6 +257,24 @@ class TailThunkResult(unittest.TestCase):
             with self.subTest(level=level):
                 out = native_output([FIXTURES / "Q17" / "Q17.hs", FIXTURES / "Q17" / "Main.hs"], level)
                 self.assertEqual(out, b"45\n")
+
+    def test_q18_jvm_prints_85(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q18" / "Q18.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = closures_of(docs, "Q18")
+                self.assertIn("c", rhs, "the fixture no longer binds the c CAF")
+                assert_tail_var_case_shape(self, rhs["c"], "Q18.c")
+                r = launch(jar, "Q18.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "85\n")
+
+    def test_q18_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q18" / "Q18.hs", FIXTURES / "Q18" / "Main.hs"], level)
+                self.assertEqual(out, b"85\n")
 
     def test_q15_native_differential(self) -> None:
         for level in LEVELS:
