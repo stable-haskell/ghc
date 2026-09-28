@@ -26,6 +26,9 @@ import java.util.Set;
  * {@code Family}. The SG16-6 reverse arm globs {@code *Family.java} in this
  * package, so a {@code *Family} SPI name would read as an undeclared S2b
  * family class once the check runs against the live tree.
+ *
+ * <p>Frozen: signature changes need an ADR or operator decision (R6 contract
+ * discipline).
  */
 public interface PrimopFamilySpi {
   /** Family id, matching the family JSON's {@code family} key. */

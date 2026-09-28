@@ -32,9 +32,11 @@ import java.util.function.Consumer;
  * seventh handler {@code emitDataToTag} ({@code dataToTagSmall#}/
  * {@code dataToTagLarge#}, read at HELLO-DATATAG tip {@code ca724883},
  * which integrates before S2b). Everything else stays
- * {@code Codegen}-private. S2b implements this interface on {@code Codegen}
- * by delegating to the existing private methods. Handler bodies move
- * verbatim and keep using the following
+ * {@code Codegen}-private. S2b provides this interface from {@code Codegen}
+ * through a private inner adapter object delegating to the existing private
+ * methods (S2-3: {@code Codegen} itself cannot implement it — the
+ * same-named private helpers would have to widen to public). Handler bodies
+ * move verbatim and keep using the following
  * directly (no context member needed): same-package types ({@code Cont},
  * {@code Tail}, {@code Method}, {@code Val}, {@code Local}, {@code Jstg.*}),
  * the package-visible {@code CD_*}/{@code MT_*} constants,
@@ -42,6 +44,9 @@ import java.util.function.Consumer;
  * {@code ClassLimits.requireMethodCode}, {@code ghcjvm.rts.Abi}, and
  * {@code java.lang.constant.ConstantDescs.CD_boolean} (the value of
  * {@code Codegen}'s private {@code ghcjvm_boolean()} shorthand).
+ *
+ * <p>Frozen: signature changes need an ADR or operator decision (R6 contract
+ * discipline).
  */
 public interface CodegenCtx {
   /**
@@ -60,7 +65,8 @@ public interface CodegenCtx {
 
   /**
    * Today's {@code Codegen.enterNullary} (Codegen.java:1887). Used by every
-   * handler except {@code retry#}.
+   * handler except {@code retry#} and the MVar blocking handler
+   * ({@code emitMVarBlocking} never calls it).
    */
   void enterNullary(int targetSlot, Codegen.Method m);
 
