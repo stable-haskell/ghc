@@ -111,6 +111,7 @@ public final class CompilerAbiCheck {
     h0StringAddr();
     h0PassAddr();
     h1ExprWrite();
+    failClosedZeroWidth();
     return FAILURES.size();
   }
 
@@ -1828,6 +1829,115 @@ public final class CompilerAbiCheck {
     }
   }
 
+  /**
+   * Fail-closed codegen for zero-width globals and refused function values
+   * (HELLO compile census, 2026-09-28): an oversaturated call whose surplus
+   * argument is a descriptor-less zero-width token ({@code void#},
+   * {@code realWorld#}) fataled with {@code constructor ... has no descriptor}
+   * instead of omitting the valueless argument; a use of a refused own-module
+   * function as a value NPE'd in {@code functionVal}. Fixtures under
+   * {@code fixtures/failclosed/}: shrunk two-document combined programs (every
+   * member compiles alone) plus the single-document own-oversaturation case.
+   */
+  private static void failClosedZeroWidth() {
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FCallerV.jstg.json"), "fc-void-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FCallerV.link.json"), StandardCharsets.UTF_8);
+      check("FC-1: void surplus jar emits the caller class",
+          jarFiles.containsKey("hs/main/FCallerV.class"), jarFiles.keySet().toString());
+      check("FC-1: void surplus admits g",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      check("FC-1: void surplus records no fatal", !manifest.contains("has no descriptor")
+          && !manifest.contains("not found"), manifest);
+      check("FC-1: void surplus interns nothing",
+          !manifest.contains("void#"), manifest);
+      Info entry = new Linker(jarFiles).link("FCallerV", "entry", 1, List.of("int"), List.of("int"));
+      Fiber f = runIntEntry(entry, 5, "FC-1 void surplus");
+      check("FC-1: void surplus runs fi 5 to 5", f.w[0] == 5, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("FC-1: void surplus oversaturation", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FCallerR.jstg.json"), "fc-rw-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FCallerR.link.json"), StandardCharsets.UTF_8);
+      check("FC-2: realWorld surplus jar emits the caller class",
+          jarFiles.containsKey("hs/main/FCallerR.class"), jarFiles.keySet().toString());
+      check("FC-2: realWorld surplus admits h",
+          manifest.contains("\"name\":\"h\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      check("FC-2: realWorld surplus records no fatal", !manifest.contains("has no descriptor")
+          && !manifest.contains("not found"), manifest);
+      check("FC-2: realWorld surplus interns nothing",
+          !manifest.contains("realWorld#"), manifest);
+    } catch (Throwable t) {
+      check("FC-2: realWorld surplus oversaturation", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FCallerP.jstg.json"), "fc-pap-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FCallerP.link.json"), StandardCharsets.UTF_8);
+      check("FC-3: undersaturated void formal admits p",
+          manifest.contains("\"name\":\"p\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      check("FC-3: undersaturated void formal records no fatal",
+          !manifest.contains("has no descriptor"), manifest);
+    } catch (Throwable t) {
+      check("FC-3: undersaturated void formal", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FHelper.jstg.json", "FNpe.jstg.json"), "fc-npe-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FNpe.link.json"), StandardCharsets.UTF_8);
+      check("FC-4: refused fun-value jar emits the caller class",
+          jarFiles.containsKey("hs/main/FNpe.class"), jarFiles.keySet().toString());
+      check("FC-4: refused fun-value refuses bad for its thunk call",
+          manifest.contains("call of thunk"), manifest);
+      check("FC-4: refused fun-value refuses user with a reason",
+          manifest.contains("\"name\":\"user\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("use of refused binding")
+              && manifest.contains("FNpe.bad"), manifest);
+      boolean refused = false;
+      String msg = "";
+      try {
+        new Linker(jarFiles).link("FNpe", "user", 1, List.of("lifted"), List.of("lifted"));
+      } catch (Linker.Refused r) {
+        refused = true;
+        msg = r.getMessage();
+      }
+      check("FC-4: refused fun-value refuses the user link",
+          refused && msg.contains("use of refused binding"), msg);
+    } catch (Throwable t) {
+      check("FC-4: refused function used as a value", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("ZUser.jstg.json"), "fc-zalone-");
+      String manifest =
+          new String(jarFiles.get("hs/main/ZUser.link.json"), StandardCharsets.UTF_8);
+      check("FC-5: single-doc own oversaturation admits g",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      check("FC-5: single-doc own oversaturation records no fatal",
+          !manifest.contains("has no descriptor"), manifest);
+    } catch (Throwable t) {
+      check("FC-5: single-doc own oversaturation with void", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("ZPrim.jstg.json", "ZUser.jstg.json"), "fc-zcomb-");
+      String manifest =
+          new String(jarFiles.get("hs/main/ZUser.link.json"), StandardCharsets.UTF_8);
+      check("FC-6: empty token module still admits g",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      check("FC-6: empty token module records no not-found",
+          !manifest.contains("not found"), manifest);
+    } catch (Throwable t) {
+      check("FC-6: token module present but not binding", false, t.toString());
+    }
+  }
+
   private static void refuseLink(String fixture, String module, String needle, String label) {
     try {
       Path src = h1Fixture(fixture);
@@ -1901,6 +2011,45 @@ public final class CompilerAbiCheck {
     }
     Path alt = Path.of("test/ghcjvm/compiler/fixtures/h0-string-addr/" + name);
     return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path fcFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/failclosed/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Map<String, byte[]> compileJarMulti(List<String> names, String prefix) throws Exception {
+    Path dir = Files.createTempDirectory(prefix);
+    List<Path> docs = new ArrayList<>();
+    for (String name : names) {
+      Path src = fcFixture(name);
+      if (src == null) {
+        throw new IllegalStateException("missing failclosed fixture " + name);
+      }
+      Path jstg = dir.resolve(src.getFileName());
+      Files.copy(src, jstg);
+      docs.add(jstg);
+    }
+    Map<String, byte[]> entries = Main.compile(docs);
+    Path jar = dir.resolve("out.jar");
+    Main.writeJar(jar, entries);
+    Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+      java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+      while (en.hasMoreElements()) {
+        java.util.jar.JarEntry e = en.nextElement();
+        if (!e.isDirectory()) {
+          try (InputStream in = jf.getInputStream(e)) {
+            jarFiles.put(e.getName(), in.readAllBytes());
+          }
+        }
+      }
+    }
+    return jarFiles;
   }
 
   private static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
