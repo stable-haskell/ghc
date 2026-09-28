@@ -298,7 +298,6 @@ UNIMPLEMENTED = [
     "myThreadId#",
     "labelThread#",
     "isCurrentThreadBound#",
-    "noDuplicate#",
     "threadLabel#",
     "threadStatus#",
     "listThreads#",
@@ -398,7 +397,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 381)
+        self.assertEqual(len(UNIMPLEMENTED), 380)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2113,12 +2112,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_isCurrentThreadBound_(self) -> None:
         self.fail(
             'primop isCurrentThreadBound# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_noDuplicate_(self) -> None:
-        self.fail(
-            'primop noDuplicate# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
