@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -309,7 +311,46 @@ public final class DeviceCheck {
     }
   }
 
-  private static void launcherExit() {
+  /** One exit path run under flush-counting streams: status, bytes, flushes. */
+  private record Flushed(int rc, String out, String err, int outFlushes, int errFlushes) {}
+
+  /**
+   * Run {@code body} with both standard streams replaced by NON-autoflush
+   * flush-counting captures. Per-path flush discrimination: a path that
+   * returns without flushing shows zero flushes on both streams, while the
+   * bytes stay visible (PrintStream does not buffer here), so the return
+   * code and the diagnostic are asserted from the same run.
+   */
+  private static Flushed runFlushed(java.util.function.IntSupplier body) {
+    FlushCounting cout = new FlushCounting();
+    FlushCounting cerr = new FlushCounting();
+    PrintStream prevOut = System.out;
+    PrintStream prevErr = System.err;
+    System.setOut(new PrintStream(cout, false, StandardCharsets.UTF_8));
+    System.setErr(new PrintStream(cerr, false, StandardCharsets.UTF_8));
+    int rc;
+    try {
+      rc = body.getAsInt();
+    } finally {
+      System.setOut(prevOut);
+      System.setErr(prevErr);
+    }
+    return new Flushed(rc, cout.toString(StandardCharsets.UTF_8), cerr.toString(StandardCharsets.UTF_8),
+        cout.flushes, cerr.flushes);
+  }
+
+  /** A valid jar with no bindings: linking any entry refuses with exit 3. */
+  private static Path writeEmptyJar() throws Exception {
+    Path jar = Files.createTempFile("device-v3-empty", ".jar");
+    try (java.io.OutputStream out = Files.newOutputStream(jar);
+        java.util.jar.JarOutputStream jos = new java.util.jar.JarOutputStream(out)) {
+      // No entries: Linker.link refuses with "no exported binding".
+      jos.flush();
+    }
+    return jar;
+  }
+
+  private static void launcherExit() throws Exception {
     String[] err = new String[1];
     int usage = runWithCapturedErr(err, () -> Main.run(new String[] {"--bogus"}));
     check("exit: usage path returns 2 with usage on stderr",
@@ -359,6 +400,57 @@ public final class DeviceCheck {
     check("exit: hsExit flushes stdout and stderr",
         flushed == 0 && cout.flushes >= 1 && cerr.flushes >= 1,
         "rc=" + flushed + " out=" + cout.flushes + " err=" + cerr.flushes);
+    // Per-path flush discrimination: every exit path must flush BOTH streams
+    // through its own entry point, not just hsExit in isolation. Each check
+    // asserts the path's status, its bytes, and >= 1 flush per stream.
+    Fiber doneP = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    doneP.w[0] = 41L;
+    Flushed doneF = runFlushed(() -> Main.classify(doneP, Abi.DONE, "prog"));
+    check("exit: DONE path flushes stdout and stderr",
+        doneF.rc == Abi.EXIT_OK && "41\n".equals(doneF.out)
+            && doneF.outFlushes >= 1 && doneF.errFlushes >= 1,
+        "rc=" + doneF.rc + " out=" + quoted(doneF.out)
+            + " flushes=" + doneF.outFlushes + "/" + doneF.errFlushes);
+    Fiber uncaughtP = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    uncaughtP.raised = new HsException(HsException.USER, null);
+    Flushed uncaughtF = runFlushed(() -> Main.classify(uncaughtP, Abi.FAULT, "prog"));
+    check("exit: uncaught path flushes stdout and stderr",
+        uncaughtF.rc == Abi.EXIT_UNCAUGHT && uncaughtF.err.contains("Uncaught exception")
+            && uncaughtF.outFlushes >= 1 && uncaughtF.errFlushes >= 1,
+        "rc=" + uncaughtF.rc + " err=" + quoted(uncaughtF.err)
+            + " flushes=" + uncaughtF.outFlushes + "/" + uncaughtF.errFlushes);
+    Fiber faultP = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Flushed faultF = runFlushed(() -> Main.classify(faultP, Abi.FAULT, "prog"));
+    check("exit: fault path flushes stdout and stderr",
+        faultF.rc == Abi.EXIT_FAULT && faultF.err.contains("fault:")
+            && faultF.outFlushes >= 1 && faultF.errFlushes >= 1,
+        "rc=" + faultF.rc + " err=" + quoted(faultF.err)
+            + " flushes=" + faultF.outFlushes + "/" + faultF.errFlushes);
+    Flushed usageF = runFlushed(() -> Main.run(new String[] {"--bogus"}));
+    check("exit: usage path flushes stdout and stderr",
+        usageF.rc == Abi.EXIT_USAGE && usageF.err.contains("usage: ghcjvm.rts.Main")
+            && usageF.outFlushes >= 1 && usageF.errFlushes >= 1,
+        "rc=" + usageF.rc + " err=" + quoted(usageF.err)
+            + " flushes=" + usageF.outFlushes + "/" + usageF.errFlushes);
+    Flushed loadF = runFlushed(
+        () -> Main.run(new String[] {"--link-only", "/nonexistent-device-v3.jar", "A.entry", "0"}));
+    check("exit: load path flushes stdout and stderr",
+        loadF.rc == Abi.EXIT_LOAD && loadF.err.contains("load failed")
+            && loadF.outFlushes >= 1 && loadF.errFlushes >= 1,
+        "rc=" + loadF.rc + " err=" + quoted(loadF.err)
+            + " flushes=" + loadF.outFlushes + "/" + loadF.errFlushes);
+    Path emptyJar = writeEmptyJar();
+    try {
+      Flushed linkF = runFlushed(() -> Main.run(
+          new String[] {"--link-only", emptyJar.toString(), "A.entry", "0"}));
+      check("exit: link-refused returns 3 with diagnostic and flush",
+          linkF.rc == Abi.EXIT_LINK && linkF.err.contains("link refused")
+              && linkF.outFlushes >= 1 && linkF.errFlushes >= 1,
+          "rc=" + linkF.rc + " err=" + quoted(linkF.err)
+              + " flushes=" + linkF.outFlushes + "/" + linkF.errFlushes);
+    } finally {
+      Files.deleteIfExists(emptyJar);
+    }
   }
 
   // ---- fork machinery ----
