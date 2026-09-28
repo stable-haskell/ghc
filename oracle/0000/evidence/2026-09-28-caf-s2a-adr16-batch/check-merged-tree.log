@@ -1,0 +1,962 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc' is dirty
+error (ignored): SQLite database '/Users/angerman/.cache/nix/eval-cache-v6/d810411aacbf010728e20d4913664631024ca0fa719533b07eb1035b2d02696d.sqlite' is busy
+validating /Users/angerman/Projects/zw3rk/jvm-ghc
+handoff validation passed
+goals: 25
+files: 25510
+source verification passed
+profile stable-ghc-9.14
+ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
+== patches/ghc/adapter
+............................................................................
+----------------------------------------------------------------------
+Ran 76 tests in 1.044s
+
+OK
+== patches/ghc/identity
+..FAIL-CLOSED: MISSING_DENY_ROOT emit (empty scan is not a pass)
+FORBIDDEN_CMM path=emit/C1Prim.txt line=2 needle=Cmm.Reg
+FAIL-CLOSED: 1 forbidden hit(s)
+.FAIL-CLOSED: EMPTY_SCAN backend/ no scannable files
+.FORBIDDEN_GHC_INTERNAL path=backend/src/P.java line=1 needle=GHC.Stg
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+.FAIL-CLOSED: MISSING_DENY_ROOT backend/ (empty scan is not a pass)
+..FORBIDDEN_CMM path=emit/C7Reject.refuse line=1 needle=INFO_TBL
+FAIL-CLOSED: 1 forbidden hit(s)
+..FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Exts.Heap
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Plugins
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Runtime.Heap.Layout
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Linker.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.ByteCode.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Utils.Outputable
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+......................
+----------------------------------------------------------------------
+Ran 31 tests in 0.118s
+
+OK
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=3 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+== patches/ghc/sentinel
+FAIL-CLOSED: recorded compiler exit '1\n' from /tmp/nix-shell.PPM8WQ/tmpz11vewu9/disabled.exit is not 0; the disabled compile did not succeed
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(postdates recorded exit)']; existence alone is not evidence a compile produced them
+.FAIL-CLOSED: disabled-path dump still contains ['GHC-JVM-ADAPTER-STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+.FAIL-CLOSED: disabled-path dump still contains ['Initial STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: disabled compile produced no ['/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/build/NoSuch.o']; an empty dump with no build product is not a compile
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(predates source)']; existence alone is not evidence a compile produced them
+.......FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.
+----------------------------------------------------------------------
+Ran 18 tests in 15.443s
+
+OK
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/tmp/nix-shell.PPM8WQ/tmpenqzfdgh/out/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/fixtures/adapter-stg-real.txt bytes=1225 dump_headers=['GHC-JVM-ADAPTER-STG:']
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+disabled=/tmp/nix-shell.PPM8WQ/tmpzncrby3x/j.txt bytes=36 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/tmp/nix-shell.PPM8WQ/tmp7ss6ttpt/d.txt bytes=55 dump_headers=['Initial STG:']
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.PPM8WQ/tmptigbt4j5/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=True
+binders pre=7 post=7
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.PPM8WQ/tmp5og5y6sm/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.PPM8WQ/tmpb3hdnq_g/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+== patches/ghc/jstg
+..............................................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 222 tests in 217.057s
+
+OK
+test_no_module_outside_lowering_or_admit_calls_lower (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_no_module_outside_lowering_or_admit_calls_lower) ... ok
+test_the_scan_finds_the_known_callers (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_the_scan_finds_the_known_callers)
+Control. A scan finding nothing would make the assertion vacuous. ... ok
+test_empty_requires_is_also_refused (backend.tests.test_admit.FeatureMismatchTests.test_empty_requires_is_also_refused) ... ok
+test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty (backend.tests.test_admit.FeatureMismatchTests.test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty) ... ok
+test_a_non_Admitted_token_cannot_lower (backend.tests.test_admit.KernelEntryTests.test_a_non_Admitted_token_cannot_lower) ... ok
+test_admit_returns_only_Admitted (backend.tests.test_admit.KernelEntryTests.test_admit_returns_only_Admitted) ... ok
+test_forged_Admitted_is_refused (backend.tests.test_admit.KernelEntryTests.test_forged_Admitted_is_refused)
+M2: a public dataclass is not a check. Only admit() seals the token. ... ok
+test_ghost_identity_is_refused_even_when_the_bundle_is_golden (backend.tests.test_admit.KernelEntryTests.test_ghost_identity_is_refused_even_when_the_bundle_is_golden)
+F5: admit the text, then lower Ghost.f — not an export. ... ok
+test_refusal_is_typed_not_a_crash (backend.tests.test_admit.KernelEntryTests.test_refusal_is_typed_not_a_crash) ... ok
+test_refuse_status_is_not_admitted_for_lowering (backend.tests.test_admit.KernelEntryTests.test_refuse_status_is_not_admitted_for_lowering)
+M3: C7Reject.inspect is exported but the module status is REFUSE. ... ok
+test_unadmitted_bundle_never_reaches_lower (backend.tests.test_admit.KernelEntryTests.test_unadmitted_bundle_never_reaches_lower)
+THE control: lowering an unadmitted bundle is impossible here. ... ok
+test_empty_bundle_is_refused (backend.tests.test_admit.MagicTests.test_empty_bundle_is_refused) ... ok
+test_wrong_magic_is_refused_then_restored (backend.tests.test_admit.MagicTests.test_wrong_magic_is_refused_then_restored) ... ok
+test_a_validation_error_is_refused_naming_the_rule (backend.tests.test_admit.ValidationTests.test_a_validation_error_is_refused_naming_the_rule) ... ok
+test_an_identity_outside_r23_is_a_typed_refusal (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_an_identity_outside_r23_is_a_typed_refusal)
+Control: not an admitted identity, not a crash. ... ok
+test_r23_alphabet_identities_emit_and_run (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_r23_alphabet_identities_emit_and_run) ... ok
+test_duplicate_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_duplicate_is_a_typed_refusal_not_silence) ... ok
+test_missing_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_missing_is_a_typed_refusal_not_silence) ... ok
+test_profile_mismatch_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_profile_mismatch_is_a_typed_refusal_not_silence) ... ok
+test_oversized_function_splits_emits_and_runs (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_oversized_function_splits_emits_and_runs) ... ok
+test_unsplit_oversized_is_over_budget (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_unsplit_oversized_is_over_budget)
+Control: the fixture really is over 8000 without the plan. ... ok
+test_many_bindings_of_one_module_emit_and_load (backend.tests.test_adversarial_corpus.OversizedModuleTests.test_many_bindings_of_one_module_emit_and_load) ... ok
+test_many_unique_lits_emit_under_pool_max (backend.tests.test_adversarial_corpus.PoolPressureTests.test_many_unique_lits_emit_under_pool_max) ... ok
+test_pool_estimate_over_max_is_a_typed_refusal (backend.tests.test_adversarial_corpus.PoolPressureTests.test_pool_estimate_over_max_is_a_typed_refusal)
+Control: enough unique lits that the plan refuses POOL_MAX. ... ok
+test_every_golden_export_lowers_or_refuses_by_rule (backend.tests.test_corpus_lower.CorpusLowerTests.test_every_golden_export_lowers_or_refuses_by_rule)
+Any export that cannot be lowered is named here, not skipped. ... ok
+test_the_bundle_has_fifteen_exports (backend.tests.test_corpus_lower.CorpusLowerTests.test_the_bundle_has_fifteen_exports) ... ok
+test_emit_class_bytes_do_not_depend_on_presentation_order (backend.tests.test_determinism.DeterminismTests.test_emit_class_bytes_do_not_depend_on_presentation_order)
+F3: emit_class((add, mki)) and emit_class((mki, add)) must match. ... ok
+test_n_clean_emits_are_byte_identical (backend.tests.test_determinism.DeterminismTests.test_n_clean_emits_are_byte_identical)
+0 variations in 20 builds -- a count over one fixture, not a rate. ... ok
+test_planted_clinit_is_observed_failing (backend.tests.test_emit.ClinitControlTests.test_planted_clinit_is_observed_failing) ... ok
+test_restored_emit_has_absent_clinit (backend.tests.test_emit.ClinitControlTests.test_restored_emit_has_absent_clinit) ... ok
+test_clinit_is_absent (backend.tests.test_emit.EmitTests.test_clinit_is_absent) ... ok
+test_emitted_add_runs_and_adds (backend.tests.test_emit.EmitTests.test_emitted_add_runs_and_adds) ... ok
+test_emitted_swapTup_passes_Xverify_all (backend.tests.test_emit.EmitTests.test_emitted_swapTup_passes_Xverify_all) ... ok
+test_ir_has_no_bytecode_library_import (backend.tests.test_emit.EmitTests.test_ir_has_no_bytecode_library_import) ... ok
+test_names_come_from_naming (backend.tests.test_emit.EmitTests.test_names_come_from_naming) ... ok
+test_missing_class_is_observed_failing (backend.tests.test_emit.LoaderControlTests.test_missing_class_is_observed_failing) ... ok
+test_restored_emit_loads (backend.tests.test_emit.LoaderControlTests.test_restored_emit_loads) ... ok
+test_emit_main_library_verify_refuses_fall_through (backend.tests.test_emit.VerifyControlTests.test_emit_main_library_verify_refuses_fall_through)
+Emit.main ClassFile.verify: APPLY then no return. Loader is not in this path. ... ok
+test_planted_bad_stack_is_verify_error (backend.tests.test_emit.VerifyControlTests.test_planted_bad_stack_is_verify_error)
+Loader.check cf.verify: underflow not in <clinit>. ... ok
+test_planted_bad_verify_is_observed_failing (backend.tests.test_emit.VerifyControlTests.test_planted_bad_verify_is_observed_failing) ... ok
+test_restored_emit_passes_Xverify_all (backend.tests.test_emit.VerifyControlTests.test_restored_emit_passes_Xverify_all) ... ok
+test_aliased_pair_dests_collapse_components (backend.tests.test_execute.DestAliasControlTests.test_aliased_pair_dests_collapse_components) ... ok
+test_addPrim_strict_seq_from_corpus_runs (backend.tests.test_execute.ExecuteTests.test_addPrim_strict_seq_from_corpus_runs)
+C1Prim.addPrim after F4: 1# + I#3, 2.0## + D#4.0 + int2Double 4 = 10.0. ... ok
+test_add_double (backend.tests.test_execute.ExecuteTests.test_add_double) ... ok
+test_add_int_negative_operand (backend.tests.test_execute.ExecuteTests.test_add_int_negative_operand) ... ok
+test_add_int_observes_the_sum_not_the_dest_index (backend.tests.test_execute.ExecuteTests.test_add_int_observes_the_sum_not_the_dest_index) ... ok
+test_add_of_literals (backend.tests.test_execute.ExecuteTests.test_add_of_literals) ... ok
+test_box_D_hash (backend.tests.test_execute.ExecuteTests.test_box_D_hash) ... ok
+test_box_I_hash (backend.tests.test_execute.ExecuteTests.test_box_I_hash) ... ok
+test_branching_bound_shadows_and_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_shadows_and_runs)
+H2: STG `of i` on a two-alt case. i=1,n=-1 is 0, not old i. ... ok
+test_branching_bound_without_shadow_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_without_shadow_runs) ... ok
+test_corpus_double_hash_literal_runs (backend.tests.test_execute.ExecuteTests.test_corpus_double_hash_literal_runs) ... ok
+test_dotless_exponent_double_runs (backend.tests.test_execute.ExecuteTests.test_dotless_exponent_double_runs)
+M7: 1e5## must not die as NumberFormatException inside Emit. ... ok
+test_double_literal (backend.tests.test_execute.ExecuteTests.test_double_literal) ... ok
+test_int2Double (backend.tests.test_execute.ExecuteTests.test_int2Double) ... ok
+test_int_hash_and_default_case_tags_still_run (backend.tests.test_execute.ExecuteTests.test_int_hash_and_default_case_tags_still_run)
+Over-refusal control: admitted Int# and __DEFAULT still emit and run. ... ok
+test_int_literal (backend.tests.test_execute.ExecuteTests.test_int_literal) ... ok
+test_isZero_of_2_32_is_not_zero (backend.tests.test_execute.ExecuteTests.test_isZero_of_2_32_is_not_zero)
+F1: case n of 0#; 2^32 truncated is 0. Expected 0 (false). ... ok
+test_java_long_boundary_case_tags_still_run (backend.tests.test_execute.ExecuteTests.test_java_long_boundary_case_tags_still_run)
+Over-refusal: Long.MIN_VALUE, Long.MAX_VALUE, and 0# still emit and run. ... ok
+test_jump_passes_a_boxed_value (backend.tests.test_execute.ExecuteTests.test_jump_passes_a_boxed_value)
+HIGH-3: copyLong drops Bank.getObj; a boxed join arg must survive. ... ok
+test_jump_then_unbox_I (backend.tests.test_execute.ExecuteTests.test_jump_then_unbox_I) ... ok
+test_pair_of_boxed_values (backend.tests.test_execute.ExecuteTests.test_pair_of_boxed_values) ... ok
+test_pickSum_default_returns_payload (backend.tests.test_execute.ExecuteTests.test_pickSum_default_returns_payload) ... ok
+test_pickSum_emits (backend.tests.test_execute.ExecuteTests.test_pickSum_emits) ... ok
+test_pickSum_scrutinee_above_2_32_is_not_tag_2 (backend.tests.test_execute.ExecuteTests.test_pickSum_scrutinee_above_2_32_is_not_tag_2)
+F1: l2i turns 2^32+2 into 2, so tag 2# fires. Expected DEFAULT. ... ok
+test_pickSum_tag_2_returns_zero (backend.tests.test_execute.ExecuteTests.test_pickSum_tag_2_returns_zero) ... ok
+test_self_jump_k_0_5_returns_5 (backend.tests.test_execute.ExecuteTests.test_self_jump_k_0_5_returns_5) ... ok
+test_self_jump_permute_k_1_0_returns_1 (backend.tests.test_execute.ExecuteTests.test_self_jump_permute_k_1_0_returns_1)
+F2: sequential copy clobbers k(y,x). k(1,0) must become k(0,1)=1. ... ok
+test_unbox_D_hash (backend.tests.test_execute.ExecuteTests.test_unbox_D_hash) ... ok
+test_unbox_I_hash (backend.tests.test_execute.ExecuteTests.test_unbox_I_hash) ... ok
+test_unboxed_pair_keeps_distinct_components (backend.tests.test_execute.ExecuteTests.test_unboxed_pair_keeps_distinct_components)
+(#,#) of (10, 20) swapped is 20,10. Dest aliasing yields 10,10. ... ok
+test_word2Int (backend.tests.test_execute.ExecuteTests.test_word2Int) ... ok
+test_generated_names_agree (backend.tests.test_identity_agree.IdentityAgreeTests.test_generated_names_agree) ... ok
+test_leading_zero_shard_is_a_known_split (backend.tests.test_identity_agree.IdentityAgreeTests.test_leading_zero_shard_is_a_known_split)
+Demonstrated LIVE twin: Java ignores non-canonical shard text. ... ok
+test_an_identity_the_AUTHORITY_rejects_is_not_silently_named (backend.tests.test_identity_binding.IdentityBindingTests.test_an_identity_the_AUTHORITY_rejects_is_not_silently_named)
+The other direction, bounded: no dotted module may slip through. ... ok
+test_every_corpus_identity_is_admitted_by_the_backend (backend.tests.test_identity_binding.IdentityBindingTests.test_every_corpus_identity_is_admitted_by_the_backend)
+The binding. A narrower backend acceptor would refuse real input. ... ok
+test_the_authority_still_defines_the_scheme_this_binds_to (backend.tests.test_identity_binding.IdentityBindingTests.test_the_authority_still_defines_the_scheme_this_binds_to)
+Control. If the authority's scheme moved, this test is stale. ... ok
+test_a_join_body_ending_in_a_jump_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_jump_still_plans) ... ok
+test_a_join_body_ending_in_a_terminating_case_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_terminating_case_still_plans)
+A CASE whose every alt terminates is fine -- the alts decide. ... ok
+test_a_join_body_that_falls_through_is_refused (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused)
+Before the fix this planned and ran to an empty result. ... ok
+test_a_join_body_that_falls_through_is_refused_by_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused_by_emit_block)
+HIGH-M2: emit_block must not bypass check_plan. ... ok
+test_a_returning_join_body_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_body_still_plans)
+The control: the rule must not refuse every join. ... ok
+test_a_returning_join_still_emits_through_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_still_emits_through_emit_block)
+A legitimate unsplit block still emits. ... ok
+test_plan_and_emit_ldc_agree (backend.tests.test_ldc_agree.LdcAgreeTests.test_plan_and_emit_ldc_agree) ... ok
+test_emitted_class_on_classpath_still_loads_through_loader (backend.tests.test_loader_door.ClinitDoorTests.test_emitted_class_on_classpath_still_loads_through_loader) ... ok
+test_planted_caf_clinit_is_refused_from_classpath (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_from_classpath)
+The Class.forName hole: no --bytes, class lives on -cp. ... ok
+test_planted_caf_clinit_is_refused_via_bytes (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_via_bytes) ... ok
+test_a_foreign_head_is_refused (backend.tests.test_lower.AlphabetTests.test_a_foreign_head_is_refused) ... ok
+test_admitted_forms_bind_the_R4_1_table (backend.tests.test_lower.AlphabetTests.test_admitted_forms_bind_the_R4_1_table)
+Copied set must not drift from refuse.ALLOW_FORMS / DENY_FORMS. ... ok
+test_corpus_double_hash_literal_lowers (backend.tests.test_lower.AlphabetTests.test_corpus_double_hash_literal_lowers)
+F8: C6Xmod-stg.txt writes 2.0## and 0.0##. ... ok
+test_dotless_exponent_double_is_not_an_opaque_java_crash (backend.tests.test_lower.AlphabetTests.test_dotless_exponent_double_is_not_an_opaque_java_crash)
+M7: 1e5## and -3e2## are Double#; Emit.java keys on '.'. ... ok
+test_double_hash_atom_literals_are_refused_as_case_tags (backend.tests.test_lower.AlphabetTests.test_double_hash_atom_literals_are_refused_as_case_tags)
+Atom position admits Double#; emitCase parseLongs every non-default tag. ... ok
+test_every_admitted_form_lowers (backend.tests.test_lower.AlphabetTests.test_every_admitted_form_lowers) ... ok
+test_float_hash_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_float_hash_case_tag_is_refused_naming_the_rule)
+2.5# is Float#. Diagnostic only: tags do not gain Float# support. ... ok
+test_float_hash_is_not_silently_a_double (backend.tests.test_lower.AlphabetTests.test_float_hash_is_not_silently_a_double)
+F8: GHC 1.5# is Float#, which R4.1 does not admit. ... ok
+test_int_hash_and_default_case_tags_still_lower (backend.tests.test_lower.AlphabetTests.test_int_hash_and_default_case_tags_still_lower)
+Over-refusal control: admitted Int# and __DEFAULT still lower. ... ok
+test_java_long_boundary_case_tags_are_determinate (backend.tests.test_lower.AlphabetTests.test_java_long_boundary_case_tags_are_determinate)
+Int# tags at Long.MIN/MAX/0 lower; neighbours refuse by name. ... ok
+test_junk_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_junk_case_tag_is_refused_naming_the_rule)
+A tag that is not an unboxed literal must not reach parseLong. ... ok
+test_leading_zero_int_hash_case_tags_still_lower (backend.tests.test_lower.AlphabetTests.test_leading_zero_int_hash_case_tags_still_lower)
+Leading zeros are a spelling of a representable Java long. ... ok
+test_oversized_decimal_case_tag_is_a_named_refusal (backend.tests.test_lower.AlphabetTests.test_oversized_decimal_case_tag_is_a_named_refusal)
+5000 nines: int() would ValueError. Named Refusal names length and limit. ... ok
+test_reviewer_case_tags_refuse_or_lower (backend.tests.test_lower.AlphabetTests.test_reviewer_case_tags_refuse_or_lower)
+Saved probe: 0# lowers; 2.5#, 5##, nonsense refuse by name. ... ok
+test_reviewer_probe_shapes_come_from_the_tracked_fixture (backend.tests.test_lower.AlphabetTests.test_reviewer_probe_shapes_come_from_the_tracked_fixture)
+Provenance: tracked backend/tests fixture, not untracked scratch. ... ok
+test_there_is_no_default_that_guesses (backend.tests.test_lower.AlphabetTests.test_there_is_no_default_that_guesses) ... ok
+test_unicode_int_literal_is_refused (backend.tests.test_lower.AlphabetTests.test_unicode_int_literal_is_refused)
+N1: ``\d`` is ASCII. Fullwidth / Arabic-Indic are not Int#. ... ok
+test_unknown_form_is_a_refusal_not_a_gap (backend.tests.test_lower.AlphabetTests.test_unknown_form_is_a_refusal_not_a_gap)
+Control: mystery# refuses. Restored +# passes. ... ok
+test_unpackClosure_is_denied_never_lowered (backend.tests.test_lower.AlphabetTests.test_unpackClosure_is_denied_never_lowered) ... ok
+test_word_hash_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_word_hash_case_tag_is_refused_naming_the_rule)
+5## is Word#. Diagnostic only: tags do not gain Word# support. ... ok
+test_word_hash_literal_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_word_hash_literal_is_refused_naming_the_rule)
+F8: 5## is Word#. word2Int# exists; a Word# atom is not R4.1. ... ok
+test_branching_bound_shadows_the_outer_slot (backend.tests.test_lower.BranchBoundTests.test_branching_bound_shadows_the_outer_slot)
+H2: bound=i on a two-alt case; alts must see the scrutinee, not old i. ... ok
+test_branching_bound_without_shadow_is_the_scrutinee (backend.tests.test_lower.BranchBoundTests.test_branching_bound_without_shadow_is_the_scrutinee) ... ok
+test_branching_case_as_a_value_is_a_typed_refusal (backend.tests.test_lower.BranchingCaseAsValueTests.test_branching_case_as_a_value_is_a_typed_refusal) ... ok
+test_default_only_inner_case_as_a_value_still_lowers (backend.tests.test_lower.BranchingCaseAsValueTests.test_default_only_inner_case_as_a_value_still_lowers) ... ok
+test_fresh_bound_colliding_with_unbox_is_a_named_collision (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_colliding_with_unbox_is_a_named_collision) ... ok
+test_fresh_bound_with_a_distinct_unbox_still_lowers (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_with_a_distinct_unbox_still_lowers) ... ok
+test_a_join_as_a_separate_block_is_observed_failing (backend.tests.test_lower.JoinLocalTests.test_a_join_as_a_separate_block_is_observed_failing)
+Control: two Blocks for one binding. Restored: one Block. ... ok
+test_a_jump_to_an_unknown_join_is_refused (backend.tests.test_lower.JoinLocalTests.test_a_jump_to_an_unknown_join_is_refused) ... ok
+test_joins_are_labels_inside_one_block (backend.tests.test_lower.JoinLocalTests.test_joins_are_labels_inside_one_block) ... ok
+test_lowering_is_independent_of_presentation_order_of_joins (backend.tests.test_lower.LocalControlTests.test_lowering_is_independent_of_presentation_order_of_joins) ... ok
+test_unbox_I_hash_then_add (backend.tests.test_lower.LocalControlTests.test_unbox_I_hash_then_add) ... ok
+test_unboxed_sum_case (backend.tests.test_lower.LocalControlTests.test_unboxed_sum_case) ... ok
+test_wrong_form_arity_is_refused (backend.tests.test_lower.LocalControlTests.test_wrong_form_arity_is_refused) ... ok
+test_1500_nested_strict_cases_lower (backend.tests.test_lower.NestingDepthTests.test_1500_nested_strict_cases_lower) ... ok
+test_lower_restores_the_recursion_limit (backend.tests.test_lower.NestingDepthTests.test_lower_restores_the_recursion_limit)
+Independent of suite order. A prior lower() used to raise the ... ok
+test_nesting_past_the_stated_depth_is_a_refusal (backend.tests.test_lower.NestingDepthTests.test_nesting_past_the_stated_depth_is_a_refusal)
+Control: the bound can fail. RecursionError is not a refusal. ... ok
+test_a_clinit_form_is_observed_failing_then_restored (backend.tests.test_lower.NoClinitTests.test_a_clinit_form_is_observed_failing_then_restored) ... ok
+test_the_IR_type_cannot_express_clinit (backend.tests.test_lower.NoClinitTests.test_the_IR_type_cannot_express_clinit) ... ok
+test_the_generated_name_comes_from_naming_not_clinit (backend.tests.test_lower.NoClinitTests.test_the_generated_name_comes_from_naming_not_clinit) ... ok
+test_no_dead_return_after_a_terminating_alt_body (backend.tests.test_lower.RoundBTests.test_no_dead_return_after_a_terminating_alt_body)
+LOW, declared. The alt and join sites tested only ... ok
+test_one_python_terminates_implementation (backend.tests.test_lower.RoundBTests.test_one_python_terminates_implementation)
+MEDIUM, declared. The repair added a THIRD implementation of a rule ... ok
+test_terminating_scrutinee_diagnostic_names_the_terminator (backend.tests.test_lower.RoundBTests.test_terminating_scrutinee_diagnostic_names_the_terminator)
+LOW, declared. A `Jump`/`Ret` scrutinee yields `dests=()`, so ... ok
+test_sibling_alts_may_bind_the_same_name (backend.tests.test_lower.SiblingAltTests.test_sibling_alts_may_bind_the_same_name)
+M1: without snapshot, the second alt hits a slot-name collision. ... ok
+test_source_arity_is_not_an_input_to_lowering (backend.tests.test_lower.SlotsNotArityTests.test_source_arity_is_not_an_input_to_lowering) ... ok
+test_swapTup_has_two_slots_despite_Arity_1 (backend.tests.test_lower.SlotsNotArityTests.test_swapTup_has_two_slots_despite_Arity_1)
+The trap in GOAL-0004-JVM-IR-AND-BLOCK-ABI.md §2. ... ok
+test_trusting_Arity_is_observed_failing_then_restored (backend.tests.test_lower.SlotsNotArityTests.test_trusting_Arity_is_observed_failing_then_restored)
+Control: params=range(Arity=) has width 1. Real lower has width 2. ... ok
+test_addPrim_strict_seq_from_the_dump_lowers (backend.tests.test_lower.StrictSeqTests.test_addPrim_strict_seq_from_the_dump_lowers)
+C1Prim-stg.txt:23 nested case +# / int2Double# / +## / D#. ... ok
+test_case_app_of_default_lowers_as_apply_then_body (backend.tests.test_lower.StrictSeqTests.test_case_app_of_default_lowers_as_apply_then_body)
+F4: case +# [i n] of sat { DEFAULT -> sat } is sequencing. ... ok
+test_branching_outer_case_with_terminating_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_branching_outer_case_with_terminating_scrutinee_is_refused)
+Coverage gap: every other case here exercises the STRICT-SEQ path. ... ok
+test_case_tags_equal_by_value_are_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_case_tags_equal_by_value_are_refused)
+HIGH 2. `_int_hash_as_java_long` admits leading zeros and ... ok
+test_distinct_tag_values_are_still_admitted (backend.tests.test_lower.TerminatorAndTagValueTests.test_distinct_tag_values_are_still_admitted)
+Positive control: the repair must not refuse legitimate alts. ... ok
+test_jump_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_jump_scrutinee_is_refused)
+`OpJump` is the other terminator `_ops_terminate` recognises, and ... ok
+test_terminating_ret_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_terminating_ret_scrutinee_is_refused)
+HIGH 1(b). A `Ret` scrutinee has NON-empty dests, so emptiness of ... ok
+test_terminating_scrutinee_without_binder_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_terminating_scrutinee_without_binder_is_refused)
+HIGH 1(a). `Case.bound` defaults to None, so the old guard -- ... ok
+test_wrapped_terminating_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_wrapped_terminating_scrutinee_is_refused)
+The terminator is not the immediate scrutinee but the last op of a ... ok
+test_a_swapped_pairing_is_not_a_bijection (backend.tests.test_manifest.DuplicateSymbolTests.test_a_swapped_pairing_is_not_a_bijection)
+Identity → name is a function; crossing two names is a defect. ... ok
+test_same_case_modules_are_not_refused_as_casefold_duplicates (backend.tests.test_manifest.DuplicateSymbolTests.test_same_case_modules_are_not_refused_as_casefold_duplicates)
+The check must not refuse every pair; Xml.render and Xml.size share a class. ... ok
+test_two_entries_sharing_a_name_are_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_two_entries_sharing_a_name_are_duplicate)
+Control: copy C1Prim.addPrim's name onto C2Data.size. ... ok
+test_xml_xml_class_names_are_a_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_xml_xml_class_names_are_a_duplicate)
+HIGH-1: Xml.render and XML.render share an inode on APFS/NTFS. ... ok
+test_a_duplicate_bundle_identity_is_refused_at_build (backend.tests.test_manifest.ManifestBuildTests.test_a_duplicate_bundle_identity_is_refused_at_build) ... ok
+test_build_is_independent_of_presentation_order (backend.tests.test_manifest.ManifestBuildTests.test_build_is_independent_of_presentation_order) ... ok
+test_entries_name_the_haskell_identity (backend.tests.test_manifest.ManifestBuildTests.test_entries_name_the_haskell_identity) ... ok
+test_write_parse_is_byte_identical (backend.tests.test_manifest.ManifestBuildTests.test_write_parse_is_byte_identical) ... ok
+test_diagnostics_name_the_haskell_identity (backend.tests.test_manifest.ManifestSurfaceTests.test_diagnostics_name_the_haskell_identity) ... ok
+test_leaky_token_in_a_manifest_line_is_refused (backend.tests.test_manifest.ManifestSurfaceTests.test_leaky_token_in_a_manifest_line_is_refused) ... ok
+test_a_good_manifest_has_no_missing_symbol (backend.tests.test_manifest.MissingSymbolTests.test_a_good_manifest_has_no_missing_symbol) ... ok
+test_bundle_identity_absent_from_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_bundle_identity_absent_from_manifest_is_missing)
+Control: drop C2Data.size. Observed failing, then restored. ... ok
+test_identity_appearing_twice_in_the_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_identity_appearing_twice_in_the_manifest_is_missing) ... ok
+test_manifest_identity_absent_from_bundle_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_manifest_identity_absent_from_bundle_is_missing)
+The other direction: manifest ⊈ bundle. ... ok
+test_entry_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_entry_digest_not_equal_to_frozen_is_profile)
+Control: rewrite one entry's profile field, keep the name. ... ok
+test_header_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_header_digest_not_equal_to_frozen_is_profile) ... ok
+test_name_minted_under_another_profile_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_name_minted_under_another_profile_is_profile)
+The other direction: the field matches, the name does not. ... ok
+test_distinct_modules_are_refused_as_one_class (backend.tests.test_module_class.ModuleClassTests.test_distinct_modules_are_refused_as_one_class) ... ok
+test_methods_count_u2_is_an_exact_bound (backend.tests.test_module_class.ModuleClassTests.test_methods_count_u2_is_an_exact_bound)
+HIGH-2: 65536 members refuse; 65535 admit. Full emit is not exercised. ... ok
+test_two_bindings_of_one_module_load_and_both_run (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_of_one_module_load_and_both_run) ... ok
+test_two_bindings_share_a_class_name (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_share_a_class_name)
+The naming claim that made class-per-block a LinkageError. ... ok
+test_two_separately_emitted_classes_of_one_module_cannot_both_define (backend.tests.test_module_class.ModuleClassTests.test_two_separately_emitted_classes_of_one_module_cannot_both_define)
+Control: class-per-block is LinkageError in one loader. ... ok
+test_unknown_continue_target_is_refused (backend.tests.test_module_class.ModuleClassTests.test_unknown_continue_target_is_refused)
+M5: continue must name a member of this class, not a lazy NoSuchMethodError. ... ok
+test_xml_then_XML_does_not_overwrite_a_classfile (backend.tests.test_module_class.ModuleClassTests.test_xml_then_XML_does_not_overwrite_a_classfile)
+HIGH-1: emit_class refuses a target path that already holds other bytes. ... ok
+test_a_negative_shard_is_refused (backend.tests.test_names.NameMappingTests.test_a_negative_shard_is_refused) ... ok
+test_a_non_digest_profile_is_refused (backend.tests.test_names.NameMappingTests.test_a_non_digest_profile_is_refused) ... ok
+test_a_non_identity_is_refused_not_hashed (backend.tests.test_names.NameMappingTests.test_a_non_identity_is_refused_not_hashed)
+Total on the admitted set; no 'unnameable' fallback. ... ok
+test_distinct_identities_never_share_a_name (backend.tests.test_names.NameMappingTests.test_distinct_identities_never_share_a_name) ... ok
+test_every_admitted_identity_maps (backend.tests.test_names.NameMappingTests.test_every_admitted_identity_maps) ... ok
+test_leading_zero_shard_in_a_name_is_refused (backend.tests.test_names.NameMappingTests.test_leading_zero_shard_in_a_name_is_refused) ... ok
+test_names_carry_none_of_LEAKYs_six_arms (backend.tests.test_names.NameMappingTests.test_names_carry_none_of_LEAKYs_six_arms) ... ok
+test_presentation_order_is_not_an_input (backend.tests.test_names.NameMappingTests.test_presentation_order_is_not_an_input)
+AC2: the same identities name the same, whatever the call order. ... ok
+test_roundtrip_recovers_identity_profile_and_shard (backend.tests.test_names.NameMappingTests.test_roundtrip_recovers_identity_profile_and_shard) ... ok
+test_the_profile_is_part_of_the_name (backend.tests.test_names.NameMappingTests.test_the_profile_is_part_of_the_name) ... ok
+test_there_is_no_hash_on_collision_path (backend.tests.test_names.NameMappingTests.test_there_is_no_hash_on_collision_path)
+A collision is a bug. hashlib is not part of this mapping. ... ok
+test_unicode_shard_digits_are_refused (backend.tests.test_names.NameMappingTests.test_unicode_shard_digits_are_refused)
+R17: Arabic-Indic / fullwidth / superscript are not canonical shards. ... ok
+test_HOME_is_not_an_admission (backend.tests.test_sandbox.SandboxTests.test_HOME_is_not_an_admission)
+Control 2: putting HOME back on the allowlist must fail. ... ok
+test_a_trailing_users_allow_reopens_only_its_own_subtree (backend.tests.test_sandbox.SandboxTests.test_a_trailing_users_allow_reopens_only_its_own_subtree)
+MEDIUM-X: behavioural. The previous version launched nothing. ... ok
+test_admission_prefixes_are_exactly_LC (backend.tests.test_sandbox.SandboxTests.test_admission_prefixes_are_exactly_LC)
+MEDIUM-C: prefix growth (NIX_, AWS_) is a second allowlist. ... ok
+test_admitted_env_name_rejects_inline_nix_and_docker_config (backend.tests.test_sandbox.SandboxTests.test_admitted_env_name_rejects_inline_nix_and_docker_config)
+MEDIUM-C: behaviour, not the tuple. ... ok
+test_allowlist_drops_aws_and_the_count (backend.tests.test_sandbox.SandboxTests.test_allowlist_drops_aws_and_the_count)
+F7: planted AWS_SECRET_ACCESS_KEY must not reach the child. ... ok
+test_allowlist_has_no_credential_shaped_names (backend.tests.test_sandbox.SandboxTests.test_allowlist_has_no_credential_shaped_names)
+MEDIUM-C: allowlist growth is caught even if the name is never planted. ... ok
+test_credential_shape_covers_measured_slips (backend.tests.test_sandbox.SandboxTests.test_credential_shape_covers_measured_slips) ... ok
+test_credential_shape_matches_a_word_anywhere_not_a_suffix (backend.tests.test_sandbox.SandboxTests.test_credential_shape_matches_a_word_anywhere_not_a_suffix)
+A suffix list admitted VAULT_SECRET_ID; a word rule does not. ... ok
+test_credential_shape_names_tokens_and_not_PATH (backend.tests.test_sandbox.SandboxTests.test_credential_shape_names_tokens_and_not_PATH)
+Positive control: the predicate is a shape, not an enumeration of plants. ... ok
+test_each_measured_allow_is_necessary (backend.tests.test_sandbox.SandboxTests.test_each_measured_allow_is_necessary)
+Drop any one remaining allow → the emit+Launch workload fails. ... ok
+test_emitted_add_still_runs_inside_the_sandbox (backend.tests.test_sandbox.SandboxTests.test_emitted_add_still_runs_inside_the_sandbox) ... ok
+test_no_read_allow_under_users_follows_the_deny (backend.tests.test_sandbox.SandboxTests.test_no_read_allow_under_users_follows_the_deny)
+sandbox-exec is last-match: an allow after the deny wins. ... ok
+test_omit_work_write_denies_the_work_write_plant (backend.tests.test_sandbox.SandboxTests.test_omit_work_write_denies_the_work_write_plant)
+Drop-one: the work write allow is the only write entry. ... ok
+test_open_copy_leaks_a_planted_aws_secret (backend.tests.test_sandbox.SandboxTests.test_open_copy_leaks_a_planted_aws_secret)
+Positive control, hermetic: an unfiltered env delivers the canary. ... ok
+test_passwd_home_list_fails_sandboxed_succeeds_open (backend.tests.test_sandbox.SandboxTests.test_passwd_home_list_fails_sandboxed_succeeds_open)
+Real /Users path, no dotfile dependence. listdir count/fail only. ... ok
+test_prefix_admission_drops_credential_shapes (backend.tests.test_sandbox.SandboxTests.test_prefix_admission_drops_credential_shapes) ... ok
+test_profile_denies_passwd_home_credentials (backend.tests.test_sandbox.SandboxTests.test_profile_denies_passwd_home_credentials)
+HIGH-H: deny /Users, not an enumeration of secret paths. ... ok
+test_profile_does_not_allow_slash_or_all_tmpdir (backend.tests.test_sandbox.SandboxTests.test_profile_does_not_allow_slash_or_all_tmpdir)
+Allow-/ is how /var/folders stayed readable. It must not return. ... ok
+test_sandboxed_probe_attempts_fail (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_attempts_fail) ... ok
+test_sandboxed_probe_cannot_read_home_credentials (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_cannot_read_home_credentials)
+MEDIUM-D: a planted file under a fake HOME is denied; work-dir reads succeed. ... ok
+test_sibling_tmpdir_file_is_denied (backend.tests.test_sandbox.SandboxTests.test_sibling_tmpdir_file_is_denied)
+Control 3: a file under TMPDIR but outside work must not read. ... ok
+test_the_order_guard_flags_every_allow_form (backend.tests.test_sandbox.SandboxTests.test_the_order_guard_flags_every_allow_form)
+MEDIUM-Y: the control the LOW-T commit claimed and did not add. ... ok
+test_unsandboxed_probe_is_observed_succeeding (backend.tests.test_sandbox.SandboxTests.test_unsandboxed_probe_is_observed_succeeding)
+Control. If this is silent, the sandbox test is vacuous. ... ok
+test_users_deny_beats_an_allow_placed_before_it (backend.tests.test_sandbox.SandboxTests.test_users_deny_beats_an_allow_placed_before_it)
+_DENY_USERS is load-bearing against a /Users allow before it. ... ok
+test_writes_outside_work_are_denied_and_work_write_succeeds (backend.tests.test_sandbox.SandboxTests.test_writes_outside_work_are_denied_and_work_write_succeeds)
+Sibling TMPDIR and /private/tmp writes fail; work write succeeds. ... ok
+test_an_apply_reads_DISTINCT_argument_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_an_apply_reads_DISTINCT_argument_slots) ... ok
+test_distinct_params_get_DISTINCT_slot_indices (backend.tests.test_slot_identity.SlotIdentityTests.test_distinct_params_get_DISTINCT_slot_indices) ... ok
+test_the_fixture_really_has_two_distinct_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_the_fixture_really_has_two_distinct_slots)
+Control. If the fixture collapsed, everything below is vacuous. ... ok
+test_n_emitted_loaders_are_reclaimed (backend.tests.test_soak.SoakTests.test_n_emitted_loaders_are_reclaimed)
+0 remaining of 20 generations -- a count in one JVM, not a rate. ... ok
+test_planted_static_registry_keeps_loaders_alive (backend.tests.test_soak.SoakTests.test_planted_static_registry_keeps_loaders_alive)
+Control. A soak that cannot see a leak is not an instrument. ... ok
+test_the_clean_arm_actually_executes_the_emitted_code (backend.tests.test_soak.SoakTests.test_the_clean_arm_actually_executes_the_emitted_code)
+Witness that the clean arm RUNS the class, not just defines it. ... ok
+test_budgets_are_goal_0001s (backend.tests.test_split.BudgetPinTests.test_budgets_are_goal_0001s) ... ok
+test_plan_module_does_not_emit (backend.tests.test_split.BudgetPinTests.test_plan_module_does_not_emit) ... ok
+test_nested_cases_do_not_recursion_error_the_class_pool (backend.tests.test_split.ClassPoolTests.test_nested_cases_do_not_recursion_error_the_class_pool)
+R09: emit_class charges the class pool before encode. Iterative. ... ok
+test_two_bindings_cannot_overflow_the_shared_class_pool (backend.tests.test_split.ClassPoolTests.test_two_bindings_cannot_overflow_the_shared_class_pool)
+R09: per-identity plans can each look legal while the class overflows. ... ok
+test_a_three_shard_chain_is_accepted (backend.tests.test_split.ContinueChainTests.test_a_three_shard_chain_is_accepted) ... ok
+test_continue_cycle_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_cycle_is_refused) ... ok
+test_continue_permutation_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_permutation_is_refused) ... ok
+test_continue_skip_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_skip_is_refused)
+LOW-E': 0→2 skips a live shard. ... ok
+test_continue_to_a_missing_shard_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_to_a_missing_shard_is_refused) ... ok
+test_deep_nesting_is_a_typed_refusal (backend.tests.test_split.ContinueChainTests.test_deep_nesting_is_a_typed_refusal) ... ok
+test_emit_class_refuses_a_continue_cycle (backend.tests.test_split.ContinueChainTests.test_emit_class_refuses_a_continue_cycle)
+Consolidation: a cycle rule on check_plan reaches emit_class for free. ... ok
+test_four_hundred_nested_cases_is_not_recursion_error (backend.tests.test_split.ContinueChainTests.test_four_hundred_nested_cases_is_not_recursion_error) ... ok
+test_plain_plus_sharded_of_one_module_emits_and_runs (backend.tests.test_split.ContinueChainTests.test_plain_plus_sharded_of_one_module_emits_and_runs)
+MEDIUM-J: one class, one plain binding and one sharded binding. ... ok
+test_self_continue_is_refused (backend.tests.test_split.ContinueChainTests.test_self_continue_is_refused) ... ok
+test_case_tags_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_case_tags_are_pool_constants)
+Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72. ... ok
+test_estimate_is_an_upper_bound_on_emitted_code (backend.tests.test_split.EstimateBoundTests.test_estimate_is_an_upper_bound_on_emitted_code) ... ok
+test_ldc_slot_indices_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_ldc_slot_indices_are_pool_constants)
+Control: loadInt uses ldc past sipush; those Integers were uncounted. ... ok
+test_wide_jump_estimate_covers_sipush_copySlot (backend.tests.test_split.EstimateBoundTests.test_wide_jump_estimate_covers_sipush_copySlot)
+F6: 300-arg jump over slots 128..727. COST_COPY_SLOT=24 under-shot. ... ok
+test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) ... ok
+test_every_admitted_apply_form_has_an_explicit_cost (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_every_admitted_apply_form_has_an_explicit_cost) ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_check_plan_refuses_a_broken_continue_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_a_broken_continue_chain)
+Non-final shard with continue_to=None is a typed refusal. ... ok
+test_check_plan_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_nonfinal_fallthrough_case)
+A: continue_to set is not enough if the shard ends on fall-through CASE. ... ok
+test_emit_class_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_emit_class_refuses_nonfinal_fallthrough_case)
+MEDIUM-B: emit_class must not accept a shape check_plan would refuse. ... ok
+test_fallthrough_case_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_fallthrough_case_split_runs_the_whole_chain)
+Unsplit and split both print values=204. continue_to must be set. ... ok
+test_mid_body_return_still_plans (backend.tests.test_split.FallthroughCaseSplitTests.test_mid_body_return_still_plans)
+B: a terminating non-final shard needs no continue (dead code after). ... ok
+test_nested_fallthrough_case_runs_the_ops_after (backend.tests.test_split.FallthroughCaseSplitTests.test_nested_fallthrough_case_runs_the_ops_after)
+HIGH-A: Emit.terminates must recurse into CASE alts, like plan._terminates. ... ok
+test_two_fallthrough_cases_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_two_fallthrough_cases_split_runs_the_whole_chain)
+A: peel must be while. ncase=2 used to leave shard 0 ending on CASE. ... ok
+test_emit_block_refuses_final_shard_fallthrough_into_a_join (backend.tests.test_split.FinalShardTerminationTests.test_emit_block_refuses_final_shard_fallthrough_into_a_join) ... ok
+test_final_shard_body_must_terminate_when_joins_are_present (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_body_must_terminate_when_joins_are_present)
+Reverting the final-shard rule reddens this test. ... ok
+test_final_shard_fallthrough_case_with_join_is_refused (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_fallthrough_case_with_join_is_refused) ... ok
+test_final_shard_without_joins_is_left_to_the_verifier (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_without_joins_is_left_to_the_verifier)
+No-join APPLY fall-through is library-verify, not this rule. ... ok
+test_a_join_does_not_cross_a_shard (backend.tests.test_split.JoinLocalTests.test_a_join_does_not_cross_a_shard) ... ok
+test_jump_nested_in_a_case_alt_stays_in_the_same_shard (backend.tests.test_split.JoinLocalTests.test_jump_nested_in_a_case_alt_stays_in_the_same_shard)
+MEDIUM-N: jump_targets must descend into CASE alts. ... ok
+test_lowered_parity_joins_stay_in_one_shard (backend.tests.test_split.JoinLocalTests.test_lowered_parity_joins_stay_in_one_shard) ... ok
+test_planted_join_crossing_is_observed_failing (backend.tests.test_split.JoinLocalTests.test_planted_join_crossing_is_observed_failing)
+Control: JUMP in shard 0, join body in shard 1. ... ok
+test_one_shard_plan_of_oversized_is_refused (backend.tests.test_split.OversizedTests.test_one_shard_plan_of_oversized_is_refused)
+Control: a planner that does not split fails check_plan. ... ok
+test_plan_splits_and_each_shard_fits (backend.tests.test_split.OversizedTests.test_plan_splits_and_each_shard_fits) ... ok
+test_shards_emit_verify_and_run (backend.tests.test_split.OversizedTests.test_shards_emit_verify_and_run) ... ok
+test_the_fixture_is_over_the_split_threshold (backend.tests.test_split.OversizedTests.test_the_fixture_is_over_the_split_threshold) ... ok
+test_unsplit_oversized_code_exceeds_8000 (backend.tests.test_split.OversizedTests.test_unsplit_oversized_code_exceeds_8000)
+Control: without the plan, one method is over the split budget. ... ok
+test_a_small_block_is_one_shard (backend.tests.test_split.SmallBlockTests.test_a_small_block_is_one_shard) ... ok
+test_unsplit_nonzero_shard_message_expects_s0 (backend.tests.test_split.UnsplitShardIndexTests.test_unsplit_nonzero_shard_message_expects_s0)
+LOW-P: emit_block of lower(..., shard=3) must name the mismatch. ... ok
+test_unused_join_that_does_not_fit_is_dropped (backend.tests.test_split.UnusedJoinTests.test_unused_join_that_does_not_fit_is_dropped)
+Empty-bodied final shard used to fall into the unused join. ... ok
+test_n_clean_split_emits_are_byte_identical (backend.tests.test_split_determinism.SplitDeterminismTests.test_n_clean_split_emits_are_byte_identical)
+0 variations in 20 builds -- a count over one fixture, not a rate. ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_plan_and_emit_terminates_agree (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_plan_and_emit_terminates_agree) ... ok
+test_a_non_generated_name_is_not_invented (backend.tests.test_verify.IdentityDiagnosticTests.test_a_non_generated_name_is_not_invented) ... ok
+test_identity_of_uses_parse_qualified (backend.tests.test_verify.IdentityDiagnosticTests.test_identity_of_uses_parse_qualified) ... ok
+test_loader_java_identity_matches_parse_qualified (backend.tests.test_verify.LoaderPreconditionTests.test_loader_java_identity_matches_parse_qualified)
+The Java inverse used in the refusal line is bound to naming. ... ok
+test_planted_unverified_class_is_refused_not_executed (backend.tests.test_verify.LoaderPreconditionTests.test_planted_unverified_class_is_refused_not_executed)
+THE control: loader consults verification; the method does not run. ... ok
+test_restored_verified_emit_executes (backend.tests.test_verify.LoaderPreconditionTests.test_restored_verified_emit_executes) ... ok
+
+----------------------------------------------------------------------
+Ran 262 tests in 1510.084s
+
+OK
+test_adversarial_review_report_digest (test_0001_contract.Goal0001ContractTests.test_adversarial_review_report_digest) ... ok
+test_contaminated_pre_freeze_capture_is_not_expected (test_0001_contract.Goal0001ContractTests.test_contaminated_pre_freeze_capture_is_not_expected) ... ok
+test_f13_binary_bind_and_expected_0001_lifecycle (test_0001_contract.Goal0001ContractTests.test_f13_binary_bind_and_expected_0001_lifecycle) ... ok
+test_goal_0000_artifact_manifest_is_existing_source_manifest (test_0001_contract.Goal0001ContractTests.test_goal_0000_artifact_manifest_is_existing_source_manifest) ... ok
+test_hrp002_source_observes_derefweak_not_finalizer (test_0001_contract.Goal0001ContractTests.test_hrp002_source_observes_derefweak_not_finalizer) ... ok
+test_matrix_ids_match_contract (test_0001_contract.Goal0001ContractTests.test_matrix_ids_match_contract) ... ok
+test_named_oracle_sources_exist (test_0001_contract.Goal0001ContractTests.test_named_oracle_sources_exist) ... ok
+test_no_silent_program_exclusions (test_0001_contract.Goal0001ContractTests.test_no_silent_program_exclusions) ... ok
+test_pins_match_profile (test_0001_contract.Goal0001ContractTests.test_pins_match_profile) ... ok
+test_runner_has_write_expected_preflight (test_0001_contract.Goal0001ContractTests.test_runner_has_write_expected_preflight) ... ok
+test_schema_forbids_silent_oracle_keys (test_0001_contract.Goal0001ContractTests.test_schema_forbids_silent_oracle_keys) ... ok
+test_seeds_are_integers (test_0001_contract.Goal0001ContractTests.test_seeds_are_integers) ... ok
+test_src_and_evidence_are_protected (test_0001_contract.Goal0001ContractTests.test_src_and_evidence_are_protected) ... ok
+test_stack006_observation_matches_matrix (test_0001_contract.Goal0001ContractTests.test_stack006_observation_matches_matrix) ... ok
+test_stack006_source_throws_after_effect_and_retries (test_0001_contract.Goal0001ContractTests.test_stack006_source_throws_after_effect_and_retries) ... ok
+test_compiler_abi_check_delegates_to_ar6_gate (test_ar6_exact_equality.Ar6ExactEqualityTests.test_compiler_abi_check_delegates_to_ar6_gate) ... ok
+test_five_weakenings_fail (test_ar6_exact_equality.Ar6ExactEqualityTests.test_five_weakenings_fail) ... ok
+test_matching_inventory_passes (test_ar6_exact_equality.Ar6ExactEqualityTests.test_matching_inventory_passes) ... ok
+test_compiler_test_runs_compiler_abi_check_not_test_f (test_build_root_layout.AtomicReplaceDirTests.test_compiler_test_runs_compiler_abi_check_not_test_f)
+B3R-4 / B3-11: compiler-test must run CompilerAbiCheck. ... ok
+test_install_nix_falls_back_when_nix_build_fails (test_build_root_layout.AtomicReplaceDirTests.test_install_nix_falls_back_when_nix_build_fails)
+Failing-first: a failed offline nix build must invoke *-fast + marker. ... ok
+test_install_nix_loud_offline_fallback_contract (test_build_root_layout.AtomicReplaceDirTests.test_install_nix_loud_offline_fallback_contract)
+GATE attempt 3 / option (c): offline unrealisable → LOUD *-fast. ... ok
+test_staging_uses_mkdtemp_not_fixed_building_name (test_build_root_layout.AtomicReplaceDirTests.test_staging_uses_mkdtemp_not_fixed_building_name) ... ok
+test_suite_leaves_are_unguarded (test_build_root_layout.AtomicReplaceDirTests.test_suite_leaves_are_unguarded)
+B3R-3: no fail-open `if [ -d tests/... ]` on suite leaves. ... ok
+test_build_root_defaults_relative_then_abspath (test_build_root_layout.BuildRootLayoutTests.test_build_root_defaults_relative_then_abspath) ... ok
+test_gate_units_union_equals_check_leaves (test_build_root_layout.BuildRootLayoutTests.test_gate_units_union_equals_check_leaves)
+B3-5: compute the union of gate-* prereqs and compare to check. ... ok
+test_ghc_jvm_absolute_build_root_honoured (test_build_root_layout.BuildRootLayoutTests.test_ghc_jvm_absolute_build_root_honoured) ... ok
+test_ghc_jvm_resolves_relative_build_root_to_absolute (test_build_root_layout.BuildRootLayoutTests.test_ghc_jvm_resolves_relative_build_root_to_absolute)
+Negative scenario from B3-1: BUILD_ROOT=.build must still be absolute. ... ok
+test_ghc_jvm_unset_build_root_is_absolute (test_build_root_layout.BuildRootLayoutTests.test_ghc_jvm_unset_build_root_is_absolute) ... ok
+test_git_silence_refuses_build_root (test_build_root_layout.BuildRootLayoutTests.test_git_silence_refuses_build_root)
+Fail closed when git cannot list worktrees. ... ok
+test_jvm_recipe_does_not_wipe_shared_build_tree (test_build_root_layout.BuildRootLayoutTests.test_jvm_recipe_does_not_wipe_shared_build_tree)
+Negative: the historical shared wipe must not remain. ... ok
+test_makefile_exports_absolute_build_root (test_build_root_layout.BuildRootLayoutTests.test_makefile_exports_absolute_build_root)
+`make` must print an absolute BUILD_ROOT even when defaulted. ... ok
+test_module_build_targets_exist (test_build_root_layout.BuildRootLayoutTests.test_module_build_targets_exist) ... ok
+test_ready_depends_on_check_report_not_fail_fast_check (test_build_root_layout.BuildRootLayoutTests.test_ready_depends_on_check_report_not_fail_fast_check) ... ok
+test_ready_wires_conformance_mutation_check_not_fast_check (test_build_root_layout.BuildRootLayoutTests.test_ready_wires_conformance_mutation_check_not_fast_check)
+W1.GOV-CM-ready: committed mutants keep running under make ready. ... ok
+test_wave0_suite_check_targets_exist (test_build_root_layout.BuildRootLayoutTests.test_wave0_suite_check_targets_exist) ... ok
+test_worktree_bootstrap_and_wp_next_targets_exist (test_build_root_layout.BuildRootLayoutTests.test_worktree_bootstrap_and_wp_next_targets_exist) ... ok
+test_worktree_build_root_cannot_enter_another_checkout (test_build_root_layout.BuildRootLayoutTests.test_worktree_build_root_cannot_enter_another_checkout)
+A WP that inherits the main checkout's BUILD_ROOT is refused. ... ok
+test_idempotent_second_clean (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_idempotent_second_clean) ... ok
+test_makefile_no_longer_rms_cache (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_makefile_no_longer_rms_cache) ... ok
+test_missing_auto_dir_fails_closed (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_missing_auto_dir_fails_closed) ... ok
+test_nested_auto_root_survives_clean (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nested_auto_root_survives_clean)
+IF-1: a root deeper than a direct child of .cache must be kept. ... ok
+test_nonsymlink_auto_entry_is_skipped_and_clean_continues (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nonsymlink_auto_entry_is_skipped_and_clean_continues)
+I2-12 / I4-9: a stray non-symlink is skipped and clean continues. ... ok
+test_readlink_error_on_a_symlink_still_refuses (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_readlink_error_on_a_symlink_still_refuses)
+IF-3 still holds for a symlink that cannot be read. ... ok
+test_root_behind_escaping_symlinked_subdir_refuses (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_root_behind_escaping_symlinked_subdir_refuses)
+I2-3: lexical under .cache but resolves outside → non-zero, nothing deleted. ... ok
+test_root_behind_internal_symlinked_subdir_survives (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_root_behind_internal_symlinked_subdir_survives)
+I2-3: symlink inside .cache that still points under .cache keeps the root. ... ok
+test_symlinked_cache_removes_only_the_link (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_symlinked_cache_removes_only_the_link)
+IF-2: .cache -> elsewhere must not delete the target tree. ... ok
+test_unreadable_auto_entry_fails_closed (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_unreadable_auto_entry_fails_closed)
+I4-4: an lstat error is a refusal, not a skip. ... ok
+test_vanished_auto_entry_is_skipped (test_cache_gcroots_clean.CacheGcrootsCleanTests.test_vanished_auto_entry_is_skipped)
+I5-2: FileNotFoundError between listing and lstat is not a refusal. ... ok
+test_deadlock_identical_passes (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_deadlock_identical_passes) ... ok
+test_deadlock_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_deadlock_joint_change_fails) ... ok
+test_ffi_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_joint_change_fails) ... ok
+test_ffi_measurement_key_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_measurement_key_change_fails) ... ok
+test_ffi_measurement_values_are_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_measurement_values_are_variable) ... ok
+test_ffi_nix_store_hash_is_variable_under_lock (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_nix_store_hash_is_variable_under_lock) ... ok
+test_ffi_samples_field_is_graded (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_samples_field_is_graded)
+samples= is no longer erased. ... ok
+test_stack_assertion_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_assertion_change_fails) ... ok
+test_stack_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_joint_change_fails) ... ok
+test_stack_nested_frames_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_nested_frames_is_variable) ... ok
+test_stack_stable_keeps_host_env_keys (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_stable_keeps_host_env_keys) ... ok
+test_stack_support_is_not_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_support_is_not_variable) ... ok
+test_storage_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_storage_joint_change_fails) ... ok
+test_storage_timing_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_storage_timing_is_variable) ... ok
+test_unsupported_pid_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_unsupported_pid_is_variable) ... ok
+test_unsupported_uaf_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_unsupported_uaf_change_fails) ... ok
+test_both_dump_phases_are_in_the_derived_set (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_both_dump_phases_are_in_the_derived_set)
+The round-16 hole was the PRE phase. A derivation that only ... ok
+test_every_observed_corpus_file_is_frozen (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_every_observed_corpus_file_is_frozen) ... ok
+test_rerun_criteria_gate_exercises_the_self_compare_control (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_rerun_criteria_gate_exercises_the_self_compare_control)
+The pre-unarise consumer's control arm now runs in the gate. ... ok
+test_the_frozen_set_IS_the_derived_set (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_the_frozen_set_IS_the_derived_set)
+Without this, CORPUS_FILES is an allowlist again. ... ok
+test_every_stated_sum_in_a_tracked_document_is_correct (test_document_arithmetic.DocumentArithmeticTests.test_every_stated_sum_in_a_tracked_document_is_correct) ... ok
+test_every_documented_suite_breakdown_matches_the_tree (test_documented_suite_counts.DocumentedSuiteCountTests.test_every_documented_suite_breakdown_matches_the_tree) ... ok
+test_the_MAKEFILE_help_count_matches_the_tree (test_documented_suite_counts.DocumentedSuiteCountTests.test_the_MAKEFILE_help_count_matches_the_tree)
+Periodic review 928, M1/L1 -- the count a developer actually reads. ... ok
+test_extra_deny_patterns (test_env.EnvSanitizeTests.test_extra_deny_patterns) ... ok
+test_nix_and_lc_prefixes_do_not_keep_tokens (test_env.EnvSanitizeTests.test_nix_and_lc_prefixes_do_not_keep_tokens)
+R02: NIX_/LC_ must not retain credential-bearing names. ... ok
+test_strips_tokens_and_keeps_path (test_env.EnvSanitizeTests.test_strips_tokens_and_keeps_path) ... ok
+test_an_unknown_lc_name_is_not_kept_merely_for_its_prefix (test_env.R02CredentialBearingPrefixTests.test_an_unknown_lc_name_is_not_kept_merely_for_its_prefix) ... ok
+test_an_unknown_nix_name_is_not_kept_merely_for_its_prefix (test_env.R02CredentialBearingPrefixTests.test_an_unknown_nix_name_is_not_kept_merely_for_its_prefix)
+The property is 'toolchain identity', not 'starts with NIX_'. ... ok
+test_bare_token_names_are_stripped_under_kept_prefixes (test_env.R02CredentialBearingPrefixTests.test_bare_token_names_are_stripped_under_kept_prefixes) ... ok
+test_nix_config_carrying_access_tokens_is_not_inherited (test_env.R02CredentialBearingPrefixTests.test_nix_config_carrying_access_tokens_is_not_inherited) ... ok
+test_no_live_nix_variable_is_dropped_unnoticed (test_env.R02CredentialBearingPrefixTests.test_no_live_nix_variable_is_dropped_unnoticed)
+L1/M-D: make "zero drift" a TESTED claim, not a stated one. ... ok
+test_the_exclusion_list_does_not_readmit_the_credential_vector (test_env.R02CredentialBearingPrefixTests.test_the_exclusion_list_does_not_readmit_the_credential_vector)
+M-D: the escape hatch must not become the hole. ... ok
+test_the_toolchain_identity_still_survives (test_env.R02CredentialBearingPrefixTests.test_the_toolchain_identity_still_survives)
+Positive control. Passes in both directions, by design. ... ok
+test_linker_wrapper_variables_survive_sanitising (test_env_nix_toolchain.NixToolchainEnvTests.test_linker_wrapper_variables_survive_sanitising)
+Asserted as BEHAVIOUR, deliberately, not as membership of KEEP. ... ok
+test_per_target_wrapper_markers_survive (test_env_nix_toolchain.NixToolchainEnvTests.test_per_target_wrapper_markers_survive)
+The wrapper markers are suffixed per target, so exact-match KEEP misses them. ... ok
+test_sanitize_env_passes_them_through (test_env_nix_toolchain.NixToolchainEnvTests.test_sanitize_env_passes_them_through) ... ok
+test_secrets_are_still_denied (test_env_nix_toolchain.NixToolchainEnvTests.test_secrets_are_still_denied)
+The widening must not weaken the sanitizer's actual job. ... ok
+test_107000Z_measurements_record_supervision_failure (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_107000Z_measurements_record_supervision_failure) ... ok
+test_107000Z_supervise_script_has_documented_readline_defect (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_107000Z_supervise_script_has_documented_readline_defect) ... ok
+test_agent_supervisor_polls_without_blocking_readline (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_agent_supervisor_polls_without_blocking_readline) ... ok
+test_fixed_h2010_supervise_delegates_to_agent_supervisor (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_fixed_h2010_supervise_delegates_to_agent_supervisor) ... ok
+test_check_report_covers_every_check (test_gate_covers_all_suites.CheckReportCoversTheGate.test_check_report_covers_every_check) ... ok
+test_every_backend_test_file_is_named_by_a_gate_target (test_gate_covers_all_suites.CheckReportCoversTheGate.test_every_backend_test_file_is_named_by_a_gate_target)
+A backend suite the Makefile does not name runs in no gate. ... ok
+test_gate_star_union_equals_check_leaves (test_gate_covers_all_suites.CheckReportCoversTheGate.test_gate_star_union_equals_check_leaves)
+B3-5: compute union of gate-* prereqs; must equal check's leaves. ... ok
+test_adapter_tests_is_a_prerequisite_of_check (test_gate_covers_all_suites.GateCoversAllSuites.test_adapter_tests_is_a_prerequisite_of_check) ... ok
+test_every_patches_suite_directory_is_gated (test_gate_covers_all_suites.GateCoversAllSuites.test_every_patches_suite_directory_is_gated) ... ok
+test_every_tests_star_suite_is_named_in_makefile (test_gate_covers_all_suites.GateCoversAllSuites.test_every_tests_star_suite_is_named_in_makefile)
+W0.3: a new tests/<suite>/ cannot sit outside check silently. ... ok
+test_the_gate_list_names_no_directory_that_lost_its_tests (test_gate_covers_all_suites.GateCoversAllSuites.test_the_gate_list_names_no_directory_that_lost_its_tests)
+The other direction: a listed directory with no tests would make the ... ok
+test_an_empty_directory_is_written_completely (test_goal0022_expected.WriteRefusesBeforeWriting.test_an_empty_directory_is_written_completely)
+Control: with nothing frozen, every output is written. ... ok
+test_an_existing_output_late_in_the_order_prevents_every_write (test_goal0022_expected.WriteRefusesBeforeWriting.test_an_existing_output_late_in_the_order_prevents_every_write) ... refusing to replace expected/S03C-O1.out
+ok
+test_frontend_builds_offline_with_one_job_and_a_cap (test_goal0022_make_recipes.Goal0022RecipesStayOffline.test_frontend_builds_offline_with_one_job_and_a_cap) ... ok
+test_oracle_gcroot_disables_substitution (test_goal0022_make_recipes.Goal0022RecipesStayOffline.test_oracle_gcroot_disables_substitution) ... ok
+test_the_predicate_sees_a_recipe_that_may_substitute (test_goal0022_make_recipes.Goal0022RecipesStayOffline.test_the_predicate_sees_a_recipe_that_may_substitute)
+Control: the recipe as it was before the repair is refused. ... ok
+test_0001_acceptance_criteria_not_weakened (test_goal_graph.GoalGraphTests.test_0001_acceptance_criteria_not_weakened) ... ok
+test_0020_is_inserted_without_renumbering_0000_0019 (test_goal_graph.GoalGraphTests.test_0020_is_inserted_without_renumbering_0000_0019) ... ok
+test_0020_review_146_recorded (test_goal_graph.GoalGraphTests.test_0020_review_146_recorded) ... ok
+test_0020_review_196_reserved_at_45 (test_goal_graph.GoalGraphTests.test_0020_review_196_reserved_at_45) ... ok
+test_active_parallel_with_records_interface_freeze (test_goal_status_consistency.GoalStatusConsistencyTests.test_active_parallel_with_records_interface_freeze)
+ADR 0014: active-on-active deps need parallel_with + freeze ref (G1-2). ... ok
+test_goal_file_headers_match_state (test_goal_status_consistency.GoalStatusConsistencyTests.test_goal_file_headers_match_state) ... ok
+test_handoff_claims_match_state_or_are_marked_stale (test_goal_status_consistency.GoalStatusConsistencyTests.test_handoff_claims_match_state_or_are_marked_stale)
+A handoff doc may not silently contradict goal-state.json. ... ok
+test_index_rows_match_state (test_goal_status_consistency.GoalStatusConsistencyTests.test_index_rows_match_state) ... ok
+test_is_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_is_without_still_is_a_claim) ... ok
+test_oracle_ac_status_matches_state (test_goal_status_consistency.GoalStatusConsistencyTests.test_oracle_ac_status_matches_state)
+oracle/NNNN/AC-STATUS.md status lines must agree with goal-state (G1-1). ... ok
+test_original_is_still_phrasing_still_fires (test_goal_status_consistency.GoalStatusConsistencyTests.test_original_is_still_phrasing_still_fires)
+The phrasing the first pattern covered must keep firing. ... ok
+test_paragraph_stale_mark_exempts_only_that_paragraph (test_goal_status_consistency.GoalStatusConsistencyTests.test_paragraph_stale_mark_exempts_only_that_paragraph)
+SUPERSEDED in one paragraph must not exempt an unrelated claim. ... ok
+test_remains_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_still_is_a_claim) ... ok
+test_remains_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_without_still_is_a_claim)
+The M3 instance: 'remains blocked' used to pass clean. ... ok
+test_stays_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_still_is_a_claim) ... ok
+test_stays_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_without_still_is_a_claim) ... ok
+test_comment_ungated_target_and_substring_do_not_count (test_java_test_classes_are_gated.JavaTestClassesAreGated.test_comment_ungated_target_and_substring_do_not_count)
+I4-2: the three holes the previous substring search accepted. ... ok
+test_every_jvm_test_entry_is_named_by_a_makefile_target (test_java_test_classes_are_gated.JavaTestClassesAreGated.test_every_jvm_test_entry_is_named_by_a_makefile_target) ... ok
+test_mention_only_in_the_guard_file_is_not_gated (test_java_test_classes_are_gated.JavaTestClassesAreGated.test_mention_only_in_the_guard_file_is_not_gated)
+I5-1: this file lives under tests/foundation, which check discovers. ... ok
+test_recipe_of_a_check_prerequisite_counts (test_java_test_classes_are_gated.JavaTestClassesAreGated.test_recipe_of_a_check_prerequisite_counts) ... ok
+test_allowing_oracle_0010_model_is_rejected (test_leases.LeaseTests.test_allowing_oracle_0010_model_is_rejected) ... ok
+test_allowing_oracle_src_is_rejected (test_leases.LeaseTests.test_allowing_oracle_src_is_rejected) ... ok
+test_every_goal_has_its_evidence_and_freeze_protected (test_leases.LeaseTests.test_every_goal_has_its_evidence_and_freeze_protected)
+2026-09-06 periodic review H3, as a CLASS. ... ok
+test_implementation_sources_stay_writable (test_leases.LeaseTests.test_implementation_sources_stay_writable)
+The control: protection that swallowed the implementation would ... ok
+test_normalize_and_overlap (test_leases.LeaseTests.test_normalize_and_overlap) ... ok
+test_oracle_0001_src_and_evidence_are_protected (test_leases.LeaseTests.test_oracle_0001_src_and_evidence_are_protected) ... ok
+test_oracle_0010_model_is_protected (test_leases.LeaseTests.test_oracle_0010_model_is_protected)
+W1.1 H1-12 / Goal 0023 INV-TEST-001. ... ok
+test_overlapping_active_lease_rejected (test_leases.LeaseTests.test_overlapping_active_lease_rejected) ... ok
+test_path_in_prefixes (test_leases.LeaseTests.test_path_in_prefixes) ... ok
+test_the_normative_spec_is_not_agent_writable (test_leases.LeaseTests.test_the_normative_spec_is_not_agent_writable)
+A validator measured against a spec must not be able to edit it. ... ok
+test_the_observed_corpus_is_not_agent_writable (test_leases.LeaseTests.test_the_observed_corpus_is_not_agent_writable)
+AC10 round 16, M1. Fixtures called read-only must not be leasable. ... ok
+test_cabal_index_state_is_classified_not_used (test_manifest.ManifestContractTests.test_cabal_index_state_is_classified_not_used) ... ok
+test_canonical_history_since_review_146_has_no_forbidden_attribution (test_manifest.ManifestContractTests.test_canonical_history_since_review_146_has_no_forbidden_attribution) ... ok
+test_committed_manifest_passes_without_hash_requirement (test_manifest.ManifestContractTests.test_committed_manifest_passes_without_hash_requirement) ... ok
+test_empty_01_index_stamp_is_hashed_empty_tar (test_manifest.ManifestContractTests.test_empty_01_index_stamp_is_hashed_empty_tar) ... ok
+test_flake_lock_gitlab_owner_fails (test_manifest.ManifestContractTests.test_flake_lock_gitlab_owner_fails) ... ok
+test_flake_nix_hash_matches_handoff_manifest (test_manifest.ManifestContractTests.test_flake_nix_hash_matches_handoff_manifest) ... ok
+test_forbidden_gitlab_origin_in_source_entry_fails (test_manifest.ManifestContractTests.test_forbidden_gitlab_origin_in_source_entry_fails) ... ok
+test_ghc_origin_is_stable_haskell (test_manifest.ManifestContractTests.test_ghc_origin_is_stable_haskell) ... ok
+test_gitlab_ghc_origin_is_forbidden (test_manifest.ManifestContractTests.test_gitlab_ghc_origin_is_forbidden) ... ok
+test_handoff_validate_passes (test_manifest.ManifestContractTests.test_handoff_validate_passes) ... ok
+test_hash_mismatch_fails_closed (test_manifest.ManifestContractTests.test_hash_mismatch_fails_closed) ... ok
+test_skip_dir_names_use_relative_parts (test_manifest.ManifestContractTests.test_skip_dir_names_use_relative_parts) ... ok
+test_used_cabal_index_state_without_hash_fails_closed (test_manifest.ManifestContractTests.test_used_cabal_index_state_without_hash_fails_closed) ... ok
+test_both_sides_agree_exactly (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_both_sides_agree_exactly) ... ok
+test_generator_excludes_lease_file (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_generator_excludes_lease_file) ... ok
+test_leases_absent_from_manifest_json (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_leases_absent_from_manifest_json) ... ok
+test_leases_absent_from_sha256sums (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_leases_absent_from_sha256sums) ... ok
+test_validator_excludes_lease_file_in_the_function_that_matters (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_validator_excludes_lease_file_in_the_function_that_matters)
+The manifest comparison uses iter_handoff_paths, NOT iter_repo_files. ... ok
+test_a_late_final_line_is_not_lost_when_the_child_exits (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_late_final_line_is_not_lost_when_the_child_exits)
+M1a: the drain-before-break case. ... ok
+test_a_partial_line_without_a_newline_is_not_lost (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_partial_line_without_a_newline_is_not_lost)
+The catalogued follow-up names this case explicitly. ... ok
+test_a_silent_child_is_killed_at_the_cap (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_silent_child_is_killed_at_the_cap)
+Negative control. The child prints nothing and outlives the cap. ... ok
+test_a_talkative_child_still_streams_and_succeeds (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_talkative_child_still_streams_and_succeeds)
+Positive control. Passes in both directions, so the repair cannot be ... ok
+test_eof_while_the_child_still_runs_does_not_spin (test_native_build_wall_cap.WallCapBoundsASilentChild.test_eof_while_the_child_still_runs_does_not_spin)
+M1b, now a REAL control (M-C, review round 2). ... ok
+test_the_drain_recovers_output_written_after_a_select_timeout (test_native_build_wall_cap.WallCapBoundsASilentChild.test_the_drain_recovers_output_written_after_a_select_timeout)
+M1a, now a REAL control (M-C, review round 2). ... ok
+test_clean_build_root_passes (test_nix_gate_path_check.NixGatePathCheckTests.test_clean_build_root_passes) ... ok
+test_fallback_marker_fails_and_lists (test_nix_gate_path_check.NixGatePathCheckTests.test_fallback_marker_fails_and_lists) ... ok
+test_script_is_executable_entry (test_nix_gate_path_check.NixGatePathCheckTests.test_script_is_executable_entry) ... ok
+test_no_TestCase_is_defined_below_the_main_block (test_no_test_hides_after_main.NoTestHidesAfterMain.test_no_TestCase_is_defined_below_the_main_block) ... ok
+test_every_normative_document_is_frozen (test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen) ... ok
+test_every_rule_is_still_in_its_own_section (test_normative_documents_frozen.NormativeDocumentTests.test_every_rule_is_still_in_its_own_section)
+The attack round 14 used: move a heading, not a rule. ... ok
+test_the_frozen_set_IS_the_derived_set (test_normative_documents_frozen.NormativeDocumentTests.test_the_frozen_set_IS_the_derived_set)
+AC10 round 16, HIGH 3 -- what makes the derivation load-bearing. ... ok
+test_the_spec_SECTION_ARRANGEMENT_is_frozen (test_normative_documents_frozen.NormativeDocumentTests.test_the_spec_SECTION_ARRANGEMENT_is_frozen)
+Content freezes do not pin where a rule SITS. ... ok
+test_ghc_oracle_env_unbound_is_rejected (test_oracle.OracleSmokeGuardTests.test_ghc_oracle_env_unbound_is_rejected) ... ok
+test_host_cache_override_is_rejected (test_oracle.OracleSmokeGuardTests.test_host_cache_override_is_rejected)
+AC10 round 9, H1. This began by asserting HOST_CACHE_GHC.is_file() ... ok
+test_missing_native_ghc_fails_closed (test_oracle.OracleSmokeGuardTests.test_missing_native_ghc_fails_closed) ... ok
+test_oracle_0001_missing_compiler_fails_closed (test_oracle.OracleSmokeGuardTests.test_oracle_0001_missing_compiler_fails_closed) ... ok
+test_oracle_sources_exist (test_oracle.OracleSmokeGuardTests.test_oracle_sources_exist) ... ok
+test_resolve_oracle_ghc_rejects_host_cache_and_unbound (test_oracle.OracleSmokeGuardTests.test_resolve_oracle_ghc_rejects_host_cache_and_unbound) ... ok
+test_resolve_oracle_ghc_uses_committed_manifest (test_oracle.OracleSmokeGuardTests.test_resolve_oracle_ghc_uses_committed_manifest) ... ok
+test_runners_do_not_default_to_host_cache (test_oracle.OracleSmokeGuardTests.test_runners_do_not_default_to_host_cache) ... ok
+test_write_expected_preflight_refuses_dirty_existing_and_failures (test_oracle.OracleSmokeGuardTests.test_write_expected_preflight_refuses_dirty_existing_and_failures) ... ok
+test_every_record_pins_the_digest_the_file_actually_has (test_pinned_runner_digests_track_the_tree.PinnedRunnerDigestsTrackTheTree.test_every_record_pins_the_digest_the_file_actually_has) ... ok
+test_bounded_wait_raises_when_wait_times_out (test_procgroup.BoundedReapDoesNotHangInExit.test_bounded_wait_raises_when_wait_times_out) ... ok
+test_run_does_not_use_unbounded_context_manager_exit (test_procgroup.BoundedReapDoesNotHangInExit.test_run_does_not_use_unbounded_context_manager_exit) ... ok
+test_success_path_raises_when_stdout_exceeds_cap (test_procgroup.CaptureMustNotSilentlyTruncate.test_success_path_raises_when_stdout_exceeds_cap) ... ok
+test_text_cap_counts_utf8_bytes_not_characters (test_procgroup.CaptureMustNotSilentlyTruncate.test_text_cap_counts_utf8_bytes_not_characters)
+I3-7: three U+00E9 are under a 4-character reading and over 4 bytes. ... ok
+test_truncated_streams_cannot_false_pass_a_compare (test_procgroup.CaptureMustNotSilentlyTruncate.test_truncated_streams_cannot_false_pass_a_compare)
+Two oversize runs must not yield equal clipped strings. ... ok
+test_timeout_returns_despite_setsid_grandchild (test_procgroup.SetsidGrandchildDoesNotHangCleanup.test_timeout_returns_despite_setsid_grandchild) ... ok
+test_a_normal_run_returns_output_and_status (test_procgroup.TimeoutEndsTheProcessGroup.test_a_normal_run_returns_output_and_status) ... ok
+test_a_timeout_kills_the_grandchild (test_procgroup.TimeoutEndsTheProcessGroup.test_a_timeout_kills_the_grandchild) ... ok
+test_subprocess_run_leaves_the_grandchild (test_procgroup.TimeoutEndsTheProcessGroup.test_subprocess_run_leaves_the_grandchild)
+Control: the defect exists without the helper. ... ok
+test_no_live_head_freshness_in_this_module (test_review_status_adr0014.ManifestFreshCheckTests.test_no_live_head_freshness_in_this_module)
+Regression: foundation-tests must not require live MANIFEST==HEAD. ... ok
+test_non_git_directory_ok (test_review_status_adr0014.ManifestFreshCheckTests.test_non_git_directory_ok) ... ok
+test_script_exists_and_mentions_adr (test_review_status_adr0014.ManifestFreshCheckTests.test_script_exists_and_mentions_adr) ... ok
+test_temp_repo_content_after_manifest_fails (test_review_status_adr0014.ManifestFreshCheckTests.test_temp_repo_content_after_manifest_fails) ... ok
+test_temp_repo_fresh_at_head_ok (test_review_status_adr0014.ManifestFreshCheckTests.test_temp_repo_fresh_at_head_ok) ... ok
+test_temp_repo_hash_only_after_ok (test_review_status_adr0014.ManifestFreshCheckTests.test_temp_repo_hash_only_after_ok) ... ok
+test_clear_helper_removes_marker (test_review_status_adr0014.NixFallbackClearTests.test_clear_helper_removes_marker) ... ok
+test_live_review_status_exits_zero_after_review_tag (test_review_status_adr0014.ReviewStatusClockTests.test_live_review_status_exits_zero_after_review_tag)
+After review-1751 the numeric clocks are inside the new interval. ... ok
+test_script_names_adr_0014_thresholds (test_review_status_adr0014.ReviewStatusClockTests.test_script_names_adr_0014_thresholds) ... ok
+test_waiver_expires_when_review_tag_moves (test_review_status_adr0014.ReviewStatusClockTests.test_waiver_expires_when_review_tag_moves) ... ok
+test_waiver_file_records_expiry_at_review_1751 (test_review_status_adr0014.ReviewStatusClockTests.test_waiver_file_records_expiry_at_review_1751) ... ok
+test_every_tracked_spike_has_a_named_gate_target (test_run_spike_gates.RunSpikeGatesTests.test_every_tracked_spike_has_a_named_gate_target)
+A spike whose gate is not NAMED would have its target guessed. ... ok
+test_gate_target_refuses_an_unnamed_spike (test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_an_unnamed_spike) ... ok
+test_gate_target_refuses_when_the_named_target_is_absent (test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_when_the_named_target_is_absent)
+Naming a target the Makefile does not declare must fail loudly. ... ok
+test_missing_makefile_is_a_failure_not_a_silent_zero (test_run_spike_gates.RunSpikeGatesTests.test_missing_makefile_is_a_failure_not_a_silent_zero) ... ok
+test_reachability_gate_is_verify_not_check (test_run_spike_gates.RunSpikeGatesTests.test_reachability_gate_is_verify_not_check)
+`verify` carries negative, crosscheck, crosscheck-control and mutants. ... ok
+test_runner_asserts_the_tracked_spikes_actually_ran (test_run_spike_gates.RunSpikeGatesTests.test_runner_asserts_the_tracked_spikes_actually_ran) ... ok
+test_runner_clears_its_scratch_tree (test_run_spike_gates.RunSpikeGatesTests.test_runner_clears_its_scratch_tree)
+A spike that stops emitting an artifact must not pass on a stale copy. ... ok
+test_runner_uses_procgroup_and_sanitized_env (test_run_spike_gates.RunSpikeGatesTests.test_runner_uses_procgroup_and_sanitized_env)
+IN-2 / IF-7: child env from spike_env must not carry credentials. ... ok
+test_sleeping_spike_fails_the_timeout (test_run_spike_gates.RunSpikeGatesTests.test_sleeping_spike_fails_the_timeout) ... expected/S01A-O0.out: 42
+expected/S01A-O1.out: 42
+expected/S02B-O0.out: 42
+expected/S02B-O1.out: 42
+expected/S03C-O0.out: 42
+expected/S03C-O1.out: 42
+ghc-jvm-rts: cleared stale fallback marker /tmp/nix-shell.PPM8WQ/tmpwzop7q4m/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+== spikes/classfile/ (check) artifacts->/tmp/nix-shell.PPM8WQ/tmpp6754v25/scratch/classfile timeout=1s
+make: Entering directory '/private/tmp/nix-shell.PPM8WQ/tmpp6754v25/spikes/classfile'
+sleep 30
+SPIKE GATE FAILED: spikes/classfile/ (check) elapsed=1.1s TimeoutExpired(['make', '-C', '/tmp/nix-shell.PPM8WQ/tmpp6754v25/spikes/classfile', 'check'], 0.9998627919703722)
+ok
+test_spike_child_cc_matches_parent_and_frozen_toolchain (test_run_spike_gates.RunSpikeGatesTests.test_spike_child_cc_matches_parent_and_frozen_toolchain)
+I4-1: spike_env must keep the dev-shell compiler identity. ... ok
+test_an_unrankable_status_resolves_to_failed_not_completed (test_runner.RunnerTests.test_an_unrankable_status_resolves_to_failed_not_completed)
+H3 negative control: the fail-open direction. ... ok
+test_credentials_unavailable_in_child (test_runner.RunnerTests.test_credentials_unavailable_in_child) ... ok
+test_default_report_does_not_claim_network_compliant (test_runner.RunnerTests.test_default_report_does_not_claim_network_compliant)
+R08: a child that writes no report still must not claim compliance. ... ok
+test_denylist_edit_is_invalid_scope (test_runner.RunnerTests.test_denylist_edit_is_invalid_scope) ... ok
+test_every_schema_status_is_ranked (test_runner.RunnerTests.test_every_schema_status_is_ranked)
+H3: the rank must be GENERATED against the schema, not hand-copied. ... ok
+test_malformed_report_fails (test_runner.RunnerTests.test_malformed_report_fails) ... ok
+test_network_compliance_is_not_claimed_without_enforcement (test_runner.RunnerTests.test_network_compliance_is_not_claimed_without_enforcement)
+R08 negative control. ... ok
+test_overlapping_lease_rejected (test_runner.RunnerTests.test_overlapping_lease_rejected) ... ok
+test_report_for_another_run_is_not_treated_as_this_runs_evidence (test_runner.RunnerTests.test_report_for_another_run_is_not_treated_as_this_runs_evidence)
+R03 negative control, identity half. ... ok
+test_success_fake_agent (test_runner.RunnerTests.test_success_fake_agent) ... ok
+test_unproven_group_cleanup_is_not_a_completed_run (test_runner.RunnerTests.test_unproven_group_cleanup_is_not_a_completed_run)
+H-B, review round 2. The proof must be CONSUMED, not merely recorded. ... Deleted branch agent/grok/t-ceb84bcd0a (was 85ef5a16).
+ok
+test_zero_exit_child_reporting_failed_is_not_saved_as_completed (test_runner.RunnerTests.test_zero_exit_child_reporting_failed_is_not_saved_as_completed)
+R03 negative control. The child's OWN status must survive. ... ok
+test_allowlist_entries_are_tracked_missing_spdx_and_reasoned (test_spdx_headers.SpdxHeaderTests.test_allowlist_entries_are_tracked_missing_spdx_and_reasoned)
+A stale allowlist entry (file gone, or now carrying a header) ... ok
+test_every_tracked_source_has_spdx_or_is_allowlisted (test_spdx_headers.SpdxHeaderTests.test_every_tracked_source_has_spdx_or_is_allowlisted) ... ok
+test_header_matcher_accepts_known_forms_and_rejects_absence (test_spdx_headers.SpdxHeaderTests.test_header_matcher_accepts_known_forms_and_rejects_absence)
+Firing control for the matcher itself. ... ok
+test_scanned_list_is_nonempty_and_above_floor (test_spdx_headers.SpdxHeaderTests.test_scanned_list_is_nonempty_and_above_floor)
+Control: an empty or tiny glob must not pass having measured nothing. ... ok
+test_leader_exit_does_not_leave_a_group_child (test_supervisor.SupervisorTests.test_leader_exit_does_not_leave_a_group_child)
+R01: a zero-exit leader must not leave a same-group sleeper alive. ... ok
+test_log_cap (test_supervisor.SupervisorTests.test_log_cap) ... ok
+test_no_output (test_supervisor.SupervisorTests.test_no_output) ... ok
+test_process_cap (test_supervisor.SupervisorTests.test_process_cap) ... ok
+test_sigterm_handler_pattern_reaps_child (test_supervisor.SupervisorTests.test_sigterm_handler_pattern_reaps_child) ... FAIL
+test_success (test_supervisor.SupervisorTests.test_success) ... ok
+test_timeout (test_supervisor.SupervisorTests.test_timeout) ... ok
+test_wait_process_group_gone_after_kill (test_supervisor.SupervisorTests.test_wait_process_group_gone_after_kill) ... ok
+test_attribution_error_fail_closed_on_observer_exception (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_error_fail_closed_on_observer_exception) ... ok
+test_attribution_refused_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_refused_fail_closed) ... ok
+test_attribution_unavailable_fail_closed_without_observer (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_unavailable_fail_closed_without_observer) ... ok
+test_cancel_plan_never_targets_external_pids (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancel_plan_never_targets_external_pids) ... ok
+test_cancellation_reaps_owned_client_process_group (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancellation_reaps_owned_client_process_group) ... ok
+test_complete_tree_invalid_count_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_count_fail_closed) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_observer_return_fail_closed) ... ok
+test_completed_child_skips_observer_and_terminate (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_completed_child_skips_observer_and_terminate) ... ok
+test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_default_callers_use_client_pgid_only) ... ok
+test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_injected_complete_tree_observation_drives_process_cap) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_unknown_process_cap_metric_rejected_before_spawn) ... ok
+test_a_live_group_member_is_not_reported_absent (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_live_group_member_is_not_reported_absent) ... ok
+test_a_term_ignoring_child_is_reported_not_assumed_gone (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_term_ignoring_child_is_reported_not_assumed_gone)
+H1 / AC1's third named coverage, which had no test. ... ok
+test_an_empty_group_is_still_reported_absent (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_an_empty_group_is_still_reported_absent)
+Positive control. Passes in both directions, so the fix cannot be ... ok
+test_an_unprovable_census_is_reported_unproven_and_signals_nothing (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_an_unprovable_census_is_reported_unproven_and_signals_nothing)
+M-B, review round 2. The control for the LIE. ... ok
+test_the_supervisor_does_not_return_success_with_an_orphan_alive (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_the_supervisor_does_not_return_success_with_an_orphan_alive)
+H1, Goal 0021 review. The control that was MISSING. ... ok
+test_no_NEW_module_lands_ungated (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_no_NEW_module_lands_ungated)
+The ratchet. Triage may shrink the set; nothing may grow it. ... ok
+test_the_pin_does_not_go_stale_when_triage_wires_a_module (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_does_not_go_stale_when_triage_wires_a_module)
+The other direction: a wired module must leave the pin. ... ok
+test_the_pin_is_not_vacuous (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_is_not_vacuous)
+Control. An empty pin would make every assertion below trivially true. ... ok
+test_the_scan_actually_finds_gated_modules (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_scan_actually_finds_gated_modules)
+Control. If the Makefile regex broke, everything would look ungated. ... ok
+test_link_outside_fence_still_scanned (test_validate_fenced_code_not_links.FencedCodeNotALinkTests.test_link_outside_fence_still_scanned) ... ok
+test_regex_sample_inside_fence_is_ignored (test_validate_fenced_code_not_links.FencedCodeNotALinkTests.test_regex_sample_inside_fence_is_ignored) ... ok
+test_no_makefile_recipe_sets_the_override (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_no_makefile_recipe_sets_the_override) ... ok
+test_the_comment_that_makes_the_claim_still_exists (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_the_comment_that_makes_the_claim_still_exists)
+If the claim is reworded away, this test's subject is gone with it. ... ok
+test_the_fallback_does_not_report_tracked_files_as_absent (test_validate_handoff_walk.HandoffPathSetTests.test_the_fallback_does_not_report_tracked_files_as_absent)
+`GIT_DIR` pointing nowhere forces the filesystem branch. ... ok
+test_an_agent_tool_worktree_is_not_walked (test_validate_handoff_walk.WalkPrunesTests.test_an_agent_tool_worktree_is_not_walked)
+Regression, 2026-09-14, periodic review at c6d5c74d. An isolated ... ok
+test_nothing_under_a_skipped_directory_is_yielded (test_validate_handoff_walk.WalkPrunesTests.test_nothing_under_a_skipped_directory_is_yielded)
+Membership, on a SYNTHETIC tree, so the result is the same anywhere. ... ok
+test_the_walk_prunes_instead_of_filtering_afterwards (test_validate_handoff_walk.WalkPrunesTests.test_the_walk_prunes_instead_of_filtering_afterwards)
+rglob cannot prune; os.walk can, by assigning to dirnames. ... ok
+test_active_dep_on_incomplete_fails (test_validate_parallel_with.ValidateParallelWithTests.test_active_dep_on_incomplete_fails) ... ok
+test_validate_passes_on_current_goal_state (test_validate_parallel_with.ValidateParallelWithTests.test_validate_passes_on_current_goal_state) ... ok
+test_full_implies_empty_wait_queues_after_put_take_cycle (test_wait_wake_model_protected.WaitWakeMVarSemanticsTests.test_full_implies_empty_wait_queues_after_put_take_cycle)
+Successful put (no waiters) then take: FULL had empty queues; end EMPTY. ... ok
+test_mvar_put_wakes_readers_then_taker_leaves_empty (test_wait_wake_model_protected.WaitWakeMVarSemanticsTests.test_mvar_put_wakes_readers_then_taker_leaves_empty)
+Put-into-empty: all readers, then ≤1 taker; cell EMPTY after hand-off. ... ok
+test_mvar_read_lifo_head_insert (test_wait_wake_model_protected.WaitWakeMVarSemanticsTests.test_mvar_read_lifo_head_insert)
+Second reader is head of read_q and first woken on put (no taker). ... ok
+test_mvar_try_ops_fail_without_park (test_wait_wake_model_protected.WaitWakeMVarSemanticsTests.test_mvar_try_ops_fail_without_park)
+try* on empty/full returns False and never parks the caller. ... ok
+test_take_from_full_refills_first_putter_fifo (test_wait_wake_model_protected.WaitWakeMVarSemanticsTests.test_take_from_full_refills_first_putter_fifo)
+takeMVar on FULL with blocked putters: refill FIRST putter (FIFO); stay FULL. ... ok
+test_branch_range_vs_master_does_not_mix_model_and_rts (test_wait_wake_model_protected.WaitWakeModelProtectedTests.test_branch_range_vs_master_does_not_mix_model_and_rts) ... ok
+test_model_files_match_pinned_digests (test_wait_wake_model_protected.WaitWakeModelProtectedTests.test_model_files_match_pinned_digests) ... ok
+test_tip_commit_does_not_mix_model_and_rts (test_wait_wake_model_protected.WaitWakeModelProtectedTests.test_tip_commit_does_not_mix_model_and_rts) ... ok
+test_tracked_model_tree_is_exactly_the_digest_table (test_wait_wake_model_protected.WaitWakeModelProtectedTests.test_tracked_model_tree_is_exactly_the_digest_table) ... ok
+test_copies_sentinel_hub_and_forensics_from_donor (test_worktree_bootstrap.WorktreeBootstrapTests.test_copies_sentinel_hub_and_forensics_from_donor) ... ok
+test_dir_copy_invokes_cp_rc (test_worktree_bootstrap.WorktreeBootstrapTests.test_dir_copy_invokes_cp_rc)
+B3R-2: forensics dir uses ``cp -Rc`` (APFS clone). ... ok
+test_dry_run_writes_nothing (test_worktree_bootstrap.WorktreeBootstrapTests.test_dry_run_writes_nothing) ... ok
+test_every_gate_input_is_named_by_a_consumer_test (test_worktree_bootstrap.WorktreeBootstrapTests.test_every_gate_input_is_named_by_a_consumer_test)
+B3T-1: every GATE_INPUTS path must appear in a consumer outside this file. ... ok
+test_every_oracle_or_patches_gate_input_has_tracked_ancestor (test_worktree_bootstrap.WorktreeBootstrapTests.test_every_oracle_or_patches_gate_input_has_tracked_ancestor)
+B3T-1: in-tree GATE_INPUTS must resolve to an existing ancestor. ... ok
+test_force_lists_then_replaces (test_worktree_bootstrap.WorktreeBootstrapTests.test_force_lists_then_replaces)
+(+) B3R-9: --force prints dry-run listing then replaces. ... ok
+test_gate_inputs_list_matches_makefile_comment (test_worktree_bootstrap.WorktreeBootstrapTests.test_gate_inputs_list_matches_makefile_comment) ... ok
+test_missing_hub_fails_closed (test_worktree_bootstrap.WorktreeBootstrapTests.test_missing_hub_fails_closed) ... ok
+test_omit_forensics_dir_fails_closed (test_worktree_bootstrap.WorktreeBootstrapTests.test_omit_forensics_dir_fails_closed)
+Negative (B3-3): omitting the rev49 forensics dir fails bootstrap. ... ok
+test_omit_forensics_file_fails_closed (test_worktree_bootstrap.WorktreeBootstrapTests.test_omit_forensics_file_fails_closed)
+Negative (B3-3): omitting the preserved ghc binary fails bootstrap. ... ok
+test_refuses_existing_without_force (test_worktree_bootstrap.WorktreeBootstrapTests.test_refuses_existing_without_force)
+Negative (B3R-9): existing dest inputs refuse without --force. ... ok
+test_refuses_low_free_space (test_worktree_bootstrap.WorktreeBootstrapTests.test_refuses_low_free_space)
+Negative (B3R-2): below 20 GiB soft floor → refuse before copy. ... REFUSE: free space 1 bytes below floor 21474836480 (RESOURCE-BUDGETS 20 GiB soft per worktree)
+ok
+test_refuses_main_working_tree (test_worktree_bootstrap.WorktreeBootstrapTests.test_refuses_main_working_tree)
+Negative (B3R-9): dest equal to a main working tree is refused. ... REFUSE: dest is the main working tree (/private/tmp/nix-shell.PPM8WQ/w0.3-bootstrap-main-ls6z682r/dest); bootstrap only into a linked worktree
+ok
+test_refuses_to_create_cache_symlink (test_worktree_bootstrap.WorktreeBootstrapTests.test_refuses_to_create_cache_symlink)
+Negative: even if asked, .cache must not become a symlink. ... ok
+test_script_is_executable_entry (test_worktree_bootstrap.WorktreeBootstrapTests.test_script_is_executable_entry) ... ok
+test_sets_core_hooks_path_on_git_dest (test_worktree_bootstrap.WorktreeBootstrapTests.test_sets_core_hooks_path_on_git_dest)
+IWFU W1.GOV-trailer-check: bootstrap sets core.hooksPath=.githooks. ... ok
+test_absent_work_packages_prints_clear_stub (test_wp_next.WpNextTests.test_absent_work_packages_prints_clear_stub)
+Do not invent goal status when work_packages is missing. ... ok
+test_fixture_state_lists_next (test_wp_next.WpNextTests.test_fixture_state_lists_next)
+B3R-8: NEXT path is pinned to a fixture, not live state. ... ok
+test_lists_unblocked_when_graph_present (test_wp_next.WpNextTests.test_lists_unblocked_when_graph_present)
+W0.1 schema: packages[].state / packages[].blocks. ... ok
+test_makefile_wires_wp_next (test_wp_next.WpNextTests.test_makefile_wires_wp_next) ... ok
+test_real_goal_state_exits_zero (test_wp_next.WpNextTests.test_real_goal_state_exits_zero)
+B3-4: master's schema must exit 0 on state/goal-state.json. ... ok
+test_script_exists (test_wp_next.WpNextTests.test_script_exists) ... ok
+
+======================================================================
+FAIL: test_sigterm_handler_pattern_reaps_child (test_supervisor.SupervisorTests.test_sigterm_handler_pattern_reaps_child)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor.py", line 152, in test_sigterm_handler_pattern_reaps_child
+    self.assertEqual(proc.wait(timeout=10), 143)
+AssertionError: -15 != 143
+
+----------------------------------------------------------------------
+Ran 289 tests in 980.397s
+
+FAILED (failures=1)
+run t-ceb84bcd0a status=infrastructure-failure
+copied patches/ghc/sentinel/build/Sentinel.o
+copied patches/ghc/sentinel/build/Sentinel.hi
+copied oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o
+copied oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o
+copied .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
+copied .cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14 (copy)
+worktree-bootstrap: core.hooksPath=.githooks
+worktree-bootstrap: ok
+make: *** [Makefile:39: foundation-tests] Error 1

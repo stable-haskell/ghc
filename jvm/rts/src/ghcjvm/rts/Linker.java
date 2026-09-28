@@ -26,6 +26,9 @@ import java.util.Set;
  * the entry needs, including the class checks, and builds the statics; only
  * then does {@link #instance} define and construct classes. A generated
  * class's constructor therefore never runs for a program that is refused.
+ * A reachable cross-module CAF reference resolves to the defining module's
+ * registry cell, so the owner's module is planned and constructed like an
+ * imported one.
  *
  * <p>Both {@code plan} and {@code instance} walk the module-import graph with
  * an explicit work list (RC-10): a chain of imports can be longer than the
@@ -46,8 +49,14 @@ public final class Linker {
   private record Binding(String module, Map<String, Object> entry) {}
 
   /** A checked module: its class, namespace prefix, imports, statics and constructors. */
-  private record Plan(
-      String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics, Info[] constructors) {}
+  private record Plan(String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics,
+      Info[] constructors, List<CafFill> cafFills) {}
+
+  /**
+   * A reachable cross-module CAF slot. The cell cannot be built during {@link #plan}: it needs the owning module's
+   * instance. {@link #instance} fills it from the owner's registered cell once the owner is constructed.
+   */
+  private record CafFill(int index, String module, String key, int label) {}
 
   /** A static under construction: its arguments, the next one to visit, and the words and references so far. */
   private static final class StaticFrame {
@@ -75,6 +84,7 @@ public final class Linker {
     int[] importLabels;
     Object[] statics;
     Info[] constructors;
+    List<CafFill> cafFills;
     String className;
     String modulePrefix;
 
@@ -298,10 +308,18 @@ public final class Linker {
         }
         List<Object> st = Json.arr(m.get("statics"), "statics");
         Object[] statics = new Object[st.size()];
+        List<CafFill> cafFills = new ArrayList<>();
         for (int k = 0; k < statics.length; k++) {
           Map<String, Object> sm = Json.obj(st.get(k), "static");
           String sk = key(sm.get("id"));
-          statics[k] = staticValue(sk, Json.str(sm.get("kind"), "kind"));
+          String kind = Json.str(sm.get("kind"), "kind");
+          if (kind.equals("caf")) {
+            CafFill fill = cafFill(module, k, sk);
+            if (fill != null) {
+              cafFills.add(fill);
+            }
+          }
+          statics[k] = staticValue(sk, kind);
         }
         List<Object> cs = Json.arr(m.get("constructors"), "constructors");
         Info[] cons = new Info[cs.size()];
@@ -316,6 +334,7 @@ public final class Linker {
         }
         loader.verify(className, modulePrefix);
         frame.importModules = importModules;
+        frame.cafFills = cafFills;
         frame.importLabels = importLabels;
         frame.statics = statics;
         frame.constructors = cons;
@@ -328,11 +347,18 @@ public final class Linker {
             stack.push(new ModuleFrame(dep));
           }
         }
+        // A reachable foreign CAF needs its owner's instance, like an import.
+        for (int j = cafFills.size() - 1; j >= 0; j--) {
+          String dep = cafFills.get(j).module();
+          if (!plans.containsKey(dep)) {
+            stack.push(new ModuleFrame(dep));
+          }
+        }
       } else {
         planning.remove(module);
-        plans.put(
-            module,
-            new Plan(frame.className, frame.modulePrefix, frame.importModules, frame.importLabels, frame.statics, frame.constructors));
+        plans.put(module,
+            new Plan(frame.className, frame.modulePrefix, frame.importModules, frame.importLabels, frame.statics, frame.constructors,
+                List.copyOf(frame.cafFills)));
         stack.pop();
       }
     }
@@ -364,12 +390,28 @@ public final class Linker {
             stack.push(new ModuleFrame(dep));
           }
         }
+        for (CafFill f : p.cafFills()) {
+          if (!instances.containsKey(f.module())) {
+            stack.push(new ModuleFrame(f.module()));
+          }
+        }
       } else {
         Info[] imports = new Info[p.importModules().length];
         for (int j = 0; j < imports.length; j++) {
           if (p.importModules()[j] != null) {
             imports[j] = instances.get(p.importModules()[j]).info(p.importLabels()[j]);
           }
+        }
+        // A reachable foreign CAF slot resolves to the defining module's
+        // registry cell, shared by identity with the owner's own slot: the
+        // same defining key the owner's constructor registers (INV-RTS-003).
+        // The CAF edge above constructs the owner first, whatever the
+        // import order.
+        for (CafFill f : p.cafFills()) {
+          Code owner = instances.get(f.module());
+          Object cell =
+              CafRegistry.RUNTIME.putIfAbsent(f.module() + "." + f.key(), new Thunk(owner.info(f.label())));
+          p.statics()[f.index()] = cell;
         }
         Class<?> cls = loader.load(p.className(), p.modulePrefix());
         Code code;
@@ -386,6 +428,32 @@ public final class Linker {
   }
 
   /**
+   * A deferred fill for a reachable cross-module CAF static, or null when the slot needs no linker fill: an own CAF,
+   * filled by the module's own constructor, or an unreached CAF, which stays unresolved.
+   */
+  private CafFill cafFill(String module, int index, String sk) throws Refused, Json.Refused {
+    if (!reachable.contains(sk)) {
+      return null;
+    }
+    Binding target = bindings.get(sk);
+    if (target == null) {
+      throw new Refused("missing identity " + prettyKey(sk));
+    }
+    Object kind = target.entry().get("kind");
+    if ("refused".equals(kind)) {
+      throw new Refused(
+          "reachable binding " + pretty(target.entry().get("id")) + " is refused: " + target.entry().get("refusal"));
+    }
+    if (!"caf".equals(kind)) {
+      throw new Refused("static " + prettyKey(sk) + " is declared a CAF but " + target.module() + " binds it as " + kind);
+    }
+    if (target.module().equals(module)) {
+      return null;
+    }
+    return new CafFill(index, target.module(), sk, Json.num(target.entry().get("label"), "label"));
+  }
+
+  /**
    * A static value, or null when nothing reachable needs it.
    *
    * <p>Built with an explicit stack of frames, one per static under construction,
@@ -394,7 +462,9 @@ public final class Linker {
    */
   private Object staticValue(String k, String kind) throws Refused, Json.Refused {
     if (kind.equals("caf")) {
-      // Code.<init> fills a Thunk from the owning module's infos; not a constructor cycle.
+      // Null here; the cell arrives later. An own CAF is filled by Code.<init>
+      // from the module's infos; a reachable foreign CAF is filled by
+      // instance() from the owner's registered cell. Not a constructor cycle.
       return null;
     }
     if (kind.equals("addr")) {

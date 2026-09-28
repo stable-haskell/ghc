@@ -357,8 +357,8 @@ class SpecGenA1Tests(ScratchDirs):
         """SG16-6 is real: the S2 classes do not exist yet, so the live
         --java-dir check must fail (S2 flips this expectation with the
         classes, as a reviewed change)."""
-        live_dir = SRC_ROOT / "ghcjvm" / "compiler" / "primops"
-        self.assertFalse(live_dir.is_dir(), "S2 classes already present?")
+        live_dir = SRC_ROOT / "ghcjvm" / "compiler"
+        self.assertFalse((live_dir / "MVarFamily.java").is_file(), "S2 family classes already present?")
         proc = subprocess.run(
             [sys.executable, str(GEN), "check", "--java-dir", str(live_dir)],
             cwd=ROOT, capture_output=True, text=True, timeout=120,
