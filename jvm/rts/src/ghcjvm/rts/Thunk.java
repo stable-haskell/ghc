@@ -384,6 +384,16 @@ public final class Thunk implements Blocker {
       return f.raise(rc.exception());
     }
     if (p instanceof ApStack ap) {
+      // W7-2: entering a suspended stack claims an update on this thunk
+      // first (GHC stg_AP_STACK entry pushes an update frame). The resumed
+      // computation runs above the UPDATE frame, so completing it updates
+      // this thunk with the value and a second force shares it instead of
+      // faulting "ApStack entered twice".
+      if (!f.reserve(0, 2)) {
+        return f.reserveFailed();
+      }
+      f.pushR(this);
+      f.pushInfo(ThunkUpdate.frame());
       f.next = ap.entry();
       f.r[0] = null;
       return Abi.CONTINUE;
