@@ -1,0 +1,19 @@
+H2a native fixture capture record (H2-5)
+=========================================
+
+GHC (pinned oracle, offline):
+  /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+  The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)
+
+Source: NativeMain.hs (this directory).
+Build commands (scratch copy of this directory; no network):
+  ghc -O0 NativeMain.hs -o native-O0 && ./native-O0 > native-O0.out
+  ghc -O1 NativeMain.hs -o native-O1 && ./native-O1 > native-O1.out
+
+Result (re-verified 2026-09-28 for the H2a fix tip): rc=0 at both
+levels; both rebuilt outputs are byte-identical to the committed
+native-O0.out / native-O1.out (diff: no differences).
+
+High-byte pin (H2-4): unpackCString# over the two-byte literal
+{0xFF, 0x80} prints [255,128] at -O0 and -O1 (rc=0 both), captured
+with the same GHC from a scratch probe.

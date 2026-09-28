@@ -64,6 +64,9 @@ public final class SelfCheck {
     stmEmptyReadSet();
     rtsRaisedValues();
     uncaughtHaskellExit();
+    if (H2aCStringCheck.run() != 0) {
+      FAILURES.add("H2aCStringCheck");
+    }
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }
