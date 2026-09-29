@@ -4,9 +4,10 @@
 - **Kind:** dated decision note supplementing accepted ADR 0013. Not a new
   ADR; it records the W1.7-R3 follow-up semantics decisions against ADR
   0013 §3 (memory-order table) and the Goal 0006 freeze.
-- **Fix tip (2026-09-29):** the W1.7-R3-FIX verdict items R3-1/R3-2/R3-3/
-  R3-5/R3-6 are recorded inline below; R3-4 stays a residual, R3-7 a known
-  litmus gap (§5). R3-8 Makefile wiring is the governor's batch commit.
+- **Fix tip (2026-09-29):** the W1.7-R3-FIX verdict items
+  R3-1/R3-2/R3-3/R3-4/R3-5/R3-6 are recorded inline below; R3-7 is a
+  known litmus gap (§5). R3-8 Makefile wiring is the governor's batch
+  commit.
 - **Scope:** `jvm/rts/src/ghcjvm/rts/Thunk.java` (sole-owned) plus two
   disclosed minimal touches outside ownership (`ThunkUpdate.java` 1 site,
   extended once by R3-2 for `STACK_OVERFLOW`; `SelfCheck.java` 1
@@ -15,7 +16,8 @@
   `BlackholeApStackReentryCheck` (W7-2), `BlackholeLoopCheck` (LOW-1),
   `ThunkCancelCheck` (LOW-2, 12 cases incl. the R3-1 retention pair),
   `ThunkPublishOrderCheck` (m7, real race test since R3-3),
-  `RevertSpillCheck` (m9), `BlackholeStackOverflowCheck` (R3-2, 8 cases).
+  `RevertSpillCheck` (m9), `BlackholeStackOverflowCheck` (R3-2, 8 cases),
+  `BlackholeApStackRaceCheck` (R3-4, 7 cases).
   All failing-first; see the W1.7-R3 and W1.7-R3-FIX READY drafts for
   transcripts.
 
@@ -79,17 +81,24 @@ lest we may duplicate computation which must not be duplicated"*; Note
 `[AP_STACKs must be eagerly blackholed]`). Our entry does the update
 push without the blackholing CAS.
 
-**Residual R3-4 (follow-up, needs the claim design).** Concurrent double
-entry is still unguarded: two fibers can both push UPDATE frames and run
-the same frames; the `entered` flag is a plain `boolean` with no
-happens-before edge, so the loser faults `ApStack entered twice` on the
-observed interleavings but silent double execution is possible (a
-noDuplicate violation). A resumed computation that re-enters its own
-suspended thunk faults the same way instead of raising `<<loop>>`
-(unchanged from base — no regression). The GHC-faithful fix is to claim
-the thunk on ApStack entry (CAS to BLACKHOLE with owner); that also
-closes the re-publication ordering gap (§5) and turns self-re-entry
-into `<<loop>>`. Not in this tip.
+**R3-4 decision: claim on ApStack entry (rode the fix tip).** Entry now
+CASes `INDIRECTION` to `BLACKHOLE` with owner before pushing the UPDATE
+frame (GHC `Apply.cmm:686-698`-faithful, minus the WHITEHOLE
+intermediate): losers park on the black hole instead of running the
+frames, a resumed computation that re-enters its own thunk raises
+`<<loop>>` (owner check) instead of faulting `ApStack entered twice`,
+and the final `publish` regains a proper release edge
+(`BLACKHOLE→INDIRECTION`), closing the re-publication gap (§5). Two
+edge paths: a won CAS past a stale snapshot (ABA — a publish landed
+between the state read and the CAS) restores the current payload and
+retries; a failed UPDATE-frame reserve un-claims via `publish(ap)`,
+leaving the intact suspension (the overflow still raises). A
+`STACK_OVERFLOW` *during* the resumed run still reverts to
+`UNEVALUATED` (R3-2), discarding the suspension — the body re-runs on
+the next force. No `ApStack.java` touch was needed; the `entered` flag
+stays as an unreachable backstop. Pinned by
+`BlackholeApStackRaceCheck` (deterministic double entry + bounded
+two-thread race, 7 cases).
 
 ## 3. LOW-1 — self black-hole entry raises `<<loop>>`
 
@@ -153,7 +162,7 @@ synchronously and needs no record, as before.
 | `Thunk.cancel` LOST check | Stateless: plain reads of `fiber.blockedOn`/`waitToken` under `RtsLock`; no retained per-fiber record (R3-1; the `wakesInFlight` map is deleted) (§4). |
 | `RaiseClosure` payload | Plain write under the publishing release store, same as a value payload; entered via acquire. |
 | `publish` hot path | No test hook (R3-3: the `PublishGateForTest` volatile read is removed from production; m7 is killed by a real bounded race test, `ThunkPublishOrderCheck`). The remaining plants (`tryClaimForTest`, `plantPublishStateBeforePayload`) are separate methods, never on a production path. |
-| ApStack re-publication | The final `publish` over an `INDIRECTION(ApStack)` thunk is a plain `payload` store with no release/acquire pairing against the earlier ApStack publication (R3-4(iii)). Safe today only for final-field payloads (`Con`, `Pap`, `RaiseClosure`); a `Thunk` payload (non-final fields) has no happens-before edge. Closed by the R3-4 entry claim. |
+| ApStack re-publication | R3-4 claims on entry, so the final `publish` is `BLACKHOLE→INDIRECTION` under the release store; the `INDIRECTION`-over-`INDIRECTION` plain store no longer occurs. Pre-R3-4 window, kept for the record: a plain payload store over `INDIRECTION` pairs with no acquire, safe only for final-field payloads. |
 | `publishRaise` release store | Known litmus gap (R3-7): see below. |
 
 No other row changes. `Fiber`/`Scheduler`/`AsyncUnwind` untouched.
