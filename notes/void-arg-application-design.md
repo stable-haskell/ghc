@@ -169,8 +169,15 @@ migration plan).
   `Apply.java:44-62`; GHC `genapply` THUNK/BLACKHOLE case,
   `utils/genapply/Main.hs:1005-1019`).
 - **RTS ABI.** `Info`'s constructor/fields and the `Pap`
-  semantics change, so `Abi.RTS_ABI` (`"ghc-jvm-rts-0.2-draft"`,
-  `Abi.java:14`, checked by `Linker.java:126`) must be bumped.
+  semantics change, so `Abi.RTS_ABI` (`"ghc-jvm-rts-0.2-draft"`
+  — `"ghc-jvm-rts-0.3-draft"`, `Abi.java:14`, checked by
+  `Linker.java:127`) must be bumped atomically with the
+  profile's `rts_abi` (`profiles/initial-profile.json`) in one
+  S1 commit — the exact hunks are drafted in ADR 0018 §1, and
+  `test_the_profile_equals_the_runtime_constants` fails if only
+  one side moves. The bump serializes with the live
+  TAGTOENUM-CODE WP (`jstg_abi`, same two files; assumed order:
+  tagToEnum first, void S1 rebases — ADR 0018 §1).
   Every generated jar changes bytes, which invalidates the
   byte-identity samples used by earlier reviews; the code WP
   must re-baseline them explicitly (S1) and not report them as

@@ -76,9 +76,43 @@ all three shapes. The void-formal predicate is single and shared
 - **Invariant: `1 ≤ arityLeft`.** No PAP or function value has
   `arityLeft == 0` (GHC's `ASSERT(arity > 0)`). `enterSaturated`
   is retired or made a fault.
-- `Abi.RTS_ABI` is bumped. **Every generated jar changes bytes**;
-  earlier byte-identity samples are re-baselined explicitly in the
-  count slice and never reported as regressions.
+- `Abi.RTS_ABI` is bumped from `"ghc-jvm-rts-0.2-draft"` to
+  `"ghc-jvm-rts-0.3-draft"`, atomically in S1 across `Abi.java`
+  (`RTS_ABI`, `Abi.java:14`) and `profiles/initial-profile.json`
+  (`rts_abi`) — the profile is the INV-COMP-003 compatibility
+  claim, so this is a compatibility-claim change, and
+  `tests/e2e/test_profile.py::test_the_profile_equals_the_runtime_constants`
+  fails if only one side moves (no new test case needed).
+  Exact hunks (drafted against the delta base; S1 applies them
+  in one commit):
+  ```diff
+  --- a/jvm/rts/src/ghcjvm/rts/Abi.java
+  +++ b/jvm/rts/src/ghcjvm/rts/Abi.java
+  @@
+  -  public static final String RTS_ABI = "ghc-jvm-rts-0.2-draft";
+  +  public static final String RTS_ABI = "ghc-jvm-rts-0.3-draft";
+  --- a/profiles/initial-profile.json
+  +++ b/profiles/initial-profile.json
+  @@
+     "jstg_abi": "jstg-2.0-draft",
+  -  "rts_abi": "ghc-jvm-rts-0.2-draft",
+  +  "rts_abi": "ghc-jvm-rts-0.3-draft",
+     "jdk_profile": "jdk-25",
+  ```
+  Serialization: the live TAGTOENUM-CODE WP bumps `jstg_abi`
+  `2.0-draft` — `2.1-draft` in the same two files (profile +
+  `Abi.java`, plus `Export.hs`, atomically per its TC-1), so the
+  two WPs serialize on `profiles/initial-profile.json` and
+  `Abi.java` ("never parallelise across an unfrozen interface").
+  Assumed order: TAGTOENUM-CODE first (it is a live code WP;
+  void S1 is specified here and starts later); S1 rebases onto
+  it. The `rts_abi` change is a single line independent of the
+  `jstg_abi` line content, so if that context line reads
+  `2.1-draft` at S1 time the hunk re-applies trivially
+  (rebase-by-merge, governor-sequenced).
+  **Every generated jar changes bytes**; earlier byte-identity
+  samples are re-baselined explicitly in the count slice and
+  never reported as regressions.
 - No JSTG change and no `jstg_abi` bump: JSTG already keeps void
   binders and arguments.
 
