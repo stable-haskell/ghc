@@ -13,8 +13,22 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>States are only {@link #UNEVALUATED}, {@link #BLACKHOLE} and
  * {@link #INDIRECTION}. Claim is a CAS; the result is published with a
- * release store on the state after plain payload writes. Observers acquire
- * the state before reading the payload.
+ * release store on the state after a release store of the payload.
+ * Observers acquire the state, then acquire the payload.
+ *
+ * <p>R3F-4 happens-before chain (INV-RTS-004). Since R3-4 an
+ * {@link #INDIRECTION} over an {@link ApStack} can be re-claimed and
+ * re-published, so a reader that acquired an old INDIRECTION may read a
+ * payload written later by a different publisher. The payload therefore
+ * carries its own release/acquire pair: the writer's
+ * {@code PAYLOAD.setRelease} is program-ordered before its
+ * {@code STATE.setRelease}, and the reader's {@code PAYLOAD.getAcquire} is
+ * program-ordered after its {@code STATE.getAcquire}. Whichever payload
+ * write the acquire observes — the old suspension or the new value — the
+ * acquire synchronizes with that write's release, so the object the reader
+ * acts on is always safely published. The remaining benign race is
+ * <em>which</em> payload is seen: entering a stale suspension re-claims
+ * (a lost CAS retries into park-or-share), never a torn object.
  *
  * <p>Hello subset: black-hole waiters park through {@link Fiber#park} with
  * {@link WaitEdge.Kind#BLACK_HOLE} and wake via {@link MessageBlackHoleWake}
@@ -30,12 +44,14 @@ public final class Thunk implements Blocker {
   public static final int INDIRECTION = 2;
 
   private static final VarHandle STATE;
+  private static final VarHandle PAYLOAD;
   private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
 
   static {
     try {
       MethodHandles.Lookup lookup = MethodHandles.lookup();
       STATE = lookup.findVarHandle(Thunk.class, "state", int.class);
+      PAYLOAD = lookup.findVarHandle(Thunk.class, "payload", Object.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -61,6 +77,12 @@ public final class Thunk implements Blocker {
   private Object[] refs;
 
   private int state;
+  /**
+   * Published result (value, {@link RaiseClosure}, or {@link ApStack}).
+   * Written with {@code PAYLOAD.setRelease}, read with
+   * {@code PAYLOAD.getAcquire} (R3F-4); the litmus plant below is the only
+   * plain writer, deliberately.
+   */
   private Object payload;
   /**
    * Claiming fiber while {@link #BLACKHOLE}; null otherwise (LOW-1).
@@ -105,9 +127,12 @@ public final class Thunk implements Blocker {
     return (int) STATE.getAcquire(this);
   }
 
-  /** The indirectee after a successful publish; null otherwise. */
+  /**
+   * The indirectee after a successful publish; null otherwise. Acquire-read
+   * (R3F-4): pairs with the publisher's {@code PAYLOAD.setRelease}.
+   */
   public Object payload() {
-    return payload;
+    return PAYLOAD.getAcquire(this);
   }
 
   @Override
@@ -159,11 +184,12 @@ public final class Thunk implements Blocker {
 
   /**
    * Publish {@code value} as the thunk's result. Caller must be the claim
-   * owner. Payload is written plain; state is release-published as
+   * owner. Payload is release-written (R3F-4: pairs with the reader's
+   * {@code PAYLOAD.getAcquire}); state is release-published as
    * {@link #INDIRECTION}; waiters are woken exactly once.
    */
   public void publish(Object value) {
-    payload = value;
+    PAYLOAD.setRelease(this, value);
     owner = null;
     STATE.setRelease(this, INDIRECTION);
     wakeWaiters();
@@ -197,7 +223,7 @@ public final class Thunk implements Blocker {
    * (duplicate evaluation, resumed async suspensions) the last writer wins.
    */
   public void publishRaise(HsException ex) {
-    payload = new RaiseClosure(ex);
+    PAYLOAD.setRelease(this, new RaiseClosure(ex));
     owner = null;
     STATE.setRelease(this, INDIRECTION);
     wakeWaiters();
@@ -219,7 +245,9 @@ public final class Thunk implements Blocker {
   public int enter(Fiber f) {
     int s = (int) STATE.getAcquire(this);
     if (s == INDIRECTION) {
-      return enterIndirectee(f, payload);
+      // R3F-4: acquire the payload; a later claim + publish may have
+      // overwritten the suspension this state read observed.
+      return enterIndirectee(f, PAYLOAD.getAcquire(this));
     }
     if (s == BLACKHOLE) {
       return parkWaiter(f);
@@ -251,7 +279,8 @@ public final class Thunk implements Blocker {
 
   /**
    * Litmus L1 plant: release-publish state before the payload write so an
-   * observer can see {@link #INDIRECTION} with a stale payload.
+   * observer can see {@link #INDIRECTION} with a stale payload. Deliberately
+   * bypasses the payload release (plain store): it plants the torn window.
    */
   void plantPublishStateBeforePayload(Object value) {
     STATE.setRelease(this, INDIRECTION);
@@ -361,7 +390,8 @@ public final class Thunk implements Blocker {
     synchronized (RtsLock.LOCK) {
       int s = (int) STATE.getAcquire(this);
       if (s == INDIRECTION) {
-        return enterIndirectee(f, payload);
+        // R3F-4: acquire; see enter.
+        return enterIndirectee(f, PAYLOAD.getAcquire(this));
       }
       if (s == UNEVALUATED) {
         f.r[0] = this;
@@ -387,7 +417,8 @@ public final class Thunk implements Blocker {
         f.waitToken = null;
         f.state = FiberState.RUNNING;
         if (again == INDIRECTION) {
-          return enterIndirectee(f, payload);
+          // R3F-4: acquire; see enter.
+          return enterIndirectee(f, PAYLOAD.getAcquire(this));
         }
         f.r[0] = this;
         return Abi.ENTER;
@@ -444,11 +475,12 @@ public final class Thunk implements Blocker {
         return Abi.ENTER;
       }
       owner = f;
-      if (payload != ap) {
+      if (PAYLOAD.getAcquire(this) != ap) {
         // ABA: a publish landed between our state read and the won CAS,
         // so the snapshot is stale. Restore the current payload and
         // retry; the spurious claim costs at most a spurious park.
-        Object current = payload;
+        // R3F-4: the re-read acquires, pairing with that publish.
+        Object current = PAYLOAD.getAcquire(this);
         publish(current);
         f.r[0] = this;
         return Abi.ENTER;
