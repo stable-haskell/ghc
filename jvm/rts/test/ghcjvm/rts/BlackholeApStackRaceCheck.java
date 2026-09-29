@@ -158,10 +158,16 @@ public final class BlackholeApStackRaceCheck {
     check("apstack-race: sequential winner completes with the value",
         runA == Abi.DONE && a.r[0] == p.value && a.faultMessage() == null,
         "st=" + runA + " r0=" + a.r[0] + " fault=" + a.faultMessage());
-    int runB = Dispatcher.run(b);
-    check("apstack-race: sequential loser shares after wake",
-        runB == Abi.DONE && b.r[0] == p.value && b.faultMessage() == null,
-        "st=" + runB + " r0=" + b.r[0] + " fault=" + b.faultMessage());
+    // A loser still BLOCKED here was never woken: fail precisely instead
+    // of re-running an unwoken fiber into the park-state fail-fast.
+    if (b.state == FiberState.BLOCKED) {
+      check("apstack-race: sequential loser woken", false, "never woken");
+    } else {
+      int runB = Dispatcher.run(b);
+      check("apstack-race: sequential loser shares after wake",
+          runB == Abi.DONE && b.r[0] == p.value && b.faultMessage() == null,
+          "st=" + runB + " r0=" + b.r[0] + " fault=" + b.faultMessage());
+    }
     check("apstack-race: sequential frames ran exactly once",
         p.k.count.get() == 1, "runs=" + p.k.count.get());
   }
@@ -207,6 +213,11 @@ public final class BlackholeApStackRaceCheck {
         int st = r.status;
         if (st == Abi.BLOCK) {
           blocks++;
+          if (r.fiber.state == FiberState.BLOCKED) {
+            check("apstack-race: trial " + trial + " loser woken", false,
+                "never woken");
+            return;
+          }
           st = Dispatcher.run(r.fiber);
         }
         if (!(st == Abi.DONE && r.fiber.r[0] == p.value)) {
