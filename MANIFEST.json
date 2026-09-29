@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11925,
+  "file_count": 11927,
   "files": [
     {
       "path": ".envrc",
@@ -3938,6 +3938,16 @@
       "path": "goal-prompts/0022-executable-jstg-and-dispatcher-kernel.goal",
       "bytes": 3609,
       "sha256": "cbbbd6e5cbd25dd4a57530af38e94f7676ee939905c35a2a779711cc69b2f93d"
+    },
+    {
+      "path": "goal-prompts/0025-xunit-cross-unit-linking.goal",
+      "bytes": 518,
+      "sha256": "74e29929f5492e53e425dbe8befe016e547bf4f719e906f844541887c3e60196"
+    },
+    {
+      "path": "goal-prompts/0026-xunit-build-abi-roots-prim-routing.goal",
+      "bytes": 457,
+      "sha256": "9c40a18ebbeed195d9ccfdfc946725b3588a1c08d585677355eec94cd0d95209"
     },
     {
       "path": "goal-prompts/GOVERNOR-0010-THROUGH-0015.goal",
@@ -57301,8 +57311,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 15690,
-      "sha256": "8d263e97f8f559c7cd5a043ba4c0e812e1bdab96a57a20b1eeaa89ef13a9f840"
+      "bytes": 15790,
+      "sha256": "dfd59629a9784671f65ce65545ef4882270809f3dd8bafea58cf5cea16e57980"
     },
     {
       "path": "state/review-stop-waiver.json",
