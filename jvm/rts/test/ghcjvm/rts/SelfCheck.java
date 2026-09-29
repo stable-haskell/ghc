@@ -58,6 +58,7 @@ public final class SelfCheck {
     linkOrder();
     linkHardening();
     linkXStatics();
+    linkHolderIdentity();
     linkRemediationR9();
     mainExitContract();
     thunkEnter();
@@ -564,6 +565,31 @@ public final class SelfCheck {
         List.of(Map.of("id", id("B", "w"), "con", conId("B", "W"), "args", List.of(Map.of("word", "5"))))));
     String wordOut = linkerCaught(wordJar, "A", "entry");
     check("linker: word-only cross-module static links (XS-4 control)", wordOut.equals("linked"), wordOut);
+  }
+
+  private static void linkHolderIdentity() {
+    // XS-OD-3: pointer identity sees through published link holders, and
+    // only through them. makeStableName# is compiler-unimplemented, so the
+    // stable-name half is pinned here, at the RTS entry point.
+    Info kInfo = Info.constructor("K", 1, new byte[] {Abi.REP_INT});
+    Con con = Con.make(kInfo, new long[] {1}, new Object[0]);
+    Con other = Con.make(kInfo, new long[] {2}, new Object[0]);
+    Thunk holder = Thunk.linkHolder();
+    check("linker: an unpublished holder passes identity through (XS-OD-3)",
+        Thunk.isLinkHolder(holder) && Thunk.derefLinkHolder(holder) == holder, "resolved early");
+    holder.publish(con);
+    check("linker: a published holder resolves to its constructor (XS-OD-3)",
+        holder.stateAcquire() == Thunk.INDIRECTION && Thunk.derefLinkHolder(holder) == con, "unresolved");
+    Thunk user = new Thunk(Info.block(new Done(), 0, Abi.THUNK, "t", 0, 0, 0, 0));
+    check("linker: ordinary thunks and constructors pass identity through (XS-OD-3)",
+        !Thunk.isLinkHolder(user) && Thunk.derefLinkHolder(user) == user && Thunk.derefLinkHolder(con) == con
+            && Thunk.derefLinkHolder("s") == (Object) "s",
+        "over-resolved");
+    StableTable names = new StableTable();
+    check("linker: stable names see through holders (XS-OD-3)",
+        names.mkName(holder).equals(names.mkName(con)) && !names.mkName(holder).equals(names.mkName(other))
+            && !names.mkName(user).equals(names.mkName(con)),
+        "split identity");
   }
 
   private static Path writeTempJar(Map<String, byte[]> files) throws Exception {

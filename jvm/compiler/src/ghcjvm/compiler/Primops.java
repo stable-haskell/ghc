@@ -309,6 +309,8 @@ public final class Primops {
   private static final MethodTypeDesc I_F = MethodTypeDesc.of(CD_float, CD_int);
   private static final MethodTypeDesc F_I = MethodTypeDesc.of(CD_int, CD_float);
   private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
+  private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
   public static boolean supported(String name) {
     return SPECS.containsKey(name);
@@ -2200,13 +2202,18 @@ public final class Primops {
           cb.labelBinding(done);
         }));
 
-    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
+    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here).
+    // XS-OD-3: both sides resolve published link holders first, so identity
+    // through a linked constructor cycle matches native. Ordinary thunks
+    // pass through untouched (derefLinkHolder never enters).
     SPECS.put("reallyUnsafePtrEquality#", new Spec(2, 1,
         List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), (cb, a, r) -> {
           Label yes = cb.newLabel();
           Label done = cb.newLabel();
           cb.aload(a[0]);
+          cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
           cb.aload(a[1]);
+          cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
           cb.if_acmpeq(yes);
           cb.lconst_0();
           cb.goto_(done);

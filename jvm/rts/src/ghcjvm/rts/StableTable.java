@@ -104,6 +104,9 @@ public final class StableTable {
     if (referent == null) {
       throw new IllegalStateException("REFUSED: makeStableName# on null referent");
     }
+    // XS-OD-3: a stable name through a link holder names the published
+    // constructor, matching native identity through a static cycle.
+    referent = Thunk.derefLinkHolder(referent);
     return names.computeIfAbsent(
         new IdKey(referent), k -> new StableName(next.getAndIncrement(), k.obj));
   }

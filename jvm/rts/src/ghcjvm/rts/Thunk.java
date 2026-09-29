@@ -107,6 +107,22 @@ public final class Thunk implements Blocker {
     return value instanceof Thunk t && t.info == HOLDER_INFO;
   }
 
+  /**
+   * Resolve a link holder to its published constructor for pointer identity
+   * (X-statics XS-OD-3). Returns the acquired {@link #INDIRECTION} payload
+   * when {@code value} is a published holder, otherwise {@code value}
+   * unchanged: ordinary thunks (never entered, never resolved),
+   * unpublished holders, and every non-thunk pass through untouched, so
+   * {@code sameMutVar#} semantics cannot change.
+   */
+  public static Object derefLinkHolder(Object value) {
+    if (value instanceof Thunk t && t.info == HOLDER_INFO && t.stateAcquire() == INDIRECTION) {
+      Object p = t.payload;
+      return p != null ? p : value;
+    }
+    return value;
+  }
+
   /** Synthetic holder entry; faults with a named message if it ever runs (XR-6). */
   private static final class HolderCode extends Code {
     private HolderCode() {}
