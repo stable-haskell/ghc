@@ -4,6 +4,8 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.util.Arrays;
 
 /**
@@ -13,34 +15,44 @@ import java.util.Arrays;
  * <p>Copies {@code count} bytes to {@link FileDescriptor#out} when the file
  * descriptor is 1, or to {@link FileDescriptor#err} when it is 2. Never
  * {@code System.out}/{@code System.err}. Never {@code java.nio.charset}.
- * Returns the count as {@code Int#}: there are no short writes (the host
- * stream takes all bytes or throws). A descriptor other than 1 or 2 --
- * including fd 0, where a native write may succeed when the descriptor is
- * writable -- returns -1 with {@link DeviceErrno#EBADF}. A host
- * {@link IOException} returns -1 with the platform errno for the failure
- * ({@link #errnoFor}: broken pipe is EPIPE, which GHC's silent-exit rule
- * for stdout requires), never a blanket EBADF. A successful call preserves
- * the device errno, matching C. An address that is neither STATIC nor
- * NATIVE, or a count past the payload/segment, is a loud fault. A write
- * that would block the host thread (full pipe) is a version-3 boundary:
- * Hello writes less than pipe capacity.
+ * The write goes through a {@link FileChannel}, which makes one
+ * {@code write(2)} and reports what the host accepted: the call returns the
+ * accepted byte count -- all of {@code count}, or a short count when the
+ * host took a prefix (a nonblocking pipe with room for some but not all
+ * bytes), exactly like C. A short count preserves errno, matching C;
+ * returning -1 there would make the Haskell retry layer re-send the
+ * accepted prefix. Only when the host accepts nothing on a
+ * nonblocking-full pipe does the call return -1, with EAGAIN, and the
+ * Haskell layer ({@code throwErrnoIfMinus1RetryMayBlock}) waits and
+ * retries. A descriptor other than 1 or 2 -- including fd 0, where a
+ * native write may succeed when the descriptor is writable -- returns -1
+ * with {@link DeviceErrno#EBADF}. A host {@link IOException} returns -1
+ * with the platform errno for the failure ({@link #errnoFor}: broken pipe
+ * is EPIPE, which GHC's silent-exit rule for stdout requires; anything
+ * unrecognized is EIO, never EPIPE), never a blanket EBADF. A successful
+ * call preserves the device errno, matching C. An address that is neither
+ * STATIC nor NATIVE, or a count past the payload/segment, is a loud
+ * fault. A write that would block the host thread (full blocking pipe)
+ * is a version-3 boundary: Hello writes less than pipe capacity.
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
 
-  /** One stream on fd 1. Never closed: closing it would close the descriptor. */
-  private static final FileOutputStream OUT = new FileOutputStream(FileDescriptor.out);
+  /** One channel on fd 1. Never closed: closing it would close the descriptor. */
+  private static final FileChannel OUT = new FileOutputStream(FileDescriptor.out).getChannel();
 
-  /** One stream on fd 2. Never closed: closing it would close the descriptor. */
-  private static final FileOutputStream ERR = new FileOutputStream(FileDescriptor.err);
+  /** One channel on fd 2. Never closed: closing it would close the descriptor. */
+  private static final FileChannel ERR = new FileOutputStream(FileDescriptor.err).getChannel();
 
   /**
    * @param fd file descriptor; 1 writes stdout, 2 writes stderr
    * @param addr a STATIC {@link Addr} (literal bytes) or a NATIVE {@link Addr}
    *     (live {@link NativeSegment} owner, {@code offset + count} inside it)
    * @param count unsigned number of bytes
-   * @return the count, or -1 with EBADF on a bad fd, or -1 with the
-   *     platform errno ({@link #errnoFor}) on a host failure
+   * @return the accepted byte count (all or short), 0 on an empty write,
+   *     or -1 with EBADF on a bad fd, -1 with EAGAIN when a nonblocking
+   *     host accepted nothing, or -1 with the platform errno
+   *     ({@link #errnoFor}) on a host failure
    */
   public static long write(long fd, Object addr, long count) {
     if (fd != 1L && fd != 2L) {
@@ -48,16 +60,29 @@ public final class DeviceWrite {
       return -1L;
     }
     byte[] bytes = payload(addr, count);
-    FileOutputStream dst = fd == 1L ? OUT : ERR;
+    if (bytes.length == 0) {
+      // A zero write accepts nothing and fails nowhere: C returns 0 with
+      // errno preserved. No syscall is needed (and none is made).
+      return 0L;
+    }
+    FileChannel dst = fd == 1L ? OUT : ERR;
+    int written;
     try {
       synchronized (dst) {
-        dst.write(bytes, 0, bytes.length);
+        written = dst.write(ByteBuffer.wrap(bytes));
       }
     } catch (IOException ex) {
       DeviceErrno.set(errnoFor(ex));
       return -1L;
     }
-    return count;
+    if (written == 0) {
+      // The host accepted nothing on a nonblocking-full pipe: C write(2)
+      // reports -1/EAGAIN here, and the Haskell layer waits and retries.
+      DeviceErrno.set(DeviceErrno.EAGAIN);
+      return -1L;
+    }
+    // Bytes accepted, all or short: C returns the count, errno preserved.
+    return written;
   }
 
   /**
