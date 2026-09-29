@@ -479,7 +479,14 @@ public final class Thunk implements Blocker {
       // suspension intact. The post-claim 2-slot UPDATE reserve below is
       // kept: it is infallible on a fresh snapshot and preserves R3-4's
       // un-claim path.
-      if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2)) {
+      //
+      // R3FU-2: the second +2 is segment-spill headroom. Fiber.reserve
+      // checks the limit before it spills, and spillSegment then pushes a
+      // 2-slot underflow frame (SavedSegment + UnderflowFrame) the check
+      // did not count; without headroom the per-frame restores can run up
+      // to 2 slots over the limit mid-restore (spill is ref-lane only, so
+      // the word count is unchanged).
+      if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2 + 2)) {
         return f.reserveFailed();
       }
       if (!STATE.compareAndSet(this, INDIRECTION, BLACKHOLE)) {
