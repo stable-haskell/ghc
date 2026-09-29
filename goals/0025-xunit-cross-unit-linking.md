@@ -1,0 +1,228 @@
+# Goal 0025 — XUNIT cross-unit linking (CAF-XMOD, X-statics, X-cycle)
+
+- **Status:** active
+- **Mode:** implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** Goal 0006 (CAF semantics; ADR 0013 ordering); accepted ADR 0012, ADR 0013, ADR 0016; pinned GHC oracle
+- **Phase:** Hello STRICT-linking path; before the first `error`-reaching differential (ADR 0016 §4)
+- **Activated:** 2026-09-29 (EV-4: this goal closes the no-active-goal finding)
+- **Normative note:** ADR 0016 `docs/adr/0016-amend-0012-s8-scc-linking.md` §6 is the acceptance baseline; Erratum 1 of that ADR (XS-OD-3, ADR 0013 §1, CafRegistry decision) amends it
+
+## Context
+
+The ADR 0016 event review (EV-4) found that no file under `goals/` governs
+the XUNIT, CAF-XMOD, CX-123, or X-cycle work: the acceptance criteria for
+X-cycle live in ADR 0016 §6 and in coord task files only. Meanwhile the
+slices landed: CAF-XMOD plus the CX-123 follow-ups, the TL-9 fix, and H2A
+are integrated, and ADR 0016 is accepted and pinned. Still open are the
+X-statics code WP (XS-OD-2 link holders with the XR-6 contract, the XS-OD-3
+pointer-identity unwrap, the no-ENTER-elision check), the X-cycle code WP
+(SCC plan/instance linking, the `fillCafs` extension with no second pass,
+the `<init>` bytecode scan, the SelfCheck inversion, determinism and RC-10
+probes), and the CafRegistry program-identity slice (EV-3). EV-2 (XS-OD-3
+recorded only in coord) and EV-3 (registry scope and root classification)
+are decided normatively in ADR 0016 Erratum 1 and implemented under this
+goal. EV-8 (dead refusal arms) rides as follow-on code.
+
+## Objective
+
+Land X-statics and X-cycle behind one active goal so that Hello
+STRICT-links through the `hs-boot` closure: every module links per SCC,
+cross-module CAFs resolve to one shared cell, intra-module constructor
+cycles link through holders that pointer identity sees through, and
+inconsistent SCCs refuse deterministically before any block runs.
+
+## Hypotheses or required outcomes
+
+- One fill rule serves CAF-XMOD, cycles, and static constructors: the
+  linker fills statics-array slots after all instances exist, in one pass
+  inside `link()`, also under `--link-only` (XS-OD-1).
+- Link holders obey the XR-6 contract (RTS-owned factory or claimed
+  publish; synthetic `Info`; every holder `INDIRECTION` with a `Con`
+  payload after link; holders never registered as CAFs).
+- `reallyUnsafePtrEquality#` and `makeStableName#` unwrap link holders
+  first, so results through a linked constructor cycle match native
+  exactly (XS-OD-3; no classified-divergence filing for this rule).
+- One program links per JVM; tests that link repeatedly use a fresh
+  registry per link (EV-3 decision in Erratum 1).
+- Repeated links of the same inputs produce identical `Info` tables and
+  byte-identical refusal text; SCC discovery never depends on `HashMap`
+  iteration order.
+
+## Pre-execution reconciliation gate
+
+- ADR 0016 accepted and pinned; Erratum 1 (EV-2/EV-3/EV-5/EV-6) landed and
+  re-pinned in the same batch.
+- CAF-XMOD, CX-123 follow-ups, TL-9 fix, and H2A integrated (dispatch
+  order CAF-XMOD → TL-9 → X-statics holds).
+- The `<init>` bytecode scan slice is green before any X-statics code
+  starts (EV-7 ordering).
+- The CafRegistry test-seam slice is green before X-cycle's repeated-link
+  determinism test runs (EV-3 ordering).
+- q1–q15 oracle values re-captured with the tool on the pinned oracle by
+  each WP; the WP ships every new fixture failing-first.
+
+## Non-goals
+
+- The X0 frontend panic fix and library JSTG production (prerequisite
+  slice, not this rule).
+- The X-roots slice (RTS root set, CP-2 retirement, piped-Hello output).
+- The M4 ABI-hash gate (protected JSTG schema matter, separate amendment
+  if any).
+- `foreign import prim` / RTS-intrinsic `ccall` policy (still open).
+- Build-model and platform-profile changes (operator decision items 3–4).
+- Cross-module constructor cycles: refused as target-defined behaviour
+  until Goal 0006 static closures (SCC-D3), re-measured after X0.
+- A REPL or multi-program host: one-program-per-JVM is the documented
+  target-defined constraint; per-Linker registries wait for an ADR.
+- EV-8 dead-arm cleanup beyond delete-or-annotate in the follow-on slice.
+
+## Protected surfaces
+
+- Accepted ADR bodies (`docs/adr/0012-*` byte-identical audit trail;
+  ADR 0013; ADR 0016 plus Erratum 1) and their freeze pins.
+- The ADR 0017 draft area (out of scope; stay clear).
+- Native oracle expected outputs, thresholds, and normalizers
+  (INV-TEST-001/003: never weakened to make a gate pass).
+- Frozen Goal 0005–0007 corpora and the Goal 0006 share fixtures.
+- Review-state tests and the `review-1851` clock baseline.
+
+## Deliverables
+
+- X-statics code WP: XS-OD-2 holder linking, XR-6 contract enforcement,
+  XS-OD-3 primop unwrap, no-ENTER-elision check, q1–q15 differentials.
+- X-cycle code WP: SCC plan/instance linking, `fillCafs` extension with
+  no second pass, `<init>` bytecode scan with planted controls, SelfCheck
+  inversion (SCC-D1) with replacement negative, determinism and RC-10
+  probes.
+- CafRegistry slice: `resetForTest` test-seam contract, multi-link
+  collision tests, X-cycle determinism-test support.
+- Census re-measure after X0 (SCC-D3: supported intra-module cycles
+  counted separately).
+- Completion record listing every EV item closed or still open.
+
+## Implementation sequence
+
+1. `<init>` bytecode scan with planted controls (X-cycle scope, EV-7).
+   Lands first; no X-statics code starts before it is green.
+2. X-statics code WP (after H2A): holders, XS-OD-3 unwrap (failing-first
+   `primops/**` change serialised with the family freeze), the
+   no-ENTER-elision check, q1–q15.
+3. CafRegistry test-seam slice (EV-3 code plan in Erratum 1): seam
+   contract, fresh-registry-per-link tests, collision cases. Green before
+   the X-cycle determinism test.
+4. X-cycle code WP: SCC linking, single-pass `fillCafs` extension,
+   SelfCheck inversion with replacement negative, determinism and RC-10
+   probes, `hs-boot` positives and refusal negatives.
+5. Census re-measure after X0; EV-8 dead-arm delete-or-annotate.
+6. EV-6 ADR 0012 forward pointer: governor-owned (ADR 0012 stays
+   byte-identical); not a code WP.
+
+## Multi-agent decomposition
+
+File-disjoint WPs under ADR 0014. `Linker.java` (`fillCafs`) is touched
+by both the X-statics and X-cycle WPs, so those two extensions are
+serialised in one slice or the coordinator owns that file; never
+parallelise across the unfrozen fill. Single owners for the primop unwrap,
+the bytecode scan, and the registry seam. No WP edits oracle expected
+outputs, thresholds, pins, accepted ADR bodies, or the ADR 0017 draft
+area. Up to six write agents; pre-review before READY per the governor.
+
+## Acceptance criteria
+
+ADR 0016 §6 as amended by Erratum 1 (XS-OD-3 supersedes the §6
+classify-instead-of-implement sentence for tail identity):
+
+1. The user `hs-boot` cycle links and runs against the native
+   differential; the harness passes `.hs-boot` to the driver.
+2. A cyclic module pair modelled on the `Err`/`Exception` shape links and
+   runs a differential that reaches `error`.
+3. A three-module cycle links; a self-import links via a
+   synthetic-manifest test.
+4. P1 cross-module CAF links and prints native parity (CAF-XMOD slice,
+   green before X-cycle); a boot-exported CAF modelled on
+   `divZeroException` resolves inside its SCC instead of staying `null`.
+5. An SCC with a missing identity, a kind/arity/reps mismatch across the
+   cycle edge (tampered-manifest P2b, both sides quoted), or a reachable
+   refused binding refuses, naming the exact module and binding.
+6. A cross-unit SCC refuses with `cross-unit module cycle through …` and
+   a deterministic member list; repeated links give byte-identical text.
+7. A cross-module constructor cycle via `hs-boot` still refuses under §7
+   as target-defined behaviour.
+8. Intra-module constructor cycles link: `xs = Cons 5# xs` prints `15`,
+   `xs = 1 : xs` prints `7`, the `numberToFixed_xs` shape prints `12`,
+   each at `-O0` and `-O1` against the native differential; q9
+   (`reallyUnsafePtrEquality#` tail vs whole, native `1`/`1`) and q12
+   (review probe, native `3`/`3`) are positives with exact parity.
+9. `SelfCheck.java:452-457` inverts to "links" (SCC-D1, authorised by ADR
+   0016 acceptance) with a replacement negative in the same commit: the
+   same cycle with an arity mismatch on the back edge still refuses.
+10. The `<init>` bytecode scan asserts the §2 item-3 invariant for every
+    generated constructor, with a planted control per form that the scan
+    must catch; no ENTER is elided on strictness or tag evidence while
+    link holders exist.
+11. SCC discovery is seeded from the entry with members sorted; repeated
+    links of the same cyclic inputs produce identical `Info` tables and
+    byte-identical refusal text (no ordering-insensitive comparison).
+12. A long import chain ending in a large SCC links without Java-stack
+    growth (`-Xss256k` probe; RC-10 preserved).
+13. Multi-link tests use a fresh registry per link; the collision cases
+    from the review (same unit/module/CAF identity linked twice) get
+    fresh cells per link with native parity each time.
+14. No CRITICAL/HIGH from the Goal 0025 adversarial completion review
+    remains open; EV-2/EV-3/EV-5/EV-6/EV-7/EV-8 are closed or recorded
+    with an owner.
+
+## Test and evidence matrix
+
+| Criterion | Test shape | Evidence |
+|---|---|---|
+| 1–3 (§6 positives) | failing-first e2e differentials vs pinned GHC | native/JVM transcripts, seeds |
+| 4 (CAF) | P1 failing-first plus intra-SCC CAF case | `CafProbe` aliasing, share fixtures |
+| 5–7 (§6 negatives) | refusal tests quoting both sides | byte-identical refusal text |
+| 8 (XS-OD-2/3) | q1–q15 differentials at `-O0`/`-O1`, q9/q12 positives | recaptured oracle values |
+| 9 (Hello-gate) | inverted SelfCheck plus replacement negative | same-commit pair |
+| 10 (invariants) | `<init>` scan with planted controls; ENTER check | mutant kills |
+| 11–12 (determinism/stack) | repeated-link comparison; `-Xss256k` probe | identical tables, flat stack |
+| 13 (registry) | fresh-per-link and collision tests | distinct cells, parity |
+| 14 (review) | fresh adversarial completion review | finding ledger, all closed |
+
+## Resource budget
+
+Per `docs/operations/RESOURCE-BUDGETS.md`. Offline derivations only; one
+heavy gate at a time; every run under `timeout` at or below 600s. A
+hard-cap breach stops the WP for investigation, never for a waiver.
+
+## Escalation and stop conditions
+
+Two failed attempts for the same linking reason → STOP and adversarial
+redesign. A residual XS-OD-3 divergence is a defect, never a classified
+filing — escalate to the operator. Never weaken an oracle, threshold, or
+normalizer (INV-TEST-003). A red freeze pin stops the batch until the pin
+and the normative edit land together.
+
+## Commit plan
+
+One failing-first slice per WP in implementation-sequence order; freeze
+re-pins land in the same batch as their normative edits; governor
+integrates tip-exact with a verdict each. Small, coherent, buildable
+commits authored by the owner with no tool attribution.
+
+## Completion record
+
+- **Outcome:** pending
+- **Prerequisite commits/artifacts verified:** pending
+- **Initial commit:** pending
+- **Final commit:** pending
+- **Commits:** pending
+- **Delegated runs and review status:** pending
+- **Exact commands/results:** pending
+- **Positive/negative/regression/differential tests:** pending
+- **Artifact/source/profile hashes:** pending
+- **CPU/RSS/disk/process/model use:** pending
+- **Defects and permanent regressions:** pending
+- **Architecture/security review:** pending
+- **Target-defined behavior introduced:** pending
+- **Remaining uncertainty:** pending
+- **Next permitted goal:** pending
