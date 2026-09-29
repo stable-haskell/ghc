@@ -325,6 +325,45 @@ class Runner:
         return rc, out, err, (out_master if master != -1 else None)
 
 
+    def run_gated_pty_stdin(
+        self,
+        argv: list[str],
+        env=None,
+        timeout: int = 60,
+    ) -> tuple[int, bytes, bytes, bytes]:
+        """Gated probe run with pty stdin; stdout/stderr piped.
+
+        Writes b"hello\\n" to the pty master (it sits in the slave
+        input queue; the probe only polls), reads the one-line gate on
+        stderr, then drains stdout to EOF. Returns (rc, gate, out,
+        rest). Mirrors DeviceCheck forkGated line for line.
+        """
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env if env is not None else self.env(),
+            close_fds=True,
+        )
+        os.close(slave)
+        assert proc.stderr is not None and proc.stdout is not None
+        os.write(master, b"hello\n")
+        try:
+            gate = proc.stderr.readline()
+            out = proc.stdout.read()
+            try:
+                rc = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise AssertionError(f"gated timed out: {argv}")
+            rest = proc.stderr.read()
+        finally:
+            os.close(master)
+        return rc, gate, out, rest
+
+
 class ProbeBed:
     """Module-singleton bed: oracle GHC, Java, and build-once native probes."""
 
@@ -671,6 +710,29 @@ class WriteDifferential(DifferentialBase):
                 self.assertEqual(werr, b"")
                 self.assertEqual(reader.returncode, 0)
                 self.assertEqual(rerr, b"")
+
+
+    def test_lock_wait_interrupt_pty_stdin_readable(self) -> None:
+        # DV3F3-1: the lock-wait reproducer with pty stdin. Same probe
+        # as the DeviceCheck gated check (A fills the stdout pipe, B is
+        # interrupted while BLOCKED on the channel monitor, the parent
+        # drains after the "blocked" gate): fd 1 survives (B's and
+        # main's bytes land) and the pty stdin stays readable (ready=1
+        # with "hello" queued on the master). Java-only (no C
+        # counterpart for a JVM monitor shape): one run, no levels.
+        env = self.runner.env()
+        rc, gate, out, rest = self.runner.run_gated_pty_stdin(
+            [self.java, "-Xmx1g", "-cp", self.cp,
+             "ghcjvm.rts.DeviceCheck", "probe", "write-lock-interrupt"],
+            env=env,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(gate, b"blocked\n")
+        self.assertEqual(out, b"A" * 262144 + b"B\n" + b"M\n")
+        self.assertEqual(
+            rest,
+            b"A=262144 B=2 eB=0 bstate=BLOCKED flag=1 main-w3=2 main-e=0 ready=1\n",
+        )
 
 
 class IsattyDifferential(DifferentialBase):

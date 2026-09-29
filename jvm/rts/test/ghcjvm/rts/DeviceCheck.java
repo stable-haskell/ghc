@@ -57,6 +57,7 @@ public final class DeviceCheck {
     writeNative();
     writeErrnos();
     writeInterrupt();
+    writeLockInterrupt();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -423,6 +424,35 @@ public final class DeviceCheck {
     check("write: interrupted thread still writes (PollThenWrite w1/w2/main-w3)",
         f.rc == 0 && expectOut.equals(f.stdout()) && expectErr.equals(f.stderr()),
         "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
+  }
+
+  // ---- write under an interrupt that lands while BLOCKED on the channel monitor (DV3F3-1) ----
+
+  private static void writeLockInterrupt() throws Exception {
+    // B blocks entering synchronized (OUT) behind A's 256 KiB fill of the
+    // undrained stdout pipe, and is interrupted there: the flag lands
+    // AFTER a pre-entry clear ran, so the old code closes the channel on
+    // entry (B=-1, fd 1 dead process-wide, main-w3=-1). The fixed code
+    // clears inside the monitor, so B's bytes and main's land; stdin (a
+    // data pipe) stays readable (ready=1). The parent drains stdout only
+    // after the "blocked" gate line on stderr, which makes the BLOCKED
+    // wait deterministic: A cannot finish before the gate.
+    Gated g = forkGated(ForkStdin.DATA_PIPE, "probe", "write-lock-interrupt");
+    byte[] wantOut = new byte[262144 + 4];
+    Arrays.fill(wantOut, 0, 262144, (byte) 'A');
+    wantOut[262144] = 'B';
+    wantOut[262145] = '\n';
+    wantOut[262146] = 'M';
+    wantOut[262147] = '\n';
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String wantReport =
+        "A=262144 B=2 eB=0 bstate=BLOCKED flag=1 main-w3=2 main-e=0 ready=1\n";
+    check("write: lock-wait interrupt still writes (B BLOCKED, main-w3, stdin ready)",
+        g.rc() == 0 && "blocked".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length + " out=" + quoted(g.stdout())
+            + " report=" + quoted(g.report()));
   }
 
   // ---- isatty ----
@@ -852,6 +882,81 @@ public final class DeviceCheck {
     return new Forked(p.exitValue(), Files.readAllBytes(outFile), Files.readAllBytes(errFile));
   }
 
+  /** A gated probe run: the stderr gate line, stdout bytes, stderr rest. */
+  private record Gated(int rc, String gate, byte[] stdoutBytes, byte[] stderrRest) {
+    String stdout() {
+      return new String(stdoutBytes, StandardCharsets.UTF_8);
+    }
+
+    String report() {
+      return new String(stderrRest, StandardCharsets.UTF_8);
+    }
+  }
+
+  /**
+   * Like {@link #fork}, but the probe's stdout is a pipe the parent
+   * drains only after reading one gate line on stderr. The probe prints
+   * the gate once its BLOCKED/interrupted shape is established, so the
+   * drain (which unblocks the lock holder) cannot release the monitor
+   * early. A watchdog bounds the gate wait and the drain: a child that
+   * never prints its gate is destroyed and fails loudly instead of
+   * hanging the harness.
+   */
+  private static Gated forkGated(ForkStdin stdin, String... args) throws Exception {
+    String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(java);
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.DeviceCheck");
+    cmd.addAll(List.of(args));
+    ProcessBuilder pb = new ProcessBuilder(cmd);
+    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+    pb.redirectError(ProcessBuilder.Redirect.PIPE);
+    if (stdin == ForkStdin.DEVNULL) {
+      pb.redirectInput(new File("/dev/null"));
+    } else {
+      pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+    }
+    Process p = pb.start();
+    if (stdin == ForkStdin.DATA_PIPE) {
+      p.getOutputStream().write("hello\n".getBytes(StandardCharsets.UTF_8));
+      p.getOutputStream().close();
+    }
+    Thread watchdog = new Thread(() -> {
+      try {
+        Thread.sleep(60000);
+      } catch (InterruptedException e) {
+        return;
+      }
+      p.destroyForcibly();
+    });
+    watchdog.setDaemon(true);
+    watchdog.start();
+    try {
+      // The gate line arrives before any drain: read it byte by byte so
+      // no report byte is consumed early.
+      ByteArrayOutputStream gate = new ByteArrayOutputStream();
+      int b;
+      while ((b = p.getErrorStream().read()) != -1 && b != '\n') {
+        gate.write(b);
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      byte[] rest = p.getErrorStream().readAllBytes();
+      if (!exited) {
+        p.destroyForcibly();
+        throw new IllegalStateException("probe timed out: " + List.of(args));
+      }
+      if (stdin == ForkStdin.EMPTY_PIPE) {
+        p.getOutputStream().close();
+      }
+      return new Gated(p.exitValue(), gate.toString(StandardCharsets.UTF_8), out, rest);
+    } finally {
+      watchdog.interrupt();
+    }
+  }
+
   private static String quoted(String s) {
     if (s == null) {
       return "null";
@@ -864,7 +969,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|isatty|isatty-interrupt|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|isatty|isatty-interrupt|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -873,6 +978,7 @@ public final class DeviceCheck {
       case "write-broken" -> probeWriteBroken();
       case "write-partial" -> probeWritePartial();
       case "write-interrupt" -> probeWriteInterrupt();
+      case "write-lock-interrupt" -> probeWriteLockInterrupt();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "fdready" -> probeFdready();
@@ -1009,6 +1115,75 @@ public final class DeviceCheck {
         + " w2=" + w2.get() + " e2=" + e2.get()
         + " flag=" + (flag.get() ? 1 : 0)
         + " main-w3=" + w3 + " main-e3=" + e3);
+    System.err.flush();
+  }
+
+  /**
+   * The DV3F3-1 shape: A fills the undrained stdout pipe and blocks
+   * holding the OUT monitor; B blocks on monitor entry, is interrupted
+   * there (the flag lands AFTER any pre-entry clear), and writes once
+   * the parent drains the pipe; main writes last. Markers go to fd 1;
+   * the gate ("blocked") and the report go to stderr. stdin is a data
+   * pipe, so the closing read-poll proves fd 0 stayed readable.
+   * Capture-then-print, like the write-broken and write-partial probes.
+   */
+  private static void probeWriteLockInterrupt() throws Exception {
+    byte[] big = new byte[262144];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrA = Addr.staticBytes(big);
+    AtomicLong aRet = new AtomicLong(-99L);
+    Thread a = new Thread(() -> aRet.set(DeviceWrite.write(1L, addrA, big.length)));
+    AtomicLong bRet = new AtomicLong(-99L);
+    AtomicInteger bErr = new AtomicInteger(-99);
+    AtomicBoolean bFlag = new AtomicBoolean(false);
+    Thread b = new Thread(() -> {
+      Addr addrB = Addr.staticBytes(new byte[] {'B', '\n'});
+      bRet.set(DeviceWrite.write(1L, addrB, 2L));
+      bErr.set(DeviceErrno.get());
+      bFlag.set(Thread.currentThread().isInterrupted());
+    });
+    a.start();
+    Thread.sleep(200);
+    b.start();
+    boolean blocked = false;
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      Thread.State st = b.getState();
+      if (st == Thread.State.BLOCKED) {
+        blocked = true;
+        break;
+      }
+      if (st == Thread.State.TERMINATED) {
+        break;
+      }
+      Thread.sleep(10);
+    }
+    if (!blocked) {
+      // B never waited on the monitor (A was too slow): not the repro
+      // shape. The parent drains after any gate line, so A still
+      // finishes and the child exits; the gate mismatch fails loudly.
+      System.err.println("noblock bstate=" + b.getState() + " bret=" + bRet.get());
+      System.err.flush();
+      a.join(15000);
+      b.join(15000);
+      return;
+    }
+    b.interrupt();
+    // Still BLOCKED: the parent drains only after the gate, so A still
+    // holds the monitor here. The interrupt therefore landed during the
+    // monitor wait, not before entry or during the write.
+    String bstate = b.getState().name();
+    System.err.println("blocked");
+    System.err.flush();
+    a.join(15000);
+    b.join(15000);
+    Addr addrM = Addr.staticBytes(new byte[] {'M', '\n'});
+    long w3 = DeviceWrite.write(1L, addrM, 2L);
+    int e3 = DeviceErrno.get();
+    long ready = DevicePoll.ready(0L, 0L, 0L, 0L);
+    System.err.println("A=" + aRet.get() + " B=" + bRet.get() + " eB=" + bErr.get()
+        + " bstate=" + bstate + " flag=" + (bFlag.get() ? 1 : 0)
+        + " main-w3=" + w3 + " main-e=" + e3 + " ready=" + ready);
     System.err.flush();
   }
 
