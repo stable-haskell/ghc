@@ -4,14 +4,20 @@
 - **Kind:** dated decision note supplementing accepted ADR 0013. Not a new
   ADR; it records the W1.7-R3 follow-up semantics decisions against ADR
   0013 §3 (memory-order table) and the Goal 0006 freeze.
+- **Fix tip (2026-09-29):** the W1.7-R3-FIX verdict items R3-1/R3-2/R3-3/
+  R3-5/R3-6 are recorded inline below; R3-4 stays a residual, R3-7 a known
+  litmus gap (§5). R3-8 Makefile wiring is the governor's batch commit.
 - **Scope:** `jvm/rts/src/ghcjvm/rts/Thunk.java` (sole-owned) plus two
   disclosed minimal touches outside ownership (`ThunkUpdate.java` 1 site,
-  `SelfCheck.java` 1 expectation), each severable; see §6.
+  extended once by R3-2 for `STACK_OVERFLOW`; `SelfCheck.java` 1
+  expectation), each severable; see §6.
 - **Checks:** `BlackholeRaiseShareCheck` (W7-3),
   `BlackholeApStackReentryCheck` (W7-2), `BlackholeLoopCheck` (LOW-1),
-  `ThunkCancelCheck` (LOW-2), `ThunkPublishOrderCheck` (m7),
-  `RevertSpillCheck` (m9). All failing-first; see the W1.7-R3 READY draft
-  for transcripts.
+  `ThunkCancelCheck` (LOW-2, 12 cases incl. the R3-1 retention pair),
+  `ThunkPublishOrderCheck` (m7, real race test since R3-3),
+  `RevertSpillCheck` (m9), `BlackholeStackOverflowCheck` (R3-2, 8 cases).
+  All failing-first; see the W1.7-R3 and W1.7-R3-FIX READY drafts for
+  transcripts.
 
 ## 1. W7-3 — synchronous failure updates with a re-raise closure
 
@@ -24,6 +30,23 @@ re-raise the same `HsException`.
 **Mechanism.** `Thunk.publishRaise` publishes `INDIRECTION` over a
 `RaiseClosure` holding the exception; `enterIndirectee` raises it via
 `Fiber.raise`. `ThunkUpdate.unwind` calls `publishRaise(f.raised)`.
+
+**R3-2 exception: `STACK_OVERFLOW` reverts.** `Fiber.reserve` raises
+`STACK_OVERFLOW` synchronously here, but GHC delivers stack overflow
+asynchronously (`throwToSelf`, pinned `rts/Threads.c:579`) and freezes
+each updatee as an AP_STACK; only true synchronous raises get
+`stg_raise` (`rts/Schedule.c:3063-3081`). Routing our synchronous
+overflow through `publishRaise` permanently poisoned every thunk under
+evaluation (reviewer P2: re-force re-raised instead of yielding the
+value). The fix tip reverts on `STACK_OVERFLOW` (base behavior: overflow
+is caught, re-forcing with more stack re-runs the body). A
+`ThunkUpdate`-local async freeze is unsound — frames above the
+`<update>` are already sync-popped when `unwind` runs, so the frozen
+chunk would resume without its continuation — and sound freezing needs
+origin routing outside R3 ownership. `<<loop>>` is likewise synchronous
+here but asynchronous in GHC (`resurrectThreads`,
+`rts/Schedule.c:3341-3343`); there the observable result is the same
+(LoopTwice `77` on both sides), so no behavior change. See §3.
 
 **Non-changes.** Owner *death* (fault / uncaught Java exception) still
 reverts via `Fiber.revertOwnedBlackholes` — there is no GHC analogue for
@@ -46,13 +69,27 @@ computation therefore updates the thunk with the value: a second force —
 same fiber included — and forcing the inner thunk after the outer share
 the value. Both updatees end up indirecting to their values.
 
-**Residual (follow-up, needs `ApStack.java` ownership).** Concurrent
-double entry (two fibers forcing one packaged thunk before either
-completes) still faults `ApStack entered twice` on the `entered` flag,
-and a resumed computation that re-enters its own suspended thunk faults
-the same way (unchanged from base — no regression). GHC duplicates the
-work instead. Lifting the flag needs the `ApStack` owner to allow
-re-entry; out of R3 scope.
+**GHC blackholes AP_STACK on entry (R3-5 correction).** The R3 draft
+claimed GHC "duplicates the work instead" — false. GHC eagerly
+blackholes: `stg_AP_STACK` CASes the closure to WHITEHOLE (losers enter
+the white hole and block), then release-publishes an EAGER_BLACKHOLE
+owned by the entering TSO, and only then pushes the update frame
+(pinned `rts/Apply.cmm:686-698`; *"It is imperative that we blackhole
+lest we may duplicate computation which must not be duplicated"*; Note
+`[AP_STACKs must be eagerly blackholed]`). Our entry does the update
+push without the blackholing CAS.
+
+**Residual R3-4 (follow-up, needs the claim design).** Concurrent double
+entry is still unguarded: two fibers can both push UPDATE frames and run
+the same frames; the `entered` flag is a plain `boolean` with no
+happens-before edge, so the loser faults `ApStack entered twice` on the
+observed interleavings but silent double execution is possible (a
+noDuplicate violation). A resumed computation that re-enters its own
+suspended thunk faults the same way instead of raising `<<loop>>`
+(unchanged from base — no regression). The GHC-faithful fix is to claim
+the thunk on ApStack entry (CAS to BLACKHOLE with owner); that also
+closes the re-publication ordering gap (§5) and turns self-re-entry
+into `<<loop>>`. Not in this tip.
 
 ## 3. LOW-1 — self black-hole entry raises `<<loop>>`
 
@@ -60,18 +97,28 @@ re-entry; out of R3 scope.
 NonTermination (`HsException(USER, RtsExceptions.nonTermination())`)
 instead of parking forever. Caught, the handler runs (compiled
 `LoopSelf` prints 7 like native); uncaught, the fiber faults with the
-raise pending and `TopHandler` reports exit 1.
+raise pending and `TopHandler` reports exit 1. `<<loop>>` is raised
+synchronously here; GHC resurrects the threads asynchronously
+(`rts/Schedule.c:3341-3343`). The observable result matches (LoopTwice
+`77` both sides), so the sync/async difference is recorded, not fixed.
 
 **Mechanism.** `Thunk` records the claiming fiber (`owner`, set after a
-won claim CAS, cleared before each publishing release store and after a
-won revert CAS). `parkWaiter` raises when `owner == f` after the
+won claim CAS, cleared before each publishing release store and before a
+revert CAS — R3-6). `parkWaiter` raises when `owner == f` after the
 under-lock state recheck confirms `BLACKHOLE`.
 
 **Visibility.** A stale null owner only parks another fiber (the safe
-default); the owner always observes its own claim on its carrier, and
-every carrier switch goes through `RtsLock`, which hands off the
-publish/revert clears. A stale non-null owner equal to the entering
-fiber would need a missed own-publish, impossible under that handoff.
+default); a stale non-null owner can never equal the entering fiber
+(`owner = f` is written only by `f` itself after its own won claim CAS,
+so any other value differs from the reader). The owner always observes
+its own claim on its carrier, and a fiber migrates carriers only via the
+block → inbox → wake-apply → run-queue chain, every step of which holds
+`RtsLock` (`Scheduler.block`, `Scheduler.postToOwner`,
+`Scheduler.applyWake`, `Scheduler.ready`; `Scheduler.java:217-223`,
+`263-279`, `318-343`, `133-157`; the class doc states the lock guards
+inbox append, run-queue and wait-queue mutation). That chain hands off
+the claim write and the publish/revert clears. Boundary: a future
+lock-free carrier hand-off must re-establish this handoff (INV-RTS-004).
 `tryClaimForTest` records no owner (test-only claim); self-detection
 needs a real `enter`.
 
@@ -83,23 +130,30 @@ did not complete"). Hand-planted harness pins (`blockedOn` without a
 link, DO-6/TD-6) still report `REMOVED`; linked-waiter `REMOVED` is
 unchanged.
 
-**Mechanism.** `postWake` records scheduler-path wakes in a lazily
-allocated `IdentityHashMap<Fiber, WaitEdge>` under `RtsLock`; `cancel`
-returns `LOST` on an entry match (a null token matches any in-flight
-wake for the fiber); `link` drops the fiber's record on re-park (a fiber
-parks only from `RUNNING`, so any earlier wake was consumed). The
-scheduler-direct path completes synchronously and needs no record.
-Records die with their thunk and are cleared on re-park; no new root
-kind (still `BLACK_HOLE` edges only).
+**Mechanism (R3-1 stateless; the map is gone).** `cancel` detects a
+posted-but-unapplied scheduler wake from fiber state itself: after a
+failed unlink, `LOST` when `fiber.blockedOn == this &&
+fiber.waitToken != null && (token == null || fiber.waitToken ==
+token)`. A real park always sets `waitToken` and is only unlinked by a
+wake or a won cancel; hand pins set no token, so they still reach the
+`REMOVED` arm. The R3 `IdentityHashMap<Fiber, WaitEdge>` in `postWake`
+is deleted: entries were dropped only on re-park, but a publish is
+terminal, so no waiter ever re-parked — a long-lived shared thunk kept
+every waiter fiber (and its stack's references) forever (reviewer P1:
+50/50 retained; a later cancel of a finished fiber reported stale
+LOST). No per-fiber record is retained now; no new root kind (still
+`BLACK_HOLE` edges only). The scheduler-direct path completes
+synchronously and needs no record, as before.
 
 ## 5. Ordering-table deltas (ADR 0013 §3)
 
 | Location | Rule |
 |---|---|
-| `Thunk.owner` | Plain; set after won claim CAS, cleared before publishing release / after won revert CAS. Safe default on staleness (§3). |
-| `Thunk.wakesInFlight` | Guarded by `RtsLock`; record in `postWake`, read in `cancel`, clear in `link` (§4). |
+| `Thunk.owner` | Plain; set after won claim CAS, cleared before publishing release / before revert CAS (R3-6 — a late null after the CAS could erase a new claimer's owner). Safe default on staleness (§3). |
+| `Thunk.cancel` LOST check | Stateless: plain reads of `fiber.blockedOn`/`waitToken` under `RtsLock`; no retained per-fiber record (R3-1; the `wakesInFlight` map is deleted) (§4). |
 | `RaiseClosure` payload | Plain write under the publishing release store, same as a value payload; entered via acquire. |
-| `PublishGateForTest` | Test-only. One volatile read per `publish` when disarmed; armed only by `ThunkPublishOrderCheck`. M7 litmus plant in the ADR 0013 §5 style (the lost-wakeup window is too narrow for stress). |
+| `publish` hot path | No test hook (R3-3: the `PublishGateForTest` volatile read is removed from production; m7 is killed by a real bounded race test, `ThunkPublishOrderCheck`). The remaining plants (`tryClaimForTest`, `plantPublishStateBeforePayload`) are separate methods, never on a production path. |
+| ApStack re-publication | The final `publish` over an `INDIRECTION(ApStack)` thunk is a plain `payload` store with no release/acquire pairing against the earlier ApStack publication (R3-4(iii)). Safe today only for final-field payloads (`Con`, `Pap`, `RaiseClosure`); a `Thunk` payload (non-final fields) has no happens-before edge. Closed by the R3-4 entry claim. |
 
 No other row changes. `Fiber`/`Scheduler`/`AsyncUnwind` untouched.
 
@@ -113,10 +167,13 @@ other change):
    `revertBlackhole()` (null raise keeps revert). The sync-unwind call
    site lives in this file; no `Thunk.java`-local change can reach it,
    and changing `revertBlackhole` itself would corrupt the BH-1
-   owner-death path and its pinned checks.
+   owner-death path and its pinned checks. R3-2 extends this same site:
+   `STACK_OVERFLOW` keeps the old revert (GHC-faithful async shape is
+   out of ownership; see §1). No new file touched.
 2. `SelfCheck.java`: the `update: unwind reverts the black hole` case
    encoded the pre-W7-3 behavior; it now expects the re-raise closure
-   (still `FAULT` uncaught). Same check count (e2e 194 holds).
+   (still `FAULT` uncaught). Same check count (e2e 194 holds). Untouched
+   by the fix tip.
 
 (R2 precedent: minimal touches to files on neither the owned nor the
 read-only list, disclosed; W7-9.)
