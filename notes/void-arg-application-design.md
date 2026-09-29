@@ -3,7 +3,11 @@
 
 Status: DRAFT skeleton. Authority: verdict `VOID-ARG-APPLY-56e2c3e3.md`
 (DO-NOT-INTEGRATE) over review `VOID-ARG-APPLY-56e2c3e3-REVIEW.md`.
-Prose + tables only; no code, no fixtures, no pins.
+Revision authority: verdict `VOID-ARG-DESIGN-NOTE-0926e4f1.md`
+(ACCEPT-WITH-REVISIONS) over review
+`VOID-ARG-DESIGN-NOTE-0926e4f1-REVIEW.md` (VN-3..VN-11) + operator
+`OPERATOR-DECISION-VOID-ARITY-2026-09-29.md`. Prose + tables +
+committed probe fixtures; no product code, no pins.
 
 ## VD-1: Arity counting rule (void formals count)
 
@@ -286,12 +290,18 @@ probe, `FC-2`) or `:1954-1969` (`FC-5`, `FC-6`) needs the explicit
 governor decision VA-3 names (INV-TEST-003); it must not be a silent
 edit. `FC-1: void surplus interns nothing` (`:1859-1860`) never flips.
 
+Units (VN-11): the flip table counts *bindings* (159 = 86 + 73; 41;
+46 upper bound), while the HELLO motivation counts *call sites* (59
+known + 237 unknown, verdict 6eb55b03). These are different units.
+The code WP recount (OQ-3) tabulates both, per refusal site
+(`:1360`, `:1411`, `:1417`), on its own base.
+
 | Shape (VD-2) | Refusals flipping | New negative gained |
 |---|---|---|
 | unknown function (lane then trailing void) | the 41 VA-1-shape bindings of the 73; `FAct.u` link refusal (`CompilerAbiCheck.java:1886-1892`) | void step applied to evaluated data faults `apply of void# to a non-function value` (committed fault test); `iu`/`ifk` return the action unrun — effect counter 0 before, 7 + count 1 after one run (VD-4) |
 | over-saturated (void in surplus) | the known-oversat-with-void-surplus subset of the 73 (inside the 32 outside the 41; exact count OQ-3); `FC-1` g/entry (`:1849-1863`), `FC-2` h (`:1902-1904`), `FC-5`/`FC-6` where oversat | surplus-void frame onto evaluated data faults with the same named reason; per-binding reason check (CF8-2 fix) stays — a flip that moves a refusal to another binding without the value proof fails |
-| known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1120-1126`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) |
-| undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | lane actual applied to a void-pending PAP faults named (shape mismatch); `pu` returns a PAP and `(pu n) void#` = 7 (VD-4) |
+| known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1181`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) |
+| undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | `pu` returns a PAP and `(pu n) void#` = 7 (VD-4). No shape-mismatch negative: GHC has no per-formal void bitmap (its arity counts voids, `fun_type` omits them — VD-4b), so a "lane actual onto void-pending PAP faults" test has no native basis and is dropped (VN-10) |
 | PAP awaiting only voids, all-void unknown apply | the 86 all-void refusals (separate count, CF8-3), when `Apply.applyVoid` on a 1-void PAP lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason |
 | void step meets THUNK / data | no direct refusal count | the named fault *is* the negative, shared by every row above; OQ-1/OQ-2 settle its exact scope |
 
@@ -429,6 +439,18 @@ three rows through `Codegen.enterNullary` and
 not returned unrun. Master behavior is the unrun return (VD-2
 case (a)).
 
+## VD-4d: Acceptance-hook index (VN-9)
+
+- `mv`/`lv`/`tv`/`iv`: rows in VD-4 with 9.14 native values.
+- `catch#`-handler probe (VD-1b): handler `\e s -> …` runs
+  exactly once, effect counted. New JVM-side probe, S1.
+- `uk` tail-position and non-tail variants: `genericApply`'s Tail
+  and non-Tail branches differ (`Codegen.java:1419-1445`), so the
+  code WP commits both JVM variants. Both share the `uk` native
+  value 7 — the distinction is JVM-codegen-internal, with no
+  native analogue (inference, not a second differential).
+- `IO (IO a)`: covered by `iu`, subject to the VD-4b revision.
+
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
 CF8-1 (`CODEGEN-FAILCLOSED-8488dae3-REVIEW.md`, pre-existing HIGH) is
@@ -470,39 +492,77 @@ ADR (OQ-5).
 
 ## ADR impact
 
-No accepted ADR changes. The lanes-only runtime count lives in code
-and comments (`Pap.java:105-115`, `Codegen.java:1253-1257`), not in an
-ADR: the only `arity` statements under `docs/adr/` concern
-linker/interface kind-arity-reps checks (ADR 0010, 0012, 0016), which
-this note leaves untouched. No OD-A erratum text is drafted. The note
-recommends the operator commission a new void-arity ADR (not an
-erratum) settling VD-1 counting + VA-4 multi-void + the OQ-1/OQ-2
-scope below before the code WP lands, as the DNI review VA-4 already
-requires.
+A new void-arity ADR is required, and the operator has approved it
+(`OPERATOR-DECISION-VOID-ARITY-2026-09-29.md`): it refines ADR 0012
+§1 and ADR 0013 §4 (the lanes-only runtime count is a deviation in
+code/comments, not ADR text, so no erratum), settles VD-1 counting
++ VA-4 multi-void + the OQ scope below, and authorizes the RTS_ABI
+bump. Draft: `docs/adr/0017-void-arity-counting.md` (VR-2, this
+branch). No accepted ADR changes besides the refinement; no JSTG
+change and no `jstg_abi` bump.
 
-## Open questions for adversarial review
+## Open questions — adopted answers (review §"Open questions — disposition")
 
-- OQ-1 (blackholed-thunk behavior): when a void step meets a THUNK
-  already under evaluation by the same capability, does it block (GHC
-  blackhole semantics) or fault named? VD-2 case (a) covers
-  unevaluated thunks only. The code WP must pin one behavior with a
-  deterministic scheduler test.
-- OQ-2 (fault-vs-verifier-proof): is the void-to-data named fault
-  specified reachable behavior (committed negative test, kept
-  forever) or defense-in-depth unreachable (admission guarantees it,
-  test documents the guarantee)? Either way the fault stays in the
-  code; the review decides what the test proves.
-- OQ-3 (73-split recount): the 41/32 split and the 86 count were
-  measured on master `78c0a900`; this note's base is `a97dfe89` and
-  the per-site (`Codegen.java:1360` vs `:1417`) decomposition of the
-  32 is unmeasured. The code WP must recount on its own base and tabulate
-  per-site flips; this note claims no tighter split.
-- OQ-4 (`fk`/`ifk` cross-module acceptance): cross-module unknown
-  application has no native analogue (VD-4). Is a same-module JVM
-  probe plus a cross-module link-shape test sufficient, or must the
-  code WP commit the full cross-module `VCallee` fixtures? Review decides.
-- OQ-5 (multi-void ADR scope): VA-4 agrees multi-void partial
-  application needs the same ADR as VA-1/VA-2. Does the code WP land
-  the decrement-once-no-early-enter rule (VD-5c) in the same WP, or
-  refuse multi-void shapes until the ADR lands? Either is consistent
-  with this note; the review picks one.
+None of OQ-1…OQ-5 is a true operator decision; GHC's semantics
+settle each one. Adopted verbatim from the review:
+
+| OQ | Adopted answer |
+|---|---|
+| OQ-1 blackholed thunk | Not a void-specific question. The void step uses the lane-apply thunk path unchanged: push the void frame, then ENTER. Blackhole behaviour (block, or `NonTermination` on self-loop) belongs to `Thunk.enter` under Goal 0006/ADR 0013. Test: the void step on a thunk under evaluation by another fiber blocks and then resumes, like the existing lane-apply case (deterministic scheduler). |
+| OQ-2 fault vs proof | Defense in depth. GHC barfs, which is unreachable for well-typed STG. Reuse `Apply.asPap`'s existing `apply of non-function` path, or give it one void-specific name. Pin it with an RTS unit test on hand-built values. Label it "target-defined, unreachable from admitted GHC output". It is not a differential negative. |
+| OQ-3 recount | A mandatory WP step, not a question. Count per site and in both units (VN-11). |
+| OQ-4 cross-module `fk`/`ifk` | Commit both: the full cross-module JSTG fixtures (the DNI failure was observed there; reuse `VCallee`/`VAct`) and the same-shape native differential. Cross-module import resolves an `Info` from the defining module, so the arity field must travel in `Info` (VN-7). Test it. |
+| OQ-5 multi-void | Same WP (S1). Under VD-1, "decrement once, do not enter" is the natural behaviour. A refusal would need *extra* code. Native `mv=0,7,1` is the acceptance value. |
+
+True operator/governor decisions (review §"Open questions —
+disposition", decided or scoped as noted):
+
+- **(D1)** Commission and accept the void-arity ADR. Operator:
+  approved (`OPERATOR-DECISION-VOID-ARITY-2026-09-29.md` §1);
+  adversarial review of the ADR text counts as its event review
+  (OD-A). Recommend: yes, before S1.
+- **(D2)** Governor decision (INV-TEST-003/VA-3) letting S2–S4 flip
+  the committed `FC-1`/`CF-1`/`FC-2`/`FC-5`/`FC-6` refusal
+  assertions, each in the same commit as its value proof.
+  Recommend: yes, scoped per slice.
+- **(D3)** Accept the `RTS_ABI` bump and the all-jar byte change,
+  with a new byte-identity baseline. Operator: approved
+  (`OPERATOR-DECISION-VOID-ARITY-2026-09-29.md` §2). Recommend:
+  yes, recorded in S1.
+
+## Migration plan (review §"Migration plan", adopted verbatim)
+
+Recommended slice order; each slice failing-first on its own parent.
+
+1. **S1: count + RTS void steps (atomic).**
+   - Scope: `Info` formal arity; `Pap` RepArity plus `applyVoid`;
+     `Apply.applyVoid` with the thunk path; the marker-only void
+     `ApplyFrame`; `undersatPap` and local fun value arity; every
+     VN-3 site; `RTS_ABI` bump.
+   - Refusals: all master refusals stay (no flip).
+   - Tests:
+     - `pu`/`gu`/`ek`/`mv` (CF8-1 fixed; VA-2) plus the
+       handler-runs-once probe;
+     - VN-8 thunk-action probes;
+     - full existing `catch#`/`mask`/STM/conformance parity;
+     - a regression that no PAP has `arityLeft == 0`.
+2. **S2: flip `:1411` (all-void unknown, 86).**
+   - Probes: `entry = fident act realWorld#` (42), plus FC flips
+     under a governor decision.
+   - Negative: void onto evaluated data gives a named fault (RTS
+     unit test).
+3. **S3: flip `:1417` (mixed unknown, the 41 VA-1 shape and the rest).**
+   - Probes: `uk`, `fk`, `iu`, `ifk` (JSTG arity-2 `k3`, VN-6),
+     `u mkAct` (42), `lv`, `iv`, `tv`; tail and non-tail variants.
+4. **S4: flip `:1360` (surplus void, known and local oversat).**
+   - Tests: `o2`, `FC-1`/`FC-2`/`FC-5`/`FC-6` (governor decision,
+     INV-TEST-003), `gu` via surplus.
+   - `FC-1: void surplus interns nothing` never flips.
+
+Each flip also needs:
+
+- a per-binding reason check (CF8-2);
+- a 202-doc combined recount with a per-site table;
+- native differentials at -O0 and -O1 on the **9.14 oracle**;
+- the new `voidapply` feature added to the `Makefile:129-135`
+  lists (VA-5, governor-owned).
