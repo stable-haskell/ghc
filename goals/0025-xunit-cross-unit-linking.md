@@ -164,7 +164,8 @@ classify-instead-of-implement sentence for tail identity):
    `divZeroException` resolves inside its SCC instead of staying `null`.
 5. An SCC with a missing identity, a kind/arity/reps mismatch across the
    cycle edge (tampered-manifest P2b, both sides quoted), or a reachable
-   refused binding refuses, naming the exact module and binding.
+   refused binding refuses with the recorded reason, naming the exact
+   module and binding.
 6. A cross-unit SCC refuses with `cross-unit module cycle through …` and
    a deterministic member list; repeated links give byte-identical text.
 7. A cross-module constructor cycle via `hs-boot` still refuses under §7
@@ -173,7 +174,20 @@ classify-instead-of-implement sentence for tail identity):
    `xs = 1 : xs` prints `7`, the `numberToFixed_xs` shape prints `12`,
    each at `-O0` and `-O1` against the native differential; q9
    (`reallyUnsafePtrEquality#` tail vs whole, native `1`/`1`) and q12
-   (review probe, native `3`/`3`) are positives with exact parity.
+   (native-captured (review value `3`/`3`)) are positives with exact
+   parity. Each value below is quoted from the design table and
+   recaptured on the pinned oracle: q10 (`data T = T Int !T; t = T 3
+   t`, `-O0` only, native `11`) is a positive; q11 (`a = A 1 b; b = B
+   2 c; c = A 4 a`, seven steps from `b`, native `75`/`75`) is a
+   positive, with a wrong-member-publish mutant that q11 must kill and
+   holder placement identical across runs; q15 (the `tail`-CAF idiom
+   over `xs = 1 : xs`, native `6`/`6`) is a positive. The XR-6 mutant
+   (skip publish: q6 fails with the named fault, never
+   `ClassCastException`), the XR-7 identity-assertion mutant m3, and
+   the q11 wrong-member-publish mutant are killed; holders are never
+   registered as CAFs. A `makeStableName#`-through-holder positive
+   (`eqStableName` of `tail xs` vs `xs` through a linked cycle,
+   native-captured) holds with exact parity.
 9. `SelfCheck.java:452-457` inverts to "links" (SCC-D1, authorised by ADR
    0016 acceptance) with a replacement negative in the same commit: the
    same cycle with an arity mismatch on the back edge still refuses.
@@ -192,6 +206,11 @@ classify-instead-of-implement sentence for tail identity):
 14. No CRITICAL/HIGH from the Goal 0025 adversarial completion review
     remains open; EV-2/EV-3/EV-5/EV-6/EV-7/EV-8 are closed or recorded
     with an owner.
+15. Hello link milestone (after X0): Hello links past every SCC, CAF,
+    and constructor-cycle refusal attributable to this goal
+    (`--link-only` rc 0, or the first remaining refusal is outside this
+    goal's scope); the census re-measure counts supported intra-module
+    cycles separately from remaining refusals.
 
 ## Test and evidence matrix
 
@@ -200,18 +219,21 @@ classify-instead-of-implement sentence for tail identity):
 | 1–3 (§6 positives) | failing-first e2e differentials vs pinned GHC | native/JVM transcripts, seeds |
 | 4 (CAF) | P1 failing-first plus intra-SCC CAF case | `CafProbe` aliasing, share fixtures |
 | 5–7 (§6 negatives) | refusal tests quoting both sides | byte-identical refusal text |
-| 8 (XS-OD-2/3) | q1–q15 differentials at `-O0`/`-O1`, q9/q12 positives | recaptured oracle values |
+| 8 (XS-OD-2/3) | q1–q15 differentials at `-O0`/`-O1` (q10/q11/q15 positives), q9/q12/`makeStableName#` positives, XR-6/XR-7/wrong-member-publish mutants | recaptured oracle values, mutant kills |
 | 9 (Hello-gate) | inverted SelfCheck plus replacement negative | same-commit pair |
 | 10 (invariants) | `<init>` scan with planted controls; ENTER check | mutant kills |
 | 11–12 (determinism/stack) | repeated-link comparison; `-Xss256k` probe | identical tables, flat stack |
 | 13 (registry) | fresh-per-link and collision tests | distinct cells, parity |
 | 14 (review) | fresh adversarial completion review | finding ledger, all closed |
+| 15 (Hello milestone) | `--link-only` Hello link after X0; census re-measure | rc 0 or out-of-scope first refusal; intra-module cycles counted separately |
 
 ## Resource budget
 
 Per `docs/operations/RESOURCE-BUDGETS.md`. Offline derivations only; one
-heavy gate at a time; every run under `timeout` at or below 600s. A
-hard-cap breach stops the WP for investigation, never for a waiver.
+heavy gate at a time; every WP run under `timeout` at or below 600s
+(full gates such as `make check` / `make ready` run under their own
+documented budgets). A hard-cap breach stops the WP for investigation,
+never for a waiver.
 
 ## Escalation and stop conditions
 
