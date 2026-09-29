@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0018: Void-arity counting (runtime arity counts every post-unarise formal)
 
-- **Status:** Draft (VR-2; not accepted — the governor commissions the
-  adversarial review of this text off the delta READY, which counts
-  as its event review per OD-A; do not mark Accepted here)
+- **Status:** Accepted (OD-A batch with the speed-batch `review-*`
+  tag: adversarial review off the delta READY as the event review
+  (`VOID-ARG-DELTA-2c64ff97-REVIEW.md`, verdict
+  `VOID-ARG-DELTA-2c64ff97.md`), findings VD-1..VD-5 folded;
+  shared review-state test move; `make check-report` quoted
+  green before the tag)
 - **Date:** 2026-09-29
 - **Goal:** Goal 0005 void-argument application (post-DNI)
 - **Refines:** ADR 0012 §1 (the `Info` "arity" is the RepArity-scale
@@ -342,8 +345,9 @@ complete batch before the tag (TAGTOENUM precedent: verdict
 
 ## Acceptance checklist (operator / reviewer)
 
-- [ ] Adversarial review of this text completed off the delta
-      READY (event review per OD-A); findings folded or recorded.
+- [x] Adversarial review of this text completed off the delta
+      READY (event review per OD-A); findings VD-1..VD-5 folded
+      (verdict `VOID-ARG-DELTA-2c64ff97.md`).
 - [ ] Count rule names the RepArity scale with the tuple edge
       cases (§1–§2 unambiguous).
 - [ ] S1 slice lands count + all §4 sites + RTS_ABI bump atomically

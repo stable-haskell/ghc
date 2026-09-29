@@ -205,6 +205,11 @@ NORMATIVE_DOCS = {
     # change reviewed by W1.7-R3-189bff0a-REVIEW.md + the verdict's
     # text-delta review. Pinned at integration (R3F-1).
     "docs/adr/0013-note-2026-09-28-w17-r3-thunk-semantics.md": "e19c7fa8b124a7bc",
+    # 2026-09-29: ADR 0018 accepted (OD-A batch with the speed-batch
+    # tag; verdict VOID-ARG-DELTA-2c64ff97, findings VD-1..VD-5
+    # folded). Unpinned while status was Draft. Recomputed, never
+    # copied.
+    "docs/adr/0018-void-arity-counting.md": "e68086fc25c5026c",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
