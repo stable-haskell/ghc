@@ -1,0 +1,169 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# ADR 0017: Void-arity counting (runtime arity counts every post-unarise formal)
+
+- **Status:** Draft (VR-2; not accepted — the governor commissions the
+  adversarial review of this text off the revision READY, which counts
+  as its event review per OD-A; do not mark Accepted here)
+- **Date:** 2026-09-29
+- **Goal:** Goal 0005 void-argument application (post-DNI)
+- **Refines:** ADR 0012 §1 (the `Info` "arity" is the RepArity-scale
+  formal arity, voids included — §1 already says `Info` carries "the
+  arity"; the lanes-only runtime count is the deviation, not the ADR)
+  and ADR 0013 §4 (APPLY frames: a void actual is a marker-only frame;
+  PAP payload stays lane-only)
+- **Implements operator decision:**
+  `coord/verdicts/OPERATOR-DECISION-VOID-ARITY-2026-09-29.md` §1–§2
+  (new void-arity ADR approved; RTS_ABI bump approved with
+  every-jar-bytes-change; no JSTG change)
+- **Research basis (evidence, not authority):**
+  `notes/void-arg-application-design.md` VD-1/VD-1b/VD-1c/VD-2/VD-4–VD-4d
+  (revised per verdict `VOID-ARG-DESIGN-NOTE-0926e4f1.md` over review
+  `VOID-ARG-DESIGN-NOTE-0926e4f1-REVIEW.md` VN-3..VN-11);
+  `notes/evidence/void-arg/` probes on the pinned 9.14 oracle
+- **Numbering note:** this number is governor-owned. If TAGTOENUM-ADR
+  lands 0017 first, the governor renames this draft on conflict.
+
+## Context
+
+Master's runtime PAP/function arity counts lane (payload) formals
+only: `Pap.ofFunction` sets `arity = fun.wordArgs + fun.refArgs`
+(`Pap.java:109-115`), local function values use the `laneCounts` sum
+(`Codegen.java:914-915`), and `undersatPap` skips zero-width formals
+(`:1253-1257`). GHC's info-table arity instead counts every
+post-unarisation formal, each void formal as one (RepArity —
+`compiler/GHC/Stg/Unarise.hs:360-366`, Note [Unarisation and arity];
+one `voidArgId` per void binder, `:1063-1068`). The mismatch silently
+runs functions before their void argument arrives (VA-1), breaks
+undersaturated PAPs (CF8-1), and forces 159 void-arity refusals in
+the 202-doc corpus. Master also leans on the lanes-only scale as its
+*implicit* void step everywhere the RTS runs an action or handler
+(VD-1b sites), so the count change and those sites must move together.
+
+## Decision
+
+### 1. The count rule and its mechanisms
+
+**Arity is the GHC RepArity of the post-unarise JSTG formals.**
+Each void formal counts 1; a void-only unboxed tuple formal counts
+1 (one `voidArgId`); a void component inside a non-void lane tuple
+counts 0. Only the "number of JSTG formals" wording is correct for
+all three shapes. The void-formal predicate is single and shared
+(see §2).
+
+- `Info` carries the **formal arity** (free variables excluded,
+  voids included) next to the lane counts. Formal, not derivable,
+  because local function value blocks put free variables into
+  `wordArgs`/`refArgs`.
+- `Pap.arityLeft` moves to the RepArity scale. `argReps`, `words`
+  and `refs` stay lane-only (voids have no payload). New entry
+  point `Pap.applyVoid() → Pap | Saturated`: decrement by exactly
+  one, enter at 0.
+- A void actual after the first applied argument is a **marker-only
+  APPLY frame** (no payload slots), pushed before the lane `Apply`
+  (rightmost-first). The frame exists and is required by
+  INV-STACK-002/003; it holds no unique state at a safe point
+  (INV-STACK-003) because it carries no payload.
+- One void step, `Apply.applyVoid` (the `stg_ap_v` analogue, with
+  the thunk path), is used at **every** site that runs an action or
+  handler, in the same slice as the count change: the
+  `catch#`-handler trampoline, `catch#` io, `mask*`/`unmask`, the
+  STM callers (`atomically#`, `catchRetry#`), and future sites
+  (`fork#`, `keepAlive#`, `catchSTM#`, finalizers).
+- **Invariant: `1 ≤ arityLeft`.** No PAP or function value has
+  `arityLeft == 0` (GHC's `ASSERT(arity > 0)`). `enterSaturated`
+  is retired or made a fault.
+- `Abi.RTS_ABI` is bumped. **Every generated jar changes bytes**;
+  earlier byte-identity samples are re-baselined explicitly in the
+  count slice and never reported as regressions.
+- No JSTG change and no `jstg_abi` bump: JSTG already keeps void
+  binders and arguments.
+
+### 2. The void-formal predicate
+
+One predicate names a void formal everywhere (codegen erasure,
+`undersatPap` fill, `Info` construction). Master accepts two
+zero-width spellings (empty reps, or a single VOID) while the
+erasure sites test only `reps().isEmpty()` and `laneCountsOfReps`
+counts `[VOID]` as a word lane; the implementing slice confirms
+which spelling JSTG emits for formals and uses the one predicate
+for the void-arity count.
+
+### 3. Void-step semantics per target kind (`stg_ap_v`)
+
+- PAP or FUNCTION: decrement `arityLeft` by exactly one; enter at 0.
+- THUNK or blackhole: push the void frame, then ENTER (the lane
+  thunk path unchanged — `Apply.enterThenApply*`).
+- Anything else: the named fault (target-defined, §6).
+
+Blackhole semantics (block, or `NonTermination` on self-loop) belong
+to `Thunk.enter` under Goal 0006/ADR 0013, not to the void step.
+
+### 4. RTS primop sites (explicit void step each)
+
+`catch#` handlers (lane apply then `applyVoid`), `catch#` io,
+`mask*`/`unmask`, `atomically#` (frame and resume),
+`catchRetry#` — all via `Apply.applyVoid`. The implicit
+lanes-only saturation (`arityLeft == 0` + `enterSaturated`) is
+removed. GHC reference: `stg_catchzh`, the mask family,
+`stg_atomicallyzh`/`stg_atomically_frame`, `stg_catchRetryzh`,
+`stg_keepAlivezh`, all via `stg_ap_v_fast`.
+
+### 5. Probes and acceptance values (pinned 9.14 oracle)
+
+Acceptance probes and values come from the **9.14 oracle**, with
+the emitted arities recorded (note VD-4–VD-4d): `uk/fk/ek/pu/gu`
+(7-shapes), `iu/ifk` (`0,7,1`, plus the JSTG arity-2 `k3`
+fixture and the `-O0 -fno-state-hack
+-fno-do-lambda-eta-expansion` differential), `mv` (`0,7,1`),
+`lv`/`tv` (`7,1`), `iv` (`12,1`), `FAct.entry` (42), the VN-8
+thunk-action rows, the `catch#`-handler-runs-once probe, `uk`
+tail/non-tail variants, full `catch#`/`mask`/STM/conformance
+parity, and a no-`arityLeft == 0` regression.
+
+### 6. Target-defined behaviour
+
+- The named fault on the unreachable void-onto-data path
+  ("target-defined, unreachable from admitted GHC output"; RTS
+  unit test on hand-built values; not a differential negative).
+- An optional checked-mode shape check would need an `Info`
+  formal-kind vector the design does not specify; the
+  shape-mismatch negative is dropped (note VN-10).
+
+### 7. Explicit non-goals
+
+No `Admission` arity change; no JSTG change; no independent
+frontend work (INV-COMP-004); no Java interop (INV-COMP-005);
+no packed guest heap (INV-HEAP-004).
+
+## Consequences
+
+- VA-1/VA-2/CF8-1 root cause fixed by construction: filling the
+  last lane yields a void-pending PAP instead of running early.
+- The 159 void-arity refusals become flippable per the note's
+  4-slice migration plan (S1 atomic count+sites; S2–S4 per-site
+  flips under scoped governor decisions, INV-TEST-003).
+- Every generated jar changes bytes (RTS_ABI bump): one explicit
+  re-baseline, then byte-identity review continues.
+- A partial count-only slice would silently stop `catch#`
+  handlers and fault every `catch#`/`mask`/STM action — hence
+  the S1 atomicity requirement.
+
+## Rejected alternatives
+
+- **Count-only slice, RTS sites later:** rejected — silent wrong
+  code / faults on every exception-masked/STM path (VD-1b).
+- **`Info` formal-kind vector + shape-mismatch fault:** rejected
+  for this version — GHC has no such bitmap; kept as an optional
+  checked-mode extension (§6).
+- **Refusing multi-void until a later ADR:** rejected — under the
+  count rule "decrement once, do not enter" is the natural
+  behaviour; a refusal would need extra code (OQ-5).
+
+## Acceptance checklist (operator / reviewer)
+
+- [ ] Adversarial review of this text completed off the revision
+      READY (event review per OD-A); findings folded or recorded.
+- [ ] Count rule names the RepArity scale with the tuple edge
+      cases (§1–§2 unambiguous).
+- [ ] S1 slice lands count + all §4 sites + RTS_ABI bump atomically
+      with the §5 probes green and parity held.
