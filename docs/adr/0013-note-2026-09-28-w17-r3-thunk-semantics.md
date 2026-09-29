@@ -17,7 +17,7 @@
   `ThunkCancelCheck` (LOW-2, 12 cases incl. the R3-1 retention pair),
   `ThunkPublishOrderCheck` (m7, real race test since R3-3),
   `RevertSpillCheck` (m9), `BlackholeStackOverflowCheck` (R3-2, 8 cases),
-  `BlackholeApStackRaceCheck` (R3-4, 7 cases).
+  `BlackholeApStackRaceCheck` (R3-4, 11 cases).
   All failing-first; see the W1.7-R3 and W1.7-R3-FIX READY drafts for
   transcripts.
 
@@ -97,8 +97,8 @@ leaving the intact suspension (the overflow still raises). A
 `UNEVALUATED` (R3-2), discarding the suspension — the body re-runs on
 the next force. No `ApStack.java` touch was needed; the `entered` flag
 stays as an unreachable backstop. Pinned by
-`BlackholeApStackRaceCheck` (deterministic double entry + bounded
-two-thread race, 7 cases).
+`BlackholeApStackRaceCheck` (deterministic double entry, bounded
+two-thread race, and the two claim edge paths, 11 cases).
 
 ## 3. LOW-1 — self black-hole entry raises `<<loop>>`
 
