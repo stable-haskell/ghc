@@ -788,13 +788,14 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|isatty|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|isatty|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
       case "write" -> probeWrite();
       case "write-native" -> probeWriteNative();
       case "write-broken" -> probeWriteBroken();
+      case "write-partial" -> probeWritePartial();
       case "isatty" -> probeIsatty();
       case "fdready" -> probeFdready();
       case "fdready-interrupt" -> probeFdreadyInterrupt();
@@ -843,6 +844,30 @@ public final class DeviceCheck {
       }
     }
     System.err.println("fd=1 ret=" + ret + " errno=" + err);
+    System.err.flush();
+  }
+
+  /**
+   * Mirror of the native ProbePartial: a bad write first (pins errno=EBADF,
+   * proving the short count preserves it), then two fixed 40000-byte writes
+   * on fd 1, reporting each (ret, errno) on stderr (stdout is the pipe
+   * under test, so the report cannot go there). Capture-then-print, like
+   * the native probe.
+   */
+  private static void probeWritePartial() {
+    byte[] chunk = new byte[40000];
+    Arrays.fill(chunk, (byte) 'x');
+    Addr addr = Addr.staticBytes(chunk);
+    DeviceWrite.write(99L, addr, chunk.length);
+    long[] rets = new long[2];
+    int[] errs = new int[2];
+    for (int i = 0; i < 2; i++) {
+      rets[i] = DeviceWrite.write(1L, addr, chunk.length);
+      errs[i] = DeviceErrno.get();
+    }
+    for (int i = 0; i < 2; i++) {
+      System.err.println("call=" + i + " ret=" + rets[i] + " errno=" + errs[i]);
+    }
     System.err.flush();
   }
 

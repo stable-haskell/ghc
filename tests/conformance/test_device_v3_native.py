@@ -207,7 +207,7 @@ class ProbeBed:
         self.work = Path(tempfile.mkdtemp(prefix="device-v3-"))
         self.progs: dict[tuple[str, str], Path] = {}
         for name in ("ProbeWrite", "ProbeTty", "ProbePoll", "ProbeLocale", "ProbeThreads",
-                     "ProbeBroken", "ProbeEpipeExit"):
+                     "ProbeBroken", "ProbeEpipeExit", "ProbePartial"):
             for level in LEVELS:
                 self.progs[(name, level)] = self._build(name, level)
 
@@ -355,6 +355,56 @@ class WriteDifferential(DifferentialBase):
         finally:
             os.close(w)
             os.close(r)
+
+    def run_stdout_empty_nonblocking(self, argv: list[str], env) -> tuple[int, bytes]:
+        """Stdout into an empty nonblocking pipe; returns (rc, stderr bytes).
+
+        Two fixed writes larger than half the pipe capacity force the
+        second write to be accepted partially: the call reports a short
+        count, not -1. The probes report each (ret, errno) on stderr,
+        which is captured.
+        """
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=w,
+                stderr=subprocess.PIPE,
+                env=env,
+                close_fds=True,
+            )
+            try:
+                _, err = proc.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, err = proc.communicate()
+                raise AssertionError(f"timed out: {argv}")
+            return proc.returncode, err
+        finally:
+            os.close(w)
+            os.close(r)
+
+    def test_partial_write_short_count_matches(self) -> None:
+        # DVF-3: two 40000-byte writes into an empty nonblocking pipe
+        # (capacity 65536). The second is accepted partially: native
+        # write(2) returns the short count 25536 with errno preserved
+        # (EBADF from the bad-first write), and Java must report exactly
+        # that. Returning -1 would make the Haskell retry layer re-send
+        # the whole buffer, duplicating the accepted bytes.
+        want = b"call=0 ret=40000 errno=9\ncall=1 ret=25536 errno=9\n"
+        for level in LEVELS:
+            with self.subTest(level=level):
+                native = [str(self.progs[("ProbePartial", level)])]
+                java = [self.java, "-Xmx1g", "-cp", self.cp,
+                        "ghcjvm.rts.DeviceCheck", "probe", "write-partial"]
+                env = self.runner.env()
+                nrc, nerr = self.run_stdout_empty_nonblocking(native, env)
+                jrc, jerr = self.run_stdout_empty_nonblocking(java, env)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jerr, nerr)
+                self.assertEqual(nerr, want)
 
     def test_broken_pipe_errno_matches(self) -> None:
         # DV-2: a write into a readerless pipe is EPIPE (32) natively;
