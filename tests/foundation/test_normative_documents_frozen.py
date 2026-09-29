@@ -112,6 +112,8 @@ NORMATIVE_FILES = (
     "goals/0024-primop-abi-block-resume-and-families.md",
     # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands.
     "goals/0025-xunit-cross-unit-linking.md",
+    # 2026-09-29: Goal 0026 (OD-B: rest of XUNIT, draft), pinned the day it lands.
+    "goals/0026-xunit-build-abi-roots-prim-routing.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -395,6 +397,9 @@ NORMATIVE_DOCS = {
     # Hello milestone AC15, OD-A batch landing. Recomputed, never copied.
     # Was 28bd7aa41c9b17d4.
     "goals/0025-xunit-cross-unit-linking.md": "9b29042f502edcf1",
+    # 2026-09-29: Goal 0026 (OD-B follow-on draft; status draft), pinned
+    # the day it lands. Recomputed, never copied.
+    "goals/0026-xunit-build-abi-roots-prim-routing.md": "d91a3c1ab31408aa",
 }
 
 
