@@ -120,11 +120,20 @@ may construct or accept a zero-`arityLeft` value.
 each site it finds or records its absence on its base.
 
 **Atomicity.** The count change and all sites above land in **one
-commit/slice** (migration slice S1). Acceptance: existing-suite
-parity for `catch#`/`mask`/STM/conformance features, a new probe
-showing a `catch#` handler `\e s -> ...` runs exactly once with its
-effect counted, the VN-8 thunk-action probes, and a regression test
-asserting no PAP ever has `arityLeft == 0`.
+commit/slice** (migration slice S1). S1 keeps every master refusal
+(no flip), so its acceptance probes must be reachable without
+flipping one: existing-suite parity for
+`catch#`/`mask`/STM/conformance features; a new probe showing a
+`catch#` handler `\e s -> ...` runs exactly once with its effect
+counted; the `cth` thunk-action probe (VD-4c — the only VN-8 row
+that reaches the void step through `enterNullary` in S1); RTS unit
+tests on hand-built values for `Apply.applyVoid` / `Pap.applyVoid`
+(single- and multi-void decrement, thunk re-entry, the named
+fault); and a regression test asserting no PAP ever has
+`arityLeft == 0`. The end-to-end native differentials for
+`pu`/`gu`/`mv`/`th`/`thb` move to the slice that flips their
+refusal (S2 for `th`/`thb`, S4 for `pu`/`gu`/`mv` — see the
+migration plan).
 
 ## VD-1c: Representation and ABI (VN-7)
 
@@ -296,14 +305,14 @@ known + 237 unknown, verdict 6eb55b03). These are different units.
 The code WP recount (OQ-3) tabulates both, per refusal site
 (`:1360`, `:1411`, `:1417`), on its own base.
 
-| Shape (VD-2) | Refusals flipping | New negative gained |
-|---|---|---|
-| unknown function (lane then trailing void) | the 41 VA-1-shape bindings of the 73; `FAct.u` link refusal (`CompilerAbiCheck.java:1886-1892`) | void step applied to evaluated data faults `apply of void# to a non-function value` (committed fault test); `iu`/`ifk` return the action unrun — effect counter 0 before, 7 + count 1 after one run (VD-4) |
-| over-saturated (void in surplus) | the known-oversat-with-void-surplus subset of the 73 (inside the 32 outside the 41; exact count OQ-3); `FC-1` g/entry (`:1849-1863`), `FC-2` h (`:1902-1904`), `FC-5`/`FC-6` where oversat | surplus-void frame onto evaluated data faults with the same named reason; per-binding reason check (CF8-2 fix) stays — a flip that moves a refusal to another binding without the value proof fails |
-| known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1181`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) |
-| undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | `pu` returns a PAP and `(pu n) void#` = 7 (VD-4). No shape-mismatch negative: GHC has no per-formal void bitmap (its arity counts voids, `fun_type` omits them — VD-4b), so a "lane actual onto void-pending PAP faults" test has no native basis and is dropped (VN-10) |
-| PAP awaiting only voids, all-void unknown apply | the 86 all-void refusals (separate count, CF8-3), when `Apply.applyVoid` on a 1-void PAP lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason |
-| void step meets THUNK / data | no direct refusal count | the named fault *is* the negative, shared by every row above; OQ-1/OQ-2 settle its exact scope |
+| Shape (VD-2) | Refusals flipping | New negative gained | Proved in |
+|---|---|---|---|
+| unknown function (lane then trailing void) | the 41 VA-1-shape bindings of the 73; `FAct.u` link refusal (`CompilerAbiCheck.java:1886-1892`) | void step applied to evaluated data faults `apply of void# to a non-function value` (committed fault test); `iu`/`ifk` return the action unrun — effect counter 0 before, 7 + count 1 after one run (VD-4) | S3 end-to-end (the `:1417` flip); the named-fault unit test lands in S1 |
+| over-saturated (void in surplus) | the known-oversat-with-void-surplus subset of the 73 (inside the 32 outside the 41; exact count OQ-3); `FC-1` g/entry (`:1849-1863`), `FC-2` h (`:1902-1904`), `FC-5`/`FC-6` where oversat | surplus-void frame onto evaluated data faults with the same named reason; per-binding reason check (CF8-2 fix) stays — a flip that moves a refusal to another binding without the value proof fails | S4 end-to-end (the `:1360` flip, incl. `pu`/`gu`/`mv`); FC flips under D2 |
+| known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1181`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) | S1 as the admitted control (`ek` needs no void step) |
+| undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | `pu` returns a PAP and `(pu n) void#` = 7 (VD-4). No shape-mismatch negative: GHC has no per-formal void bitmap (its arity counts voids, `fun_type` omits them — VD-4b), so a "lane actual onto void-pending PAP faults" test has no native basis and is dropped (VN-10) | S1 builds the void-pending PAP (count change); end-to-end value proof in S4 |
+| PAP awaiting only voids, all-void unknown apply | the 86 all-void refusals (separate count, CF8-3), when `Apply.applyVoid` on a 1-void PAP lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason | S2 (the `:1411` flip; `th`/`thb` move here); `CF-1` stays positive |
+| void step meets THUNK / data | no direct refusal count | the named fault *is* the negative, shared by every row above; OQ-1/OQ-2 settle its exact scope | S1 (RTS unit tests on hand-built values; no refusal to flip) |
 
 ## VD-4: Reviewer probes as acceptance hooks
 
@@ -433,11 +442,16 @@ THUNK case — the exact native mirror of the JVM `enterNullary`
 path. (The `th`/`thb` shapes eta-expand to `\r [void]` FUNs at
 -O0; they pin the same end-to-end value, not the mechanism.)
 
-Required of the code WP (S1, failing-first): JVM versions of all
-three rows through `Codegen.enterNullary` and
-`Stm.enterNullaryAction` — the evaluated action must be *run*,
-not returned unrun. Master behavior is the unrun return (VD-2
-case (a)).
+Required of the code WP, split by slice (each failing-first on
+its own parent). **S1:** a JVM `cth` through
+`Codegen.enterNullary` and `Stm.enterNullaryAction` — the
+evaluated action must be *run*, not returned unrun (master
+behavior is the unrun return, VD-2 case (a)). `cth` is the only
+one of the three rows that reaches the void step through
+`enterNullary` (the genuine `stg_catchzh` THUNK case);
+`th`/`thb` are unknown all-void applications and hit the `:1411`
+refusal. **S2:** JVM `th`/`thb` with the `:1411` flip, same
+values.
 
 ## VD-4d: Acceptance-hook index (VN-9)
 
@@ -541,23 +555,34 @@ Recommended slice order; each slice failing-first on its own parent.
      `ApplyFrame`; `undersatPap` and local fun value arity; every
      VN-3 site; `RTS_ABI` bump.
    - Refusals: all master refusals stay (no flip).
-   - Tests:
-     - `pu`/`gu`/`ek`/`mv` (CF8-1 fixed; VA-2) plus the
-       handler-runs-once probe;
-     - VN-8 thunk-action probes;
+   - Tests (every one reachable with the refusals kept):
+     - `ek` as the admitted control (known saturated call; needs
+       no void step — R-5);
+     - the void step delivered through the primop sites:
+       `catch# (k n) h` (the `pu`/`ek` shapes), `catch# (k2v n) h`
+       (the `mv` shape), and `cth` (VD-4c), plus
+       `mask*`/`atomically#`/`catchRetry#` analogues;
+     - the handler-runs-once probe (a `catch#` handler
+       `\e s -> ...` runs exactly once, effect counted);
+     - RTS unit tests on hand-built values for `Apply.applyVoid`
+       / `Pap.applyVoid` (single- and multi-void decrement,
+       thunk re-entry, the named fault on evaluated data);
      - full existing `catch#`/`mask`/STM/conformance parity;
      - a regression that no PAP has `arityLeft == 0`.
 2. **S2: flip `:1411` (all-void unknown, 86).**
-   - Probes: `entry = fident act realWorld#` (42), plus FC flips
-     under a governor decision.
+   - Probes: `entry = fident act realWorld#` (42); `th`/`thb`
+     (VD-4c, moved from S1 — unknown all-void applies); plus FC
+     flips under a governor decision.
    - Negative: void onto evaluated data gives a named fault (RTS
-     unit test).
+     unit test, shared with S1).
 3. **S3: flip `:1417` (mixed unknown, the 41 VA-1 shape and the rest).**
    - Probes: `uk`, `fk`, `iu`, `ifk` (JSTG arity-2 `k3`, VN-6),
      `u mkAct` (42), `lv`, `iv`, `tv`; tail and non-tail variants.
 4. **S4: flip `:1360` (surplus void, known and local oversat).**
    - Tests: `o2`, `FC-1`/`FC-2`/`FC-5`/`FC-6` (governor decision,
-     INV-TEST-003), `gu` via surplus.
+     INV-TEST-003), `pu`/`gu`/`mv` end-to-end (moved from S1:
+     each completes its void through a surplus void — `fident`
+     takes 1 formal, so the trailing `void#` is surplus).
    - `FC-1: void surplus interns nothing` never flips.
 
 Each flip also needs:

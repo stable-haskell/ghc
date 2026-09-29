@@ -120,9 +120,14 @@ the emitted arities recorded (note VD-4–VD-4d): `uk/fk/ek/pu/gu`
 fixture and the `-O0 -fno-state-hack
 -fno-do-lambda-eta-expansion` differential), `mv` (`0,7,1`),
 `lv`/`tv` (`7,1`), `iv` (`12,1`), `FAct.entry` (42), the VN-8
-thunk-action rows, the `catch#`-handler-runs-once probe, `uk`
-tail/non-tail variants, full `catch#`/`mask`/STM/conformance
-parity, and a no-`arityLeft == 0` regression.
+thunk-action rows (`cth` in S1, `th`/`thb` in S2), the
+`catch#`-handler-runs-once probe, `uk` tail/non-tail variants,
+full `catch#`/`mask`/STM/conformance parity, and a
+no-`arityLeft == 0` regression. Slice placement is the note's
+migration plan: S1 greens the S1 subset (primop-site probes,
+`cth`, the `ek` control, RTS unit tests, parity, the no-0
+regression); `th`/`thb` land in S2 and `pu`/`gu`/`mv`
+end-to-end in S4.
 
 ### 6. Target-defined behaviour
 
@@ -170,4 +175,6 @@ no packed guest heap (INV-HEAP-004).
 - [ ] Count rule names the RepArity scale with the tuple edge
       cases (§1–§2 unambiguous).
 - [ ] S1 slice lands count + all §4 sites + RTS_ABI bump atomically
-      with the §5 probes green and parity held.
+      with the S1 §5 subset green (§5) and parity held; the S2/S4
+      §5 probes green in their own slices without touching S1's
+      refusals-kept core.
