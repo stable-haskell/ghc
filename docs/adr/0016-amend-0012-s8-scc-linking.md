@@ -642,18 +642,27 @@ consumer; it returns only with a multi-program host proposal and an ADR.
 
 **Cell lifetime rules.**
 
-- Creation: during link only. The owner's `<init>` registers its own-CAF
-  slots; the linker's one-pass `fillCafs` registers owner and importer
-  CAF slots via idempotent `putIfAbsent` on the defining key (`module +
-  "." + rendered id`, unit-qualified). No cell is created after `link()`
-  returns.
+- Creation: during link only. FACT (current code): the owner's
+  generated `<init>` writes its own-CAF slots (`Codegen.java:428-447`);
+  the linker's one-pass `fillCafs` fills importer slots only —
+  `cafFill` returns null on the self-module
+  (`Linker.java:465-467`, `target.module().equals(module)`), so no
+  `CafFill` exists for an own CAF — via idempotent `putIfAbsent` on
+  the defining key (`module + "." + rendered id`, unit-qualified).
+  No cell is created after `link()` returns.
 - Sharing: one cell per defining key per program. Owner and importer
-  writes converge on the resident; the XR-7 identity assertion makes the
-  two writes one logical writer.
+  writes converge on the resident. FACT: no XR-7 identity assertion
+  exists in the tree today (`grep -rn 'XR-7\|identity assert' jvm/`
+  is empty); the assertion is a future X-statics obligation, and
+  until it lands the "one logical writer" is a requirement, not a
+  mechanism.
 - Removal: production never removes (retention bounded by program size;
   the registry lives for the JVM lifetime, which is the program lifetime
   under the constraint above). No per-key removal API exists: partial
-  removal would strand importer slots.
+  removal would strand importer slots. Program-lifetime CAF retention
+  is a target-defined divergence recorded in the profile (INV-COMP-003);
+  Goal 0012 owns CAF liveness (SRT-based collection) and the
+  registry-weakening turn.
 - `resetForTest` disposition: promoted from an uncalled package-private
   plant to the specified test-only seam. Contract: call only when no
   fibers run (linking quiescence — the same constraint as linking
@@ -667,9 +676,9 @@ consumer; it returns only with a multi-program host proposal and an ADR.
 | Root | Class | Reason |
 |---|---|---|
 | `CafRegistry.RUNTIME` handle (static final) | non-semantic | Administrative singleton handle; the live CAF set is defined by the static code graph reachable from entry, not by the registry. |
-| `cells` map and its VarHandle | non-semantic | Link-time sharing index; every resident cell is also held by a class statics slot (the owner `<init>` stores the resident; `fillCafs` stores it in importer slots), so registry edges are redundant. |
+| `cells` map and its VarHandle | non-semantic | Link-time sharing index; non-semantic ONLY while every resident cell is also held by a strong class statics slot (the owner `<init>` stores the resident; `fillCafs` stores it in importer slots), so registry edges are redundant. If Goal 0012 makes CAF liveness SRT-based, the strong registry map becomes a semantic leak and must turn weak or be cleared — owned by Goal 0012. |
 | registry-to-cell edges | non-semantic | Same redundancy; retention bounded by program size and matches what the static code graph already roots. |
-| class statics slots holding cells | semantic | The Haskell-reachable CAF references; dropping them changes program semantics. |
+| class statics slots holding cells | semantic | The Haskell-reachable CAF references; dropping them changes program semantics. Program-lifetime retention is target-defined (profile, INV-COMP-003) until Goal 0012 implements CAF reachability. |
 | cell Thunk payloads and their `Info` links | semantic | Ordinary closure reachability once published; `Info` points into program classes. |
 | maps replaced by `resetForTest` | non-semantic | Unreachable test scrap; collected with no semantic effect. |
 
