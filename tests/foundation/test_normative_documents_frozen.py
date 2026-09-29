@@ -187,7 +187,11 @@ NORMATIVE_DOCS = {
     # master was red from e5bb6921 until this pin. Going forward a
     # batch that adds or changes a normative document re-pins it in
     # the same batch, and make check is quoted after the last commit.
-    "docs/adr/0016-amend-0012-s8-scc-linking.md": "7d84450bd71c9c58",
+    # 2026-09-29: Erratum 1 (EV-2 XS-OD-3 normative with q9/q12, EV-5
+    # ADR 0013 §1 naming, EV-3 CafRegistry decision, EV-6 fill rule).
+    # Purely additive section; nothing above it changed. Recomputed,
+    # never copied. Was 7d84450bd71c9c58.
+    "docs/adr/0016-amend-0012-s8-scc-linking.md": "1ddcc6a466b8e68e",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
