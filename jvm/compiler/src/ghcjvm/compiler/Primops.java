@@ -1162,10 +1162,8 @@ public final class Primops {
    * to the concurrency goals (target defined here).
    */
   private static void registerNoDuplicateFamily() {
+    Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
-        List.of(Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
-          // Zero-width in and out: the slot arrays are empty and there is
-          // nothing to move. The barrier is the ordered application itself.
-        }));
+        List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
   }
 }
