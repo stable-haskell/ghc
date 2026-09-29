@@ -152,12 +152,13 @@ enters it. Return-point convention: the void step returns directly to the
 unknown call's own continuation — no extra observable frame. Example:
 `uk n = u2 k n` returns `7` (native `uk` line = 7 at -O0/-O1; VD-4).
 
-**PAP: lane-needing vs 0-lane.** A PAP whose `arityLeft` covers only
+**PAP awaiting only voids.** A PAP whose `arityLeft` covers only
 outstanding voids (e.g. `k n`, or `f k n` with `f` known) accepts the
-void step by decrementing to zero and entering (the `Saturated` path,
-`Pap.java:127-139`). A 0-lane PAP — fully saturated including voids,
-e.g. the `IO (IO a)` action `act` — is *entered* by the void step: `act
-void#` runs `act` once (this is the CF-1 control, already positive on
+void step by decrementing to zero and entering. This is also the shape
+of an all-void action value: `act` (`\s -> 42`) has `arityLeft = 1`
+under VD-1, not 0 — there is no saturated-including-voids PAP
+(VD-1b invariant) — so `act void#` decrements to zero and enters,
+running `act` once (this is the CF-1 control, already positive on
 master: `CompilerAbiCheck.java:1884-1885` asserts `act void#` runs to
 42). Return-point convention: the entered function's normal return
 point; the value produced is handed to the caller untouched. Examples:
@@ -197,8 +198,7 @@ OQ-2 (fault-vs-verifier-proof) are recorded below.
 |---|---|---|
 | known function, saturated | erase voids; direct call, enter once | caller's continuation / none |
 | unknown function | lanes via `Apply`, then one void step | call's own continuation / none |
-| PAP awaiting only voids | void step decrements to 0, enter | entered function's return point / none |
-| 0-lane PAP | void step enters once | entered function's return point / none |
+| PAP awaiting only voids (incl. all-void action values, `arityLeft` 1) | void step decrements to 0, enter | entered function's return point / none |
 | over-saturated | surplus void = marker-only APPLY frame | next frame, innermost first / none |
 | undersaturated, only voids left | build PAP with void `arityLeft` | value (no call) / none |
 | void step meets THUNK | force, re-deliver void once per forcing | delayer's continuation / none |
@@ -237,7 +237,7 @@ edit. `FC-1: void surplus interns nothing` (`:1859-1860`) never flips.
 | over-saturated (void in surplus) | the known-oversat-with-void-surplus subset of the 73 (inside the 32 outside the 41; exact count OQ-3); `FC-1` g/entry (`:1849-1863`), `FC-2` h (`:1902-1904`), `FC-5`/`FC-6` where oversat | surplus-void frame onto evaluated data faults with the same named reason; per-binding reason check (CF8-2 fix) stays — a flip that moves a refusal to another binding without the value proof fails |
 | known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1120-1126`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) |
 | undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | lane actual applied to a void-pending PAP faults named (shape mismatch); `pu` returns a PAP and `(pu n) void#` = 7 (VD-4) |
-| 0-lane PAP entered by void | the 86 all-void refusals (separate count, CF8-3), when void-step-enter lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason |
+| PAP awaiting only voids, all-void unknown apply | the 86 all-void refusals (separate count, CF8-3), when `Apply.applyVoid` on a 1-void PAP lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason |
 | void step meets THUNK / data | no direct refusal count | the named fault *is* the negative, shared by every row above; OQ-1/OQ-2 settle its exact scope |
 
 ## VD-4: Reviewer probes as acceptance hooks
