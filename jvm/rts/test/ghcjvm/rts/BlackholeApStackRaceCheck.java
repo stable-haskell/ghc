@@ -13,11 +13,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Second entrants park; the resumed computation runs exactly once; every
  * fiber shares the published value.
  *
- * <p>Two cases: a deterministic single-threaded double entry (the second
- * {@code enter} must park, not push a second UPDATE frame), and a bounded
+ * <p>Three cases: a deterministic single-threaded double entry (the second
+ * {@code enter} must park, not push a second UPDATE frame), a bounded
  * two-thread race (barrier-aligned carriers, fresh packaged thunk per
- * trial). On the pre-claim code the second entrant runs the frames too
- * (double execution or {@code "ApStack entered twice"} fault).
+ * trial), and the two claim edge paths (reserve-failure un-claim, stale
+ * snapshot restore). On the pre-claim code the second entrant runs the
+ * frames too (double execution or {@code "ApStack entered twice"} fault).
  *
  * <p>Bounded and seed-free: fixed trial count, no randomness, no
  * wall-clock dependence for correctness (join timeouts are fail-safe).
@@ -47,6 +48,7 @@ public final class BlackholeApStackRaceCheck {
     try {
       deterministicDoubleEntry(s);
       twoCarrierRace(s);
+      edgePaths(s);
     } finally {
       for (int c = 0; c < 2; c++) {
         try {
@@ -227,6 +229,49 @@ public final class BlackholeApStackRaceCheck {
         "completed=" + completed);
     check("apstack-race: race was exercised", collisions > 0,
         "collisions=" + collisions + " of " + TRIALS);
+  }
+
+  /** Claim edge paths: reserve-failure un-claim and ABA restore. */
+  private static void edgePaths(Scheduler s) throws Exception {
+    Pack p = pack(s, "apstack-race: edges");
+    if (p == null) {
+      return;
+    }
+    Object ap = p.t2.payload();
+    // Fill a tiny fiber so the UPDATE-frame reserve fails after the claim.
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 4, false);
+    f.state = FiberState.RUNNING;
+    f.pushInfo(Stop.frame(0, 0));
+    f.pushR("junk");
+    f.pushR("junk");
+    int st = p.t2.enter(f);
+    boolean overflow = st == Abi.RAISE && f.raised != null
+        && HsException.STACK_OVERFLOW.equals(f.raised.tag());
+    check("apstack-race: reserve failure raises overflow",
+        overflow, "st=" + st + " raised=" + f.raised);
+    check("apstack-race: reserve failure un-claims the suspension",
+        p.t2.stateAcquire() == Thunk.INDIRECTION && p.t2.payload() == ap,
+        "state=" + p.t2.stateAcquire());
+    // A fresh fiber completes the restored suspension.
+    Fiber g = raceFiber(s, 0, p.t2);
+    int runG = Dispatcher.run(g);
+    check("apstack-race: restored suspension completes",
+        runG == Abi.DONE && g.r[0] == p.value && g.faultMessage() == null,
+        "st=" + runG + " r0=" + g.r[0] + " fault=" + g.faultMessage());
+    // ABA-restore logic via reflection (no production hook): drive the
+    // private indirectee entry with a stale ApStack snapshot now that the
+    // thunk completed. Must restore the value and retry, not run frames.
+    ApStack stale = (ApStack) ap;
+    java.lang.reflect.Method entry = Thunk.class.getDeclaredMethod(
+        "enterIndirectee", Fiber.class, Object.class);
+    entry.setAccessible(true);
+    Fiber h = raceFiber(s, 1, p.t2);
+    int aba = (int) entry.invoke(p.t2, h, stale);
+    check("apstack-race: stale snapshot restores and retries",
+        aba == Abi.ENTER && h.r[0] == p.t2
+            && p.t2.stateAcquire() == Thunk.INDIRECTION
+            && p.t2.payload() == p.value,
+        "st=" + aba + " state=" + p.t2.stateAcquire());
   }
 
   private static final class Racer implements Runnable {
