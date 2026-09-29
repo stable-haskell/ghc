@@ -1,4 +1,4 @@
-warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3' is dirty
+warning: Git tree '<worktree>' is dirty
 test_baseline_device_check_is_green (tests.conformance.test_device_v3_mutations.DeviceMutations.test_baseline_device_check_is_green) ... ok
 test_mutant_table_is_not_empty (tests.conformance.test_device_v3_mutations.DeviceMutations.test_mutant_table_is_not_empty) ... ok
 test_mutant_table_matches_device_patches_on_disk (tests.conformance.test_device_v3_mutations.DeviceMutations.test_mutant_table_matches_device_patches_on_disk) ... ok

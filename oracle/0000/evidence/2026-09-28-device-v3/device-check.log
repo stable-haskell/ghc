@@ -1,4 +1,4 @@
-warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3' is dirty
+warning: Git tree '<worktree>' is dirty
 ok errno: fresh thread starts 0
 ok errno: thread-local (B reads 0 while A holds EBADF)
 ok errno: per-fiber cells across a scheduler yield

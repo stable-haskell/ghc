@@ -1,4 +1,4 @@
-warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3' is dirty
+warning: Git tree '<worktree>' is dirty
 test_threaded_profile_matches (tests.conformance.test_device_v3_native.BoundThreadsDifferential.test_threaded_profile_matches) ... ok
 test_badfd_write_then_get_matches (tests.conformance.test_device_v3_native.ErrnoDifferential.test_badfd_write_then_get_matches) ... ok
 test_data_pipe_matches (tests.conformance.test_device_v3_native.FdReadyDifferential.test_data_pipe_matches) ... ok
