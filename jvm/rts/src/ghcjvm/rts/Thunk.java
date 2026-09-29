@@ -89,6 +89,44 @@ public final class Thunk implements Blocker {
   }
 
   /**
+   * Allocate a link-time indirection holder for an intra-module constructor
+   * cycle member (X-statics XS-OD-2; ADR 0012 §7 amendment). The holder is
+   * unpublished: the linker publishes it to the member's built {@link Con}
+   * with {@link #publish} before any block runs, on the linking thread, so
+   * the {@link #UNEVALUATED} and {@link #BLACKHOLE} states are unreachable
+   * afterwards and {@code ENTER} resolves it without running user code. The
+   * synthetic {@link #HOLDER_INFO} (identity-compared) marks holders for the
+   * identity primops; holders are never registered in {@link CafRegistry}.
+   */
+  public static Thunk linkHolder() {
+    return new Thunk(HOLDER_INFO);
+  }
+
+  /** True exactly for a {@link #linkHolder} holder, by synthetic info identity. */
+  public static boolean isLinkHolder(Object value) {
+    return value instanceof Thunk t && t.info == HOLDER_INFO;
+  }
+
+  /** Synthetic holder entry; faults with a named message if it ever runs (XR-6). */
+  private static final class HolderCode extends Code {
+    private HolderCode() {}
+
+    private static final HolderCode CODE = new HolderCode();
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("link holder entered before publish");
+    }
+
+    @Override
+    public Info info(int label) {
+      return HOLDER_INFO;
+    }
+  }
+
+  private static final Info HOLDER_INFO = Info.thunk(HolderCode.CODE, 0, "<link-holder>");
+
+  /**
    * Install free variables after construction (recursive let groups allocate
    * thunks first, then fill environments that name siblings).
    */

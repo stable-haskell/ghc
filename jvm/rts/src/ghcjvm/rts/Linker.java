@@ -18,9 +18,10 @@ import java.util.Set;
  *
  * <p>From the entry binding it computes the reachable bindings. A reachable
  * refused binding, a missing identity, an import whose arity or argument
- * representations disagree, a module import cycle, or a cycle among
- * reachable top-level constructors stops the link before any block runs.
- * Unreachable imports and statics stay null.
+ * representations disagree, a module import cycle, or a cross-module cycle
+ * among reachable top-level constructors stops the link before any block
+ * runs. A constructor cycle inside one module links through final-after-link
+ * holders (XS-OD-2). Unreachable imports and statics stay null.
  *
  * <p>Linking has two phases. {@link #plan} makes every check for every module
  * the entry needs, including the class checks and every static-defect check
@@ -155,8 +156,12 @@ public final class Linker {
   private final Map<String, StaticPlan> staticPlans = new HashMap<>();
   /** Every deferred slot naming each static constructor. */
   private final Map<String, List<Slot>> staticSlots = new HashMap<>();
-  /** Validated static keys in dependency-first build order. */
-  private final List<String> buildOrder = new ArrayList<>();
+  /**
+   * Validated static keys in dependency-first build order, grouped by strongly connected component. Singletons build
+   * directly; a multi-member (or self-loop) group is an admitted intra-module cycle (XS-OD-2) whose members build in
+   * sorted order with holders in not-yet-built fields.
+   */
+  private final List<List<String>> buildOrder = new ArrayList<>();
 
   /** {@code files} maps JAR entry names to bytes. */
   public Linker(Map<String, byte[]> files) throws Refused, Json.Refused {
@@ -544,38 +549,75 @@ public final class Linker {
         p.statics()[o.index()] = resident;
       }
     }
-    for (String key : buildOrder) {
-      StaticPlan n = staticPlans.get(key);
-      List<Long> words = new ArrayList<>();
-      List<Object> refs = new ArrayList<>();
-      for (StaticArg a : n.args()) {
-        switch (a.flavor) {
-          case StaticArg.WORD -> words.add(a.word);
-          case StaticArg.NULLARY -> refs.add(nullaryValue(a.key));
-          case StaticArg.ADDR -> refs.add(addrValue(a.key));
-          case StaticArg.FUNC -> refs.add(functionValue(key, a.owner, a.key, a.label));
-          case StaticArg.CAF -> refs.add(cafCell("static " + prettyKey(key), a.owner, a.key, a.label));
-          case StaticArg.STATIC -> {
-            Object v = staticValues.get(a.key);
-            if (v == null) {
-              throw new Refused("static " + prettyKey(key) + " refers to unbuilt static " + prettyKey(a.key));
-            }
-            refs.add(v);
+    for (List<String> group : buildOrder) {
+      if (group.size() == 1 && !isSelfLoop(group.get(0))) {
+        buildStatic(group.get(0), null);
+        continue;
+      }
+      // An admitted intra-module cycle: one holder per member, members built
+      // whole in sorted order with holders in not-yet-built fields, each
+      // holder published exactly once to its member's Con (XS-OD-2).
+      Map<String, Thunk> holders = new HashMap<>();
+      for (String m : group) {
+        holders.put(m, Thunk.linkHolder());
+      }
+      for (String m : group) {
+        buildStatic(m, holders);
+      }
+      for (String m : group) {
+        Thunk holder = holders.get(m);
+        holder.publish(staticValues.get(m));
+        if (holder.stateAcquire() != Thunk.INDIRECTION || !(holder.payload() instanceof Con)) {
+          throw new Refused("link holder for " + prettyKey(m) + " was not published to a constructor");
+        }
+      }
+    }
+  }
+
+  /** True when the validated static names itself as a static-constructor argument. */
+  private boolean isSelfLoop(String key) {
+    return staticPlans.get(key).args().stream().anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(key));
+  }
+
+  /**
+   * Build one validated static constructor whole and fill every slot naming it. A static argument resolves to its
+   * built value, or — inside an admitted cycle — to the target's holder when the target is not yet built (XR-3: in
+   * sorted member order, exactly the fields naming not-yet-built same-group members hold holders).
+   */
+  private void buildStatic(String key, Map<String, Thunk> holders) throws Refused, Json.Refused {
+    StaticPlan n = staticPlans.get(key);
+    List<Long> words = new ArrayList<>();
+    List<Object> refs = new ArrayList<>();
+    for (StaticArg a : n.args()) {
+      switch (a.flavor) {
+        case StaticArg.WORD -> words.add(a.word);
+        case StaticArg.NULLARY -> refs.add(nullaryValue(a.key));
+        case StaticArg.ADDR -> refs.add(addrValue(a.key));
+        case StaticArg.FUNC -> refs.add(functionValue(key, a.owner, a.key, a.label));
+        case StaticArg.CAF -> refs.add(cafCell("static " + prettyKey(key), a.owner, a.key, a.label));
+        case StaticArg.STATIC -> {
+          Object v = staticValues.get(a.key);
+          if (v == null && holders != null) {
+            v = holders.get(a.key);
           }
-          default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
+          if (v == null) {
+            throw new Refused("static " + prettyKey(key) + " refers to unbuilt static " + prettyKey(a.key));
+          }
+          refs.add(v);
         }
+        default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
       }
-      long[] w = new long[words.size()];
-      for (int i = 0; i < w.length; i++) {
-        w[i] = words.get(i);
-      }
-      Con value = Con.make(n.info(), w, refs.toArray());
-      staticValues.put(key, value);
-      List<Slot> slots = staticSlots.get(key);
-      if (slots != null) {
-        for (Slot s : slots) {
-          plans.get(s.module()).statics()[s.index()] = value;
-        }
+    }
+    long[] w = new long[words.size()];
+    for (int i = 0; i < w.length; i++) {
+      w[i] = words.get(i);
+    }
+    Con value = Con.make(n.info(), w, refs.toArray());
+    staticValues.put(key, value);
+    List<Slot> slots = staticSlots.get(key);
+    if (slots != null) {
+      for (Slot s : slots) {
+        plans.get(s.module()).statics()[s.index()] = value;
       }
     }
   }
@@ -676,8 +718,9 @@ public final class Linker {
    * {@link #plan}, before any class is instantiated (XS-3): the definition exists, the constructor is known, argument
    * counts and representations agree, words are in range, and every reference target resolves to a flavor (nullary,
    * address, function, CAF, or static constructor) from its binding's manifest kind (XS-7). Owners of function, CAF
-   * and static targets join {@code owners} (XS-4). Cyclic statics are refused; completion order is dependency-first,
-   * which {@link #fillCafs} builds directly.
+   * and static targets join {@code owners} (XS-4). A cycle spanning modules is refused (SCC-D3); an intra-module
+   * cycle is admitted for the holder build. Completion order is dependency-first, which {@link #fillCafs} builds
+   * directly.
    *
    * <p>A chain of top-level constructors can be longer than the Java stack allows (periodic review H1): no recursion.
    */
@@ -717,10 +760,30 @@ public final class Linker {
             onStack.remove(w);
             scc.add(w);
           } while (!w.equals(f.key));
-          if (scc.size() > 1 || staticPlans.get(f.key).args().stream().anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(f.key))) {
+          boolean selfLoop = staticPlans.get(f.key).args().stream()
+              .anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(f.key));
+          if (scc.size() == 1 && !selfLoop) {
+            buildOrder.add(scc);
+            continue;
+          }
+          // A cycle: admitted only when every member lives in one module
+          // (XS-OD-2). Members build in sorted order; a field naming a
+          // same-group member not yet built holds a link holder (XR-3).
+          String home = null;
+          boolean crossModule = false;
+          for (String m : scc) {
+            String owner = bindings.get(m).module();
+            if (home == null) {
+              home = owner;
+            } else if (!home.equals(owner)) {
+              crossModule = true;
+            }
+          }
+          if (crossModule) {
             throw new Refused("cyclic top-level constructors: " + prettyKey(f.key));
           }
-          buildOrder.add(f.key);
+          scc.sort(null);
+          buildOrder.add(scc);
         }
       }
     }
