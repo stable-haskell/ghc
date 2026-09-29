@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11903,
+  "file_count": 11913,
   "files": [
     {
       "path": ".envrc",
@@ -5166,8 +5166,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 36881,
-      "sha256": "309dc40ef3b060f661e826790dec05398f4b1a368b48ef4d58936ccbff664821"
+      "bytes": 37691,
+      "sha256": "3c28a5d9cf1648bb60d007feddae8c7206b846adfb350e3aa7a56d15d6f20d66"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Ar6Gate.java",
@@ -5181,8 +5181,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 118842,
-      "sha256": "6d321d5b45b47dc947eac5a18f89f2f0ae9af6d72c65c5c4f59a252f6b2be167"
+      "bytes": 122350,
+      "sha256": "59d7d9ab5cd3fdc9e6021f304b8c52373af9b6f8a46d1d2617b915b4c8e1ccbf"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/CodegenCtx.java",
@@ -5231,8 +5231,53 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 79587,
-      "sha256": "c3caa1e1875c105a23b6731cffa0388651abb107483075f2751885174782c483"
+      "bytes": 90139,
+      "sha256": "fb2f4394c2c1f9c6ef0beaaf0cb033cf82faec45b54ffb4ff9ed95cb554bb96f"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FAct.jstg.json",
+      "bytes": 2768,
+      "sha256": "30452629074128dc5e359eed6a465a1cceebcc96959ed82b472c69c352b2cfde"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FCallee.jstg.json",
+      "bytes": 1804,
+      "sha256": "6f571b9c009e7098015a0c2eaa65a4b8d367dc6667ce471f5d4a54b51cc9bf5e"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FCallerP.jstg.json",
+      "bytes": 1136,
+      "sha256": "9ad5cfccad5f192899def59d9c7e9d7f742e2d45dd34cac0450ccc72430cc86f"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FCallerR.jstg.json",
+      "bytes": 1202,
+      "sha256": "bec75f9270772e605d11f749328bfea113d838eb68128353cbba687e9c48a02c"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FCallerV.jstg.json",
+      "bytes": 1783,
+      "sha256": "c4931660ec9cc6e6869b8780a8b19231565c9e266ae7af91e76fd747ea8beaa4"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FHelper.jstg.json",
+      "bytes": 889,
+      "sha256": "a03071bb9324e6f6b776619a5435f0f39de3fea2034d703267005499d7c3c3d4"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FNpe.jstg.json",
+      "bytes": 1821,
+      "sha256": "7c62e2e295c88adc438c0a323696f1c57fa3d11659cb73991bed2ceb0002be5b"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/ZPrim.jstg.json",
+      "bytes": 460,
+      "sha256": "7457e27876fd8471305fb7d0651565d02fc09672ada446e06d80b0ac449d68b7"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/ZUser.jstg.json",
+      "bytes": 1608,
+      "sha256": "bab2ee96bef19c1520915adc7677712ee1511732c5400a5499b000a5c89cff3a"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/H0Pass.jstg.json",
@@ -10798,6 +10843,11 @@
       "path": "oracle/0000/evidence/2026-09-28-x0b-integrate/export-closure-O1.log",
       "bytes": 65260,
       "sha256": "2a09486dac54827553d23a12ee43d167c9f4b12960049a6139eadbfcfb850846"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-29-codegen-failclosed-integrate/README.md",
+      "bytes": 673,
+      "sha256": "d635082a6653f9f5ffde29a9612b02256da7dad2d1ab9d54769d0b819e8ddd7f"
     },
     {
       "path": "oracle/0000/evidence/2026-09-29-event-review-batch/README.md",
