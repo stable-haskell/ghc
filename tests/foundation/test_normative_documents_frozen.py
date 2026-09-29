@@ -408,7 +408,10 @@ NORMATIVE_DOCS = {
     # OD-A/OD-B): narrowed to linking mechanics, AC8 X-statics tests,
     # Hello milestone AC15, OD-A batch landing. Recomputed, never copied.
     # Was 28bd7aa41c9b17d4.
-    "goals/0025-xunit-cross-unit-linking.md": "9b29042f502edcf1",
+    # 2026-09-29: EV-FOLLOWUPS F3: AC15 census reports the full closure
+    # with every remaining refusal classified in/out of scope; X0 added
+    # to Depends on. Recomputed, never copied. Was 9b29042f502edcf1.
+    "goals/0025-xunit-cross-unit-linking.md": "7a318c45e3e5828f",
     # 2026-09-29: Goal 0026 (OD-B follow-on draft; status draft), pinned
     # the day it lands. Recomputed, never copied.
     "goals/0026-xunit-build-abi-roots-prim-routing.md": "d91a3c1ab31408aa",
