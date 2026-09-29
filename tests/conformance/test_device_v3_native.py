@@ -15,12 +15,10 @@ environment, so this module drives subprocess.Popen directly with a
 sanitized environment (scripts/agent_env.py); the native binaries are built
 from committed fixtures by the pinned oracle. No network is involved.
 
-Documented version-3 boundaries are asserted as explicit (native, java)
-pairs, marked BOUNDARY: read-poll of an EOF stdin (/dev/null answers 0 on
-Java where C answers 1) and mixed tty redirection (a redirected fd answers
-0 on both sides via the seekability probe; a pty fd that is not the
-console answers 0 on Java where C answers 1). Everything else must agree
-exactly.
+One documented version-3 boundary is asserted as an explicit (native,
+java) pair, marked BOUNDARY: read-poll of an EOF stdin (/dev/null answers
+0 on Java where C answers 1). isatty keeps no boundary: every fd is
+queried per fd, and the three-fd matrix agrees exactly.
 """
 
 from __future__ import annotations
@@ -184,6 +182,137 @@ class Runner:
             proc.kill()
             raise AssertionError(f"pty timed out: {argv}")
         return rc, out.replace(b"\r\n", b"\n")
+
+
+    def run_matrix(
+        self,
+        argv: list[str],
+        stdin: str,
+        stdout: str,
+        stderr: str,
+        env=None,
+        timeout: int = 60,
+    ) -> tuple[int, bytes, bytes | None, bytes | None]:
+        """Run with per-fd wiring; one pty shared by the pty-wired fds.
+
+        Each spec is "pty" (the shared pty slave), "pipe" (a fresh
+        os.pipe: stdin passes the read end with the writer held open,
+        stdout/stderr pass the write end and are read back), "file" (a
+        fresh temporary file, read back), or "null" (/dev/null).
+        Returns (rc, out, err, pty) where out is the child-stdout bytes
+        from wherever stdout points (pty bytes CR/LF normalised), err is
+        the child-stderr capture (None when stderr shares the pty, where
+        the two mix; the isatty probe never writes to stderr), and pty
+        is the raw pty-master capture (None when no fd uses the pty).
+        """
+        master, slave = -1, -1
+        if "pty" in (stdin, stdout, stderr):
+            master, slave = pty.openpty()
+        stdin_pipe = os.pipe() if stdin == "pipe" else None
+        stdout_pipe = os.pipe() if stdout == "pipe" else None
+        stderr_pipe = os.pipe() if stderr == "pipe" else None
+        stdin_file = tempfile.TemporaryFile() if stdin == "file" else None
+        stdout_file = tempfile.TemporaryFile() if stdout == "file" else None
+        stderr_file = tempfile.TemporaryFile() if stderr == "file" else None
+
+        def wire(which: str, spec: str):
+            if spec == "pty":
+                return slave
+            if spec == "null":
+                return subprocess.DEVNULL
+            if spec == "pipe":
+                ends = {"stdin": stdin_pipe, "stdout": stdout_pipe, "stderr": stderr_pipe}[which]
+                assert ends is not None
+                r, w = ends
+                return r if which == "stdin" else w
+            files = {"stdin": stdin_file, "stdout": stdout_file, "stderr": stderr_file}[which]
+            assert files is not None
+            return files
+
+        proc = subprocess.Popen(
+            argv,
+            stdin=wire("stdin", stdin),
+            stdout=wire("stdout", stdout),
+            stderr=wire("stderr", stderr),
+            env=env if env is not None else self.env(),
+            close_fds=True,
+        )
+        if slave != -1:
+            os.close(slave)
+        # The parent keeps only the ends it reads or holds: stdin's
+        # writer stays open for the run; stdout/stderr writers close now.
+        if stdin_pipe is not None:
+            os.close(stdin_pipe[0])
+        for ends in (stdout_pipe, stderr_pipe):
+            if ends is not None:
+                os.close(ends[1])
+        out_master = b""
+        if master != -1:
+            try:
+                while True:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out_master += chunk
+            finally:
+                os.close(master)
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise AssertionError(f"matrix timed out: {argv}")
+        finally:
+            if stdin_pipe is not None:
+                os.close(stdin_pipe[1])
+        out_master = out_master.replace(b"\r\n", b"\n")
+
+        def read_pipe(ends) -> bytes:
+            assert ends is not None
+            r, _ = ends
+            chunks = b""
+            try:
+                while True:
+                    chunk = os.read(r, 65536)
+                    if not chunk:
+                        break
+                    chunks += chunk
+            except OSError:
+                pass
+            finally:
+                os.close(r)
+            return chunks
+
+        def read_file(f) -> bytes:
+            assert f is not None
+            try:
+                f.seek(0)
+                return f.read()
+            finally:
+                f.close()
+
+        if stdout == "pty":
+            out = out_master
+        elif stdout == "pipe":
+            out = read_pipe(stdout_pipe)
+        elif stdout == "file":
+            out = read_file(stdout_file)
+        else:
+            out = b""
+        if stderr == "pty":
+            err: bytes | None = None
+        elif stderr == "pipe":
+            err = read_pipe(stderr_pipe)
+        elif stderr == "file":
+            err = read_file(stderr_file)
+        else:
+            err = b""
+        for f in (stdin_file,):
+            if f is not None:
+                f.close()
+        return rc, out, err, (out_master if master != -1 else None)
 
 
 class ProbeBed:
@@ -568,101 +697,109 @@ class IsattyDifferential(DifferentialBase):
                     nout, b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n"
                 )
 
-    def test_pty_stdout_redirected_boundary(self) -> None:
-        # BOUNDARY (allowlist isatty row): pty stdin/stderr, stdout to a
-        # file. The report goes to the file on both sides. The file cell
-        # (fd 1) matches exactly via the seekability probe; the pty cells
-        # answer 0 on Java where C answers 1 (documented direction).
-        with tempfile.TemporaryFile() as nfile, tempfile.TemporaryFile() as jfile:
-            nrc, npty = self.runner.run_pty_wiring(
-                [str(self.progs[("ProbeTty", "-O1")])], "pty", nfile, "pty"
-            )
-            jrc, jpty = self.runner.run_pty_wiring(
-                [self.java, "-Xmx1g", "-cp", self.cp,
-                 "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
-                "pty", jfile, "pty",
-            )
-            nfile.seek(0)
-            jfile.seek(0)
-            nout, jout = nfile.read(), jfile.read()
+    # The three-fd matrix: (stdin, stdout, stderr) wirings, each cell
+    # byte-identical between native and Java on both levels.
+    MATRIX_WIRINGS = (
+        ("pty", "pty", "pipe"),  # DVF-1: pty stdio, piped stderr
+        ("pipe", "pty", "pty"),
+        ("pty", "pipe", "pty"),
+        ("pipe", "pipe", "pipe"),
+        ("file", "pty", "pty"),
+        ("pty", "file", "pipe"),  # report lands in the file
+        ("null", "pty", "pipe"),
+        ("pty", "pty", "file"),
+    )
+
+    def test_isatty_three_fd_matrix_matches(self) -> None:
+        for level in LEVELS:
+            for wiring in self.MATRIX_WIRINGS:
+                with self.subTest(level=level, wiring=wiring):
+                    stdin, stdout, stderr = wiring
+                    env = self.runner.env()
+                    nrc, nrep, nerr, _ = self.runner.run_matrix(
+                        [str(self.progs[("ProbeTty", level)])], stdin, stdout, stderr, env=env
+                    )
+                    jrc, jrep, jerr, _ = self.runner.run_matrix(
+                        [self.java, "-Xmx1g", "-cp", self.cp,
+                         "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+                        stdin, stdout, stderr, env=env,
+                    )
+                    self.assertEqual((nrc, jrc), (0, 0))
+                    self.assertEqual(jrep, nrep)
+                    if nerr is not None:
+                        self.assertEqual(jerr, nerr)
+                    if wiring == ("pty", "pty", "pipe") and level == "-O1":
+                        self.assertEqual(
+                            nrep,
+                            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\n"
+                            b"fd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n",
+                        )
+                        self.assertEqual(nerr, b"")
+
+    def test_pty_stdout_redirected_matches(self) -> None:
+        # Pty stdin/stderr, stdout to a file: the report goes to the file
+        # on both sides and the pty stays silent. Every cell matches
+        # exactly (fd 1 is a file: 0; the pty fds answer per fd and
+        # preserve errno like C). The old console-only code answered 0
+        # for the pty cells here.
+        env = self.runner.env()
+        argv_native = [str(self.progs[("ProbeTty", "-O1")])]
+        argv_java = [self.java, "-Xmx1g", "-cp", self.cp,
+                    "ghcjvm.rts.DeviceCheck", "probe", "isatty"]
+        nrc, nrep, _, npty = self.runner.run_matrix(argv_native, "pty", "file", "pty", env=env)
+        jrc, jrep, _, jpty = self.runner.run_matrix(argv_java, "pty", "file", "pty", env=env)
         self.assertEqual((nrc, jrc), (0, 0))
         self.assertEqual(npty, b"")
         self.assertEqual(jpty, b"")
-        self.assertIn(b"fd=99 ret=0 errno=9\n", nout)
-        self.assertIn(b"fd=99 ret=0 errno=9\n", jout)
-        self.assertIn(b"fd=1 ret=0 errno=25\n", nout)
-        self.assertIn(b"fd=1 ret=0 errno=25\n", jout)
-        self.assertIn(b"fd=0 ret=1 errno=9", nout)
-        self.assertIn(b"fd=0 ret=0 errno=25", jout)
-        self.assertIn(b"fd=2 ret=1 errno=25", nout)
-        self.assertIn(b"fd=2 ret=0 errno=25", jout)
-
-    def test_pty_stdin_devnull_boundary(self) -> None:
-        # BOUNDARY (allowlist isatty row): stdin from /dev/null, stdout
-        # and stderr on a pty. The /dev/null cell (fd 0) matches exactly
-        # via the seekability probe; the pty cells answer 0 on Java where
-        # C answers 1 (documented direction).
-        nrc, nout = self.runner.run_pty_wiring(
-            [str(self.progs[("ProbeTty", "-O1")])], "null", "pty", "pty"
+        self.assertEqual(jrep, nrep)
+        self.assertEqual(
+            nrep,
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=1 errno=25\n",
         )
-        jrc, jout = self.runner.run_pty_wiring(
+
+    def test_pty_stdin_devnull_matches(self) -> None:
+        # Stdin from /dev/null, stdout and stderr on a pty. The /dev/null
+        # cell (fd 0) matches, and the pty cells answer per fd now: all
+        # four cells byte-identical. The old console-only code answered 0
+        # for the pty cells here.
+        env = self.runner.env()
+        nrc, nrep, _, _ = self.runner.run_matrix(
+            [str(self.progs[("ProbeTty", "-O1")])], "null", "pty", "pty", env=env
+        )
+        jrc, jrep, _, _ = self.runner.run_matrix(
             [self.java, "-Xmx1g", "-cp", self.cp,
              "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
-            "null", "pty", "pty",
+            "null", "pty", "pty", env=env,
         )
         self.assertEqual((nrc, jrc), (0, 0))
-        self.assertIn(b"fd=99 ret=0 errno=9\n", nout)
-        self.assertIn(b"fd=99 ret=0 errno=9\n", jout)
-        self.assertIn(b"fd=0 ret=0 errno=25\n", nout)
-        self.assertIn(b"fd=0 ret=0 errno=25\n", jout)
-        self.assertIn(b"fd=1 ret=1 errno=25", nout)
-        self.assertIn(b"fd=1 ret=0 errno=25", jout)
-        self.assertIn(b"fd=2 ret=1 errno=25", nout)
-        self.assertIn(b"fd=2 ret=0 errno=25", jout)
+        self.assertEqual(jrep, nrep)
+        self.assertEqual(
+            nrep,
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n",
+        )
 
-    def test_mixed_redirection_boundary(self) -> None:
-        # BOUNDARY (allowlist isatty row): stdin on a pty, stdout on a pipe.
-        # C answers per-fd (fd 0 is a tty); fd 0 is non-seekable but not
-        # the console (stdout is redirected), so Java answers 0.
-        master, slave = pty.openpty()
-        try:
-            proc = subprocess.Popen(
-                [str(self.progs[("ProbeTty", "-O1")])],
-                stdin=slave,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=self.runner.env(),
-                close_fds=True,
-            )
-            os.close(slave)
-            slave = -1
-            nout, _ = proc.communicate(timeout=60)
-            self.assertEqual(proc.returncode, 0)
-        finally:
-            if slave != -1:
-                os.close(slave)
-            os.close(master)
-        master2, slave2 = pty.openpty()
-        try:
-            proc = subprocess.Popen(
-                [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
-                stdin=slave2,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=self.runner.env(),
-                close_fds=True,
-            )
-            os.close(slave2)
-            slave2 = -1
-            jout, _ = proc.communicate(timeout=60)
-            self.assertEqual(proc.returncode, 0)
-        finally:
-            if slave2 != -1:
-                os.close(slave2)
-            os.close(master2)
-        self.assertIn(b"fd=0 ret=1 errno=", nout)
-        self.assertIn(b"fd=0 ret=0 errno=25", jout)
-
+    def test_mixed_redirection_matches(self) -> None:
+        # Stdin on a pty, stdout and stderr on pipes. C answers per fd
+        # (fd 0 is a tty); Java asks per fd too now, so the report is
+        # byte-identical and both pipes stay empty. The old console-only
+        # code answered 0 for fd 0 here (stdout redirected: no console).
+        env = self.runner.env()
+        nrc, nrep, nerr, _ = self.runner.run_matrix(
+            [str(self.progs[("ProbeTty", "-O1")])], "pty", "pipe", "pipe", env=env
+        )
+        jrc, jrep, jerr, _ = self.runner.run_matrix(
+            [self.java, "-Xmx1g", "-cp", self.cp,
+             "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+            "pty", "pipe", "pipe", env=env,
+        )
+        self.assertEqual((nrc, jrc), (0, 0))
+        self.assertEqual(nerr, b"")
+        self.assertEqual(jerr, b"")
+        self.assertEqual(jrep, nrep)
+        self.assertEqual(
+            nrep,
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        )
 
 class FdReadyDifferential(DifferentialBase):
     SHARED = ("read-fd0-poll", "write-fd1-poll", "write-fd2-poll", "read-fd0-wait100")
