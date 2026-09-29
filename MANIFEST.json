@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11913,
+  "file_count": 11925,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35800,
-      "sha256": "575d4b98a56ea6e2fe99c27c0187ac2b99d872b1d7b4b59af717a36d49184f62"
+      "bytes": 36897,
+      "sha256": "d2ca1fc9f6df88450f4de023c4f5e285d3f6551862bb1780dc5876cdaaf3970b"
     },
     {
       "path": "README.md",
@@ -3370,6 +3370,11 @@
       "sha256": "8c902465ad0715deab00a14a0752473ddbb35d55db9d20f65e685338422e5e34"
     },
     {
+      "path": "docs/adr/0013-note-2026-09-28-w17-r3-thunk-semantics.md",
+      "bytes": 13207,
+      "sha256": "f0b5e50ff94eb29c991ee6ddd4982ec022235e0ac9dc7ab17f5fb21d5f69b971"
+    },
+    {
       "path": "docs/adr/0014-parallel-module-work.md",
       "bytes": 5327,
       "sha256": "954b289316e69902782ca56836355705fc74a16a436eb61c03f1b6ff4588bf20"
@@ -3381,8 +3386,8 @@
     },
     {
       "path": "docs/adr/0016-amend-0012-s8-scc-linking.md",
-      "bytes": 34122,
-      "sha256": "a88c471129ce02ed38e0e00ca12bd16f52bbf032c0e6196c4741ac1bc4c08339"
+      "bytes": 44633,
+      "sha256": "9f344cd7659fffde44f43679a734dcbf82d6556bb75dffa946577575d9829706"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -4036,8 +4041,8 @@
     },
     {
       "path": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
-      "bytes": 10743,
-      "sha256": "cddb1e82c3f2b16d08f06d77efcee545f7dd7c121c9a1326bbcdc0c0f0aa3f9c"
+      "bytes": 11215,
+      "sha256": "df034cb03de88d4603e52908b067ed2ccf4a8bfca1ece07da44d59584bb86a52"
     },
     {
       "path": "goals/0013-primop-completeness-and-boot-libraries.md",
@@ -4100,6 +4105,16 @@
       "sha256": "ff015082d24bf3909f1169fa849cb9988a72a70e75eafdd0f551e052cbf2a951"
     },
     {
+      "path": "goals/0025-xunit-cross-unit-linking.md",
+      "bytes": 15134,
+      "sha256": "dcb390a0b7705f49f7404281327be9c1d820cd842f9cbade9c9b19236f96e86b"
+    },
+    {
+      "path": "goals/0026-xunit-build-abi-roots-prim-routing.md",
+      "bytes": 9082,
+      "sha256": "5dd14db7293429e0ea13c3c2c71fcbee1ea7e5d50ffc337f32a973d473e41e9c"
+    },
+    {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
       "bytes": 19092,
       "sha256": "4c359e151185b7aa4bc7c2fd44dbc8ff73e61a56d52a47bada95b6985c92fef8"
@@ -4116,8 +4131,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3782,
-      "sha256": "382d8b223940d7a419308374eb81ca3c9633389fb8d0e88da17ba432ad3f2b3d"
+      "bytes": 4030,
+      "sha256": "80ccbb774fe291cfe230476024d0c450ecdd780b8010f751b48b5b36782d0e81"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -5681,13 +5696,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 11797,
-      "sha256": "5e1c41a7e9478ac4ed58bff81e19924a1846f18fba9e8adddb106aeee0041e9c"
+      "bytes": 15997,
+      "sha256": "f3659d2d3926101dfae98fe78594f782037d6da0ee871fefc489158848e02882"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
-      "bytes": 1422,
-      "sha256": "8b8b998cda6b549cfa1659f2ec9ac59811c3f4dbcfd9fb902bb022d9ba87fe92"
+      "bytes": 2608,
+      "sha256": "c060ab0490541001b5b76177aacb15c89bd51d7538acfeb0b7a94d32d4208ec5"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/TimerService.java",
@@ -5725,9 +5740,34 @@
       "sha256": "ae1042d4d308a6245f1c51b3d03448e4fa8869bd9ad42f53a8b2bbbcf7497e3b"
     },
     {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeApStackRaceCheck.java",
+      "bytes": 13606,
+      "sha256": "ab7192d3b4250abefcf62c16e0482e3fac94418883eed11179dcc248bb02a9e2"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeApStackReentryCheck.java",
+      "bytes": 8173,
+      "sha256": "7f287cf079353f2b2c3a59081b0e712fa11b8ec31e08cff7d4749b81ed3c6d08"
+    },
+    {
       "path": "jvm/rts/test/ghcjvm/rts/BlackholeHelloCheck.java",
       "bytes": 12152,
       "sha256": "56e5f49fe6b37dc5e10c024a663bbce6773c1a4d5a0fb9eaa9fbac0a3084efcf"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeLoopCheck.java",
+      "bytes": 5638,
+      "sha256": "edfa6b3681918509c07f97990817f39d5d729f89c890b3481d7473935cbf17de"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeRaiseShareCheck.java",
+      "bytes": 6087,
+      "sha256": "774c7413f5357da432453be53ad6e1017e8d41daa685b3df48b6ae4c32417208"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeStackOverflowCheck.java",
+      "bytes": 6275,
+      "sha256": "973548416252fa6a25265fdc15c644f73ff851377e0b72fbf4bc7fb37b2ba8be"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/ByteArrayCorpusProbe.java",
@@ -5810,6 +5850,11 @@
       "sha256": "44c5efd63d30b27a650fb5de92a114b2138a229e5deb1a9539d83e3569017621"
     },
     {
+      "path": "jvm/rts/test/ghcjvm/rts/RevertSpillCheck.java",
+      "bytes": 2973,
+      "sha256": "2a4fe0289fbae48dea30bf41a7b0c7fb7c64ee0c248c32ed2a7824dbdffc836c"
+    },
+    {
       "path": "jvm/rts/test/ghcjvm/rts/RtsIfaceCheck.java",
       "bytes": 40006,
       "sha256": "52ed89921068b4372ba8448416bfb1bb376587a18218fc4817947e9e02252d1b"
@@ -5826,8 +5871,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 64206,
-      "sha256": "034e49fd440bfc4347ac26f50ac5cbbf6f0e3d0356423beec3db04dd8bda8eba"
+      "bytes": 64317,
+      "sha256": "cc035ed1199b5eba9178dc520aa74d37c38c63eb9053d46a8ca0017e98b3e7e4"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -5843,6 +5888,16 @@
       "path": "jvm/rts/test/ghcjvm/rts/ThrowToDeliveryCheck.java",
       "bytes": 38051,
       "sha256": "8dd27386aaa2ac2a254cbff5ddff8fbec0d0135c192d36b4c867b2ea3230a85b"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/ThunkCancelCheck.java",
+      "bytes": 8711,
+      "sha256": "48e6eb10c38577bce64b16090ae5533d5889a320813a19de9fe57fbb3b127075"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/ThunkPublishOrderCheck.java",
+      "bytes": 8449,
+      "sha256": "be976e1b2ac68cd91ea8a82a11f914e0928055518b3c88a0c827577000ebfe0f"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/fixtures/h2a-cstring/CAPTURE.txt",
@@ -10858,6 +10913,11 @@
       "path": "oracle/0000/evidence/2026-09-29-hello-noduplicate-integrate/README.md",
       "bytes": 970,
       "sha256": "5dfb1ab256e218f0e729c41958efbb5ef2180b8fb91c659f894f034c10c06509"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-29-r3-ev-oda-batch/README.md",
+      "bytes": 1810,
+      "sha256": "653d3a902424a6fd1661b8d01aa590d44c7f9a818ed565a288adae9e8fb81e6e"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -56036,8 +56096,8 @@
     },
     {
       "path": "profiles/initial-profile.json",
-      "bytes": 1397,
-      "sha256": "c094308f4fb85967af3b121db0abd5bcb3a2391660cd783e449b71c5225fe114"
+      "bytes": 1647,
+      "sha256": "873c935dae9464f8a88bb2e35d0884291c27168ffa5b2d28fa2b73caef1ba947"
     },
     {
       "path": "schemas/README.md",
@@ -57241,8 +57301,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 14846,
-      "sha256": "c94ac90288c9b310c56bc7a0df4a60a08ce83b24cf857453cf3c9d97b648c80b"
+      "bytes": 15690,
+      "sha256": "8d263e97f8f559c7cd5a043ba4c0e812e1bdab96a57a20b1eeaa89ef13a9f840"
     },
     {
       "path": "state/review-stop-waiver.json",
@@ -57971,8 +58031,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 31478,
-      "sha256": "a37cb1a10fced4777078d7e9b74688be10e20f62fce5abd44e04c375ff4df90c"
+      "bytes": 33375,
+      "sha256": "982aa221a55c655fc0928f307499b7de56f1d2f15a1abdce82ac92697d874e5c"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -57991,8 +58051,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7367,
-      "sha256": "edbfb5eef57d58fb144e3b2b1e0482a40a36817508756f716a44f8969694a769"
+      "bytes": 7641,
+      "sha256": "98df5ff39e0bed6df8c3038cfc3f74240e86a743bee2ef49641e108483b8c45d"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
