@@ -154,8 +154,27 @@ synchronously and needs no record, as before.
 | `RaiseClosure` payload | Plain write under the publishing release store, same as a value payload; entered via acquire. |
 | `publish` hot path | No test hook (R3-3: the `PublishGateForTest` volatile read is removed from production; m7 is killed by a real bounded race test, `ThunkPublishOrderCheck`). The remaining plants (`tryClaimForTest`, `plantPublishStateBeforePayload`) are separate methods, never on a production path. |
 | ApStack re-publication | The final `publish` over an `INDIRECTION(ApStack)` thunk is a plain `payload` store with no release/acquire pairing against the earlier ApStack publication (R3-4(iii)). Safe today only for final-field payloads (`Con`, `Pap`, `RaiseClosure`); a `Thunk` payload (non-final fields) has no happens-before edge. Closed by the R3-4 entry claim. |
+| `publishRaise` release store | Known litmus gap (R3-7): see below. |
 
 No other row changes. `Fiber`/`Scheduler`/`AsyncUnwind` untouched.
+
+**R3-7: `publishRaise` release order is pinned by construction, not by
+test.** The `plainpub` mutant (`STATE.setRelease` → `STATE.set` in
+`publishRaise`) survives `BlackholeRaiseShareCheck` and `LitmusCheck`.
+No L1-style deterministic test can kill it: L1's correct path
+(`LitmusCheck.java:59-86`) runs publish and observe on one thread, where
+a plain and a release store have identical program order — they differ
+only in cross-thread synchronization. A real-thread observation would
+need hardware store-store reordering to different addresses, which
+x86-TSO never exhibits. Window: between the plain `payload = new
+RaiseClosure(ex)` store and the state store, a concurrent
+acquire-reader could on paper observe `INDIRECTION` with a stale
+payload; in practice the `RaiseClosure` is a final-field object and the
+release store publishes it safely. Same standing as `publish`'s own
+release (L1 pins its program order and demonstrates the window via
+plant; the analogous mutant would equally survive). If a platform ever
+exhibits store-store reordering observably, revisit with a real-thread
+litmus.
 
 ## 6. Disclosed touches outside sole ownership
 
