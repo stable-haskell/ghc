@@ -434,6 +434,9 @@ that kills a reverted fix.
 
 ### 6. Tests
 
+Erratum 1 (below) amends this section (E1.1 XS-OD-3, E1.2 ADR 0013
+§1, E1.3 CafRegistry, E1.4 fill rule); read them together.
+
 Required of the SCC-linking slice (the slice, not this text, carries
 them). Every new behaviour below is failing-first per AGENTS rules;
 probes P0/P1/P2/P2b are FACT from the §8 review (`:31-41`).

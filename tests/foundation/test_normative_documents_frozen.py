@@ -197,7 +197,9 @@ NORMATIVE_DOCS = {
     # E1.3 lifetime FACTs, Option 1 test seam, ONLY-while classification,
     # target-defined labels. Still additive above the erratum. Recomputed,
     # never copied. Was 1ddcc6a466b8e68e.
-    "docs/adr/0016-amend-0012-s8-scc-linking.md": "f304b2218b0dbe2d",
+    # 2026-09-29: EG-9 governor §6 header pointer (one line) at
+    # integration. Recomputed, never copied. Was f304b2218b0dbe2d.
+    "docs/adr/0016-amend-0012-s8-scc-linking.md": "cce6ae8a5df478c3",
     # 2026-09-29: W1.7-R3 thunk-semantics note (verdict
     # coord/verdicts/W1.7-R3-bdef12d9.md; OD-A batch). Accepted-ADR
     # change reviewed by W1.7-R3-189bff0a-REVIEW.md + the verdict's
