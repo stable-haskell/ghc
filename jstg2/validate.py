@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, 2.0-draft).
+"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, Revision 2: 2.1-draft, also accepting pre-Revision-2 2.0-draft).
 
 validate(data) checks, in this order, and stops after the first phase that
 finds anything:
@@ -349,6 +349,8 @@ class _Structure:
             self.args(node.get("args"), path + "/args")
             if "result_reps" in node:
                 self.reps(node["result_reps"], path + "/result_reps")
+            if "result_tycon" in node:
+                self.identity(node["result_tycon"], path + "/result_tycon", TYCON, "V6.6")
         elif e == "case":
             if "scrut" in node:
                 self.expr(node["scrut"], path + "/scrut")
@@ -486,6 +488,10 @@ class _Semantics:
         self.tycon_table = {}
         for entry in doc["tycons"]:
             self.tycon_table.setdefault(R(entry["id"]), entry)
+        self.constructor_table = {}
+        for entry in doc["constructors"]:
+            self.constructor_table.setdefault(R(entry["id"]), entry)
+        self.result_tycons = {}  # rendering -> (identity, site path), for the V9.1 extension
 
     def add(self, rule, path, message):
         self.findings.append(Finding(rule, path, message))
@@ -706,6 +712,7 @@ class _Semantics:
                 self.feature("ffi", path + "/op")
             self.args(expr["args"], path + "/args")
             self.reps(expr["result_reps"], path + "/result_reps")
+            self.op_result_tycon(expr, path)
         elif e == "case":
             self.case(expr, path)
         elif e in ("let", "let-no-escape"):
@@ -713,6 +720,45 @@ class _Semantics:
         elif e == "tick":
             self.feature("ticks", path)
             self.expr(expr["body"], path + "/body")
+
+    # V6.6 (Revision 2): the closed primop list whose sites carry result_tycon.
+    RESULT_TYCON_PRIMOPS = frozenset(["tagToEnum#"])
+
+    def op_result_tycon(self, expr, path):
+        op = expr["op"]
+        is_tagtoenum = op["k"] == "primop" and op.get("name") in self.RESULT_TYCON_PRIMOPS
+        if "result_tycon" not in expr:
+            if is_tagtoenum:
+                self.add("V6.6", path, "a tagToEnum# op expression carries result_tycon; a missing field is never defaulted")
+            return
+        ident = expr["result_tycon"]
+        where = path + "/result_tycon"
+        self.used_tycons.setdefault(R(ident), (ident, where))
+        self.result_tycons.setdefault(R(ident), (ident, where))
+        if not is_tagtoenum:
+            self.add("V6.6", where, "result_tycon is present exactly on tagToEnum# op expressions")
+            return
+        if len(expr["args"]) != 1:
+            self.add("V6.6", path + "/args", f"a tagToEnum# op expression has exactly one argument, not {len(expr['args'])}")
+        if expr["result_reps"] != ["lifted"]:
+            self.add("V6.6", path + "/result_reps", f"a tagToEnum# op expression returns [\"lifted\"], not {expr['result_reps']!r}")
+        entry = self.tycon_table.get(R(ident))
+        if entry is None:
+            return  # refused under V9.2 as a used tycon without an entry
+        listed = entry["constructors"]
+        if not listed:
+            self.add("V6.6", where, f"type constructor {_show(ident)} lists no constructors; an enumeration has n >= 1")
+            return
+        for con in listed:
+            found = self.constructor_table.get(R(con["id"]))
+            if found is None:
+                continue  # refused under V9.1: every constructor of a named tycon has an entry
+            if found.get("rep_arity") != 0 or found.get("field_reps") != []:
+                self.add(
+                    "V6.6",
+                    where,
+                    f"type constructor {_show(ident)} is not an enumeration: constructor {_show(con['id'])} takes fields",
+                )
 
     def case(self, expr, path):
         self.expr(expr["scrut"], path + "/scrut")
@@ -804,6 +850,19 @@ class _Semantics:
         for rendering, (ident, path) in self.used_constructors.items():
             if rendering not in table:
                 self.add("V9.1", path, f"constructor {_show(ident)} is used but has no entry in constructors")
+        # V6.6/V9.1 (Revision 2): every constructor listed by a tycon named by
+        # result_tycon has an entry; the tycons-listing exemption does not cover them.
+        for rendering, (ident, site) in self.result_tycons.items():
+            entry = self.tycon_table.get(rendering)
+            if entry is None:
+                continue  # V9.2 owns the missing tycon entry
+            for con in entry["constructors"]:
+                if R(con["id"]) not in table:
+                    self.add(
+                        "V9.1",
+                        site,
+                        f"constructor {_show(con['id'])} of {_show(ident)} is named by result_tycon but has no entry in constructors",
+                    )
         self.sorted_ids(doc["tycons"], "#/tycons", "V9.2", "type constructor")
         for k, entry in enumerate(doc["tycons"]):
             for m, con in enumerate(entry["constructors"]):
