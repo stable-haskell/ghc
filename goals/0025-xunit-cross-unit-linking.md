@@ -1,4 +1,4 @@
-# Goal 0025 — XUNIT cross-unit linking (CAF-XMOD, X-statics, X-cycle)
+# Goal 0025 — XUNIT cross-unit linking mechanics (CAF-XMOD, X-statics, X-cycle)
 
 - **Status:** active
 - **Mode:** implementation
@@ -32,6 +32,8 @@ STRICT-links through the `hs-boot` closure: every module links per SCC,
 cross-module CAFs resolve to one shared cell, intra-module constructor
 cycles link through holders that pointer identity sees through, and
 inconsistent SCCs refuse deterministically before any block runs.
+Build model, ABI hashes, RTS roots, and prim routing are Goal 0026
+(draft) scope, not this goal's (operator OD-B split, 2026-09-29).
 
 ## Hypotheses or required outcomes
 
@@ -67,11 +69,22 @@ inconsistent SCCs refuse deterministically before any block runs.
 
 - The X0 frontend panic fix and library JSTG production (prerequisite
   slice, not this rule).
-- The X-roots slice (RTS root set, CP-2 retirement, piped-Hello output).
-- The M4 ABI-hash gate (protected JSTG schema matter, separate amendment
-  if any).
-- `foreign import prim` / RTS-intrinsic `ccall` policy (still open).
-- Build-model and platform-profile changes (operator decision items 3–4).
+- The X-roots slice (RTS root set, CP-2 retirement, piped-Hello output),
+  owned by Goal 0026 (draft), which carries XU-D4/XU-D5.
+- The M4 ABI-hash gate — DECIDED (operator item 2, XU-D6), required, not
+  optional: Main's JSTG records cross-unit import ABI hashes under a
+  protected schema revision that bumps `jstg_abi`; the linker refuses
+  when they differ. Owned by Goal 0026 (draft).
+- `foreign import prim` / RTS-intrinsic `ccall` policy — DECIDED (XU-D1,
+  XU-D3): targets are declared in a foreign-prim section of the primop
+  registry; ADR 0015 rows stay for C symbols; a reachable C symbol gets
+  documented, tested, deterministic target-defined failure, never a
+  fault-on-entry stub. Allowlist rows arrive per differential slice
+  (XU-D2). Owned by Goal 0026 (draft).
+- Build-model and platform-profile changes — DECIDED (operator items 3–4:
+  prebuilt Nix artefact per GHC pin × platform; host-specific named
+  platform recorded in the INV-COMP-003 profile tuple). Owned by Goal
+  0026 (draft).
 - Cross-module constructor cycles: refused as target-defined behaviour
   until Goal 0006 static closures (SCC-D3), re-measured after X0.
 - A REPL or multi-program host: one-program-per-JVM is the documented
@@ -86,7 +99,13 @@ inconsistent SCCs refuse deterministically before any block runs.
 - Native oracle expected outputs, thresholds, and normalizers
   (INV-TEST-001/003: never weakened to make a gate pass).
 - Frozen Goal 0005–0007 corpora and the Goal 0006 share fixtures.
-- Review-state tests and the `review-1851` clock baseline.
+- The review-state tests and their clock baseline: governed by the OD-A
+  batch, not by any single tag named here. Landing the Erratum 1 ADR
+  touch trips the ADR 0014 event clock by construction; the governor
+  clears it in the same batch (the ADR change, the two review-state
+  foundation tests moved to the new tag, and a new `review-*` tag, with
+  `make check` quoted green after the last commit). No WP on this goal
+  cuts a tag or moves a live test.
 
 ## Deliverables
 
@@ -208,6 +227,14 @@ One failing-first slice per WP in implementation-sequence order; freeze
 re-pins land in the same batch as their normative edits; governor
 integrates tip-exact with a verdict each. Small, coherent, buildable
 commits authored by the owner with no tool attribution.
+
+Landing (OD-A batch, governor-owned): any ADR touch trips the ADR 0014
+event clock, so this branch is red-by-construction on the live
+review-state test (`test_live_review_status_exits_zero_after_review_tag`)
+and `make review-status` until the governor lands the batch — the ADR
+change, the two review-state foundation tests moved to the new tag, and
+a new `review-*` tag — with `make check` quoted green after the last
+commit. This goal cuts no tag and moves no live test.
 
 ## Completion record
 
