@@ -98,9 +98,24 @@ all three shapes. The void-formal predicate is single and shared
   `catch#`-handler trampoline, `catch#` io, `mask*`/`unmask`, the
   STM callers (`atomically#`, `catchRetry#`), and future sites
   (`fork#`, `keepAlive#`, `catchSTM#`, finalizers).
-- **Invariant: `1 ≤ arityLeft`.** No PAP or function value has
-  `arityLeft == 0` (GHC's `ASSERT(arity > 0)`). `enterSaturated`
-  is retired or made a fault.
+- **Invariant: `1 ≤ arityLeft`, enforced structurally.** The
+  `Pap` constructor faults unless `arityLeft >= 1` (`Pap.java:83`
+  accepts `>= 0` today), so no PAP or function value has
+  `arityLeft == 0` (GHC's `ASSERT(arity > 0)`).
+  `enterSaturated` is retired or made a fault.
+- **Formal arity 0 means "entered, never a value".** A FUNCTION
+  `Info` with formal arity 0 — RTS-internal `<ap_stack>`
+  (`ApStack.java:21`), `<catch-handler>` (`Codegen.java:2207`),
+  any `\r []` top-level closure (emitted `Info` is FUNCTION kind
+  per `Codegen.java:312`, since `Admission.isThunkShape` makes
+  only updatable/single-entry nullary closures thunks) — is
+  entered directly, never wrapped by `Pap.ofFunction`/`asPap`
+  and never given to `applyVoid`, which fault on it.
+- **The Linker cross-checks formal arity against the manifest.**
+  The entry check (`Linker.java:211`) and the import check
+  (`:292-299`), which already compare manifest `arity`, also
+  compare the defining module's `Info` formal arity — guarding
+  the cross-module (OQ-4) path against a skewed count.
 - `Abi.RTS_ABI` is bumped from `"ghc-jvm-rts-0.2-draft"` to
   `"ghc-jvm-rts-0.3-draft"`, atomically in S1 across `Abi.java`
   (`RTS_ABI`, `Abi.java:14`) and `profiles/initial-profile.json`

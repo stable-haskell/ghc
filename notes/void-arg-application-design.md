@@ -95,10 +95,14 @@ tests into faults or silent wrong code:
   io (`:1761`), `mask*`/`unmask` (`:1795`) and the `:1902`/`:1938`
   STM callers: accepts a PAP only when `arityLeft == 0`, then calls
   `Pap.enterSaturated`, else faults `catch# io PAP is not saturated`
-  (`:2148`).
+  (`:2148`). Its bare-`Info` branch (`:2160-2165`) enters any
+  FUNCTION `Info` directly today; under VD-1 it goes through
+  `Apply.applyVoid` with a formal-arity-==-1 check.
 - `Stm.enterNullaryAction` (`Stm.java:65-78`), used by
   `AtomicallyFrame:105`, `AtomicallyResume:46` and
-  `CatchRetryFrame:85`: same `enterSaturated` rule.
+  `CatchRetryFrame:85`: same `enterSaturated` rule, and the same
+  bare-`Info` branch obligation (`Stm.java:73-75` — through
+  `Apply.applyVoid` with a formal-arity-==-1 check).
 - Value constructors that feed those consumers: local all-void
   function values get `arityLeft = 0` (`Codegen.java:914-915`), and
   top-level all-void functions used as values get `Pap.ofFunction`
@@ -116,7 +120,14 @@ via `stg_ap_v_fast` (or the pushed `stg_ap_v_info` at `:270`).
 **Invariant: no PAP or function value has `arityLeft == 0`.** This is
 GHC's `ASSERT(arity > 0)` (`utils/genapply/Main.hs:965,983,995`).
 `Pap.enterSaturated` is retired or made a fault; nothing in the RTS
-may construct or accept a zero-`arityLeft` value.
+may construct or accept a zero-`arityLeft` value. The invariant is
+structural: the `Pap` constructor faults unless `arityLeft >= 1`
+(`Pap.java:83` accepts `>= 0` today). Formal arity 0 on a FUNCTION
+`Info` means "entered, never a value" (`<ap_stack>`,
+`<catch-handler>`, `\r []` tops); `Pap.ofFunction`/`asPap` and
+`applyVoid` fault on it. The Linker cross-checks `Info` formal
+arity against the manifest export `arity` (entry `:211`, imports
+`:292-299`), guarding the cross-module path (ADR 0018 §1).
 
 **Future sites** are obliged to call `Apply.applyVoid` as well:
 `fork#`, `keepAlive#`, `catchSTM#`, and finalizers. The code WP names
