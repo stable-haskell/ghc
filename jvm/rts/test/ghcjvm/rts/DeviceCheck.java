@@ -324,24 +324,44 @@ public final class DeviceCheck {
 
   // ---- write errno mapping (DV-2, DV-7) ----
 
+  /** EDQUOT on this host: 69 on Darwin, 122 on Linux (os.name selection). */
+  private static int hostEdquot() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 69 : 122;
+  }
+
   private static void writeErrnos() throws Exception {
     // The host-failure -> platform-errno table, vector by vector. The exact
     // JDK message texts are pinned here; the live checks below prove the
     // JDK actually throws them on a broken pipe. EAGAIN is platform-valued
     // (11 Linux, 35 Darwin): membership here, exact value in the native
-    // differential against the C library.
+    // differential against the C library. "Input/output error" is EIO (5),
+    // never EPIPE: a pty hangup reports errno 5 natively, and EPIPE would
+    // wrongly trigger GHC's silent-exit rule. The null vector pins the
+    // unrecognized-failure default, also EIO: an unknown failure must never
+    // become EPIPE. ENXIO and EDQUOT carry both C-locale strerror texts
+    // (Linux "No such device or address"/"Disk quota exceeded", Darwin
+    // "Device not configured"/"Disc quota exceeded"); EDQUOT is
+    // platform-valued (122 Linux, 69 Darwin) and resolved from os.name
+    // here, so the vector tests the selection, not just membership.
     String[][] vectors = {
       {"Broken pipe", "32"},
       {"No space left on device", "28"},
       {"Resource temporarily unavailable", "eagain"},
       {"Stream Closed", "9"},
       {"Bad file descriptor", "9"},
-      {"Input/output error", "32"},
-      {null, "32"},
+      {"Input/output error", "5"},
+      {"Invalid argument", "22"},
+      {"No such device or address", "6"},
+      {"Device not configured", "6"},
+      {"File too large", "27"},
+      {"Disk quota exceeded", "edquot"},
+      {"Disc quota exceeded", "edquot"},
+      {null, "5"},
     };
     StringBuilder bad = new StringBuilder();
     for (String[] v : vectors) {
-      int want = "eagain".equals(v[1]) ? DeviceErrno.EAGAIN : Integer.parseInt(v[1]);
+      int want = "eagain".equals(v[1]) ? DeviceErrno.EAGAIN
+          : "edquot".equals(v[1]) ? hostEdquot() : Integer.parseInt(v[1]);
       int got = DeviceWrite.errnoFor(new IOException(v[0]));
       if (got != want) {
         bad.append("[").append(v[0]).append("->").append(got).append(" want ").append(want).append("]");
