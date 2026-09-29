@@ -62,6 +62,7 @@ public final class DeviceCheck {
     ttyFiles();
     ttyInterrupt();
     ttyProcVectors();
+    ttyClosed();
     poll();
     locale();
     threads();
@@ -568,6 +569,21 @@ public final class DeviceCheck {
     }
   }
 
+  // ---- isatty on a closed std fd (DV3F3-4) ----
+
+  private static void ttyClosed() throws Exception {
+    // A std fd closed after startup (its own channel closed, the only
+    // way this happens in the pure profile) answers 0 with EBADF like
+    // C; the pre-fix mapping falls through to the heuristic (0/ENOTTY
+    // without a console). The child closes fd 0 and reports on stdout;
+    // open=0 pins the close really happened.
+    Forked f = fork(ForkStdin.DEVNULL, "probe", "isatty-closed");
+    String expect = "r0=0 e0=9 open=0\n";
+    check("isatty: closed std fd answers 0 with EBADF",
+        f.rc == 0 && expect.equals(f.stdout()) && "".equals(f.stderr()),
+        "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
+  }
+
   // ---- fdReady ----
 
   private static void poll() throws Exception {
@@ -992,7 +1008,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|isatty|isatty-interrupt|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1004,6 +1020,7 @@ public final class DeviceCheck {
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
+      case "isatty-closed" -> probeIsattyClosed();
       case "fdready" -> probeFdready();
       case "fdready-interrupt" -> probeFdreadyInterrupt();
       case "locale" -> probeLocale();
@@ -1240,6 +1257,18 @@ public final class DeviceCheck {
         + " flag=" + (flag.get() ? 1 : 0)
         + " r0b=" + r0b.get() + " e0b=" + e0b.get()
         + " ready=" + ready.get());
+  }
+
+  /**
+   * Close fd 0's own channel (the report goes to stdout, so fd 1 stays
+   * intact), then query the closed fd the way C would see it.
+   */
+  private static void probeIsattyClosed() throws Exception {
+    DeviceTty.channelFor(0L).close();
+    long r0 = DeviceTty.isatty(0L);
+    int e0 = DeviceErrno.get();
+    boolean open = DeviceTty.channelFor(0L).isOpen();
+    System.out.println("r0=" + r0 + " e0=" + e0 + " open=" + (open ? 1 : 0));
   }
 
   /**

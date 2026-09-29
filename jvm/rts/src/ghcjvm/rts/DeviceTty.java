@@ -68,7 +68,11 @@ public final class DeviceTty {
     return 0L;
   }
 
-  private static FileChannel channelFor(long fd) {
+  /**
+   * The std channel for fd 0-2. Package-private so the {@code isatty-closed}
+   * probe can close one (DV3F3-4); production never closes these channels.
+   */
+  static FileChannel channelFor(long fd) {
     if (fd == 0L) {
       return IN_CH;
     }
