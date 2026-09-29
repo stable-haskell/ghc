@@ -110,6 +110,8 @@ NORMATIVE_FILES = (
     "goals/0023-unify-rts-wait-wake-ownership.md",
     "docs/testing/GOAL-0024-FREEZE.md",
     "goals/0024-primop-abi-block-resume-and-families.md",
+    # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands.
+    "goals/0025-xunit-cross-unit-linking.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -378,6 +380,9 @@ NORMATIVE_DOCS = {
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
     "goals/0003-jstg-v1-specification-and-validator.md": "fe032c5308694c4b",
+    # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands
+    # (status active; criteria as written). Recomputed, never copied.
+    "goals/0025-xunit-cross-unit-linking.md": "28bd7aa41c9b17d4",
 }
 
 
