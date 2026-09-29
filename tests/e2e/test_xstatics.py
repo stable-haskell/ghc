@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -207,6 +209,224 @@ class CafIdentity(unittest.TestCase):
                 r = launch(jar, "E.entry", "5")
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stdout, "1\n")
+
+
+def read_manifest(jar: Path, entry: str) -> dict:
+    with zipfile.ZipFile(jar) as z:
+        return json.loads(z.read(entry))
+
+
+def edited_jar(jar: Path, out: Path, entry: str, edit) -> Path:
+    """A copy of `jar` with `edit` applied to the link manifest `entry`."""
+    with zipfile.ZipFile(jar) as z:
+        entries = [(info, z.read(info.filename)) for info in z.infolist()]
+    with zipfile.ZipFile(out, "w") as z:
+        for info, data in entries:
+            if info.filename == entry:
+                manifest = json.loads(data)
+                edit(manifest)
+                data = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            z.writestr(info, data)
+    return out
+
+
+def named(items: list[dict], name: str) -> dict:
+    [item] = [i for i in items if i["id"].get("name") == name]
+    return item
+
+
+def javap_init(jar: Path, class_name: str) -> list[str]:
+    """Instruction lines of the `<init>` method from `javap -c -p`."""
+    home = os.environ.get("JAVA_HOME")
+    tool = str(Path(home) / "bin" / "javap") if home else "javap"
+    r = procgroup.run([tool, "-c", "-p", "-classpath", str(jar), class_name],
+                      capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    body: list[str] = []
+    in_init = False
+    for line in r.stdout.splitlines():
+        if re.match(rf"^  (?:public )?{re.escape(class_name)}\(.*\);$", line):
+            in_init = True
+        elif re.match(r"^  \S", line):
+            in_init = False
+        elif in_init and re.match(r"^\s+\d+: ", line):
+            body.append(line.strip())
+    if not body:
+        raise AssertionError(f"no <init> found for {class_name}")
+    return body
+
+
+class ManifestContract(unittest.TestCase):
+    """The compiler emits static_defs whose `binding` args name function/CAF/static bindings (XS-7)."""
+
+    def assert_binding_arg_to_kind(self, jar: Path, manifest_entry: str, static: str, target: str, kind: str) -> None:
+        m = read_manifest(jar, manifest_entry)
+        d = named(m["static_defs"], static)
+        kinds = {b["id"].get("name"): b.get("kind") for b in m["bindings"]}
+        found = [(a.get("kind"), (a.get("static") or {}).get("name"))
+                 for a in d["args"] if isinstance(a.get("static"), dict)]
+        self.assertIn(("binding", target), found, f"{static} args: {found}")
+        self.assertEqual(kinds.get(target), kind, f"{target} kind: {kinds.get(target)}")
+
+    def test_q1_box_names_function_inc(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q01" / "D.hs", FIXTURES / "Q01" / "E.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                self.assert_binding_arg_to_kind(jar, "hs/main/D.link.json", "box", "inc", "function")
+
+    def test_q2_box_names_caf_k(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q02" / "D.hs", FIXTURES / "Q02" / "E.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                self.assert_binding_arg_to_kind(jar, "hs/main/D.link.json", "box", "k", "caf")
+
+    def test_q3_q5_dictionaries_name_functions(self) -> None:
+        for q in ("Q03", "Q05"):
+            for level in LEVELS:
+                with self.subTest(q=q, level=level), tempfile.TemporaryDirectory() as tmp:
+                    c, jar, _ = compile_program(Path(tmp), [FIXTURES / q / "D.hs", FIXTURES / q / "E.hs"], level)
+                    self.assertEqual(c.returncode, 0, c.stderr)
+                    m = read_manifest(jar, "hs/main/D.link.json")
+                    kinds = {json.dumps(b["id"], sort_keys=True): b.get("kind") for b in m["bindings"]}
+                    function_fields = [
+                        (d["id"].get("name"), (a.get("static") or {}).get("name"))
+                        for d in m["static_defs"] for a in d["args"]
+                        if a.get("kind") == "binding" and isinstance(a.get("static"), dict)
+                        and kinds.get(json.dumps(a["static"], sort_keys=True)) == "function"]
+                    self.assertTrue(function_fields, f"{q} {level}: no static_def names a function")
+
+
+class TamperNegatives(unittest.TestCase):
+    def compile_q2(self, tmp: str) -> tuple[Path, Path]:
+        c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q02" / "D.hs", FIXTURES / "Q02" / "E.hs"], "-O0")
+        self.assertEqual(c.returncode, 0, c.stderr)
+        return jar, Path(tmp)
+
+    def test_flavor_mismatch_names_both_sides(self) -> None:
+        """XS-3: a `binding` arg naming an addr binding is refused, quoting field and target kind."""
+        with tempfile.TemporaryDirectory() as tmp:
+            jar, work = self.compile_q2(tmp)
+            addr_id = named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "$trModule1")["id"]
+
+            def edit(m: dict) -> None:
+                box = named(m["static_defs"], "box")
+                box["args"][0] = {"static": addr_id, "kind": "binding"}
+                named(m["bindings"], "box")["refs"].append(addr_id)
+
+            bad = edited_jar(jar, work / "tampered.jar", "hs/main/D.link.json", edit)
+            r = launch(bad, "E.entry", "5")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("static D.box names D.$trModule1", r.stderr)
+            self.assertIn("binds it as addr", r.stderr)
+            self.assertEqual(r.stdout, "")
+
+    def test_cross_unit_field_is_unavailable(self) -> None:
+        """XS-8: a static field naming a binding from another unit is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            jar, work = self.compile_q2(tmp)
+            foreign = dict(named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "k")["id"])
+            foreign["unit"] = "ghc-internal"
+            foreign["module"] = "GHC.Internal.Types"
+
+            def edit(m: dict) -> None:
+                named(m["static_defs"], "box")["args"][0] = {"static": foreign, "kind": "binding"}
+
+            bad = edited_jar(jar, work / "tampered.jar", "hs/main/D.link.json", edit)
+            r = launch(bad, "E.entry", "5")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("static D.box refers to an unavailable static", r.stderr)
+            self.assertEqual(r.stdout, "")
+
+    def test_refused_target_is_refused_at_reach(self) -> None:
+        """XS-10: a static field naming a refused binding is refused with the reason."""
+        with tempfile.TemporaryDirectory() as tmp:
+            jar, work = self.compile_q2(tmp)
+            refused_id = named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "$tcB")["id"]
+
+            def edit(m: dict) -> None:
+                box = named(m["static_defs"], "box")
+                box["args"][0] = {"static": refused_id, "kind": "binding"}
+                named(m["bindings"], "box")["refs"].append(refused_id)
+
+            bad = edited_jar(jar, work / "tampered.jar", "hs/main/D.link.json", edit)
+            r = launch(bad, "E.entry", "5")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("reachable binding D.$tcB is refused", r.stderr)
+            self.assertEqual(r.stdout, "")
+
+
+class ResidualRefusal(unittest.TestCase):
+    def test_label_retarget_is_a_typed_refusal_in_link_and_link_only(self) -> None:
+        """XS-3 residual: k's manifest label retargeted at sumTo's FUNCTION info.
+
+        plan() cannot see it (labels resolve against code); the fill refuses
+        with a typed refusal. --link-only refuses too, so the fill runs on
+        both paths (m4 shape).
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            c, jar, _ = compile_program(work, [FIXTURES / "Q08" / "D.hs", FIXTURES / "Q08" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            fun_label = named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "sumTo")["label"]
+
+            def edit(m: dict) -> None:
+                named(m["bindings"], "k")["label"] = fun_label
+
+            bad = edited_jar(jar, work / "tampered.jar", "hs/main/D.link.json", edit)
+            for options in ((), ("--link-only",)):
+                with self.subTest(options=options):
+                    r = launch(bad, "E.entry", "5", *options)
+                    self.assertEqual(r.returncode, 3, r.stderr)
+                    self.assertIn("labels a FUNCTION info, not a THUNK", r.stderr)
+                    self.assertEqual(r.stdout, "")
+
+    def test_link_only_accepts_q1(self) -> None:
+        """Control: --link-only links q1 (the fill runs and succeeds)."""
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q01" / "D.hs", FIXTURES / "Q01" / "E.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                r = launch(jar, "E.entry", "5", "--link-only")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "")
+
+
+class CafKeyEquality(unittest.TestCase):
+    def test_constructor_emits_the_linker_defining_key(self) -> None:
+        """XS-6/A82-1: <init>'s putIfAbsent key is `module + '.' + canonical(id)` (string equality)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            c, jar, _ = compile_program(work, [FIXTURES / "Q08" / "D.hs", FIXTURES / "Q08" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            kid = named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "k")["id"]
+            expected = "D." + json.dumps(kid, sort_keys=True, separators=(",", ":"))
+            body = javap_init(jar, "hs.main.D")
+            ldc_strings = [line for line in body if "ldc" in line and "String D.{" in line]
+            self.assertEqual(len(ldc_strings), 1, body)
+            rendered = ldc_strings[0].split("String ", 1)[1]
+            self.assertEqual(rendered.encode().decode("unicode_escape"), expected)
+
+
+class InitNeverReadsStatics(unittest.TestCase):
+    def test_init_writes_but_never_reads_statics_slots(self) -> None:
+        """The R3 <init> invariant: no aaload in <init> reads the statics array; infos loads only."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            c, jar, _ = compile_program(work, [FIXTURES / "Q08" / "D.hs", FIXTURES / "Q08" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            for class_name in ("hs.main.D", "hs.main.E"):
+                with self.subTest(class_name=class_name):
+                    body = javap_init(jar, class_name)
+                    for i, line in enumerate(body):
+                        if "getfield" in line and "Field statics" in line:
+                            self.fail(f"<init> reads its statics field: {line}")
+                        if re.search(r"\baaload\b", line):
+                            window = body[max(0, i - 4):i]
+                            self.assertTrue(any("Field infos" in w for w in window),
+                                            f"<init> aaload without an infos source: {window + [line]}")
 
 
 if __name__ == "__main__":

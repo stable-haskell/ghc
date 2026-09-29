@@ -611,6 +611,10 @@ public final class Linker {
   /** The owner's info for a manifest label; a label the code does not have is a typed refusal, never unchecked. */
   private Info ownerInfo(String context, String ownerModule, String key, int label) throws Refused {
     Code owner = instances.get(ownerModule);
+    if (owner == null) {
+      throw new Refused(
+          context + " names " + prettyKey(key) + ", whose owner " + ownerModule + " was never instantiated");
+    }
     try {
       Info info = owner.info(label);
       if (info == null) {
