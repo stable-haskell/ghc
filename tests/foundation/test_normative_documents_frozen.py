@@ -386,7 +386,11 @@ NORMATIVE_DOCS = {
     "goals/0003-jstg-v1-specification-and-validator.md": "fe032c5308694c4b",
     # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands
     # (status active; criteria as written). Recomputed, never copied.
-    "goals/0025-xunit-cross-unit-linking.md": "28bd7aa41c9b17d4",
+    # 2026-09-29: EV-GOVERNANCE-FIX revision (EG-1/EG-3/EG-4/EG-5/EG-11,
+    # OD-A/OD-B): narrowed to linking mechanics, AC8 X-statics tests,
+    # Hello milestone AC15, OD-A batch landing. Recomputed, never copied.
+    # Was 28bd7aa41c9b17d4.
+    "goals/0025-xunit-cross-unit-linking.md": "9b29042f502edcf1",
 }
 
 
