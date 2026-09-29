@@ -178,8 +178,32 @@ public final class BlackholeStackOverflowCheck {
   }
 
   /**
+   * R3FU-2 oracle for the restore count: expected ref slots derived from the
+   * snaps the test built (refs array length plus one Info slot per frame),
+   * independent of {@link ApStack#refsToRestore}. Boundary limits derive
+   * from this count, so a mutant that under-counts the restore (noinfo)
+   * reserves too little and goes red instead of shifting the limit along
+   * with the bug.
+   */
+  private static int shapeRefs(ApStack.FrameSnap... snaps) {
+    int total = 0;
+    for (ApStack.FrameSnap snap : snaps) {
+      total += snap.refs.length + 1;
+    }
+    return total;
+  }
+
+  private static int checkedRefs(String tag, ApStack ap, ApStack.FrameSnap... snaps) {
+    int refs = shapeRefs(snaps);
+    check("stack-overflow: " + tag + " refsToRestore counts the Info slots",
+        ap.refsToRestore() == refs,
+        "refsToRestore=" + ap.refsToRestore() + " want=" + refs);
+    return refs;
+  }
+
+  /**
    * R3FU-2: the pre-claim reserve counts chunk + UPDATE + spill headroom.
-   * At exactly {@code depth + refsToRestore + 2 + 2} the chunk restores and
+   * At exactly {@code depth + shape + 2 + 2} the chunk restores and
    * completes; pins the count from above (an over-count would raise here).
    * No catch frame: normal completion RETURNs past the entry depth, and
    * RETURN into {@code <catch>} faults by design.
@@ -190,9 +214,12 @@ public final class BlackholeStackOverflowCheck {
     Object[] pads = new Object[Filler.REFS];
     java.util.Arrays.fill(pads, "pad");
     K k = new K(val);
-    ApStack ap = new ApStack(List.of(
-        new ApStack.FrameSnap(filler.self(), new long[0], pads),
-        new ApStack.FrameSnap(k.self(), new long[0], new Object[0])));
+    ApStack.FrameSnap bottom =
+        new ApStack.FrameSnap(filler.self(), new long[0], pads);
+    ApStack.FrameSnap top =
+        new ApStack.FrameSnap(k.self(), new long[0], new Object[0]);
+    ApStack ap = new ApStack(List.of(bottom, top));
+    int refs = checkedRefs("ap-fit", ap, bottom, top);
     CountingBody body = new CountingBody(val, val, false);
     Thunk t = new Thunk(body.entry());
     if (!t.tryClaimForTest()) {
@@ -201,7 +228,7 @@ public final class BlackholeStackOverflowCheck {
     }
     t.publishApStack(ap);
     int depth = measureBareDepth();
-    int fit = depth + ap.refsToRestore() + 2 + 2;
+    int fit = depth + refs + 2 + 2;
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, fit, false);
     f.pushInfo(Stop.frame(0, 0));
     check("stack-overflow: ap-fit entry depth matches probe",
@@ -228,9 +255,12 @@ public final class BlackholeStackOverflowCheck {
     Object[] pads = new Object[Filler.REFS];
     java.util.Arrays.fill(pads, "pad");
     K k = new K(val);
-    ApStack ap = new ApStack(List.of(
-        new ApStack.FrameSnap(filler.self(), new long[0], pads),
-        new ApStack.FrameSnap(k.self(), new long[0], new Object[0])));
+    ApStack.FrameSnap bottom =
+        new ApStack.FrameSnap(filler.self(), new long[0], pads);
+    ApStack.FrameSnap top =
+        new ApStack.FrameSnap(k.self(), new long[0], new Object[0]);
+    ApStack ap = new ApStack(List.of(bottom, top));
+    int refs = checkedRefs("ap-one-over", ap, bottom, top);
     CountingBody body = new CountingBody(val, val, false);
     Thunk t = new Thunk(body.entry());
     if (!t.tryClaimForTest()) {
@@ -239,7 +269,7 @@ public final class BlackholeStackOverflowCheck {
     }
     t.publishApStack(ap);
     int depth = measureEntryDepth();
-    int oneOver = depth + ap.refsToRestore() + 2 + 2 - 1;
+    int oneOver = depth + refs + 2 + 2 - 1;
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, oneOver, false);
     f.pushInfo(Stop.frame(0, 0));
     RecordingHandler outer = new RecordingHandler();
@@ -274,13 +304,15 @@ public final class BlackholeStackOverflowCheck {
   private static void apChunkSpillBoundary() {
     int padRefs = 950;
     int fill = 96;
-    ApStack probeAp = new ApStack(List.of(
-        new ApStack.FrameSnap(CatchFrame.frame(), new long[] {Abi.UNMASKED},
-            new Object[] {new RecordingHandler().self()}),
-        new ApStack.FrameSnap(new Pad(fill).self(), new long[0],
-            new Object[fill])));
+    ApStack.FrameSnap probeCatch = new ApStack.FrameSnap(CatchFrame.frame(),
+        new long[] {Abi.UNMASKED},
+        new Object[] {new RecordingHandler().self()});
+    ApStack.FrameSnap probePad = new ApStack.FrameSnap(new Pad(fill).self(),
+        new long[0], new Object[fill]);
+    ApStack probeAp = new ApStack(List.of(probeCatch, probePad));
+    int refs = checkedRefs("ap-spill probe", probeAp, probeCatch, probePad);
     int depth = measureSpillEntryDepth(padRefs);
-    int fit = depth + probeAp.refsToRestore() + 2 + 2;
+    int fit = depth + refs + 2 + 2;
     for (int limit = fit - 3; limit <= fit - 1; limit++) {
       spillBoundaryAt(padRefs, fill, depth, limit);
     }
@@ -292,10 +324,12 @@ public final class BlackholeStackOverflowCheck {
     Pad filler = new Pad(fill);
     Object[] pads = new Object[fill];
     java.util.Arrays.fill(pads, "p");
-    ApStack ap = new ApStack(List.of(
-        new ApStack.FrameSnap(CatchFrame.frame(), new long[] {Abi.UNMASKED},
-            new Object[] {inner.self()}),
-        new ApStack.FrameSnap(filler.self(), new long[0], pads)));
+    ApStack.FrameSnap catchSnap = new ApStack.FrameSnap(CatchFrame.frame(),
+        new long[] {Abi.UNMASKED}, new Object[] {inner.self()});
+    ApStack.FrameSnap fillSnap =
+        new ApStack.FrameSnap(filler.self(), new long[0], pads);
+    ApStack ap = new ApStack(List.of(catchSnap, fillSnap));
+    checkedRefs("ap-spill " + tag, ap, catchSnap, fillSnap);
     Thunk t = new Thunk(new CountingBody(con42(), con42(), false).entry());
     if (!t.tryClaimForTest()) {
       check("stack-overflow: ap-spill " + tag + " claim", false, "claim failed");
