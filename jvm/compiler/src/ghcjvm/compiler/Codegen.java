@@ -1296,10 +1296,12 @@ final class Codegen {
   /** Push APPLY frames for surplus args, rightmost first. */
   private void pushApplyFrames(List<Arg> surplus, Method m) throws Failure {
     for (int i = surplus.size() - 1; i >= 0; i--) {
-      // A frame carries one PAP argument; a zero-width surplus argument has no
-      // value to carry (its Info lane counts omit it), so no frame is pushed.
+      // A surplus zero-width argument is GHC's "apply now" (stg_ap_v): it
+      // enters the function value the call returns. Dropping it would return
+      // the unentered function, so the application is refused (fail closed).
       if (zeroWidthArg(surplus.get(i), m)) {
-        continue;
+        throw owned(new Failure(
+            "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)"));
       }
       Val v = argVal(surplus.get(i), m);
       CodeBuilder cb = m.cb;
@@ -1351,6 +1353,12 @@ final class Codegen {
     }
     if (passing.isEmpty()) {
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
+    }
+    if (passing.size() != args.size()) {
+      // A mixed application still owes the void argument its "apply now"
+      // step; omitting it would return the unentered function (CF-1).
+      throw owned(new Failure(
+          "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)"));
     }
     Arg a = passing.get(0);
     Val arg = argVal(a, m);
