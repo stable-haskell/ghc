@@ -58,9 +58,10 @@ are distinguished by the caller (sync unwind vs dead-fiber sweep), not by
 no caller produces it today).
 
 **Write policy.** Like `publish`, `publishRaise` is a blind store: among
-concurrent updaters (duplicate evaluation, a resumed async suspension
-that raises) the last writer wins. This matches the existing update race
-policy; GHC's racy updates have no stronger promise either.
+concurrent updaters (a resumed async suspension that raises) the last
+writer wins (Decision: blind-store policy retained). Duplicate
+evaluation no longer sources concurrent ApStack updaters — R3-4 claims
+on entry (Fact). GHC's racy updates have no stronger promise either.
 
 ## 2. W7-2 — entering a suspended stack pushes an update frame
 
@@ -78,8 +79,9 @@ the white hole and block), then release-publishes an EAGER_BLACKHOLE
 owned by the entering TSO, and only then pushes the update frame
 (pinned `rts/Apply.cmm:686-698`; *"It is imperative that we blackhole
 lest we may duplicate computation which must not be duplicated"*; Note
-`[AP_STACKs must be eagerly blackholed]`). Our entry does the update
-push without the blackholing CAS.
+`[AP_STACKs must be eagerly blackholed]`). Before R3-4, our entry did
+the update push without the blackholing CAS (Fact; the claim CAS in
+the next paragraph is the R3-4 change).
 
 **R3-4 decision: claim on ApStack entry (rode the fix tip).** Entry now
 CASes `INDIRECTION` to `BLACKHOLE` with owner before pushing the UPDATE
