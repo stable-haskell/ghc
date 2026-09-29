@@ -131,5 +131,83 @@ class FunctionFieldAcrossModules(unittest.TestCase):
                 self.assertEqual(r.stdout, "12\n")
 
 
+class CafFieldAcrossModules(unittest.TestCase):
+    def test_q2_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q02" / "D.hs", FIXTURES / "Q02" / "E.hs",
+                                     FIXTURES / "Q02" / "Main.hs"], level)
+                self.assertEqual(out, b"60\n")
+
+    def test_q2_jvm_prints_60(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q02" / "D.hs", FIXTURES / "Q02" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "box")
+                args = assert_con_shape(self, rhs, "D.box", "B", 1)
+                self.assertEqual((args[0].get("var") or {}).get("name"), "k",
+                                 f"D.box field is not k: {args}")
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "60\n")
+
+
+class DictionaryStatics(unittest.TestCase):
+    def test_q3_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q03" / "D.hs", FIXTURES / "Q03" / "E.hs",
+                                     FIXTURES / "Q03" / "Main.hs"], level)
+                self.assertEqual(out, b"12\n")
+
+    def test_q3_jvm_prints_12(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q03" / "D.hs", FIXTURES / "Q03" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "12\n")
+
+    def test_q5_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q05" / "D.hs", FIXTURES / "Q05" / "E.hs",
+                                     FIXTURES / "Q05" / "Main.hs"], level)
+                self.assertEqual(out, b"22\n")
+
+    def test_q5_jvm_prints_22(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q05" / "D.hs", FIXTURES / "Q05" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "22\n")
+
+
+class CafIdentity(unittest.TestCase):
+    def test_q8_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q08" / "D.hs", FIXTURES / "Q08" / "E.hs",
+                                     FIXTURES / "Q08" / "Main.hs"], level)
+                self.assertEqual(out, b"1\n")
+
+    def test_q8_jvm_prints_1(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q08" / "D.hs", FIXTURES / "Q08" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "1\n")
+
+
 if __name__ == "__main__":
     unittest.main()

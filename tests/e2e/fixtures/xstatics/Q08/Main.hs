@@ -1,0 +1,6 @@
+{-# LANGUAGE MagicHash #-}
+module Main (main) where
+import GHC.Exts
+import E
+main :: IO ()
+main = print (I# (entry 5#))
