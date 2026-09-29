@@ -156,9 +156,9 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
   jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
   bench-check primops-check conformance-check jstg-reader-check \
-  rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus
+  rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus r3-checks
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus r3-checks ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -308,6 +308,19 @@ rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck) + W1.2 own
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeHelloCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.H2aCStringCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FdWriteProbe 68656c6c6f 3 2 > /dev/null
+
+# W1.7-R3 R3-8: blackhole/Thunk regression harnesses. Recipe builds
+# (not make prereqs) so CHECKS stays leaf-only for check-report.
+r3-checks: ## W1.7-R3 blackhole/Thunk harnesses (race/reentry/loop/raise-share/stack-overflow/revert-spill/cancel/publish-order)
+	@$(MAKE) --no-print-directory rts-test-build
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeApStackRaceCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeApStackReentryCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeLoopCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeRaiseShareCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BlackholeStackOverflowCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RevertSpillCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThunkCancelCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThunkPublishOrderCheck
 
 # W1.1-r3: A′ owner-step wait/wake harness + RC-4 layer 3. No expectDefect.
 # Closes W0.3m-check-rts-conc-ledger. Donor builds never reachable from check.
