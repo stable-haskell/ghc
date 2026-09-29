@@ -204,7 +204,7 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check ## Handoff / records module gate
 gate-adapter: adapter-tests corpus-phase-check ## patches/ghc adapter + corpus phase gate
 gate-infra: backend-tests foundation-tests progress-report-check supervisor-launch-check ## Foundation / supervisor / backend gate
-gate-jvm: goal0000-tests e2e rts-iface-check compiler-test rts-wait-litmus ## JVM runtime/compiler smoke reachable from check
+gate-jvm: goal0000-tests e2e rts-iface-check compiler-test rts-wait-litmus r3-checks ## JVM runtime/compiler smoke reachable from check
 gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
 gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
 gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe nix-gate-path-check ## Provenance / bootstrap recipe gate
