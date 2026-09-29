@@ -40,10 +40,10 @@ there. Authority: ADR 0017 over operator decision
 `2.0-draft`, and enforces V6.6 on both (V1.2). A reader and validator
 must accept the field exactly on `tagToEnum#` sites and must still
 refuse every document that lacks it there (including every pre-Revision
-2 document with such a site), carries it elsewhere, names an unknown or
-non-enumeration type constructor, or applies `tagToEnum#` to an
-out-of-range tag at runtime (catchable `ErrorCall`, target-defined; see
-V6.6).
+2 document with such a site), carries it elsewhere, or names an unknown
+or non-enumeration type constructor; a `tagToEnum#` application with an
+out-of-range tag is not refused, and throws the catchable `ErrorCall`
+at runtime (target-defined; see V6.6).
 
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
