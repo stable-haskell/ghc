@@ -306,6 +306,18 @@ public final class Thunk implements Blocker {
     // a fresh claim (CAS then owner write); clearing first is safe because
     // the CAS only succeeds from BLACKHOLE, where a null owner merely
     // parks a re-entrant fiber instead of raising <<loop>>.
+    //
+    // R3F-3: the order is pinned by construction, not by test — mutant
+    // ownerlate (null-after-CAS restore) survives every check, a known
+    // litmus gap next to R3-7. No deterministic interleaving test is
+    // feasible without a hook inside this method (R3-3 removed production
+    // hooks): single-threaded, both orders are indistinguishable. HB chain
+    // (review W1.7-R3-189bff0a, quoted): "the reverter's null write → the
+    // reverter's CAS → the claimer's CAS → the claimer's owner = f. The one
+    // write that may be spurious is a null written when the CAS fails. That
+    // write only parks another fiber, which is the documented safe default.
+    // Callers only revert thunks that are still claimed: the dead fiber's
+    // UPDATE-frame sweep, and ThunkUpdate.unwind run by the owner."
     owner = null;
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
