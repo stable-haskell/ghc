@@ -234,7 +234,13 @@ that PAP it saturates and enters it (see PAP above). Two further cases
 for the void step's target: (a) a THUNK value is forced and the void is
 re-delivered to the forced function (re-entry; mirrors GHC's THUNK case
 in generic apply, `genapply/Main.hs:1005-1019`, which pushes the apply
-info and enters the thunk); (b) a non-function value (fully saturated
+info and enters the thunk). This covers the RTS void-step sites too:
+`Codegen.enterNullary` (`:2129-2137`) and `Stm.enterNullaryAction`
+(`Stm.java:66-68`) ENTER a thunk `io` today and return the evaluated
+action to the pop-catch/mask/atomically frame *without running it*;
+under VD-1b they must push the void frame and re-deliver the void
+after evaluation, exactly as `stg_ap_v_fast` does on a THUNK (VD-4c
+probes this failing-first); (b) a non-function value (fully saturated
 data) is a named runtime fault, `apply of void# to a non-function value`
 — fail-closed defense in depth, unreachable on correctly admitted
 programs. Return-point convention: case (a) resumes the delayer's
@@ -394,6 +400,34 @@ Required of the code WP, for `iu` and `ifk`:
 
 Otherwise a lowering that re-enters results could pass every
 native row.
+
+## VD-4c: Thunk-action probes (VN-8)
+
+`notes/evidence/void-arg/ThunkVoid914.hs`: a lazily selected action
+(`getAct b = if b then a1 else a2`, NOINLINE; `a1 → 101`, `a2 →
+202`, each bumping an effect counter once) reached through an
+unknown void application or through `catch#`. Same oracle/commands
+as VD-4; run with `7` (selects `a2`) and `200` (selects `a1`).
+VERIFIED-BY-EXECUTION, identical at -O0 and -O1, all rc=0:
+
+| Probe | Arg 7 | Arg 200 | Shape |
+|---|---|---|---|
+| `th` (`runThunk (getAct b)`) | `th=202,1` | `th=101,1` | unknown void application of a lazily selected action |
+| `thb` (cell-parked action via `mkCell`/`useCell`) | `thb=202,1` | `thb=101,1` | same value through an `IORef`-parked action |
+| `cth` (`catch (IO (if b then a1 else a2)) …`) | `cth=202,1` | `cth=101,1` | lazily selected action under `catch#` |
+
+The `cth` line is the genuine-THUNK evidence: `-O0
+-ddump-stg-final` shows the `catch#` action as `{b} \u [] case b of
+{...}` (an updatable thunk), so `stg_catchzh` takes its `stg_ap_v`
+THUNK case — the exact native mirror of the JVM `enterNullary`
+path. (The `th`/`thb` shapes eta-expand to `\r [void]` FUNs at
+-O0; they pin the same end-to-end value, not the mechanism.)
+
+Required of the code WP (S1, failing-first): JVM versions of all
+three rows through `Codegen.enterNullary` and
+`Stm.enterNullaryAction` — the evaluated action must be *run*,
+not returned unrun. Master behavior is the unrun return (VD-2
+case (a)).
 
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
