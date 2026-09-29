@@ -150,7 +150,7 @@ profileJ =
   obj
     [ ("profile_id", JStr "stable-ghc-9.14")
     , ("source_profile", JStr "stable-ghc-9.14")
-    , ("jstg_abi", JStr "jstg-2.0-draft")
+    , ("jstg_abi", JStr "jstg-2.1-draft")
     , ("machine_model", JStr "jvm64")
     , ("word_bits", JNum 64)
     ]
@@ -172,7 +172,7 @@ exportModule ei = case reverse (stErr final) of
       pure $
         obj
           [ ("format", JStr "jstg")
-          , ("version", JStr "2.0-draft")
+          , ("version", JStr "2.1-draft")
           , ("producer", obj [("ghc", JStr (eiGhcVersion ei)), ("frontend", JStr (eiFrontendVersion ei))])
           , ("module", obj [("unit", JStr unit), ("name", JStr modName)])
           , ("opt", JStr (eiOpt ei))
