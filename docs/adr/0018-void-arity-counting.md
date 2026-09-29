@@ -26,7 +26,7 @@
   renumbered to 0018 in the VOID-ARG delta (R-1): the accepted
   tagToEnum ADR owns 0017
   (`docs/adr/0017-tagtoenum-result-tycon.md`, verdict
-  `TAGTOENUM-ADR-32dcdfb8.md` "ACCEPT -> INTEGRATE"). ADR numbers
+  `TAGTOENUM-ADR-32dcdfb8.md` "ACCEPT → INTEGRATE"). ADR numbers
   are governor-owned; 0018 is the next free number on this base.
 
 ## Context
