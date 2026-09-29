@@ -419,12 +419,12 @@ public final class DeviceCheck {
   }
 
   private static void ttyFiles() throws Exception {
-    // DV-1: file-backed stdout/stderr answer 0 through the seekability
-    // branch (stdin stays /dev/null). Pipes would answer 0 here too, so
-    // the fork wires real files: this pins the seekable branch against
-    // crash regressions. The branch LOGIC (pty with 2>file answers 0 for
-    // fd 2 where the console-only code answered 1) is pinned by the native
-    // differential, which is the only harness with a pty.
+    // File-backed stdout/stderr answer 0 through the seekability branch
+    // (stdin stays /dev/null). Pipes would answer 0 here too, so the fork
+    // wires real files: this pins the seekable branch against crash
+    // regressions. Per-fd LOGIC (pty with 2>file or 2>pipe answers 0 for
+    // fd 2) is pinned by the native three-fd matrix, the only harness
+    // with a pty.
     Path outFile = Files.createTempFile("device-v3-isatty-out", ".txt");
     Path errFile = Files.createTempFile("device-v3-isatty-err", ".txt");
     try {
