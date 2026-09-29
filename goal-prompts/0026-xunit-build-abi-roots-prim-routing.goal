@@ -1,0 +1,9 @@
+<!-- Governor-authored pointer. No separate operator prompt was issued for
+this goal; the operator-reviewed goal file below is the brief. This
+file exists to satisfy the goal-state prompt_file requirement. -->
+# Goal 0026 (draft) — brief pointer
+
+See `goals/0026-xunit-build-abi-roots-prim-routing.md` (rest of
+XUNIT: build model, ABI gates, RTS roots, prim routing), draft per
+the EV verdict (OD-B), blocked on Goal 0025. This pointer adds no
+direction.

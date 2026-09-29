@@ -386,7 +386,7 @@
         "0006"
       ],
       "goal_file": "goals/0025-xunit-cross-unit-linking.md",
-      "prompt_file": null,
+      "prompt_file": "goal-prompts/0025-xunit-cross-unit-linking.goal",
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-09-29"
@@ -400,7 +400,7 @@
         "0025"
       ],
       "goal_file": "goals/0026-xunit-build-abi-roots-prim-routing.md",
-      "prompt_file": null,
+      "prompt_file": "goal-prompts/0026-xunit-build-abi-roots-prim-routing.goal",
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-09-29"

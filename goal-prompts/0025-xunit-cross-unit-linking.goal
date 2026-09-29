@@ -1,0 +1,10 @@
+<!-- Governor-authored pointer. No separate operator prompt was issued for
+this goal; the operator-reviewed goal file below is the brief. This
+file exists to satisfy the goal-state prompt_file requirement. -->
+# Goal 0025 — brief pointer
+
+Execute `goals/0025-xunit-cross-unit-linking.md` (XUNIT cross-unit
+linking: CAF-XMOD, X-statics, X-cycle), active per the EV verdict
+(`coord/verdicts/EV-GOVERNANCE-69dc895c.md`, OD-A/OD-B). The goal
+file carries objective, criteria, and budget; this pointer adds no
+direction.
