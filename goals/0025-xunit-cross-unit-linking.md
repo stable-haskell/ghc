@@ -4,7 +4,7 @@
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0006 (CAF semantics; ADR 0013 ordering); accepted ADR 0012, ADR 0013, ADR 0016; pinned GHC oracle
+- **Depends on:** Goal 0006 (CAF semantics; ADR 0013 ordering); accepted ADR 0012, ADR 0013, ADR 0016; pinned GHC oracle; X0 frontend fix and library JSTG production (prerequisite slice)
 - **Phase:** Hello STRICT-linking path; before the first `error`-reaching differential (ADR 0016 §4)
 - **Activated:** 2026-09-29 (EV-4: this goal closes the no-active-goal finding)
 - **Normative note:** ADR 0016 `docs/adr/0016-amend-0012-s8-scc-linking.md` §6 is the acceptance baseline; Erratum 1 of that ADR (XS-OD-3, ADR 0013 §1, CafRegistry decision) amends it
@@ -209,8 +209,11 @@ classify-instead-of-implement sentence for tail identity):
 15. Hello link milestone (after X0): Hello links past every SCC, CAF,
     and constructor-cycle refusal attributable to this goal
     (`--link-only` rc 0, or the first remaining refusal is outside this
-    goal's scope); the census re-measure counts supported intra-module
-    cycles separately from remaining refusals.
+    goal's scope); the census re-measure reports the full closure with
+    every remaining refusal classified as in scope or out of scope, so
+    no in-scope refusal hides behind an earlier out-of-scope one, and
+    counts supported intra-module cycles separately from remaining
+    refusals.
 
 ## Test and evidence matrix
 
@@ -225,7 +228,7 @@ classify-instead-of-implement sentence for tail identity):
 | 11–12 (determinism/stack) | repeated-link comparison; `-Xss256k` probe | identical tables, flat stack |
 | 13 (registry) | fresh-per-link and collision tests | distinct cells, parity |
 | 14 (review) | fresh adversarial completion review | finding ledger, all closed |
-| 15 (Hello milestone) | `--link-only` Hello link after X0; census re-measure | rc 0 or out-of-scope first refusal; intra-module cycles counted separately |
+| 15 (Hello milestone) | `--link-only` Hello link after X0; census re-measure | rc 0 or out-of-scope first refusal; full-closure refusal classification (in/out of scope); intra-module cycles counted separately |
 
 ## Resource budget
 
