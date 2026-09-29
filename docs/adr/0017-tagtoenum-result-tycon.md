@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0017: Carry the result type constructor at enumeration primop sites
 
-- **Status:** Draft for fresh adversarial review (per operator decision
-  `OPERATOR-DECISION-TAGTOENUM-2026-09-29` item 1; not accepted)
+- **Status:** Accepted (2026-09-29, verdict `TAGTOENUM-ADR-b1915efe`
+  over the adversarial delta review `TAGTOENUM-ADR-b1915efe-REVIEW`;
+  F1..F6 revisions applied)
 - **Date:** 2026-09-29
 - **Goal:** Hello `tagToEnum#` conformance slice (unblocks HELLO-TAGTOENUM)
 - **Refines:** ADR 0010 (JSTG v2 contract), INV-COMP-001/002 (stable versioned handoff)
