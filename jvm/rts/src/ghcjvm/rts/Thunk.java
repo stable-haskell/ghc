@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * when a scheduler is attached (RC-1). BH-2: {@link #postWake} never writes
  * {@code fiber.r[0]} outside {@link RtsLock#LOCK} — park already installed
  * {@code r[0]} for {@link ReEnter}, so wake writes nothing. BH-6 re-entry
- * uses {@link EnterUpdatee}. Reclaim and {@code <<loop>>} are out of Hello
- * scope (BH-3/BH-4).
+ * uses {@link EnterUpdatee}. Reclaim is out of Hello scope (BH-3); entering
+ * your own black hole raises {@code <<loop>>} (LOW-1, BH-4).
  */
 public final class Thunk implements Blocker {
   public static final int UNEVALUATED = 0;
@@ -62,6 +62,13 @@ public final class Thunk implements Blocker {
 
   private int state;
   private Object payload;
+  /**
+   * Claiming fiber while {@link #BLACKHOLE}; null otherwise (LOW-1).
+   * Set after a won claim CAS, cleared before the publishing release store
+   * (or before a revert CAS; R3-6). A stale null only parks another fiber,
+   * which is the safe default; the owner always observes its own claim.
+   */
+  private Fiber owner;
   /** Waiters parked under {@link RtsLock#LOCK}; lazily allocated. */
   private List<Waiter> waiters;
   /** {@link #link} target while a park is in flight under the lock. */
@@ -127,10 +134,22 @@ public final class Thunk implements Blocker {
       if (removed) {
         return CancelResult.REMOVED;
       }
+      // LOW-2 (R3-1): a posted-but-unapplied scheduler wake completed
+      // the wait (freeze §3.3), so report LOST, not REMOVED. Stateless: a
+      // real park always sets waitToken and is only unlinked by a wake or
+      // a won cancel, so blockedOn + waitToken still set means the wake is
+      // in flight. A null token matches any in-flight wake for this
+      // fiber. Hand pins set no token, so they still reach REMOVED below.
+      // No per-fiber record is retained (the old map kept every waiter
+      // for the life of the thunk).
+      if (fiber.blockedOn == this
+          && fiber.waitToken != null
+          && (token == null || fiber.waitToken == token)) {
+        return CancelResult.LOST;
+      }
       // Hello compat: hand-planted harness pins (DO-6/TD-6) set blockedOn
-      // without link. Real parks always link; wake-in-flight LOST is W1.7
-      // full scope (BH-5), not Hello. BH-2 clobber is closed by postWake
-      // writing nothing, so REMOVED here cannot corrupt r0.
+      // without link. BH-2 clobber is closed by postWake writing nothing,
+      // so REMOVED here cannot corrupt r0.
       if (fiber.blockedOn == this) {
         return CancelResult.REMOVED;
       }
@@ -145,6 +164,41 @@ public final class Thunk implements Blocker {
    */
   public void publish(Object value) {
     payload = value;
+    owner = null;
+    STATE.setRelease(this, INDIRECTION);
+    wakeWaiters();
+  }
+
+  /**
+   * A published re-raise closure (W7-3; GHC {@code raiseExceptionHelper}).
+   * Entering a thunk updated with one raises the stored exception instead
+   * of re-running the body.
+   */
+  static final class RaiseClosure {
+    private final HsException exception;
+
+    RaiseClosure(HsException exception) {
+      if (exception == null) {
+        throw new NullPointerException("raise closure requires an exception");
+      }
+      this.exception = exception;
+    }
+
+    HsException exception() {
+      return exception;
+    }
+  }
+
+  /**
+   * Publish a synchronous failure as the thunk's result (W7-3). The thunk
+   * becomes {@link #INDIRECTION} over a {@link RaiseClosure}: the owner and
+   * every woken waiter re-raise the same exception; the body never re-runs.
+   * Like {@link #publish}, this is a blind store: among concurrent updaters
+   * (duplicate evaluation, resumed async suspensions) the last writer wins.
+   */
+  public void publishRaise(HsException ex) {
+    payload = new RaiseClosure(ex);
+    owner = null;
     STATE.setRelease(this, INDIRECTION);
     wakeWaiters();
   }
@@ -173,10 +227,14 @@ public final class Thunk implements Blocker {
     if (!STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE)) {
       return Abi.ENTER;
     }
+    owner = f;
     return beginEvaluation(f);
   }
 
-  /** Test/harness: CAS claim without running the body. */
+  /**
+   * Test/harness: CAS claim without running the body. Records no owner;
+   * LOW-1 self-detection needs a real {@link #enter}.
+   */
   boolean tryClaimForTest() {
     return STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE);
   }
@@ -214,6 +272,12 @@ public final class Thunk implements Blocker {
    * waiters so they retry enter. A lost CAS means already published.
    */
   public void revertBlackhole() {
+    // R3-6: clear the owner BEFORE the revert CAS. A late null after the
+    // CAS could erase a new claimer's owner when a dead-fiber revert races
+    // a fresh claim (CAS then owner write); clearing first is safe because
+    // the CAS only succeeds from BLACKHOLE, where a null owner merely
+    // parks a re-entrant fiber instead of raising <<loop>>.
+    owner = null;
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
     }
@@ -290,8 +354,8 @@ public final class Thunk implements Blocker {
 
   /**
    * Park {@code f} on this black hole via {@link Fiber#park}. Installs
-   * {@link ReEnter} before park (RC-2). No {@code <<loop>>} detection in
-   * Hello scope (BH-4).
+   * {@link ReEnter} before park (RC-2). Entering your own black hole
+   * raises {@code <<loop>>} instead of parking (LOW-1, BH-4).
    */
   private int parkWaiter(Fiber f) {
     synchronized (RtsLock.LOCK) {
@@ -302,6 +366,9 @@ public final class Thunk implements Blocker {
       if (s == UNEVALUATED) {
         f.r[0] = this;
         return Abi.ENTER;
+      }
+      if (owner == f) {
+        return f.raise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
       }
       WaitEdge edge = new WaitEdge(WaitEdge.Kind.BLACK_HOLE,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER, this, f, NEXT_EDGE.getAndIncrement());
@@ -347,7 +414,41 @@ public final class Thunk implements Blocker {
   }
 
   private int enterIndirectee(Fiber f, Object p) {
+    if (p instanceof RaiseClosure rc) {
+      return f.raise(rc.exception());
+    }
     if (p instanceof ApStack ap) {
+      // W7-2: entering a suspended stack claims an update on this thunk
+      // first (GHC stg_AP_STACK entry pushes an update frame). The resumed
+      // computation runs above the UPDATE frame, so completing it updates
+      // this thunk with the value and a second force shares it.
+      //
+      // R3-4: claim the thunk first (GHC Apply.cmm:686-698 blackholes
+      // AP_STACK on entry), so two fibers cannot run its frames twice. A
+      // lost CAS means another fiber claimed or published first: retry
+      // enter (park on its black hole, or share the new payload).
+      if (!STATE.compareAndSet(this, INDIRECTION, BLACKHOLE)) {
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
+      owner = f;
+      if (payload != ap) {
+        // ABA: a publish landed between our state read and the won CAS,
+        // so the snapshot is stale. Restore the current payload and
+        // retry; the spurious claim costs at most a spurious park.
+        Object current = payload;
+        publish(current);
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
+      if (!f.reserve(0, 2)) {
+        // No room for the UPDATE frame: un-claim, leaving the intact
+        // suspension for a fiber with room (the overflow still raises).
+        publish(ap);
+        return f.reserveFailed();
+      }
+      f.pushR(this);
+      f.pushInfo(ThunkUpdate.frame());
       f.next = ap.entry();
       f.r[0] = null;
       return Abi.CONTINUE;
