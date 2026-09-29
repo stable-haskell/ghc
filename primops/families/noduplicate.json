@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "NoDuplicateOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "noduplicate",
+  "java_class": "NoDuplicateFamily",
+  "schema_version": 1
+}

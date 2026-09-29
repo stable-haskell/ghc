@@ -321,7 +321,6 @@ public final class RefusingPrimopTable {
     m.put("MyThreadIdOp", new Row("MyThreadIdOp", "myThreadId#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("LabelThreadOp", new Row("LabelThreadOp", "labelThread#", new String[] {"ThreadId#", "ByteArray#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("IsCurrentThreadBoundOp", new Row("IsCurrentThreadBoundOp", "isCurrentThreadBound#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "ReadWriteEffect", false));
-    m.put("NoDuplicateOp", new Row("NoDuplicateOp", "noDuplicate#", new String[] {"State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("GetThreadLabelOp", new Row("GetThreadLabelOp", "threadLabel#", new String[] {"ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "ByteArray#"}, false, "NoEffect", false));
     m.put("ThreadStatusOp", new Row("ThreadStatusOp", "threadStatus#", new String[] {"ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "Int#", "Int#"}, false, "ReadWriteEffect", false));
     m.put("ListThreadsOp", new Row("ListThreadsOp", "listThreads#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Array# ThreadId#"}, false, "ReadWriteEffect", false));
