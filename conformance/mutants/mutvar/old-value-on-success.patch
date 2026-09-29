@@ -1,15 +1,15 @@
---- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
-+++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
-@@ -880,11 +880,9 @@
-           cb.astore(r[1]);
-           cb.goto_(done);
-           cb.labelBinding(ok);
--          // success: flag=0, result=update (final cell value)
--          cb.pop(); // drop prev
-+          // MUTANT: old-value-on-success — return prev instead of update
-           cb.lconst_0();
-           cb.lstore(r[0]);
--          cb.aload(a[2]);
-           cb.astore(r[1]);
-           cb.labelBinding(done);
-         }));
+--- a/jvm/compiler/src/ghcjvm/compiler/MutVarFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/MutVarFamily.java
+@@ -85,11 +85,9 @@
+       cb.astore(r[1]);
+       cb.goto_(done);
+       cb.labelBinding(ok);
+-      // success: flag=0, result=update (final cell value)
+-      cb.pop(); // drop prev
++      // MUTANT: old-value-on-success — return prev instead of update
+       cb.lconst_0();
+       cb.lstore(r[0]);
+-      cb.aload(a[2]);
+       cb.astore(r[1]);
+       cb.labelBinding(done);
+     });

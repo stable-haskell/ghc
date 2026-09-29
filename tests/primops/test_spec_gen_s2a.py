@@ -9,7 +9,8 @@ match the Spec/Codegen state they will replace:
   calls each live ``Spec`` emitter; the MF17-4-style lambdas throw
   ``IllegalStateException("... must be emitted by Codegen")``);
 - JSON ``codegen_owned`` externals == live ``Codegen.primop`` dispatch set
-  (the string-compare chain literals — the dispatch itself pre-S2);
+  (the union of the live ``PrimopFamilySpi.handlers()`` registries — the
+  dispatch itself post-S2b);
 - JSON ``control_effect`` externals == live ``Primops.isControlEffect``
   (row-level equality is already pinned by the A1 gate; this adds the
   SG2-7 flag-flip mutant);
@@ -18,9 +19,8 @@ match the Spec/Codegen state they will replace:
 
 Checkable subset (stated per the S2a task): no live per-name ``parks``
 accessor exists pre-S2 — return-frame behavior lives in handler bodies —
-so live parks equality awaits S2b's handler registry plus the SG3-7
-golden. S2b also re-points the Java side of the bijection at
-``PrimopFamilySpi.codegenOwned()/handlers()`` (S3 gates it).
+so live parks equality awaits the SG3-7 golden. S2b re-pointed the Java
+side of the bijection at ``PrimopFamilySpi.handlers()`` (S3 gates it).
 
 Every check bites on seeded divergence: one single-hunk flag flip per
 flag goes red naming the diverged primop, plus a synthetic live-side
@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -45,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "primops" / "generated" / "table.jsonl"
 FAMILIES = ROOT / "primops" / "families"
 SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
-CODEGEN = SRC_ROOT / "ghcjvm" / "compiler" / "Codegen.java"
+RTS_ROOT = ROOT / "jvm" / "rts" / "src"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import spec_gen  # noqa: E402
@@ -69,15 +68,35 @@ public class SpecGenS2aProbe {
       System.out.println("ROW " + n + "\t" + (refusing ? '1' : '0') + "\t"
           + (ghcjvm.compiler.Primops.isControlEffect(n) ? '1' : '0'));
     }
+    java.util.List<ghcjvm.compiler.PrimopFamilySpi> fams = new java.util.ArrayList<>();
+{FAMILY_NEWS}
+    for (var f : fams) {
+      System.out.println("FAM " + f.id());
+      for (String h : new java.util.TreeSet<>(f.handlers().keySet())) {
+        System.out.println("HANDLER " + h);
+      }
+    }
   }
 }
 """
 
-_PROBE_CACHE: dict[str, dict] = {}
 
-# Live dispatch arms: "name#".equals(op.op().name()) in Codegen.primop.
-# Handler-internal compares use a plain `name` variable, never this shape.
-_DISPATCH_RE = re.compile(r'"([A-Za-z][A-Za-z0-9_]*#)"\.equals\(op\.op\(\)\.name\(\)\)')
+def probe_source() -> str:
+    """Probe with the live family list filled from the family JSONs.
+
+    The JSONs name the families (``java_class``); every handler key comes
+    from live ``handlers()`` calls. ``registry_dispatch`` cross-checks the
+    probed ids against the JSON family ids so a missing family fails
+    closed instead of silently dropping its keys.
+    """
+    fams = spec_gen.load_families(FAMILIES)
+    news = "\n".join(
+        f"    fams.add(new ghcjvm.compiler.{fam['java_class']}());"
+        for fam in sorted(fams, key=lambda f: str(f["family"]))
+    )
+    return PROBE.replace("{FAMILY_NEWS}", news)
+
+_PROBE_CACHE: dict[str, dict] = {}
 
 _FLAGS = ("codegen_owned", "control_effect", "parks")
 
@@ -103,12 +122,13 @@ def run_live_probe(src_root: Path) -> dict:
         return _PROBE_CACHE[key]
     with tempfile.TemporaryDirectory(prefix="specgen-s2a-probe-", dir="/tmp") as td:
         root = Path(td)
-        (root / "SpecGenS2aProbe.java").write_text(PROBE, encoding="utf-8")
+        (root / "SpecGenS2aProbe.java").write_text(probe_source(), encoding="utf-8")
         out = root / "out"
         out.mkdir()
         compiled = subprocess.run(
             [javac(), "--release", "25", "-d", str(out),
-             "--source-path", str(src_root), str(root / "SpecGenS2aProbe.java")],
+             "--source-path", str(src_root) + os.pathsep + str(RTS_ROOT),
+             str(root / "SpecGenS2aProbe.java")],
             capture_output=True, text=True, timeout=300,
         )
         if compiled.returncode != 0:
@@ -127,6 +147,8 @@ def run_live_probe(src_root: Path) -> dict:
 def parse_probe(text: str) -> dict:
     count = None
     rows: dict[str, dict] = {}
+    fam_ids: set[str] = set()
+    handlers: set[str] = set()
     for line in text.splitlines():
         if line.startswith("COUNT "):
             if count is not None:
@@ -142,18 +164,40 @@ def parse_probe(text: str) -> dict:
             if refusing not in ("0", "1") or effect not in ("0", "1"):
                 raise AssertionError(f"probe: bad ROW bits: {line!r}")
             rows[name] = {"refusing": refusing == "1", "effect": effect == "1"}
+        elif line.startswith("FAM "):
+            fam = line[len("FAM "):]
+            if not fam or fam in fam_ids:
+                raise AssertionError(f"probe: bad/duplicate FAM: {line!r}")
+            fam_ids.add(fam)
+        elif line.startswith("HANDLER "):
+            name = line[len("HANDLER "):]
+            if not name or "\t" in name or " " in name:
+                raise AssertionError(f"probe: bad HANDLER: {line!r}")
+            handlers.add(name)
         elif line.strip():
             raise AssertionError(f"probe: unexpected line: {line!r}")
     if count is None:
         raise AssertionError("probe: missing COUNT")
     if len(rows) != count:
         raise AssertionError(f"probe: {len(rows)} ROWs != COUNT {count}")
-    return {"count": count, "rows": rows}
+    return {"count": count, "rows": rows, "fam_ids": fam_ids, "handlers": handlers}
 
 
-def parse_dispatch(codegen_java: Path) -> set[str]:
-    """Live Codegen dispatch set: the primop() chain literals (pre-S2)."""
-    return set(_DISPATCH_RE.findall(codegen_java.read_text(encoding="utf-8")))
+def registry_dispatch(probe: dict) -> set[str]:
+    """Live Codegen dispatch set: the handler-registry union (post-S2b).
+
+    Fails closed when the probed family ids differ from the JSON family
+    ids — a family missing from the probe would otherwise silently drop
+    its handler keys from the dispatch set.
+    """
+    json_fams = {str(fam["family"]) for fam in spec_gen.load_families(FAMILIES)}
+    if probe["fam_ids"] != json_fams:
+        only_probe = sorted(probe["fam_ids"] - json_fams)
+        only_json = sorted(json_fams - probe["fam_ids"])
+        raise AssertionError(
+            f"registry families != JSON families: only-probe={only_probe} only-json={only_json}"
+        )
+    return set(probe["handlers"])
 
 
 def flag_sets(rows: list[dict]) -> dict[str, set[str]]:
@@ -224,7 +268,7 @@ class SpecGenS2aTests(unittest.TestCase):
         cls.rows = spec_gen.check(TABLE, FAMILIES)
         cls.json = flag_sets(cls.rows)
         cls.probe = live_sets(cls.live)
-        cls.dispatch = parse_dispatch(CODEGEN)
+        cls.dispatch = registry_dispatch(cls.live)
 
     def scratch_families(self) -> Path:
         td = tempfile.mkdtemp(prefix="specgen-s2a-fam-", dir="/tmp")

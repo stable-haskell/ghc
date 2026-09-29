@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Double;
+
+import java.lang.classfile.CodeBuilder;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code int} family (SPEC-GEN S2b, R2): {@code Int#} arithmetic, shifts
+ * and comparisons plus the conversions the family JSON claims
+ * ({@code chr#}/{@code int2Word#} and the int/word to float/double rows,
+ * textually in the double/float sections of the old static block).
+ * Emitters moved from {@code Primops}; {@code Primops} keeps the
+ * {@code Spec} shapes. Claims: {@code primops/families/int.json}.
+ */
+public final class IntFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "int";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Int#
+    out.put("+#", EmitterSupport.binary(CodeBuilder::ladd));
+    out.put("-#", EmitterSupport.binary(CodeBuilder::lsub));
+    out.put("*#", EmitterSupport.binary(CodeBuilder::lmul));
+    out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
+    out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
+    out.put("andI#", EmitterSupport.binary(CodeBuilder::land));
+    out.put("orI#", EmitterSupport.binary(CodeBuilder::lor));
+    out.put("xorI#", EmitterSupport.binary(CodeBuilder::lxor));
+    out.put("negateInt#", EmitterSupport.unary(CodeBuilder::lneg));
+    out.put("notI#", EmitterSupport.unary(cb -> {
+      cb.ldc(-1L);
+      cb.lxor();
+    }));
+    out.put("uncheckedIShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
+    out.put("uncheckedIShiftRA#", EmitterSupport.shift(CodeBuilder::lshr));
+    out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
+    out.put("==#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
+    out.put("/=#", EmitterSupport.signedCompare(CodeBuilder::ifne));
+    out.put("<#", EmitterSupport.signedCompare(CodeBuilder::iflt));
+    out.put("<=#", EmitterSupport.signedCompare(CodeBuilder::ifle));
+    out.put(">#", EmitterSupport.signedCompare(CodeBuilder::ifgt));
+    out.put(">=#", EmitterSupport.signedCompare(CodeBuilder::ifge));
+    out.put("quotRemInt#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.ldiv();
+      cb.lstore(r[0]);
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lrem();
+      cb.lstore(r[1]);
+    });
+    // Conversions claimed by this family (old conversions section).
+    out.put("int2Word#", EmitterSupport.unary(cb -> {}));
+    out.put("chr#", EmitterSupport.unary(cb -> {}));
+    // Conversions claimed by this family (old double section).
+    out.put("int2Double#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.l2d();
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
+    out.put("word2Double#", (cb, a, r) -> {
+      EmitterSupport.unsignedToFloating(cb, a[0], true);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
+    // Conversions claimed by this family (old float section).
+    out.put("int2Float#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.l2f();
+      EmitterSupport.storeFloat(cb, r[0]);
+    });
+    out.put("word2Float#", (cb, a, r) -> {
+      EmitterSupport.unsignedToFloating(cb, a[0], false);
+      EmitterSupport.storeFloat(cb, r[0]);
+    });
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

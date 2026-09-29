@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import java.lang.classfile.CodeBuilder;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code char} family (SPEC-GEN S2b, R2): {@code Char#} comparisons
+ * (unsigned order per StgToCmm/Prim.hs) plus {@code ord#}. Emitters moved
+ * from {@code Primops}; {@code Primops} keeps the {@code Spec} shapes.
+ * Claims: {@code primops/families/char.json}.
+ */
+public final class CharFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "char";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    out.put("ord#", EmitterSupport.unary(cb -> {}));
+    out.put("eqChar#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
+    out.put("neChar#", EmitterSupport.signedCompare(CodeBuilder::ifne));
+    out.put("ltChar#", EmitterSupport.unsignedCompare(CodeBuilder::iflt));
+    out.put("leChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifle));
+    out.put("gtChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifgt));
+    out.put("geChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifge));
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}
