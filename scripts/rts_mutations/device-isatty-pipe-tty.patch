@@ -1,6 +1,7 @@
 --- a/jvm/rts/src/ghcjvm/rts/DeviceTty.java
 +++ b/jvm/rts/src/ghcjvm/rts/DeviceTty.java
-@@ -51,7 +51,8 @@
+@@ -63,8 +63,9 @@
+     if (ttyTest(fd)) {
        return 1L;
      }
      DeviceErrno.set(DeviceErrno.ENOTTY);

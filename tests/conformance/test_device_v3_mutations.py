@@ -29,6 +29,7 @@ MUTANTS: dict[str, str] = {
     "device-write-route-fd2": "FAIL write: fd2 bytes reach stderr",
     "device-write-badfd-errno": "FAIL write: bad fd returns -1 with EBADF",
     "device-write-epipe-ebadf": "FAIL write: errno mapping vectors",
+    "device-write-default-epipe": "FAIL write: errno mapping vectors",
     "device-isatty-pipe-tty": "FAIL isatty: piped fds answer 0 with ENOTTY",
     "device-fdready-write-zero": "FAIL fdready: write-poll fd1 answers 1",
     "device-locale-ascii": "FAIL locale: NUL-terminated UTF-8",

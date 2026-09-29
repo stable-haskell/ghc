@@ -1,12 +1,16 @@
 --- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
 +++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
-@@ -44,7 +44,8 @@
-       return -1L;
-     }
+@@ -62,11 +62,12 @@
      byte[] bytes = payload(addr, count);
--    FileOutputStream dst = fd == 1L ? OUT : ERR;
-+    // MUTANT: device-write-route-fd2 — route fd 2 to stdout (DeviceCheck).
-+    FileOutputStream dst = fd == 1L ? OUT : OUT;
+     if (bytes.length == 0) {
+       // A zero write accepts nothing and fails nowhere: C returns 0 with
+       // errno preserved. No syscall is needed (and none is made).
+       return 0L;
+     }
+-    FileChannel dst = fd == 1L ? OUT : ERR;
++    // MUTANT: device-write-route-fd2 -- route fd 2 to stdout (DeviceCheck).
++    FileChannel dst = fd == 1L ? OUT : OUT;
+     int written;
      try {
        synchronized (dst) {
-         dst.write(bytes, 0, bytes.length);
+         written = dst.write(ByteBuffer.wrap(bytes));
