@@ -593,22 +593,26 @@ option (b) (classify as target-defined); the operator chose otherwise.
 holders first — a holder is recognised by its synthetic `Info` identity
 and the comparison uses its acquired payload — so results through a
 linked constructor cycle match native exactly. Exact parity for static
-cycles; nothing else changes (`sameMutVar#` and ordinary thunks
-untouched). Rationale: `reallyUnsafePtrEquality#` is a raw `if_acmpeq`
+cycles; nothing else changes in behaviour: `sameMutVar#` desugars to
+`reallyUnsafePtrEquality#` (FACT — the `Primops.java:2198` note), so
+the code path is shared, but a `MutVar#` is never a holder and
+`sameMutVar#` behaviour is untouched, as are ordinary thunks.
+Rationale: `reallyUnsafePtrEquality#` is a raw `if_acmpeq`
 with no ENTER (`Primops.java:2195-2207`), so without the unwrap the JVM
 gives `0` where native gives `1`. The change is a failing-first
 `primops/**` slice serialised with the family freeze.
 
 **Tests.** q9 (`reallyUnsafePtrEquality# (tail xs) xs`, native `1`/`1`)
 and q12 (review probe combining `ys` vs `tail ys` and whole vs `ys`,
-native `3`/`3`) are **positives**. The WP ships both fixtures
+native-captured (review value `3`/`3`)) are **positives**. The WP ships
+both fixtures
 failing-first and recaptures both values with the tool on the pinned
 oracle. Any residual divergence under this rule is a defect, never a
 classified filing.
 
 This rule touches INV-HEAP-003 (stable names): the holder unwrap defines
-the specified identity; the implementation must not derive it from Java
-reference identity alone.
+the specified identity — identity is Java reference identity of the
+unwrapped payload; never Java weak-reference identity.
 
 ### E1.2 — ADR 0013 §1 joins the XS-OD-1 refinement (EV-5)
 
@@ -667,9 +671,10 @@ consumer; it returns only with a multi-program host proposal and an ADR.
   plant to the specified test-only seam. Contract: call only when no
   fibers run (linking quiescence — the same constraint as linking
   itself), between links, never during a link or run; it replaces the
-  whole map atomically (VarHandle set); old cells drop as a whole (thunks
-  need no teardown). Production paths (`Main`, `Linker.link`) never call
-  it.
+  whole map with a single plain reference write (`CELLS_VH.set`, plain
+  mode), under linking quiescence on the linking thread; old cells drop
+  as a whole (thunks need no teardown). Production paths (`Main`,
+  `Linker.link`) never call it.
 
 **INV-HEAP-002 root classification.** Every `CafRegistry` root:
 
@@ -685,12 +690,21 @@ consumer; it returns only with a multi-program host proposal and an ADR.
 **Follow-on code plan (no code in this erratum).**
 
 1. `jvm/rts/src/ghcjvm/rts/CafRegistry.java`: specify the `resetForTest`
-   contract above in javadoc; keep it package-private with a same-package
-   test-only caller; no behaviour change to `putIfAbsent`, `get`, or
-   `size`.
-2. Same-package harness (`CompilerAbiCheck.java` multi-link paths): route
-   every in-JVM link after the first through reset-then-link so each link
-   fills a fresh registry; the production `Main` path is untouched.
+   contract above in javadoc; keep it package-private with no behaviour
+   change to `putIfAbsent`, `get`, or `size`. CHOSEN (review EG-7
+   Option 1): cross-package test callers reach the seam through a public
+   test-only trampoline in `jvm/rts/test/ghcjvm/rts` (same package
+   `ghcjvm.rts`, so it can call the package-private seam); the follow-on
+   wires the built `rts-test` classes onto the compiler-test classpath
+   (the `compiler-test` recipe today runs with
+   `rts:compiler:compiler-test` only — `Makefile:350`). Option 2 (a
+   production visibility change guarded by a grep gate in
+   `rts-iface-check`) is REJECTED for this slice: production
+   encapsulation stays untouched.
+2. Harness (`CompilerAbiCheck.java`, package `ghcjvm.compiler`,
+   multi-link paths): route every in-JVM link after the first through
+   trampoline-reset-then-link so each link fills a fresh registry; the
+   production `Main` path is untouched.
 3. X-cycle repeated-link determinism test: link the same cyclic inputs
    twice in one JVM with `resetForTest` between; compare `Info` tables
    structurally (sorted member order; import-slot targets by
@@ -702,7 +716,9 @@ consumer; it returns only with a multi-program host proposal and an ADR.
    one unit/module/CAF identity (both `main:Main.table`) with a reset
    between — assert distinct cell objects across links and native parity
    on each link; plus a control linking twice without reset that asserts
-   the shared cell, pinning the one-program-per-JVM constraint.
+   the shared cell. The control is a target-defined characterization of
+   the one-program-per-JVM constraint, not a behaviour pin: it changes
+   only with the ADR that lifts the constraint (INV-TEST-003).
 5. EV-7 gates stay with their owners: the `<init>` bytecode scan lands
    with X-cycle before X-statics starts; the no-ENTER-elision check lands
    with X-statics. EV-8 dead-arm delete-or-annotate rides the follow-on.
