@@ -136,12 +136,39 @@ OQ-2 (fault-vs-verifier-proof) are recorded below.
 
 ## VD-3: Refusal-test flip table
 
-TODO: which of the 73 mixed void refusals (41 VA-1
-trailing-`State#` shape) flip per shape; new negative each flip gains.
+Counts below are FACT-by-citation from the DNI review's 202-doc run on
+master `78c0a900` (`VOID-ARG-APPLY-56e2c3e3-REVIEW.md`, VA-1 "Real
+exposure" + scope item 3; CF8-3 for the 86): 159 void-arity refusals =
+86 all-void (`unknown apply passes only zero-width arguments`,
+`Codegen.java:1411`) + 73 mixed (`zero-width argument in an
+unknown/surplus application ... (void arity, ADR pending)`,
+`Codegen.java:1360` surplus-void / `:1417` mixed-unknown). Of the 73,
+41 bindings contain an unknown call with lane arguments before a
+trailing void (the VA-1 shape; e.g.
+`GHC.Internal.AllocationLimitHandler.runAllocationLimitHandler1`,
+`ipv1 runAllocationLimitHandler1_sat void#` with `ipv1 :: ThreadId ->
+IO ()` read from an `IORef`). A further 46 contain a known
+lane-before-void call (INFERENCE upper bound, unfiltered for
+oversaturation, same source). This worktree's base (`a97dfe89`)
+postdates that master; the code WP must recount per site (OQ-3) and
+claim no tighter split than its own census.
+
+Flip rule (negatives standing rule): a committed refusal assertion
+flips to a positive value assertion only for the shape the code WP
+proves correct, in the same commit that commits the replacement
+negative. Flipping `CompilerAbiCheck.java:1849-1904` (`FC-1`, `CF-1`
+probe, `FC-2`) or `:1954-1969` (`FC-5`, `FC-6`) needs the explicit
+governor decision VA-3 names (INV-TEST-003); it must not be a silent
+edit. `FC-1: void surplus interns nothing` (`:1859-1860`) never flips.
 
 | Shape (VD-2) | Refusals flipping | New negative gained |
 |---|---|---|
-| TODO | TODO | TODO |
+| unknown function (lane then trailing void) | the 41 VA-1-shape bindings of the 73; `FAct.u` link refusal (`CompilerAbiCheck.java:1886-1892`) | void step applied to evaluated data faults `apply of void# to a non-function value` (committed fault test); `iu`/`ifk` return the action unrun — effect counter 0 before, 7 + count 1 after one run (VD-4) |
+| over-saturated (void in surplus) | the known-oversat-with-void-surplus subset of the 73 (inside the 32 outside the 41; exact count OQ-3); `FC-1` g/entry (`:1849-1863`), `FC-2` h (`:1902-1904`), `FC-5`/`FC-6` where oversat | surplus-void frame onto evaluated data faults with the same named reason; per-binding reason check (CF8-2 fix) stays — a flip that moves a refusal to another binding without the value proof fails |
+| known function, saturated incl. voids | none — already admitted by formal-based erasure (`Codegen.java:1120-1126`, CF8-4) | none (control row; the `ek`/`o2` positives in VD-4 guard it) |
+| undersaturated, only voids left | 0 of the 73 — admitted today; this is the CF8-1 runtime hole (VD-5), not a refusal. The 3-census bindings (`Conc.Sync.lvl14` hFlush 1/2, `Base.$fAlternativeIO_$cmany` mplusIO 2/3, `Weak.Finalize.printToHandleFinalizerExceptionHandler1` hPutStrLn 2/3; DNI review VA-2) become reachable positives in combined compiles | lane actual applied to a void-pending PAP faults named (shape mismatch); `pu` returns a PAP and `(pu n) void#` = 7 (VD-4) |
+| 0-lane PAP entered by void | the 86 all-void refusals (separate count, CF8-3), when void-step-enter lands; `CF-1` control (`act void#` = 42, `:1880-1885`) already positive and stays | all-void apply to evaluated data faults with the same named reason |
+| void step meets THUNK / data | no direct refusal count | the named fault *is* the negative, shared by every row above; OQ-1/OQ-2 settle its exact scope |
 
 ## VD-4: Reviewer probes as acceptance hooks
 
