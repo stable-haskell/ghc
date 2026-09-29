@@ -376,13 +376,42 @@
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-09-22"
+    },
+    {
+      "id": "0025",
+      "slug": "xunit-cross-unit-linking",
+      "title": "XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle",
+      "status": "active",
+      "depends_on": [
+        "0006"
+      ],
+      "goal_file": "goals/0025-xunit-cross-unit-linking.md",
+      "prompt_file": null,
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-29"
+    },
+    {
+      "id": "0026",
+      "slug": "xunit-build-abi-roots-prim-routing",
+      "title": "XUNIT build model, ABI gates, RTS roots, prim routing",
+      "status": "draft",
+      "depends_on": [
+        "0025"
+      ],
+      "goal_file": "goals/0026-xunit-build-abi-roots-prim-routing.md",
+      "prompt_file": null,
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-29"
     }
   ],
   "active_goals": [
     "0023",
     "0024",
     "0010",
-    "0011"
+    "0011",
+    "0025"
   ],
   "work_packages": {
     "schema_version": 1,
