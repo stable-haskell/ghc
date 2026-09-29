@@ -429,5 +429,128 @@ class InitNeverReadsStatics(unittest.TestCase):
                                             f"<init> aaload without an infos source: {window + [line]}")
 
 
+def assert_self_loop(test: unittest.TestCase, rhs: dict, what: str, name: str, positions: list[int]) -> None:
+    """Assert the con RHS names its own binder in the given argument positions."""
+    args = rhs.get("args") or []
+    for i in positions:
+        var = (args[i].get("var") or {}) if i < len(args) else {}
+        test.assertEqual(var.get("name"), name, f"{what} arg {i} is not a self reference: {args}")
+
+
+class IntraModuleCycles(unittest.TestCase):
+    def test_q4_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q04" / "D.hs", FIXTURES / "Q04" / "E.hs",
+                                     FIXTURES / "Q04" / "Main.hs"], level)
+                self.assertEqual(out, b"15\n")
+
+    def test_q4_jvm_prints_15(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q04" / "D.hs", FIXTURES / "Q04" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                assert_con_shape(self, rhs, "D.xs", "Cons", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "15\n")
+
+    def test_q6_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q06" / "D.hs", FIXTURES / "Q06" / "E.hs",
+                                     FIXTURES / "Q06" / "Main.hs"], level)
+                self.assertEqual(out, b"7\n")
+
+    def test_q6_jvm_prints_7(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q06" / "D.hs", FIXTURES / "Q06" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                args = assert_con_shape(self, rhs, "D.xs", ":", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "7\n")
+
+    def test_q7_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q07" / "D.hs", FIXTURES / "Q07" / "E.hs",
+                                     FIXTURES / "Q07" / "Main.hs"], level)
+                self.assertEqual(out, b"12\n")
+
+    def test_q7_jvm_prints_12(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q07" / "D.hs", FIXTURES / "Q07" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                assert_con_shape(self, rhs, "D.xs", "C", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "12\n")
+
+
+class StrictFieldCycle(unittest.TestCase):
+    def test_q10_native_O0(self) -> None:
+        out = native_output([FIXTURES / "Q10" / "D.hs", FIXTURES / "Q10" / "E.hs",
+                             FIXTURES / "Q10" / "Main.hs"], "-O0")
+        self.assertEqual(out, b"11\n")
+
+    def test_q10_native_O1_recorded_loop(self) -> None:
+        """Recorded only (XR-2(c)): -O1 STG is `t = \\u [] t`, native raises <<loop>>. Not claimed here."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for s in (FIXTURES / "Q10" / "D.hs", FIXTURES / "Q10" / "E.hs", FIXTURES / "Q10" / "Main.hs"):
+                shutil.copy(s, work / s.name)
+            build = procgroup.run([str(oracle_ghc()), "--make", "-O1", "-outputdir", "out", "-o", "prog", "Main.hs"],
+                                  cwd=work, capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = procgroup.run([str(work / "prog")], cwd=work, capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("<<loop>>", run.stderr)
+
+    def test_q10_jvm_O0_prints_11(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q10" / "D.hs", FIXTURES / "Q10" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            rhs = con_rhs_of(docs, "D", "t")
+            assert_con_shape(self, rhs, "D.t", "T", 2)
+            assert_self_loop(self, rhs, "D.t", "t", [1])
+            r = launch(jar, "E.entry", "5")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "11\n")
+
+
+class MultiMemberCycle(unittest.TestCase):
+    def test_q11_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q11" / "D.hs", FIXTURES / "Q11" / "E.hs",
+                                     FIXTURES / "Q11" / "Main.hs"], level)
+                self.assertEqual(out, b"75\n")
+
+    def test_q11_jvm_prints_75(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q11" / "D.hs", FIXTURES / "Q11" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                for name, con in (("a", "A"), ("b", "B"), ("c", "A")):
+                    rhs = con_rhs_of(docs, "D", name)
+                    assert_con_shape(self, rhs, f"D.{name}", con, 2)
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "75\n")
+
+
 if __name__ == "__main__":
     unittest.main()
