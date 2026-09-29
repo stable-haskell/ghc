@@ -12,6 +12,14 @@
 
 Goal 0001 selected or revised the reachability architecture; the complete scheduler and memory substrate now expose real object kinds, roots, wait structures, native frames, stable tables, and finalizers. This goal turns the prototype into production semantics and revalidates it under concurrency and representative heaps.
 
+Scope note (2026-09-29; ADR 0016 Erratum 1 E1.3; operator OD-C): this
+goal owns CAF liveness — SRT-based collection of dead CAFs — and the
+registry-weakening turn that comes with it (the `CafRegistry` strong
+map is non-semantic only while class statics slots are strong; when
+this goal makes CAF liveness SRT-based, the map must turn weak or be
+cleared). Until then, program-lifetime CAF retention is a
+target-defined divergence recorded in the INV-COMP-003 profile.
+
 ## Objective
 
 Implement the accepted semantic reachability architecture, global safepoint tracing, Weak#/ephemeron fixed point, finalizer lifecycle, blocked-indefinitely detection for MVar/STM, stable-name cleanup, administrative-root release, logical compact serialization, and production metrics/failure handling.
