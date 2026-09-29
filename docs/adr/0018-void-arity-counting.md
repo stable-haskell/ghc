@@ -10,7 +10,9 @@
   formal arity, voids included — §1 already says `Info` carries "the
   arity"; the lanes-only runtime count is the deviation, not the ADR)
   and ADR 0013 §4 (APPLY frames: a void actual is a marker-only frame;
-  PAP payload stays lane-only)
+  PAP payload stays lane-only). Exact additive texts in §8.
+- **Does not amend in place:** the accepted ADR 0012/0013 bodies stay
+  byte-identical as audit trails (frozen pins unchanged — §8).
 - **Implements operator decision:**
   `coord/verdicts/OPERATOR-DECISION-VOID-ARITY-2026-09-29.md` §1–§2
   (new void-arity ADR approved; RTS_ABI bump approved with
@@ -205,6 +207,81 @@ end-to-end in S4.
 No `Admission` arity change; no JSTG change; no independent
 frontend work (INV-COMP-004); no Java interop (INV-COMP-005);
 no packed guest heap (INV-HEAP-004).
+
+### 8. Refinement texts, test migration, and pin plan
+
+**Quoted sources** (lines at `c04a6e0d`, the delta tip under this
+commit; precedent: ADR 0016 quotes `:183`, `:162-164` and gives
+exact replacement text):
+
+- ADR 0012 §1,
+  `docs/adr/0012-dispatcher-execution-abi.md:51-55`: "Every entry
+  point, return point, join-point block and constructor has an
+  immutable descriptor, `ghcjvm.rts.Info`: the `Code` instance
+  that holds its block, a block label, a kind, the arity, the
+  argument and result representations, the frame layout (word and
+  reference slot counts), the constructor tag, and a diagnostic
+  name."
+- ADR 0013 §4,
+  `docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md:67-68`:
+  "UPDATE and APPLY are frame kinds on `Fiber`'s explicit stack
+  (ADR 0012 Why; RTS-SEMANTICS §3/§5; goal escalation on
+  Java-frame hiding)." (§4's other two bullets — the UPDATE
+  install rule and the deterministic-wait rule — are unchanged.)
+
+**Exact additive texts.** The quoted sentences are
+underdetermined, not wrong, so these refine rather than
+supersede:
+
+> **Refines ADR 0012 §1.** In the §1 descriptor sentence, "the
+> arity" is the formal arity on the RepArity scale: the number of
+> post-unarise JSTG formals, each void formal counting one, free
+> variables excluded. It is carried next to — not derived from
+> — the lane counts (`wordArgs`/`refArgs`), because local
+> function value blocks put free variables into the lane counts.
+> `Pap.arityLeft` is measured on this scale; payload counts stay
+> lane-only.
+
+> **Refines ADR 0013 §4.** The §4 APPLY frame kinds include the
+> marker-only void APPLY frame (§1): an APPLY frame with zero
+> payload slots carrying a pending void application. It is
+> subject to the same explicit-stack obligation — the pending
+> void is represented only by the frame — and to the
+> slot-counted unwind/replay walks.
+
+Readers of ADR 0012/0013 treat the quoted sentences as refined by
+the texts above; the accepted files stay byte-identical, so their
+frozen pins (`test_normative_documents_frozen.py:170`
+`c898a546cd7159e8`, `:174` `255ecb1cf8060716`) do not change.
+
+**Test migration rule** (choice (a) of the review's two): the
+`Info` constructor gains the formal-arity field, and `Info.block`
+keeps its 8-argument signature with the formal arity defaulting
+to `wordArgs + refArgs` (the lanes sum) — today's tests keep
+today's meaning. A new explicit-arity overload (name chosen by
+S1) carries void-bearing functions from codegen. A 0-lane
+FUNCTION `Info` defaults to formal arity 0, which means
+"entered, never a value" (R-7): tests that enter such `Info`s
+directly are unaffected; tests that wrap them via
+`Pap.ofFunction`/`asPap` or `applyVoid` must pass explicit
+formal arity ≥ 1 — mechanical migration, enumerated by the S1
+recount, governor sign-off under "never change tests".
+Recounted on this base: 120 literal-`Abi.FUNCTION` `Info.block`
+sites + 3 kind-conditional sites + 1 `new Info` = 124 candidate
+sites (strict third-argument parse over `jvm/rts/test` +
+`jvm/compiler/test`; the review's "84" does not reproduce here
+under any same-line or strict predicate tried). S1 recounts on
+its own base and enumerates the 0-lane-as-value subset.
+
+**Frozen-pin plan:** this ADR is unpinned while Status is Draft
+(precedent: 0015 "was unpinned while status was DRAFT"). On
+acceptance (OD-A: the adversarial review off the delta READY is
+the event review, then operator/governor acceptance), the
+acceptance commit adds `docs/adr/0018-void-arity-counting.md` to
+the frozen dict in `tests/foundation/test_normative_documents_frozen.py`
+with a recomputed digest (`_normalise` + `sha256[:16]`, never
+copied), in the same commit (precedent: 0016 "a batch that adds
+or changes a normative document re-pins it in the same batch").
 
 ## Consequences
 

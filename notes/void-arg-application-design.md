@@ -560,7 +560,9 @@ ADR (OQ-5).
 A new void-arity ADR is required, and the operator has approved it
 (`OPERATOR-DECISION-VOID-ARITY-2026-09-29.md`): it refines ADR 0012
 §1 and ADR 0013 §4 (the lanes-only runtime count is a deviation in
-code/comments, not ADR text, so no erratum), settles VD-1 counting
+code/comments, not ADR text, so no erratum; exact additive texts in
+ADR §8, and 0012/0013 stay byte-identical with frozen pins
+unchanged), settles VD-1 counting
 + VA-4 multi-void + the OQ scope below, and authorizes the RTS_ABI
 bump. Draft: `docs/adr/0018-void-arity-counting.md` (VR-2, this
 branch; renumbered from 0017 by the VOID-ARG delta R-1 -- the
