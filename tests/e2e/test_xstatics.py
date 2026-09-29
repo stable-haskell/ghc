@@ -358,6 +358,41 @@ class TamperNegatives(unittest.TestCase):
             self.assertIn("reachable binding D.$tcB is refused", r.stderr)
             self.assertEqual(r.stdout, "")
 
+    def test_cross_module_constructor_cycle_stays_refused(self) -> None:
+        """SCC-D3: the q11 cycle with `c` moved to module E is refused.
+
+        Intra-module cycles link (XS-OD-2); a cycle with a cross-module
+        edge stays refused as target-defined behaviour until Goal 0006.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            c, jar, _ = compile_program(work, [FIXTURES / "Q11" / "D.hs", FIXTURES / "Q11" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            d = read_manifest(jar, "hs/main/D.link.json")
+            c_id = dict(named(d["bindings"], "c")["id"])
+            moved_id = dict(c_id, module="E")
+            c_def = named(d["static_defs"], "c")
+
+            def edit_d(m: dict) -> None:
+                m["bindings"] = [b for b in m["bindings"] if b["id"].get("name") != "c"]
+                m["static_defs"] = [s for s in m["static_defs"] if s["id"].get("name") != "c"]
+                b_def = named(m["static_defs"], "b")
+                b_def["args"][1] = {"static": moved_id, "kind": "binding"}
+                b_bind = named(m["bindings"], "b")
+                b_bind["refs"] = [moved_id if r == c_id else r for r in b_bind["refs"]]
+
+            def edit_e(m: dict) -> None:
+                m["bindings"].append({"id": moved_id, "kind": "static",
+                                      "refs": [r for r in named(d["bindings"], "c")["refs"]]})
+                m["static_defs"].append({"id": moved_id, "con": c_def["con"], "args": c_def["args"]})
+
+            mid = edited_jar(jar, work / "mid.jar", "hs/main/D.link.json", edit_d)
+            bad = edited_jar(mid, work / "tampered.jar", "hs/main/E.link.json", edit_e)
+            r = launch(bad, "E.entry", "5")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("cyclic top-level constructors: D.b", r.stderr)
+            self.assertEqual(r.stdout, "")
+
 
 class ResidualRefusal(unittest.TestCase):
     def test_label_retarget_is_a_typed_refusal_in_link_and_link_only(self) -> None:
