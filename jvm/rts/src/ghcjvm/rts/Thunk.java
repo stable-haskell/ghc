@@ -65,7 +65,7 @@ public final class Thunk implements Blocker {
   /**
    * Claiming fiber while {@link #BLACKHOLE}; null otherwise (LOW-1).
    * Set after a won claim CAS, cleared before the publishing release store
-   * (or after a won revert CAS). A stale null only parks another fiber,
+   * (or before a revert CAS; R3-6). A stale null only parks another fiber,
    * which is the safe default; the owner always observes its own claim.
    */
   private Fiber owner;
