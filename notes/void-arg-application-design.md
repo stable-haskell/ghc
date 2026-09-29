@@ -198,7 +198,42 @@ row; the JVM must match the quoted value AND the quoted effect timing.
 
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
-TODO: where it fits in VD-2/VD-3; what the note requires of the code WP.
+CF8-1 (`CODEGEN-FAILCLOSED-8488dae3-REVIEW.md`, pre-existing HIGH) is
+the runtime mirror of CF-1 with the same root cause as VA-1: the
+runtime PAP arity omits void formals (`Pap.ofFunction` lanes-only,
+`Pap.java:109-115`; `applyWord`/`applyRef` saturate on the last lane,
+`:127-139`). Filling the last lane of `k = \x s -> x` runs `k` at
+once — the RTS applies a void nobody passed.
+
+**Fit in VD-2.** `pu n = k n` (known undersaturated, only a void
+formal left) is the "undersaturated, only voids left" row: it must
+build a PAP with void `arityLeft`, and the later void step (the
+"PAP awaiting only voids" row) saturates and enters it. `gu n =
+FCallee.f k n` with `FCallee.f = \x -> x` (fixture
+`failclosed/FCallee.jstg.json`) is the over-saturated row through an
+unknown: `(f k)` is `k`, `k n` is a void-pending PAP, and the surplus
+lane `n` must not run `k`. Master behavior (FACT, both reviews):
+`pu` throws `ClassCastException` (`Pap$Saturated` vs `Pap`),
+`gu` silently returns 7 with an empty result.
+
+**Fit in VD-3.** CF8-1 contributes 0 of the 73: both bindings are
+admitted today, so there is no refusal to flip — the flip is from
+runtime misbehavior to PAP semantics when the undersaturated +
+PAP-awaiting-voids shapes land. The 3-census undersat bindings (VD-3
+table) are its corpus reach.
+
+**Required of the code WP.** (a) Fix CF8-1 with the VD-1 counting
+change, not separately: filling the last lane must yield a
+void-pending PAP, which fixes VA-1 and CF8-1 together (DNI review
+VA-1 "Fix"). The interim fail-closed refusal the CF8-1 review offers
+(refuse `undersatPap` when only voids remain; fault in `Pap.apply*`
+when the `Info` marks trailing voids) is a governor-scoped fallback
+only, not completion. (b) Commit failing-first `pu`/`gu` probes with
+the VD-4 native values (`pu` links as PAP, `(pu n) void#` = 7;
+`gu` counter 0/1). (c) Cover multi-void partial application (VA-4)
+in the same change: one void step against 2+ outstanding void
+formals decrements once and does not enter — same root cause, same
+ADR (OQ-5).
 
 ## ADR impact
 
