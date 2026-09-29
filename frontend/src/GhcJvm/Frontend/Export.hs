@@ -47,6 +47,7 @@ import GHC.Core.TyCon
   , TyCon
   , isAlgTyCon
   , isClassTyCon
+  , isEnumerationTyCon
   , isNewTyCon
   , isUnboxedTupleTyCon
   , tyConDataCons
@@ -507,6 +508,51 @@ laneReps p t = case typePrimRep_maybe t of
     | otherwise ->
         failWith "representation not known: operation result" >> pure []
 
+-- | The primops whose sites carry @result_tycon@ (ADR 0017 D1 closed
+-- list, spec V6.6). Naming another primop here requires a numbered
+-- spec Revision. The membership test lives here alone;
+-- 'resultTyconField' is its only caller.
+resultTyconPrimops :: [String]
+resultTyconPrimops =
+  [ "tagToEnum#"
+  ]
+
+-- | The @result_tycon@ field of an operation expression (spec V6.6):
+-- the 'TYCON' identity of the @StgOpApp@ result type's head type
+-- constructor. Absent on every other operation, including primops
+-- with an enumeration result type ('raise#', ADR 0017 D1).
+--
+-- The result type MUST be a @TyConApp@ of an 'isEnumerationTyCon'
+-- type constructor, mirroring GHC's own backend read
+-- (@tyConAppTyCon_maybe res_ty@ asserted 'isEnumerationTyCon' in
+-- @GHC.StgToCmm.Prim@). Anything else refuses the module (R9
+-- 'failWith'): GHC's typechecker already rejects non-enumeration
+-- sites (GHC-49356), so through source this is unreachable, exactly
+-- like native's own backend assertion.
+--
+-- Completeness (ADR 0017 D3): every constructor of the named type
+-- constructor gets a 'conRef', so the validator's nullary check and
+-- the reader's tag resolution always have entries to read.
+resultTyconField :: StgOp -> Type -> Ex [(String, J)]
+resultTyconField (StgPrimOp p) ty
+  | occNameString (primOpOcc p) `elem` resultTyconPrimops =
+      case splitTyConApp_maybe ty of
+        Just (tc, _)
+          | isEnumerationTyCon tc -> do
+              tid <- tyConRef tc
+              mapM_ conRef (tyConDataCons tc)
+              pure [("result_tycon", tid)]
+          | otherwise ->
+              failWith
+                ( "tagToEnum# result type "
+                    ++ occNameString (nameOccName (tyConName tc))
+                    ++ " is not an enumeration"
+                )
+                >> pure []
+        Nothing ->
+          failWith "tagToEnum# applied to a non-concrete result type" >> pure []
+resultTyconField _ _ = pure []
+
 -- | The @type_reps@ of a closure RHS: the exact derivation when every lane
 -- is known, omitted otherwise.
 closureTypeReps :: Type -> Ex [(String, J)]
@@ -588,7 +634,8 @@ expr = \case
     oj <- opJ op
     aj <- mapM arg as
     rr <- opResultReps op ty
-    pure (obj [("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)])
+    tc <- resultTyconField op ty
+    pure (obj ([("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)] ++ tc))
   StgCase scrut b at alts -> do
     sj <- expr scrut
     bj <- introLocal b
