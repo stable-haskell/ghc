@@ -119,9 +119,19 @@ public final class DeviceTty {
    * back to the console bit). Never faults.
    */
   static Boolean procTerminal(long fd) {
+    return procTerminal(Path.of("/proc/self/fd"), fd);
+  }
+
+  /**
+   * The fd-dir answer for fd N: {@code fdDir} is
+   * {@code /proc/self/fd} in production; tests inject a fake root
+   * (DV3F3-2). Null when the entry is absent, unreadable or denied.
+   * Never faults.
+   */
+  static Boolean procTerminal(Path fdDir, long fd) {
     String target;
     try {
-      target = Files.readSymbolicLink(Path.of("/proc/self/fd/" + fd)).toString();
+      target = Files.readSymbolicLink(fdDir.resolve(Long.toString(fd))).toString();
     } catch (IOException | SecurityException ex) {
       return null;
     }

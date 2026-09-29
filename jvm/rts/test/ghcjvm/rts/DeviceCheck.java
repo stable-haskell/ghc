@@ -508,7 +508,7 @@ public final class DeviceCheck {
 
   // ---- isatty /proc branch (DV3F2-2) ----
 
-  private static void ttyProcVectors() {
+  private static void ttyProcVectors() throws Exception {
     // The /proc link-target classifier (the Linux branch), pinned
     // in-process on every platform: pty slaves and /dev/tty* are
     // terminals; pipes, sockets and anything else are not.
@@ -543,6 +543,29 @@ public final class DeviceCheck {
     check("isatty: /proc branch engages only where /proc exists",
         (got != null) == expectProc,
         "expectProc=" + expectProc + " got=" + got);
+    // The readSymbolicLink glue with a fake /proc root (DV3F3-2): per-fd
+    // answers through resolve(), not just the classifier. Dangling links
+    // are fine (readSymbolicLink never resolves the target); a missing
+    // entry declines (null) like absent /proc.
+    Path fake = Files.createTempDirectory("device-v3-fake-proc");
+    try {
+      Files.createSymbolicLink(fake.resolve("0"), Path.of("/dev/pts/3"));
+      Files.createSymbolicLink(fake.resolve("1"), Path.of("pipe:[1]"));
+      Files.createSymbolicLink(fake.resolve("2"), Path.of("socket:[2]"));
+      Boolean f0 = DeviceTty.procTerminal(fake, 0L);
+      Boolean f1 = DeviceTty.procTerminal(fake, 1L);
+      Boolean f2 = DeviceTty.procTerminal(fake, 2L);
+      Boolean f3 = DeviceTty.procTerminal(fake, 3L);
+      check("isatty: fake /proc root answers per fd",
+          Boolean.TRUE.equals(f0) && Boolean.FALSE.equals(f1)
+              && Boolean.FALSE.equals(f2) && f3 == null,
+          "f0=" + f0 + " f1=" + f1 + " f2=" + f2 + " f3=" + f3);
+    } finally {
+      Files.deleteIfExists(fake.resolve("0"));
+      Files.deleteIfExists(fake.resolve("1"));
+      Files.deleteIfExists(fake.resolve("2"));
+      Files.deleteIfExists(fake);
+    }
   }
 
   // ---- fdReady ----
