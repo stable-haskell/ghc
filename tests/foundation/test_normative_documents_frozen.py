@@ -186,6 +186,11 @@ NORMATIVE_DOCS = {
     # batch that adds or changes a normative document re-pins it in
     # the same batch, and make check is quoted after the last commit.
     "docs/adr/0016-amend-0012-s8-scc-linking.md": "7d84450bd71c9c58",
+    # 2026-09-29: W1.7-R3 thunk-semantics note (verdict
+    # coord/verdicts/W1.7-R3-bdef12d9.md; OD-A batch). Accepted-ADR
+    # change reviewed by W1.7-R3-189bff0a-REVIEW.md + the verdict's
+    # text-delta review. Pinned at integration (R3F-1).
+    "docs/adr/0013-note-2026-09-28-w17-r3-thunk-semantics.md": "e19c7fa8b124a7bc",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
