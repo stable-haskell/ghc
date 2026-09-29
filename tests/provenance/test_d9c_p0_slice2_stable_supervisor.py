@@ -307,6 +307,23 @@ def _terminate_exact_owned_pgid(
     raise AssertionError(f"owned pgid {owned_pgid} still alive after SIGKILL")
 
 
+def _kill_owned_child_group_for_cleanup(child: subprocess.Popen[bytes]) -> None:
+    """Best-effort SIGKILL of an owned direct child's process group.
+
+    The child is a direct, unreaped Popen launched with
+    start_new_session=True, so its pid cannot be recycled and its pgid is
+    provably ours; post-verification signal outcomes (exited between verify
+    and kill) are benign for cleanup. Darwin reports killpg on a
+    zombie-only owned group as EPERM, so PermissionError is suppressed
+    here exactly as in the sibling cleanup helpers below. The caller
+    still waits to reap.
+    """
+    import d9c_subprocess_budget as budget_mod
+
+    with suppress(ProcessLookupError, PermissionError, subprocess.SubprocessError):
+        os.killpg(budget_mod.verify_owned_session(child.pid), signal.SIGKILL)
+
+
 def _run_stable(
     argv: list[str],
     tmp_path: Path,
@@ -4703,12 +4720,43 @@ class EleventhAdversarialRemediationTests(unittest.TestCase):
             with suppress(BaseException):
                 anchor.close()
             for child in (proc, unrelated):
-                with suppress(ProcessLookupError, subprocess.SubprocessError):
-                    os.killpg(budget_mod.verify_owned_session(child.pid), signal.SIGKILL)
+                _kill_owned_child_group_for_cleanup(child)
                 with suppress(subprocess.TimeoutExpired):
                     child.wait(timeout=2)
             _cleanup_isolated_reaper_slot(reaper, slot, proc=proc)
             self.assertEqual(reaper.active_slot_count(), 0)
+
+    def test_cleanup_killpg_tolerates_zombie_window(self) -> None:
+        """Cleanup SIGKILL must survive the child exiting first (2026-09-29).
+
+        Full-check load widens the spawn-to-cleanup gap, so a short-lived
+        owned child is a zombie by cleanup time. Darwin rejects killpg on a
+        zombie-only group with EPERM; the old inline idiom let that escape,
+        aborting the finally and cascading into teardown ResourceWarnings.
+        Observed deterministically without reaping via the exit anchor.
+        """
+        import d9c_subprocess_budget as budget_mod
+
+        child = subprocess.Popen(
+            [sys.executable, "-c", "print('zombie')"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+        )
+        try:
+            anchor = budget_mod.DarwinProcessExitAnchor(child.pid)
+            try:
+                deadline = time.monotonic() + 10.0
+                while not anchor.poll_leader_exit():
+                    if time.monotonic() >= deadline:
+                        self.fail("short-lived owned child never exited")
+                    time.sleep(0.01)
+            finally:
+                anchor.close()
+            self.assertIsNone(child.returncode)
+            _kill_owned_child_group_for_cleanup(child)
+        finally:
+            child.wait(timeout=5)
+        self.assertEqual(child.returncode, 0)
 
     def test_pending_kqueue_blocks_slot_complete_until_daemon_closes(self) -> None:
         import d9c_subprocess_budget as budget_mod
