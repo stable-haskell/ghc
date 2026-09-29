@@ -242,29 +242,55 @@ edit. `FC-1: void surplus interns nothing` (`:1859-1860`) never flips.
 
 ## VD-4: Reviewer probes as acceptance hooks
 
-Native quotes below are VERIFIED-BY-EXECUTION for this note: GHC
-9.8.4 (`/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4`), file
-`/tmp/voidprobe/VoidProbe.hs` (throwaway, not committed — prose-only
-note), `ghc -O0` / `ghc -O1`, offline, `timeout 300`. Output identical
-at both levels: `uk=7 fk=7 iu=7 ifk=7 iuEff=0,7,1 pu=7 gu=0,7,1 guv=7
-entry=42`. Shapes mirror the DNI reviewer's VQ probes (VA-1/VA-2):
-`k = \x s -> x`, `u2 f x s = f x s`, `k3p x s = innerP`,
-`u3p f x s = f x s`, `fident = \x -> x` (= `FCallee.f`),
-`gid f x y = (f x) y` (= `gu n = f k n` oversat through unknown),
-`mkAct (I# n) _ = n +# 35#`, `u f x s = f x s`. The `entry=42` line
-independently confirms the review's `VoidRevDirect` native 42/42
-(VA-1). The code WP must commit failing-first JVM versions of every
-row; the JVM must match the quoted value AND the quoted effect timing.
+Native quotes below are VERIFIED-BY-EXECUTION against the pinned 9.14
+oracle (INV-COMP-003 profile: source `stable-ghc-9.14`, oracle
+`artifacts/native-ghc/manifest.json` →
+`/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc`,
+`--version` = "The Glorious Glasgow Haskell Compilation System,
+version 9.14 (Stable Haskell Edition)"). The earlier 9.8.4 bootstrap
+quotes are superseded; every value below was re-measured, and every
+value agrees with the old quote. Probe sources are committed with
+this note under `notes/evidence/void-arg/` (`VoidProbe914.hs`,
+`FActNative.hs`, plus the VN-6/VN-8 files named below) — no
+throwaway `/tmp` source.
+
+Commands (worktree `.build` only, `nix develop --offline`, each
+session under `timeout 550`, network disabled):
+
+```
+ghc --make -O0 -threaded -outputdir out0 -o prog0 Main.hs   # rc=0
+ghc --make -O1 -threaded -outputdir out1 -o prog1 Main.hs   # rc=0
+./prog0 7   # rc=0
+./prog1 7   # rc=0
+```
+
+Output identical at both levels (`uk=7 fk=7 ek=7 pu=7 iu=0,7,1
+gu=0,7,1 entry=42 mv=0,7,1 lv=7,1 tv=7,1 iv=12,1`; `FActNative`
+prints `42`). Shapes: `k = \x s -> x`, `u2 f x s = f x s`,
+`kE` (effectful `k`), `k3 _ _ = inner`, `u3 f x s = f x s`,
+`fident = \x -> x` (= `FCallee.f`), `mkAct (I# n) _ = n +# 35#`,
+`k2v` (multi-void `\x s t -> bump; x`), `kl` (leading void),
+`kt` (unboxed tuple of voids formal), `kv`/`uv` (interleaved
+void). The `entry=42` line independently confirms the review's
+`VoidRevDirect` native 42/42 (VA-1). The code WP must commit
+failing-first JVM versions of every row; the JVM must match the
+quoted value AND the quoted effect timing.
 
 | Probe | Native -O0 | Native -O1 | Pins shape (VD-2) | Code WP must match |
 |---|---|---|---|---|
 | `uk` (`u2 k n`) | 7 | 7 | unknown function, lane then trailing void | 7 (master refuses; DNI tip faulted) |
-| `fk` (`f k n void#`, cross-module callee) | 7 | 7 | unknown function; cross-module-ness is JVM-linking-only with no native analogue (the quote uses a same-shape `NOINLINE` stand-in) | 7 through a cross-module unknown callee |
-| `iu` (`u3 k3 n`, result is the 0-lane action `inner`) | 7 once run; `iuEff=0,7,1` (counter 0 before, value 7 + count 1 after one run) | same | unknown function + result non-reentry: the void step returns the result untouched, never re-enters it | return the action unrun (counter 0); one run gives 7, count 1 (DNI tip returned 7 directly — silent wrong code) |
-| `ifk` (same via cross-module callee) | 7 | 7 | same as `iu` + cross-module callee (OQ-4) | same as `iu` through a cross-module unknown callee |
-| `pu` (`k n`) | `(pu n) void#` = 7; `pu n` is a function value (static type `State# RealWorld -> Int#`) | same | undersaturated leaving only voids → PAP; PAP awaiting only voids (void step enters) | `pu n` links as a PAP (assert dynamically — natively this is static), and applying void gives 7 (master: CCE) |
-| `gu` (`f k n` = `(f k) n`, oversat through unknown) | `gu=0,7,1` (counter 0 before void, 7, count 1 after); `guv=7` pure-value shape | same | over-saturated through unknown yielding a void-pending PAP | must not run `k` at application time (counter 0); void step gives 7, count 1 (master: silent 7 with empty result) |
-| `u mkAct` (`entry n = u mkAct (I# n) realWorld#`) | 42 | 42 | unknown function end-to-end (boxed `Int`, `realWorld#`) | 42 at -O0 and -O1 native parity (DNI tip faulted) |
+| `fk` (`fident k n realWorld#`, same-shape `NOINLINE` stand-in) | 7 | 7 | unknown function; cross-module-ness is JVM-linking-only with no native analogue | 7 through a cross-module unknown callee |
+| `ek` (`let p = k n in p realWorld#`) | 7 | 7 | PAP awaiting only voids: void step decrements to 0, enter | 7 |
+| `iu` (`u3 k3 n`, result is the all-void action `inner`) | `iu=0,7,1` (counter 0 before, value 7 + count 1 after one run) | same | unknown function + result non-reentry: the void step returns the result untouched, never re-enters it. Natively `k3` is arity 3 here (state hack) — see VD-4b for the arity-2 pin | return the action unrun (counter 0); one run gives 7, count 1 (DNI tip returned 7 directly — silent wrong code) |
+| `ifk` (same via cross-module callee) | `iu=0,7,1` shape | same | same as `iu` + cross-module callee (OQ-4) | same as `iu` through a cross-module unknown callee |
+| `pu` (`k n`, applied via `fident pu realWorld#`) | 7; `pu n` is a function value (static type `State# RealWorld -> Int#`) | same | undersaturated leaving only voids → PAP; PAP awaiting only voids | `pu n` links as a PAP (assert dynamically — natively this is static), and applying void gives 7 (master: CCE) |
+| `gu` (`fident kE n`, void-pending PAP) | `gu=0,7,1` (counter 0 before void, 7, count 1 after) | same | over-saturated through unknown yielding a void-pending PAP | must not run `k` at application time (counter 0); void step gives 7, count 1 (master: silent 7 with empty result) |
+| `u mkAct` (`entry n = u2 mkAct n realWorld#`) | 42 | 42 | unknown function end-to-end (boxed `Int`, `realWorld#`) | 42 at -O0 and -O1 native parity (DNI tip faulted) |
+| `FAct.entry` (`entry n = fident act realWorld#`, `FActNative.hs`) | 42 | 42 | all-void unknown apply, the CF-1 `FAct.entry` shape | 42 |
+| `mv` (`fident k2v n realWorld#`, one void of two outstanding) | `mv=0,7,1` (builds a PAP, no effect; then 7, count 1) | same | multi-void partial: one void step decrements once, does not enter | `0,7,1` |
+| `lv` (leading void, then a lane) | `lv=7,1` | same | void-first formal order | `7,1` |
+| `tv` (unboxed tuple of voids formal = one void) | `tv=7,1` | same | void-only tuple formal counts 1 (VD-1) | `7,1` |
+| `iv` (void interleaved between lanes, unknown caller) | `iv=12,1` | same | void between lanes | `12,1` |
 
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
