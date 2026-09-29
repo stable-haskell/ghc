@@ -28,3 +28,4 @@
 | [0023](./0023-unify-rts-wait-wake-ownership.md) | active | 0009 | Unify RTS wait/wake ownership (D2: Option 4 fiber rules + one object lock) |
 | [0024](./0024-primop-abi-block-resume-and-families.md) | active | 0009 | Primop calling ABI, BLOCK resume, generated table, and family corpora |
 | [0025](./0025-xunit-cross-unit-linking.md) | active | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
+| [0026](./0026-xunit-build-abi-roots-prim-routing.md) | draft | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
