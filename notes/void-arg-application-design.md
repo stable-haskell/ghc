@@ -7,17 +7,32 @@ Prose + tables only; no code, no fixtures, no pins.
 
 ## VD-1: Arity counting rule (void formals count)
 
-**Rule.** The runtime PAP/function arity counts every formal,
-including zero-width (`State#`/void) formals. A void application step
-decrements the outstanding count by one and consumes no payload. Filling
-the last lane of `\x s -> ...` therefore yields a PAP with one argument
-still outstanding — it waits for the void step (`stg_ap_v` analogue) —
-and only the void step may saturate and enter it.
+**Rule.** The runtime PAP/function arity is the number of JSTG
+(post-unarise) formals — GHC's RepArity — and a void formal counts as
+one. A void application step decrements the outstanding count by one
+and consumes no payload. Filling the last lane of `\x s -> ...`
+therefore yields a PAP with one argument still outstanding — it waits
+for the void step (`stg_ap_v` analogue) — and only the void step may
+saturate and enter it. The "every formal" scale is exact in both
+directions: a void-only unboxed tuple formal (`(# State#, State# #)`)
+counts as 1 (one `voidArgId`), while a void component *inside* a
+non-void lane tuple (`(# State#, a #)` → `[LiftedRep]`) counts as 0.
+"Counts every `State#` formal" would be wrong for both shapes; only
+"counts every post-unarise formal" is correct.
 
 **GHC reference** (pinned `ghc-src` rev
 `2c2ebfa8a18a017f023d3681efc98e6731281abd`, narHash verified against
 `sources/manifest.json:9-23`):
 
+- `compiler/GHC/Stg/Unarise.hs:360-366` (Note [Unarisation and
+  arity]): the info-table arity is RepArity, the "number of
+  (possibly-void) *registers*".
+- `compiler/GHC/Stg/Unarise.hs:1002-1054` (Note [Unarisation of Void
+  binders and arguments]) and `:1063-1068`: a function binder whose
+  `typePrimRep` is `[]` becomes exactly one `voidArgId` — for
+  `State# s`, for `(# #)`, and for `(# State# s, State# s #)`.
+  `unariseFunArg` (`:1098-1108`) keeps a void argument as one
+  `voidPrimId`.
 - `compiler/GHC/StgToCmm/ArgRep.hs:155-172`: `slowCallPattern` counts
   void reps toward the generic-apply arity — `(P:P:V:_)` selects
   `stg_ap_pv` with RepArity 2 (:162) and `(V:_)` selects `stg_ap_v`
@@ -51,6 +66,61 @@ formals). Only the *runtime* PAP count omits them. The code WP must
 move the runtime count (`Info` + `Pap.arityLeft` + the
 `applyWord`/`applyRef` countdown + the `undersatPap` fill loop) onto
 the all-formals scale; no `Admission` arity change is implied.
+
+## VD-1b: RTS void-step sites (every lanes-only-count dependant)
+
+The count change alone is not a working slice: master depends on the
+lanes-only scale **as its implicit void step** everywhere the RTS runs
+an IO action or handler. Each site below must move to one explicit
+`Apply.applyVoid` (the `stg_ap_v` analogue, with the thunk path) in
+the same slice as the VD-1 count change, or the slice turns green
+tests into faults or silent wrong code:
+
+- `Codegen.catchHandlerTrampoline` (`Codegen.java:2206-2228`): the
+  raise path calls `Apply.applyRef(handler, exception)` and nothing
+  else. Today the lane saturates `\e s -> ...` and runs it. GHC
+  applies the handler with `stg_ap_pv` (`rts/Exception.cmm:639`;
+  async: `rts/RaiseAsync.c:973` pushes `stg_ap_pv_info`). Under VD-1
+  the lane-only call returns a PAP that waits for a void — **the
+  handler would silently never run** on every caught exception. The
+  trampoline must follow the lane apply with `Apply.applyVoid`.
+- `Codegen.enterNullary` (`Codegen.java:2109-2166`), serving `catch#`
+  io (`:1761`), `mask*`/`unmask` (`:1795`) and the `:1902`/`:1938`
+  STM callers: accepts a PAP only when `arityLeft == 0`, then calls
+  `Pap.enterSaturated`, else faults `catch# io PAP is not saturated`
+  (`:2148`).
+- `Stm.enterNullaryAction` (`Stm.java:65-78`), used by
+  `AtomicallyFrame:105`, `AtomicallyResume:46` and
+  `CatchRetryFrame:85`: same `enterSaturated` rule.
+- Value constructors that feed those consumers: local all-void
+  function values get `arityLeft = 0` (`Codegen.java:914-915`), and
+  top-level all-void functions used as values get `Pap.ofFunction`
+  = 0 (`Pap.java:109-115`; `Apply.asPap` `:66-73`). Under VD-1 both
+  become 1, so every `arityLeft == 0` consumer above faults unless
+  rewritten to take the void step.
+
+In GHC every one of these primops applies void explicitly:
+`stg_catchzh` (`rts/Exception.cmm:416`), the mask family
+(`:188,:218,:270,:297`), `stg_atomicallyzh`
+(`rts/PrimOps.cmm:1370`), `stg_atomically_frame` (`:1262`),
+`stg_catchRetryzh` (`:1424`) and `stg_keepAlivezh` (`:2672`), all
+via `stg_ap_v_fast` (or the pushed `stg_ap_v_info` at `:270`).
+
+**Invariant: no PAP or function value has `arityLeft == 0`.** This is
+GHC's `ASSERT(arity > 0)` (`utils/genapply/Main.hs:965,983,995`).
+`Pap.enterSaturated` is retired or made a fault; nothing in the RTS
+may construct or accept a zero-`arityLeft` value.
+
+**Future sites** are obliged to call `Apply.applyVoid` as well:
+`fork#`, `keepAlive#`, `catchSTM#`, and finalizers. The code WP names
+each site it finds or records its absence on its base.
+
+**Atomicity.** The count change and all sites above land in **one
+commit/slice** (migration slice S1). Acceptance: existing-suite
+parity for `catch#`/`mask`/STM/conformance features, a new probe
+showing a `catch#` handler `\e s -> ...` runs exactly once with its
+effect counted, the VN-8 thunk-action probes, and a regression test
+asserting no PAP ever has `arityLeft == 0`.
 
 ## VD-2: Per-shape payload-less void convention
 
