@@ -26,7 +26,9 @@ import java.nio.file.Path;
  * everywhere else (macOS) the process-wide {@link System#console()}
  * bit decides. A 1 preserves errno, matching C; a 0 for fd 0-2 sets
  * ENOTTY. Any other fd answers 0 with EBADF (version 3 routes only
- * stdio).
+ * stdio), as does a std fd whose own channel was closed. An fd closed
+ * out from under an open channel is target-defined: pure Java cannot
+ * observe it.
  *
  * <p>Mixed terminal/pipe per-fd accuracy is TARGET-DEFINED: exact on
  * Linux via {@code /proc}, approximate on macOS via the console bit (a
@@ -50,14 +52,21 @@ public final class DeviceTty {
   /**
    * @param fd file descriptor
    * @return 1 on a terminal, else 0. errno: preserved on 1, ENOTTY on 0 for
-   *     fd 0-2, EBADF on 0 for any other fd.
+   *     fd 0-2, EBADF on 0 for any other fd or a closed std channel.
    */
   public static long isatty(long fd) {
     if (fd != 0L && fd != 1L && fd != 2L) {
       DeviceErrno.set(DeviceErrno.EBADF);
       return 0L;
     }
-    if (seekable(channelFor(fd))) {
+    FileChannel ch = channelFor(fd);
+    if (!ch.isOpen()) {
+      // Closed after startup through its own channel, the only way this
+      // happens in the pure profile: EBADF, matching C (DV3F3-4).
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return 0L;
+    }
+    if (seekable(ch)) {
       DeviceErrno.set(DeviceErrno.ENOTTY);
       return 0L;
     }
