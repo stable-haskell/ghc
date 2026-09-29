@@ -42,6 +42,7 @@ public final class BlackholeApStackReentryCheck {
       outerTwiceSameFiber(s);
       innerAfterOuter(s);
       bothUpdated();
+      selfReentryLoop();
     } finally {
       try {
         s.unbindCarrier(0);
@@ -170,6 +171,41 @@ public final class BlackholeApStackReentryCheck {
         "t1=" + t1.stateAcquire() + "/" + t1.payload() + " t2=" + t2.stateAcquire() + "/" + t2.payload());
   }
 
+  /**
+   * R3F-2: an ApStack that re-enters its own thunk raises {@code <<loop>>}
+   * (reviewer {@code R3FixLoopProbe} shape). The suspended frame is
+   * {@code EnterUpdatee(t)} for the thunk itself: entering it claims the
+   * thunk (R3-4, owner is this fiber), restores the frame, and the re-entry
+   * meets its own black hole, so NonTermination reaches the handler. Red
+   * under mutant {@code noapowner} (lost owner parks: BLOCK, BLACKHOLE).
+   */
+  private static void selfReentryLoop() {
+    Con val = con42();
+    Thunk t = new Thunk(new ConstBody(val).entry());
+    ApStack ap = new ApStack(List.of(
+        new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {t})));
+    if (!t.tryClaimForTest()) {
+      check("apstack-reentry: self-loop claim", false, "claim failed");
+      return;
+    }
+    t.publishApStack(ap);
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.pushInfo(Stop.frame(0, 0));
+    RecordingHandler h = new RecordingHandler();
+    if (!CatchFrame.push(f, h.self(), Abi.UNMASKED)) {
+      check("apstack-reentry: self-loop catch push", false, "reserve failed");
+      return;
+    }
+    f.next = new EnterThunk(t).entry();
+    int st = Dispatcher.run(f);
+    check("apstack-reentry: self-re-entering ApStack raises NonTermination",
+        st == Abi.DONE && h.got == RtsExceptions.nonTermination(),
+        "st=" + st + " got=" + h.got + " fault=" + f.faultMessage());
+    check("apstack-reentry: self-loop updatee holds the re-raise",
+        t.stateAcquire() == Thunk.INDIRECTION,
+        "state=" + t.stateAcquire());
+  }
+
   private static final class ConstBody extends Code {
     private final Con value;
     private final Info self;
@@ -227,6 +263,26 @@ public final class BlackholeApStackReentryCheck {
     @Override
     public int run(int label, Fiber f) {
       saw = !(f.r[0] instanceof HsException);
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class RecordingHandler extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "rec-handler", 0, 0, 0, 0);
+    Object got;
+
+    Info self() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      got = f.r[0];
       return Abi.DONE;
     }
 
