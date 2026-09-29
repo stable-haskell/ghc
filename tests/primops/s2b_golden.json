@@ -193,6 +193,7 @@
     "newPinnedByteArray#": "99e1d17c05857e81feee09246415823314fb47cfd26d03093dc6d0862cffbfe4",
     "newSmallArray#": "069d98d2e87927e09b0c016d80f87375dc091c149e47d3c08876901ec292bb85",
     "newTVar#": "22b9469c5c0da3ecc40cbcf58fefbf182682672f3863264d3b233e638b0f9665",
+    "noDuplicate#": "18e82e52a5a5692a95eb5427487e7732808f5717bae333f079ee35108f24bcfb",
     "not#": "41085a5d8f19009a1039cd50f47811b39bd89af240b9ffa4b79e4590a2a297d4",
     "not64#": "8f7f5d824235d4bb6f163ae9d85d1d3754054d5d2564b34a9a30b22c7ed80176",
     "notI#": "588d452d7fcde043c1938903862f13196c8bc1f30860994fe32bb804a3abffab",
@@ -386,6 +387,60 @@
     "xorWord8#": "7f48d5bb3da9fa3d8a209a5a22844699a35d7d998b7bdcb7f7ccdb7b19543fce"
   },
   "fixtures": {
+    "failclosed/FAct.jstg.json": {
+      "entries": {
+        "hs/main/FAct.class": "daa91cdd57777475faea157b0a3a5b1d5ebe2cd34c19edcb6ab99e97413f24e9",
+        "hs/main/FAct.link.json": "96071e2c79429c4d90565b88c43fafa910645e96e111f3876ee983b72b0d016b"
+      }
+    },
+    "failclosed/FCallee.jstg.json": {
+      "entries": {
+        "hs/main/FCallee.class": "c46265535671ec7328dd9006803a8a8435cb965194820c19e884d200a9ce3a44",
+        "hs/main/FCallee.link.json": "914cb92edc6d68d4fcbbc3a086a47a4685d94ad49341df70651d01e23dc00820"
+      }
+    },
+    "failclosed/FCallerP.jstg.json": {
+      "entries": {
+        "hs/main/FCallerP.class": "67f1caf373d3e3a9aca4190eda39cb83d660a045cf0c550fd1a1e0651bd435c6",
+        "hs/main/FCallerP.link.json": "6bd8517357f88bb5beb997fa936d0617cd9dfe5c45f7b9c3a5a929e58e4d3311"
+      }
+    },
+    "failclosed/FCallerR.jstg.json": {
+      "entries": {
+        "hs/main/FCallerR.class": "3d766631ee9befbe6ee9256829c1cd2faeea93e31ca0e6eabe0fe4ff022885ba",
+        "hs/main/FCallerR.link.json": "5c20974d339c14927d0178f2e3657b2495e309bd453d52484d01ec089bc636b5"
+      }
+    },
+    "failclosed/FCallerV.jstg.json": {
+      "entries": {
+        "hs/main/FCallerV.class": "48d1eae81495be275e762430a3abbdc6b16b2ffa2c00cba584fb10a2b5d5d0b3",
+        "hs/main/FCallerV.link.json": "5f5038f5786f2b822ca44d203b35e0bd6c31f24c4b1cbfb6b6711c767c56d6fb"
+      }
+    },
+    "failclosed/FHelper.jstg.json": {
+      "entries": {
+        "hs/main/FHelper.class": "cf2877a6b08cf402cc174f6d9dc91402835f90b29adde0c566a79b22edb82aa6",
+        "hs/main/FHelper.link.json": "2882e19c67dce39d0485a40dfc8db98fc6e4033f4bfc6d9c13d6cd52520bd339"
+      }
+    },
+    "failclosed/FNpe.jstg.json": {
+      "entries": {
+        "hs/main/FNpe.class": "17aa0bc72d4371215fb98f765bd834aff284b44e923235e784fb4c72e63b2508",
+        "hs/main/FNpe.link.json": "a634793d5b3ae2f7442d340f7d016fb6dff87a99cad57db745d15b5afe845d35"
+      }
+    },
+    "failclosed/ZPrim.jstg.json": {
+      "entries": {
+        "hs/main/ZPrim.class": "561c74882cd1610111f5609f99d656506fafb0421668091bcaadb0753cdea07f",
+        "hs/main/ZPrim.link.json": "0628262d974f0dfb49aa8c0355b1e9a1c903b379a8601ad7e86876dd82a2ed00"
+      }
+    },
+    "failclosed/ZUser.jstg.json": {
+      "entries": {
+        "hs/main/ZUser.class": "644354291f1cdf543cee8bc1c15a8eee40aded396819000de50bdc61a5881b7a",
+        "hs/main/ZUser.link.json": "ee0e3286301b7797e63ad005ca1091ea6e5cc8c9f6bd28aa22c08e552197ef55"
+      }
+    },
     "h0-string-addr/H0Pass.jstg.json": {
       "entries": {
         "hs/main/H0Pass.class": "81d48d76e2ce1410ffb14dd372f334e8882ca6dfbc9ed2f4c34b78b3f1da3d2a",
@@ -602,6 +657,6 @@
       }
     }
   },
-  "generated_from": "9177d080",
+  "generated_from": "7d46b8c2",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
