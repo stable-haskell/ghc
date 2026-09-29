@@ -54,16 +54,85 @@ the all-formals scale; no `Admission` arity change is implied.
 
 ## VD-2: Per-shape payload-less void convention
 
-TODO: one paragraph + one example per shape; return-point/payload
-convention each.
+Shared rule for every shape: a void step delivers one void actual to the
+*function value it is applied to* — it decrements `arityLeft`, and enters
+the function exactly once if the count reaches zero. The step never
+re-enters the function's *result*. (Violating the second sentence is the
+iu/ifk silent wrong code: the void frame saw the result `inner` and ran
+it.) Payload in every shape: none — no register, fiber word, or frame
+slot is consumed by a void actual.
+
+**Known function, saturated including voids** (`f x void#`, `f` known).
+Erase void actuals at the call site and emit the ordinary direct known
+call with lane arguments only; the callee is entered once. Saturation is
+measured on the all-formals scale, which `Admission` already uses
+(`Admission.java:129`; `oversatCall` splits formal/surplus at
+`top.arity()`, `Codegen.java:1279-1280`). Return-point convention: the
+callee returns to the caller's continuation exactly as a void-free known
+call does (tail transfer or return block). Example: `entry n = k n void#`
+with `k = \x s -> x` returns `7` (native `ek` line = 7 at -O0/-O1; VD-4).
+
+**Unknown function** (`u2 f x = f x void#`, `f` unknown). Apply the lane
+arguments through `Apply`, one per value, as `genericApply` does today
+(`Codegen.java:1419-1434`); the trailing void becomes one "apply now"
+step on the resulting function value (the `stg_ap_v` analogue). With VD-1
+counting, that value is always the *unentered* function: `k` applied to
+`x` is a PAP with one void outstanding, and the void step saturates and
+enters it. Return-point convention: the void step returns directly to the
+unknown call's own continuation — no extra observable frame. Example:
+`uk n = u2 k n` returns `7` (native `uk` line = 7 at -O0/-O1; VD-4).
+
+**PAP: lane-needing vs 0-lane.** A PAP whose `arityLeft` covers only
+outstanding voids (e.g. `k n`, or `f k n` with `f` known) accepts the
+void step by decrementing to zero and entering (the `Saturated` path,
+`Pap.java:127-139`). A 0-lane PAP — fully saturated including voids,
+e.g. the `IO (IO a)` action `act` — is *entered* by the void step: `act
+void#` runs `act` once (this is the CF-1 control, already positive on
+master: `CompilerAbiCheck.java:1884-1885` asserts `act void#` runs to
+42). Return-point convention: the entered function's normal return
+point; the value produced is handed to the caller untouched. Examples:
+`ek n = let p = k n in p void#` returns `7` (native `ek` = 7); `entry =
+act void#` returns `42` (master control).
+
+**Over-saturated** (surplus args beyond arity, e.g. `o2 g x y = g x s y`
+with `g` unknown of arity 3). Surplus arguments become APPLY frames
+rightmost-first (`pushApplyFrames`, `Codegen.java:1352-1392`); a surplus
+void among them is an "apply now" frame with a marker only and no
+payload (master's comment at `Codegen.java:1355-1357` already names this
+shape `stg_ap_v`). When the frame is reached, it delivers the void step
+to the function value on top and continues with the next frame.
+Return-point convention: each frame returns to the next frame, innermost
+first; the final value returns to the caller's continuation. Example:
+`o2 k2 7# 5#` with `k2 = \x s y -> x +# y` returns `12` (native `o2`
+line = 12 at -O0/-O1; VD-4).
+
+**Undersaturated: thunk re-entry vs named fault.** A call that leaves
+only void formals unfilled (`pu n = k n`) builds a PAP with `arityLeft`
+equal to the outstanding void count (VD-1) — a first-class function
+value awaiting void. No fault, no early run. When a void step later meets
+that PAP it saturates and enters it (see PAP above). Two further cases
+for the void step's target: (a) a THUNK value is forced and the void is
+re-delivered to the forced function (re-entry; mirrors GHC's THUNK case
+in generic apply, `genapply/Main.hs:1005-1019`, which pushes the apply
+info and enters the thunk); (b) a non-function value (fully saturated
+data) is a named runtime fault, `apply of void# to a non-function value`
+— fail-closed defense in depth, unreachable on correctly admitted
+programs. Return-point convention: case (a) resumes the delayer's
+continuation after forcing; case (b) faults the fiber with the named
+reason. Example: `pu n = k n` is a PAP, and `(pu n) void#` returns `7`
+(native `ek` = 7). Open questions OQ-1 (blackholed-thunk behavior) and
+OQ-2 (fault-vs-verifier-proof) are recorded below.
 
 | Shape | Convention | Return point / payload |
 |---|---|---|
-| known function | TODO | TODO |
-| unknown function | TODO | TODO |
-| PAP (saturated lane-needing / 0-lane) | TODO | TODO |
-| over-saturated | TODO | TODO |
-| undersaturated (thunk re-entry vs named fault) | TODO | TODO |
+| known function, saturated | erase voids; direct call, enter once | caller's continuation / none |
+| unknown function | lanes via `Apply`, then one void step | call's own continuation / none |
+| PAP awaiting only voids | void step decrements to 0, enter | entered function's return point / none |
+| 0-lane PAP | void step enters once | entered function's return point / none |
+| over-saturated | surplus void = marker-only APPLY frame | next frame, innermost first / none |
+| undersaturated, only voids left | build PAP with void `arityLeft` | value (no call) / none |
+| void step meets THUNK | force, re-deliver void once per forcing | delayer's continuation / none |
+| void step meets data | named fault `apply of void# to a non-function value` | fiber fault / none |
 
 ## VD-3: Refusal-test flip table
 
