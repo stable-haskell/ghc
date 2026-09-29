@@ -437,6 +437,49 @@ class WriteDifferential(DifferentialBase):
                 self.assertEqual(jerr, nerr)
                 self.assertEqual(nerr, want)
 
+    def run_stdout_pty_hangup(self, argv: list[str], env) -> tuple[int, bytes]:
+        """Stdout on a pty slave whose master is already closed.
+
+        Returns (rc, stderr bytes). No controlling terminal is attached,
+        so no SIGHUP is delivered; the first write fails with EIO on
+        both runtimes. The probes report (ret, errno) on stderr, which
+        is captured.
+        """
+        master, slave = pty.openpty()
+        os.close(master)
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=slave,
+                stderr=subprocess.PIPE,
+                env=env,
+                close_fds=True,
+            )
+            try:
+                _, err = proc.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, err = proc.communicate()
+                raise AssertionError(f"timed out: {argv}")
+            return proc.returncode, err
+        finally:
+            os.close(slave)
+
+    def test_pty_hangup_errno_matches(self) -> None:
+        # DVF-2: stdout on a pty slave whose master went away. Native
+        # write(2) fails with EIO (5), never EPIPE: GHC reports the error
+        # instead of exiting 0 silently, so Java must name 5 as well.
+        for level in LEVELS:
+            with self.subTest(level=level):
+                native, java = self.broken_argv(level)
+                env = self.runner.env()
+                nrc, nerr = self.run_stdout_pty_hangup(native, env)
+                jrc, jerr = self.run_stdout_pty_hangup(java, env)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jerr, nerr)
+                self.assertEqual(nerr, b"fd=1 ret=-1 errno=5\n")
+
     def test_epipe_stdout_top_handler_oracle(self) -> None:
         # Native-only oracle pin (no Java counterpart can run Haskell): a
         # 200 KiB stdout write into `head -c0` exits 0 with silent stderr.
