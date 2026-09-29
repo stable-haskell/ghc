@@ -858,9 +858,18 @@ class IsattyDifferential(DifferentialBase):
     # (DV3F3-3). Darwin-measured (platform-specific: the C bytes were
     # never captured on Linux — Linux re-measure owed, see the fix4
     # evidence notes).
-    NATIVE_PTY_STDOUT_REDIRECTED = b"SENTINEL\n"
-    NATIVE_PTY_STDIN_DEVNULL = b"SENTINEL\n"
-    NATIVE_MIXED_REDIRECTION = b"SENTINEL\n"
+    NATIVE_PTY_STDOUT_REDIRECTED = (
+        b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\n"
+        b"fd=1 ret=0 errno=25\nfd=2 ret=1 errno=25\n"
+    )
+    NATIVE_PTY_STDIN_DEVNULL = (
+        b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\n"
+        b"fd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n"
+    )
+    NATIVE_MIXED_REDIRECTION = (
+        b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\n"
+        b"fd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n"
+    )
 
     def test_isatty_three_fd_matrix_matches(self) -> None:
         # Exact cells: byte-identical native-vs-Java on both levels. On
