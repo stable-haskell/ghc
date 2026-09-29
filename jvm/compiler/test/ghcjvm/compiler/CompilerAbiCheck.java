@@ -283,7 +283,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         List.of()));
     check("admit: +# with two int lits", v.refusal() == null, String.valueOf(v.refusal()));
   }
@@ -292,7 +292,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(intLit(1)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         List.of()));
     check("admit: PR-3 wrong arity",
         v.refusal() != null && v.refusal().contains("arity"),
@@ -303,7 +303,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.INT, Rep.INT)),
+            List.of(Rep.INT, Rep.INT), null),
         List.of()));
     check("admit: PR-3 wrong result count",
         v.refusal() != null && v.refusal().contains("results"),
@@ -319,7 +319,7 @@ public final class CompilerAbiCheck {
     CaseE c = new CaseE(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         new Binder(local("s"), List.of(Rep.INT), false),
         new AltType("multi", 1, null, null),
         List.of(new Alt("default", null, null, List.of(pb, qb),
@@ -333,7 +333,7 @@ public final class CompilerAbiCheck {
     CaseE ok = new CaseE(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         new Binder(local("s2"), List.of(Rep.INT), false),
         new AltType("multi", 1, null, null),
         List.of(new Alt("default", null, null, List.of(pb),
@@ -349,7 +349,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(new VarArg(x), intLit(1)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         List.of(xb)));
     check("admit: PR-7 word primop given ref",
         v.refusal() != null && v.refusal().contains("INT"),
@@ -363,7 +363,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(new VarArg(x), intLit(1)),
-            List.of(Rep.INT)),
+            List.of(Rep.INT), null),
         List.of(xb)));
     check("admit: PR-7 DOUBLE into +#",
         v.refusal() != null && v.refusal().contains("INT") && v.refusal().contains("DOUBLE"),
@@ -372,7 +372,7 @@ public final class CompilerAbiCheck {
     Verdict vRes = admit(opBody(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.DOUBLE)),
+            List.of(Rep.DOUBLE), null),
         List.of()));
     check("admit: PR-7 DOUBLE result on +#",
         vRes.refusal() != null && vRes.refusal().contains("DOUBLE"),
@@ -383,7 +383,7 @@ public final class CompilerAbiCheck {
     Verdict v = admit(opBody(
         new OpE(primop("+#"),
             List.of(intLit(1), intLit(2)),
-            List.of(Rep.LIFTED)),
+            List.of(Rep.LIFTED), null),
         List.of()));
     check("admit: PR-7 result rep mismatch",
         v.refusal() != null && v.refusal().contains("LIFTED"),
@@ -542,7 +542,7 @@ public final class CompilerAbiCheck {
     Binder sB = new Binder(local("s"), List.of(), false); // empty reps = void
     OpE goodMask = new OpE(primop("maskAsyncExceptions#"),
         List.of(new VarArg(local("act")), new VarArg(local("s"))),
-        List.of(Rep.LIFTED)); // frontend elides VOID result
+        List.of(Rep.LIFTED), null); // frontend elides VOID result
     Verdict vm = admit(opBody(goodMask, List.of(actB, sB)));
     check("admit: maskAsyncExceptions# GHC shape",
         vm.refusal() == null, String.valueOf(vm.refusal()));
@@ -550,7 +550,7 @@ public final class CompilerAbiCheck {
     // Admission: catch# with wrong arity refuses (PR-3), not an unchecked throw.
     OpE badCatch = new OpE(primop("catch#"),
         List.of(new VarArg(local("io")), new VarArg(local("h"))),
-        List.of(Rep.LIFTED));
+        List.of(Rep.LIFTED), null);
     Binder ioB = new Binder(local("io"), List.of(Rep.LIFTED), false);
     Binder hB = new Binder(local("h"), List.of(Rep.LIFTED), false);
     Verdict v = admit(opBody(badCatch, List.of(ioB, hB)));
@@ -564,7 +564,7 @@ public final class CompilerAbiCheck {
     Binder s2 = new Binder(local("s2"), List.of(), false);
     OpE badLane = new OpE(primop("catch#"),
         List.of(new VarArg(local("ioW")), new VarArg(local("h2")), new VarArg(local("s2"))),
-        List.of(Rep.LIFTED));
+        List.of(Rep.LIFTED), null);
     Verdict vl = admit(opBody(badLane, List.of(badIo, h2, s2)));
     check("admit: catch# wrong lane on io",
         vl.refusal() != null && (vl.refusal().contains("expects") || vl.refusal().contains("lane")
@@ -626,7 +626,7 @@ public final class CompilerAbiCheck {
     Binder sB = new Binder(local("s"), List.of(), false);
     OpE goodNew = new OpE(primop("newArray#"),
         List.of(new VarArg(local("n")), new VarArg(local("init")), new VarArg(local("s"))),
-        List.of(Rep.UNLIFTED));
+        List.of(Rep.UNLIFTED), null);
     Verdict vn = admit(opBody(goodNew, List.of(nB, initB, sB)));
     check("admit: newArray# GHC shape",
         vn.refusal() == null, String.valueOf(vn.refusal()));
@@ -639,7 +639,7 @@ public final class CompilerAbiCheck {
     OpE goodW = new OpE(primop("writeSmallArray#"),
         List.of(new VarArg(local("arr")), new VarArg(local("ix")),
             new VarArg(local("val")), new VarArg(local("s2"))),
-        List.of());
+        List.of(), null);
     Verdict vw = admit(opBody(goodW, List.of(arrB, ixB, valB, s2)));
     check("admit: writeSmallArray# GHC shape",
         vw.refusal() == null, String.valueOf(vw.refusal()));

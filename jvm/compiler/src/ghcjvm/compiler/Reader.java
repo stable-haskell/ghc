@@ -85,12 +85,16 @@ public final class Reader {
     if (!"jstg".equals(get(top, "format", "document"))) {
       throw new Refused("V1.2: format is not \"jstg\"");
     }
-    if (!ghcjvm.rts.Abi.JSTG_ABI.equals("jstg-" + get(top, "version", "document"))) {
-      throw new Refused("V1.2: unsupported version " + get(top, "version", "document"));
+    // Revision 2 (ADR 0017 D7): the producer writes Abi.JSTG_ABI; the reader
+    // also accepts pre-Revision-2 2.0-draft. V6.6 is enforced on both.
+    String version = str(get(top, "version", "document"), "version");
+    String abiVersion = ghcjvm.rts.Abi.JSTG_ABI.substring("jstg-".length());
+    if (!"2.0-draft".equals(version) && !abiVersion.equals(version)) {
+      throw new Refused("V1.2: unsupported version " + version);
     }
     Map<String, Object> profile = obj(get(top, "profile", "document"), "profile");
     exactKeys(profile, PROFILE_KEYS, "profile");
-    if (!ghcjvm.rts.Abi.JSTG_ABI.equals(get(profile, "jstg_abi", "profile"))
+    if (!("jstg-" + version).equals(get(profile, "jstg_abi", "profile"))
         || !"jvm64".equals(get(profile, "machine_model", "profile"))
         || num(get(profile, "word_bits", "profile"), "word_bits") != 64) {
       throw new Refused("V2.6: this compiler was not built for profile " + Json.render(profile));
@@ -395,7 +399,7 @@ public final class Reader {
         return new ConE(ident(get(m, "con", "con")), args(get(m, "args", "con")), List.copyOf(argReps));
       }
       case "op": {
-        allowedKeys(m, Set.of("args", "e", "op", "result_reps"), "V6.1", "op");
+        allowedKeys(m, Set.of("args", "e", "op", "result_reps", "result_tycon"), "V6.1", "op");
         Map<String, Object> op = obj(get(m, "op", "op"), "op");
         String k = str(get(op, "k", "op"), "k");
         Op parsed = switch (k) {
@@ -407,7 +411,19 @@ public final class Reader {
           case "foreign" -> foreignOp(op);
           default -> throw new Refused("V6.3: unknown operation kind " + k);
         };
-        return new OpE(parsed, args(get(m, "args", "op")), reps(get(m, "result_reps", "op")));
+        Ident resultTycon = m.containsKey("result_tycon") ? ident(get(m, "result_tycon", "op")) : null;
+        // V6.6 (Revision 2): result_tycon is present exactly on tagToEnum#
+        // sites. A missing field is never defaulted (M4); a field anywhere
+        // else is refused (M3). Table agreement (M1/M5/M7) is the jstg2
+        // validator's finding; Codegen fails closed if it ever arrives.
+        boolean isTagToEnum = "primop".equals(parsed.k()) && "tagToEnum#".equals(parsed.name());
+        if (isTagToEnum && resultTycon == null) {
+          throw new Refused("V6.6: a tagToEnum# op expression carries result_tycon; a missing field is never defaulted");
+        }
+        if (!isTagToEnum && resultTycon != null) {
+          throw new Refused("V6.6: result_tycon is present exactly on tagToEnum# op expressions");
+        }
+        return new OpE(parsed, args(get(m, "args", "op")), reps(get(m, "result_reps", "op")), resultTycon);
       }
       case "case": {
         allowedKeys(m, Set.of("alt_type", "alts", "binder", "e", "scrut"), "V6.1", "case");
