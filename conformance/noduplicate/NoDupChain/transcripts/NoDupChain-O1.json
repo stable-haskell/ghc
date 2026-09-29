@@ -1,0 +1,31 @@
+{
+  "args": "7",
+  "captured_at": "2026-09-28T23:29:29Z",
+  "case": "noduplicate/NoDupChain",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O1",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O1",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "hello-noduplicate",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "9961d158a7e0e2f990765971a9e490af826c0743b7d603020f34cc8944319fcb",
+  "target": "conformance/noduplicate/NoDupChain/expected/NoDupChain-O1.out"
+}

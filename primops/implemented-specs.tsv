@@ -191,6 +191,7 @@ newMutVar#	2	2
 newPinnedByteArray#	2	2
 newSmallArray#	3	2
 newTVar#	2	2
+noDuplicate#	1	1
 not#	1	1
 not64#	1	1
 notI#	1	1

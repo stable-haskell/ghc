@@ -13,6 +13,11 @@ import java.io.IOException;
  * as {@code Int#}. Success records errno 0. A non-static address, a descriptor
  * other than 1, or a count past the payload is a loud fault. This is not a
  * character encoding and it does not print through the launcher's decimal path.
+ *
+ * <p>The address's token offset is honoured (H2a fix H2-1): the bytes copied
+ * are the suffix visible at the address, as native {@code write(2)} from
+ * {@code plusAddr# lit n#} writes the suffix. A count past the remaining
+ * suffix, or a token outside {@code [0, len]}, is a loud fault.
  */
 public final class FdWrite {
   private FdWrite() {}
@@ -44,6 +49,8 @@ public final class FdWrite {
     if (!(addr instanceof Addr a) || a.profile != Addr.Profile.STATIC) {
       throw fault("write address is not a STATIC Addr");
     }
+    // The suffix visible at the address's token offset; an out-of-range
+    // token refuses here, before any byte is written.
     byte[] payload = a.staticPayload();
     if (Long.compareUnsigned(count, payload.length) > 0) {
       throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + payload.length);

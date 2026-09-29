@@ -366,6 +366,19 @@ A `value` fits its `type`: `int` and `int64` in signed 64 bits, `int8` to
 `int16`, `int32`, `int64`, `word8`, `word16`, `word32`, `word64`, `float`,
 `double`. An empty `REPS` is a zero-width value.
 
+A `lifted` lane in `result_reps` is exact, except for one placeholder:
+when a result lane's representation is unknowable (a
+representation-polymorphic result lane at codegen input), the producer
+writes the `lifted` representative, and only for the five never-returning
+primops `raise#`, `raiseIO#`, `raiseUnderflow#`, `raiseOverflow#` and
+`raiseDivZero#`. Those primops never return a value through the lane, so
+no reader observes a payload through the representative. For any other
+primop an unknowable result lane refuses the module: no document is
+written. On the JVM side, `Admission` checks a representation-polymorphic
+result lane only for void against non-void (`Primops.resultRepPoly`,
+`Admission.java:491`); every other lane must match the `Spec` row
+exactly.
+
 ## 9. Tables
 
 **V9.1 — constructors.** `constructors` is sorted by the canonical rendering of

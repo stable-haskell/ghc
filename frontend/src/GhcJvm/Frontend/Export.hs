@@ -25,7 +25,7 @@ import Data.Word (Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
 
-import GHC.Builtin.PrimOps (PrimCall (..), primOpOcc)
+import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
 import GHC.Core (AltCon (..))
 import GHC.Core.DataCon
   ( DataCon
@@ -453,19 +453,25 @@ idReps i = repsOf ("binder " ++ occOf i) (idType i)
 -- derivation (identical output), while a result type mentioning variables
 -- is split into unboxed-tuple lanes: lanes with a known representation
 -- keep their exact derivation (including @[]@ for 'State#' and @"boxed"@
--- for levity polymorphism), and unknowable lanes are written as the
--- @"lifted"@ representative. Foreign and primcall results are always
--- concrete (Note [Foreign call results] in GHC.StgToCmm.Prim), so those
--- keep the whole-type derivation and its refusal. Closure @type_reps@ (the
--- 'StgRhsClosure' result type, optional in the schema) omits the field when
--- any lane is unknowable, matching the scalar rule; that also avoids the
--- tuple panic there.
+-- for levity polymorphism). An unknowable lane is written as the @"lifted"@
+-- representative (spec V8.1) only for the five never-returning raise
+-- primops ('neverReturningRaisePrimops'); any other primop with an
+-- unknowable lane refuses the module, so a future GHC pin that relaxes the
+-- representation-polymorphism check for a returning primop cannot silently
+-- gain a placeholder lane. GHC's check currently rejects every other
+-- representation-polymorphic primop use (GHC-55287), so only the raise
+-- family reaches the placeholder through source. Foreign and primcall
+-- results are always concrete (Note [Foreign call results] in
+-- GHC.StgToCmm.Prim), so those keep the whole-type derivation and its
+-- refusal. Closure @type_reps@ (the 'StgRhsClosure' result type, optional
+-- in the schema) omits the field when any lane is unknowable, matching the
+-- scalar rule; that also avoids the tuple panic there.
 opResultReps :: StgOp -> Type -> Ex J
-opResultReps (StgPrimOp _) ty
+opResultReps (StgPrimOp p) ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
       Just rs -> JArr <$> mapM repJ rs
       Nothing -> failWith "representation not known: operation result"
-  | otherwise = JArr . concat <$> mapM laneReps (laneTypes ty)
+  | otherwise = JArr . concat <$> mapM (laneReps p) (laneTypes ty)
 opResultReps _ ty = repsOf "operation result" ty
 
 -- | The unboxed-tuple lanes of a result type, recursively; any other type
@@ -479,10 +485,27 @@ laneTypes t = case splitTyConApp_maybe t of
         concatMap (laneTypes . scaledThing) (dataConInstArgTys dc args)
   _ -> [t]
 
-laneReps :: Type -> Ex [J]
-laneReps t = case typePrimRep_maybe t of
+-- | The primops that may use the @"lifted"@ representative (spec V8.1)
+-- for an unknowable result lane: exactly the five never-returning raise
+-- primops, matched by 'GHC.Builtin.PrimOps.primOpOcc' name. The
+-- membership test lives here alone; 'laneReps' is its only caller.
+neverReturningRaisePrimops :: [String]
+neverReturningRaisePrimops =
+  [ "raise#"
+  , "raiseIO#"
+  , "raiseUnderflow#"
+  , "raiseOverflow#"
+  , "raiseDivZero#"
+  ]
+
+laneReps :: PrimOp -> Type -> Ex [J]
+laneReps p t = case typePrimRep_maybe t of
   Just rs -> mapM repJ rs
-  Nothing -> pure [JStr "lifted"]
+  Nothing
+    | occNameString (primOpOcc p) `elem` neverReturningRaisePrimops ->
+        pure [JStr "lifted"]
+    | otherwise ->
+        failWith "representation not known: operation result" >> pure []
 
 -- | The @type_reps@ of a closure RHS: the exact derivation when every lane
 -- is known, omitted otherwise.

@@ -244,12 +244,13 @@ NORMATIVE_DOCS = {
     # OPERATOR-DECISION-HELLO-PATH-2026-09-27 item 2. A reader must accept
     # that one binder and still refuse every other mismatched top-level
     # binder. Was 8e158cedf3d2b55e.
-    # 2026-09-29: Revision 2 (TAGTOENUM-ADR fix tip). V6.6 result_tycon on
-    # the closed primop list {tagToEnum#}, V9.1 used extended, version
-    # 2.1-draft (readers also accept 2.0-draft). Authority: ADR 0017 over
-    # OPERATOR-DECISION-TAGTOENUM-2026-09-29 items 1-2 + OD-1/OD-2.
-    # Was 79d4aca993806d99.
-    "docs/spec/JSTG-V2.md": "c9bb4299c10f4993",
+    # 2026-09-29: XB-1 V8.1 + TAGTOENUM Revision 2 (governor merge of
+    # master 3270a2e6; XB-1 verdict XB1-1 + ADR 0017 over
+    # OPERATOR-DECISION-TAGTOENUM items 1-2 + OD-1/OD-2). V8.1 lifted
+    # representative + V6.6 result_tycon on {tagToEnum#}. Merged digest
+    # recomputed (matches the reviewer's c0ab13d0d67870dc pre-F2).
+    # Was 19286560cd9ea006 (XB-1), c9bb4299c10f4993 (branch text).
+    "docs/spec/JSTG-V2.md": "c0ab13d0d67870dc",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status

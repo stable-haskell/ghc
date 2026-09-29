@@ -136,7 +136,7 @@ public final class Primops {
    * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "501750c498f6d28cda57329a78c51cdd936f8d520b38b87de44907404cc4c31b";
+      "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -865,6 +865,11 @@ public final class Primops {
     // HELLO dataToTag family (census-top): tag reads are Codegen-owned
     // (the argument is evaluated via ENTER, H3); Spec emitters throw.
     registerDataToTagFamily();
+    // HELLO noDuplicate# (census rank 4): State# -> State# is void -> void,
+    // so the ordinary emitter path applies with an empty body (the native
+    // n_caps == 1 fast path is exactly this no-op). Lives under the current
+    // hand block per D13.
+    registerNoDuplicateFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -2384,5 +2389,27 @@ public final class Primops {
         List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
     SPECS.put("dataToTagLarge#", new Spec(1, 1,
         List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+  }
+
+  /**
+   * HELLO {@code noDuplicate#} ({@code State# s -> State# s}, saturated shape
+   * (1, 1)): both positions are zero-width, so the ordinary lane ABI applies
+   * with an empty emitter body (no Codegen-owned dispatch). This is exactly
+   * the native {@code stg_noDuplicatezh} single-capability fast path: with
+   * {@code n_capabilities == 1} native returns immediately without touching
+   * the stack, pushing no frame and calling no RTS function (rts/PrimOps.cmm,
+   * pinned GHC 9.14). The sequencing barrier itself is preserved by the
+   * ordered bytecode (the primop application stays in program order); the
+   * multi-capability suspension ({@code threadPaused}, which can park the
+   * thread when two threads that both executed {@code noDuplicate#} evaluate
+   * overlapping thunks) has no counterpart in this lowering and is deferred
+   * to the concurrency goals (target defined here).
+   */
+  private static void registerNoDuplicateFamily() {
+    SPECS.put("noDuplicate#", new Spec(1, 1,
+        List.of(Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
+          // Zero-width in and out: the slot arrays are empty and there is
+          // nothing to move. The barrier is the ordered application itself.
+        }));
   }
 }

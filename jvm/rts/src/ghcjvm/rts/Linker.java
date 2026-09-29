@@ -54,7 +54,7 @@ public final class Linker {
 
   /**
    * A reachable cross-module CAF slot. The cell cannot be built during {@link #plan}: it needs the owning module's
-   * instance. {@link #instance} fills it from the owner's registered cell once the owner is constructed.
+   * instance. {@link #link} fills it from the owner's registered cell in one pass after all instances exist.
    */
   private record CafFill(int index, String module, String key, int label) {}
 
@@ -217,7 +217,9 @@ public final class Linker {
           + (result == null ? "an unrecorded representation" : result));
     }
     plan(module);
-    return instance(module).info(Json.num(e.get("label"), "label"));
+    Code entryCode = instance(module);
+    fillCafs();
+    return entryCode.info(Json.num(e.get("label"), "label"));
   }
 
   private void reach(String start) throws Refused, Json.Refused {
@@ -390,6 +392,9 @@ public final class Linker {
             stack.push(new ModuleFrame(dep));
           }
         }
+        // A reachable foreign CAF needs its owner's instance, like an
+        // import. Construction order no longer matters for the fill:
+        // fillCafs runs after every instance exists.
         for (CafFill f : p.cafFills()) {
           if (!instances.containsKey(f.module())) {
             stack.push(new ModuleFrame(f.module()));
@@ -401,17 +406,6 @@ public final class Linker {
           if (p.importModules()[j] != null) {
             imports[j] = instances.get(p.importModules()[j]).info(p.importLabels()[j]);
           }
-        }
-        // A reachable foreign CAF slot resolves to the defining module's
-        // registry cell, shared by identity with the owner's own slot: the
-        // same defining key the owner's constructor registers (INV-RTS-003).
-        // The CAF edge above constructs the owner first, whatever the
-        // import order.
-        for (CafFill f : p.cafFills()) {
-          Code owner = instances.get(f.module());
-          Object cell =
-              CafRegistry.RUNTIME.putIfAbsent(f.module() + "." + f.key(), new Thunk(owner.info(f.label())));
-          p.statics()[f.index()] = cell;
         }
         Class<?> cls = loader.load(p.className(), p.modulePrefix());
         Code code;
@@ -425,6 +419,27 @@ public final class Linker {
       }
     }
     return instances.get(start);
+  }
+
+  /**
+   * Fill every reachable cross-module CAF slot in one pass, after all instances exist (XS-OD-1). Modules are visited
+   * in sorted order so the fill order is deterministic. A slot resolves to the defining module's registry cell,
+   * shared by identity with the owner's own slot: the same defining key the owner's constructor registers
+   * (INV-RTS-003). Like the per-importer fill before it, this runs on the linking thread inside {@link #link}, before
+   * any {@code Fiber} exists.
+   */
+  private void fillCafs() {
+    List<String> modules = new ArrayList<>(plans.keySet());
+    modules.sort(null);
+    for (String module : modules) {
+      Plan p = plans.get(module);
+      for (CafFill f : p.cafFills()) {
+        Code owner = instances.get(f.module());
+        Object cell =
+            CafRegistry.RUNTIME.putIfAbsent(f.module() + "." + f.key(), new Thunk(owner.info(f.label())));
+        p.statics()[f.index()] = cell;
+      }
+    }
   }
 
   /**
@@ -464,7 +479,8 @@ public final class Linker {
     if (kind.equals("caf")) {
       // Null here; the cell arrives later. An own CAF is filled by Code.<init>
       // from the module's infos; a reachable foreign CAF is filled by
-      // instance() from the owner's registered cell. Not a constructor cycle.
+      // fillCafs() from the owner's registered cell after all instances
+      // exist. Not a constructor cycle.
       return null;
     }
     if (kind.equals("addr")) {

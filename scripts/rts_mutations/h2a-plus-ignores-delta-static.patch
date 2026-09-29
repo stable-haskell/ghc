@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Addr.java
++++ b/jvm/rts/src/ghcjvm/rts/Addr.java
+@@ -108,7 +108,7 @@ public final class Addr {
+    */
+   public Addr plus(long bytes) {
+     if (profile == Profile.STATIC) {
+-      return new Addr(Profile.STATIC, token + bytes, owner);
++      return new Addr(Profile.STATIC, token, owner);
+     }
+     if (profile == Profile.NATIVE) {
+       requireOpenOwner();

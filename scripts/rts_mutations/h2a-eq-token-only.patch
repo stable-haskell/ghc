@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Addr.java
++++ b/jvm/rts/src/ghcjvm/rts/Addr.java
+@@ -155,7 +155,7 @@ public final class Addr {
+         throw new IllegalStateException(
+             "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
+       }
+-      return owner == other.owner && token == other.token;
++      return token == other.token;
+     }
+     if (profile != other.profile) {
+       throw new IllegalStateException(

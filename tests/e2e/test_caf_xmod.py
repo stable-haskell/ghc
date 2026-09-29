@@ -16,6 +16,13 @@ edge), shared (owner uses the CAF locally and remotely; both slots must alias
 the one registry cell), unreached (negative: a CAF no reachable binding uses
 must stay unresolved -- no registry cell -- while the program links and runs).
 
+CX-2 share probe (from the CAF-XMOD review): O owns a NOINLINE CAF cell
+holding a fresh MutVar, never referenced by O; A.bumpA and B.bumpB each add n
+to it. X.entry imports A then B and computes a*1000+b; Y.entry imports B
+then A (manifest order too) and computes b*1000+a. Both print 7014 on a
+shared cell and would print 7007 on two cells, so the value observes
+at-most-once evaluation across importers in both link orders.
+
 Native differential: every case runs `Main.hs` (oracle-only) under the pinned
 oracle GHC 9.14 at -O0 and -O1; EXPECTED-*.out files hold the captured bytes
 (p1 `12`, p5 `58`, p5control `58`, chain `1024`, shared `34`, unreached `42`).
@@ -54,9 +61,18 @@ CASES = {
     "chain": ("E2.entry", ["M0.hs", "M1.hs", "E2.hs"], ("M0", "k")),
     "shared": ("R.entry", ["L.hs", "R.hs"], ("L", "k")),
     "unreached": ("V.entry", ["U.hs", "V.hs"], ("U", "big")),
+    "shareX": ("X.entry", ["O.hs", "A.hs", "B.hs", "X.hs"], ("O", "cell")),
+    "shareY": ("Y.entry", ["O.hs", "A.hs", "B.hs", "Y.hs"], ("O", "cell")),
 }
+# Cases sharing one fixture directory (both import orders of the share probe).
+FIXDIR = {"shareX": "share", "shareY": "share"}
+SHARE_CASES = ("shareX", "shareY")
 _WORK = tempfile.TemporaryDirectory()
 _BUILDS: dict[tuple[str, str], tuple[subprocess.CompletedProcess, Path]] = {}
+
+
+def fixdir(case: str) -> Path:
+    return FIX / FIXDIR.get(case, case)
 
 
 def build(case: str, level: str) -> tuple[subprocess.CompletedProcess, Path]:
@@ -65,7 +81,7 @@ def build(case: str, level: str) -> tuple[subprocess.CompletedProcess, Path]:
         entry, modules, _ = CASES[case]
         out = Path(_WORK.name) / f"{case}{level}"
         r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", entry,
-                            level, *[str(FIX / case / m) for m in modules]],
+                            level, *[str(fixdir(case) / m) for m in modules]],
                            capture_output=True, text=True, timeout=TIMEOUT)
         _BUILDS[key] = (r, out)
     return _BUILDS[key]
@@ -80,13 +96,13 @@ def jar_of(case: str, level: str, test: unittest.TestCase) -> Path:
 def run(jar: Path, case: str) -> subprocess.CompletedProcess:
     """Launch a fixture with the goal's resource budget: -Xmx1g and a timeout."""
     entry = CASES[case][0]
-    args = (FIX / case / "ARGS").read_text(encoding="utf-8").strip()
+    args = (fixdir(case) / "ARGS").read_text(encoding="utf-8").strip()
     return procgroup.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", str(jar), entry, args],
                           capture_output=True, text=True, timeout=TIMEOUT)
 
 
 def expected(case: str, level: str) -> bytes:
-    return (FIX / case / f"EXPECTED{level}.out").read_bytes()
+    return (fixdir(case) / f"EXPECTED{level}.out").read_bytes()
 
 
 def manifest_of(jar: Path, module: str) -> dict:
@@ -204,6 +220,57 @@ class RegistryAliasing(unittest.TestCase):
         unr = probe(jar_of("unreached", "-O1", self), "unreached")
         self.assertEqual((p5.returncode, unr.returncode), (0, 0))
         self.assertNotEqual(probe_field(p5.stdout, "cell"), probe_field(unr.stdout, "cell"))
+
+
+class Share(unittest.TestCase):
+    """CX-2: two importers share one mutable-counter CAF (review probe).
+
+    A shared cell prints 7014; if the CAF evaluated twice (one cell per
+    importer) the run would print 7007. The value itself observes
+    at-most-once evaluation across importers in both import orders.
+    """
+
+    def test_shared_counter_matches_native_in_both_import_orders(self) -> None:
+        for case in SHARE_CASES:
+            for level in LEVELS:
+                with self.subTest(case=case, level=level):
+                    jar = jar_of(case, level, self)
+                    r = run(jar, case)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout.encode(), expected(case, level))
+                    self.assertEqual(r.stdout, "7014\n")
+
+    def test_shared_counter_aliases_one_cell(self) -> None:
+        for case in SHARE_CASES:
+            for level in LEVELS:
+                with self.subTest(case=case, level=level):
+                    r = probe(jar_of(case, level, self), case)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(probe_field(r.stdout, "cell"), "ghcjvm.rts.Thunk")
+                    self.assertEqual(probe_field(r.stdout, "alias"), "true")
+
+    def test_share_premises_owner_never_references_the_caf(self) -> None:
+        """Non-vacuity: O carries no cell static; A and B each carry one."""
+        for case in SHARE_CASES:
+            for level in LEVELS:
+                with self.subTest(case=case, level=level):
+                    jar = jar_of(case, level, self)
+                    entry_mod = CASES[case][0].split(".")[0]
+                    imports = [(i["id"].get("module"), i["id"].get("name"))
+                               for i in manifest_of(jar, entry_mod)["imports"]]
+                    want = [("A", "bumpA"), ("B", "bumpB")] if case == "shareX" else [
+                        ("B", "bumpB"), ("A", "bumpA")]
+                    self.assertEqual(imports, want,
+                                     f"{entry_mod} manifest import order is not the {case} order")
+                    o_statics = manifest_of(jar, "O")["statics"]
+                    self.assertFalse(any(s["kind"] == "caf" and s["id"].get("name") == "cell"
+                                         for s in o_statics),
+                                     f"O unexpectedly carries a cell static:\n{o_statics}")
+                    for importer in ("A", "B"):
+                        i_statics = manifest_of(jar, importer)["statics"]
+                        self.assertTrue(any(s["kind"] == "caf" and s["id"].get("module") == "O"
+                                            and s["id"].get("name") == "cell" for s in i_statics),
+                                        f"{importer} manifest carries no O.cell caf static:\n{i_statics}")
 
 
 def tearDownModule() -> None:
