@@ -58701,8 +58701,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 238552,
-      "sha256": "e1c533ea0de1d15aa7ad33f2258fd58977f35eecc7e7dc5a69a390b0fa6dcd88"
+      "bytes": 240624,
+      "sha256": "e575aa11872ddc5909ee607cf286f0e8edab8f9cf4e67533447c234761370fe0"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",
