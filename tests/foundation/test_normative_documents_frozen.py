@@ -179,6 +179,13 @@ NORMATIVE_DOCS = {
     # ghczuwrapperZC0ZCmainZCMainZCwrite (unistd.h). A reader admits that
     # op and refuses every other foreign symbol. Was 7c0f955a5a295091.
     "docs/adr/0015-hello-device-layer.md": "31afcee7f0868adc",
+    # 2026-09-28: ADR 0016 accepted (e5bb6921). Amends ADR 0012 §8:
+    # link hs-boot cycles per SCC (XS-OD-1/2). Pinned late: the
+    # acceptance batch quoted make check before the ADR commit, so
+    # master was red from e5bb6921 until this pin. Going forward a
+    # batch that adds or changes a normative document re-pins it in
+    # the same batch, and make check is quoted after the last commit.
+    "docs/adr/0016-amend-0012-s8-scc-linking.md": "7d84450bd71c9c58",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
@@ -233,7 +240,11 @@ NORMATIVE_DOCS = {
     # OPERATOR-DECISION-HELLO-PATH-2026-09-27 item 2. A reader must accept
     # that one binder and still refuse every other mismatched top-level
     # binder. Was 8e158cedf3d2b55e.
-    "docs/spec/JSTG-V2.md": "79d4aca993806d99",
+    # 2026-09-29: XB-1 V8.1 (verdict coord/verdicts/XB-1-3ecf5a8c.md,
+    # XB1-1): a `lifted` result lane may be a representative only for
+    # the five raise primops; any other unknowable lane means no
+    # document. Was 79d4aca993806d99.
+    "docs/spec/JSTG-V2.md": "19286560cd9ea006",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status

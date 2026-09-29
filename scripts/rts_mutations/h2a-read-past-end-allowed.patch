@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Addr.java
++++ b/jvm/rts/src/ghcjvm/rts/Addr.java
+@@ -252,7 +252,7 @@ public final class Addr {
+     }
+     byte[] bytes = (byte[]) owner;
+     long i = token + offset;
+-    if (i < 0 || i > bytes.length) {
++    if (i < 0 || i > bytes.length + 8) {
+       throw new IllegalStateException(
+           "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+     }

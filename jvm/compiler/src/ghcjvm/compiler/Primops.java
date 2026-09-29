@@ -125,7 +125,7 @@ public final class Primops {
    * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "d73853ba824948421b4e54812d9baed2f84fcbc5f4a2d16f86b3e186ba564e56";
+      "501750c498f6d28cda57329a78c51cdd936f8d520b38b87de44907404cc4c31b";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -245,6 +245,7 @@ public final class Primops {
       case "newTVar#" -> i == 0; // a_levpoly
       case "readTVar#", "readTVarIO#" -> false;
       case "writeTVar#" -> i == 1; // a_levpoly
+      case "dataToTagSmall#", "dataToTagLarge#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -604,6 +605,9 @@ public final class Primops {
     registerMVarFamily();
     // W1.4 STM corpus surface (atomically/retry/catchRetry/TVar).
     registerStmFamily();
+    // HELLO dataToTag family (census-top): tag reads are Codegen-owned
+    // (the argument is evaluated via ENTER, H3); Spec emitters throw.
+    registerDataToTagFamily();
   }
 
   /**
@@ -1120,5 +1124,23 @@ public final class Primops {
 
     SPECS.put("readTVarIO#", new Spec(2, 2,
         List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readTVarIO#")));
+  }
+
+  /**
+   * HELLO dataToTag family: {@code dataToTagSmall#} / {@code dataToTagLarge#}
+   * ({@code a_levpoly -> Int#}, saturated shape (1, 1)). The representative
+   * Spec arg is {@link Rep#LIFTED}; the position is rep-polymorphic
+   * ({@link #argRepPoly}). Both return the zero-indexed constructor tag.
+   * Lowering is Codegen-owned (ENTER the argument, read {@code info.tag - 1}),
+   * so the Spec emitters throw.
+   */
+  private static void registerDataToTagFamily() {
+    Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("dataToTag primop must be emitted by Codegen");
+    };
+    SPECS.put("dataToTagSmall#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+    SPECS.put("dataToTagLarge#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
   }
 }

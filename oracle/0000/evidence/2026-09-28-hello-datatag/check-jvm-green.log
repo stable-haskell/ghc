@@ -1,0 +1,78 @@
+ghc-jvm-frontend: wrote 1 documents: DataTagBig0
+ghc-jvm-compiler: DataTagBig0: refused DataTagBig0.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBig0
+ghc-jvm-compiler: DataTagBig0: refused DataTagBig0.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBig6
+ghc-jvm-compiler: DataTagBig6: refused DataTagBig6.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBig6
+ghc-jvm-compiler: DataTagBig6: refused DataTagBig6.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBig9
+ghc-jvm-compiler: DataTagBig9: refused DataTagBig9.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBig9
+ghc-jvm-compiler: DataTagBig9: refused DataTagBig9.$tcBig: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagBoxed
+ghc-jvm-frontend: wrote 1 documents: DataTagBoxed
+ghc-jvm-frontend: wrote 1 documents: DataTagConN
+ghc-jvm-compiler: DataTagConN: refused DataTagConN.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: DataTagConN: refused DataTagConN.$tcSh: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagConN
+ghc-jvm-compiler: DataTagConN: refused DataTagConN.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: DataTagConN: refused DataTagConN.$tcSh: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagEvaled
+ghc-jvm-frontend: wrote 1 documents: DataTagEvaled
+ghc-jvm-frontend: wrote 1 documents: DataTagFalse
+ghc-jvm-frontend: wrote 1 documents: DataTagFalse
+ghc-jvm-frontend: wrote 1 documents: DataTagJust
+ghc-jvm-frontend: wrote 1 documents: DataTagJust
+ghc-jvm-frontend: wrote 1 documents: DataTagLeft
+ghc-jvm-frontend: wrote 1 documents: DataTagLeft
+ghc-jvm-frontend: wrote 1 documents: DataTagNothing
+ghc-jvm-frontend: wrote 1 documents: DataTagNothing
+ghc-jvm-frontend: wrote 1 documents: DataTagOrdEq
+ghc-jvm-frontend: wrote 1 documents: DataTagOrdEq
+ghc-jvm-frontend: wrote 1 documents: DataTagOrdGt
+ghc-jvm-frontend: wrote 1 documents: DataTagOrdGt
+ghc-jvm-frontend: wrote 1 documents: DataTagPair
+ghc-jvm-compiler: DataTagPair: refused DataTagPair.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: DataTagPair: refused DataTagPair.$tcPR2: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagPair
+ghc-jvm-compiler: DataTagPair: refused DataTagPair.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: DataTagPair: refused DataTagPair.$tcPR2: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: DataTagRight
+ghc-jvm-frontend: wrote 1 documents: DataTagRight
+ghc-jvm-frontend: wrote 1 documents: DataTagThunk
+ghc-jvm-frontend: wrote 1 documents: DataTagThunk
+ghc-jvm-frontend: wrote 1 documents: DataTagTrue
+ghc-jvm-frontend: wrote 1 documents: DataTagTrue
+tag/DataTagBig0 -O0: same (0)
+tag/DataTagBig0 -O1: same (0)
+tag/DataTagBig6 -O0: same (6)
+tag/DataTagBig6 -O1: same (6)
+tag/DataTagBig9 -O0: same (9)
+tag/DataTagBig9 -O1: same (9)
+tag/DataTagBoxed -O0: same (0)
+tag/DataTagBoxed -O1: same (0)
+tag/DataTagConN -O0: same (1)
+tag/DataTagConN -O1: same (1)
+tag/DataTagEvaled -O0: same (1)
+tag/DataTagEvaled -O1: same (1)
+tag/DataTagFalse -O0: same (0)
+tag/DataTagFalse -O1: same (0)
+tag/DataTagJust -O0: same (1)
+tag/DataTagJust -O1: same (1)
+tag/DataTagLeft -O0: same (0)
+tag/DataTagLeft -O1: same (0)
+tag/DataTagNothing -O0: same (0)
+tag/DataTagNothing -O1: same (0)
+tag/DataTagOrdEq -O0: same (1)
+tag/DataTagOrdEq -O1: same (1)
+tag/DataTagOrdGt -O0: same (2)
+tag/DataTagOrdGt -O1: same (2)
+tag/DataTagPair -O0: same (1)
+tag/DataTagPair -O1: same (1)
+tag/DataTagRight -O0: same (1)
+tag/DataTagRight -O1: same (1)
+tag/DataTagThunk -O0: same (1)
+tag/DataTagThunk -O1: same (1)
+tag/DataTagTrue -O0: same (1)
+tag/DataTagTrue -O1: same (1)

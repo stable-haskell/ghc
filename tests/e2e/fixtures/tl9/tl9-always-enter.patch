@@ -1,0 +1,18 @@
+diff --git a/jvm/compiler/src/ghcjvm/compiler/Codegen.java b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+index 6d86839d..386e3a87 100644
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -1105,13 +1105,6 @@ final class Codegen {
+         Local l = m.local(f);
+         Label doEnter = m.cb.newLabel();
+         m.cb.aload(l.slot());
+-        m.cb.dup();
+-        m.cb.instanceOf(CD_THUNK);
+-        m.cb.ifne(doEnter);
+-        m.cb.pop();
+-        writeResults(List.of(new Val(l, null)), m);
+-        m.cb.ldc(Abi.RETURN);
+-        m.cb.ireturn();
+         m.cb.labelBinding(doEnter);
+         m.cb.aload(1);
+         m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);

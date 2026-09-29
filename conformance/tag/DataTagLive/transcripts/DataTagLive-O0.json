@@ -1,0 +1,31 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-28T15:09:10Z",
+  "case": "tag/DataTagLive",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "hello-datatag",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "1575fc813c1fb7513749a7434136134915ea6ad215e64f24b900e35de1f6bfd1",
+  "target": "conformance/tag/DataTagLive/expected/DataTagLive-O0.out"
+}

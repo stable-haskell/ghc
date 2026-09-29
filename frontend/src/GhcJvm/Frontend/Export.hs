@@ -25,10 +25,11 @@ import Data.Word (Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
 
-import GHC.Builtin.PrimOps (PrimCall (..), primOpOcc)
+import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
 import GHC.Core (AltCon (..))
 import GHC.Core.DataCon
   ( DataCon
+  , dataConInstArgTys
   , dataConName
   , dataConRepArgTys
   , dataConRepArity
@@ -37,6 +38,8 @@ import GHC.Core.DataCon
   , isUnboxedSumDataCon
   , isUnboxedTupleDataCon
   )
+import GHC.Core.Type (splitTyConApp_maybe)
+import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Core.TyCon
   ( PrimElemRep (..)
@@ -45,6 +48,7 @@ import GHC.Core.TyCon
   , isAlgTyCon
   , isClassTyCon
   , isNewTyCon
+  , isUnboxedTupleTyCon
   , tyConDataCons
   , tyConName
   )
@@ -77,7 +81,7 @@ import GHC.Types.Name.Occurrence
 import GHC.Types.RepType (runtimeRepPrimRep_maybe, typePrimRep_maybe)
 import GHC.Types.Tickish (GenTickish (..), StgTickish)
 import GHC.Types.Unique (getKey, getUnique)
-import GHC.Types.Var.Set (dVarSetElems)
+import GHC.Types.Var.Set (dVarSetElems, isEmptyVarSet)
 import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
 
@@ -428,6 +432,92 @@ repsOf what t = case typePrimRep_maybe t of
 idReps :: Id -> Ex J
 idReps i = repsOf ("binder " ++ occOf i) (idType i)
 
+-- Note [Representation-polymorphic operation results]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A primop application can reach codegen input with a
+-- representation-polymorphic result type: GHC tolerates representation
+-- polymorphism in a primop's result (positive) position, e.g. @raise# ::
+-- a_levpoly -> b_reppoly@ (Note [Positional information in
+-- representation-polymorphism errors] in GHC.Tc.Types.Origin), so @error@,
+-- @undefined@ and @throw@ end in @raise#@ at @a :: TYPE r@. On such a type
+-- 'typePrimRep_maybe' answers 'Nothing' for a scalar result and panics for
+-- an unboxed-tuple one (@raiseIO#@), because the TupleRep mapping applies
+-- the panicking 'runtimeRepPrimRep' per element ('tupleRepDataCon' in
+-- GHC.Builtin.Types).
+--
+-- Native codegen assigns no result registers from @res_ty@ for these
+-- out-of-line never-returning operators ('cmmPrimOpApp' takes the external
+-- path in GHC.StgToCmm.Prim), and the backend carries a LIFTED
+-- representative per result lane ('Primops.resultRepPoly' checks void
+-- against non-void only). So a closed result type keeps the whole-type
+-- derivation (identical output), while a result type mentioning variables
+-- is split into unboxed-tuple lanes: lanes with a known representation
+-- keep their exact derivation (including @[]@ for 'State#' and @"boxed"@
+-- for levity polymorphism). An unknowable lane is written as the @"lifted"@
+-- representative (spec V8.1) only for the five never-returning raise
+-- primops ('neverReturningRaisePrimops'); any other primop with an
+-- unknowable lane refuses the module, so a future GHC pin that relaxes the
+-- representation-polymorphism check for a returning primop cannot silently
+-- gain a placeholder lane. GHC's check currently rejects every other
+-- representation-polymorphic primop use (GHC-55287), so only the raise
+-- family reaches the placeholder through source. Foreign and primcall
+-- results are always concrete (Note [Foreign call results] in
+-- GHC.StgToCmm.Prim), so those keep the whole-type derivation and its
+-- refusal. Closure @type_reps@ (the 'StgRhsClosure' result type, optional
+-- in the schema) omits the field when any lane is unknowable, matching the
+-- scalar rule; that also avoids the tuple panic there.
+opResultReps :: StgOp -> Type -> Ex J
+opResultReps (StgPrimOp p) ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> JArr <$> mapM repJ rs
+      Nothing -> failWith "representation not known: operation result"
+  | otherwise = JArr . concat <$> mapM (laneReps p) (laneTypes ty)
+opResultReps _ ty = repsOf "operation result" ty
+
+-- | The unboxed-tuple lanes of a result type, recursively; any other type
+-- is its own single lane. Instantiation is through the tuple 'DataCon', so
+-- kind and levity arguments never surface as lanes.
+laneTypes :: Type -> [Type]
+laneTypes t = case splitTyConApp_maybe t of
+  Just (tc, args)
+    | isUnboxedTupleTyCon tc
+    , [dc] <- tyConDataCons tc ->
+        concatMap (laneTypes . scaledThing) (dataConInstArgTys dc args)
+  _ -> [t]
+
+-- | The primops that may use the @"lifted"@ representative (spec V8.1)
+-- for an unknowable result lane: exactly the five never-returning raise
+-- primops, matched by 'GHC.Builtin.PrimOps.primOpOcc' name. The
+-- membership test lives here alone; 'laneReps' is its only caller.
+neverReturningRaisePrimops :: [String]
+neverReturningRaisePrimops =
+  [ "raise#"
+  , "raiseIO#"
+  , "raiseUnderflow#"
+  , "raiseOverflow#"
+  , "raiseDivZero#"
+  ]
+
+laneReps :: PrimOp -> Type -> Ex [J]
+laneReps p t = case typePrimRep_maybe t of
+  Just rs -> mapM repJ rs
+  Nothing
+    | occNameString (primOpOcc p) `elem` neverReturningRaisePrimops ->
+        pure [JStr "lifted"]
+    | otherwise ->
+        failWith "representation not known: operation result" >> pure []
+
+-- | The @type_reps@ of a closure RHS: the exact derivation when every lane
+-- is known, omitted otherwise.
+closureTypeReps :: Type -> Ex [(String, J)]
+closureTypeReps ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
+      Nothing -> pure []
+  | otherwise = case mapM typePrimRep_maybe (laneTypes ty) of
+      Just rss -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ (concat rss)
+      Nothing -> pure []
+
 -- ---------------------------------------------------------------------------
 -- Bindings and expressions
 
@@ -457,9 +547,7 @@ rhs = \case
     free <- mapM useId (dVarSetElems fvs)
     as <- mapM introLocal args
     b <- expr body
-    tyReps <- case typePrimRep_maybe ty of
-      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
-      Nothing -> pure []
+    tyReps <- closureTypeReps ty
     pure . obj $
       [ ("kind", JStr "closure")
       , ("update", JStr (updName upd))
@@ -499,7 +587,7 @@ expr = \case
   StgOpApp op as ty -> do
     oj <- opJ op
     aj <- mapM arg as
-    rr <- repsOf "operation result" ty
+    rr <- opResultReps op ty
     pure (obj [("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)])
   StgCase scrut b at alts -> do
     sj <- expr scrut
@@ -549,19 +637,12 @@ arg = \case
 -- Only unboxed sums ever carry a non-empty field (Note [Representations in
 -- StgConApp] in GHC.Stg.Unarise), and unarise eliminates those before
 -- codegen, so in codegen-input STG the derived value is always @[]@
--- (spec V6.2). The sum branch reconstructs the per-alternative
--- representations from the 'TyCon' instead of forcing the field, so the
--- derivation stays total if it ever fires.
+-- (spec V6.2). The sum case is unreachable and fails loudly if it ever
+-- fires.
 conAppReps :: DataCon -> Ex J
 conAppReps dc
-  | isUnboxedSumDataCon dc =
-      JArr <$> forM (tyConDataCons (dataConTyCon dc)) altReps
+  | isUnboxedSumDataCon dc = failWith "unboxed sum application in codegen-input STG"
   | otherwise = pure (JArr [])
-  where
-    altReps alt = fmap (JArr . concat) . forM (dataConRepArgTys alt) $ \st ->
-      case typePrimRep_maybe (scaledThing st) of
-        Just rs -> mapM repJ rs
-        Nothing -> (: []) <$> failWith ("sum alternative representation not known: " ++ occNameString (nameOccName (dataConName alt)))
 
 altType :: AltType -> Ex J
 altType = \case

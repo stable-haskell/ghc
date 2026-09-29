@@ -1,0 +1,24 @@
+F.F..........................
+======================================================================
+FAIL: test_claims_cover_implemented_table_rows (tests.primops.test_spec_gen_a1.SpecGenA1Tests.test_claims_cover_implemented_table_rows)
+Claimed internal_names == table rows flagged implemented.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-datatag/tests/primops/test_spec_gen_a1.py", line 322, in test_claims_cover_implemented_table_rows
+    self.assertEqual(claimed, flagged)
+AssertionError: Items in the first set but not the second:
+'DataToTagSmallOp'
+'DataToTagLargeOp'
+
+======================================================================
+FAIL: test_cli_check_passes_live (tests.primops.test_spec_gen_a1.SpecGenA1Tests.test_cli_check_passes_live)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-datatag/tests/primops/test_spec_gen_a1.py", line 341, in test_cli_check_passes_live
+    self.assertIn("382", proc.stdout)
+AssertionError: '382' not found in 'spec_gen: 384 rows digest=501750c498f6d28cda57329a78c51cdd936f8d520b38b87de44907404cc4c31b\n'
+
+----------------------------------------------------------------------
+Ran 29 tests in 22.984s
+
+FAILED (failures=2)

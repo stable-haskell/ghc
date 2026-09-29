@@ -34,6 +34,18 @@ ghc <level> -outputdir out -o prog Main.hs -v0
 Captured values: p1 `12`, p5 `58`, p5control `58`, chain `1024`, shared `34`,
 unreached `42` (identical at -O0 and -O1).
 
+`share/` holds two entries, so it has two harnesses (`MainX.hs`, `MainY.hs`,
+each `module Main`) and one `EXPECTED-<level>.out` pair both entries match:
+
+```sh
+ghc <level> -outputdir out -o progX MainX.hs -v0
+ghc <level> -outputdir out -o progY MainY.hs -v0
+./progX "$(cat ARGS)" > EXPECTED<level>.out
+./progY "$(cat ARGS)" | cmp - EXPECTED<level>.out
+```
+
+Captured values: share `7014` for X and Y at -O0 and -O1.
+
 ## Adjacent cases (written for this fix)
 
 - `chain/`: M0 owns CAF `k`; M1 re-exports M0 and adds `bump`; E2 names `k`
@@ -47,3 +59,16 @@ unreached `42` (identical at -O0 and -O1).
   `dead` binding references `big`, so the V manifest carries the CAF static
   while the reachable set excludes it; the link must leave it unresolved
   (no registry cell). Same thunk-CAF note as above.
+- `share/` (CX-2, from the CAF-XMOD review): O owns a NOINLINE CAF `cell`
+  holding a fresh MutVar and never references it; `A.bumpA` / `B.bumpB` each
+  add `n` to it; `X.entry` imports A then B and computes `a*1000 + b` while
+  `Y.entry` imports B then A (in the manifest too) and computes `b*1000 + a`.
+  Native and JVM print `7014` in both orders at both levels; two cells would
+  print `7007`.
+- `cyc/` (CX-3, review shape; negative until X-cycle): A owns CAF `k` and
+  imports B (`f`, `g`); B imports `{-# SOURCE #-}` A (`k`) via `A.hs-boot`.
+  The build refuses `module import cycle through [A, B]` at both levels.
+  Only the wired-in `Int` crosses the boot boundary (a custom datatype
+  leaks internal TyCon reps the compiler refuses); `NOINLINE f` keeps `k`
+  a thunk CAF at -O1 (else `f 4#` folds and the CAF edge dissolves).
+  Native prints `13`; `Main.hs`/`ARGS` are kept for the X-cycle flip.

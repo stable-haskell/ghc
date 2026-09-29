@@ -1099,6 +1099,33 @@ final class Codegen {
         genericApply(new Val(m.local(f), null), args, k, m);
         return;
       }
+      if (k instanceof Tail && m.local(f).ref()) {
+        // TL-9: StgApp x [] in tail position enters x. A raw RETURN would
+        // publish an unevaluated thunk as this closure's UPDATE payload, and
+        // the next ENTER would hand it to a context expecting WHNF
+        // (ClassCastException at the case checkcast). A value that is not a
+        // thunk (Con, Pap, Addr#, ...) is already WHNF and returns raw.
+        Local l = m.local(f);
+        Label doEnter = m.cb.newLabel();
+        m.cb.aload(l.slot());
+        m.cb.dup();
+        m.cb.instanceOf(CD_THUNK);
+        m.cb.ifne(doEnter);
+        m.cb.pop();
+        writeResults(List.of(new Val(l, null)), m);
+        m.cb.ldc(Abi.RETURN);
+        m.cb.ireturn();
+        m.cb.labelBinding(doEnter);
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+        m.cb.swap();
+        m.cb.iconst_0();
+        m.cb.swap();
+        m.cb.aastore();
+        m.cb.ldc(Abi.ENTER);
+        m.cb.ireturn();
+        return;
+      }
       deliver(List.of(new Val(m.local(f), null)), k, m);
       return;
     }
@@ -1107,7 +1134,36 @@ final class Codegen {
       if (!args.isEmpty()) {
         throw new Failure("call of " + f + " reached code generation");
       }
-      deliver(List.of(staticVal(f, m)), k, m);
+      Val sv = staticVal(f, m);
+      if (k instanceof Tail && sv.ref()) {
+        // TL-9B: the :1099 sibling for a top-level tail var. StgApp x []
+        // in tail position enters x. A raw RETURN would publish an
+        // unevaluated thunk as this closure's UPDATE payload, and the next
+        // ENTER would hand it to a context expecting WHNF
+        // (ClassCastException at the case checkcast). A value that is not a
+        // thunk (Con, Pap, Addr#, ...) is already WHNF and returns raw.
+        Local l = sv.local();
+        Label doEnter = m.cb.newLabel();
+        m.cb.aload(l.slot());
+        m.cb.dup();
+        m.cb.instanceOf(CD_THUNK);
+        m.cb.ifne(doEnter);
+        m.cb.pop();
+        writeResults(List.of(new Val(l, null)), m);
+        m.cb.ldc(Abi.RETURN);
+        m.cb.ireturn();
+        m.cb.labelBinding(doEnter);
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+        m.cb.swap();
+        m.cb.iconst_0();
+        m.cb.swap();
+        m.cb.aastore();
+        m.cb.ldc(Abi.ENTER);
+        m.cb.ireturn();
+        return;
+      }
+      deliver(List.of(sv), k, m);
       return;
     }
     if (args.isEmpty()) {
@@ -1611,6 +1667,12 @@ final class Codegen {
       h.lower(op, k, m, ctx);
       return;
     }
+    // HELLO dataToTag family: Codegen-owned ENTER + tag read (H3/DTW5).
+    if ("dataToTagSmall#".equals(op.op().name())
+        || "dataToTagLarge#".equals(op.op().name())) {
+      emitDataToTag(op, k, m);
+      return;
+    }
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {
@@ -1658,6 +1720,128 @@ final class Codegen {
         32 + argSlots.length * 8 + resultSlots.length * 8);
     spec.emitter().emit(m.cb, argSlots, resultSlots);
     deliver(results, k, m);
+  }
+
+  /**
+   * {@code dataToTagSmall#} / {@code dataToTagLarge#}: evaluate the argument
+   * with ENTER (native H3: each primop evaluates it, like {@code cgIdApp}),
+   * then read the zero-indexed constructor tag in the return block. The JVM
+   * target has no pointer tagging, so both names share this lowering (DTW5:
+   * small differs from large only where the target supports pointer tagging
+   * and the index does not fit). Already-evaluated constructors RETURN
+   * through the same block: the dispatcher returns non-thunk ENTER targets
+   * as-is.
+   */
+  private void emitDataToTag(OpE op, Cont k, Method m) throws Failure {
+    String name = op.op().name();
+    Val target = argVal(op.args().get(0), m);
+    if (!target.ref() || target.local() == null) {
+      throw new Failure(name + " expects a reference-lane argument local");
+    }
+    ClassLimits.requireMethodCode(owner == null ? name : owner.pretty(), 256);
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    int returnLabel = dataToTagReturnBlock(name, k, saved, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+    cb.ldc(0);
+    load(target, cb);
+    cb.aastore();
+    cb.ldc(Abi.ENTER);
+    cb.ireturn();
+  }
+
+  /**
+   * Return block after dataToTag ENTER: restore the saved locals, read the
+   * zero-indexed tag from the evaluated value, deliver the {@code Int#} to
+   * the outer continuation. {@code Con.tag()} is the 1-based
+   * {@code dataConTag}; native code subtracts one on the pointer-tag path
+   * and reads a zero-indexed field on the info-table path, so the result is
+   * {@code tag - 1} either way.
+   */
+  private int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
+      throws Failure {
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<dataToTag " + name + " return>");
+    List<Rep> results = List.of(Rep.LIFTED);
+    int[] resultLanes = laneCountsOfReps(results);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    spec.wordArgs = resultLanes[0];
+    spec.refArgs = resultLanes[1];
+    spec.wordSlots = savedLanes[0];
+    spec.refSlots = savedLanes[1];
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    spec.body = cb -> guarded(() -> {
+      Method rm = new Method(cb, joins, fns, known);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // the return Info itself
+      List<Ident> refs = new ArrayList<>();
+      List<Ident> words = new ArrayList<>();
+      for (Ident v : saved) {
+        (outerLocals.get(v.key()).ref() ? refs : words).add(v);
+      }
+      for (int i = refs.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(true);
+        rm.locals.put(refs.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.astore(l.slot());
+      }
+      for (int i = words.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(false);
+        rm.locals.put(words.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.lstore(l.slot());
+      }
+      Counter ctr = new Counter();
+      Local value = rm.alloc(true);
+      loadParam(cb, value, ctr);
+      cb.aload(value.slot());
+      cb.checkcast(CD_CON);
+      cb.getfield(CD_CON, "info", CD_INFO);
+      cb.getfield(CD_INFO, "tag", CD_int);
+      cb.ldc(1);
+      cb.isub();
+      cb.i2l();
+      Local tag = rm.alloc(false);
+      cb.lstore(tag.slot());
+      deliver(List.of(new Val(tag, null)), k, rm);
+    });
+    return spec.label;
   }
 
   /**

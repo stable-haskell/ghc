@@ -331,8 +331,6 @@ public final class RefusingPrimopRts {
     s.add("getSpark#");
     s.add("numSparks#");
     s.add("keepAlive#");
-    s.add("dataToTagSmall#");
-    s.add("dataToTagLarge#");
     s.add("tagToEnum#");
     s.add("addrToAny#");
     s.add("anyToAddr#");
