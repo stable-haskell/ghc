@@ -189,7 +189,9 @@ NORMATIVE_DOCS = {
     # 2026-09-29: ADR 0017 (TAGTOENUM-ADR fix tip) pinned the day it lands
     # as a draft (TE-5/R5: the frozen set is derived from docs/adr/, so a
     # new ADR must be pinned at once). Status flips + re-pin at acceptance.
-    "docs/adr/0017-tagtoenum-result-tycon.md": "a87ed7fd87d2cda4",
+    # Accepted (F4 Status line + F5 approximates wording); recomputed.
+    # Was a87ed7fd87d2cda4 (draft).
+    "docs/adr/0017-tagtoenum-result-tycon.md": "dab8aa75b0322bcc",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
@@ -250,7 +252,9 @@ NORMATIVE_DOCS = {
     # representative + V6.6 result_tycon on {tagToEnum#}. Merged digest
     # recomputed (matches the reviewer's c0ab13d0d67870dc pre-F2).
     # Was 19286560cd9ea006 (XB-1), c9bb4299c10f4993 (branch text).
-    "docs/spec/JSTG-V2.md": "c0ab13d0d67870dc",
+    # F2 preamble fix (out-of-range not a refusal); recomputed.
+    # Was c0ab13d0d67870dc (merged pre-F2).
+    "docs/spec/JSTG-V2.md": "c7b3f572159bd43b",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status
