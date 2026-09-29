@@ -122,6 +122,50 @@ showing a `catch#` handler `\e s -> ...` runs exactly once with its
 effect counted, the VN-8 thunk-action probes, and a regression test
 asserting no PAP ever has `arityLeft == 0`.
 
+## VD-1c: Representation and ABI (VN-7)
+
+- **Info.** `Info` gains a formal-arity field: free variables
+  excluded, voids included. Formal (not "word+ref plus voids")
+  because local function value blocks put free variables into
+  `wordArgs`/`refArgs` (`Codegen.java:945-948`), so the lane
+  counts alone cannot reconstruct the arity. The void-formal
+  predicate must be single and shared: master accepts two
+  zero-width spellings (empty reps, or a single VOID — both
+  accepted at `Codegen.java:267,2421` and `Admission.java:708`),
+  while the erasure sites test only `reps().isEmpty()`
+  (`:1181,:1255,:1283`) and `laneCountsOfReps` (`:3227-3239`)
+  counts a `[VOID]` binder as a word lane. The code WP must
+  confirm which spelling JSTG emits for formals and use one
+  predicate for the void-arity count.
+- **Pap.** `arityLeft` moves to the RepArity scale. `argReps`,
+  `words` and `refs` stay lane-only — voids have no payload —
+  matching GHC's PAP (`n_args` counts payload words; `arity` is
+  the remainder). New entry point `Pap.applyVoid() → Pap |
+  Saturated`: decrement, enter at 0.
+- **Explicit stack.** A void actual after the first applied
+  argument is a marker-only APPLY frame carrying no payload
+  slots, **pushed before** the lane `Apply` (rightmost-first, as
+  `pushApplyFrames` does), because `Apply.apply*` may ENTER or
+  CONTINUE. The frame exists and is required by
+  INV-STACK-002/003; it holds no unique state at a safe point
+  because it carries no payload. Reserve `(0,1)` (review §VN-7;
+  the code WP confirms the exact `Info.block` counts against
+  `ApplyFrame.java:19-29` on its base).
+- **Thunk path.** Identical to the lane path: push the void
+  frame, then ENTER the thunk (`Apply.enterThenApply*`,
+  `Apply.java:44-62`; GHC `genapply` THUNK/BLACKHOLE case,
+  `utils/genapply/Main.hs:1005-1019`).
+- **RTS ABI.** `Info`'s constructor/fields and the `Pap`
+  semantics change, so `Abi.RTS_ABI` (`"ghc-jvm-rts-0.2-draft"`,
+  `Abi.java:14`, checked by `Linker.java:126`) must be bumped.
+  Every generated jar changes bytes, which invalidates the
+  byte-identity samples used by earlier reviews; the code WP
+  must re-baseline them explicitly (S1) and not report them as
+  regressions.
+- **JSTG.** No change and no `jstg_abi` bump. JSTG already keeps
+  void binders and arguments (ADR 0010 §3 "arguments as GHC keeps
+  them"; `Unarise.hs` keeps `voidArgId`).
+
 ## VD-2: Per-shape payload-less void convention
 
 Shared rule for every shape: a void step delivers one void actual to the
@@ -149,8 +193,12 @@ step on the resulting function value (the `stg_ap_v` analogue). With VD-1
 counting, that value is always the *unentered* function: `k` applied to
 `x` is a PAP with one void outstanding, and the void step saturates and
 enters it. Return-point convention: the void step returns directly to the
-unknown call's own continuation — no extra observable frame. Example:
-`uk n = u2 k n` returns `7` (native `uk` line = 7 at -O0/-O1; VD-4).
+unknown call's own continuation. A void actual after the first applied
+argument still materializes its marker-only APPLY frame on the explicit
+stack (VD-1c) — the frame exists and is required by
+INV-STACK-002/003; it is unobservable only in that it carries no
+payload and holds no unique state at a safe point. Example: `uk n = u2
+k n` returns `7` (native `uk` line = 7 at -O0/-O1; VD-4).
 
 **PAP awaiting only voids.** A PAP whose `arityLeft` covers only
 outstanding voids (e.g. `k n`, or `f k n` with `f` known) accepts the
@@ -168,10 +216,11 @@ act void#` returns `42` (master control).
 **Over-saturated** (surplus args beyond arity, e.g. `o2 g x y = g x s y`
 with `g` unknown of arity 3). Surplus arguments become APPLY frames
 rightmost-first (`pushApplyFrames`, `Codegen.java:1352-1392`); a surplus
-void among them is an "apply now" frame with a marker only and no
-payload (master's comment at `Codegen.java:1355-1357` already names this
-shape `stg_ap_v`). When the frame is reached, it delivers the void step
-to the function value on top and continues with the next frame.
+void among them is a marker-only frame with no payload slots (master's
+comment at `Codegen.java:1355-1357` already names this shape
+`stg_ap_v`), pushed before the lane `Apply`. When the frame is reached,
+it delivers the void step to the function value on top and continues
+with the next frame.
 Return-point convention: each frame returns to the next frame, innermost
 first; the final value returns to the caller's continuation. Example:
 `o2 k2 7# 5#` with `k2 = \x s y -> x +# y` returns `12` (native `o2`
