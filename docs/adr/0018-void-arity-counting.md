@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# ADR 0017: Void-arity counting (runtime arity counts every post-unarise formal)
+# ADR 0018: Void-arity counting (runtime arity counts every post-unarise formal)
 
 - **Status:** Draft (VR-2; not accepted — the governor commissions the
   adversarial review of this text off the revision READY, which counts
@@ -20,8 +20,12 @@
   (revised per verdict `VOID-ARG-DESIGN-NOTE-0926e4f1.md` over review
   `VOID-ARG-DESIGN-NOTE-0926e4f1-REVIEW.md` VN-3..VN-11);
   `notes/evidence/void-arg/` probes on the pinned 9.14 oracle
-- **Numbering note:** this number is governor-owned. If TAGTOENUM-ADR
-  lands 0017 first, the governor renames this draft on conflict.
+- **Numbering note:** this draft was first written as 0017 and
+  renumbered to 0018 in the VOID-ARG delta (R-1): the accepted
+  tagToEnum ADR owns 0017
+  (`docs/adr/0017-tagtoenum-result-tycon.md`, verdict
+  `TAGTOENUM-ADR-32dcdfb8.md` "ACCEPT -> INTEGRATE"). ADR numbers
+  are governor-owned; 0018 is the next free number on this base.
 
 ## Context
 

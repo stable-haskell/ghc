@@ -497,9 +497,10 @@ A new void-arity ADR is required, and the operator has approved it
 §1 and ADR 0013 §4 (the lanes-only runtime count is a deviation in
 code/comments, not ADR text, so no erratum), settles VD-1 counting
 + VA-4 multi-void + the OQ scope below, and authorizes the RTS_ABI
-bump. Draft: `docs/adr/0017-void-arity-counting.md` (VR-2, this
-branch). No accepted ADR changes besides the refinement; no JSTG
-change and no `jstg_abi` bump.
+bump. Draft: `docs/adr/0018-void-arity-counting.md` (VR-2, this
+branch; renumbered from 0017 by the VOID-ARG delta R-1 -- the
+accepted tagToEnum ADR owns 0017). No accepted ADR changes
+besides the refinement; no JSTG change and no `jstg_abi` bump.
 
 ## Open questions — adopted answers (review §"Open questions — disposition")
 
