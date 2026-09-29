@@ -41,7 +41,12 @@ each updatee as an AP_STACK; only true synchronous raises get
 overflow through `publishRaise` permanently poisoned every thunk under
 evaluation (reviewer P2: re-force re-raised instead of yielding the
 value). The fix tip reverts on `STACK_OVERFLOW` (base behavior: overflow
-is caught, re-forcing with more stack re-runs the body). A
+is caught, re-forcing with more stack re-runs the body).
+**Target-defined** (R3F-6): revert/re-run vs GHC's freeze — the body
+re-runs (count 2 vs GHC's single run), so `unsafePerformIO`/
+`noDuplicate#` effects inside repeat, and a resumed ApStack is
+discarded. Follow-up stays with the Dispatcher/Fiber owners (route
+stack overflow through the async unwind). A
 `ThunkUpdate`-local async freeze is unsound — frames above the
 `<update>` are already sync-popped when `unwind` runs, so the frozen
 chunk would resume without its continuation — and sound freezing needs
@@ -97,7 +102,7 @@ retries; a failed UPDATE-frame reserve un-claims via `publish(ap)`,
 leaving the intact suspension (the overflow still raises). A
 `STACK_OVERFLOW` *during* the resumed run still reverts to
 `UNEVALUATED` (R3-2), discarding the suspension — the body re-runs on
-the next force. No `ApStack.java` touch was needed; the `entered` flag
+the next force (Target-defined, see §1). No `ApStack.java` touch was needed; the `entered` flag
 stays as an unreachable backstop. Pinned by
 `BlackholeApStackRaceCheck` (deterministic double entry, bounded
 two-thread race, and the two claim edge paths, 11 cases).
