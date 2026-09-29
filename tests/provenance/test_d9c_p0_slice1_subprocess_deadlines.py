@@ -2656,21 +2656,48 @@ class TenthReviewExecutorTests(IsolatedReaperTestCase):
         self.assertIn("deadline exceeded", detail)
 
     def test_fake_clock_communicate_fails_closed_without_spin(self) -> None:
+        # 2026-09-29: the communicate phase must not spin when the (fake)
+        # deadline cannot advance, but the injected sleeper is shared with
+        # cleanup, which legitimately waits for SIGKILL to take effect.
+        # Counting both phases together flaked under load (iterations=1
+        # when the kernel was slow to report exit). Spy the phases
+        # separately: communicate must sleep zero times, while cleanup
+        # must still kill and reap (proven via the attached result).
         clock = FakeClock(10.0)
-        iterations = [0]
+        communicate_iterations = [0]
+        cleanup_iterations = [0]
 
         def counting_sleep(_seconds: float) -> None:
-            iterations[0] += 1
+            communicate_iterations[0] += 1
 
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_bounded_subprocess(
-                [sys.executable, "-c", "import time; time.sleep(60)"],
-                hard_deadline_monotonic=15.0,
-                cleanup_reserve_seconds=0.1,
-                monotonic_now=clock,
-                sleeper=counting_sleep,
-            )
-        self.assertEqual(iterations[0], 0)
+        def cleanup_sleep(_seconds: float) -> None:
+            cleanup_iterations[0] += 1
+
+        import d9c_subprocess_budget as budget_mod
+
+        real_run_owned_cleanup = budget_mod._run_owned_cleanup
+
+        def cleanup_spy(*args, **kwargs):
+            kwargs["sleeper"] = cleanup_sleep
+            return real_run_owned_cleanup(*args, **kwargs)
+
+        with mock.patch(
+            "d9c_subprocess_budget._run_owned_cleanup", side_effect=cleanup_spy
+        ):
+            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+                run_bounded_subprocess(
+                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                    hard_deadline_monotonic=15.0,
+                    cleanup_reserve_seconds=0.1,
+                    monotonic_now=clock,
+                    sleeper=counting_sleep,
+                )
+        self.assertEqual(communicate_iterations[0], 0)
+        result = getattr(ctx.exception, "executor_result", None)
+        self.assertIsNotNone(result)
+        self.assertTrue(result.timeout)
+        self.assertTrue(result.reaped)
+        self.assertIsNotNone(result.signal_action)
 
 
 class EleventhReviewExecutorTests(IsolatedReaperTestCase):

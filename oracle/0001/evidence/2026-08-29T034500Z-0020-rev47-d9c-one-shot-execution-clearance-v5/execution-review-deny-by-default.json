@@ -81,7 +81,7 @@
     "same_second_observability_limit_documented": true,
     "basename_only_daemon_fail_closed_documented": true
   },
-  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "protected_slice1_git_hash_object": "311bb1c5f0da328f9d5fdafc3430b36fe4010f80",
   "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
   "serial_check7_sha256": "b22a5aa3b8201240cf89fbd79a470ca87c55d9f48a51ff34e13e4b5c2f931c2e",
   "serial_ready7_sha256": "a4b9ea18996130c507c253e3bd2a60cfff132c3b9cf3cdcdcb040bfc7d235516",

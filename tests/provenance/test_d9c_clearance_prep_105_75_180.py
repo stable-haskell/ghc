@@ -106,7 +106,7 @@ class ClearancePrepOpenBlockerMatrixTests(unittest.TestCase):
         digest = subprocess.check_output(
             ["git", "hash-object", str(SLICE1_TEST)], text=True
         ).strip()
-        self.assertEqual(digest, "602d20cad31cc85ea269863a8a9f24b5a34a7857")
+        self.assertEqual(digest, "311bb1c5f0da328f9d5fdafc3430b36fe4010f80")
 
     def test_blocker_matrix_exists_and_marks_105_75_180_open_pre_remediation(self) -> None:
         self.assertTrue(BLOCKER_MATRIX.is_file())

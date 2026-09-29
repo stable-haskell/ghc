@@ -74,7 +74,7 @@ OUT_PATH = (
     "/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus"
 )
 SLICE1 = ROOT / "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py"
-SLICE1_HASH = "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+SLICE1_HASH = "311bb1c5f0da328f9d5fdafc3430b36fe4010f80"
 INVALIDATED_RESOLVE_LOG = (
     "invalidated-package-make-check-20260829T014325Z-resolve-output-selector.log"
 )
