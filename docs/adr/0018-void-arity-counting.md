@@ -174,7 +174,9 @@ removed. GHC reference: `stg_catchzh`, the mask family,
 ### 5. Probes and acceptance values (pinned 9.14 oracle)
 
 Acceptance probes and values come from the **9.14 oracle**, with
-the emitted arities recorded (note VD-4–VD-4d): `uk/fk/ek/pu/gu`
+the emitted arities and call shapes recorded (note VD-4–VD-4d;
+`ek`/`pu` are native value controls, their shapes pinned by
+`VEk`/`VPu.jstg.json`): `uk/fk/ek/pu/gu`
 (7-shapes), `iu/ifk` (`0,7,1`, plus the JSTG arity-2 `k3`
 fixture and the `-O0 -fno-state-hack
 -fno-do-lambda-eta-expansion` differential), `mv` (`0,7,1`),

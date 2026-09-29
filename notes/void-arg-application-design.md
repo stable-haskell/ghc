@@ -372,10 +372,10 @@ quoted value AND the quoted effect timing.
 |---|---|---|---|---|
 | `uk` (`u2 k n`) | 7 | 7 | unknown function, lane then trailing void | 7 (master refuses; DNI tip faulted) |
 | `fk` (`fident k n realWorld#`, same-shape `NOINLINE` stand-in) | 7 | 7 | unknown function; cross-module-ness is JVM-linking-only with no native analogue | 7 through a cross-module unknown callee |
-| `ek` (`let p = k n in p realWorld#`) | 7 | 7 | PAP awaiting only voids: void step decrements to 0, enter | 7 |
+| `ek` (`let p = k n in p realWorld#`) | 7 | 7 | value control — natively the known saturated call (VD-4b); the PAP-awaiting-void shape is pinned by `VEk.jstg.json` | 7 natively (S1 control) and on `VEk.jstg.json` (S4 pin) |
 | `iu` (`u3 k3 n`, result is the all-void action `inner`) | `iu=0,7,1` (counter 0 before, value 7 + count 1 after one run) | same | unknown function + result non-reentry: the void step returns the result untouched, never re-enters it. Natively `k3` is arity 3 here (state hack) — see VD-4b for the arity-2 pin | return the action unrun (counter 0); one run gives 7, count 1 (DNI tip returned 7 directly — silent wrong code) |
 | `ifk` (same via cross-module callee) | `iu=0,7,1` shape | same | same as `iu` + cross-module callee (OQ-4) | same as `iu` through a cross-module unknown callee |
-| `pu` (`k n`, applied via `fident pu realWorld#`) | 7; `pu n` is a function value (static type `State# RealWorld -> Int#`) | same | undersaturated leaving only voids → PAP; PAP awaiting only voids | `pu n` links as a PAP (assert dynamically — natively this is static), and applying void gives 7 (master: CCE) |
+| `pu` (`k n`, applied via `fident pu realWorld#`) | 7; `pu n` is a function value (static type `State# RealWorld -> Int#`) | same | value control — natively an eta-expanded local FUN (VD-4b); the undersaturated→PAP shape is pinned by `VPu.jstg.json`; also exercises the all-void local fun value constructor (`Codegen.java:914-915`, `arityLeft` 0→1) | 7 natively; S1 proves the FUN-value constructor, S4 proves end-to-end on `VPu.jstg.json` (`(pu n)` links as a PAP — assert dynamically — completion gives 7; master: CCE) |
 | `gu` (`fident kE n`, void-pending PAP) | `gu=0,7,1` (counter 0 before void, 7, count 1 after) | same | over-saturated through unknown yielding a void-pending PAP | must not run `k` at application time (counter 0); void step gives 7, count 1 (master: silent 7 with empty result) |
 | `u mkAct` (`entry n = u2 mkAct n realWorld#`) | 42 | 42 | unknown function end-to-end (boxed `Int`, `realWorld#`) | 42 at -O0 and -O1 native parity (DNI tip faulted) |
 | `FAct.entry` (`entry n = fident act realWorld#`, `FActNative.hs`) | 42 | 42 | all-void unknown apply, the CF-1 `FAct.entry` shape | 42 |
@@ -409,6 +409,39 @@ hand-authored JSTG. Emitted arities below are VERIFIED-BY-EXECUTION
 Arity is identical at -O0 and -O1 for every probe function. GHC
 keeps two separate facts: the arity counts voids, the argument
 pattern omits them.
+
+Native call shapes (R-5) are recorded alongside the arities: the
+shape a probe needs is not always the shape GHC emits.
+VERIFIED-BY-EXECUTION (`-ddump-stg-final -ddump-to-file`, same
+oracle/commands as VD-4; `-O0`, `-O1`, and `-O0
+-fno-do-lambda-eta-expansion` for `pu`):
+
+| Probe | Native shape | JSTG shape pin |
+|---|---|---|
+| `ek` | known saturated call `k n realWorld#` (-O0 verified; -O1 folds past recognition, value still 7) — no PAP awaits a void | `VEk.jstg.json`: `p n = k n` is a PAP awaiting only voids; `go q = q void#` delivers the void step |
+| `pu` | eta-expanded local FUN `{n} \r [void] k n void#` (all three flag configs) — not an undersaturated PAP | `VPu.jstg.json`: `pu n = k n` is genuinely undersaturated; `go q = q void#` delivers the void step |
+
+`ek`/`pu` stay as native value controls (VD-4). `pu` additionally
+exercises the all-void local function value constructor
+(`Codegen.java:914-915`): the `{n} \r [void]` value has
+`arityLeft` 0 on master, 1 under VD-1 — S1 proves the
+constructor, S4 the end-to-end. Both fixtures share one
+ANF-compatible structure (a PAP-building binding plus a `go`
+completion fragment; application arguments are atoms, so the S4
+JVM test composes them in two harness steps — evaluate the
+builder, feed the PAP to `go`) because a strict let-bound PAP is
+not a backend-admittable shape (`let` binds thunks, fun-values,
+known functions, and constructors only) and `case`+`DEFAULT` on
+lifted is an unexercised path. The fixtures are schema-valid
+against `schemas/jstg-v2.schema.json`; S4 admits them (same
+caveat as `VQ.jstg.json`, prior READY OQ3).
+
+Required of the code WP, for `ek` and `pu`: (a) the JVM matches
+the native value (7) AND the fixture shape assertion (`(pu n)` /
+`(p n)` links as a PAP — asserted dynamically — and `go`
+completion gives 7); (b) the native differential at -O0 and -O1;
+(c) this shape record is extended to every further probe whose
+claimed shape differs from the emitted shape.
 
 The `pick` variant (`k3 x _ = pick x`, `pick` NOINLINE;
 `notes/evidence/void-arg/VoidProbe914-pick.hs`) forces the
