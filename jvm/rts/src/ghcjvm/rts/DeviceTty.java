@@ -28,7 +28,10 @@ import java.nio.file.Path;
  * ENOTTY. Any other fd answers 0 with EBADF (version 3 routes only
  * stdio), as does a std fd whose own channel was closed. An fd closed
  * out from under an open channel is target-defined: pure Java cannot
- * observe it.
+ * observe it. A std fd closed before exec is likewise target-defined
+ * (DV4-1): the JVM reuses the freed descriptor (observed:
+ * lib/modules), so the probe answers 0 with ENOTTY where C answers 0
+ * with EBADF.
  *
  * <p>Mixed terminal/pipe per-fd accuracy is TARGET-DEFINED: exact on
  * Linux via {@code /proc}, approximate on macOS via the console bit (a
