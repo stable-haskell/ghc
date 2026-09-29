@@ -62,11 +62,34 @@ all three shapes. The void-formal predicate is single and shared
   and `refs` stay lane-only (voids have no payload). New entry
   point `Pap.applyVoid() → Pap | Saturated`: decrement by exactly
   one, enter at 0.
-- A void actual after the first applied argument is a **marker-only
+- Every void actual not consumed by an immediate `Apply.applyVoid`
+  call — including every surplus void — is a **marker-only
   APPLY frame** (no payload slots), pushed before the lane `Apply`
-  (rightmost-first). The frame exists and is required by
-  INV-STACK-002/003; it holds no unique state at a safe point
-  (INV-STACK-003) because it carries no payload.
+  (rightmost-first). The frame's `Info` is ABI, not a WP choice:
+  `Info.block(code, 0, RETURN_POINT, "<apply/v>", wordArgs 0,
+  refArgs 1, wordSlots 0, refSlots 0)` — `refArgs 1` for the
+  returned function value in `r[0]`, zero payload slots — pushed
+  after `reserve(0, 1)`. The synchronous RAISE walk
+  (`Code.unwind`), the asynchronous walk (`Fiber.snapAndPop`, used
+  by `AsyncUnwind`), and `ApStack` replay all pop by the frame
+  `Info`'s slot counts, so copying `REF_FRAME`
+  (`ApplyFrame.java:22`, `refSlots 1`) would pop one slot too many
+  and corrupt the stack.
+- INV-STACK-003 holds because the frame *is* the pending void
+  state and that state lives on the explicit stack: the pending
+  void application is represented only by the frame — no Java
+  local or flag records it. At the handler trampoline in
+  particular, the frame is pushed before `Apply.applyRef`,
+  because `applyRef` may ENTER or CONTINUE.
+- Async exceptions meet the void frame exactly as GHC's
+  `raiseAsync` meets a frozen `stg_ap_v` frame: above an update
+  frame, the void frame is captured into the `ApStack` with an
+  empty payload and replayed when the thunk is re-entered; below
+  the catching `CatchFrame`, it is discarded. S1 proves it with
+  a `throwTo`-while-void-frame-pending test on the deterministic
+  scheduler: `throwTo` is delivered while a void frame sits on
+  the stack inside a thunk evaluation, the thunk is then
+  re-forced, and the action's effect runs exactly once.
 - One void step, `Apply.applyVoid` (the `stg_ap_v` analogue, with
   the thunk path), is used at **every** site that runs an action or
   handler, in the same slice as the count change: the
@@ -138,7 +161,9 @@ to `Thunk.enter` under Goal 0006/ADR 0013, not to the void step.
 
 ### 4. RTS primop sites (explicit void step each)
 
-`catch#` handlers (lane apply then `applyVoid`), `catch#` io,
+`catch#` handlers (push the void frame before the lane apply;
+the pending void lives only in that frame, because the lane
+`Apply.applyRef` may ENTER or CONTINUE), `catch#` io,
 `mask*`/`unmask`, `atomically#` (frame and resume),
 `catchRetry#` — all via `Apply.applyVoid`. The implicit
 lanes-only saturation (`arityLeft == 0` + `enterSaturated`) is
@@ -155,7 +180,8 @@ fixture and the `-O0 -fno-state-hack
 -fno-do-lambda-eta-expansion` differential), `mv` (`0,7,1`),
 `lv`/`tv` (`7,1`), `iv` (`12,1`), `FAct.entry` (42), the VN-8
 thunk-action rows (`cth` in S1, `th`/`thb` in S2), the
-`catch#`-handler-runs-once probe, `uk` tail/non-tail variants,
+`catch#`-handler-runs-once probe, the `throwTo`-while-void-frame-pending
+probe (S1, deterministic scheduler — §1), `uk` tail/non-tail variants,
 full `catch#`/`mask`/STM/conformance parity, and a
 no-`arityLeft == 0` regression. Slice placement is the note's
 migration plan: S1 greens the S1 subset (primop-site probes,

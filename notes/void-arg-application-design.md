@@ -87,7 +87,10 @@ tests into faults or silent wrong code:
   async: `rts/RaiseAsync.c:973` pushes `stg_ap_pv_info`). Under VD-1
   the lane-only call returns a PAP that waits for a void — **the
   handler would silently never run** on every caught exception. The
-  trampoline must follow the lane apply with `Apply.applyVoid`.
+  trampoline must push the void frame before the lane apply (the
+  pending void lives only in that frame, because the lane
+  `Apply.applyRef` may ENTER or CONTINUE); the void step runs
+  when the lane value returns.
 - `Codegen.enterNullary` (`Codegen.java:2109-2166`), serving `catch#`
   io (`:1761`), `mask*`/`unmask` (`:1795`) and the `:1902`/`:1938`
   STM callers: accepts a PAP only when `arityLeft == 0`, then calls
@@ -155,15 +158,22 @@ migration plan).
   matching GHC's PAP (`n_args` counts payload words; `arity` is
   the remainder). New entry point `Pap.applyVoid() → Pap |
   Saturated`: decrement, enter at 0.
-- **Explicit stack.** A void actual after the first applied
-  argument is a marker-only APPLY frame carrying no payload
+- **Explicit stack.** Every void actual not consumed by an
+  immediate `Apply.applyVoid` call — including every surplus
+  void — is a marker-only APPLY frame carrying no payload
   slots, **pushed before** the lane `Apply` (rightmost-first, as
   `pushApplyFrames` does), because `Apply.apply*` may ENTER or
-  CONTINUE. The frame exists and is required by
-  INV-STACK-002/003; it holds no unique state at a safe point
-  because it carries no payload. Reserve `(0,1)` (review §VN-7;
-  the code WP confirms the exact `Info.block` counts against
-  `ApplyFrame.java:19-29` on its base).
+  CONTINUE. The frame `Info` is `Info.block(code, 0,
+  RETURN_POINT, "<apply/v>", wordArgs 0, refArgs 1, wordSlots 0,
+  refSlots 0)` — `refArgs 1` for the returned function value
+  in `r[0]` — pushed after `reserve(0, 1)`; it must not copy
+  `REF_FRAME` (`ApplyFrame.java:22`, `refSlots 1`), or every
+  slot-counted unwind (`Code.unwind`, `Fiber.snapAndPop`,
+  `ApStack` replay) pops one slot too many. INV-STACK-003 holds
+  because the frame *is* the pending void state and lives on the
+  explicit stack — no Java local or flag records it. (Prior
+  READY open question 1, settled; ADR 0018 §1 states the tuple
+  as ABI, with the async clause and the S1 `throwTo` test.)
 - **Thunk path.** Identical to the lane path: push the void
   frame, then ENTER the thunk (`Apply.enterThenApply*`,
   `Apply.java:44-62`; GHC `genapply` THUNK/BLACKHOLE case,
@@ -213,11 +223,12 @@ step on the resulting function value (the `stg_ap_v` analogue). With VD-1
 counting, that value is always the *unentered* function: `k` applied to
 `x` is a PAP with one void outstanding, and the void step saturates and
 enters it. Return-point convention: the void step returns directly to the
-unknown call's own continuation. A void actual after the first applied
-argument still materializes its marker-only APPLY frame on the explicit
-stack (VD-1c) — the frame exists and is required by
-INV-STACK-002/003; it is unobservable only in that it carries no
-payload and holds no unique state at a safe point. Example: `uk n = u2
+unknown call's own continuation. Any void actual not consumed by an immediate `Apply.applyVoid`
+call still materializes its marker-only APPLY frame on the
+explicit stack (VD-1c) — the frame exists and is required by
+INV-STACK-002/003; it carries no payload, and it *is* the
+pending void state, so INV-STACK-003 holds because that state
+lives on the explicit stack. Example: `uk n = u2
 k n` returns `7` (native `uk` line = 7 at -O0/-O1; VD-4).
 
 **PAP awaiting only voids.** A PAP whose `arityLeft` covers only
