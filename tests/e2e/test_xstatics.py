@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
+import build_root_guard  # noqa: E402
 FIXTURES = ROOT / "tests" / "e2e" / "fixtures" / "xstatics"
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
@@ -592,6 +593,126 @@ class PointerIdentity(unittest.TestCase):
                 r = launch(jar, "E.entry", "5")
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stdout, "3\n")
+
+
+def xsprobe(jar: Path, entry: str = "E.entry") -> subprocess.CompletedProcess:
+    """Link the program without running any block; report the statics census."""
+    root = build_root_guard.resolve_build_root(ROOT)
+    rts, rts_test = root / "jvm" / "rts", root / "jvm" / "rts-test"
+    if not rts.is_dir() or not rts_test.is_dir():
+        raise AssertionError(f"missing JVM classes under {root}/jvm; run make jvm-fast first")
+    return procgroup.run([java(), "-Xmx1g", "-cp", f"{rts}{os.pathsep}{rts_test}", "ghcjvm.rts.XsProbe",
+                          str(jar), entry], capture_output=True, text=True, timeout=300)
+
+
+class LinkProbe(unittest.TestCase):
+    def probe_program(self, fixture: str, level: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            c, jar, _ = compile_program(Path(tmp), [FIXTURES / fixture / "D.hs", FIXTURES / fixture / "E.hs"],
+                                        level)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            return xsprobe(jar)
+
+    def test_q1_probe_function_field_is_a_pap(self) -> None:
+        """XS-2: the Box field holds Pap.ofFunction(info), never a raw Info."""
+        for level in LEVELS:
+            with self.subTest(level=level):
+                r = self.probe_program("Q01", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "registry-size 0\nslot D.box Con$R1\ncon D.Box Pap\n")
+
+    def test_q2_probe_caf_field_is_the_registry_cell(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                r = self.probe_program("Q02", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout,
+                                 "registry-size 1\n"
+                                 "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"k\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
+                                 "slot D.box Con$R1\ncon D.B Thunk\nthunk user state=0 payload=null\n")
+
+    def test_q6_probe_self_cycle_holder(self) -> None:
+        """XR-6: the back-edge field holds a holder; after link it is
+        INDIRECTION (state 2) with a Con payload, and it is not registered."""
+        for level in LEVELS:
+            with self.subTest(level=level):
+                r = self.probe_program("Q06", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout,
+                                 "registry-size 0\nslot D.xs Con$R2\n"
+                                 "con GHC.Internal.Types.: Con$W1 holder\ncon GHC.Internal.Types.I#\n"
+                                 "holder state=2 payload=Con$R2\n")
+
+    def test_q8_probe_two_cafs_no_holders(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                r = self.probe_program("Q08", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout,
+                                 "registry-size 2\n"
+                                 "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"getK\",\"ns\":\"v\",\"unit\":\"main\"}\n"
+                                 "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"k\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
+                                 "slot D.k Thunk\nslot D.box Con$R1\nslot D.getK Thunk\n"
+                                 "thunk user state=0 payload=null\ncon D.B Thunk\n"
+                                 "thunk user state=0 payload=null\n")
+
+    def test_q11_probe_three_member_cycle(self) -> None:
+        """XR-3: sorted build (a, b, c); exactly the fields naming
+        not-yet-built members hold holders (a.tail, b.tail); c.tail is the
+        built a constructor. Only b has a slot (a/c are read from fields)."""
+        r = self.probe_program("Q11", "-O0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout,
+                         "registry-size 0\nslot D.b Con$R2\ncon D.B Con$W1 holder\n"
+                         "con GHC.Internal.Types.I#\nholder state=2 payload=Con$R2\n"
+                         "con D.A Con$W1 Con$R2\ncon GHC.Internal.Types.I#\n"
+                         "con D.A Con$W1 holder\ncon GHC.Internal.Types.I#\n"
+                         "holder state=2 payload=Con$R2\n")
+
+    def test_q11_probe_O1_floats_one_caf(self) -> None:
+        """-O1 floats the `go 7# b` walk into the nullary CAF E.entry1; the
+        holder placement is unchanged and the registry holds only that CAF."""
+        r = self.probe_program("Q11", "-O1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout,
+                         "registry-size 1\n"
+                         "registry-key E.{\"entity\":\"binding\",\"module\":\"E\",\"name\":\"entry1\",\"ns\":\"v\",\"unit\":\"main\"}\n"
+                         "slot D.b Con$R2\nslot E.entry1 Thunk\ncon D.B Con$W1 holder\n"
+                         "thunk user state=0 payload=null\ncon GHC.Internal.Types.I#\n"
+                         "holder state=2 payload=Con$R2\ncon D.A Con$W1 Con$R2\n"
+                         "con GHC.Internal.Types.I#\ncon D.A Con$W1 holder\n"
+                         "con GHC.Internal.Types.I#\nholder state=2 payload=Con$R2\n")
+
+    def test_probe_is_deterministic_across_runs(self) -> None:
+        """Holder placement is identical across runs (fresh JVM each)."""
+        for fixture, level in (("Q06", "-O0"), ("Q06", "-O1"), ("Q11", "-O0"), ("Q11", "-O1")):
+            with self.subTest(fixture=fixture, level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, _ = compile_program(Path(tmp), [FIXTURES / fixture / "D.hs",
+                                                        FIXTURES / fixture / "E.hs"], level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                first, second = xsprobe(jar), xsprobe(jar)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                self.assertEqual(second.returncode, 0, second.stderr)
+                self.assertEqual(first.stdout, second.stdout)
+
+    def test_probe_mirrors_link_refusal(self) -> None:
+        """Exit status mirrors the launcher: a tampered manifest refuses with 3."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            c, jar, _ = compile_program(work, [FIXTURES / "Q02" / "D.hs", FIXTURES / "Q02" / "E.hs"], "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            addr_id = named(read_manifest(jar, "hs/main/D.link.json")["bindings"], "$trModule1")["id"]
+
+            def edit(m: dict) -> None:
+                box = named(m["static_defs"], "box")
+                box["args"][0] = {"static": addr_id, "kind": "binding"}
+                named(m["bindings"], "box")["refs"].append(addr_id)
+
+            bad = edited_jar(jar, work / "tampered.jar", "hs/main/D.link.json", edit)
+            r = xsprobe(bad)
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("link refused: static D.box names D.$trModule1", r.stderr)
+            self.assertEqual(r.stdout, "")
 
 
 if __name__ == "__main__":

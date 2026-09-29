@@ -8,7 +8,6 @@ import java.util.Deque;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -132,7 +131,6 @@ public final class XsProbe {
         }
       }
     }
-    IdentityHashMap<Object, Boolean> expanded = new IdentityHashMap<>();
     while (!work.isEmpty()) {
       Object o = work.removeFirst();
       if (o instanceof Thunk t) {
@@ -141,8 +139,7 @@ public final class XsProbe {
           continue;
         }
         System.out.println("holder state=" + t.stateAcquire() + " payload=" + cls(t.payload()));
-        if (t.payload() != null && !expanded.containsKey(t.payload())) {
-          expanded.put(t.payload(), Boolean.TRUE);
+        if (t.payload() != null && seen.add(t.payload())) {
           work.add(t.payload());
         }
         continue;
