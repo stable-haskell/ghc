@@ -552,5 +552,47 @@ class MultiMemberCycle(unittest.TestCase):
                 self.assertEqual(r.stdout, "75\n")
 
 
+class PointerIdentity(unittest.TestCase):
+    def test_q9_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q09" / "D.hs", FIXTURES / "Q09" / "E.hs",
+                                     FIXTURES / "Q09" / "Main.hs"], level)
+                self.assertEqual(out, b"1\n")
+
+    def test_q9_jvm_prints_1(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q09" / "D.hs", FIXTURES / "Q09" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                assert_con_shape(self, rhs, "D.xs", ":", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "1\n")
+
+    def test_q12_native_differential(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q12" / "D.hs", FIXTURES / "Q12" / "E.hs",
+                                     FIXTURES / "Q12" / "Main.hs"], level)
+                self.assertEqual(out, b"3\n")
+
+    def test_q12_jvm_prints_3(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q12" / "D.hs", FIXTURES / "Q12" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                assert_con_shape(self, rhs, "D.xs", ":", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "3\n")
+
+
 if __name__ == "__main__":
     unittest.main()
