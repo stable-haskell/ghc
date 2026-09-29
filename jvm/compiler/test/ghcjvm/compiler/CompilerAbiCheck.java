@@ -1846,18 +1846,52 @@ public final class CompilerAbiCheck {
           new String(jarFiles.get("hs/main/FCallerV.link.json"), StandardCharsets.UTF_8);
       check("FC-1: void surplus jar emits the caller class",
           jarFiles.containsKey("hs/main/FCallerV.class"), jarFiles.keySet().toString());
-      check("FC-1: void surplus admits g",
-          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+      check("FC-1: void surplus refuses g with the void-arity reason",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
+          manifest);
+      check("FC-1: void surplus refuses entry with the void-arity reason",
+          manifest.contains("\"name\":\"entry\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
           manifest);
       check("FC-1: void surplus records no fatal", !manifest.contains("has no descriptor")
           && !manifest.contains("not found"), manifest);
       check("FC-1: void surplus interns nothing",
           !manifest.contains("void#"), manifest);
-      Info entry = new Linker(jarFiles).link("FCallerV", "entry", 1, List.of("int"), List.of("int"));
-      Fiber f = runIntEntry(entry, 5, "FC-1 void surplus");
-      check("FC-1: void surplus runs fi 5 to 5", f.w[0] == 5, "w0=" + f.w[0]);
+      checkLinkRefused(jarFiles, "FCallerV", "entry", 1,
+          List.of("int"), List.of("int"),
+          "is not lowered (void arity, ADR pending)", "FC-1: void surplus refuses the entry link");
     } catch (Throwable t) {
       check("FC-1: void surplus oversaturation", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FAct.jstg.json"), "fc-act-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FAct.link.json"), StandardCharsets.UTF_8);
+      check("CF-1 probe: jar emits the act module class",
+          jarFiles.containsKey("hs/main/FAct.class"), jarFiles.keySet().toString());
+      check("CF-1 probe: actuated entry is refused with the void-arity reason",
+          manifest.contains("\"name\":\"entry\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
+          manifest);
+      checkLinkRefused(jarFiles, "FAct", "entry", 1,
+          List.of("int"), List.of("int"),
+          "is not lowered (void arity, ADR pending)", "CF-1 probe: entry link is refused");
+      check("CF-1 probe: control stays admitted",
+          manifest.contains("\"name\":\"control\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      Info control = new Linker(jarFiles).link("FAct", "control", 1, List.of("int"), List.of("int"));
+      Fiber f = runIntEntry(control, 5, "CF-1 probe control");
+      check("CF-1 probe: control runs act void# to 42", f.w[0] == 42, "w0=" + f.w[0]);
+      check("CF-1 probe: mixed void generic apply is refused with the void-arity reason",
+          manifest.contains("\"name\":\"u\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
+          manifest);
+      checkLinkRefused(jarFiles, "FAct", "u", 2,
+          List.of("lifted", "lifted"), List.of("lifted"),
+          "is not lowered (void arity, ADR pending)", "CF-1 probe: u link is refused");
+    } catch (Throwable t) {
+      check("CF-1 probe: typed void-application probe", false, t.toString());
     }
     try {
       Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FCallerR.jstg.json"), "fc-rw-");
@@ -1865,8 +1899,9 @@ public final class CompilerAbiCheck {
           new String(jarFiles.get("hs/main/FCallerR.link.json"), StandardCharsets.UTF_8);
       check("FC-2: realWorld surplus jar emits the caller class",
           jarFiles.containsKey("hs/main/FCallerR.class"), jarFiles.keySet().toString());
-      check("FC-2: realWorld surplus admits h",
-          manifest.contains("\"name\":\"h\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+      check("FC-2: realWorld surplus refuses h with the void-arity reason",
+          manifest.contains("\"name\":\"h\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
           manifest);
       check("FC-2: realWorld surplus records no fatal", !manifest.contains("has no descriptor")
           && !manifest.contains("not found"), manifest);
@@ -1916,8 +1951,9 @@ public final class CompilerAbiCheck {
       Map<String, byte[]> jarFiles = compileJarMulti(List.of("ZUser.jstg.json"), "fc-zalone-");
       String manifest =
           new String(jarFiles.get("hs/main/ZUser.link.json"), StandardCharsets.UTF_8);
-      check("FC-5: single-doc own oversaturation admits g",
-          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+      check("FC-5: single-doc own oversaturation refuses g with the void-arity reason",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
           manifest);
       check("FC-5: single-doc own oversaturation records no fatal",
           !manifest.contains("has no descriptor"), manifest);
@@ -1928,14 +1964,31 @@ public final class CompilerAbiCheck {
       Map<String, byte[]> jarFiles = compileJarMulti(List.of("ZPrim.jstg.json", "ZUser.jstg.json"), "fc-zcomb-");
       String manifest =
           new String(jarFiles.get("hs/main/ZUser.link.json"), StandardCharsets.UTF_8);
-      check("FC-6: empty token module still admits g",
-          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+      check("FC-6: empty token module refuses g with the same void-arity reason",
+          manifest.contains("\"name\":\"g\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("is not lowered (void arity, ADR pending)"),
           manifest);
       check("FC-6: empty token module records no not-found",
           !manifest.contains("not found"), manifest);
     } catch (Throwable t) {
       check("FC-6: token module present but not binding", false, t.toString());
     }
+  }
+
+  private static void checkLinkRefused(Map<String, byte[]> jarFiles, String module, String name,
+      int nargs, List<String> argReps, List<String> resReps, String needle, String label) {
+    boolean refused = false;
+    String msg = "";
+    try {
+      new Linker(jarFiles).link(module, name, nargs, argReps, resReps);
+    } catch (Linker.Refused r) {
+      refused = true;
+      msg = r.getMessage();
+    } catch (Throwable t) {
+      check(label, false, "unexpected " + t);
+      return;
+    }
+    check(label, refused && msg.contains(needle), msg);
   }
 
   private static void refuseLink(String fixture, String module, String needle, String label) {
