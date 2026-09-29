@@ -272,10 +272,15 @@ public final class Thunk implements Blocker {
    * waiters so they retry enter. A lost CAS means already published.
    */
   public void revertBlackhole() {
+    // R3-6: clear the owner BEFORE the revert CAS. A late null after the
+    // CAS could erase a new claimer's owner when a dead-fiber revert races
+    // a fresh claim (CAS then owner write); clearing first is safe because
+    // the CAS only succeeds from BLACKHOLE, where a null owner merely
+    // parks a re-entrant fiber instead of raising <<loop>>.
+    owner = null;
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
     }
-    owner = null;
     wakeWaiters();
   }
 
