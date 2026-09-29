@@ -172,18 +172,29 @@ edit. `FC-1: void surplus interns nothing` (`:1859-1860`) never flips.
 
 ## VD-4: Reviewer probes as acceptance hooks
 
-TODO: `uk`, `fk`, `iu`, `ifk`, `pu`, `gu`, `u mkAct` — native
--O0/-O1 behavior quoted, VD-2 shape pinned. Claim no more than native.
+Native quotes below are VERIFIED-BY-EXECUTION for this note: GHC
+9.8.4 (`/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4`), file
+`/tmp/voidprobe/VoidProbe.hs` (throwaway, not committed — prose-only
+note), `ghc -O0` / `ghc -O1`, offline, `timeout 300`. Output identical
+at both levels: `uk=7 fk=7 iu=7 ifk=7 iuEff=0,7,1 pu=7 gu=0,7,1 guv=7
+entry=42`. Shapes mirror the DNI reviewer's VQ probes (VA-1/VA-2):
+`k = \x s -> x`, `u2 f x s = f x s`, `k3p x s = innerP`,
+`u3p f x s = f x s`, `fident = \x -> x` (= `FCallee.f`),
+`gid f x y = (f x) y` (= `gu n = f k n` oversat through unknown),
+`mkAct (I# n) _ = n +# 35#`, `u f x s = f x s`. The `entry=42` line
+independently confirms the review's `VoidRevDirect` native 42/42
+(VA-1). The code WP must commit failing-first JVM versions of every
+row; the JVM must match the quoted value AND the quoted effect timing.
 
-| Probe | Native -O0 | Native -O1 | Pins shape |
-|---|---|---|---|
-| `uk` | TODO | TODO | TODO |
-| `fk` | TODO | TODO | TODO |
-| `iu` | TODO | TODO | TODO |
-| `ifk` | TODO | TODO | TODO |
-| `pu` | TODO | TODO | TODO |
-| `gu` | TODO | TODO | TODO |
-| `u mkAct` | TODO | TODO | TODO |
+| Probe | Native -O0 | Native -O1 | Pins shape (VD-2) | Code WP must match |
+|---|---|---|---|---|
+| `uk` (`u2 k n`) | 7 | 7 | unknown function, lane then trailing void | 7 (master refuses; DNI tip faulted) |
+| `fk` (`f k n void#`, cross-module callee) | 7 | 7 | unknown function; cross-module-ness is JVM-linking-only with no native analogue (the quote uses a same-shape `NOINLINE` stand-in) | 7 through a cross-module unknown callee |
+| `iu` (`u3 k3 n`, result is the 0-lane action `inner`) | 7 once run; `iuEff=0,7,1` (counter 0 before, value 7 + count 1 after one run) | same | unknown function + result non-reentry: the void step returns the result untouched, never re-enters it | return the action unrun (counter 0); one run gives 7, count 1 (DNI tip returned 7 directly — silent wrong code) |
+| `ifk` (same via cross-module callee) | 7 | 7 | same as `iu` + cross-module callee (OQ-4) | same as `iu` through a cross-module unknown callee |
+| `pu` (`k n`) | `(pu n) void#` = 7; `pu n` is a function value (static type `State# RealWorld -> Int#`) | same | undersaturated leaving only voids → PAP; PAP awaiting only voids (void step enters) | `pu n` links as a PAP (assert dynamically — natively this is static), and applying void gives 7 (master: CCE) |
+| `gu` (`f k n` = `(f k) n`, oversat through unknown) | `gu=0,7,1` (counter 0 before void, 7, count 1 after); `guv=7` pure-value shape | same | over-saturated through unknown yielding a void-pending PAP | must not run `k` at application time (counter 0); void step gives 7, count 1 (master: silent 7 with empty result) |
+| `u mkAct` (`entry n = u mkAct (I# n) realWorld#`) | 42 | 42 | unknown function end-to-end (boxed `Int`, `realWorld#`) | 42 at -O0 and -O1 native parity (DNI tip faulted) |
 
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
