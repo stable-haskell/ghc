@@ -44,6 +44,8 @@
     "copyMutableByteArray#": "1201fa83193cd9b9c7c4a4229f86787e7ac6b4e786442fa7147f98055b309aba",
     "copyMutableByteArrayNonOverlapping#": "ac4aad94c48acb89122a9e928a33c01fccd774aa56a6c6ace7f3c2122fb2da0d",
     "copySmallMutableArray#": "22c9c6a9883824dfe43116cfa7593c0593a28897c741ea343af09f89f953cf22",
+    "dataToTagLarge#": "REFUSING:dataToTag primop must be emitted by Codegen",
+    "dataToTagSmall#": "REFUSING:dataToTag primop must be emitted by Codegen",
     "divideFloat#": "7f801d97faeae79b0baf310d16935966e2f668424da7e976a6b1510e95fbf0cf",
     "double2Int#": "dbdfd4e3accbf11f6d34471f466383082126c868eb4c055b73c31843eb00c993",
     "eqChar#": "16716f08ebbfc671e08d1b192f3bc7e21bf22e4f8de699c6487bd87928770154",
@@ -557,6 +559,30 @@
         "hs/main/S2bRetryT.link.json": "0f80fba99cb24319369b4429e984503910a9c9462c1d26e8f8d3b7317bd6336e"
       }
     },
+    "S2bTagLNT.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagLNT.class": "60351e52d215d677fd4d9e9fd91212df1a8160ca5a51eae423d3f222adee896e",
+        "hs/main/S2bTagLNT.link.json": "a5ff1ec4879c3242e8bffc7efbe2c9aca7c9f94d694a516afa5af3d960cb3e1f"
+      }
+    },
+    "S2bTagLT.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagLT.class": "f478b8a339ed52a2980a16b6f6289696b4ed4f6599a3f2179d71dc81accb917e",
+        "hs/main/S2bTagLT.link.json": "7e1e11b3b1ca7582c4ea0199201b0d4b774130ea055defc39b1b1700c3fc7d7c"
+      }
+    },
+    "S2bTagSNT.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagSNT.class": "a0e85f869325c8bb6404128009d5bb62ced8b6171f7a82e2de4dd23274eee1b6",
+        "hs/main/S2bTagSNT.link.json": "77ea12ed87f049a8e139c7c1efdce239db9de6e5ab85cf2f9afddd7ff810c1c4"
+      }
+    },
+    "S2bTagST.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagST.class": "85ada30952fef4200cac2623ed52c70e0473001ba5d31f91323120913225e068",
+        "hs/main/S2bTagST.link.json": "537a6e298545da57bc7af01b75e9f06e34e651cad502803c57c8e9ce8374cd13"
+      }
+    },
     "S2bTakeT.jstg.json": {
       "entries": {
         "hs/main/S2bTakeT.class": "3bb4abc6aee4051b9b4f02ff16bf064a6cff507f4f757cc9132672b0a824510b",
@@ -576,6 +602,6 @@
       }
     }
   },
-  "generated_from": "aed0816dac451d7c0aafd1942a67a5c2dba921b5",
+  "generated_from": "9177d080",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }

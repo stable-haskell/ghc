@@ -7,20 +7,19 @@ per-family ``emitters()``, shared helpers into ``EmitterSupport``) is
 behavior-identical:
 
 - **Emitter golden:** every production ``Primops`` emitter (372) emits
-  byte-identical class bytes, and every refusing emitter (10) refuses
+  byte-identical class bytes, and every refusing emitter (12) refuses
   with the identical message, as the committed golden.
 - **Compile golden:** every JSTG fixture (15, incl. the stable H1Bad
-  refusal) plus the generated per-key corpus (17) compiles to
+  refusal) plus the generated per-key corpus (21) compiles to
   byte-identical class + manifest entries.
 - **SG3-7 arm:** the combined corpus reaches every live handler-registry
   key in tail AND non-tail position, measured with a test-only
   instrumented tree copy (logging patch, never committed).
 
-The golden (``s2b_golden.json``) was generated from base ``aed0816d``
-via ``test_spec_gen_s2b.py --regen <base-tree>``; see the READY. Two
-in-test single-hunk wrong-move mutants (one emitter, one handler) prove
-each golden arm bites. The TagFamily (dataToTag) move is a follow-up:
-it extends the generator, the corpus shape pin, and the golden.
+The golden (``s2b_golden.json``) was generated from base ``9177d080``
+via ``test_spec_gen_s2b.py --regen <base-tree>``; see the READY. Three
+in-test single-hunk wrong-move mutants (one emitter, two handlers)
+prove each golden arm bites.
 """
 from __future__ import annotations
 
@@ -51,7 +50,8 @@ import spec_gen  # noqa: E402
 SHORT = {"takeMVar#": "Take", "readMVar#": "Read", "putMVar#": "Put",
          "catch#": "Catch", "maskAsyncExceptions#": "MaskA",
          "maskUninterruptible#": "MaskU", "unmaskAsyncExceptions#": "Unmask",
-         "atomically#": "Atom", "retry#": "Retry", "catchRetry#": "CatchRetry"}
+         "atomically#": "Atom", "retry#": "Retry", "catchRetry#": "CatchRetry",
+         "dataToTagSmall#": "TagS", "dataToTagLarge#": "TagL"}
 
 # key -> (closure args [(name, rep)], op arg names in order with None = void#,
 #         result_reps, closure type_reps)
@@ -71,6 +71,8 @@ TAILS: dict[str, tuple[list, list, list, list]] = {
     "retry#": ([("dummy", "int")], [None], ["lifted"], ["lifted"]),
     "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None],
                     ["lifted"], ["lifted"]),
+    "dataToTagSmall#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
+    "dataToTagLarge#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
 }
 
 # key -> (extra entry args, op arg names); take/read/put non-tail come from
@@ -85,9 +87,14 @@ NONTAILS: dict[str, tuple[list, list]] = {
     "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None]),
 }
 
+# dataToTag keys return Int#, so their non-tail docs are minimal
+# prim-Int# case docs (the BcTake clone's scrutinee position is lifted).
+TAG_NONTAILS: tuple[str, ...] = ("dataToTagSmall#", "dataToTagLarge#")
+
 EXPECTED_GENERATED = sorted(
     [f"S2b{SHORT[k]}T.jstg.json" for k in TAILS]
     + [f"S2b{SHORT[k]}NT.jstg.json" for k in NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in TAG_NONTAILS]
 )
 
 VOID_ID = {"entity": "binding", "module": "GHC.Internal.Prim", "name": "void#",
@@ -164,12 +171,41 @@ def _write_doc(path: Path, doc: dict) -> None:
                     encoding="utf-8")
 
 
+def _gen_tag_nontail_doc(module: str, key: str, skeleton: dict) -> dict:
+    """Minimal prim-Int# case doc with the dataToTag op as scrutinee."""
+    d = _gen_base_doc(module, skeleton)
+    op = {"args": [{"var": {"entity": "binding", "name": "x", "ns": "v",
+                             "ord": 0}}],
+          "e": "op", "op": {"k": "primop", "name": key},
+          "result_reps": ["int"]}
+    plus = {"args": [{"var": {"entity": "binding", "name": "n", "ns": "v",
+                              "ord": 1}},
+                     {"lit": {"l": "number", "type": "int", "value": "100"}}],
+            "e": "op", "op": {"k": "primop", "name": "+#"},
+            "result_reps": ["int"]}
+    body = {"alt_type": {"rep": "int", "t": "prim"},
+            "alts": [{"binders": [], "con": {"c": "default"}, "rhs": plus},
+                     {"binders": [],
+                      "con": {"c": "lit",
+                              "lit": {"l": "number", "type": "int",
+                                      "value": "0"}},
+                      "rhs": plus}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": ["int"]},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(module, [("x", "lifted"), ("n", "int")],
+                                body, ["int"])]
+    return d
+
+
 def generate_corpus(root: Path, outdir: Path) -> list[str]:
     """Generate corpus B (per-key tail/non-tail docs) under outdir.
 
     Tail docs are minimal single-closure modules; non-tail docs clone the
-    BcTake entry (proven case shape) with the scrutinee op swapped. Returns
-    the sorted filenames.
+    BcTake entry (proven case shape) with the scrutinee op swapped, except
+    the Int#-result dataToTag keys, which get minimal prim-Int# case docs.
+    Returns the sorted filenames.
     """
     skeleton = json.loads(
         (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
@@ -211,6 +247,11 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
                                "ord": ords[a]}}
                       for a in op_args]
         assert op["result_reps"] == ["lifted"], (mod, op["result_reps"])
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key in TAG_NONTAILS:
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_tag_nontail_doc(mod, key, skeleton)
         _write_doc(outdir / f"{mod}.jstg.json", d)
         names.append(f"{mod}.jstg.json")
     return sorted(names)
@@ -651,6 +692,16 @@ class SpecGenS2bTests(unittest.TestCase):
         classes = build_probe(comp, rts, {}, "mut-handler")
         live = parse_compiles(run_probe(classes, "compile", str(self.corpus_dir)))
         with self.assertRaisesRegex(AssertionError, r"S2bTakeT"):
+            check_compiles(self.golden["generated"], live)
+
+    def test_mutant_tag_handler_move_red(self) -> None:
+        """A single-hunk TagFamily landing (ENTER->RETURN) breaks compiles."""
+        comp, rts = self._mutant_tree(
+            "TagFamily.java", "cb.ldc(Abi.ENTER);", "cb.ldc(Abi.RETURN);",
+            "mut-tag")
+        classes = build_probe(comp, rts, {}, "mut-tag")
+        live = parse_compiles(run_probe(classes, "compile", str(self.corpus_dir)))
+        with self.assertRaisesRegex(AssertionError, r"S2bTagS"):
             check_compiles(self.golden["generated"], live)
 
 
