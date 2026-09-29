@@ -237,9 +237,39 @@ ADR (OQ-5).
 
 ## ADR impact
 
-TODO: which ADR if any; draft OD-A erratum text inline if needed
-(do NOT edit `docs/adr/`).
+No accepted ADR changes. The lanes-only runtime count lives in code
+and comments (`Pap.java:105-115`, `Codegen.java:1253-1257`), not in an
+ADR: the only `arity` statements under `docs/adr/` concern
+linker/interface kind-arity-reps checks (ADR 0010, 0012, 0016), which
+this note leaves untouched. No OD-A erratum text is drafted. The note
+recommends the operator commission a new void-arity ADR (not an
+erratum) settling VD-1 counting + VA-4 multi-void + the OQ-1/OQ-2
+scope below before the code WP lands, as the DNI review VA-4 already
+requires.
 
 ## Open questions for adversarial review
 
-- TODO
+- OQ-1 (blackholed-thunk behavior): when a void step meets a THUNK
+  already under evaluation by the same capability, does it block (GHC
+  blackhole semantics) or fault named? VD-2 case (a) covers
+  unevaluated thunks only. The code WP must pin one behavior with a
+  deterministic scheduler test.
+- OQ-2 (fault-vs-verifier-proof): is the void-to-data named fault
+  specified reachable behavior (committed negative test, kept
+  forever) or defense-in-depth unreachable (admission guarantees it,
+  test documents the guarantee)? Either way the fault stays in the
+  code; the review decides what the test proves.
+- OQ-3 (73-split recount): the 41/32 split and the 86 count were
+  measured on master `78c0a900`; this note's base is `a97dfe89` and
+  the per-site (`Codegen.java:1360` vs `:1417`) decomposition of the
+  32 is unmeasured. The code WP must recount on its own base and tabulate
+  per-site flips; this note claims no tighter split.
+- OQ-4 (`fk`/`ifk` cross-module acceptance): cross-module unknown
+  application has no native analogue (VD-4). Is a same-module JVM
+  probe plus a cross-module link-shape test sufficient, or must the
+  code WP commit the full cross-module `VCallee` fixtures? Review decides.
+- OQ-5 (multi-void ADR scope): VA-4 agrees multi-void partial
+  application needs the same ADR as VA-1/VA-2. Does the code WP land
+  the decrement-once-no-early-enter rule (VD-5c) in the same WP, or
+  refuse multi-void shapes until the ADR lands? Either is consistent
+  with this note; the review picks one.
