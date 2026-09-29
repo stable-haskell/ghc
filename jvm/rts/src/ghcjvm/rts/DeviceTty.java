@@ -6,32 +6,36 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.util.concurrent.TimeUnit;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * ADR 0015 allowlist version 3: the ghc-internal {@code ccall unsafe}
  * {@code isatty} row ({@code int isatty(int)}).
  *
- * <p>For fd 0, 1 or 2, answers per fd. A seekable descriptor (regular file,
- * {@code /dev/null}) is never a terminal and answers 0 through a
- * side-effect-free position query on never-closed channels; terminals never
- * support {@code lseek}, so a successful query rules out a terminal on Linux
- * and Darwin alike. A non-seekable descriptor (terminal, pipe) is asked per
- * fd: POSIX {@code test -t N} runs with inherited stdio, so its answer IS
- * {@code isatty(N)} on this process's live fd N. Exit 0 answers 1 (errno
- * preserved, matching C); any other exit answers 0 with ENOTTY. There is no
- * process-wide console check: every combination of pty/pipe/file/null
- * across the three fds matches the C library cell for cell. Any other fd
- * answers 0 with EBADF (version 3 routes only stdio).
+ * <p>For fd 0, 1 or 2, answers per fd. A seekable descriptor (regular
+ * file, {@code /dev/null}) is never a terminal and answers 0 through a
+ * side-effect-free position query on never-closed channels; terminals
+ * never support {@code lseek}, so a successful query rules out a
+ * terminal on Linux and Darwin alike. A non-seekable descriptor
+ * (terminal, pipe) is answered by heuristic, with no subprocess and no
+ * PATH lookup (operator decision 2026-09-29): where
+ * {@code /proc/self/fd} exists (Linux) the fd's own link target
+ * decides ({@code /dev/pts/N} and {@code /dev/tty*} are terminals;
+ * pipes, sockets and anything else are not), which is exact per fd;
+ * everywhere else (macOS) the process-wide {@link System#console()}
+ * bit decides. A 1 preserves errno, matching C; a 0 for fd 0-2 sets
+ * ENOTTY. Any other fd answers 0 with EBADF (version 3 routes only
+ * stdio).
  *
- * <p>Each non-seekable query spawns one short-lived POSIX process
- * (argv-style, no shell, bounded wait): milliseconds per call. isatty is
- * asked rarely (Handle setup), and pure Java exposes no per-fd terminal
- * query -- {@code System.console()} is process-wide, and the pinned
- * profile's pure platform (no FFM, no JNI) rules out a native downcall --
- * so the query goes through the POSIX utility. Candidates {@code /bin/test},
- * {@code /usr/bin/test}, then PATH {@code test}; if none runs (unreachable
- * on POSIX), the call faults loudly rather than guess.
+ * <p>Mixed terminal/pipe per-fd accuracy is TARGET-DEFINED: exact on
+ * Linux via {@code /proc}, approximate on macOS via the console bit (a
+ * pty fd without a console answers 0 where C answers 1; a pipe fd with
+ * a console answers 1 where C answers 0). Exotic terminal devices
+ * outside the link-target rule are likewise target-defined. The
+ * position query clears a set interrupt flag around the syscall and
+ * restores it afterwards (DV3F2-1); the during-syscall window is a
+ * target-defined boundary, as for writes.
  */
 public final class DeviceTty {
   private DeviceTty() {}
@@ -42,9 +46,6 @@ public final class DeviceTty {
   private static final FileChannel OUT_CH = new FileOutputStream(FileDescriptor.out).getChannel();
 
   private static final FileChannel ERR_CH = new FileOutputStream(FileDescriptor.err).getChannel();
-
-  /** Where to find POSIX {@code test(1)}: absolute paths first, then PATH. */
-  private static final String[] TEST_CANDIDATES = {"/bin/test", "/usr/bin/test", "test"};
 
   /**
    * @param fd file descriptor
@@ -60,7 +61,7 @@ public final class DeviceTty {
       DeviceErrno.set(DeviceErrno.ENOTTY);
       return 0L;
     }
-    if (ttyTest(fd)) {
+    if (terminal(fd)) {
       return 1L;
     }
     DeviceErrno.set(DeviceErrno.ENOTTY);
@@ -99,43 +100,42 @@ public final class DeviceTty {
   }
 
   /**
-   * Ask POSIX {@code test -t N} about fd N with inherited stdio: the child
-   * shares this process's fds 0-2, so exit 0 means fd N is a terminal.
-   * {@code test -t} reads and writes nothing. Each candidate binary is
-   * tried in order; a spawn failure moves to the next.
-   *
-   * @return true when fd N is a terminal
-   * @throws IllegalStateException when no candidate runs, the wait times
-   *     out, or the calling thread is interrupted (the interrupt flag is
-   *     restored first)
+   * Whether a non-seekable fd (terminal or pipe) is a terminal. Where
+   * {@code /proc/self/fd} exists the fd's own link target decides
+   * (exact per fd); otherwise the process-wide console bit decides
+   * (approximate in mixed cases). No subprocess, no PATH lookup.
    */
-  static boolean ttyTest(long fd) {
-    String arg = Long.toString(fd);
-    IOException last = null;
-    for (String test : TEST_CANDIDATES) {
-      Process p;
-      try {
-        p = new ProcessBuilder(test, "-t", arg).inheritIO().start();
-      } catch (IOException ex) {
-        last = ex;
-        continue;
-      }
-      try {
-        if (!p.waitFor(60L, TimeUnit.SECONDS)) {
-          p.destroyForcibly();
-          throw fault("test(1) timed out on fd " + fd);
-        }
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        p.destroyForcibly();
-        throw fault("interrupted probing fd " + fd);
-      }
-      return p.exitValue() == 0;
+  static boolean terminal(long fd) {
+    Boolean proc = procTerminal(fd);
+    if (proc != null) {
+      return proc.booleanValue();
     }
-    throw fault("no POSIX test(1) runs: " + last);
+    return System.console() != null;
   }
 
-  private static IllegalStateException fault(String why) {
-    return new IllegalStateException("REFUSED: " + why);
+  /**
+   * The {@code /proc/self/fd} answer for fd N, or null when
+   * {@code /proc} is absent, unreadable or denied (the caller falls
+   * back to the console bit). Never faults.
+   */
+  static Boolean procTerminal(long fd) {
+    String target;
+    try {
+      target = Files.readSymbolicLink(Path.of("/proc/self/fd/" + fd)).toString();
+    } catch (IOException | SecurityException ex) {
+      return null;
+    }
+    return Boolean.valueOf(terminalTarget(target));
+  }
+
+  /**
+   * Whether a {@code /proc/self/fd} link target is a terminal device:
+   * pty slaves ({@code /dev/pts/N}) and {@code /dev/tty*} (the
+   * controlling terminal, virtual consoles, serial lines) are; pipes
+   * ({@code pipe:[ino]}), sockets and anything else are not. Exotic
+   * terminal devices outside this rule are target-defined.
+   */
+  static boolean terminalTarget(String target) {
+    return target.startsWith("/dev/pts/") || target.startsWith("/dev/tty");
   }
 }

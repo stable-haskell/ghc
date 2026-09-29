@@ -60,6 +60,7 @@ public final class DeviceCheck {
     tty();
     ttyFiles();
     ttyInterrupt();
+    ttyProcVectors();
     poll();
     locale();
     threads();
@@ -473,6 +474,45 @@ public final class DeviceCheck {
     check("isatty: set flag still answers, fd not lost",
         f.rc == 0 && expect.equals(f.stdout()) && "".equals(f.stderr()),
         "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
+  }
+
+  // ---- isatty /proc branch (DV3F2-2) ----
+
+  private static void ttyProcVectors() {
+    // The /proc link-target classifier (the Linux branch), pinned
+    // in-process on every platform: pty slaves and /dev/tty* are
+    // terminals; pipes, sockets and anything else are not.
+    String[][] vectors = {
+      {"/dev/pts/3", "1"},
+      {"/dev/pts/12", "1"},
+      {"/dev/tty", "1"},
+      {"/dev/tty1", "1"},
+      {"/dev/ttyS0", "1"},
+      {"/dev/ttyUSB0", "1"},
+      {"pipe:[12345]", "0"},
+      {"socket:[678]", "0"},
+      {"/dev/null", "0"},
+      {"/dev/ptmx", "0"},
+      {"/tmp/device-v3-isatty-out123.txt", "0"},
+      {"", "0"},
+    };
+    StringBuilder bad = new StringBuilder();
+    for (String[] v : vectors) {
+      boolean want = "1".equals(v[1]);
+      boolean got = DeviceTty.terminalTarget(v[0]);
+      if (got != want) {
+        bad.append("[").append(v[0]).append("->").append(got).append("]");
+      }
+    }
+    check("isatty: /proc link-target classifier vectors", bad.length() == 0, bad.toString());
+    // Branch selection mirrors /proc presence: an answer where
+    // /proc/self/fd exists (Linux), a clean decline (null, console
+    // fallback) where it does not (macOS). Never a fault.
+    boolean expectProc = Files.isDirectory(Path.of("/proc/self/fd"));
+    Boolean got = DeviceTty.procTerminal(1L);
+    check("isatty: /proc branch engages only where /proc exists",
+        (got != null) == expectProc,
+        "expectProc=" + expectProc + " got=" + got);
   }
 
   // ---- fdReady ----
