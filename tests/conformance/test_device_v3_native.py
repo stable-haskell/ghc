@@ -495,34 +495,45 @@ class WriteDifferential(DifferentialBase):
             os.close(w)
             os.close(r)
 
-    def run_stdout_empty_nonblocking(self, argv: list[str], env) -> tuple[int, bytes]:
-        """Stdout into an empty nonblocking pipe; returns (rc, stderr bytes).
+    def run_stdout_empty_nonblocking(self, argv: list[str], env) -> tuple[int, bytes, bytes]:
+        """Stdout into an empty nonblocking pipe; returns (rc, stderr, drained stdout).
 
         Two fixed writes larger than half the pipe capacity force the
         second write to be accepted partially: the call reports a short
         count, not -1. The probes report each (ret, errno) on stderr,
-        which is captured.
+        which is captured; the pipe itself is drained after exit so the
+        test can prove the accepted bytes arrived exactly once.
         """
         r, w = os.pipe()
         os.set_blocking(w, False)
         try:
-            proc = subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=w,
-                stderr=subprocess.PIPE,
-                env=env,
-                close_fds=True,
-            )
             try:
-                _, err = proc.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                _, err = proc.communicate()
-                raise AssertionError(f"timed out: {argv}")
-            return proc.returncode, err
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=w,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    close_fds=True,
+                )
+                try:
+                    _, err = proc.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    _, err = proc.communicate()
+                    raise AssertionError(f"timed out: {argv}")
+                rc = proc.returncode
+            finally:
+                os.close(w)
+            # The child has exited and our write end is closed: drain to EOF.
+            data = b""
+            while True:
+                chunk = os.read(r, 65536)
+                if not chunk:
+                    break
+                data += chunk
+            return rc, err, data
         finally:
-            os.close(w)
             os.close(r)
 
     def test_partial_write_short_count_matches(self) -> None:
@@ -531,7 +542,10 @@ class WriteDifferential(DifferentialBase):
         # write(2) returns the short count 25536 with errno preserved
         # (EBADF from the bad-first write), and Java must report exactly
         # that. Returning -1 would make the Haskell retry layer re-send
-        # the whole buffer, duplicating the accepted bytes.
+        # the whole buffer, duplicating the accepted bytes. Pipe
+        # capacity 65536 and the exact want bytes are measured on
+        # Darwin; the Linux re-measure is owed with the strerror/EDQUOT
+        # items (see the fix3 evidence notes).
         want = b"call=0 ret=40000 errno=9\ncall=1 ret=25536 errno=9\n"
         for level in LEVELS:
             with self.subTest(level=level):
@@ -539,11 +553,16 @@ class WriteDifferential(DifferentialBase):
                 java = [self.java, "-Xmx1g", "-cp", self.cp,
                         "ghcjvm.rts.DeviceCheck", "probe", "write-partial"]
                 env = self.runner.env()
-                nrc, nerr = self.run_stdout_empty_nonblocking(native, env)
-                jrc, jerr = self.run_stdout_empty_nonblocking(java, env)
+                nrc, nerr, ndata = self.run_stdout_empty_nonblocking(native, env)
+                jrc, jerr, jdata = self.run_stdout_empty_nonblocking(java, env)
                 self.assertEqual((nrc, jrc), (0, 0))
                 self.assertEqual(jerr, nerr)
                 self.assertEqual(nerr, want)
+                # End-to-end no-duplication: the pipe holds exactly the
+                # sum of the reported counts (40000 + 25536), all 'x'
+                # (both probes fill with 120), on both sides.
+                self.assertEqual(ndata, b"x" * (40000 + 25536))
+                self.assertEqual(jdata, ndata)
 
     def test_broken_pipe_errno_matches(self) -> None:
         # DV-2: a write into a readerless pipe is EPIPE (32) natively;
