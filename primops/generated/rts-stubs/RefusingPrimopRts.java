@@ -300,7 +300,6 @@ public final class RefusingPrimopRts {
     s.add("myThreadId#");
     s.add("labelThread#");
     s.add("isCurrentThreadBound#");
-    s.add("noDuplicate#");
     s.add("threadLabel#");
     s.add("threadStatus#");
     s.add("listThreads#");
