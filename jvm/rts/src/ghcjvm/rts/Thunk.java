@@ -421,9 +421,30 @@ public final class Thunk implements Blocker {
       // W7-2: entering a suspended stack claims an update on this thunk
       // first (GHC stg_AP_STACK entry pushes an update frame). The resumed
       // computation runs above the UPDATE frame, so completing it updates
-      // this thunk with the value and a second force shares it instead of
-      // faulting "ApStack entered twice".
+      // this thunk with the value and a second force shares it.
+      //
+      // R3-4: claim the thunk first (GHC Apply.cmm:686-698 blackholes
+      // AP_STACK on entry), so two fibers cannot run its frames twice. A
+      // lost CAS means another fiber claimed or published first: retry
+      // enter (park on its black hole, or share the new payload).
+      if (!STATE.compareAndSet(this, INDIRECTION, BLACKHOLE)) {
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
+      owner = f;
+      if (payload != ap) {
+        // ABA: a publish landed between our state read and the won CAS,
+        // so the snapshot is stale. Restore the current payload and
+        // retry; the spurious claim costs at most a spurious park.
+        Object current = payload;
+        publish(current);
+        f.r[0] = this;
+        return Abi.ENTER;
+      }
       if (!f.reserve(0, 2)) {
+        // No room for the UPDATE frame: un-claim, leaving the intact
+        // suspension for a fiber with room (the overflow still raises).
+        publish(ap);
         return f.reserveFailed();
       }
       f.pushR(this);
