@@ -282,6 +282,7 @@ public final class Primops {
       case "retry#" -> i == 1;
       case "catchRetry#" -> i == 1;
       case "readTVar#", "readTVarIO#" -> i == 1;
+      case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
       default -> false;
     };
   }
@@ -870,6 +871,10 @@ public final class Primops {
     // n_caps == 1 fast path is exactly this no-op). Lives under the current
     // hand block per D13.
     registerNoDuplicateFamily();
+    // TAGTOENUM-CODE TC-3 (census rank 3): tagToEnum# (Int# -> a) lowers in
+    // Codegen through the op's result_tycon (ADR 0017); the Spec emitter
+    // throws. Lives under the current hand block per D13, migrate later.
+    registerTagToEnumFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -2411,5 +2416,25 @@ public final class Primops {
           // Zero-width in and out: the slot arrays are empty and there is
           // nothing to move. The barrier is the ordered application itself.
         }));
+  }
+
+  /**
+   * TAGTOENUM-CODE TC-3: {@code tagToEnum#} ({@code Int# -> a}, saturated
+   * shape (1, 1)). The argument is the zero-indexed tag; the single result
+   * carries representative {@link Rep#LIFTED} for the table's bare {@code a}
+   * ({@link #resultRepPoly}, so admission checks non-void only): every
+   * producer-written site is the lifted enumeration value (ADR 0017 D2),
+   * and caller/callee consistency still refuses a wrong-lane consumer.
+   * Lowering is Codegen-owned (resolve {@code result_tycon} through the
+   * {@code tycons}/{@code constructors} tables, bounds-check, jump-table to
+   * the constructor with {@code tag == t+1}, raise on out-of-range), so the
+   * Spec emitter throws.
+   */
+  private static void registerTagToEnumFamily() {
+    Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("tagToEnum# primop must be emitted by Codegen");
+    };
+    SPECS.put("tagToEnum#", new Spec(1, 1,
+        List.of(Rep.INT), List.of(Rep.LIFTED), codegenOwned));
   }
 }
