@@ -13,7 +13,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -54,8 +56,10 @@ public final class DeviceCheck {
     write();
     writeNative();
     writeErrnos();
+    writeInterrupt();
     tty();
     ttyFiles();
+    ttyInterrupt();
     poll();
     locale();
     threads();
@@ -403,6 +407,23 @@ public final class DeviceCheck {
         "rc=" + p.exitValue() + " err=" + quoted(report));
   }
 
+  // ---- write under a set interrupt flag (DV3F2-1) ----
+
+  private static void writeInterrupt() throws Exception {
+    // The RTS's own fdReady EINTR path leaves the interrupt flag SET
+    // (DevicePoll re-asserts it), and the next write on that thread must
+    // still land its bytes: both writes on the interrupted thread land
+    // (w1/w2), the flag is restored (flag=1), and a later write on
+    // another thread still succeeds (main-w3) -- the fd is not lost for
+    // the whole process. Markers and report share captured fd 1.
+    Forked f = fork(ForkStdin.EMPTY_PIPE, "probe", "write-interrupt");
+    String expectOut = "i1\ni2\ni3\n";
+    String expectErr = "ready=-1 errno=4 w1=3 e1=4 w2=3 e2=4 flag=1 main-w3=3 main-e3=0\n";
+    check("write: interrupted thread still writes (PollThenWrite w1/w2/main-w3)",
+        f.rc == 0 && expectOut.equals(f.stdout()) && expectErr.equals(f.stderr()),
+        "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
+  }
+
   // ---- isatty ----
 
   private static void tty() throws Exception {
@@ -437,6 +458,21 @@ public final class DeviceCheck {
       Files.deleteIfExists(outFile);
       Files.deleteIfExists(errFile);
     }
+  }
+
+  // ---- isatty under a set interrupt flag (DV3F2-1) ----
+
+  private static void ttyInterrupt() throws Exception {
+    // A set interrupt flag must not corrupt the tty query or lose fd 0:
+    // the first answer (flag set) is correct, the flag is restored
+    // (flag=1), the second answer (flag cleared) agrees, and a data
+    // pipe still observes its bytes afterwards (ready=1 proves fd 0 is
+    // intact, not replaced by /dev/null).
+    Forked f = fork(ForkStdin.DATA_PIPE, "probe", "isatty-interrupt");
+    String expect = "r0=0 e0=25 flag=1 r0b=0 e0b=25 ready=1\n";
+    check("isatty: set flag still answers, fd not lost",
+        f.rc == 0 && expect.equals(f.stdout()) && "".equals(f.stderr()),
+        "rc=" + f.rc + " out=" + quoted(f.stdout()) + " err=" + quoted(f.stderr()));
   }
 
   // ---- fdReady ----
@@ -788,7 +824,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|isatty|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|isatty|isatty-interrupt|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -796,7 +832,9 @@ public final class DeviceCheck {
       case "write-native" -> probeWriteNative();
       case "write-broken" -> probeWriteBroken();
       case "write-partial" -> probeWritePartial();
+      case "write-interrupt" -> probeWriteInterrupt();
       case "isatty" -> probeIsatty();
+      case "isatty-interrupt" -> probeIsattyInterrupt();
       case "fdready" -> probeFdready();
       case "fdready-interrupt" -> probeFdreadyInterrupt();
       case "locale" -> probeLocale();
@@ -887,6 +925,83 @@ public final class DeviceCheck {
     } finally {
       seg.close();
     }
+  }
+
+  /**
+   * The reviewer's PollThenWrite shape (DV3F2-1): a waiter runs the
+   * fdReady EINTR path (which leaves the interrupt flag SET), then
+   * writes twice on the same still-interrupted thread; main writes a
+   * third time. Markers go to fd 1; the report goes to stderr (fd 1 is
+   * the pipe under test, so the report cannot go there) and names
+   * (ready, errno), w1/w2 with their errnos, whether the flag survived
+   * (flag=1), and main-w3. stdin is an empty live pipe, so the fdReady
+   * wait blocks until the interrupt. Capture-then-print, like the
+   * write-broken and write-partial probes.
+   */
+  private static void probeWriteInterrupt() throws Exception {
+    AtomicReference<long[]> ready = new AtomicReference<>();
+    AtomicLong w1 = new AtomicLong(-99L);
+    AtomicLong w2 = new AtomicLong(-99L);
+    AtomicInteger e1 = new AtomicInteger(-99);
+    AtomicInteger e2 = new AtomicInteger(-99);
+    AtomicBoolean flag = new AtomicBoolean(false);
+    Thread waiter = new Thread(() -> {
+      long r = DevicePoll.ready(0L, 0L, -1L, 0L);
+      ready.set(new long[] {r, DeviceErrno.get()});
+      Addr a1 = Addr.staticBytes(new byte[] {'i', '1', '\n'});
+      w1.set(DeviceWrite.write(1L, a1, 3L));
+      e1.set(DeviceErrno.get());
+      Addr a2 = Addr.staticBytes(new byte[] {'i', '2', '\n'});
+      w2.set(DeviceWrite.write(1L, a2, 3L));
+      e2.set(DeviceErrno.get());
+      flag.set(Thread.currentThread().isInterrupted());
+    });
+    waiter.start();
+    Thread.sleep(200);
+    waiter.interrupt();
+    waiter.join(5000);
+    long[] got = ready.get();
+    Addr a3 = Addr.staticBytes(new byte[] {'i', '3', '\n'});
+    long w3 = DeviceWrite.write(1L, a3, 3L);
+    int e3 = DeviceErrno.get();
+    System.err.println("ready=" + got[0] + " errno=" + got[1]
+        + " w1=" + w1.get() + " e1=" + e1.get()
+        + " w2=" + w2.get() + " e2=" + e2.get()
+        + " flag=" + (flag.get() ? 1 : 0)
+        + " main-w3=" + w3 + " main-e3=" + e3);
+    System.err.flush();
+  }
+
+  /**
+   * Set-flag tty query (DV3F2-1): with the interrupt flag set, isatty(0)
+   * must still answer correctly and leave the flag set (restored); after
+   * clearing, the query must agree (the fd was not lost); and a
+   * read-poll must still see the data pipe's bytes (ready=1). stdin is
+   * a data pipe, so the correct answer is 0 with ENOTTY either way.
+   */
+  private static void probeIsattyInterrupt() throws Exception {
+    AtomicLong r0 = new AtomicLong(-99L);
+    AtomicInteger e0 = new AtomicInteger(-99);
+    AtomicBoolean flag = new AtomicBoolean(false);
+    AtomicLong r0b = new AtomicLong(-99L);
+    AtomicInteger e0b = new AtomicInteger(-99);
+    AtomicLong ready = new AtomicLong(-99L);
+    Thread worker = new Thread(() -> {
+      Thread.currentThread().interrupt();
+      r0.set(DeviceTty.isatty(0L));
+      e0.set(DeviceErrno.get());
+      flag.set(Thread.currentThread().isInterrupted());
+      Thread.interrupted();
+      r0b.set(DeviceTty.isatty(0L));
+      e0b.set(DeviceErrno.get());
+      ready.set(DevicePoll.ready(0L, 0L, 0L, 0L));
+    });
+    worker.start();
+    worker.join(5000);
+    System.out.println("r0=" + r0.get() + " e0=" + e0.get()
+        + " flag=" + (flag.get() ? 1 : 0)
+        + " r0b=" + r0b.get() + " e0b=" + e0b.get()
+        + " ready=" + ready.get());
   }
 
   /**
