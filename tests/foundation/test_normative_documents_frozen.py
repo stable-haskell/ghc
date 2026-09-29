@@ -110,6 +110,10 @@ NORMATIVE_FILES = (
     "goals/0023-unify-rts-wait-wake-ownership.md",
     "docs/testing/GOAL-0024-FREEZE.md",
     "goals/0024-primop-abi-block-resume-and-families.md",
+    # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands.
+    "goals/0025-xunit-cross-unit-linking.md",
+    # 2026-09-29: Goal 0026 (OD-B: rest of XUNIT, draft), pinned the day it lands.
+    "goals/0026-xunit-build-abi-roots-prim-routing.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -185,7 +189,15 @@ NORMATIVE_DOCS = {
     # master was red from e5bb6921 until this pin. Going forward a
     # batch that adds or changes a normative document re-pins it in
     # the same batch, and make check is quoted after the last commit.
-    "docs/adr/0016-amend-0012-s8-scc-linking.md": "7d84450bd71c9c58",
+    # 2026-09-29: Erratum 1 (EV-2 XS-OD-3 normative with q9/q12, EV-5
+    # ADR 0013 §1 naming, EV-3 CafRegistry decision, EV-6 fill rule).
+    # Purely additive section; nothing above it changed. Recomputed,
+    # never copied. Was 7d84450bd71c9c58.
+    # 2026-09-29: EV-GOVERNANCE-FIX revision (EG-6/EG-7/EG-8/EG-10/EG-12):
+    # E1.3 lifetime FACTs, Option 1 test seam, ONLY-while classification,
+    # target-defined labels. Still additive above the erratum. Recomputed,
+    # never copied. Was 1ddcc6a466b8e68e.
+    "docs/adr/0016-amend-0012-s8-scc-linking.md": "f304b2218b0dbe2d",
     # 2026-09-29: W1.7-R3 thunk-semantics note (verdict
     # coord/verdicts/W1.7-R3-bdef12d9.md; OD-A batch). Accepted-ADR
     # change reviewed by W1.7-R3-189bff0a-REVIEW.md + the verdict's
@@ -383,6 +395,16 @@ NORMATIVE_DOCS = {
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
     "goals/0003-jstg-v1-specification-and-validator.md": "fe032c5308694c4b",
+    # 2026-09-29: Goal 0025 (EV-4: XUNIT linking), pinned the day it lands
+    # (status active; criteria as written). Recomputed, never copied.
+    # 2026-09-29: EV-GOVERNANCE-FIX revision (EG-1/EG-3/EG-4/EG-5/EG-11,
+    # OD-A/OD-B): narrowed to linking mechanics, AC8 X-statics tests,
+    # Hello milestone AC15, OD-A batch landing. Recomputed, never copied.
+    # Was 28bd7aa41c9b17d4.
+    "goals/0025-xunit-cross-unit-linking.md": "9b29042f502edcf1",
+    # 2026-09-29: Goal 0026 (OD-B follow-on draft; status draft), pinned
+    # the day it lands. Recomputed, never copied.
+    "goals/0026-xunit-build-abi-roots-prim-routing.md": "d91a3c1ab31408aa",
 }
 
 
