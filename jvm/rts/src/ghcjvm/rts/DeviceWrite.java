@@ -67,11 +67,14 @@ public final class DeviceWrite {
    * TopHandler exits 0 silently on an EPIPE stdout error, so the mapping
    * must get this case right. "Resource temporarily unavailable" is EAGAIN:
    * the Haskell layer ({@code throwErrnoIfMinus1RetryMayBlock}) waits and
-   * retries, so the shim returns -1 without blocking. A closed stream is
-   * EBADF, matching a native write to a closed fd. Anything unrecognized
-   * defaults to EPIPE: on live stdio that is the overwhelmingly common
-   * failure (a reader that went away), and XU-D3 admits it because it
-   * matches a real platform for exactly this wiring.
+   * retries, so the shim returns -1 without blocking. "Input/output error"
+   * is EIO: a pty hangup reports errno 5 natively, and mapping it to EPIPE
+   * would wrongly trigger the silent-exit rule. EINVAL, ENXIO, EFBIG and
+   * EDQUOT map likewise, with both C-locale strerror texts where Darwin
+   * and Linux differ. A closed stream is EBADF, matching a native write to
+   * a closed fd. Anything unrecognized defaults to EIO: EPIPE is the one
+   * errno with a silent-exit side effect in GHC's TopHandler, so no
+   * failure may default to it; EIO is always reported.
    */
   static int errnoFor(IOException ex) {
     String m = ex.getMessage();
@@ -84,10 +87,25 @@ public final class DeviceWrite {
     if ("Resource temporarily unavailable".equals(m)) {
       return DeviceErrno.EAGAIN;
     }
+    if ("Input/output error".equals(m)) {
+      return DeviceErrno.EIO;
+    }
+    if ("Invalid argument".equals(m)) {
+      return DeviceErrno.EINVAL;
+    }
+    if ("No such device or address".equals(m) || "Device not configured".equals(m)) {
+      return DeviceErrno.ENXIO;
+    }
+    if ("File too large".equals(m)) {
+      return DeviceErrno.EFBIG;
+    }
+    if ("Disk quota exceeded".equals(m) || "Disc quota exceeded".equals(m)) {
+      return DeviceErrno.EDQUOT;
+    }
     if ("Stream Closed".equals(m) || "Bad file descriptor".equals(m)) {
       return DeviceErrno.EBADF;
     }
-    return DeviceErrno.EPIPE;
+    return DeviceErrno.EIO;
   }
 
   private static byte[] payload(Object addr, long count) {

@@ -35,11 +35,30 @@ public final class DeviceErrno {
   /** No space left on device (28 on Linux and Darwin). */
   public static final int ENOSPC = 28;
 
+  /** Input/output error (5 on Linux and Darwin). A pty hangup reports this natively. */
+  public static final int EIO = 5;
+
+  /** Invalid argument (22 on Linux and Darwin). */
+  public static final int EINVAL = 22;
+
+  /** No such device or address (6 on Linux and Darwin). */
+  public static final int ENXIO = 6;
+
+  /** File too large (27 on Linux and Darwin). */
+  public static final int EFBIG = 27;
+
   /** Try again: 11 on Linux, 35 on Darwin (selected from {@code os.name}). */
   public static final int EAGAIN = eagain();
 
   private static int eagain() {
     return System.getProperty("os.name", "").startsWith("Mac") ? 35 : 11;
+  }
+
+  /** Disk quota exceeded: 122 on Linux, 69 on Darwin (selected from {@code os.name}). */
+  public static final int EDQUOT = edquot();
+
+  private static int edquot() {
+    return System.getProperty("os.name", "").startsWith("Mac") ? 69 : 122;
   }
 
   /** The calling host thread's cell, used when no fiber is bound. */
