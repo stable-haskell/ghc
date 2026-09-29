@@ -97,12 +97,14 @@ tests into faults or silent wrong code:
   `Pap.enterSaturated`, else faults `catch# io PAP is not saturated`
   (`:2148`). Its bare-`Info` branch (`:2160-2165`) enters any
   FUNCTION `Info` directly today; under VD-1 it goes through
-  `Apply.applyVoid` with a formal-arity-==-1 check.
+  `Apply.applyVoid`, which takes the void step on formal arity 1
+  and enters-then-applies-void on formal arity 0 (the `\r []`
+  action, like THUNK — ADR 0018 §3).
 - `Stm.enterNullaryAction` (`Stm.java:65-78`), used by
   `AtomicallyFrame:105`, `AtomicallyResume:46` and
   `CatchRetryFrame:85`: same `enterSaturated` rule, and the same
   bare-`Info` branch obligation (`Stm.java:73-75` — through
-  `Apply.applyVoid` with a formal-arity-==-1 check).
+  `Apply.applyVoid`, same formal-1/formal-0 rule).
 - Value constructors that feed those consumers: local all-void
   function values get `arityLeft = 0` (`Codegen.java:914-915`), and
   top-level all-void functions used as values get `Pap.ofFunction`
@@ -124,8 +126,11 @@ may construct or accept a zero-`arityLeft` value. The invariant is
 structural: the `Pap` constructor faults unless `arityLeft >= 1`
 (`Pap.java:83` accepts `>= 0` today). Formal arity 0 on a FUNCTION
 `Info` means "entered, never a value" (`<ap_stack>`,
-`<catch-handler>`, `\r []` tops); `Pap.ofFunction`/`asPap` and
-`applyVoid` fault on it. The Linker cross-checks `Info` formal
+`\r []` tops); `Pap.ofFunction`/`asPap` fault on it, while
+`applyVoid` enters it and then applies the void (like THUNK —
+ADR 0018 §3). `<catch-handler>` is formal arity 1, not 0: it
+takes the exception in `r[0]` (`Codegen.java:2207-2209`,
+`refArgs = 1`). The Linker cross-checks `Info` formal
 arity against the manifest export `arity` (entry `:211`, imports
 `:292-299`), guarding the cross-module path (ADR 0018 §1).
 
@@ -430,8 +435,8 @@ oracle/commands as VD-4; `-O0`, `-O1`, and `-O0
 
 | Probe | Native shape | JSTG shape pin |
 |---|---|---|
-| `ek` | known saturated call `k n realWorld#` (-O0 verified; -O1 folds past recognition, value still 7) — no PAP awaits a void | `VEk.jstg.json`: `p n = k n` is a PAP awaiting only voids; `go q = q void#` delivers the void step |
-| `pu` | eta-expanded local FUN `{n} \r [void] k n void#` (all three flag configs) — not an undersaturated PAP | `VPu.jstg.json`: `pu n = k n` is genuinely undersaturated; `go q = q void#` delivers the void step |
+| `ek` | known saturated call `k n realWorld#` (-O0 verified; -O1 folds past recognition, value still 7) — no PAP awaits a void | `VEk.jstg.json`: `p n = k n` is an undersaturated known call returning a void-only PAP; `go q = q void#` delivers the void step |
+| `pu` | eta-expanded local FUN `{n} \r [void] k n void#` (all three flag configs) — not an undersaturated PAP | `VPu.jstg.json`: the same shape as `VEk` (`pu n = k n` undersaturated, `go` completes it) — the two fixtures pin one shape with different provenance (native control vs constructor exercise) |
 
 `ek`/`pu` stay as native value controls (VD-4). `pu` additionally
 exercises the all-void local function value constructor
@@ -444,9 +449,11 @@ JVM test composes them in two harness steps — evaluate the
 builder, feed the PAP to `go`) because a strict let-bound PAP is
 not a backend-admittable shape (`let` binds thunks, fun-values,
 known functions, and constructors only) and `case`+`DEFAULT` on
-lifted is an unexercised path. The fixtures are schema-valid
-against `schemas/jstg-v2.schema.json`; S4 admits them (same
-caveat as `VQ.jstg.json`, prior READY OQ3).
+lifted is an unexercised path. The fixtures are committed in
+canonical rendering (`jstg2.canonical.rendering`) and validate
+as committed (`python3 -m jstg2`, exit 0); S4 admits them (same
+caveat as `VQ.jstg.json`, prior READY OQ3) and canonicalizes any
+regenerated fixture before `jstg2`/reader admission.
 
 Required of the code WP, for `ek` and `pu`: (a) the JVM matches
 the native value (7) AND the fixture shape assertion (`(pu n)` /

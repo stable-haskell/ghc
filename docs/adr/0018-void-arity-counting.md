@@ -2,7 +2,7 @@
 # ADR 0018: Void-arity counting (runtime arity counts every post-unarise formal)
 
 - **Status:** Draft (VR-2; not accepted — the governor commissions the
-  adversarial review of this text off the revision READY, which counts
+  adversarial review of this text off the delta READY, which counts
   as its event review per OD-A; do not mark Accepted here)
 - **Date:** 2026-09-29
 - **Goal:** Goal 0005 void-argument application (post-DNI)
@@ -27,7 +27,8 @@
   tagToEnum ADR owns 0017
   (`docs/adr/0017-tagtoenum-result-tycon.md`, verdict
   `TAGTOENUM-ADR-32dcdfb8.md` "ACCEPT → INTEGRATE"). ADR numbers
-  are governor-owned; 0018 is the next free number on this base.
+  are governor-owned; 0018 is the next free number after the accepted,
+  not-yet-landed 0017.
 
 ## Context
 
@@ -86,8 +87,9 @@ all three shapes. The void-formal predicate is single and shared
 - Async exceptions meet the void frame exactly as GHC's
   `raiseAsync` meets a frozen `stg_ap_v` frame: above an update
   frame, the void frame is captured into the `ApStack` with an
-  empty payload and replayed when the thunk is re-entered; below
-  the catching `CatchFrame`, it is discarded. S1 proves it with
+  empty payload and replayed when the thunk is re-entered; above
+  the catching `CatchFrame` with no intervening update frame, it
+  is discarded. S1 proves it with
   a `throwTo`-while-void-frame-pending test on the deterministic
   scheduler: `throwTo` is delivered while a void frame sits on
   the stack inside a thunk evaluation, the thunk is then
@@ -105,12 +107,15 @@ all three shapes. The void-formal predicate is single and shared
   `enterSaturated` is retired or made a fault.
 - **Formal arity 0 means "entered, never a value".** A FUNCTION
   `Info` with formal arity 0 — RTS-internal `<ap_stack>`
-  (`ApStack.java:21`), `<catch-handler>` (`Codegen.java:2207`),
-  any `\r []` top-level closure (emitted `Info` is FUNCTION kind
-  per `Codegen.java:312`, since `Admission.isThunkShape` makes
-  only updatable/single-entry nullary closures thunks) — is
-  entered directly, never wrapped by `Pap.ofFunction`/`asPap`
-  and never given to `applyVoid`, which fault on it.
+  (`ApStack.java:21`), any `\r []` top-level closure (emitted
+  `Info` is FUNCTION kind per `Codegen.java:312`, since
+  `Admission.isThunkShape` makes only updatable/single-entry
+  nullary closures thunks) — is entered directly, never wrapped
+  by `Pap.ofFunction`/`asPap`, which fault on it. `applyVoid`
+  treats it like THUNK (§3: push the void frame, then ENTER).
+  `<catch-handler>` (`Codegen.java:2207-2209`) is NOT in this
+  class: it takes the exception in `r[0]` (`refArgs = 1`), so
+  the §8 default rule gives it formal arity 1.
 - **The Linker cross-checks formal arity against the manifest.**
   The entry check (`Linker.java:211`) and the import check
   (`:292-299`), which already compare manifest `arity`, also
@@ -168,9 +173,12 @@ for the void-arity count.
 
 ### 3. Void-step semantics per target kind (`stg_ap_v`)
 
-- PAP or FUNCTION: decrement `arityLeft` by exactly one; enter at 0.
-- THUNK or blackhole: push the void frame, then ENTER (the lane
-  thunk path unchanged — `Apply.enterThenApply*`).
+- PAP or FUNCTION with formal arity ≥ 1: decrement `arityLeft`
+  by exactly one; enter at 0.
+- THUNK or blackhole, or FUNCTION with formal arity 0: push the
+  void frame, then ENTER (the lane thunk path unchanged —
+  `Apply.enterThenApply*`; the formal-0 FUNCTION case is the
+  `\r []` action, entered like GHC's `stg_ap_v` on a THUNK).
 - Anything else: the named fault (target-defined, §6).
 
 Blackhole semantics (block, or `NonTermination` on self-loop) belong
@@ -274,7 +282,12 @@ frozen pins (`test_normative_documents_frozen.py:170`
 keeps its 8-argument signature with the formal arity defaulting
 to `wordArgs + refArgs` (the lanes sum) — today's tests keep
 today's meaning. A new explicit-arity overload (name chosen by
-S1) carries void-bearing functions from codegen. A 0-lane
+S1) carries void-bearing functions from codegen. S1 codegen
+uses ONLY the explicit-arity overload for FUNCTION `Info`s — a
+compiler test or grep gate proves no codegen site uses the
+defaulting overload — so the lanes-sum default is test-only and
+no missed codegen site can silently keep the lanes-only count.
+A 0-lane
 FUNCTION `Info` defaults to formal arity 0, which means
 "entered, never a value" (R-7): tests that enter such `Info`s
 directly are unaffected; tests that wrap them via
@@ -297,6 +310,11 @@ the frozen dict in `tests/foundation/test_normative_documents_frozen.py`
 with a recomputed digest (`_normalise` + `sha256[:16]`, never
 copied), in the same commit (precedent: 0016 "a batch that adds
 or changes a normative document re-pins it in the same batch").
+The acceptance lands as an OD-A batch item: the shared
+review-state test move to the batch tag, the same-batch
+`review-*` tag, and the quoted-green `make check-report` on the
+complete batch before the tag (TAGTOENUM precedent: verdict
+`TAGTOENUM-ADR-32dcdfb8.md`).
 
 ## Consequences
 
@@ -324,7 +342,7 @@ or changes a normative document re-pins it in the same batch").
 
 ## Acceptance checklist (operator / reviewer)
 
-- [ ] Adversarial review of this text completed off the revision
+- [ ] Adversarial review of this text completed off the delta
       READY (event review per OD-A); findings folded or recorded.
 - [ ] Count rule names the RepArity scale with the tuple edge
       cases (§1–§2 unambiguous).
