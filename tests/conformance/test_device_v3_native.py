@@ -360,6 +360,8 @@ class Runner:
                 raise AssertionError(f"gated timed out: {argv}")
             rest = proc.stderr.read()
         finally:
+            proc.stdout.close()
+            proc.stderr.close()
             os.close(master)
         return rc, gate, out, rest
 
