@@ -95,6 +95,19 @@
     },
     "notes": {
       "type": "string"
+    },
+    "target_defined": {
+      "type": "object",
+      "description": "Behaviors this target defines where native GHC is undefined or differs (INV-TEST-002): each key names one behavior with its observable class and message. JSTG-V2 V6.6 points here for tagToEnum# out-of-range tags.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["exception", "message"],
+        "properties": {
+          "exception": {"type": "string"},
+          "message": {"type": "string"}
+        }
+      }
     }
   }
 }
