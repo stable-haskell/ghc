@@ -1135,12 +1135,10 @@ public final class Primops {
    * so the Spec emitters throw.
    */
   private static void registerDataToTagFamily() {
-    Emitter codegenOwned = (cb, a, r) -> {
-      throw new IllegalStateException("dataToTag primop must be emitted by Codegen");
-    };
+    Map<String, Emitter> e = new TagFamily().emitters();
     SPECS.put("dataToTagSmall#", new Spec(1, 1,
-        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+        List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "dataToTagSmall#")));
     SPECS.put("dataToTagLarge#", new Spec(1, 1,
-        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+        List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "dataToTagLarge#")));
   }
 }

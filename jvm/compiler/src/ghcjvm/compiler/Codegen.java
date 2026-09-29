@@ -1550,7 +1550,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 12 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 13 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -1567,6 +1567,7 @@ final class Codegen {
         new MVarFamily(),
         new SizedFamily(),
         new StmFamily(),
+        new TagFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {
       for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {
@@ -1642,9 +1643,7 @@ final class Codegen {
     @Override
     public int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
         throws Failure {
-      throw new AssertionError(
-          "dataToTagReturnBlock is not implemented on this branch "
-              + "(HELLO-DATATAG adds the delegate; no handler calls it)");
+      return Codegen.this.dataToTagReturnBlock(name, k, saved, m);
     }
   }
 
@@ -1665,12 +1664,6 @@ final class Codegen {
     Handler h = HANDLERS.get(op.op().name());
     if (h != null) {
       h.lower(op, k, m, ctx);
-      return;
-    }
-    // HELLO dataToTag family: Codegen-owned ENTER + tag read (H3/DTW5).
-    if ("dataToTagSmall#".equals(op.op().name())
-        || "dataToTagLarge#".equals(op.op().name())) {
-      emitDataToTag(op, k, m);
       return;
     }
     int[] argSlots = new int[spec.argSlots()];
@@ -1720,65 +1713,6 @@ final class Codegen {
         32 + argSlots.length * 8 + resultSlots.length * 8);
     spec.emitter().emit(m.cb, argSlots, resultSlots);
     deliver(results, k, m);
-  }
-
-  /**
-   * {@code dataToTagSmall#} / {@code dataToTagLarge#}: evaluate the argument
-   * with ENTER (native H3: each primop evaluates it, like {@code cgIdApp}),
-   * then read the zero-indexed constructor tag in the return block. The JVM
-   * target has no pointer tagging, so both names share this lowering (DTW5:
-   * small differs from large only where the target supports pointer tagging
-   * and the index does not fit). Already-evaluated constructors RETURN
-   * through the same block: the dispatcher returns non-thunk ENTER targets
-   * as-is.
-   */
-  private void emitDataToTag(OpE op, Cont k, Method m) throws Failure {
-    String name = op.op().name();
-    Val target = argVal(op.args().get(0), m);
-    if (!target.ref() || target.local() == null) {
-      throw new Failure(name + " expects a reference-lane argument local");
-    }
-    ClassLimits.requireMethodCode(owner == null ? name : owner.pretty(), 256);
-    List<Ident> saved = List.copyOf(freeCont(k, m));
-    int returnLabel = dataToTagReturnBlock(name, k, saved, m);
-    int[] savedLanes = laneCountsOfIdents(saved, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.ldc(savedLanes[0]);
-    cb.ldc(savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-    Label ok = cb.newLabel();
-    cb.ifne(ok);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok);
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (!l.ref()) {
-        cb.aload(1);
-        cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
-      }
-    }
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (l.ref()) {
-        cb.aload(1);
-        cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-      }
-    }
-    cb.aload(1);
-    infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-    cb.aload(1);
-    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-    cb.ldc(0);
-    load(target, cb);
-    cb.aastore();
-    cb.ldc(Abi.ENTER);
-    cb.ireturn();
   }
 
   /**
