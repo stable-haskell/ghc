@@ -17,8 +17,13 @@ from committed fixtures by the pinned oracle. No network is involved.
 
 One documented version-3 boundary is asserted as an explicit (native,
 java) pair, marked BOUNDARY: read-poll of an EOF stdin (/dev/null answers
-0 on Java where C answers 1). isatty keeps no boundary: every fd is
-queried per fd, and the three-fd matrix agrees exactly.
+0 on Java where C answers 1). isatty per-fd accuracy in mixed
+terminal/pipe cases is TARGET-DEFINED by the operator decision of
+2026-09-29 (heuristic, no subprocess): exact on Linux via
+/proc/self/fd link targets, approximate on macOS via the process-wide
+System.console() bit after the exact seekability probe. Mixed-case
+differentials pin both sides and classify the divergence
+target-defined, not a failure (INV-TEST-002).
 """
 
 from __future__ import annotations
@@ -42,6 +47,11 @@ FIXTURES = ROOT / "tests" / "conformance" / "device_v3"
 
 LEVELS = ("-O0", "-O1")
 LOCALE_ENVS = ("C.UTF-8", "C", "POSIX", "en_US.UTF-8", "en_SG.ISO8859-1", "en_US.US-ASCII", None)
+
+# The Java heuristic consults /proc/self/fd link targets where they exist
+# (Linux: exact per fd) and falls back to the process-wide
+# System.console() bit elsewhere (macOS: approximate in mixed cases).
+HAS_PROC_FD = Path("/proc/self/fd").is_dir()
 
 
 def load_module(name: str, path: Path):
@@ -697,8 +707,12 @@ class IsattyDifferential(DifferentialBase):
                     nout, b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n"
                 )
 
-    # The three-fd matrix: (stdin, stdout, stderr) wirings, each cell
-    # byte-identical between native and Java on both levels.
+    # The three-fd matrix: (stdin, stdout, stderr) wirings. On Linux
+    # (/proc) every wiring is exact; on macOS the console heuristic is
+    # exact only where no pty/pipe mix survives the seekability probe,
+    # and the mixed wirings are TARGET-DEFINED (operator decision
+    # 2026-09-29): both sides pinned, the divergence documented, not a
+    # failure.
     MATRIX_WIRINGS = (
         ("pty", "pty", "pipe"),  # DVF-1: pty stdio, piped stderr
         ("pipe", "pty", "pty"),
@@ -710,9 +724,69 @@ class IsattyDifferential(DifferentialBase):
         ("pty", "pty", "file"),
     )
 
+    # macOS-exact wirings: no pty/pipe mix on non-seekable fds.
+    DARWIN_EXACT_WIRINGS = (
+        ("pipe", "pipe", "pipe"),
+        ("pty", "pty", "file"),  # console bit 1; fd 2 is a seekable file
+    )
+
+    # TARGET-DEFINED on macOS (operator decision 2026-09-29): mixed
+    # terminal/pipe wirings where the process-wide console bit cannot be
+    # right for every fd. The comment names the divergent cells.
+    DARWIN_TD_WIRINGS = (
+        ("pty", "pty", "pipe"),  # fd 2: Java 1 (console) vs native 0
+        ("pipe", "pty", "pty"),  # fd 1,2: Java 0 (no console) vs native 1
+        ("pty", "pipe", "pty"),  # fd 0,2: Java 0 (no console) vs native 1
+        ("file", "pty", "pty"),  # fd 1,2: Java 0 (no console) vs native 1
+        ("pty", "file", "pipe"),  # fd 0: Java 0 (no console) vs native 1
+        ("null", "pty", "pipe"),  # fd 1: Java 0 (no console) vs native 1
+    )
+
+    # Pinned (native, java) reports for the macOS target-defined wirings.
+    # fd 99 is 0/EBADF on both; errno chains through the probe order
+    # (a 1 preserves, a 0 sets ENOTTY), so the pins encode the chaining.
+    DARWIN_TD_REPORTS = {
+        ("pty", "pty", "pipe"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=1 errno=9\n",
+        ),
+        ("pipe", "pty", "pty"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        ),
+        ("pty", "pipe", "pty"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=1 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        ),
+        ("file", "pty", "pty"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        ),
+        ("pty", "file", "pipe"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        ),
+        ("null", "pty", "pipe"): (
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=0 errno=25\n",
+            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+        ),
+    }
+
     def test_isatty_three_fd_matrix_matches(self) -> None:
+        # Exact cells: byte-identical native-vs-Java on both levels. On
+        # Linux (/proc) the whole matrix is exact; on macOS only the
+        # unmixed wirings. The partition pins guard the split itself.
+        self.assertEqual(len(self.MATRIX_WIRINGS), 8)
+        self.assertEqual(
+            set(self.MATRIX_WIRINGS),
+            set(self.DARWIN_EXACT_WIRINGS) | set(self.DARWIN_TD_WIRINGS),
+        )
+        self.assertEqual(
+            set(self.DARWIN_EXACT_WIRINGS) & set(self.DARWIN_TD_WIRINGS), set()
+        )
+        wirings = self.MATRIX_WIRINGS if HAS_PROC_FD else self.DARWIN_EXACT_WIRINGS
         for level in LEVELS:
-            for wiring in self.MATRIX_WIRINGS:
+            for wiring in wirings:
                 with self.subTest(level=level, wiring=wiring):
                     stdin, stdout, stderr = wiring
                     env = self.runner.env()
@@ -728,20 +802,44 @@ class IsattyDifferential(DifferentialBase):
                     self.assertEqual(jrep, nrep)
                     if nerr is not None:
                         self.assertEqual(jerr, nerr)
+
+    def test_isatty_three_fd_matrix_target_defined(self) -> None:
+        # TARGET-DEFINED on macOS (operator decision 2026-09-29): the
+        # console bit cannot be right for every fd in these wirings, so
+        # both sides are pinned and the divergence is documented, not a
+        # failure. Empty on Linux (/proc is exact): the count pin
+        # documents that per platform.
+        td = () if HAS_PROC_FD else self.DARWIN_TD_WIRINGS
+        self.assertEqual(len(td), 0 if HAS_PROC_FD else 6)
+        for level in LEVELS:
+            for wiring in td:
+                with self.subTest(level=level, wiring=wiring):
+                    stdin, stdout, stderr = wiring
+                    env = self.runner.env()
+                    nrc, nrep, nerr, _ = self.runner.run_matrix(
+                        [str(self.progs[("ProbeTty", level)])], stdin, stdout, stderr, env=env
+                    )
+                    jrc, jrep, jerr, _ = self.runner.run_matrix(
+                        [self.java, "-Xmx1g", "-cp", self.cp,
+                         "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+                        stdin, stdout, stderr, env=env,
+                    )
+                    self.assertEqual((nrc, jrc), (0, 0))
+                    want_n, want_j = self.DARWIN_TD_REPORTS[wiring]
+                    self.assertEqual(nrep, want_n)
+                    self.assertEqual(jrep, want_j)
+                    if nerr is not None:
+                        self.assertEqual(jerr, nerr)
                     if wiring == ("pty", "pty", "pipe") and level == "-O1":
-                        self.assertEqual(
-                            nrep,
-                            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\n"
-                            b"fd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n",
-                        )
+                        # The DVF-1 cell: the pipes stay empty on both sides.
                         self.assertEqual(nerr, b"")
 
-    def test_pty_stdout_redirected_matches(self) -> None:
-        # Pty stdin/stderr, stdout to a file: the report goes to the file
-        # on both sides and the pty stays silent. Every cell matches
-        # exactly (fd 1 is a file: 0; the pty fds answer per fd and
-        # preserve errno like C). The old console-only code answered 0
-        # for the pty cells here.
+    def test_pty_stdout_redirected_target_defined(self) -> None:
+        # TARGET-DEFINED on macOS (operator decision 2026-09-29): pty
+        # stdin/stderr, stdout to a file. The report goes to the file on
+        # both sides and the pty stays silent. stdout is not a tty, so
+        # there is no console and Java answers 0 for the pty fds where C
+        # answers 1. Exact on Linux via /proc. Both sides pinned.
         env = self.runner.env()
         argv_native = [str(self.progs[("ProbeTty", "-O1")])]
         argv_java = [self.java, "-Xmx1g", "-cp", self.cp,
@@ -751,17 +849,25 @@ class IsattyDifferential(DifferentialBase):
         self.assertEqual((nrc, jrc), (0, 0))
         self.assertEqual(npty, b"")
         self.assertEqual(jpty, b"")
-        self.assertEqual(jrep, nrep)
-        self.assertEqual(
-            nrep,
-            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=1 errno=25\n",
-        )
+        if HAS_PROC_FD:
+            self.assertEqual(jrep, nrep)
+        else:
+            self.assertEqual(
+                nrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=1 errno=25\n",
+            )
+            self.assertEqual(
+                jrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+            )
 
-    def test_pty_stdin_devnull_matches(self) -> None:
-        # Stdin from /dev/null, stdout and stderr on a pty. The /dev/null
-        # cell (fd 0) matches, and the pty cells answer per fd now: all
-        # four cells byte-identical. The old console-only code answered 0
-        # for the pty cells here.
+    def test_pty_stdin_devnull_target_defined(self) -> None:
+        # TARGET-DEFINED on macOS (operator decision 2026-09-29): stdin
+        # from /dev/null, stdout and stderr on a pty. The /dev/null cell
+        # (fd 0) matches exactly via the seekability probe; stdin is not
+        # a tty, so there is no console and Java answers 0 for the pty
+        # fds where C answers 1. Exact on Linux via /proc. Both sides
+        # pinned.
         env = self.runner.env()
         nrc, nrep, _, _ = self.runner.run_matrix(
             [str(self.progs[("ProbeTty", "-O1")])], "null", "pty", "pty", env=env
@@ -772,17 +878,24 @@ class IsattyDifferential(DifferentialBase):
             "null", "pty", "pty", env=env,
         )
         self.assertEqual((nrc, jrc), (0, 0))
-        self.assertEqual(jrep, nrep)
-        self.assertEqual(
-            nrep,
-            b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n",
-        )
+        if HAS_PROC_FD:
+            self.assertEqual(jrep, nrep)
+        else:
+            self.assertEqual(
+                nrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=1 errno=25\nfd=2 ret=1 errno=25\n",
+            )
+            self.assertEqual(
+                jrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+            )
 
-    def test_mixed_redirection_matches(self) -> None:
-        # Stdin on a pty, stdout and stderr on pipes. C answers per fd
-        # (fd 0 is a tty); Java asks per fd too now, so the report is
-        # byte-identical and both pipes stay empty. The old console-only
-        # code answered 0 for fd 0 here (stdout redirected: no console).
+    def test_mixed_redirection_target_defined(self) -> None:
+        # TARGET-DEFINED on macOS (operator decision 2026-09-29): stdin
+        # on a pty, stdout and stderr on pipes. C answers per fd (fd 0
+        # is a tty); stdout is redirected, so there is no console and
+        # Java answers 0 for fd 0. Both pipes stay empty. Exact on Linux
+        # via /proc. Both sides pinned.
         env = self.runner.env()
         nrc, nrep, nerr, _ = self.runner.run_matrix(
             [str(self.progs[("ProbeTty", "-O1")])], "pty", "pipe", "pipe", env=env
@@ -795,11 +908,17 @@ class IsattyDifferential(DifferentialBase):
         self.assertEqual((nrc, jrc), (0, 0))
         self.assertEqual(nerr, b"")
         self.assertEqual(jerr, b"")
-        self.assertEqual(jrep, nrep)
-        self.assertEqual(
-            nrep,
-            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
-        )
+        if HAS_PROC_FD:
+            self.assertEqual(jrep, nrep)
+        else:
+            self.assertEqual(
+                nrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+            )
+            self.assertEqual(
+                jrep,
+                b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
+            )
 
 class FdReadyDifferential(DifferentialBase):
     SHARED = ("read-fd0-poll", "write-fd1-poll", "write-fd2-poll", "read-fd0-wait100")
