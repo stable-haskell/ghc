@@ -1113,11 +1113,11 @@ final class Codegen {
         m.cb.ldc(Abi.RETURN);
         m.cb.ireturn();
         m.cb.labelBinding(doEnter);
+        m.cb.pop();
         m.cb.aload(1);
         m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-        m.cb.swap();
-        m.cb.iconst_0();
-        m.cb.swap();
+        m.cb.ldc(0);
+        m.cb.aload(l.slot());
         m.cb.aastore();
         m.cb.ldc(Abi.ENTER);
         m.cb.ireturn();
@@ -1150,11 +1150,11 @@ final class Codegen {
         m.cb.ldc(Abi.RETURN);
         m.cb.ireturn();
         m.cb.labelBinding(doEnter);
+        m.cb.pop();
         m.cb.aload(1);
         m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-        m.cb.swap();
-        m.cb.iconst_0();
-        m.cb.swap();
+        m.cb.ldc(0);
+        m.cb.aload(l.slot());
         m.cb.aastore();
         m.cb.ldc(Abi.ENTER);
         m.cb.ireturn();
@@ -2128,11 +2128,11 @@ final class Codegen {
     cb.ireturn();
 
     cb.labelBinding(thunk);
+    cb.pop();
     cb.aload(1);
     cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-    cb.swap(); // Object[], thunk
-    cb.iconst_0();
-    cb.swap(); // Object[], 0, thunk
+    cb.ldc(0);
+    cb.aload(targetSlot);
     cb.aastore();
     cb.ldc(Abi.ENTER);
     cb.ireturn();
