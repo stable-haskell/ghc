@@ -427,6 +427,18 @@ public final class Thunk implements Blocker {
       // AP_STACK on entry), so two fibers cannot run its frames twice. A
       // lost CAS means another fiber claimed or published first: retry
       // enter (park on its black hole, or share the new payload).
+      //
+      // R3F-7: reserve the whole chunk plus the UPDATE frame before the
+      // claim (GHC Apply.cmm:683 STK_CHK_ENTER precedes the blackholing
+      // CAS). A mid-restore overflow would unwind through already-restored
+      // frames, letting a restored catch handle StackOverflow inside the
+      // resumed computation; failing here raises at entry with the
+      // suspension intact. The post-claim 2-slot UPDATE reserve below is
+      // kept: it is infallible on a fresh snapshot and preserves R3-4's
+      // un-claim path.
+      if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2)) {
+        return f.reserveFailed();
+      }
       if (!STATE.compareAndSet(this, INDIRECTION, BLACKHOLE)) {
         f.r[0] = this;
         return Abi.ENTER;

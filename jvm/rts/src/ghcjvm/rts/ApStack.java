@@ -29,6 +29,31 @@ public final class ApStack {
     return frames.size();
   }
 
+  /**
+   * Total word slots needed to restore every captured frame (R3F-7: the
+   * whole chunk is reserved before the blackholing claim, GHC
+   * {@code Apply.cmm:683}).
+   */
+  int wordsToRestore() {
+    int total = 0;
+    for (FrameSnap snap : frames) {
+      total += snap.words.length;
+    }
+    return total;
+  }
+
+  /**
+   * Total reference slots needed to restore every captured frame, including
+   * one Info slot per frame (R3F-7).
+   */
+  int refsToRestore() {
+    int total = 0;
+    for (FrameSnap snap : frames) {
+      total += snap.refs.length + 1;
+    }
+    return total;
+  }
+
   /** One explicit frame's slots under its Info. */
   public static final class FrameSnap {
     public final Info info;
