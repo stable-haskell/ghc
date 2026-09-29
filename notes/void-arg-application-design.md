@@ -292,6 +292,60 @@ quoted value AND the quoted effect timing.
 | `tv` (unboxed tuple of voids formal = one void) | `tv=7,1` | same | void-only tuple formal counts 1 (VD-1) | `7,1` |
 | `iv` (void interleaved between lanes, unknown caller) | `iv=12,1` | same | void between lanes | `12,1` |
 
+## VD-4b: Emitted-arity record and the arity-2 `k3` pin (VN-6)
+
+At default flags the `iu` probe does not pin the shape it claims:
+with the state hack, GHC 9.14 eta-expands `k3 _ _ = inner` to
+**arity 3** at both -O0 and -O1, so natively `u3 k3 n realWorld#`
+builds a PAP waiting for a void rather than returning `inner` as a
+result. The `iu=0,7,1` value is correct in every configuration, but
+the shape "function of arity 2 whose *result* is an action" is
+reachable from source only with non-default flags or in
+hand-authored JSTG. Emitted arities below are VERIFIED-BY-EXECUTION
+(`-ddump-cmm -ddump-to-file`, same oracle/commands as VD-4):
+
+| Function (type) | Info `arity` (-O0 = -O1) | `fun_type` |
+|---|---|---|
+| `k :: Int -> State# -> Int#` | 2 | ARG_P (5) |
+| `k2v :: Int -> State# -> State# -> …` | 3 | ARG_P |
+| `kt :: Int -> (# State#, State# #) -> …` | **2** (tuple of voids = 1) | ARG_P |
+| `kv :: Int -> State# -> Int -> …` | 3 | ARG_PP (15) |
+| `kl :: State# -> Int -> …` | 2 | ARG_P |
+| `inner :: State# -> …` | 1 | ARG_NONE (3) |
+| `k3` (`_ _ = inner`, default flags) | 3 | ARG_P |
+
+Arity is identical at -O0 and -O1 for every probe function. GHC
+keeps two separate facts: the arity counts voids, the argument
+pattern omits them.
+
+The `pick` variant (`k3 x _ = pick x`, `pick` NOINLINE;
+`notes/evidence/void-arg/VoidProbe914-pick.hs`) forces the
+arity-2 shape at -O0 only:
+
+| Flags | -O0 `k3` arity | -O1 `k3` arity |
+|---|---|---|
+| default | 3 | 3 |
+| `-fno-state-hack -fno-do-lambda-eta-expansion` | **2** | 3 |
+
+Values are unchanged in every case (`iu=0,7,1` in all three
+builds; all other rows identical too).
+
+Required of the code WP, for `iu` and `ifk`:
+
+- (a) a JSTG-level probe whose `k3` has exactly 2 formals:
+  `notes/evidence/void-arg/VQ.jstg.json` (`k3`: formals `x`
+  (reps `int`), `s` (reps `[]`); `inner`: 1 void formal; `u3`:
+  3 formals; `entry n = u3 k3 n void#`; profile
+  `stable-ghc-9.14`, `jstg-2.0-draft`). The JVM must return the
+  action unrun on this fixture.
+- (b) the native differential at -O0 with `-fno-state-hack
+  -fno-do-lambda-eta-expansion` (arity 2, `iu=0,7,1`).
+- (c) for every probe, a record of the arity GHC actually
+  emitted (this section is that record for the current probes).
+
+Otherwise a lowering that re-enters results could pass every
+native row.
+
 ## VD-5: CF8-1 (`pu` CCE, `gu` 7)
 
 CF8-1 (`CODEGEN-FAILCLOSED-8488dae3-REVIEW.md`, pre-existing HIGH) is
