@@ -1,6 +1,6 @@
 --- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
 +++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
-@@ -62,11 +62,12 @@
+@@ -70,19 +70,20 @@
      byte[] bytes = payload(addr, count);
      if (bytes.length == 0) {
        // A zero write accepts nothing and fails nowhere: C returns 0 with
@@ -11,6 +11,14 @@
 +    // MUTANT: device-write-route-fd2 -- route fd 2 to stdout (DeviceCheck).
 +    FileChannel dst = fd == 1L ? OUT : OUT;
      int written;
+     // A set interrupt flag would make this interruptible-channel write
+     // throw ClosedByInterruptException and CLOSE the channel, destroying
+     // the fd for the whole process (DV3F2-1). Clear the flag around the
+     // single write(2) and restore it afterwards: the bytes still land,
+     // the short count still reports, and the interruption is not
+     // swallowed. Only an interrupt landing DURING the syscall still
+     // kills the channel (target-defined boundary, see the class note).
+     boolean wasInterrupted = Thread.interrupted();
      try {
        synchronized (dst) {
          written = dst.write(ByteBuffer.wrap(bytes));

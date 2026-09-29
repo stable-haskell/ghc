@@ -78,13 +78,23 @@ public final class DeviceTty {
    * Whether the descriptor supports a position query. Terminals and pipes
    * throw ({@code ESPIPE}); regular files and {@code /dev/null} answer.
    * A position query never moves the offset.
+   *
+   * <p>A set interrupt flag is cleared around the query and restored
+   * afterwards (DV3F2-1): without that, the flag would close the channel
+   * and lose the fd for the whole process. The during-syscall window is
+   * a target-defined boundary, as for writes.
    */
   static boolean seekable(FileChannel ch) {
+    boolean wasInterrupted = Thread.interrupted();
     try {
       ch.position();
       return true;
     } catch (IOException ex) {
       return false;
+    } finally {
+      if (wasInterrupted) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 

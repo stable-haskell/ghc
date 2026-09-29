@@ -34,6 +34,14 @@ import java.util.Arrays;
  * STATIC nor NATIVE, or a count past the payload/segment, is a loud
  * fault. A write that would block the host thread (full blocking pipe)
  * is a version-3 boundary: Hello writes less than pipe capacity.
+ *
+ * <p>A set interrupt flag does not fail the write: it is cleared around
+ * the single {@code write(2)} and restored afterwards, so the RTS's own
+ * fdReady EINTR path (which re-asserts the flag) cannot poison the next
+ * write, and the interruption itself is not swallowed. An interrupt that
+ * lands DURING the syscall still closes the channel and loses the fd
+ * for the whole process; that residual window is a target-defined
+ * boundary (see the allowlist row).
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
@@ -67,6 +75,14 @@ public final class DeviceWrite {
     }
     FileChannel dst = fd == 1L ? OUT : ERR;
     int written;
+    // A set interrupt flag would make this interruptible-channel write
+    // throw ClosedByInterruptException and CLOSE the channel, destroying
+    // the fd for the whole process (DV3F2-1). Clear the flag around the
+    // single write(2) and restore it afterwards: the bytes still land,
+    // the short count still reports, and the interruption is not
+    // swallowed. Only an interrupt landing DURING the syscall still
+    // kills the channel (target-defined boundary, see the class note).
+    boolean wasInterrupted = Thread.interrupted();
     try {
       synchronized (dst) {
         written = dst.write(ByteBuffer.wrap(bytes));
@@ -74,6 +90,10 @@ public final class DeviceWrite {
     } catch (IOException ex) {
       DeviceErrno.set(errnoFor(ex));
       return -1L;
+    } finally {
+      if (wasInterrupted) {
+        Thread.currentThread().interrupt();
+      }
     }
     if (written == 0) {
       // The host accepted nothing on a nonblocking-full pipe: C write(2)
