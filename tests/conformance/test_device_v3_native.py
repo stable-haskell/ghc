@@ -76,6 +76,14 @@ def build_root() -> Path:
     return ROOT / ".build"
 
 
+def _close_stderr_before_exec() -> None:
+    """preexec_fn for run_pty_stderr_closed: close fd 2 in the child."""
+    try:
+        os.close(2)
+    except OSError:
+        pass
+
+
 class Runner:
     """Argv-style bounded runs with a sanitized environment."""
 
@@ -137,6 +145,53 @@ class Runner:
         except subprocess.TimeoutExpired:
             proc.kill()
             raise AssertionError(f"pty timed out: {argv}")
+        return rc, out.replace(b"\r\n", b"\n")
+
+    def run_pty_stderr_closed(
+        self, argv: list[str], env=None, timeout: int = 60
+    ) -> tuple[int, bytes]:
+        """Run with stdin/stdout on one pty and fd 2 closed before exec.
+
+        Mirrors run_pty, except stderr is closed in the child (via
+        preexec_fn, after the stdio wiring, before exec) instead of
+        sharing the pty: the probes report on stdout, so closing fd 2
+        loses nothing. CR/LF normalised. Returns (rc, pty bytes).
+        """
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave,
+            stdout=slave,
+            stderr=subprocess.PIPE,
+            env=env if env is not None else self.env(),
+            close_fds=True,
+            preexec_fn=_close_stderr_before_exec,
+        )
+        os.close(slave)
+        assert proc.stderr is not None
+        try:
+            out = b""
+            try:
+                while True:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out += chunk
+            finally:
+                os.close(master)
+            try:
+                rc = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise AssertionError(f"pty timed out: {argv}")
+            rest = proc.stderr.read()
+        finally:
+            proc.stderr.close()
+        if rest != b"":
+            raise AssertionError(f"child stderr not empty: {rest!r}")
         return rc, out.replace(b"\r\n", b"\n")
 
     def run_pty_wiring(
@@ -1014,6 +1069,30 @@ class IsattyDifferential(DifferentialBase):
                 jrep,
                 b"fd=99 ret=0 errno=9\nfd=0 ret=0 errno=25\nfd=1 ret=0 errno=25\nfd=2 ret=0 errno=25\n",
             )
+
+    def test_stderr_closed_before_exec_target_defined(self) -> None:
+        # TARGET-DEFINED (DV4-1): fd 2 closed before exec. The JVM
+        # reuses the freed descriptor at startup (observed on the
+        # pinned Temurin: lib/modules, a regular file), so the
+        # seekability probe succeeds and isatty(2) answers 0 with
+        # ENOTTY, where raw C answers 0 with EBADF. Both commands and
+        # outputs are quoted in
+        # oracle/0000/evidence/2026-09-29-device-v3-dv41/EVIDENCE.md
+        # (C: fd=2 ret=0 errno=9; Java: fd=2 ret=0 errno=25; write(1)
+        # with fd 1 closed matches at -1/EBADF on both sides). The
+        # GHC oracle probe cannot show the C side of this shape: the
+        # threaded RTS itself claims fd 2 at startup (same evidence
+        # file) — so this pins the Java report only. fd 0/1 on the
+        # pty prove the wiring is otherwise live.
+        jrc, jout = self.runner.run_pty_stderr_closed(
+            [self.java, "-Xmx1g", "-cp", self.cp,
+             "ghcjvm.rts.DeviceCheck", "probe", "isatty"]
+        )
+        self.assertEqual(jrc, 0)
+        self.assertEqual(
+            jout,
+            b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n",
+        )
 
 class FdReadyDifferential(DifferentialBase):
     SHARED = ("read-fd0-poll", "write-fd1-poll", "write-fd2-poll", "read-fd0-wait100")
