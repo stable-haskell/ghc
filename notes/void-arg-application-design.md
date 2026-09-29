@@ -234,8 +234,9 @@ step on the resulting function value (the `stg_ap_v` analogue). With VD-1
 counting, that value is always the *unentered* function: `k` applied to
 `x` is a PAP with one void outstanding, and the void step saturates and
 enters it. Return-point convention: the void step returns directly to the
-unknown call's own continuation. Any void actual not consumed by an immediate `Apply.applyVoid`
-call still materializes its marker-only APPLY frame on the
+unknown call's own continuation. Any void actual not consumed by
+an immediate `Apply.applyVoid` call still materializes its
+marker-only APPLY frame on the
 explicit stack (VD-1c) — the frame exists and is required by
 INV-STACK-002/003; it carries no payload, and it *is* the
 pending void state, so INV-STACK-003 holds because that state
@@ -576,7 +577,7 @@ ADR §8, and 0012/0013 stay byte-identical with frozen pins
 unchanged), settles VD-1 counting
 + VA-4 multi-void + the OQ scope below, and authorizes the RTS_ABI
 bump. Draft: `docs/adr/0018-void-arity-counting.md` (VR-2, this
-branch; renumbered from 0017 by the VOID-ARG delta R-1 -- the
+branch; renumbered from 0017 by the VOID-ARG delta R-1 — the
 accepted tagToEnum ADR owns 0017). No accepted ADR changes
 besides the refinement; no JSTG change and no `jstg_abi` bump.
 
