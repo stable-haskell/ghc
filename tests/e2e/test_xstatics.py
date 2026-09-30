@@ -50,11 +50,18 @@ def oracle_ghc() -> Path:
     return Path(path) / "bin" / "ghc"
 
 
-def compile_program(work: Path, sources: list[Path], level: str) -> tuple[subprocess.CompletedProcess, Path, Path]:
-    """Frontend then compiler. Returns the compiler's result, the JAR path and the document directory."""
+def compile_program(work: Path, sources: list[Path], level: str,
+                    extra: tuple[Path, ...] = ()) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    """Frontend then compiler. Returns the compiler's result, the JAR path and the document directory.
+
+    `extra` files (e.g. an `.hs-boot`) are staged beside the sources but are
+    not passed as frontend targets.
+    """
     src, docs = work / "src", work / "jstg"
     src.mkdir(parents=True)
     for s in sources:
+        shutil.copy(s, src / s.name)
+    for s in extra:
         shutil.copy(s, src / s.name)
     fe = procgroup.run([str(FRONTEND), "--jstg-out", str(docs), level, "-no-link", "-outputdir", str(work / "ghc"),
                          *[s.name for s in sources]], cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
@@ -392,6 +399,40 @@ class TamperNegatives(unittest.TestCase):
             self.assertEqual(r.returncode, 3, r.stderr)
             self.assertIn("cyclic top-level constructors: D.b", r.stderr)
             self.assertEqual(r.stdout, "")
+
+
+class GenuineCrossModuleCycle(unittest.TestCase):
+    """XF-1: a genuine cross-module constructor cycle (hs-boot) stays refused.
+
+    SCC-D3 under XS-OD-2: intra-module cycles link, but a cycle with a
+    cross-module edge stays refused as target-defined behaviour. Unlike
+    TamperNegatives.test_cross_module_constructor_cycle_stays_refused,
+    which forges the edge by editing manifests, Q18 is genuine GHC
+    sources (D <-> E via E.hs-boot): the pinned oracle builds and runs
+    it (7/7), while the JVM refuses it at link at both levels. This is
+    the counted cyclic-constructor negative replacing retired N05Cycle;
+    the standing total (REFUSALS + 1) is pinned by
+    test_execution.StandingNegativeTotal.
+    """
+
+    SOURCES = [FIXTURES / "Q18" / "D.hs", FIXTURES / "Q18" / "E.hs"]
+    BOOT = (FIXTURES / "Q18" / "E.hs-boot",)
+
+    def test_native_builds_and_runs_7(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                out = native_output([*self.SOURCES, *self.BOOT, FIXTURES / "Q18" / "Main.hs"], level)
+                self.assertEqual(out, b"7\n")
+
+    def test_jvm_refuses_at_link(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, _ = compile_program(Path(tmp), self.SOURCES, level, extra=self.BOOT)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 3, r.stderr)
+                self.assertIn("cyclic top-level constructors: E.ys", r.stderr)
+                self.assertEqual(r.stdout, "")
 
 
 class ResidualRefusal(unittest.TestCase):

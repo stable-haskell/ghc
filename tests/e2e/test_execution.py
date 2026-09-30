@@ -12,11 +12,15 @@ compiler and link check. The driver has no way to skip the validator.
 - AC8  N03-N04 are refused at link, naming the binding and the reason, and no
        JAR remains; N01Thunk and N02Unknown are admitted under Goal 0006
        (freeze §14 Revisions 3–4); N05Cycle is admitted under XS-OD-2
-       (intra-module constructor cycles link; retired refusal archived
-       above REFUSALS, positive pinned by N05CycleAdmitted); S10Unused
-       links and runs (AC5). The standing negative total stays at three:
-       N03Foreign, N04Base, and the xstatics cross-module cycle refusal
-       (TamperNegatives.test_cross_module_constructor_cycle_stays_refused).
+       (intra-module constructor cycles link; byte-identical archive under
+       oracle/0000/evidence/2026-09-30-xstatics-n05cycle-retired/, positive
+       pinned by N05CycleAdmitted against tool-captured expected outputs,
+       freeze §14 Revision 9); S10Unused links and runs (AC5). The
+       standing negative total stays at three, pinned by
+       StandingNegativeTotal: N03Foreign, N04Base, and the genuine
+       cross-module constructor-cycle refusal (Q18,
+       test_xstatics.GenuineCrossModuleCycle). Tamper-constructed
+       refusals run uncounted.
 - AC9  the generated classes run under -Xverify:all; a missing identity and an
        arity mismatch in a tampered manifest are refused before any block runs.
 - AC10 no generated method writes a static field, or a field of a generated
@@ -182,16 +186,16 @@ class NoAbiTuple(unittest.TestCase):
         self.assertTrue(any("ghcjvm/rts/Con" in a for a in allocations(javap(jar, "hs.main.S07Data"))))
 
 
-# Retired negative N05Cycle (standing-negatives rule, X-STATICS-FIX XC-2).
-# Was refused at link with "cyclic top-level constructors" naming
-# "N05Cycle.ring" (-O0/-O1): ring = Ring 1# ring is a single-module
-# self-loop, exactly the class operator order XS-OD-2 admits (the q4
-# precedent: an ordered flip, not a weakening). The retired refusal
-# texts are preserved in this record and in git history; the corpus
-# program itself is frozen and untouched. Admitted as a
-# positive by N05CycleAdmitted below (native-captured 6/6). Replacement
-# counted negative keeping the total standing at three: the xstatics
-# cross-module constructor-cycle refusal (SCC-D3, TamperNegatives).
+# Retired negative N05Cycle (standing-negatives rule, XF-1; freeze §14
+# Revision 9). Was refused at link with "cyclic top-level constructors"
+# naming "N05Cycle.ring" (-O0/-O1): ring = Ring 1# ring is a single-module
+# self-loop, exactly the class operator order XS-OD-2 admits (an ordered
+# flip, not a weakening). Byte-identical archive (program, OPT, harness,
+# capture record):
+# oracle/0000/evidence/2026-09-30-xstatics-n05cycle-retired/. Admitted as
+# a positive by N05CycleAdmitted below against tool-captured expected
+# outputs. Replacement counted negative: the genuine Q18 cross-module
+# constructor-cycle refusal (test_xstatics.GenuineCrossModuleCycle).
 REFUSALS = {
     "N03Foreign": ("N03Foreign.entry", "foreign operation labs"),
     "N04Base": ("N04Base.entry", "not in the program"),
@@ -215,19 +219,41 @@ class Refusals(unittest.TestCase):
 
 class N05CycleAdmitted(unittest.TestCase):
     def test_admitted_cycle_links_and_matches_native(self) -> None:
-        """N05Cycle (ring = Ring 1# ring) links under XS-OD-2 and prints 6.
+        """N05Cycle (ring = Ring 1# ring) links under XS-OD-2 and matches native.
 
-        Native capture (pinned 9.14 oracle, --make at -O0/-O1, Main harness
-        `main = print (I# (entry 5#))`): 6 at both levels. The corpus
-        program and OPT levels are frozen and untouched; the launch
-        argument 5 is this test's own (N05Cycle has no ARGS file).
+        Expected outputs are tool-captured (pinned oracle,
+        scripts/goal0022_expected.py's native_output at -O0/-O1, harness
+        in the S01Lit shape, ARGS 5) into
+        oracle/0022/expected/N05Cycle-O0.out / -O1.out; the capture record
+        is oracle/0000/evidence/2026-09-30-xstatics-n05cycle-retired/.
+        The corpus program and OPT levels are frozen and untouched.
         """
         for level in (CORPUS / "N05Cycle" / "OPT").read_text(encoding="utf-8").split():
             with self.subTest(level=level):
                 jar = jar_of("N05Cycle", level, self)
                 r = run(jar, "N05Cycle", "5")
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(r.stdout.encode(), b"6\n")
+                self.assertEqual(r.stdout.encode(), (EXPECTED / f"N05Cycle{level}.out").read_bytes())
+
+
+class StandingNegativeTotal(unittest.TestCase):
+    """The counted 0022 negative total stands at three, enforced by one check.
+
+    N03Foreign and N04Base refuse as genuine corpus programs (Refusals);
+    the cyclic-constructor category holds one counted genuine refusal,
+    the Q18 hs-boot cross-module cycle
+    (test_xstatics.GenuineCrossModuleCycle, run here to bind the total).
+    Tamper-constructed refusals (VerificationAndLinking here,
+    TamperNegatives there) run but are not counted.
+    """
+
+    def test_two_refusals_plus_the_genuine_cycle_is_three(self) -> None:
+        self.assertEqual(len(REFUSALS), 2)
+        r = procgroup.run(
+            [sys.executable, "-m", "unittest", "-v", "tests.e2e.test_xstatics.GenuineCrossModuleCycle"],
+            cwd=ROOT, capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(REFUSALS) + 1, 3)
 
 
 class VerificationAndLinking(unittest.TestCase):
