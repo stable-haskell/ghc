@@ -1849,7 +1849,10 @@ final class Codegen {
    * {@code target_defined.tagtoenum_out_of_range} class and message. Scope
    * is the root file + roots gate (a TC-R2 shape step); CP-2 retirement is
    * pending X-statics/X-cycle and linked ghc-internal. TC-R2 and Goal 0026
-   * AC4 stay open.
+   * AC4 stay open. Native GHC raises a {@code SomeException} wrapping
+   * {@code ErrorCall} (ER-1): a {@code SomeException} handler works
+   * natively but faults on the JVM today; the real closure is not linkable
+   * yet, so no {@code SomeException}-shaped payload is fabricated.
    *
    * <p>Table agreement (the named tycon exists, is an enumeration, lists
    * dense tags, every constructor has a descriptor) is the jstg2

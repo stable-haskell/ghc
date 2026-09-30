@@ -108,21 +108,28 @@ public final class RtsExceptions {
   }
 
   /**
-   * The real {@code ErrorCall} for a {@code tagToEnum#} tag outside
+   * Interim {@code ErrorCall} graph for a {@code tagToEnum#} tag outside
    * 0 &le; t &lt; n (ADR 0017 D6), rooted in {@code rts-roots.json} under
-   * {@code tagtoenum-errorcall} (XU-D5: CP-2 retired on this path).
+   * {@code tagtoenum-errorcall}. Scope is the root file + roots gate (a
+   * TC-R2 shape step); CP-2 retirement is pending X-statics/X-cycle and
+   * linked ghc-internal. TC-R2 and Goal 0026 AC4 stay open.
    *
-   * <p>The payload is {@code ErrorCall "tagToEnum: Argument out of range"}
-   * as a genuine closure graph: tag 1 with one lifted field holding the
-   * message {@code String}. Compiled {@code case} code discriminates on
-   * {@code info.tag} and reads fields per the JSTG descriptor, so a typed
-   * handler matches {@code ErrorCall} and observes the message exactly as
-   * for a compiler-built value. Raised through the {@code raise#} protocol
-   * (a {@code "user"} {@link HsException} via {@code Fiber.raise}), so
-   * {@code catch#} observes it; a handler that ignores its argument still
-   * observes "caught", and the top handler renders the profile's {@code
+   * <p>LOUD DISCLOSURE (ER-1): native GHC raises {@code errorCallException
+   * = toException (ErrorCall msg)}, a {@code SomeException} wrapping {@code
+   * ErrorCall}: a {@code SomeException} handler works natively (prints 7)
+   * but faults on the JVM today. The real {@code SomeException} closure is
+   * not linkable yet, so NO {@code SomeException}-shaped payload is
+   * fabricated here; only the direct bare-{@code ErrorCall} field read
+   * observes this graph. Raised through the {@code raise#} protocol (a
+   * {@code "user"} {@link HsException} via {@code Fiber.raise}), so {@code
+   * catch#} observes it; a handler that ignores its argument still observes
+   * "caught", and the top handler renders the profile's {@code
    * target_defined.tagtoenum_out_of_range} class and message byte-equal to
    * the native literal path. The singleton identity is preserved.
+   *
+   * <p>The graph itself is {@code ErrorCall "tagToEnum: Argument out of
+   * range"}: tag 1 with one lifted field holding the message {@code String}
+   * built from the rooted {@code :} / {@code []} / {@code C#} rows.
    */
   public static Con tagToEnumOutOfRange() {
     return TAG_TO_ENUM_OUT_OF_RANGE;
