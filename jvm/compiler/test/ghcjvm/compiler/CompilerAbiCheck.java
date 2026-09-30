@@ -40,6 +40,13 @@ import java.io.InputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.reflect.Field;
 import java.lang.classfile.ClassBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
@@ -53,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 /**
  * W0.8 / W1.10 compiler ABI freeze checks: Spec inventory digest, PR-3 / PR-7,
@@ -104,6 +112,7 @@ public final class CompilerAbiCheck {
     sizedQuotRemDiv0();
     wideCharOffAddrEmitRun();
     sizeLimitPreCheck();
+    classSizeSharding();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
     mVarBlockingNonTailResume();
@@ -1212,6 +1221,303 @@ public final class CompilerAbiCheck {
     } catch (Codegen.Failure f) {
       check("limits: refuse method count",
           f.getMessage().contains("METHODS_COUNT_MAX"), f.getMessage());
+    }
+  }
+
+  /**
+   * S1 (Goal 0024 D6): class-size sharding. Pins the 30 B/block worst-case
+   * bound, the shard-count rule, the fail-closed estimate checks, and the
+   * sharded emission shape on synthetic modules ({@code f_i = i +# 0}, one
+   * block per binding): helper counts, method sizes, infos contents via the
+   * Linker constructor signature, boundary dispatch via link+run, the CS-8
+   * no-imports-read rule, and rebuild-twice identity.
+   */
+  private static void classSizeSharding() {
+    check("shard: SHARD_BLOCKS", ClassLimits.SHARD_BLOCKS == 2000,
+        String.valueOf(ClassLimits.SHARD_BLOCKS));
+    check("shard: RUN_SHARD_BLOCKS", ClassLimits.RUN_SHARD_BLOCKS == 2000,
+        String.valueOf(ClassLimits.RUN_SHARD_BLOCKS));
+    check("shard: INIT_BYTES_PER_BLOCK_MAX", ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 30,
+        String.valueOf(ClassLimits.INIT_BYTES_PER_BLOCK_MAX));
+    check("shard: CAF_BYTES_PER_ENTRY_MAX", ClassLimits.CAF_BYTES_PER_ENTRY_MAX == 29,
+        String.valueOf(ClassLimits.CAF_BYTES_PER_ENTRY_MAX));
+    check("shard: RUN_BYTES_PER_BLOCK_MAX", ClassLimits.RUN_BYTES_PER_BLOCK_MAX == 10,
+        String.valueOf(ClassLimits.RUN_BYTES_PER_BLOCK_MAX));
+    check("shard: 2000 blocks fit 60 KiB",
+        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 60000,
+        "product=" + ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+    check("shard: SHARD_CODE_MAX under JVMS cap",
+        ClassLimits.SHARD_CODE_MAX == 60000 && ClassLimits.SHARD_CODE_MAX < ClassLimits.METHOD_CODE_MAX,
+        "max=" + ClassLimits.SHARD_CODE_MAX);
+    // Provable ceiling 65535/30 = 2184 (the note's "~2180"); 2000 keeps margin.
+    check("shard: worst-case ceiling",
+        ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 2184
+            && ClassLimits.SHARD_BLOCKS < ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX,
+        "ceiling=" + ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+    check("shard: POOL_SAFE", ClassLimits.POOL_SAFE == 60000, String.valueOf(ClassLimits.POOL_SAFE));
+    check("shard: METHODS_SAFE", ClassLimits.METHODS_SAFE == 60000,
+        String.valueOf(ClassLimits.METHODS_SAFE));
+    int[][] counts = {{0, 1}, {1, 1}, {1999, 1}, {2000, 1}, {2001, 2}, {4000, 2}, {4001, 3}, {6000, 3}};
+    for (int[] c : counts) {
+      check("shard: count n=" + c[0],
+          ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS) == c[1]
+              && ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],
+          "got " + ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS));
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$9", 2185, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate drift refuses", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: estimate drift refuses",
+          f.owner() == null && f.getMessage().contains("<module>")
+              && f.getMessage().contains("METHOD_CODE_MAX"),
+          f.getMessage());
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$0", 2000, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate operating point passes", true, "");
+    } catch (Throwable t) {
+      check("shard: estimate operating point passes", false, t.toString());
+    }
+    try {
+      ClassLimits.requireShardCode(null, "initInfos$0", 60001);
+      check("shard: helper backstop refuses", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: helper backstop refuses",
+          f.owner() == null && f.getMessage().contains("SHARD_CODE_MAX"), f.getMessage());
+    }
+    try {
+      ClassLimits.requireStage1Footprint(null, 60001, 10);
+      check("shard: pool trigger names Stage 2", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: pool trigger names Stage 2",
+          f.owner() == null && f.getMessage().contains("Stage 2"), f.getMessage());
+    }
+    try {
+      ClassLimits.requireStage1Footprint(null, 10, 60001);
+      check("shard: methods trigger names Stage 2", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: methods trigger names Stage 2",
+          f.owner() == null && f.getMessage().contains("Stage 2"), f.getMessage());
+    }
+    syntheticShardEmission();
+  }
+
+  /** Synthetic {@code f_i = i +# 0} module: one block per binding, all admitted. */
+  private static Doc shardDoc(int n) {
+    List<Bind> binds = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      Ident f = top("f" + i);
+      Binder dummy = new Binder(local("x" + i), List.of(Rep.INT), false);
+      binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
+          new Closure("reentrant", "none", List.of(), List.of(dummy),
+              new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
+              List.of(Rep.INT))));
+    }
+    return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
+        Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
+  }
+
+  /** Admits and compiles a synthetic module; fails checks (never throws) on refusal. */
+  private static byte[] shardCompile(String tag, Doc doc, List<Verdict> orderOut, String[] manifestOut) {
+    try {
+      Admission admission = new Admission(Map.of("M", doc));
+      Map<String, Verdict> verdicts = new LinkedHashMap<>();
+      List<Verdict> order = new ArrayList<>();
+      for (ghcjvm.compiler.Jstg.Item item : doc.bindings()) {
+        ghcjvm.compiler.Jstg.BindGroup g = (ghcjvm.compiler.Jstg.BindGroup) item;
+        for (Bind b : g.binds()) {
+          Verdict v = admission.admitBind(doc, b);
+          verdicts.put(v.id().key(), v);
+          order.add(v);
+        }
+      }
+      for (Verdict v : order) {
+        if (v.refusal() != null) {
+          check(tag + ": all admitted", false, v.id().pretty() + ": " + v.refusal());
+          return null;
+        }
+      }
+      Codegen cg = new Codegen(admission, doc, verdicts);
+      byte[] bytes = cg.compile();
+      orderOut.addAll(order);
+      manifestOut[0] = cg.manifest(order);
+      return bytes;
+    } catch (Throwable t) {
+      check(tag + ": compiles", false, t.toString());
+      return null;
+    }
+  }
+
+  /** Method name to code_length (-1 when the method has no Code attribute). */
+  private static Map<String, Integer> shardMethods(byte[] bytes) {
+    Map<String, Integer> out = new LinkedHashMap<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      String name = m.methodName().stringValue();
+      int len = -1;
+      Optional<CodeModel> code = m.code();
+      if (code.isPresent() && code.get() instanceof CodeAttribute attr) {
+        len = attr.codeLength();
+      }
+      out.put(name, len);
+    }
+    return out;
+  }
+
+  private static void syntheticShardEmission() {
+    for (int n : new int[] {0, 1, 2000, 2001, 4001}) {
+      String tag = "shard: n=" + n;
+      List<Verdict> order = new ArrayList<>();
+      String[] manifest = new String[1];
+      byte[] bytes = shardCompile(tag, shardDoc(n), order, manifest);
+      if (bytes == null) {
+        continue;
+      }
+      Map<String, Integer> methods = shardMethods(bytes);
+      long blocks = methods.keySet().stream().filter(m -> m.matches("b\\d+")).count();
+      check(tag + ": one block per binding", blocks == n, "blocks=" + blocks);
+      long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
+      long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
+      long runHelpers = methods.keySet().stream().filter(m -> m.startsWith("runRange$")).count();
+      int expectInit = n > ClassLimits.SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS) : 0;
+      int expectRun =
+          n > ClassLimits.RUN_SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS) : 0;
+      check(tag + ": init helper count", initHelpers == expectInit, "helpers=" + initHelpers);
+      check(tag + ": run helper count", runHelpers == expectRun, "helpers=" + runHelpers);
+      check(tag + ": no CAF helpers without CAF uses", cafHelpers == 0, "helpers=" + cafHelpers);
+      boolean sizesOk = true;
+      String sizeDetail = "";
+      for (Map.Entry<String, Integer> e : methods.entrySet()) {
+        int cap = e.getKey().startsWith("initInfos$") ? ClassLimits.SHARD_CODE_MAX : ClassLimits.METHOD_CODE_MAX;
+        if (e.getValue() > cap) {
+          sizesOk = false;
+          sizeDetail = e.getKey() + "=" + e.getValue();
+        }
+      }
+      check(tag + ": every method within cap", sizesOk, sizeDetail);
+      if (n > ClassLimits.SHARD_BLOCKS) {
+        check(tag + ": sharded <init> is a dispatcher",
+            methods.get("<init>") != null && methods.get("<init>") <= 512, "<init>=" + methods.get("<init>"));
+        check(tag + ": sharded run is a dispatcher",
+            methods.get("run") != null && methods.get("run") <= 512, "run=" + methods.get("run"));
+      }
+      shardInfosAndScans(tag, bytes, n);
+    }
+    // Rebuild-twice identity for sharded emission (Goal 0026 reproducibility).
+    List<Verdict> order = new ArrayList<>();
+    String[] manifest = new String[1];
+    byte[] first = shardCompile("shard: rebuild", shardDoc(2001), order, manifest);
+    order.clear();
+    byte[] second = shardCompile("shard: rebuild", shardDoc(2001), order, manifest);
+    check("shard: rebuild-twice identical",
+        first != null && second != null && Arrays.equals(first, second),
+        first == null || second == null ? "compile failed"
+            : ("len " + first.length + " vs " + second.length));
+    // Live boundary dispatch through the sharded dispatcher (link+run).
+    shardBoundaryDispatch();
+  }
+
+  /** Defines emitted module bytes under a child loader (any package; verifies). */
+  private static Class<?> shardDefine(byte[] bytes) {
+    ClassLoader parent = CompilerAbiCheck.class.getClassLoader();
+    return new ClassLoader(parent) {
+      Class<?> define() {
+        return defineClass(null, bytes, 0, bytes.length);
+      }
+    }.define();
+  }
+
+  /**
+   * Instantiates emitted bytes through the Linker constructor signature, checks
+   * every infos entry, proves no {@code <init>}/{@code run}/helper reads the
+   * {@code imports} contents (CS-8), and checks the fault parity of
+   * out-of-range labels with the single shape.
+   */
+  private static void shardInfosAndScans(String tag, byte[] bytes, int n) {
+    try {
+      Class<?> cls = shardDefine(bytes);
+      ghcjvm.rts.Code code = (ghcjvm.rts.Code) cls.getConstructor(
+          ghcjvm.rts.Info[].class, Object[].class, ghcjvm.rts.Info[].class)
+          .newInstance(new ghcjvm.rts.Info[0], new Object[0], new ghcjvm.rts.Info[0]);
+      boolean infosOk = true;
+      String infosDetail = "";
+      for (int i = 0; i < n; i++) {
+        ghcjvm.rts.Info info = code.info(i);
+        if (info == null || info.label != i || info.code != code) {
+          infosOk = false;
+          infosDetail = "info(" + i + ")";
+          break;
+        }
+      }
+      check(tag + ": infos contents complete", infosOk, infosDetail);
+      List<String> violations = new ArrayList<>();
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        String name = m.methodName().stringValue();
+        if (!name.equals("<init>") && !name.equals("run")
+            && !name.startsWith("initInfos$") && !name.startsWith("fillCafs$")
+            && !name.startsWith("runRange$")) {
+          continue;
+        }
+        Optional<CodeModel> codeModel = m.code();
+        if (codeModel.isEmpty()) {
+          continue;
+        }
+        for (CodeElement el : codeModel.get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("imports")) {
+            violations.add(name + " reads imports");
+          }
+          if (el instanceof InvokeInstruction ii
+              && ii.method().name().stringValue().equals("putIfAbsent")) {
+            violations.add(name + " registers CAFs despite no CAF uses");
+          }
+        }
+      }
+      check(tag + ": no imports read, no stray CAF registration", violations.isEmpty(),
+          String.join("; ", violations));
+      Scheduler sched = new Scheduler(1);
+      int faultLow = code.run(-1, sched.newFiber(0));
+      int faultHigh = code.run(n + 100, sched.newFiber(0));
+      check(tag + ": fault parity",
+          faultLow == Abi.FAULT && faultHigh == Abi.FAULT,
+          "run(-1)=" + faultLow + " run(n+100)=" + faultHigh);
+    } catch (Throwable t) {
+      check(tag + ": instantiate+scan", false, t.toString());
+    }
+  }
+
+  /** Boundary labels of a 3-shard module dispatch to the right block (link+run). */
+  private static void shardBoundaryDispatch() {
+    String tag = "shard: dispatch";
+    try {
+      int n = 4001;
+      List<Verdict> order = new ArrayList<>();
+      String[] manifest = new String[1];
+      byte[] bytes = shardCompile(tag, shardDoc(n), order, manifest);
+      if (bytes == null) {
+        return;
+      }
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      jarFiles.put("hs/u/M.class", bytes);
+      jarFiles.put("hs/u/M.link.json", manifest[0].getBytes(StandardCharsets.UTF_8));
+      for (int label : new int[] {0, 1999, 2000, 2001, 3999, 4000}) {
+        ghcjvm.rts.Info entry =
+            new Linker(jarFiles).link("M", "f" + label, 1, List.of("int"), List.of("int"));
+        Scheduler sched = new Scheduler(1);
+        Fiber f = sched.newFiber(0);
+        if (!f.reserve(0, 1)) {
+          check(tag + ": label " + label, false, "reserve: " + f.faultMessage());
+          continue;
+        }
+        f.pushInfo(Stop.frame(1, 0));
+        f.w[0] = 0;
+        f.next = entry;
+        int st = Dispatcher.run(f);
+        check(tag + ": label " + label + " reaches block " + label,
+            st == Abi.DONE && f.w[0] == label, "status=" + st + " w0=" + f.w[0]);
+      }
+    } catch (Throwable t) {
+      check(tag + ": boundary dispatch", false, t.toString());
     }
   }
 
