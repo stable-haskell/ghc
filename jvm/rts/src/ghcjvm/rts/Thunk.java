@@ -119,7 +119,7 @@ public final class Thunk implements Blocker {
    */
   public static Object derefLinkHolder(Object value) {
     if (value instanceof Thunk t && t.info == HOLDER_INFO && t.stateAcquire() == INDIRECTION) {
-      Object p = t.payload;
+      Object p = t.payload();
       return p != null ? p : value;
     }
     return value;
