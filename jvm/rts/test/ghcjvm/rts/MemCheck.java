@@ -2,7 +2,6 @@
 package ghcjvm.rts;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -963,29 +962,27 @@ public final class MemCheck {
   }
 
   /**
-   * PRIMOP-FAM-TOUCH: the {@code touch#} keep-alive contract. The emitter
+   * PRIMOP-FAM-TOUCH: the {@code touch#} callee-side contract. The emitter
    * ({@code TouchFamily}) lowers to a keep-alive call edge on the pure,
    * side-effect-free {@code Thunk.isLinkHolder} predicate (the reference is
    * strongly reachable in the callee parameter at that program point, in
-   * order; the boolean is discarded), so these pins cover the exact linkage
-   * the emitter assumes, the predicate's no-throw purity on every carrier
-   * shape (including a null edge), and the edge itself: an object passed
-   * through the call stays reachable across an explicit collection. A
-   * last-use-before-call collection race is timing-dependent and is not
-   * tested here.
+   * order; the boolean is discarded). These pins cover only what the
+   * emitter assumes of the callee: the predicate never throws and never
+   * runs user code, on a null edge or on any carrier shape the
+   * rep-polymorphic reference lane can pass. Everything else moved to the
+   * behavioural keep-alive test
+   * ({@code tests/primops/test_touch_keepalive.py}), which asserts the
+   * emitted {@code aload/invokestatic/pop} sequence point at -O0/-O1 and
+   * kills the {@code touch-noop-keepalive} mutant: retired
+   * {@code touch-edge-linkage} (exact target now asserted in emitted code;
+   * resolution proven by the exec test), {@code touch-edge-keeps-alive} /
+   * {@code -pressure} (vacuous: collected before the edge and rooted the
+   * object via the witness read, passing with or without the edge), and
+   * the {@code touch-edge-*-identity} carrier pins (value preservation
+   * through the real call shape proven end to end by the exec test and
+   * the TouchBarrier/TouchChain twins).
    */
   private static void touchKeepAlive() {
-    // The (Object)Z linkage the TouchFamily emitter is compiled against.
-    boolean linkage = false;
-    try {
-      java.lang.reflect.Method m =
-          Thunk.class.getMethod("isLinkHolder", Object.class);
-      linkage = m.getReturnType() == boolean.class
-          && java.lang.reflect.Modifier.isStatic(m.getModifiers());
-    } catch (NoSuchMethodException e) {
-      linkage = false;
-    }
-    check("touch-edge-linkage", linkage, "");
     // A null edge answers false without throwing (the emitter never checks).
     boolean nullOk = false;
     try {
@@ -994,8 +991,8 @@ public final class MemCheck {
       nullOk = false;
     }
     check("touch-edge-null-false", nullOk, "");
-    // Every carrier shape the compiler passes on the reference lane: pure,
-    // undisturbed, and never a holder.
+    // Every carrier shape the compiler passes on the reference lane: pure
+    // and never a holder.
     Object box = Integer.valueOf(1000);
     Object text = "touch";
     Object vec = new Object[4];
@@ -1003,21 +1000,5 @@ public final class MemCheck {
     boolean carriers = !Thunk.isLinkHolder(box) && !Thunk.isLinkHolder(text)
         && !Thunk.isLinkHolder(vec) && !Thunk.isLinkHolder(blob);
     check("touch-edge-carriers-pure", carriers, "");
-    check("touch-edge-box-identity", box.equals(Integer.valueOf(1000)), "");
-    check("touch-edge-text-identity", text == "touch", "");
-    check("touch-edge-vec-identity", ((Object[]) vec).length == 4, "");
-    check("touch-edge-blob-identity", ((byte[]) blob).length == 8, "");
-    // The keep-alive edge: the passed strong root survives a collection.
-    Object pinned = new Object();
-    WeakReference<Object> witness = new WeakReference<>(pinned);
-    System.gc();
-    Thunk.isLinkHolder(pinned);
-    check("touch-edge-keeps-alive", witness.get() == pinned, "");
-    // A second edge after more allocation still holds the same root.
-    byte[] pressure = new byte[1 << 20];
-    Thunk.isLinkHolder(pinned);
-    Thunk.isLinkHolder(pressure);
-    check("touch-edge-keeps-alive-pressure",
-        witness.get() == pinned && pressure.length == (1 << 20), "");
   }
 }
