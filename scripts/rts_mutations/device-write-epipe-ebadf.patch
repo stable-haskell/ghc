@@ -1,0 +1,38 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
+@@ -104,33 +104,6 @@
+   static int errnoFor(IOException ex) {
+-    String m = ex.getMessage();
+-    if ("Broken pipe".equals(m)) {
+-      return DeviceErrno.EPIPE;
+-    }
+-    if ("No space left on device".equals(m)) {
+-      return DeviceErrno.ENOSPC;
+-    }
+-    if ("Resource temporarily unavailable".equals(m)) {
+-      return DeviceErrno.EAGAIN;
+-    }
+-    if ("Input/output error".equals(m)) {
+-      return DeviceErrno.EIO;
+-    }
+-    if ("Invalid argument".equals(m)) {
+-      return DeviceErrno.EINVAL;
+-    }
+-    if ("No such device or address".equals(m) || "Device not configured".equals(m)) {
+-      return DeviceErrno.ENXIO;
+-    }
+-    if ("File too large".equals(m)) {
+-      return DeviceErrno.EFBIG;
+-    }
+-    if ("Disk quota exceeded".equals(m) || "Disc quota exceeded".equals(m)) {
+-      return DeviceErrno.EDQUOT;
+-    }
+-    if ("Stream Closed".equals(m) || "Bad file descriptor".equals(m)) {
+-      return DeviceErrno.EBADF;
+-    }
+-    return DeviceErrno.EIO;
++    // MUTANT: device-write-epipe-ebadf -- blanket EBADF (DeviceCheck).
++    return DeviceErrno.EBADF;
+   }
+
+   private static byte[] payload(Object addr, long count) {

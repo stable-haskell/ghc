@@ -1,0 +1,14 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
+@@ -54,9 +54,8 @@
+    * ({@link Dispatcher#run}) only.
+    */
+   static Fiber bindFiber(Fiber f) {
+-    Fiber prev = BOUND.get();
+-    BOUND.set(f);
+-    return prev;
++    // MUTANT: device-errno-nobind -- never bind the fiber (DeviceCheck).
++    return BOUND.get();
+   }
+
+   /** Restore the binding saved by {@link #bindFiber}. Touches no Fiber field. */

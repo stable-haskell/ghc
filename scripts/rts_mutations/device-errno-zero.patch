@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
+@@ -74,8 +74,8 @@
+    * sets it. Sets nothing.
+    */
+   public static int get() {
+-    Fiber f = BOUND.get();
+-    return f != null ? f.deviceErrno : HOST.get().intValue();
++    // MUTANT: device-errno-zero -- always read 0 (DeviceCheck).
++    return 0;
+   }
+
+   /**

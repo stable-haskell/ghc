@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceTty.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceTty.java
+@@ -65,7 +65,8 @@
+       return 1L;
+     }
+     DeviceErrno.set(DeviceErrno.ENOTTY);
+-    return 0L;
++    // MUTANT: device-isatty-pipe-tty -- answer tty on pipes (DeviceCheck).
++    return 1L;
+   }
+
+   private static FileChannel channelFor(long fd) {

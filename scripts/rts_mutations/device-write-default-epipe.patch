@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
+@@ -129,8 +129,9 @@
+     if ("Stream Closed".equals(m) || "Bad file descriptor".equals(m)) {
+       return DeviceErrno.EBADF;
+     }
+-    return DeviceErrno.EIO;
++    // MUTANT: device-write-default-epipe -- default EPIPE (DeviceCheck).
++    return DeviceErrno.EPIPE;
+   }
+
+   private static byte[] payload(Object addr, long count) {

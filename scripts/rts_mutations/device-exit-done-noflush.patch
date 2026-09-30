@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Main.java
++++ b/jvm/rts/src/ghcjvm/rts/Main.java
+@@ -185,7 +185,8 @@
+   static int classify(Fiber f, int status, String prog) {
+     if (status == Abi.DONE) {
+       System.out.println(f.w[0]);
+-      return hsExit(Abi.EXIT_OK);
++      // MUTANT: device-exit-done-noflush — skip the DONE-path flush (DeviceCheck).
++      return Abi.EXIT_OK;
+     }
+     if (TopHandler.isUncaughtHaskell(f)) {

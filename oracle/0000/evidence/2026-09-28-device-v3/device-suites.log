@@ -1,0 +1,39 @@
+warning: Git tree '<worktree>' is dirty
+test_threaded_profile_matches (tests.conformance.test_device_v3_native.BoundThreadsDifferential.test_threaded_profile_matches) ... ok
+test_badfd_write_then_get_matches (tests.conformance.test_device_v3_native.ErrnoDifferential.test_badfd_write_then_get_matches) ... ok
+test_data_pipe_matches (tests.conformance.test_device_v3_native.FdReadyDifferential.test_data_pipe_matches) ... ok
+test_devnull_stdin_eof_boundary (tests.conformance.test_device_v3_native.FdReadyDifferential.test_devnull_stdin_eof_boundary) ... ok
+test_empty_pipe_matches (tests.conformance.test_device_v3_native.FdReadyDifferential.test_empty_pipe_matches) ... ok
+test_native_badfd_cells_documented (tests.conformance.test_device_v3_native.FdReadyDifferential.test_native_badfd_cells_documented) ... ok
+test_mixed_redirection_boundary (tests.conformance.test_device_v3_native.IsattyDifferential.test_mixed_redirection_boundary) ... ok
+test_piped_fds_match (tests.conformance.test_device_v3_native.IsattyDifferential.test_piped_fds_match) ... ok
+test_pty_fds_match (tests.conformance.test_device_v3_native.IsattyDifferential.test_pty_fds_match) ... ok
+test_pty_stderr_redirected_matches (tests.conformance.test_device_v3_native.IsattyDifferential.test_pty_stderr_redirected_matches) ... ok
+test_pty_stdin_devnull_boundary (tests.conformance.test_device_v3_native.IsattyDifferential.test_pty_stdin_devnull_boundary) ... ok
+test_pty_stdout_redirected_boundary (tests.conformance.test_device_v3_native.IsattyDifferential.test_pty_stdout_redirected_boundary) ... ok
+test_codeset_matches_across_locale_environments (tests.conformance.test_device_v3_native.LocaleDifferential.test_codeset_matches_across_locale_environments) ... ok
+test_broken_pipe_errno_matches (tests.conformance.test_device_v3_native.WriteDifferential.test_broken_pipe_errno_matches) ... ok
+test_eagain_errno_matches (tests.conformance.test_device_v3_native.WriteDifferential.test_eagain_errno_matches) ... ok
+test_epipe_stdout_top_handler_oracle (tests.conformance.test_device_v3_native.WriteDifferential.test_epipe_stdout_top_handler_oracle) ... ok
+test_fd_routing_bytes_and_errno_match (tests.conformance.test_device_v3_native.WriteDifferential.test_fd_routing_bytes_and_errno_match) ... ok
+test_boundthreads_row_names_the_threaded_path_closure (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_boundthreads_row_names_the_threaded_path_closure) ... ok
+test_c_signatures_match_the_pinned_ghc_source (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_c_signatures_match_the_pinned_ghc_source) ... ok
+test_every_row_has_the_six_required_fields (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_every_row_has_the_six_required_fields) ... ok
+test_h1_row_carried_unchanged (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_h1_row_carried_unchanged) ... ok
+test_java_classes_exist (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_java_classes_exist) ... ok
+test_java_field_pins_the_full_method_signature_per_row (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_java_field_pins_the_full_method_signature_per_row) ... ok
+test_new_rows_point_at_device_shims_and_pending_census_labels (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_new_rows_point_at_device_shims_and_pending_census_labels) ... ok
+test_profile_names_every_inv_comp_003_axis (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_profile_names_every_inv_comp_003_axis) ... ok
+test_test_fields_name_real_tests (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_test_fields_name_real_tests) ... ok
+test_version_is_3 (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_version_is_3) ... ok
+test_write_rows_name_the_dv6_buffer_dependency (tests.conformance.test_device_v3_allowlist.AllowlistV3.test_write_rows_name_the_dv6_buffer_dependency) ... ok
+test_bad_n_exits_2 (tests.conformance.test_device_v3_launcher.LauncherExit.test_bad_n_exits_2) ... ok
+test_device_check_is_green (tests.conformance.test_device_v3_launcher.LauncherExit.test_device_check_is_green) ... ok
+test_missing_jar_exits_5 (tests.conformance.test_device_v3_launcher.LauncherExit.test_missing_jar_exits_5) ... ok
+test_no_args_exits_2_with_usage (tests.conformance.test_device_v3_launcher.LauncherExit.test_no_args_exits_2_with_usage) ... ok
+test_unknown_option_exits_2 (tests.conformance.test_device_v3_launcher.LauncherExit.test_unknown_option_exits_2) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 48.642s
+
+OK
