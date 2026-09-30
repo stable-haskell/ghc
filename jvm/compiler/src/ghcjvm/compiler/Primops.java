@@ -617,6 +617,12 @@ public final class Primops {
     // over the ordinary lane ABI (reference, word) -> reference; the
     // emitter lives in AddrAddFamily and calls ghcjvm.rts.Addr.plus.
     registerPlusAddrFamily();
+    // HELLO eqAddr# (census rank 6): Addr# x Addr# -> Int# over the
+    // ordinary lane ABI (reference, reference) -> word; the emitter in
+    // EqAddrFamily calls ghcjvm.rts.Addr.eq and delivers 1/0. Post-S2b:
+    // this file keeps the Spec shape (compareSpec), the family owns the
+    // emitter.
+    registerEqAddrFamily();
   }
 
   /**
@@ -1204,5 +1210,20 @@ public final class Primops {
     Map<String, Emitter> e = new AddrAddFamily().emitters();
     SPECS.put("plusAddr#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR), need(e, "plusAddr#")));
+  }
+
+  /**
+   * HELLO {@code eqAddr#} ({@code Addr# -> Addr# -> Int#}, saturated shape
+   * (2, 1)): machine-word pointer equality (GHC {@code mo_wordEq}, pinned
+   * GHC 9.14 {@code StgToCmm/Prim.hs}); the emitter in {@link EqAddrFamily}
+   * delegates to {@code ghcjvm.rts.Addr#eq(Addr)} and delivers 1/0 on the
+   * word lane. Pure straight-line lowering with no park and no control
+   * effect, so the ordinary emitter path applies (no Codegen-owned
+   * dispatch). Cross-profile comparison refuses inside {@code Addr.eq}
+   * (target-defined, pre-existing {@code Addr} contract).
+   */
+  private static void registerEqAddrFamily() {
+    Map<String, Emitter> e = new EqAddrFamily().emitters();
+    compareSpec(e, "eqAddr#", Rep.ADDR);
   }
 }

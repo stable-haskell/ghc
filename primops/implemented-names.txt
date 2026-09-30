@@ -46,6 +46,7 @@ dataToTagLarge#
 dataToTagSmall#
 divideFloat#
 double2Int#
+eqAddr#
 eqChar#
 eqFloat#
 eqInt16#

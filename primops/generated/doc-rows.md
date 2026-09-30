@@ -518,7 +518,7 @@ Rows: 765. Implemented: 386. CanFail: 112. can_fail_warning: 190. Target-defined
 | 509 | `int2Addr#` | `Int#` | `Addr#` | N | — | NoEffect | N | N | Addr# |
 | 510 | `gtAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 511 | `geAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
-| 512 | `eqAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
+| 512 | `eqAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
 | 513 | `neAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 514 | `ltAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 515 | `leAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |

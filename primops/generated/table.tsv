@@ -510,7 +510,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 509	IntToAddrOp	int2Addr#	GenPrimOp	Addr#	["Int#"]	["Addr#"]	false		NoEffect	false	false	[]	Int# -> Addr#
 510	AddrGtOp	gtAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 511	AddrGeOp	geAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-512	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+512	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 513	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#

@@ -37,10 +37,10 @@ import java.util.concurrent.TimeUnit;
  * {@code '\0'}. Reads past the terminator are refused; GHC would read
  * adjacent object bytes there, which this runtime cannot observe honestly.
  *
- * <p>The linked {@code GHC.CString} module is a test double: HELLO-PLUSADDR-RECUT
- * allowlisted {@code ghcjvm.rts.Addr} (proved by {@code
+ * <p>The linked {@code GHC.CString} module is a test double: the Addr
+ * re-cuts allowlisted {@code ghcjvm.rts.Addr} (proved by {@code
  * h2a-link-addr-reference-accepted}), so generated code can call the RTS
- * plus op through the primop Spec row. A module class naming the
+ * plus/eq ops through the primop Spec rows. A module class naming the
  * still-disallowed {@code ghcjvm.rts.NativeSegment} stays rejected (proved
  * by {@code h2a-link-nativesegment-reference-rejected}). The double keeps
  * the real shape (arity 1, {@code [addr] -> [lifted]}) and threads the
