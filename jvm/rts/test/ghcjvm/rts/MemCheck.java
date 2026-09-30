@@ -43,6 +43,7 @@ public final class MemCheck {
     profiles();
     addrUnsigned();
     addrEdges();
+    wideCharOffAddr();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -716,6 +717,92 @@ public final class MemCheck {
       }
       check("minus-native-nullAddr-refused", minusNull, "");
     }
+  }
+
+  /**
+   * HELLO-WIDECHAR: native {@code readWideCharOffAddr#} value semantics.
+   * Element scaling (index*4), LE order, and zero-extension mirror the
+   * WideCharOffAddrRead/Unaligned native twins exactly; overflow and
+   * out-of-span reads fault closed; pure/static/closed stay refused.
+   */
+  private static void wideCharOffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
+      }
+      Addr base = seg.addr(0);
+      check("widechar-scale-0", base.readWideCharOff(0) == 50462976L, "");
+      check("widechar-scale-1", base.readWideCharOff(1) == 117835012L, "");
+      check("widechar-scale-2", base.readWideCharOff(2) == 185207048L, "");
+      check("widechar-scale-3", base.readWideCharOff(3) == 252579084L, "");
+      Addr plus1 = seg.addr(1);
+      check("widechar-unaligned-0", plus1.readWideCharOff(0) == 67305985L, "");
+      check("widechar-unaligned-1", plus1.readWideCharOff(1) == 134678021L, "");
+      check("widechar-unaligned-2", seg.addr(2).readWideCharOff(0) == 84148994L, "");
+      check("widechar-offset-base", seg.addr(12).readWideCharOff(0) == 252579084L, "");
+      boolean pastEnd = false;
+      try {
+        base.readWideCharOff(4);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("widechar-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.readWideCharOff(-1);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("widechar-oob-negative", negative, "");
+      boolean indexOverflow = false;
+      try {
+        base.readWideCharOff(Long.MAX_VALUE);
+      } catch (IndexOutOfBoundsException e) {
+        indexOverflow = true;
+      }
+      check("widechar-index-overflow", indexOverflow, "");
+      Addr huge = Addr.nativeAddr(seg, Long.MAX_VALUE);
+      boolean baseOverflow = false;
+      try {
+        huge.readWideCharOff(1);
+      } catch (IndexOutOfBoundsException e) {
+        baseOverflow = true;
+      }
+      check("widechar-base-overflow", baseOverflow, "");
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0xFF, 0x00, (byte) 0x80, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      Addr base = seg.addr(0);
+      check("widechar-zero-extend-0", base.readWideCharOff(0) == 2147549183L, "");
+      check("widechar-zero-extend-1", base.readWideCharOff(1) == 1145258561L, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-closed-refused", closedRefused, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
