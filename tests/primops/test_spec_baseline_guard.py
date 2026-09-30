@@ -102,7 +102,7 @@ def run_live_probe(src_root: Path) -> dict:
     key = str(src_root)
     if key in _PROBE_CACHE:
         return _PROBE_CACHE[key]
-    with tempfile.TemporaryDirectory(prefix="specbase-probe-", dir="/tmp") as td:
+    with tempfile.TemporaryDirectory(prefix="specbase-probe-") as td:
         root = Path(td)
         (root / "SpecBaselineProbe.java").write_text(PROBE, encoding="utf-8")
         out = root / "out"
@@ -291,7 +291,7 @@ class SpecBaselineGuardTests(unittest.TestCase):
 
     def test_mutant_add_a_row_green(self) -> None:
         """Single-hunk mutant: one family-claimed row added stays green."""
-        td = tempfile.mkdtemp(prefix="specbase-fam-", dir="/tmp")
+        td = tempfile.mkdtemp(prefix="specbase-fam-")
         self.addCleanup(shutil.rmtree, td, True)
         dest = Path(td) / "families"
         shutil.copytree(FAMILIES, dest)
@@ -331,7 +331,7 @@ class SpecBaselineGuardTests(unittest.TestCase):
         """The live arm reads live code: a single-hunk Spec change in a
         scratch tree copy goes red. Post-S2b hunk (SG4-1 retarget onto the
         merged S2b text; S2b's own A1 discrimination retarget is the precedent)."""
-        td = tempfile.mkdtemp(prefix="specbase-src-", dir="/tmp")
+        td = tempfile.mkdtemp(prefix="specbase-src-")
         self.addCleanup(shutil.rmtree, td, True)
         scratch = Path(td) / "src"
         shutil.copytree(SRC_ROOT, scratch)
