@@ -3816,8 +3816,8 @@
     },
     {
       "path": "docs/adr/0015-allowlist-v3.json",
-      "bytes": 20414,
-      "sha256": "a1999e6a31e67fb998cf979402b1dd5c96fec38c477b6d82e296c00f086b5430"
+      "bytes": 20992,
+      "sha256": "153a1e1cabe8964488482c376c2334be0c859c09ad3a4fc0fe6b5f347516ec84"
     },
     {
       "path": "docs/adr/0015-hello-device-layer.md",
@@ -6161,18 +6161,18 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/DeviceTty.java",
-      "bytes": 6564,
-      "sha256": "cf73e565c501137eb09bb2f494b119b6028b1cf709d557ca4ad96307347136cd"
+      "bytes": 6591,
+      "sha256": "a9c66ef8035d2d7fdc1e619cf91a3d219238a6a1d62b3ec3213b0f509bf8721a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/DeviceWorker.java",
-      "bytes": 6492,
-      "sha256": "c90016d106157ddf97328c75545227a7ada59255295b5b66008eef5260c9b515"
+      "bytes": 9987,
+      "sha256": "d403306cd43f3f68d6f59542b61e5d5332f103d6b7b60aa1eded5baf9fcb2d64"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/DeviceWrite.java",
-      "bytes": 9399,
-      "sha256": "348e3c341b33ae00b6db83e7ab20014b835711598943960c14d1d18fb2d5821d"
+      "bytes": 9511,
+      "sha256": "727dac87ba5263922a4e0f6c783ec7fc3149f99cd8de7cec6d2b849d233f4a2e"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
@@ -6471,8 +6471,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/DeviceCheck.java",
-      "bytes": 56070,
-      "sha256": "04bfc555ed43e4dec04cf9fc06e91eaff9b6cce2cea32d81917351b09e2c93b7"
+      "bytes": 70845,
+      "sha256": "9032c89d3493e3924c34c565666bb301abffec24392ef6844142fc7ca62bf30b"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/FdWriteProbe.java",
@@ -58396,8 +58396,8 @@
     },
     {
       "path": "tests/conformance/test_device_v3_native.py",
-      "bytes": 56595,
-      "sha256": "86fcce275ea5c3532a3d77020144ae1f69b30a91a8dc9ba871f01b7bec6f21b0"
+      "bytes": 57426,
+      "sha256": "775397d41dbbb1ad09683abbd7060fb6cd00565f969a0e42fc62bc618d7f9af2"
     },
     {
       "path": "tests/conformance/test_h0_string_bytes.py",
