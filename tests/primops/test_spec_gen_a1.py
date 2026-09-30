@@ -5,10 +5,11 @@
 Proves, against the LIVE tree, that ``scripts/spec_gen.py`` emission over
 ``primops/families/*.json`` reproduces the hand-written Spec block:
 
-- emitted digest == live ``Primops.inventoryDigest()`` (base pin
-  ``d73853ba..4e56``; H2b integration re-pins as a governor re-cut);
-- count 382; emitted names byte-identical to
-  ``primops/implemented-names.txt``;
+- emitted digest == live ``Primops.inventoryDigest()`` (equality only;
+  the digest pin moved to the D1 baseline guard + freeze pin, SG4-4);
+- emitted/live count == the D1 derived count (|baseline| + family-claimed
+  new, single definition in ``generate_primops``); emitted names
+  byte-identical to ``primops/implemented-names.txt``;
 - per-row arity/results/reps plus ``argRepPoly``/``resultRepPoly``/
   ``isControlEffect`` equal for all rows (SG-9-style probe);
 - one single-hunk schema mutant per SG-16 rule, each proven red;
@@ -40,11 +41,12 @@ RTS_ROOT = ROOT / "jvm" / "rts" / "src"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import spec_gen  # noqa: E402
+import generate_primops as gen  # noqa: E402
 
-# Base pins (aa2f6892). H2b integration re-pins count/digest and adds the
-# H2b family claims as a governor re-cut (SPEC-GEN-CODE slice order).
-PIN_DIGEST = "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd"
-PIN_COUNT = 385
+# D1 (SG4-4): no count/digest literals here. The count expectation is the
+# derived inventory count (|baseline| + family-claimed new); digest equality
+# is emitted-vs-live only. The former pins moved onto the baseline guard +
+# freeze pin (D12).
 
 PROBE = r"""
 import ghcjvm.compiler.Primops;
@@ -191,10 +193,11 @@ def check_digest(rows: list[dict], live: dict) -> None:
 
 
 def check_count(rows: list[dict], live: dict) -> None:
-    if len(rows) != PIN_COUNT:
-        raise AssertionError(f"emitted {len(rows)} rows != pin {PIN_COUNT}")
-    if live["count"] != PIN_COUNT:
-        raise AssertionError(f"live {live['count']} rows != pin {PIN_COUNT}")
+    expected = gen.IMPLEMENTED_COUNT
+    if len(rows) != expected:
+        raise AssertionError(f"emitted {len(rows)} rows != derived {expected}")
+    if live["count"] != expected:
+        raise AssertionError(f"live {live['count']} rows != derived {expected}")
 
 
 def check_names(rows: list[dict]) -> None:
@@ -293,12 +296,26 @@ class SpecGenA1Tests(ScratchDirs):
         cls.rows = emitted()
 
     # Live emission proofs.
-    def test_emitted_digest_matches_live_and_pin(self) -> None:
-        self.assertEqual(self.live["digest"], PIN_DIGEST)
+    def test_emitted_digest_matches_live(self) -> None:
         check_digest(self.rows, self.live)
 
-    def test_count_382(self) -> None:
+    def test_count_matches_derived_inventory(self) -> None:
         check_count(self.rows, self.live)
+
+    def test_derived_count_matches_spec_gen_emission(self) -> None:
+        """The D1 helper's name set equals spec_gen.check's emission.
+
+        ``generate_primops.family_claimed_names`` mirrors spec_gen's name
+        logic without importing it (import cycle); this pins the two
+        together so they cannot silently diverge.
+        """
+        emitted_names = {str(r["name"]) for r in self.rows}
+        self.assertEqual(gen.family_claimed_names(), emitted_names)
+        self.assertEqual(
+            gen.IMPLEMENTED_COUNT,
+            len(gen.load_baseline_names())
+            + len(emitted_names - gen.load_baseline_names()),
+        )
 
     def test_emitted_names_byte_identical(self) -> None:
         check_names(self.rows)
@@ -322,7 +339,7 @@ class SpecGenA1Tests(ScratchDirs):
         flagged = {k for k, r in table.items() if r.get("implemented") is True}
         claimed = {str(r["internal_name"]) for r in self.rows}
         self.assertEqual(claimed, flagged)
-        self.assertEqual(len(claimed), PIN_COUNT)
+        self.assertEqual(len(claimed), gen.IMPLEMENTED_COUNT)
 
     def test_family_files_canonical(self) -> None:
         for path in sorted(FAMILIES.glob("*.json")):
@@ -339,8 +356,8 @@ class SpecGenA1Tests(ScratchDirs):
             cwd=ROOT, capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn(PIN_DIGEST, proc.stdout)
-        self.assertIn("385", proc.stdout)
+        self.assertIn(spec_gen.inventory_digest(self.rows), proc.stdout)
+        self.assertIn(str(gen.IMPLEMENTED_COUNT), proc.stdout)
 
     def test_cli_block_matches_api(self) -> None:
         proc = subprocess.run(
@@ -479,7 +496,7 @@ class SpecGenA1Tests(ScratchDirs):
             del doc["claims"]["IntAddOp"]
         self.rewrite(fams / "int.json", drop)
         rows = spec_gen.check(TABLE, fams)
-        self.assertEqual(len(rows), PIN_COUNT - 1)
+        self.assertEqual(len(rows), gen.IMPLEMENTED_COUNT - 1)
         with self.assertRaises(AssertionError):
             check_count(rows, self.live)
         with self.assertRaises(AssertionError):
