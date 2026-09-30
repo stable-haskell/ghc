@@ -34,11 +34,11 @@ class ReviewStatusClockTests(unittest.TestCase):
         # Old tree-wide-50 stop must not remain as the sole gate.
         self.assertNotIn("if n >= 50:", text)
 
-    def test_waiver_file_records_expiry_at_review_1930(self) -> None:
-        # OD-A synchronous close (R3 note + EV erratum): no waiver was
-        # active in the review-1851 interval, so the file is unchanged
-        # and nothing expired at review-1930; the assertions below pin
-        # that unchanged state (verified as of the new tag).
+    def test_waiver_file_records_expiry_at_review_2045(self) -> None:
+        # Batch 1 (P1 + S2b + R3FU + void/0018 + EV + governor fixes):
+        # no waiver was active in the review-1930 interval, so the file
+        # is unchanged and nothing expired at review-2045; the assertions
+        # below pin that unchanged state (verified as of the new tag).
         path = ROOT / "state" / "review-stop-waiver.json"
         self.assertTrue(path.is_file())
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -48,7 +48,7 @@ class ReviewStatusClockTests(unittest.TestCase):
         self.assertEqual(data["decision_ref"], "jvm-ghc-gates/coord/verdicts/OPERATOR-DECISION-REVIEW-EVENT-ADR0016-2026-09-29.md")
 
     def test_live_review_status_exits_zero_after_review_tag(self) -> None:
-        """After review-1930 the numeric clocks are inside the new interval."""
+        """After review-2045 the numeric clocks are inside the new interval."""
         proc = subprocess.run(
             [sys.executable, str(SCRIPT)],
             cwd=ROOT,
@@ -56,8 +56,8 @@ class ReviewStatusClockTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("last review tag: review-1930", proc.stdout)
-        self.assertIn("module clock baseline: review-1930", proc.stdout)
+        self.assertIn("last review tag: review-2045", proc.stdout)
+        self.assertIn("module clock baseline: review-2045", proc.stdout)
         self.assertNotIn("review-stop waiver ACTIVE", proc.stdout)
         self.assertNotIn("stop feature work", proc.stderr)
         self.assertNotIn("REVIEW REQUIRED", proc.stderr)
