@@ -9,9 +9,14 @@ compiler and link check. The driver has no way to skip the validator.
        -Xint; no run raises StackOverflowError; recursion past an explicit
        small stack limit ends in the typed stack-limit fault (N6).
 - AC7  S06Tuple's block methods allocate nothing; S07Data's do (control).
-- AC8  N03-N05 are refused at link, naming the binding and the reason, and no
+- AC8  N03-N04 are refused at link, naming the binding and the reason, and no
        JAR remains; N01Thunk and N02Unknown are admitted under Goal 0006
-       (freeze §14 Revisions 3–4); S10Unused links and runs (AC5).
+       (freeze §14 Revisions 3–4); N05Cycle is admitted under XS-OD-2
+       (intra-module constructor cycles link; retired refusal archived
+       above REFUSALS, positive pinned by N05CycleAdmitted); S10Unused
+       links and runs (AC5). The standing negative total stays at three:
+       N03Foreign, N04Base, and the xstatics cross-module cycle refusal
+       (TamperNegatives.test_cross_module_constructor_cycle_stays_refused).
 - AC9  the generated classes run under -Xverify:all; a missing identity and an
        arity mismatch in a tampered manifest are refused before any block runs.
 - AC10 no generated method writes a static field, or a field of a generated
@@ -177,15 +182,25 @@ class NoAbiTuple(unittest.TestCase):
         self.assertTrue(any("ghcjvm/rts/Con" in a for a in allocations(javap(jar, "hs.main.S07Data"))))
 
 
+# Retired negative N05Cycle (standing-negatives rule, X-STATICS-FIX XC-2).
+# Was refused at link with "cyclic top-level constructors" naming
+# "N05Cycle.ring" (-O0/-O1): ring = Ring 1# ring is a single-module
+# self-loop, exactly the class operator order XS-OD-2 admits (the q4
+# precedent: an ordered flip, not a weakening). The retired refusal
+# texts are preserved in this record and in git history; the corpus
+# program itself is frozen and untouched. Admitted as a
+# positive by N05CycleAdmitted below (native-captured 6/6). Replacement
+# counted negative keeping the total standing at three: the xstatics
+# cross-module constructor-cycle refusal (SCC-D3, TamperNegatives).
 REFUSALS = {
     "N03Foreign": ("N03Foreign.entry", "foreign operation labs"),
     "N04Base": ("N04Base.entry", "not in the program"),
-    "N05Cycle": ("cyclic top-level constructors", "N05Cycle.ring"),
 }
 
 
 class Refusals(unittest.TestCase):
     def test_negative_programs_are_refused_at_link_and_leave_no_jar(self) -> None:
+        self.assertEqual(len(REFUSALS), 2)
         for program, (binding, reason) in REFUSALS.items():
             for level in (CORPUS / program / "OPT").read_text(encoding="utf-8").split():
                 with self.subTest(program=program, level=level):
@@ -196,6 +211,23 @@ class Refusals(unittest.TestCase):
                     self.assertIn(reason, r.stderr)
                     self.assertFalse((out / "program.jar").exists())
                     self.assertFalse((out / "program.jar.building").exists())
+
+
+class N05CycleAdmitted(unittest.TestCase):
+    def test_admitted_cycle_links_and_matches_native(self) -> None:
+        """N05Cycle (ring = Ring 1# ring) links under XS-OD-2 and prints 6.
+
+        Native capture (pinned 9.14 oracle, --make at -O0/-O1, Main harness
+        `main = print (I# (entry 5#))`): 6 at both levels. The corpus
+        program and OPT levels are frozen and untouched; the launch
+        argument 5 is this test's own (N05Cycle has no ARGS file).
+        """
+        for level in (CORPUS / "N05Cycle" / "OPT").read_text(encoding="utf-8").split():
+            with self.subTest(level=level):
+                jar = jar_of("N05Cycle", level, self)
+                r = run(jar, "N05Cycle", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.encode(), b"6\n")
 
 
 class VerificationAndLinking(unittest.TestCase):
