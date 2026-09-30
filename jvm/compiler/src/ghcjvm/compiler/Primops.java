@@ -616,7 +616,8 @@ public final class Primops {
     registerNoDuplicateFamily();
     // TAGTOENUM-CODE TC-3 (census rank 3): tagToEnum# (Int# -> a) lowers in
     // Codegen through the op's result_tycon (ADR 0017); the Spec emitter
-    // throws. Lives under the current hand block per D13, migrate later.
+    // throws. Post-S2b cut (TAGTOENUM-FIX TC-R1): the emitter and handler
+    // live on TagToEnumFamily; the Spec shape stays here.
     registerTagToEnumFamily();
   }
 
@@ -1185,10 +1186,8 @@ public final class Primops {
    * Spec emitter throws.
    */
   private static void registerTagToEnumFamily() {
-    Emitter codegenOwned = (cb, a, r) -> {
-      throw new IllegalStateException("tagToEnum# primop must be emitted by Codegen");
-    };
+    Map<String, Emitter> e = new TagToEnumFamily().emitters();
     SPECS.put("tagToEnum#", new Spec(1, 1,
-        List.of(Rep.INT), List.of(Rep.LIFTED), codegenOwned));
+        List.of(Rep.INT), List.of(Rep.LIFTED), need(e, "tagToEnum#")));
   }
 }

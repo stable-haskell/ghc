@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.OpE;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code tagtoenum} family (TAGTOENUM-FIX TC-R1, post-S2b cut): the
+ * {@code tagToEnum#} handler plus the refusing Spec emitter (moved from
+ * {@code Primops.registerTagToEnumFamily}). {@code Primops} keeps the
+ * {@code Spec} shape. Claims: {@code primops/families/tagtoenum.json}.
+ *
+ * <p>The handler is a {@link CodegenCtx} trampoline onto {@code Codegen}'s
+ * lowering: the body keeps using Codegen-private table/allocate/owner
+ * internals ({@code doc.tycons}/{@code doc.constructors}, {@code allocate}),
+ * so the whole lowering sits behind the one context member — the
+ * {@code dataToTagReturnBlock} precedent on {@link CodegenCtx}.
+ */
+public final class TagToEnumFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "tagtoenum";
+  }
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("tagToEnum#", TagToEnumFamily::emitTagToEnum);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    Primops.Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("tagToEnum# primop must be emitted by Codegen");
+    };
+
+    // tagToEnum#: Int# -> a — Codegen-owned (resolve result_tycon,
+    // bounds-check, jump-table, raise on out-of-range).
+    out.put("tagToEnum#", codegenOwned);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+
+  /**
+   * {@code tagToEnum# tag#} at the enumeration named by the op's {@code
+   * result_tycon}: tag <i>t</i> denotes the constructor with JSTG {@code
+   * tag == t+1}. Delegates to {@code Codegen}'s lowering (bounds-checked
+   * jump-table; out-of-range raises through the {@code raise#} protocol),
+   * which owns the constructor-table resolution.
+   */
+  private static void emitTagToEnum(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    ctx.emitTagToEnum(op, k, m);
+  }
+}

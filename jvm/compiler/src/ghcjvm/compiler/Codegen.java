@@ -1588,7 +1588,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 13 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 14 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -1606,6 +1606,7 @@ final class Codegen {
         new SizedFamily(),
         new StmFamily(),
         new TagFamily(),
+        new TagToEnumFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {
       for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {
@@ -1683,6 +1684,11 @@ final class Codegen {
         throws Failure {
       return Codegen.this.dataToTagReturnBlock(name, k, saved, m);
     }
+
+    @Override
+    public void emitTagToEnum(OpE op, Cont k, Method m) throws Failure {
+      Codegen.this.emitTagToEnum(op, k, m);
+    }
   }
 
   /**
@@ -1702,12 +1708,6 @@ final class Codegen {
     Handler h = HANDLERS.get(op.op().name());
     if (h != null) {
       h.lower(op, k, m, ctx);
-      return;
-    }
-    // TAGTOENUM-CODE TC-3: Codegen-owned tagToEnum# (t+1 through
-    // result_tycon; out-of-range raises the catchable placeholder).
-    if ("tagToEnum#".equals(op.op().name())) {
-      emitTagToEnum(op, k, m);
       return;
     }
     int[] argSlots = new int[spec.argSlots()];
@@ -1822,8 +1822,8 @@ final class Codegen {
     return spec.label;
   }
 
-  // TAGTOENUM-CODE TC-3 region (private to the tagToEnum# lowering below;
-  // kept out of the shared constant block while S2b moves handlers).
+  // TAGTOENUM-CODE TC-3 region (private to the tagToEnum# lowering below,
+  // entered post-S2b via the TagToEnumFamily handler through CodegenCtx).
 
   private static final ClassDesc CD_TAGTOENUM_HS_EXCEPTION =
       ClassDesc.of("ghcjvm.rts.HsException");
