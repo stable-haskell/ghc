@@ -162,6 +162,19 @@ public final class Linker {
    * sorted order with holders in not-yet-built fields.
    */
   private final List<List<String>> buildOrder = new ArrayList<>();
+  /**
+   * Tarjan validation state shared across {@link #validateStatics} calls (XC-1). {@link #plan} validates one
+   * module's deferred statics per call; a static completed by an earlier call keeps its index here, so a later
+   * call reaching it sees a cross-edge to an already-output SCC (indexed but off the node stack) and ignores it
+   * instead of validating and building the static a second time.
+   */
+  private final Map<String, Integer> tarjanIndex = new HashMap<>();
+  private final Map<String, Integer> tarjanLowlink = new HashMap<>();
+  private final Set<String> tarjanOnStack = new HashSet<>();
+  private final List<String> tarjanNodeStack = new ArrayList<>();
+  private int tarjanNextIndex = 0;
+  /** Static keys {@link #buildStatic} has built; a second build of one key is a linker defect (XC-1 guard). */
+  private final Set<String> builtStatics = new HashSet<>();
 
   /** {@code files} maps JAR entry names to bytes. */
   public Linker(Map<String, byte[]> files) throws Refused, Json.Refused {
@@ -585,6 +598,9 @@ public final class Linker {
    * sorted member order, exactly the fields naming not-yet-built same-group members hold holders).
    */
   private void buildStatic(String key, Map<String, Thunk> holders) throws Refused, Json.Refused {
+    if (!builtStatics.add(key)) {
+      throw new Refused("static " + prettyKey(key) + " built twice");
+    }
     StaticPlan n = staticPlans.get(key);
     List<Long> words = new ArrayList<>();
     List<Object> refs = new ArrayList<>();
@@ -723,25 +739,29 @@ public final class Linker {
    * directly.
    *
    * <p>A chain of top-level constructors can be longer than the Java stack allows (periodic review H1): no recursion.
+   *
+   * <p>The walk state lives in Linker fields shared across calls (XC-1), so a static completed while validating an
+   * earlier module is never visited twice: a later call reaching it finds it indexed but off the node stack — a
+   * cross-edge to an already-output SCC — and ignores the edge. Every static is therefore built exactly once; {@link
+   * #buildStatic} additionally refuses a second build of any key.
    */
   private void validateStatics(List<String> roots, Set<String> owners) throws Refused, Json.Refused {
-    Map<String, Integer> index = new HashMap<>();
-    Map<String, Integer> lowlink = new HashMap<>();
-    Set<String> onStack = new HashSet<>();
-    List<String> nodeStack = new ArrayList<>();
-    int[] nextIndex = {0};
+    Map<String, Integer> index = tarjanIndex;
+    Map<String, Integer> lowlink = tarjanLowlink;
+    Set<String> onStack = tarjanOnStack;
+    List<String> nodeStack = tarjanNodeStack;
     Deque<TarjanFrame> work = new ArrayDeque<>();
     for (String root : roots) {
       if (staticPlans.containsKey(root)) {
         continue;
       }
-      work.push(new TarjanFrame(root, firstVisit(root, owners, index, lowlink, onStack, nodeStack, nextIndex)));
+      work.push(new TarjanFrame(root, firstVisit(root, owners)));
       while (!work.isEmpty()) {
         TarjanFrame f = work.peek();
         if (f.next < f.successors.size()) {
           String s = f.successors.get(f.next++);
           if (!index.containsKey(s)) {
-            work.push(new TarjanFrame(s, firstVisit(s, owners, index, lowlink, onStack, nodeStack, nextIndex)));
+            work.push(new TarjanFrame(s, firstVisit(s, owners)));
           } else if (onStack.contains(s)) {
             lowlink.put(f.key, Math.min(lowlink.get(f.key), index.get(s)));
           }
@@ -793,8 +813,7 @@ public final class Linker {
    * First visit to a static: run every check, resolve every argument, record its plan. Returns its static successors
    * in field order. Targets are resolved before the reference-in-word check, like the old builder.
    */
-  private List<String> firstVisit(String k, Set<String> owners, Map<String, Integer> index, Map<String, Integer> lowlink,
-      Set<String> onStack, List<String> nodeStack, int[] nextIndex) throws Refused, Json.Refused {
+  private List<String> firstVisit(String k, Set<String> owners) throws Refused, Json.Refused {
     Binding b = bindings.get(k);
     if (b == null) {
       throw new Refused("missing identity " + prettyKey(k));
@@ -878,11 +897,11 @@ public final class Linker {
       resolved.add(resolvedArg);
     }
     staticPlans.put(k, new StaticPlan(info, List.copyOf(resolved)));
-    index.put(k, nextIndex[0]);
-    lowlink.put(k, nextIndex[0]);
-    nextIndex[0]++;
-    onStack.add(k);
-    nodeStack.add(k);
+    tarjanIndex.put(k, tarjanNextIndex);
+    tarjanLowlink.put(k, tarjanNextIndex);
+    tarjanNextIndex++;
+    tarjanOnStack.add(k);
+    tarjanNodeStack.add(k);
     return successors;
   }
 
