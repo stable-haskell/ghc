@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# S1 handler-runs-once probe (VD-4d): MutVar-counted nested handlers.
+owner_goal = "goal0005"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "CatchHandlerOnce.entry"
