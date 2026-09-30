@@ -738,6 +738,45 @@ class SharedCycleAcrossModules(unittest.TestCase):
             self.assertEqual((int(native) // 10) % 10, 1)
 
 
+class CasThroughHolder(unittest.TestCase):
+    """XS-OD-4: every CAS primop sees through link holders.
+
+    E passes t (tail xs: a link holder on the JVM) to D.doCas, which stores
+    it and CASes with xs as the expected value. Native swaps (flag 0#) at
+    both levels: the CAS runs in D, xs's home module, so the tag artifact
+    behind the Q13/Q14 -O0 values does not apply. One differential per CAS
+    primop: casMutVar# (Q15, the p3 case), casArray# (Q16),
+    casSmallArray# (Q17). Fingerprint: flag * 100 + payload tag → 9.
+    """
+
+    CASES = ("Q15", "Q16", "Q17")
+
+    def test_cas_native_differential(self) -> None:
+        for fixture in self.CASES:
+            for level in LEVELS:
+                with self.subTest(fixture=fixture, level=level):
+                    out = native_output([FIXTURES / fixture / "D.hs", FIXTURES / fixture / "E.hs",
+                                         FIXTURES / fixture / "Main.hs"], level)
+                    self.assertEqual(out, b"9\n")
+
+    def test_cas_jvm_prints_9(self) -> None:
+        for fixture in self.CASES:
+            for level in LEVELS:
+                with self.subTest(fixture=fixture, level=level), tempfile.TemporaryDirectory() as tmp:
+                    c, jar, docs = compile_program(Path(tmp), [FIXTURES / fixture / "D.hs",
+                                                              FIXTURES / fixture / "E.hs"], level)
+                    self.assertEqual(c.returncode, 0, c.stderr)
+                    rhs = con_rhs_of(docs, "D", "xs")
+                    assert_con_shape(self, rhs, "D.xs", "C", 2)
+                    assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                    rhs = con_rhs_of(docs, "D", "newC")
+                    assert_con_shape(self, rhs, "D.newC", "C", 2)
+                    assert_static_tail(self, rhs, "D.newC", "N")
+                    r = launch(jar, "E.entry", "5")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout, "9\n")
+
+
 def xsprobe(jar: Path, entry: str = "E.entry") -> subprocess.CompletedProcess:
     """Link the program without running any block; report the statics census."""
     root = build_root_guard.resolve_build_root(ROOT)
