@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+owner_goal = "hello-eqaddr"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+rts = "threaded"
+# EQ-1: never add a plain jvm_entry here. The JVM computes 1 at -O0 where
+# native computes 0 (target-defined literal interning), so check-jvm would
+# report DIFFERENT. Guarded by test_eqaddr_exec.py (EQ-1 trap guard).
