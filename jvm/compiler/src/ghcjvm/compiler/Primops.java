@@ -240,6 +240,7 @@ public final class Primops {
       case "readTVar#", "readTVarIO#" -> false;
       case "writeTVar#" -> i == 1; // a_levpoly
       case "dataToTagSmall#", "dataToTagLarge#" -> i == 0; // a_levpoly
+      case "touch#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -629,6 +630,11 @@ public final class Primops {
     // ghcjvm.rts.Addr.readWideCharOff. Lives under the current hand block
     // per D13.
     registerWideCharOffAddrFamily();
+    // PRIMOP-FAM-TOUCH: touch# (a -> State# -> State#) keeps the object
+    // alive across the token; the emitter in TouchFamily lowers to
+    // Reference.reachabilityFence over the ordinary lane ABI
+    // (reference, void) -> void. This file keeps the Spec shape.
+    registerTouchFamily();
   }
 
   /**
@@ -1181,6 +1187,23 @@ public final class Primops {
     Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
         List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
+  }
+
+  /**
+   * PRIMOP-FAM-TOUCH: {@code touch#} ({@code a_levpoly -> State# s ->
+   * State# s}, saturated shape (2, 1)). The object position carries
+   * representative {@link Rep#LIFTED} and is rep-polymorphic
+   * ({@link #argRepPoly}); the state positions are zero-width, so the
+   * emitter slot arrays carry only the object reference. Lowering is the
+   * ordinary emitter path ({@code TouchFamily}: {@code
+   * Reference.reachabilityFence}), the JVM keep-alive edge matching native
+   * {@code touch#} (no code emitted, but {@code ReadWriteEffect} keeps the
+   * call ordered so the object stays alive across the token).
+   */
+  private static void registerTouchFamily() {
+    Map<String, Emitter> e = new TouchFamily().emitters();
+    SPECS.put("touch#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "touch#")));
   }
 
   /**

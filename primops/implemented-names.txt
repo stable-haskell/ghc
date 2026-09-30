@@ -303,6 +303,7 @@ timesWord16#
 timesWord32#
 timesWord64#
 timesWord8#
+touch#
 tryPutMVar#
 tryReadMVar#
 tryTakeMVar#
