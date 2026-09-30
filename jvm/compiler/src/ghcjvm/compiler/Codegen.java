@@ -1842,15 +1842,13 @@ final class Codegen {
    * JSTG {@code tag == t+1} (GHC tags count from 0, JSTG tags are the
    * one-based {@code dataConTag}). The tag is bounds-checked as a signed
    * 64-bit {@code Int#} against {@code 0 <= t < n}; a tag outside the range
-   * raises the {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
-   * placeholder through the {@code raise#} protocol (a {@code "user"}
+   * raises the rooted real {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
+   * {@code ErrorCall} through the {@code raise#} protocol (a {@code "user"}
    * {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so {@code
-   * catch#} observes it and the top handler renders the profile's {@code
-   * target_defined.tagtoenum_out_of_range} class and message. Interim
-   * (TAGTOENUM-FIX TC-R2): the payload is the CP-2 placeholder, not a real
-   * {@code ErrorCall} — a typed handler cannot match it until the
-   * exception-roots slice retires the placeholder (XU-D5), which owns that
-   * switch. No typed catchability is claimed until then.
+   * catch#} observes it, a typed handler matches {@code ErrorCall} and
+   * reads its {@code String} field (XU-D5: CP-2 retired on this path),
+   * and the top handler renders the profile's {@code
+   * target_defined.tagtoenum_out_of_range} class and message.
    *
    * <p>Table agreement (the named tycon exists, is an enumeration, lists
    * dense tags, every constructor has a descriptor) is the jstg2

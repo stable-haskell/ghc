@@ -16,7 +16,9 @@ package ghcjvm.rts;
  * <p>Caught stack overflow and empty-read-set {@code retry#} deliver the first
  * two. The MVar and {@code nonTermination} stand-ins have no raise site here.
  * {@code tagToEnumOutOfRange} is raised by {@code tagToEnum#} lowering for a
- * tag outside its type constructor (ADR 0017 D6).
+ * tag outside its type constructor (ADR 0017 D6). It is a real rooted
+ * {@code ErrorCall} (XU-D5), not a placeholder: CP-2 is retired on that path
+ * while the four stand-ins above keep their interim status.
  *
  * <p>Target-defined timing: GHC raises the MVar and {@code <<loop>>} closures
  * when GC finds a thread blocked on an unreachable MVar or black hole. This
@@ -69,25 +71,57 @@ public final class RtsExceptions {
     return NON_TERMINATION;
   }
 
-  private static final Info TAG_TO_ENUM_OUT_OF_RANGE_INFO =
-      Info.constructor(
-          "rts-placeholder:tagToEnumOutOfRange", 1, new byte[0]);
+  /**
+   * ADR 0017 D6 message, byte-equal to the profile's
+   * {@code target_defined.tagtoenum_out_of_range.message}.
+   */
+  private static final String TAG_TO_ENUM_MESSAGE = "tagToEnum: Argument out of range";
 
-  private static final Con TAG_TO_ENUM_OUT_OF_RANGE = new Con.C0(TAG_TO_ENUM_OUT_OF_RANGE_INFO);
+  private static final Info ERROR_CALL_INFO =
+      Info.constructor("GHC.Internal.Exception.ErrorCall", 1, new byte[] {Abi.REP_REF});
+
+  private static final Info CONS_INFO =
+      Info.constructor("GHC.Internal.Types.:", 2, new byte[] {Abi.REP_REF, Abi.REP_REF});
+
+  private static final Info NIL_INFO =
+      Info.constructor("GHC.Internal.Types.[]", 1, new byte[0]);
+
+  private static final Info CHAR_INFO =
+      Info.constructor("GHC.Internal.Types.C#", 1, new byte[] {Abi.REP_WORD});
+
+  private static final Con TAG_TO_ENUM_OUT_OF_RANGE =
+      new Con.R1(ERROR_CALL_INFO, string(TAG_TO_ENUM_MESSAGE));
 
   /**
-   * Placeholder at WHNF for a {@code tagToEnum#} tag outside 0 &le; t &lt; n
-   * (ADR 0017 D6). {@code seq} observes it. An {@code ErrorCall} pattern match
-   * faults: the profile's {@code target_defined.tagtoenum_out_of_range} entry
-   * records the class and message the top handler renders instead. Caught by
-   * {@code catch#}; a handler that ignores its argument observes "caught".
+   * The message as a Haskell {@code String}: {@code (:)} cells holding
+   * {@code C#} codepoints, terminated by {@code []}. Every cell is a WHNF
+   * {@code Con}, so the graph is observable exactly as a compiler-built
+   * string literal.
+   */
+  private static Con string(String message) {
+    Con tail = new Con.C0(NIL_INFO);
+    for (int i = message.length() - 1; i >= 0; i--) {
+      tail = new Con.R2(CONS_INFO, new Con.W1(CHAR_INFO, message.charAt(i)), tail);
+    }
+    return tail;
+  }
+
+  /**
+   * The real {@code ErrorCall} for a {@code tagToEnum#} tag outside
+   * 0 &le; t &lt; n (ADR 0017 D6), rooted in {@code rts-roots.json} under
+   * {@code tagtoenum-errorcall} (XU-D5: CP-2 retired on this path).
    *
-   * <p>Interim (TAGTOENUM-FIX TC-R2): until the exception-roots slice retires
-   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con}, not
-   * a real {@code ErrorCall}; only the top-handler rendering carries the
-   * exact native text. The exception-roots slice owns the switch to a real
-   * {@code ErrorCall} catchable by a typed handler. No typed catchability is
-   * claimed until then.
+   * <p>The payload is {@code ErrorCall "tagToEnum: Argument out of range"}
+   * as a genuine closure graph: tag 1 with one lifted field holding the
+   * message {@code String}. Compiled {@code case} code discriminates on
+   * {@code info.tag} and reads fields per the JSTG descriptor, so a typed
+   * handler matches {@code ErrorCall} and observes the message exactly as
+   * for a compiler-built value. Raised through the {@code raise#} protocol
+   * (a {@code "user"} {@link HsException} via {@code Fiber.raise}), so
+   * {@code catch#} observes it; a handler that ignores its argument still
+   * observes "caught", and the top handler renders the profile's {@code
+   * target_defined.tagtoenum_out_of_range} class and message byte-equal to
+   * the native literal path. The singleton identity is preserved.
    */
   public static Con tagToEnumOutOfRange() {
     return TAG_TO_ENUM_OUT_OF_RANGE;
