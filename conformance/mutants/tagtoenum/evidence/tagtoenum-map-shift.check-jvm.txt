@@ -1,0 +1,30 @@
+# TAGTOENUM-FIX TC-R6: map-shift check-jvm kill log (verbatim --evidence output).
+# mutant: conformance/mutants/tagtoenum/tagtoenum-map-shift.patch @ 63ef0550
+# command: python3 scripts/conformance_mutation_check.py --feature tagtoenum --only tagtoenum-map-shift --evidence <dir>
+# verdict: RED-ok (same=0 DIFFERENT=9 exit=1; MIN=1).
+
+tagtoenum/TagEnumBool -O0: DIFFERENT (1)
+tagtoenum/TagEnumBool -O1: DIFFERENT (1)
+tagtoenum/TagEnumFour -O0: DIFFERENT (301)
+tagtoenum/TagEnumFour -O1: DIFFERENT (301)
+tagtoenum/TagEnumIsTrue -O1: DIFFERENT (1)
+tagtoenum/TagEnumOrdering -O0: DIFFERENT (21)
+tagtoenum/TagEnumOrdering -O1: DIFFERENT (21)
+tagtoenum/TagEnumTen -O0: DIFFERENT (1234567890)
+tagtoenum/TagEnumTen -O1: DIFFERENT (1234567890)
+ghc-jvm-frontend: wrote 1 documents: TagEnumBool
+ghc-jvm-frontend: wrote 1 documents: TagEnumBool
+ghc-jvm-frontend: wrote 1 documents: TagEnumFour
+ghc-jvm-compiler: TagEnumFour: refused TagEnumFour.$tcFour: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: TagEnumFour
+ghc-jvm-compiler: TagEnumFour: refused TagEnumFour.$tcFour: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: TagEnumIsTrue
+ghc-jvm-frontend: wrote 1 documents: TagEnumOrdering
+ghc-jvm-frontend: wrote 1 documents: TagEnumOrdering
+ghc-jvm-frontend: wrote 1 documents: TagEnumTen
+ghc-jvm-compiler: TagEnumTen: refused TagEnumTen.$tcTen: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-frontend: wrote 1 documents: TagEnumTen
+ghc-jvm-compiler: TagEnumTen: refused TagEnumTen.$tcTen: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+
+### conformance-mutation tagtoenum/tagtoenum-map-shift -> rc=1 same=0 DIFFERENT=9 RED-ok
+exit=1

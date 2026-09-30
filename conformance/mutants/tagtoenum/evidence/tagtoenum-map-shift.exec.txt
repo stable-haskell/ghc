@@ -1,0 +1,32 @@
+# TAGTOENUM-FIX TC-R6: map-shift exec-test red (transient live-tree application, reverted after).
+# mutant: tagtoenum-map-shift @ 63ef0550; jars rebuilt with the mutant, then restored.
+# command: python3 -m unittest discover -s tests/primops -p test_tagtoenum_exec.py
+# verdict: 2/6 red (map tests, both levels: '0' vs '22').
+
+.F..F.
+======================================================================
+FAIL: test_O0_map_runs (test_tagtoenum_exec.TagToEnumExec.test_O0_map_runs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 157, in test_O0_map_runs
+    self.assertEqual(out.strip(), "22", f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: '0' != '22'
+- 0
++ 22
+ : stdout='0\n' stderr=
+
+======================================================================
+FAIL: test_O1_map_runs (test_tagtoenum_exec.TagToEnumExec.test_O1_map_runs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 162, in test_O1_map_runs
+    self.assertEqual(out.strip(), "22", f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: '0' != '22'
+- 0
++ 22
+ : stdout='0\n' stderr=
+
+----------------------------------------------------------------------
+Ran 6 tests in 6.412s
+
+FAILED (failures=2)
