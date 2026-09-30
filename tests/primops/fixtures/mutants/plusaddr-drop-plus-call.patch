@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/AddrAddFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/AddrAddFamily.java
+@@ -45,9 +45,6 @@
+     // plusAddr#: (ADDR, INT) -> ADDR via Addr.plus.
+     out.put("plusAddr#", (cb, a, r) -> {
+       cb.aload(a[0]);
+-      cb.checkcast(CD_ADDR);
+-      cb.lload(a[1]);
+-      cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+       cb.astore(r[0]);
+     });
+     return Map.copyOf(out);

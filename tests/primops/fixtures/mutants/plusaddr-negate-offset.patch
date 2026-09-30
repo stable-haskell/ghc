@@ -1,0 +1,10 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/AddrAddFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/AddrAddFamily.java
+@@ -47,6 +47,7 @@
+       cb.aload(a[0]);
+       cb.checkcast(CD_ADDR);
+       cb.lload(a[1]);
++      cb.lneg();
+       cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+       cb.astore(r[0]);
+     });
