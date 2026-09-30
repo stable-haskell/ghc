@@ -18,8 +18,9 @@ Derivation (verified against the live tree at base ``aa2f6892``):
 - Table reps map to ``Rep`` lanes via ``table_rep_to_lane`` (stream-A-owned
   default map): ``State#`` to ``VOID``; ``Int#``/``Word#``/``Char#`` (no
   separate Char lane yet, so ``WORD``)/``Double#``/``Float#``/sized widths to
-  word lanes; array/mutvar/mvar/tvar/bytearray carriers to ``UNLIFTED``;
-  function types and bare type variables to representative ``LIFTED``.
+  word lanes; ``Addr#`` to reference lane ``ADDR``; array/mutvar/mvar/tvar/
+  bytearray carriers to ``UNLIFTED``; function types and bare type variables
+  to representative ``LIFTED``.
 - A position is rep-polymorphic iff its saturated rep is a bare type
   variable; this reproduces ``argRepPoly``/``resultRepPoly`` for all rows.
 - ``codegen_owned``/``control_effect``/``parks`` are split per-claim flags
@@ -238,6 +239,13 @@ def table_rep_to_lane(rep: str) -> str:
     r = gen.normalize_rep(rep)
     if r.startswith("State#"):
         return "VOID"
+    if r == "Addr#":
+        # Addr# is a reference lane (the ghcjvm.rts.Addr carrier), not a
+        # word lane. First consumer HELLO-EQADDR (SG-15/F6): S2b landed
+        # without addr families, so this WP owns the mapping; later addr
+        # WPs reuse it unchanged. (EQ-4: supersedes the pre-S2b
+        # provisional entry that parked Addr# in _WORD_LANES.)
+        return "ADDR"
     if r in _WORD_LANES:
         return _WORD_LANES[r]
     head = r.split()[0].split("(")[0]
