@@ -1,12 +1,17 @@
 # Goal 0026 — XUNIT build model, ABI gates, RTS roots, and prim routing
 
-- **Status:** draft
+- **Status:** active
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
 - **Depends on:** Goal 0025 (linking mechanics); X0 frontend fix and library JSTG production (prerequisite slice)
 - **Phase:** XUNIT remainder after linking mechanics; does not activate before X0
 - **Drafted:** 2026-09-29 (operator OD-B split: Goal 0025 covers linking mechanics only; this draft owns the rest of XUNIT)
+- **Activated:** 2026-09-30 (operator directive: early activation for the
+  pre-X0 slices only — the Nix artefact derivation shell and the
+  exception-roots slice need no library JSTG. The X0/library-JSTG gate
+  stays in force for the packaging, ABI-hash, and prim-routing slices.
+  Acceptance criteria unchanged and frozen at activation.)
 
 ## Context
 
