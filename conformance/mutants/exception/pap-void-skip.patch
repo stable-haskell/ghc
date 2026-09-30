@@ -1,0 +1,14 @@
+diff --git a/jvm/rts/src/ghcjvm/rts/Apply.java b/jvm/rts/src/ghcjvm/rts/Apply.java
+index 086c091c..3a390342 100644
+--- a/jvm/rts/src/ghcjvm/rts/Apply.java
++++ b/jvm/rts/src/ghcjvm/rts/Apply.java
+@@ -59,7 +59,8 @@
+       return enterThenApplyVoid(f, thunk);
+     }
+     if (target instanceof Pap pap) {
+-      Object result = pap.applyVoid();
++      // MUTANT: PAP branch returns the PAP, skipping the void step
++      Object result = pap;
+       return finish(f, result);
+     }
+     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
