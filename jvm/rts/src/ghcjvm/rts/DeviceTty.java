@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * ADR 0015 allowlist version 3: the ghc-internal {@code ccall unsafe}
@@ -38,9 +40,10 @@ import java.nio.file.Path;
  * pty fd without a console answers 0 where C answers 1; a pipe fd with
  * a console answers 1 where C answers 0). Exotic terminal devices
  * outside the link-target rule are likewise target-defined. The
- * position query clears a set interrupt flag around the syscall and
- * restores it afterwards (DV3F2-1); the during-syscall window is a
- * target-defined boundary, as for writes.
+ * position query runs on a helper thread with a pristine flag while the
+ * caller waits on a flag-agnostic park (DV3F2-1): no flag state on the
+ * calling thread can close the channel, the call touches no interrupt
+ * API, and the during-syscall window of the old in-place query is gone.
  */
 public final class DeviceTty {
   private DeviceTty() {}
@@ -91,28 +94,39 @@ public final class DeviceTty {
     return fd == 1L ? OUT_CH : ERR_CH;
   }
 
+  /** Park slice while waiting for the seekability helper. */
+  private static final long PROBE_SLICE_NANOS = 1_000_000L;
+
   /**
    * Whether the descriptor supports a position query. Terminals and pipes
    * throw ({@code ESPIPE}); regular files and {@code /dev/null} answer.
    * A position query never moves the offset.
    *
-   * <p>A set interrupt flag is cleared around the query and restored
-   * afterwards (DV3F2-1): without that, the flag would close the channel
-   * and lose the fd for the whole process. The during-syscall window is
-   * a target-defined boundary, as for writes.
+   * <p>The query runs on a helper thread (DV3F2-1): a channel query on a
+   * thread with a set host flag closes the channel and loses the fd for
+   * the whole process, and this call must not touch the caller's flag
+   * at all. A fresh thread starts with a clear flag and nobody else
+   * holds its reference, so its query always runs clean; the caller
+   * waits on {@code isAlive} with a flag-agnostic park, which reports
+   * nothing and clears nothing however the wait ends. The channels stay
+   * shared: a position query is thread-safe and moves no offset.
    */
   static boolean seekable(FileChannel ch) {
-    boolean wasInterrupted = Thread.interrupted();
-    try {
-      ch.position();
-      return true;
-    } catch (IOException ex) {
-      return false;
-    } finally {
-      if (wasInterrupted) {
-        Thread.currentThread().interrupt();
+    AtomicBoolean answer = new AtomicBoolean(false);
+    Thread prober = new Thread(() -> {
+      try {
+        ch.position();
+        answer.set(true);
+      } catch (IOException ex) {
+        answer.set(false);
       }
+    }, "device-tty-probe");
+    prober.setDaemon(true);
+    prober.start();
+    while (prober.isAlive()) {
+      LockSupport.parkNanos(PROBE_SLICE_NANOS);
     }
+    return answer.get();
   }
 
   /**
