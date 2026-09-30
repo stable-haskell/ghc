@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """CX-3: link-refusal negatives for the CAF-XMOD mechanism (adjacent file).
 
-Outside the frozen corpus (DATATAG precedent): a module import cycle closed
-through a CAF refuses at plan with `module import cycle through [A, B]`
-(the review's cyc probe shape; STRICT until X-cycle flips it positive), and
-tampered defining bindings refuse at link with the recorded reasons: a CAF
-static bound as a function, a refused binding, and a missing identity.
+Outside the frozen corpus (DATATAG precedent): the cyc probe shape (a
+module import cycle closed through a CAF) is the X-cycle positive -- it
+links and runs `13` at both levels -- and tampered defining bindings
+refuse at link with the recorded reasons: a CAF static bound as a
+function, a refused binding, and a missing identity.
 
 The tamper tests rewrite one link manifest inside a copy of the built p5 jar
 (canonical spaceless JSON, the only form the manifest reader accepts) and
@@ -59,6 +59,13 @@ def jar_of(case: str, entry: str, modules: list[str], level: str, test: unittest
     return out / "program.jar"
 
 
+def run(jar: Path, case: str, entry: str) -> subprocess.CompletedProcess:
+    """Launch a fixture with the goal's resource budget: -Xmx1g and a timeout."""
+    args = (FIX / case / "ARGS").read_text(encoding="utf-8").strip()
+    return procgroup.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", str(jar), entry, args],
+                         capture_output=True, text=True, timeout=TIMEOUT)
+
+
 def manifest_of(jar: Path, module: str) -> dict:
     with zipfile.ZipFile(jar) as z:
         for name in z.namelist():
@@ -106,14 +113,18 @@ def binding(manifest: dict, name: str) -> dict:
 
 
 class CycleClosedThroughCaf(unittest.TestCase):
-    def test_import_cycle_closed_through_caf_refuses(self) -> None:
+    def test_import_cycle_closed_through_caf_links_and_runs(self) -> None:
         for level in LEVELS:
             with self.subTest(level=level):
                 r, out = build("cyc", "A.entry", ["A.hs-boot", "A.hs", "B.hs"], level)
-                self.assertEqual(r.returncode, 5, f"cyc {level} linked:\n{r.stderr}")
-                self.assertIn("ghc-jvm: link refused: module import cycle through [A, B]", r.stderr)
-                self.assertFalse((out / "program.jar").exists(),
-                                 "refused build left a program.jar")
+                self.assertEqual(r.returncode, 0, f"cyc {level} build failed:\n{r.stderr}")
+                jar = out / "program.jar"
+                self.assertTrue(jar.exists(), "linked build left no program.jar")
+                r = run(jar, "cyc", "A.entry")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                # Native prints 13 (committed cyc fixture note); the run
+                # proves the intra-SCC import and CAF slots resolved.
+                self.assertEqual(r.stdout, "13\n")
 
 
 class TamperedCafBinding(unittest.TestCase):

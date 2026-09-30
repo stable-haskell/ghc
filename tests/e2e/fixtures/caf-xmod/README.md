@@ -65,10 +65,10 @@ Captured values: share `7014` for X and Y at -O0 and -O1.
   `Y.entry` imports B then A (in the manifest too) and computes `b*1000 + a`.
   Native and JVM print `7014` in both orders at both levels; two cells would
   print `7007`.
-- `cyc/` (CX-3, review shape; negative until X-cycle): A owns CAF `k` and
+- `cyc/` (CX-3, review shape; X-cycle positive): A owns CAF `k` and
   imports B (`f`, `g`); B imports `{-# SOURCE #-}` A (`k`) via `A.hs-boot`.
-  The build refuses `module import cycle through [A, B]` at both levels.
+  X-cycle links the A-B SCC at both levels and the run prints `13`.
   Only the wired-in `Int` crosses the boot boundary (a custom datatype
   leaks internal TyCon reps the compiler refuses); `NOINLINE f` keeps `k`
   a thunk CAF at -O1 (else `f 4#` folds and the CAF edge dissolves).
-  Native prints `13`; `Main.hs`/`ARGS` are kept for the X-cycle flip.
+  Native prints `13`; `Main.hs`/`ARGS` feed the differential run.

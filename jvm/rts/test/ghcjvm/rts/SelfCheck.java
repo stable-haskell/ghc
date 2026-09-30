@@ -454,12 +454,18 @@ public final class SelfCheck {
     String deep = linkerCaught(importChain(50_000), "M0", "entry");
     check("linker: deep module import chain does not overflow (RC-10)", !deep.equals("soe") && !deep.startsWith("rte:"), deep);
 
-    // RC-10 control: short chain links; two-module cycle is refused.
+    // RC-10 control: short chain links.
     String shortChain = linkerCaught(importChain(3), "M0", "entry");
     check("linker: three-module import chain links (RC-10 control)", shortChain.equals("linked"), shortChain);
+    // SCC-D1: a consistent two-module cycle links; the same cycle with an
+    // arity mismatch on the back edge still refuses.
     String cycle = linkerCaught(importCycle(), "A", "entry");
-    check("linker: two-module import cycle is refused (RC-10 control)",
-        cycle.startsWith("refused: ") && cycle.contains("cycle"), cycle);
+    check("linker: two-module import cycle links (SCC-D1)", cycle.equals("linked"), cycle);
+    String mismatch = linkerCaught(importCycleMismatch(), "A", "entry");
+    check("linker: two-module import cycle with an arity mismatch refuses (SCC-D1 replacement)",
+        mismatch.startsWith("refused: ") && mismatch.contains("B imports A.entry") && mismatch.contains("arity 2")
+            && mismatch.contains("arity 1"),
+        mismatch);
   }
 
   private static Map<String, byte[]> importChain(int n) {
@@ -590,6 +596,21 @@ public final class SelfCheck {
         names.mkName(holder).equals(names.mkName(con)) && !names.mkName(holder).equals(names.mkName(other))
             && !names.mkName(user).equals(names.mkName(con)),
         "split identity");
+  }
+
+  /** The importCycle shape with an arity mismatch on the B-to-A back edge. */
+  private static Map<String, byte[]> importCycleMismatch() {
+    Map<String, byte[]> jar = new HashMap<>();
+    List<Object> aImports = List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
+    List<Object> bImports = List.of(
+        Map.of("id", id("A", "entry"), "arity", 2, "arg_reps", List.of("int", "int"), "result_reps", List.of("int")));
+    jar.put("hs/main/A.class", module("hs/main/A", false));
+    jar.put("hs/main/A.link.json",
+        manifest("A", List.of(function("A", "entry", 0, List.of(id("B", "f")))), aImports));
+    jar.put("hs/main/B.class", module("hs/main/B", false));
+    jar.put("hs/main/B.link.json",
+        manifest("B", List.of(function("B", "f", 0, List.of(id("A", "entry")))), bImports));
+    return jar;
   }
 
   private static Path writeTempJar(Map<String, byte[]> files) throws Exception {

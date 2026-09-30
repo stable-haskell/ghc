@@ -18,10 +18,13 @@ import java.util.Set;
  *
  * <p>From the entry binding it computes the reachable bindings. A reachable
  * refused binding, a missing identity, an import whose arity or argument
- * representations disagree, a module import cycle, or a cross-module cycle
- * among reachable top-level constructors stops the link before any block
- * runs. A constructor cycle inside one module links through final-after-link
- * holders (XS-OD-2). Unreachable imports and statics stay null.
+ * representations disagree, a cross-module cycle among reachable top-level
+ * constructors stops the link before any block runs. A constructor cycle
+ * inside one module links through final-after-link holders (XS-OD-2).
+ * Module import cycles ({@code hs-boot}) link per strongly connected
+ * component (ADR 0016): each SCC is planned as one unit, every member is
+ * constructed, then the intra-SCC import slots are filled. Unreachable
+ * imports and statics stay null.
  *
  * <p>Linking has two phases. {@link #plan} makes every check for every module
  * the entry needs, including the class checks and every static-defect check
@@ -122,10 +125,16 @@ public final class Linker {
     }
   }
 
-  /** Iterative plan/instance frame: phase 0 expands imports; phase 1 finishes the module. */
+  /**
+   * Iterative Tarjan frame for {@link #plan}: DFS state plus the checked
+   * module data, published as a {@link Plan} only when its SCC completes.
+   * Successors visit CAF edges before import edges, the order the pre-SCC
+   * two-push-loop walk produced, so refusal precedence is unchanged.
+   */
   private static final class ModuleFrame {
     final String module;
-    int phase;
+    List<String> successors = List.of();
+    int next;
     String[] importModules;
     int[] importLabels;
     Object[] statics;
@@ -148,7 +157,9 @@ public final class Linker {
   private final Loader loader;
   private final Set<String> reachable = new HashSet<>();
   private final Map<String, Plan> plans = new HashMap<>();
-  private final Set<String> planning = new LinkedHashSet<>();
+  private final Map<String, Integer> sccOf = new HashMap<>();
+  private final List<List<String>> sccOrder = new ArrayList<>();
+  private final Map<String, Info[]> importTables = new HashMap<>();
   private final Map<String, Code> instances = new HashMap<>();
   private final Map<String, Object> staticValues = new HashMap<>();
   private final Map<String, Con> nullary = new HashMap<>();
@@ -325,199 +336,216 @@ public final class Linker {
    * Check {@code module} and every module it needs; construct nothing.
    *
    * <p>Walks the import graph with an explicit stack so a long import chain
-   * cannot overflow the host Java stack (RC-10).
+   * cannot overflow the host Java stack (RC-10). Strongly connected
+   * components (ADR 0016) are discovered by iterative Tarjan DFS seeded
+   * from the entry; every member of one SCC passes the per-module checks
+   * before any member's plan is published, and SCCs complete in
+   * topological order of the SCC DAG.
    */
   private void plan(String start) throws Refused, Loader.Rejected, Json.Refused {
+    if (plans.containsKey(start)) {
+      return;
+    }
+    Map<String, Integer> index = new HashMap<>();
+    Map<String, Integer> low = new HashMap<>();
+    Map<String, Plan> checked = new HashMap<>();
+    Deque<String> sccStack = new ArrayDeque<>();
+    Set<String> onStack = new HashSet<>();
+    int[] nextIndex = {0};
     Deque<ModuleFrame> stack = new ArrayDeque<>();
-    stack.push(new ModuleFrame(start));
+    stack.push(visit(start, checked, index, low, sccStack, onStack, nextIndex));
     while (!stack.isEmpty()) {
       ModuleFrame frame = stack.peek();
-      String module = frame.module;
-      if (plans.containsKey(module)) {
-        stack.pop();
-        continue;
-      }
-      if (frame.phase == 0) {
-        if (!planning.add(module)) {
-          throw new Refused("module import cycle through " + planning);
-        }
-        Map<String, Object> m = manifests.get(module);
-        if (m == null) {
-          throw new Refused("no manifest for module " + module);
-        }
-        List<Object> imp = Json.arr(m.get("imports"), "imports");
-        String[] importModules = new String[imp.size()];
-        int[] importLabels = new int[imp.size()];
-        for (int j = 0; j < importModules.length; j++) {
-          Map<String, Object> im = Json.obj(imp.get(j), "import");
-          String k = key(im.get("id"));
-          if (!reachable.contains(k)) {
-            continue;
-          }
-          Binding target = bindings.get(k);
-          if (target == null || !"function".equals(target.entry().get("kind"))) {
-            throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
-          }
-          // N3: missing import fields are Refused, not NPE.
-          Object imArity = im.get("arity");
-          Object imArgs = im.get("arg_reps");
-          if (imArity == null || imArgs == null) {
-            throw new Refused(module + " import " + pretty(im.get("id")) + " is missing arity or arg_reps");
-          }
-          if (!imArity.equals(target.entry().get("arity")) || !imArgs.equals(target.entry().get("arg_reps"))) {
-            throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + imArity + " and representations "
-                + imArgs + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
-          }
-          // C8: result reps must agree (tampered JARs from separate builds).
-          Object imResult = im.get("result_reps");
-          Object targetResult = target.entry().get("result_reps");
-          if (!java.util.Objects.equals(imResult, targetResult)) {
-            throw new Refused(module + " imports " + pretty(im.get("id")) + " with result representations "
-                + imResult + ", but it returns " + targetResult);
-          }
-          importModules[j] = target.module();
-          importLabels[j] = Json.num(target.entry().get("label"), "label");
-        }
-        List<Object> st = Json.arr(m.get("statics"), "statics");
-        Object[] statics = new Object[st.size()];
-        List<CafFill> cafFills = new ArrayList<>();
-        List<OwnCaf> ownCafs = new ArrayList<>();
-        List<String> deferred = new ArrayList<>();
-        for (int k = 0; k < statics.length; k++) {
-          Map<String, Object> sm = Json.obj(st.get(k), "static");
-          String sk = key(sm.get("id"));
-          String kind = Json.str(sm.get("kind"), "kind");
-          if (kind.equals("caf")) {
-            cafSlot(module, k, sk, cafFills, ownCafs);
-            statics[k] = null;
-          } else if (kind.equals("addr")) {
-            statics[k] = reachable.contains(sk) ? addrValue(sk) : null;
-          } else if (kind.equals("constructor")) {
-            statics[k] = nullaryValue(sk);
-          } else if (reachable.contains(sk)) {
-            staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
-            deferred.add(sk);
-            statics[k] = null;
-          } else {
-            statics[k] = null;
-          }
-        }
-        // Validate every deferred static now (XS-3): flavor, representation,
-        // cycle and reachability checks all run in plan(), before any class
-        // is instantiated. Values are built by fillCafs after all instances
-        // exist. Slots are validated in manifest order, like the old builder.
-        Set<String> owners = new HashSet<>();
-        validateStatics(deferred, owners);
-        List<String> staticOwners = new ArrayList<>(owners);
-        staticOwners.sort(null);
-        List<Object> cs = Json.arr(m.get("constructors"), "constructors");
-        Info[] cons = new Info[cs.size()];
-        for (int c = 0; c < cons.length; c++) {
-          cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
-        }
-        String unit = Json.str(m.get("unit"), "unit");
-        String className = Json.str(m.get("class"), "class");
-        String modulePrefix = modulePrefix(unit, module);
-        if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
-          throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
-        }
-        loader.verify(className, modulePrefix);
-        frame.importModules = importModules;
-        frame.cafFills = cafFills;
-        frame.ownCafs = ownCafs;
-        frame.staticOwners = staticOwners;
-        frame.importLabels = importLabels;
-        frame.statics = statics;
-        frame.constructors = cons;
-        frame.className = className;
-        frame.modulePrefix = modulePrefix;
-        frame.phase = 1;
-        for (int j = importModules.length - 1; j >= 0; j--) {
-          String dep = importModules[j];
-          if (dep != null && !plans.containsKey(dep)) {
-            stack.push(new ModuleFrame(dep));
-          }
-        }
-        // A reachable foreign CAF needs its owner's instance, like an import.
-        for (int j = cafFills.size() - 1; j >= 0; j--) {
-          String dep = cafFills.get(j).module();
-          if (!plans.containsKey(dep)) {
-            stack.push(new ModuleFrame(dep));
-          }
-        }
-        // Static-constructor fields need their owners' instances (XS-4). These
-        // edges are inclusion-only: the fill pass runs after every instance
-        // exists, so a mid-plan owner is already covered and is skipped, never
-        // refused as an import cycle.
-        for (int j = staticOwners.size() - 1; j >= 0; j--) {
-          String dep = staticOwners.get(j);
-          if (!dep.equals(module) && !plans.containsKey(dep) && !planning.contains(dep)) {
-            stack.push(new ModuleFrame(dep));
-          }
+      if (frame.next < frame.successors.size()) {
+        String dep = frame.successors.get(frame.next++);
+        if (!index.containsKey(dep)) {
+          stack.push(visit(dep, checked, index, low, sccStack, onStack, nextIndex));
+        } else if (onStack.contains(dep)) {
+          low.put(frame.module, Math.min(low.get(frame.module), index.get(dep)));
         }
       } else {
-        planning.remove(module);
-        plans.put(module,
-            new Plan(frame.className, frame.modulePrefix, frame.importModules, frame.importLabels, frame.statics, frame.constructors,
-                List.copyOf(frame.cafFills), List.copyOf(frame.ownCafs), List.copyOf(frame.staticOwners)));
         stack.pop();
+        if (low.get(frame.module).equals(index.get(frame.module))) {
+          completeScc(frame.module, checked, sccStack, onStack);
+        } else if (!stack.isEmpty()) {
+          ModuleFrame parent = stack.peek();
+          low.put(parent.module, Math.min(low.get(parent.module), low.get(frame.module)));
+        }
       }
     }
   }
 
   /**
-   * Define and construct a planned module and the modules it imports.
-   *
-   * <p>Like {@link #plan}, uses an explicit stack over the import graph (RC-10).
+   * Run every per-module check for {@code module} (the checks {@link #plan}
+   * ran inline before SCC linking), assign its Tarjan number, and return
+   * its frame. The checked plan stays unpublished until the SCC completes.
    */
-  private Code instance(String start) throws Loader.Rejected {
-    Deque<ModuleFrame> stack = new ArrayDeque<>();
-    Set<String> instancing = new HashSet<>();
-    stack.push(new ModuleFrame(start));
-    while (!stack.isEmpty()) {
-      ModuleFrame frame = stack.peek();
-      String module = frame.module;
-      Code done = instances.get(module);
-      if (done != null) {
-        stack.pop();
+  private ModuleFrame visit(String module, Map<String, Plan> checked, Map<String, Integer> index, Map<String, Integer> low,
+      Deque<String> sccStack, Set<String> onStack, int[] nextIndex) throws Refused, Loader.Rejected, Json.Refused {
+    Map<String, Object> m = manifests.get(module);
+    if (m == null) {
+      throw new Refused("no manifest for module " + module);
+    }
+    List<Object> imp = Json.arr(m.get("imports"), "imports");
+    String[] importModules = new String[imp.size()];
+    int[] importLabels = new int[imp.size()];
+    for (int j = 0; j < importModules.length; j++) {
+      Map<String, Object> im = Json.obj(imp.get(j), "import");
+      String k = key(im.get("id"));
+      if (!reachable.contains(k)) {
         continue;
       }
-      Plan p = plans.get(module);
-      if (frame.phase == 0) {
-        if (!instancing.add(module)) {
-          // A static-owner edge back to a module already under construction.
-          // Import and CAF edges are acyclic here (plan refused their cycles);
-          // static edges are inclusion-only and the fill runs after every
-          // instance exists, so the in-progress module is already covered.
-          stack.pop();
-          continue;
-        }
-        frame.phase = 1;
-        String[] deps = p.importModules();
-        for (int j = deps.length - 1; j >= 0; j--) {
-          String dep = deps[j];
-          if (dep != null && !instances.containsKey(dep)) {
-            stack.push(new ModuleFrame(dep));
-          }
-        }
-        // A reachable foreign CAF needs its owner's instance, like an
-        // import. Construction order no longer matters for the fill:
-        // fillCafs runs after every instance exists.
-        for (CafFill f : p.cafFills()) {
-          if (!instances.containsKey(f.module())) {
-            stack.push(new ModuleFrame(f.module()));
-          }
-        }
-        for (String dep : p.staticOwners()) {
-          if (!instances.containsKey(dep)) {
-            stack.push(new ModuleFrame(dep));
-          }
-        }
+      Binding target = bindings.get(k);
+      if (target == null || !"function".equals(target.entry().get("kind"))) {
+        throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
+      }
+      // N3: missing import fields are Refused, not NPE.
+      Object imArity = im.get("arity");
+      Object imArgs = im.get("arg_reps");
+      if (imArity == null || imArgs == null) {
+        throw new Refused(module + " import " + pretty(im.get("id")) + " is missing arity or arg_reps");
+      }
+      if (!imArity.equals(target.entry().get("arity")) || !imArgs.equals(target.entry().get("arg_reps"))) {
+        throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + imArity + " and representations "
+            + imArgs + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
+      }
+      // C8: result reps must agree (tampered JARs from separate builds).
+      Object imResult = im.get("result_reps");
+      Object targetResult = target.entry().get("result_reps");
+      if (!java.util.Objects.equals(imResult, targetResult)) {
+        throw new Refused(module + " imports " + pretty(im.get("id")) + " with result representations "
+            + imResult + ", but it returns " + targetResult);
+      }
+      importModules[j] = target.module();
+      importLabels[j] = Json.num(target.entry().get("label"), "label");
+    }
+    List<Object> st = Json.arr(m.get("statics"), "statics");
+    Object[] statics = new Object[st.size()];
+    List<CafFill> cafFills = new ArrayList<>();
+    List<OwnCaf> ownCafs = new ArrayList<>();
+    List<String> deferred = new ArrayList<>();
+    for (int k = 0; k < statics.length; k++) {
+      Map<String, Object> sm = Json.obj(st.get(k), "static");
+      String sk = key(sm.get("id"));
+      String kind = Json.str(sm.get("kind"), "kind");
+      if (kind.equals("caf")) {
+        cafSlot(module, k, sk, cafFills, ownCafs);
+        statics[k] = null;
+      } else if (kind.equals("addr")) {
+        statics[k] = reachable.contains(sk) ? addrValue(sk) : null;
+      } else if (kind.equals("constructor")) {
+        statics[k] = nullaryValue(sk);
+      } else if (reachable.contains(sk)) {
+        staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
+        deferred.add(sk);
+        statics[k] = null;
       } else {
+        statics[k] = null;
+      }
+    }
+    // Validate every deferred static now (XS-3): flavor, representation,
+    // cycle and reachability checks all run in plan(), before any class
+    // is instantiated. Values are built by fillCafs after all instances
+    // exist. Slots are validated in manifest order, like the old builder.
+    Set<String> owners = new HashSet<>();
+    validateStatics(deferred, owners);
+    List<String> staticOwners = new ArrayList<>(owners);
+    staticOwners.sort(null);
+    List<Object> cs = Json.arr(m.get("constructors"), "constructors");
+    Info[] cons = new Info[cs.size()];
+    for (int c = 0; c < cons.length; c++) {
+      cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
+    }
+    String unit = Json.str(m.get("unit"), "unit");
+    String className = Json.str(m.get("class"), "class");
+    String modulePrefix = modulePrefix(unit, module);
+    if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
+      throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
+    }
+    loader.verify(className, modulePrefix);
+    checked.put(module,
+        new Plan(className, modulePrefix, importModules, importLabels, statics, cons, List.copyOf(cafFills),
+            List.copyOf(ownCafs), List.copyOf(staticOwners)));
+    ModuleFrame frame = new ModuleFrame(module);
+    frame.importModules = importModules;
+    frame.importLabels = importLabels;
+    // SCC edges: CAF edges, then import edges, then static-owner edges,
+    // each in manifest order — the visit order the pre-SCC walk produced.
+    List<String> successors = new ArrayList<>(cafFills.size() + importModules.length + staticOwners.size());
+    // A reachable foreign CAF needs its owner's instance, like an import.
+    for (CafFill f : cafFills) {
+      successors.add(f.module());
+    }
+    for (String dep : importModules) {
+      if (dep != null) {
+        successors.add(dep);
+      }
+    }
+    // ADR 0016 S2 item 1: static-owner references are SCC edges.
+    for (String owner : staticOwners) {
+      if (!owner.equals(module)) {
+        successors.add(owner);
+      }
+    }
+    frame.successors = successors;
+    index.put(module, nextIndex[0]);
+    low.put(module, nextIndex[0]);
+    nextIndex[0]++;
+    sccStack.push(module);
+    onStack.add(module);
+    return frame;
+  }
+
+  /**
+   * Pop one SCC off the Tarjan stack and publish its members' plans in
+   * sorted member order, recording topological completion order for
+   * {@link #instance}. An SCC spanning more than one unit refuses (SCC-D2):
+   * package dependencies are acyclic, so a mixed cycle implies mismatched
+   * or tampered artefacts.
+   */
+  private void completeScc(String root, Map<String, Plan> checked, Deque<String> sccStack, Set<String> onStack)
+      throws Refused {
+    List<String> members = new ArrayList<>();
+    String m;
+    do {
+      m = sccStack.pop();
+      onStack.remove(m);
+      members.add(m);
+    } while (!m.equals(root));
+    members.sort(null);
+    String unit = null;
+    for (String member : members) {
+      String u = String.valueOf(manifests.get(member).get("unit"));
+      if (unit == null) {
+        unit = u;
+      } else if (!unit.equals(u)) {
+        throw new Refused("cross-unit module cycle through " + members);
+      }
+    }
+    int scc = sccOrder.size();
+    for (String member : members) {
+      sccOf.put(member, scc);
+      plans.put(member, checked.remove(member));
+    }
+    sccOrder.add(members);
+  }
+
+  /**
+   * Define and construct every planned module, SCC by SCC in topological
+   * order, so every extra-SCC import resolves from an already-constructed
+   * instance. Intra-SCC import slots stay blank until {@link #fillCafs}.
+   * A plain loop over the recorded order (RC-10): no Java recursion.
+   */
+  private Code instance(String start) throws Loader.Rejected {
+    for (List<String> scc : sccOrder) {
+      for (String module : scc) {
+        Plan p = plans.get(module);
+        int self = sccOf.get(module);
         Info[] imports = new Info[p.importModules().length];
         for (int j = 0; j < imports.length; j++) {
-          if (p.importModules()[j] != null) {
-            imports[j] = instances.get(p.importModules()[j]).info(p.importLabels()[j]);
+          String dep = p.importModules()[j];
+          if (dep != null && sccOf.get(dep) != self) {
+            imports[j] = instances.get(dep).info(p.importLabels()[j]);
           }
         }
         Class<?> cls = loader.load(p.className(), p.modulePrefix());
@@ -528,28 +556,36 @@ public final class Linker {
           throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
         }
         instances.put(module, code);
-        instancing.remove(module);
-        stack.pop();
+        importTables.put(module, imports);
       }
     }
     return instances.get(start);
   }
 
   /**
-   * Fill every deferred slot in one pass, after all instances exist (XS-OD-1). Modules are visited in sorted order so
-   * the fill order is deterministic. A cross-module CAF slot resolves to the defining module's registry cell, shared
-   * by identity with the owner's own slot: the same defining key the owner's constructor registers (INV-RTS-003). An
-   * own-CAF slot is rewritten with that same resident and asserted identical (XR-7: one logical writer). Static
-   * constructors build in dependency-first order and fill every slot naming them, owner and importers alike. This
-   * runs on the linking thread inside {@link #link}, before any {@code Fiber} exists. All static-defect checks ran
-   * in {@link #plan}; the only refusals left are the typed residuals where the manifest disagrees with the code its
-   * labels point at.
+   * Fill every intra-SCC import slot and every deferred slot in one pass, after all instances exist (XS-OD-1;
+   * ADR 0016 E1.4: no second pass). Modules are visited in sorted order so the fill order is deterministic. An
+   * import slot resolves from the sibling instance's {@code info(label)}; a CAF slot resolves to the defining
+   * module's registry cell, shared by identity with the owner's own slot: the same defining key the owner's
+   * constructor registers (INV-RTS-003). An own-CAF slot is rewritten with that same resident and asserted
+   * identical (XR-7: one logical writer). Static constructors build in dependency-first order and fill every
+   * slot naming them, owner and importers alike. This runs on the linking thread inside {@link #link}, before
+   * any {@code Fiber} exists. All static-defect checks ran in {@link #plan}; the only refusals left are the
+   * typed residuals where the manifest disagrees with the code its labels point at.
    */
   private void fillCafs() throws Refused, Json.Refused {
     List<String> modules = new ArrayList<>(plans.keySet());
     modules.sort(null);
     for (String module : modules) {
       Plan p = plans.get(module);
+      int self = sccOf.get(module);
+      Info[] imports = importTables.get(module);
+      for (int j = 0; j < p.importModules().length; j++) {
+        String dep = p.importModules()[j];
+        if (dep != null && sccOf.get(dep) == self) {
+          imports[j] = instances.get(dep).info(p.importLabels()[j]);
+        }
+      }
       for (CafFill f : p.cafFills()) {
         p.statics()[f.index()] = cafCell("static " + prettyKey(f.key()), f.module(), f.key(), f.label());
       }
