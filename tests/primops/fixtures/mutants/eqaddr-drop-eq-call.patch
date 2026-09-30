@@ -1,0 +1,15 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/EqAddrFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/EqAddrFamily.java
+@@ -46,11 +46,7 @@ public final class EqAddrFamily implements PrimopFamilySpi {
+   private static Map<String, Primops.Emitter> buildEmitters() {
+     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+     out.put("eqAddr#", EmitterSupport.compare((cb, a) -> {
+-      cb.aload(a[0]);
+-      cb.checkcast(CD_ADDR);
+-      cb.aload(a[1]);
+-      cb.checkcast(CD_ADDR);
+-      cb.invokevirtual(CD_ADDR, "eq", MT_ADDR_EQ);
++      cb.iconst_0();
+     }, CodeBuilder::ifne));
+     return Map.copyOf(out);
+   }
