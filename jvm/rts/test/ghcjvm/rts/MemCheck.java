@@ -46,6 +46,7 @@ public final class MemCheck {
     eqAddr();
     nullAddrLiteral();
     wideCharOffAddr();
+    writeWord8OffAddr();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -869,6 +870,82 @@ public final class MemCheck {
       closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
     }
     check("widechar-closed-refused", closedRefused, "");
+  }
+
+  /**
+   * WRITEWORD8: native {@code writeWord8OffAddr#} value semantics via the
+   * shared {@code Addr.writeInt8Off} store (GHC lowers both primops to the
+   * same 8-bit write). Byte offset (no element scaling), single-byte width
+   * (neighbours untouched), and low-8-bit stores mirror the
+   * WriteWord8OffAddrWrite native twin exactly; out-of-span writes fault
+   * closed; pure/static/closed stay refused. The word-lane truncation
+   * ({@code l2i+i2b}) lives in the emitter and is pinned by the s2b
+   * class-bytes golden; here the low-8 call-boundary equivalence is pinned
+   * at the store.
+   */
+  private static void writeWord8OffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) 0);
+      }
+      Addr base = seg.addr(0);
+      base.writeInt8Off(0, (byte) 0x41);
+      base.writeInt8Off(1, (byte) 0xFF);
+      base.writeInt8Off(2, (byte) 0x00);
+      base.writeInt8Off(3, (byte) 0x80);
+      check("writeword8-offset-0", base.readInt8Off(0) == (byte) 0x41, "");
+      check("writeword8-offset-1", (base.readInt8Off(1) & 0xFF) == 0xFF, "");
+      check("writeword8-offset-2", base.readInt8Off(2) == (byte) 0x00, "");
+      check("writeword8-offset-3", (base.readInt8Off(3) & 0xFF) == 0x80, "");
+      check("writeword8-neighbour-4", base.readInt8Off(4) == (byte) 0x00, "");
+      Addr plus8 = seg.addr(8);
+      plus8.writeInt8Off(0, (byte) 0x42);
+      check("writeword8-offset-base", base.readInt8Off(8) == (byte) 0x42, "");
+      check("writeword8-neighbour-7", base.readInt8Off(7) == (byte) 0x00, "");
+      check("writeword8-neighbour-9", base.readInt8Off(9) == (byte) 0x00, "");
+      // Low-8 call-boundary equivalence: the emitter's l2i+i2b hands the
+      // low 8 bits to this store; a wide value lands truncated.
+      base.writeInt8Off(5, (byte) 0x1AB);
+      check("writeword8-truncate-low8", (base.readInt8Off(5) & 0xFF) == 0xAB, "");
+      boolean pastEnd = false;
+      try {
+        base.writeInt8Off(16, (byte) 0x41);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("writeword8-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.writeInt8Off(-1, (byte) 0x41);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("writeword8-oob-negative", negative, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-closed-refused", closedRefused, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
