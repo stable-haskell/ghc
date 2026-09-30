@@ -617,13 +617,11 @@ public final class MemCheck {
       check("native-lt", n.lt(n2), "");
       n.writeInt8Off(0, (byte) 0x5a);
       check("native-rw-off", n.readInt8Off(0) == (byte) 0x5a, "");
-      boolean cross = false;
-      try {
-        n.eq(p);
-      } catch (IllegalStateException e) {
-        cross = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
-      }
-      check("cross-profile-eq-refused", cross, "");
+      // HELLO-NULLADDR-M2 (operator ruling, no ADR): addresses from
+      // different backings are unequal — cross-profile eq answers false
+      // in both orders instead of refusing.
+      check("cross-profile-eq-false", !n.eq(p), "");
+      check("cross-profile-eq-false-rev", !p.eq(n), "");
     }
     Addr a = Addr.nullAddr().plus(8);
     Addr b = Addr.nullAddr().plus(8);
@@ -676,8 +674,10 @@ public final class MemCheck {
   }
 
   /**
-   * AD-3: eq across segments → false (GHC); nullAddr# vs native / minus REFUSED
-   * (target-defined, tested).
+   * AD-3: eq across segments → false (GHC); minus against a foreign backing
+   * stays REFUSED (target-defined, tested). HELLO-NULLADDR-M2: {@code eqAddr#}
+   * against a foreign backing answers false in both orders (operator ruling:
+   * different backings are unequal, null equals only null).
    */
   private static void addrEdges() {
     try (NativeSegment s1 = new NativeSegment(16);
@@ -701,13 +701,8 @@ public final class MemCheck {
       check("gt-cross-segment-refused", gtCross, "");
 
       Addr n = Addr.nullAddr();
-      boolean eqNull = false;
-      try {
-        a.eq(n);
-      } catch (IllegalStateException e) {
-        eqNull = e.getMessage() != null && e.getMessage().contains("cross-profile");
-      }
-      check("eq-native-nullAddr-refused", eqNull, "");
+      check("eq-native-nullAddr-false", !a.eq(n), "");
+      check("eq-native-nullAddr-false-rev", !n.eq(a), "");
       boolean minusNull = false;
       try {
         a.minus(n);
@@ -729,6 +724,13 @@ public final class MemCheck {
     check("nulladdr-pure-zero", z.profile == Addr.Profile.PURE && z.asPureToken() == 0L, "");
     check("nulladdr-self-eq", z.eq(Addr.nullAddr()), "");
     check("nulladdr-not-static", z.profile != Addr.Profile.STATIC, "");
+    // HELLO-NULLADDR-M2: the census `"lit"# == nullPtr` shape answers 0
+    // (false) like native, in both orders; null equals only null.
+    Addr lit = Addr.staticBytes(new byte[] {'l', 'i', 't'});
+    check("nulladdr-eq-static-null-false", !lit.eq(z), "");
+    check("nulladdr-eq-null-static-false", !z.eq(lit), "");
+    check("nulladdr-eq-null-pure8-false", !z.eq(z.plus(8)), "");
+    check("nulladdr-eq-pure8-null-false", !z.plus(8).eq(z), "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
