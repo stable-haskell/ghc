@@ -4,22 +4,32 @@ package ghcjvm.rts;
 /**
  * APPLY frame for surplus arguments after a call or ENTER (ADR 0013 §4).
  *
- * <p>Stack layout below this Info: one argument slot (word or reference). On
- * return, {@code r[0]} holds the callee result (a function value / PAP or
- * evaluated value); this frame applies the surplus argument via
- * {@link Apply} and returns that status to the dispatcher.
+ * <p>Stack layout below this Info: one argument slot (word or reference), or
+ * no payload slot for the marker-only void frame (ADR 0018 §1). On return,
+ * {@code r[0]} holds the callee result (a function value / PAP or evaluated
+ * value); this frame applies the surplus argument via {@link Apply} and
+ * returns that status to the dispatcher.
+ *
+ * <p>The void frame is ABI, not a choice: {@code Info.block(code, 0,
+ * RETURN_POINT, "<apply/v>", wordArgs 0, refArgs 1, wordSlots 0, refSlots 0)}
+ * after {@code reserve(0, 1)}. It must not copy {@code REF_FRAME} ({@code
+ * refSlots 1}), or every slot-counted unwind pops one slot too many.
  */
 public final class ApplyFrame extends Code {
-  private ApplyFrame(boolean word) {
+  private ApplyFrame(boolean word, boolean isVoid) {
     this.word = word;
+    this.isVoid = isVoid;
   }
 
   private final boolean word;
+  private final boolean isVoid;
 
-  private static final ApplyFrame WORD = new ApplyFrame(true);
-  private static final ApplyFrame REF = new ApplyFrame(false);
+  private static final ApplyFrame WORD = new ApplyFrame(true, false);
+  private static final ApplyFrame REF = new ApplyFrame(false, false);
+  private static final ApplyFrame VOID = new ApplyFrame(false, true);
   private static final Info WORD_FRAME = Info.block(WORD, 0, Abi.RETURN_POINT, "<apply/w>", 0, 1, 1, 0);
   private static final Info REF_FRAME = Info.block(REF, 0, Abi.RETURN_POINT, "<apply/r>", 0, 1, 0, 1);
+  private static final Info VOID_FRAME = Info.block(VOID, 0, Abi.RETURN_POINT, "<apply/v>", 0, 1, 0, 0);
 
   public static Info word() {
     return WORD_FRAME;
@@ -29,10 +39,18 @@ public final class ApplyFrame extends Code {
     return REF_FRAME;
   }
 
+  /** The marker-only void APPLY frame (ADR 0018 §1). Push after {@code reserve(0, 1)}. */
+  public static Info voidFrame() {
+    return VOID_FRAME;
+  }
+
   @Override
   public int run(int label, Fiber f) {
     Object result = f.r[0];
     f.popR(); // this Info
+    if (isVoid) {
+      return Apply.applyVoid(f, result);
+    }
     if (word) {
       long w = f.popW();
       return Apply.applyWord(f, result, w);
@@ -43,6 +61,9 @@ public final class ApplyFrame extends Code {
 
   @Override
   public Info info(int label) {
+    if (isVoid) {
+      return VOID_FRAME;
+    }
     return word ? WORD_FRAME : REF_FRAME;
   }
 }

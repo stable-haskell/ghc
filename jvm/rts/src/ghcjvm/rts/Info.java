@@ -21,6 +21,15 @@ public final class Info {
   public final int wordArgs;
   /** Reference-lane registers the block reads on entry. */
   public final int refArgs;
+  /**
+   * Formal arity on the RepArity scale (ADR 0018 §1): the number of
+   * post-unarise JSTG formals, each void formal counting one, free variables
+   * excluded. For FUNCTION kinds from codegen this is explicit; the
+   * {@link #block} overload defaults it to {@code wordArgs + refArgs} for
+   * test-only compatibility (R-6 rule choice (a)). Formal 0 on FUNCTION means
+   * "entered, never a value" (R-7).
+   */
+  public final int formalArity;
   /** Word slots of the frame, for a return point. */
   public final int wordSlots;
   /** Reference slots of the frame, excluding the Info itself. */
@@ -41,21 +50,51 @@ public final class Info {
       int refSlots,
       int tag,
       byte[] fieldReps) {
+    this(code, label, kind, name, wordArgs, refArgs, wordArgs + refArgs, wordSlots, refSlots, tag, fieldReps);
+  }
+
+  public Info(
+      Code code,
+      int label,
+      int kind,
+      String name,
+      int wordArgs,
+      int refArgs,
+      int formalArity,
+      int wordSlots,
+      int refSlots,
+      int tag,
+      byte[] fieldReps) {
     this.code = code;
     this.label = label;
     this.kind = kind;
     this.name = name;
     this.wordArgs = wordArgs;
     this.refArgs = refArgs;
+    this.formalArity = formalArity;
     this.wordSlots = wordSlots;
     this.refSlots = refSlots;
     this.tag = tag;
     this.fieldReps = fieldReps.clone();
   }
 
-  /** A block descriptor. */
+  /**
+   * A block descriptor. The formal arity defaults to {@code wordArgs + refArgs}
+   * (the lanes sum); test-only. Production FUNCTION descriptors from codegen
+   * must use {@link #blockWithFormal} (ADR 0018 §8, R-6).
+   */
   public static Info block(Code code, int label, int kind, String name, int wordArgs, int refArgs, int wordSlots, int refSlots) {
     return new Info(code, label, kind, name, wordArgs, refArgs, wordSlots, refSlots, 0, new byte[0]);
+  }
+
+  /**
+   * A block descriptor with an explicit formal arity (ADR 0018 §1). S1 codegen
+   * uses this overload for every FUNCTION {@link Info}; the lanes-sum default
+   * is test-only.
+   */
+  public static Info blockWithFormal(
+      Code code, int label, int kind, String name, int wordArgs, int refArgs, int formalArity, int wordSlots, int refSlots) {
+    return new Info(code, label, kind, name, wordArgs, refArgs, formalArity, wordSlots, refSlots, 0, new byte[0]);
   }
 
   /** A constructor descriptor. */

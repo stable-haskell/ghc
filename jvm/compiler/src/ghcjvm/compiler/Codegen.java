@@ -267,7 +267,7 @@ final class Codegen {
     }
 
     Local bind(Binder b) throws Failure {
-      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+      if (isVoidFormal(b)) {
         zeroWidth.add(b.id().key());
         return null; // zero-width / State#
       }
@@ -1036,7 +1036,7 @@ final class Codegen {
   private void localCall(Ident f, LocalFn fn, List<Arg> args, Cont k, Method m) throws Failure {
     List<Val> vals = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {
-      if (!fn.args().get(i).reps().isEmpty()) {
+      if (!isVoidFormal(fn.args().get(i))) {
         vals.add(argVal(args.get(i), m));
       }
     }
@@ -1082,7 +1082,7 @@ final class Codegen {
         List<Val> vals = new ArrayList<>();
         List<Rep> reps = new ArrayList<>();
         for (int i = 0; i < args.size(); i++) {
-          if (j.args().get(i).reps().isEmpty()) {
+          if (isVoidFormal(j.args().get(i))) {
             continue;
           }
           vals.add(argVal(args.get(i), m));
@@ -1181,7 +1181,7 @@ final class Codegen {
     Closure callee = (Closure) top.bind().rhs();
     List<Val> vals = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {
-      if (callee.args().get(i).reps().isEmpty()) {
+      if (isVoidFormal(callee.args().get(i))) {
         continue;
       }
       vals.add(argVal(args.get(i), m));
@@ -1255,7 +1255,7 @@ final class Codegen {
     for (int i = 0; i < args.size(); i++) {
       // A PAP counts down the Info's lane arguments, which omit zero-width
       // formals, so an argument for one is omitted here too.
-      if (callee.args().get(i).reps().isEmpty()) {
+      if (isVoidFormal(callee.args().get(i))) {
         continue;
       }
       Val v = argVal(args.get(i), m);
@@ -1283,7 +1283,7 @@ final class Codegen {
     List<Arg> surplus = List.copyOf(args.subList(top.arity(), args.size()));
     List<Val> vals = new ArrayList<>();
     for (int i = 0; i < formal.size(); i++) {
-      if (callee.args().get(i).reps().isEmpty()) {
+      if (isVoidFormal(callee.args().get(i))) {
         continue;
       }
       vals.add(argVal(formal.get(i), m));
@@ -2174,7 +2174,7 @@ final class Codegen {
       Alt alt = c.alts().get(c.alts().size() - 1);
       int need = 0;
       for (Binder b : alt.binders()) {
-        if (!(b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid()))) {
+        if (!isVoidFormal(b)) {
           need++;
         }
       }
@@ -2984,6 +2984,9 @@ final class Codegen {
     int w = 0;
     int r = 0;
     for (Rep rep : reps) {
+      if (rep.isVoid()) {
+        continue;
+      }
       if (rep.isRef()) {
         r++;
       } else {
@@ -2991,6 +2994,15 @@ final class Codegen {
       }
     }
     return new int[] {w, r};
+  }
+
+  /**
+   * The single void-formal predicate (ADR 0018 §2). JSTG emits void formals as
+   * empty reps; a single VOID rep is accepted too. Both spellings carry no
+   * payload lane.
+   */
+  static boolean isVoidFormal(Binder b) {
+    return b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid());
   }
 
   private static int[] laneCountsOfIdents(List<Ident> ids, Method m) throws Failure {

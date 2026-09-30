@@ -162,6 +162,22 @@ public final class Pap {
     return new Pap(info, fun, words, nrefs, nr, left);
   }
 
+  /**
+   * Deliver one void actual (ADR 0018 §1, the {@code stg_ap_v} analogue at the
+   * PAP level). Decrements {@link #arityLeft} by exactly one and consumes no
+   * payload; entering at 0. Payload arrays stay lane-only.
+   */
+  public Object applyVoid() {
+    if (arityLeft <= 0) {
+      throw new IllegalStateException("PAP is already saturated");
+    }
+    int left = arityLeft - 1;
+    if (left == 0) {
+      return new Saturated(fun, words.clone(), refs.clone());
+    }
+    return new Pap(info, fun, words, refs, argReps, left);
+  }
+
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
   public static int enter(Fiber f, Saturated sat) {
     long[] w = sat.words();
