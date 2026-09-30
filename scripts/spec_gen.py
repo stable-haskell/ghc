@@ -18,8 +18,10 @@ Derivation (verified against the live tree at base ``aa2f6892``):
 - Table reps map to ``Rep`` lanes via ``table_rep_to_lane`` (stream-A-owned
   default map): ``State#`` to ``VOID``; ``Int#``/``Word#``/``Char#`` (no
   separate Char lane yet, so ``WORD``)/``Double#``/``Float#``/sized widths to
-  word lanes; array/mutvar/mvar/tvar/bytearray carriers to ``UNLIFTED``;
+  word lanes; array/mutvar/mvar/tvar/bytearray/stablename carriers to ``UNLIFTED``;
   function types and bare type variables to representative ``LIFTED``.
+  (HELLO-STABLENAME: ``StableName#`` joins the carrier heads; the
+  ``StableName#`` carrier is ``UNLIFTED`` like the other object carriers.)
 - A position is rep-polymorphic iff its saturated rep is a bare type
   variable; this reproduces ``argRepPoly``/``resultRepPoly`` for all rows.
 - ``codegen_owned``/``control_effect``/``parks`` are split per-claim flags
@@ -95,6 +97,7 @@ _CARRIER_HEADS = frozenset(
         "TVar#",
         "ByteArray#",
         "MutableByteArray#",
+        "StableName#",
     }
 )
 
