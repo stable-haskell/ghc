@@ -1225,7 +1225,8 @@ public final class Primops {
    * delegates to {@code ghcjvm.rts.Addr#eq(Addr)} and delivers 1/0 on the
    * word lane. Pure straight-line lowering with no park and no control
    * effect, so the ordinary emitter path applies (no Codegen-owned
-   * dispatch). Cross-profile comparison refuses inside {@code Addr.eq}
+   * dispatch). Cross-profile comparison is false in both orders inside
+   * {@code Addr.eq} (G1: NULLADDR-M2)
    * (target-defined, pre-existing {@code Addr} contract).
    */
   private static void registerEqAddrFamily() {

@@ -1,11 +1,12 @@
 --- a/jvm/rts/src/ghcjvm/rts/Addr.java
 +++ b/jvm/rts/src/ghcjvm/rts/Addr.java
-@@ -155,7 +155,7 @@ public final class Addr {
-         throw new IllegalStateException(
-             "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
-       }
+@@ -181,7 +181,8 @@ public final class Addr {
+       return false;
+     }
+     if (profile == Profile.STATIC) {
 -      return owner == other.owner && token == other.token;
++      // MUTANT: h2a-eq-token-only — token-only STATIC equality (red vs owner+token).
 +      return token == other.token;
      }
-     if (profile != other.profile) {
-       throw new IllegalStateException(
+     if (profile == Profile.NATIVE) {
+       requireOpenOwner();

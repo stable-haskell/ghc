@@ -393,7 +393,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 379)
+        self.assertEqual(len(UNIMPLEMENTED), 376)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
