@@ -44,6 +44,13 @@ import java.util.Arrays;
  * the flag pass through untouched. No window of this call can lose the fd
  * (the old in-place channel write closed the channel, and with it the fd
  * for the whole process, when the flag was set).
+ *
+ * <p>Write throughput (DV5-2, Darwin temurin 25.0.3, 1 MiB in 8 KiB
+ * calls): about 13 ms to a drained pipe and to /dev/null, against about
+ * 1100 ms pipe / 810 ms null for the byte-wise write this replaced and
+ * about 5 ms for the pre-regression direct channel write; the worker
+ * handoff costs roughly 60 us per call. No gate pins this; the quote is
+ * the measurement.
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
