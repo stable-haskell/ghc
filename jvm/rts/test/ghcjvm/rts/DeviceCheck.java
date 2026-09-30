@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,6 +61,7 @@ public final class DeviceCheck {
     writeInterrupt();
     writeLockInterrupt();
     writeCrossFd();
+    writeFlagCpu();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -476,6 +479,39 @@ public final class DeviceCheck {
     check("write: blocked fd1 does not block fd2 write/isatty (DV6-1)",
         g.rc() == 0 && "CROSS-FD2-OKcross".equals(g.gate())
             && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length
+            + " report=" + quoted(g.report()));
+  }
+
+  // ---- flagged waiter burns no CPU behind a blocked write (DV6-2) ----
+
+  private static void writeFlagCpu() throws Exception {
+    // W sets its flag and writes 1 MiB to the undrained stdout pipe: the
+    // lane worker blocks in the write while W waits. The probe samples
+    // W's thread CPU over 3 s before printing the gate (the parent
+    // drains only after it, so W waits the whole window). A yielding
+    // waiter burns ~700 ms; a parked waiter burns ~0. The bound is
+    // 400 ms of CPU: far above parked noise, well below the yield
+    // rate. The flag stays set throughout (flag=1) and W finishes
+    // after the drain.
+    Gated g = forkGated(ForkStdin.DEVNULL, "probe", "write-flag-cpu");
+    byte[] wantOut = new byte[1048576];
+    Arrays.fill(wantOut, (byte) 'A');
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String rep = g.report();
+    boolean shape = rep.startsWith("W=1048576 cpu=") && rep.endsWith(" flag=1\n");
+    long cpu = -1L;
+    if (shape) {
+      try {
+        cpu = Long.parseLong(rep.substring("W=1048576 cpu=".length(), rep.length() - " flag=1\n".length()));
+      } catch (NumberFormatException nfe) {
+        shape = false;
+      }
+    }
+    check("write: flagged waiter behind a blocked write burns no CPU (DV6-2)",
+        g.rc() == 0 && "cpu".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && shape && cpu >= 0L && cpu < 400L,
         "rc=" + g.rc() + " gate=" + quoted(g.gate())
             + " outlen=" + g.stdoutBytes().length
             + " report=" + quoted(g.report()));
@@ -1065,7 +1101,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1076,6 +1112,7 @@ public final class DeviceCheck {
       case "write-interrupt" -> probeWriteInterrupt();
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
       case "write-cross-fd" -> probeWriteCrossFd();
+      case "write-flag-cpu" -> probeWriteFlagCpu();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1324,6 +1361,48 @@ public final class DeviceCheck {
     System.err.println("A=" + aRet.get() + " bdone=" + (bDone ? 1 : 0)
         + " r2=" + r2.get() + " e2=" + e2.get()
         + " tty=" + tty.get() + " ablocked=" + (aBlocked ? 1 : 0));
+    System.err.flush();
+  }
+
+  /**
+   * The DV6-2 shape: W sets its flag and writes 1 MiB to the undrained
+   * stdout pipe, so the lane worker blocks in the write while W waits.
+   * Main samples W's thread CPU over 3 s, then prints the gate (the
+   * parent drains only after it, so W waits the whole window) and the
+   * report once W finishes. cpu=-1 when the host cannot measure thread
+   * CPU time (the parent then fails loudly: the bound is unverified).
+   */
+  private static void probeWriteFlagCpu() throws Exception {
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addr = Addr.staticBytes(big);
+    AtomicLong wRet = new AtomicLong(-99L);
+    AtomicBoolean wFlag = new AtomicBoolean(false);
+    Thread w = new Thread(() -> {
+      Thread.currentThread().interrupt();
+      wRet.set(DeviceWrite.write(1L, addr, big.length));
+      wFlag.set(Thread.currentThread().isInterrupted());
+    });
+    w.start();
+    Thread.sleep(500);
+    ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+    long cpuMs;
+    if (!mx.isThreadCpuTimeSupported()) {
+      cpuMs = -1L;
+      Thread.sleep(3000);
+    } else {
+      if (!mx.isThreadCpuTimeEnabled()) {
+        mx.setThreadCpuTimeEnabled(true);
+      }
+      long c0 = mx.getThreadCpuTime(w.threadId());
+      Thread.sleep(3000);
+      long c1 = mx.getThreadCpuTime(w.threadId());
+      cpuMs = (c0 < 0L || c1 < 0L) ? -1L : (c1 - c0) / 1_000_000L;
+    }
+    System.err.println("cpu");
+    System.err.flush();
+    w.join(15000);
+    System.err.println("W=" + wRet.get() + " cpu=" + cpuMs + " flag=" + (wFlag.get() ? 1 : 0));
     System.err.flush();
   }
 
