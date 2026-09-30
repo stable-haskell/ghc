@@ -1,6 +1,6 @@
---- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
-+++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
-@@ -593,11 +593,11 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/IntFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/IntFamily.java
+@@ -58,11 +58,11 @@
        cb.lload(a[0]);
        cb.lload(a[1]);
        cb.ldiv();
@@ -11,20 +11,22 @@
        cb.lrem();
 -      cb.lstore(r[1]);
 +      cb.lstore(r[0]);
-     }));
- 
-     // Word#
-@@ -625,11 +625,11 @@
+     });
+     // Conversions claimed by this family (old conversions section).
+     out.put("int2Word#", EmitterSupport.unary(cb -> {}));
+--- a/jvm/compiler/src/ghcjvm/compiler/WordFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/WordFamily.java
+@@ -56,11 +56,11 @@
        cb.lload(a[0]);
        cb.lload(a[1]);
-       cb.invokestatic(CD_Long, "divideUnsigned", JJ_J);
+       cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J);
 -      cb.lstore(r[0]);
 +      cb.lstore(r[1]);
        cb.lload(a[0]);
        cb.lload(a[1]);
-       cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J);
+       cb.invokestatic(CD_Long, "remainderUnsigned", EmitterSupport.JJ_J);
 -      cb.lstore(r[1]);
 +      cb.lstore(r[0]);
-     }));
- 
-     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
+     });
+     // Conversions claimed by this family (old conversions section).
+     out.put("word2Int#", EmitterSupport.unary(cb -> {}));
