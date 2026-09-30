@@ -225,7 +225,12 @@ NORMATIVE_DOCS = {
     # 2026-09-27: target-defined interim. Caught stack overflow and empty
     # retry# deliver rts-placeholder closures. SomeException pattern match
     # diverges (native 7, JVM exit 4). CP-2 is not met. Was 078ace62ac447a5c.
-    "docs/architecture/COMPATIBILITY-CONTRACT.md": "36273a8fe5df09c7",
+    # 2026-09-30: HELLO-WIDECHAR-RECUT-FIX WHC-3 (verdict
+    # coord/verdicts/HELLO-WIDECHAR-RECUT-a9025e2e.md): target-defined
+    # static-literal refusal for readWideCharOffAddr# recorded (exit 4 +
+    # REFUSED diagnostic; native reads the bytes). Recomputed, never
+    # copied. Was 36273a8fe5df09c7.
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "2d4c5f168fd180c2",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
     "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",

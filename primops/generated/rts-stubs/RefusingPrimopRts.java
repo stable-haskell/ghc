@@ -203,7 +203,6 @@ public final class RefusingPrimopRts {
     s.add("indexWord8OffAddrAsInt64#");
     s.add("indexWord8OffAddrAsWord64#");
     s.add("readCharOffAddr#");
-    s.add("readWideCharOffAddr#");
     s.add("readIntOffAddr#");
     s.add("readWordOffAddr#");
     s.add("readAddrOffAddr#");

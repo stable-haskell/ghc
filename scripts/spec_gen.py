@@ -71,10 +71,6 @@ _BARE_VAR = re.compile(r"[a-z][A-Za-z0-9_']*")
 
 _WORD_LANES = {
     "Int#": "INT",
-    # PROVISIONAL (HELLO-PLUSADDR-RECUT, this WP): Addr# is a reference lane,
-    # not a word lane; parked here so the A1 gate can check the AddrAddOp
-    # claim. SPEC-GEN owns the mapping re-cut (SG-15/F6).
-    "Addr#": "ADDR",
     "Word#": "WORD",
     # No separate Char lane yet: live Spec uses WORD for Char# positions.
     "Char#": "WORD",

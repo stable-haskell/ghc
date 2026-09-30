@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -45,6 +46,25 @@ public final class NativeSegment implements AutoCloseable {
   public byte getByte(long offset) {
     requireOpen();
     return segment.get(ValueLayout.JAVA_BYTE, offset);
+  }
+
+  /**
+   * 32-bit loads use the ByteArray native order (little-endian) with no
+   * alignment requirement, matching the host loads GHC emits for
+   * {@code readWideCharOffAddr#} on LE platforms (pinned-oracle
+   * differential, HELLO-WIDECHAR).
+   */
+  private static final ValueLayout.OfInt INT_LE_UNALIGNED =
+      ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+
+  /**
+   * 32-bit little-endian load at a byte offset (open owner only).
+   * Out-of-span offsets fault via FFM ({@link IndexOutOfBoundsException});
+   * misaligned offsets read (host x86-64/AArch64 semantics).
+   */
+  public int getInt(long offset) {
+    requireOpen();
+    return segment.get(INT_LE_UNALIGNED, offset);
   }
 
   public Addr addr(long offset) {

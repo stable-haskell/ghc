@@ -553,7 +553,7 @@ Rows: 765. Implemented: 386. CanFail: 112. can_fail_warning: 190. Target-defined
 | 544 | `indexWord8OffAddrAsInt64#` | `Addr#, Int#` | `Int64#` | Y | — | CanFail | N | N | Addr# |
 | 545 | `indexWord8OffAddrAsWord64#` | `Addr#, Int#` | `Word64#` | Y | — | CanFail | N | N | Addr# |
 | 546 | `readCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 548 | `readIntOffAddr#` | `Addr#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 549 | `readWordOffAddr#` | `Addr#, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 550 | `readAddrOffAddr#` | `Addr#, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |

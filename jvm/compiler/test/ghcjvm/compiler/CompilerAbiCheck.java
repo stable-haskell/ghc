@@ -30,6 +30,7 @@ import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.MVar;
+import ghcjvm.rts.NativeSegment;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
@@ -101,6 +102,7 @@ public final class CompilerAbiCheck {
     liveInventoryMatchesTable();
     arrayOutOfIntExact();
     sizedQuotRemDiv0();
+    wideCharOffAddrEmitRun();
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();

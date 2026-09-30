@@ -201,7 +201,6 @@ UNIMPLEMENTED = [
     "indexWord8OffAddrAsInt64#",
     "indexWord8OffAddrAsWord64#",
     "readCharOffAddr#",
-    "readWideCharOffAddr#",
     "readIntOffAddr#",
     "readWordOffAddr#",
     "readAddrOffAddr#",
@@ -1527,12 +1526,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_readCharOffAddr_(self) -> None:
         self.fail(
             'primop readCharOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWideCharOffAddr_(self) -> None:
-        self.fail(
-            'primop readWideCharOffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

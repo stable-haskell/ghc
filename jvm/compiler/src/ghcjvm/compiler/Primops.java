@@ -623,6 +623,12 @@ public final class Primops {
     // this file keeps the Spec shape (compareSpec), the family owns the
     // emitter.
     registerEqAddrFamily();
+    // HELLO readWideCharOffAddr# (census rank 5): Addr# + element index ->
+    // Char# over the ordinary lane ABI (reference, word) -> word; the
+    // emitter lives on WideCharFamily (post-S2b) and calls
+    // ghcjvm.rts.Addr.readWideCharOff. Lives under the current hand block
+    // per D13.
+    registerWideCharOffAddrFamily();
   }
 
   /**
@@ -1225,5 +1231,27 @@ public final class Primops {
   private static void registerEqAddrFamily() {
     Map<String, Emitter> e = new EqAddrFamily().emitters();
     compareSpec(e, "eqAddr#", Rep.ADDR);
+  }
+
+  /**
+   * HELLO {@code readWideCharOffAddr#} ({@code Addr# -> Int# -> State# s ->
+   * (# State# s, Char# #)}, saturated shape (3, 2)): reads the 32-bit
+   * WideChar at element {@code index} (GHC scales by the 4-byte width) by
+   * delegating to {@link ghcjvm.rts.Addr#readWideCharOff(long)}. Pure
+   * straight-line lowering with no park and no control effect, so the
+   * ordinary emitter path applies (no Codegen-owned dispatch): the
+   * reference-lane operand is the {@code Addr} object, the word lane the
+   * element index, and the {@code Char#} result rides the word lane (no
+   * separate Char lane yet, like {@code readWideCharArray#}). Native
+   * addresses read little-endian and zero-extend; pure and static
+   * addresses refuse inside {@code Addr.readWideCharOff}
+   * (target-defined). Post-S2b: the emitter lives on
+   * {@link WideCharFamily}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerWideCharOffAddrFamily() {
+    Map<String, Emitter> e = new WideCharFamily().emitters();
+    SPECS.put("readWideCharOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readWideCharOffAddr#")));
   }
 }
