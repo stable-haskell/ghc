@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11956,
+  "file_count": 12021,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 37004,
-      "sha256": "a82ce4659329403a9453eb97a51fe56f023d38cfdcb5750d09ea1f68a43bfc8a"
+      "bytes": 37064,
+      "sha256": "32495e93d5078281f990a4393deceecc45e97370066d9f2f0ad31b23f1979df4"
     },
     {
       "path": "README.md",
@@ -1905,6 +1905,36 @@
       "sha256": "4829d8ae14f5b4495e202935097f71691362af1f367f4a5b8ead19ecff94d072"
     },
     {
+      "path": "conformance/mutants/tagtoenum/MIN",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "conformance/mutants/tagtoenum/evidence/tagtoenum-map-shift.check-jvm.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "conformance/mutants/tagtoenum/evidence/tagtoenum-map-shift.check-jvm.txt",
+      "bytes": 1824,
+      "sha256": "6c173bd53ff09db07f82f4e889e3cb09d4c2d6b2256487c347dcf9c00378c024"
+    },
+    {
+      "path": "conformance/mutants/tagtoenum/evidence/tagtoenum-map-shift.exec.txt",
+      "bytes": 1506,
+      "sha256": "84bda418d45be14a7a725d87ebdffb7021d53a568e8da73a5bd830ffebdfba2f"
+    },
+    {
+      "path": "conformance/mutants/tagtoenum/evidence/tagtoenum-no-raise.exec.txt",
+      "bytes": 2868,
+      "sha256": "d638f5b0ceb591aa839057c67d389255b2c15e0f6b54775ad7be8f0c1e4be6bc"
+    },
+    {
+      "path": "conformance/mutants/tagtoenum/tagtoenum-map-shift.patch",
+      "bytes": 480,
+      "sha256": "3c7bac6e9d9b0cef66af8ca78c5fd502424080fe7fde2dba51a1dabbd9c64399"
+    },
+    {
       "path": "conformance/mutvar/MutVarCas/Main.hs",
       "bytes": 745,
       "sha256": "83d4213286d7ea6428b3e74e25be249efec5f7d33478877cb4e626bf1e1782d6"
@@ -3305,6 +3335,171 @@
       "sha256": "bbc74f5eab073233bc22e028fd55ba8edde74657a9fe94776f22f0469c9c4c82"
     },
     {
+      "path": "conformance/tagtoenum/TagEnumBool/Main.hs",
+      "bytes": 321,
+      "sha256": "4463317286ee1dde5443565a33c5f97389c804f44a199fde1a9e8d63d1c9be6f"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/TEST.toml",
+      "bytes": 215,
+      "sha256": "b2fcb50e6fdb7d17dbc31190c21aea74431777b13dbdd2cc3f06a734095e1c15"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/TagEnumBool.hs",
+      "bytes": 851,
+      "sha256": "5ee3d301121ec2301b5f405e584805b5158a33da8fc01176eadaea39db074755"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/expected/TagEnumBool-O0.out",
+      "bytes": 4,
+      "sha256": "e00e6031fc5e7ef95c526573343419859e112cebd550f10e2089bf393f5ed2bd"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/expected/TagEnumBool-O1.out",
+      "bytes": 4,
+      "sha256": "e00e6031fc5e7ef95c526573343419859e112cebd550f10e2089bf393f5ed2bd"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/transcripts/TagEnumBool-O0.json",
+      "bytes": 879,
+      "sha256": "2d79f33df538dd9c6976efd0f0b846d96562d6e1d82f238ae7fccf703332ee0f"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumBool/transcripts/TagEnumBool-O1.json",
+      "bytes": 879,
+      "sha256": "fc9dbf4f38d507c985d267a9edc76e4ab805ed533880de9b3810a1e9687a09bb"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/Main.hs",
+      "bytes": 321,
+      "sha256": "d444e4608cc4577ef617523a9f9752b1c0171c10ef014fc338eeda377a5bd751"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/TEST.toml",
+      "bytes": 215,
+      "sha256": "396a446dc804a12ff48f06b956eba322207cc4adee155a545490afc46af5be55"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/TagEnumFour.hs",
+      "bytes": 742,
+      "sha256": "4820c446291d3e094af51096def877ab3a7ea3dc0e270bcc051544b73c69e90a"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/expected/TagEnumFour-O0.out",
+      "bytes": 4,
+      "sha256": "07384138e2db8aa6ce4821e3b972b3295aa7ea85154db4a4b3f6e37abe083800"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/expected/TagEnumFour-O1.out",
+      "bytes": 4,
+      "sha256": "07384138e2db8aa6ce4821e3b972b3295aa7ea85154db4a4b3f6e37abe083800"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/transcripts/TagEnumFour-O0.json",
+      "bytes": 879,
+      "sha256": "5a015066cc449c0a83c94ab3f16f3bf6c1976efd999a8ee490f470b7f105650e"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumFour/transcripts/TagEnumFour-O1.json",
+      "bytes": 879,
+      "sha256": "72e88ada761b7563c897273011b2556f64364e44c444bcf8e8ab5a3a1c3e10e7"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumIsTrue/Main.hs",
+      "bytes": 323,
+      "sha256": "0e4c67d5935cee84202fa0299ec667c215944a8d8e4f2bd92591a9aaf12a6153"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumIsTrue/TEST.toml",
+      "bytes": 339,
+      "sha256": "c8fa027f3014151f85d45c866f348e83a351eb3182c1335cbb556bf509f8e95a"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumIsTrue/TagEnumIsTrue.hs",
+      "bytes": 989,
+      "sha256": "af8ba30568931e01eb1fdab247a35a6d14c4e7b776e31d85c0c2684ddf748318"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumIsTrue/expected/TagEnumIsTrue-O1.out",
+      "bytes": 4,
+      "sha256": "e00e6031fc5e7ef95c526573343419859e112cebd550f10e2089bf393f5ed2bd"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumIsTrue/transcripts/TagEnumIsTrue-O1.json",
+      "bytes": 885,
+      "sha256": "0c476b01b76e2a687973b8a83a50bfff40a9bf8414b049cc3cc147c74eba453d"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/Main.hs",
+      "bytes": 325,
+      "sha256": "f3fd237a051a518a7aadfccb36b2f970f811d209b01f9b0469d6250079f045f5"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/TEST.toml",
+      "bytes": 219,
+      "sha256": "292babf3c1070cf1b4f4f7a6d73d448d1980e6d8fbc9347b87007f5941dfa544"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/TagEnumOrdering.hs",
+      "bytes": 823,
+      "sha256": "3ede3930f176ed4ab8a8e059236d9f27966a56c55167341142a3f387cca89095"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/expected/TagEnumOrdering-O0.out",
+      "bytes": 4,
+      "sha256": "a140341c279ed1655dd731454a9833e2a7ed1cdc280b5696ba1f093eaa2e883d"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/expected/TagEnumOrdering-O1.out",
+      "bytes": 4,
+      "sha256": "a140341c279ed1655dd731454a9833e2a7ed1cdc280b5696ba1f093eaa2e883d"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/transcripts/TagEnumOrdering-O0.json",
+      "bytes": 891,
+      "sha256": "f3992a1aa0fa765dd4de0bcdb34e23aea6ba2d5420c46fec0f149583ca2dd4b3"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumOrdering/transcripts/TagEnumOrdering-O1.json",
+      "bytes": 891,
+      "sha256": "ee69c88f02d0746933028e6778daee5de6a7e85724e1ae94a462ce3dc5f8dac4"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/Main.hs",
+      "bytes": 320,
+      "sha256": "7155e3e6a74e907520aab49958df1a193669075f1d63dfb2f33ca33e9c57fdcc"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/TEST.toml",
+      "bytes": 214,
+      "sha256": "0c4372602902dc43de4024a2d0112167e52e2893dbd7230f04c5cd0711553ee5"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/TagEnumTen.hs",
+      "bytes": 1034,
+      "sha256": "b6cf898dc0a8dc8a2ee308217d1969eeb2a96e1f3072ea168a228cc1f650d171"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/expected/TagEnumTen-O0.out",
+      "bytes": 10,
+      "sha256": "6d78392a5886177fe5b86e585a0b695a2bcd01a05504b3c4e38bc8eeb21e8326"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/expected/TagEnumTen-O1.out",
+      "bytes": 10,
+      "sha256": "6d78392a5886177fe5b86e585a0b695a2bcd01a05504b3c4e38bc8eeb21e8326"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/transcripts/TagEnumTen-O0.json",
+      "bytes": 876,
+      "sha256": "edb1af751d77eca476bf1e1705213041b4e7b3d8b870617011b2305df040bcd6"
+    },
+    {
+      "path": "conformance/tagtoenum/TagEnumTen/transcripts/TagEnumTen-O1.json",
+      "bytes": 876,
+      "sha256": "e6adc1bb8615c59ca52a64bbff101dad1f131288ebd704fe055b0c6030cb8bb5"
+    },
+    {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
       "bytes": 1253,
       "sha256": "679be4ded8e26965c4e770f8f6a4875bf049e87ffc54b20ed6ab6e4b5177bdff"
@@ -3388,6 +3583,11 @@
       "path": "docs/adr/0016-amend-0012-s8-scc-linking.md",
       "bytes": 44633,
       "sha256": "9f344cd7659fffde44f43679a734dcbf82d6556bb75dffa946577575d9829706"
+    },
+    {
+      "path": "docs/adr/0017-tagtoenum-result-tycon.md",
+      "bytes": 8165,
+      "sha256": "208d4167d4162babb7fbbf23fccdeaa516b341aa5dd7e3513c7b3bddfc0843b9"
     },
     {
       "path": "docs/adr/0018-void-arity-counting.md",
@@ -3711,8 +3911,8 @@
     },
     {
       "path": "docs/spec/JSTG-V2.md",
-      "bytes": 20073,
-      "sha256": "c35b67263d032e780f2d8da44297a06195caefe8fc672697eb2179774d16ca59"
+      "bytes": 25019,
+      "sha256": "da0020d44401dbc92610167902e4c6cd9bdbc6753f6f13a416470a7872b28387"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -3816,8 +4016,8 @@
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Export.hs",
-      "bytes": 26927,
-      "sha256": "7ea861589b8e8e5a54b16328eb4d40a7b18f8e52fc6a32c798304f8bfff0904a"
+      "bytes": 28941,
+      "sha256": "6801748549ca5dc21a531ed071ace9a6eac1334f88e98fc1666281395c562e21"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Json.hs",
@@ -4221,8 +4421,8 @@
     },
     {
       "path": "jstg2/fixtures/INDEX.json",
-      "bytes": 21894,
-      "sha256": "b9bed8544daf7f0882a0e4eac76d7cb0587fc68f0ab14b41f6d056ec6f3631cc"
+      "bytes": 22815,
+      "sha256": "da9fab9584046c38b3df1eba4f39888eb0e426aefc8d3d006387449bc8e20b0f"
     },
     {
       "path": "jstg2/fixtures/PROVENANCE.json",
@@ -4298,6 +4498,11 @@
       "path": "jstg2/fixtures/V1.2.neg.version-2.0.json",
       "bytes": 6867,
       "sha256": "aefa9d078d6117dee001189ac45c953f21fd5faa4080549b77bd74f015a3d63d"
+    },
+    {
+      "path": "jstg2/fixtures/V1.2.pos.synthetic-version-2-1.json",
+      "bytes": 6873,
+      "sha256": "9a6101472d19c26d57a377ae77dc93164e0cb17f5d906327c3b44f9c4bec0eb1"
     },
     {
       "path": "jstg2/fixtures/V1.3.neg.array.json",
@@ -4860,6 +5065,81 @@
       "sha256": "a823727895f534ff82e18bae9c7e46a0e1e977f5f30668c3342655fcf4fc5114"
     },
     {
+      "path": "jstg2/fixtures/V6.6.neg.field-on-foreign-op.json",
+      "bytes": 10993,
+      "sha256": "29b37442ecdbaa0919e20589afd0c17842b7870726ceb988852d1c503ef9f9c3"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.field-on-non-enum-primop.json",
+      "bytes": 14284,
+      "sha256": "69a0c4e73f80974587e507cbbb7bd41831d23c4f061bbb0219b45f3374fb7891"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.field-on-primcall-op.json",
+      "bytes": 5410,
+      "sha256": "0587131bc9a8c4eb7b5a8b890d2d509ffcea72798c5e0d96f80b587db6c2a23c"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.non-enumeration-tycon.json",
+      "bytes": 14246,
+      "sha256": "5ae5fed1ad782266196cfabffd08872921ce7e111ec68402a174a70e99e5465a"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.raise-at-bool-field-present.json",
+      "bytes": 14288,
+      "sha256": "3409dd8477644fe03ae7f9989cf218419ccf552b48480630d5cd3c10cc50abc7"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.result-tycon-empty.json",
+      "bytes": 14332,
+      "sha256": "264a755b24cb8dfaf6818fcc1fd13e4546bf08f4b7636ccac15a1936aca13c73"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.tagtoenum-missing-field.json",
+      "bytes": 14183,
+      "sha256": "4e275fa9bbc647085e2c6dc7981762801d2247dfaf8b25abdc592ba562b19438"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.tagtoenum-result-reps-int.json",
+      "bytes": 14244,
+      "sha256": "de06958a2e57d48d7cd9074400d318054c44248cc5c44f6d976d4cb4aabfb974"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.neg.tagtoenum-two-args.json",
+      "bytes": 14295,
+      "sha256": "486b04212be974f43bc666fd9c76a5066335b70e9d5c146ac4a850eb8f994fc1"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-bool.json",
+      "bytes": 14247,
+      "sha256": "ccc1c9dec3d0f9495f78b2b3ffcc5c2110f095adacf6935324747c2e7dfb92af"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-0.json",
+      "bytes": 14235,
+      "sha256": "112bd7cf937d220c991915c4bc00c0e24bcc9887b57fb4ba60906c98a9190b4d"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-1.json",
+      "bytes": 14235,
+      "sha256": "fb60e81fc2d23c9b66f05dfd9f9afea4ae4849ad2b6f9efba0b1363f68a3fc82"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-2.json",
+      "bytes": 14235,
+      "sha256": "fba32bda798cb780a56179acc7fe214ac1c780f844f43ce829a723e96a7559a8"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-neg1.json",
+      "bytes": 14236,
+      "sha256": "d679c806aba1135d710c56e66dfc28de5bf8fa618eb2194d00328d3e27e225bd"
+    },
+    {
+      "path": "jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-unit.json",
+      "bytes": 14717,
+      "sha256": "7220256855a5b94a69ff3b814000e96319b0007d6886a67d048692dda752917d"
+    },
+    {
       "path": "jstg2/fixtures/V7.1.neg.argument-empty.json",
       "bytes": 6818,
       "sha256": "3f594371cc747195e1ae6a048592804ccab1d967cfc57ff433f0e5b4ce10bf0a"
@@ -4965,6 +5245,11 @@
       "sha256": "fb483282229cd5e22fd4f17eed47d7811c2b5593e9a4034f45d68a2c2d5fb71f"
     },
     {
+      "path": "jstg2/fixtures/V9.1.neg.result-tycon-constructor-missing.json",
+      "bytes": 14000,
+      "sha256": "7e8b610386af4e600176f725d48c899b8ad01eb6e1c52276cc9c39a7db2f1248"
+    },
+    {
       "path": "jstg2/fixtures/V9.1.neg.tag-zero.json",
       "bytes": 6873,
       "sha256": "1ee1b94994b3a67f0422fa8088401e6019a0db00534975248db76d2cd6fb98b3"
@@ -4988,6 +5273,11 @@
       "path": "jstg2/fixtures/V9.2.neg.listing-tag-zero.json",
       "bytes": 6873,
       "sha256": "1c0cee8b7ed7a82265ebec0e8eea65a82485ba2146a57db2bbe8e0c6a1b54336"
+    },
+    {
+      "path": "jstg2/fixtures/V9.2.neg.result-tycon-unknown-tycon.json",
+      "bytes": 14251,
+      "sha256": "eca937583dd5c722d7db376fd2b6e6e3836389ffc7c27e5ea8eed1128f866490"
     },
     {
       "path": "jstg2/fixtures/V9.2.neg.tags-not-one-to-n.json",
@@ -5151,13 +5441,13 @@
     },
     {
       "path": "jstg2/header.py",
-      "bytes": 6727,
-      "sha256": "82aab7f0f972584d8cf33675bdbcc806b987776ac118ea17da8487da96fa9216"
+      "bytes": 7167,
+      "sha256": "616f527f14fea8d6d3d09da420d6d149df30e8cd0eb58afa257ec19383701e34"
     },
     {
       "path": "jstg2/make_fixtures.py",
-      "bytes": 40101,
-      "sha256": "57210f183894b47f8fb1a1150cb190a3a9d377ef2cff1e2db30c786f29630128"
+      "bytes": 45647,
+      "sha256": "d172db3653a0bf3c28e94a69cdfb7b761c52dad1df815d019bc06655c6a06702"
     },
     {
       "path": "jstg2/test_canonical.py",
@@ -5186,8 +5476,8 @@
     },
     {
       "path": "jstg2/validate.py",
-      "bytes": 38393,
-      "sha256": "e832eaa60be8fa84621bf84b8bfd8dadd387879972cfa4879e6f14890f49c9af"
+      "bytes": 41639,
+      "sha256": "e96eec90fc0681413c58f7ed2ee0a195828b28264b1f6f039e4fb7fcd7578fe5"
     },
     {
       "path": "jvm/compiler/check-abi.sh",
@@ -5226,13 +5516,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 112748,
-      "sha256": "6db64c1983be5ed736239779b71562ac5a4e98729b7778adb2d68c0a4372e4cc"
+      "bytes": 119856,
+      "sha256": "aea5b0f7e74e2ac90ef8d315b987a7147ea9fb83e6717c001b5a4b092a08dc6a"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/CodegenCtx.java",
-      "bytes": 6044,
-      "sha256": "0adec0d218c748d1b80e8322c375723bfe1d2a082a48ec80b94788219c349b82"
+      "bytes": 6774,
+      "sha256": "5e26b13a1153d6ef36cbafd6e6d451e05d4c5d3c586fa74c08fd552ddf208774"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/DoubleFamily.java",
@@ -5271,8 +5561,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
-      "bytes": 9897,
-      "sha256": "82ebe1736407fdb5441f64c54bb267046d687e13a9692268f50093df78f3070e"
+      "bytes": 10210,
+      "sha256": "c11e73703f87bf3fe35bac782ec682a2994ad76979f03d4d25f42c28de1a7a17"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/LocalFunctions.java",
@@ -5306,13 +5596,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 57578,
-      "sha256": "4a1aced5221588030554a070b9961975ccf2d6dd10a63a0693057a037fb14bf0"
+      "bytes": 58923,
+      "sha256": "1d125ef7abb5807069e3d65c180995972f73ac0af7fcd917a45d5eab07a48937"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
-      "bytes": 22698,
-      "sha256": "2d1c107eb6fc594b5bacdbc78c47fc9829e4c6926a272c55c35790552da37806"
+      "bytes": 23822,
+      "sha256": "57b7c9307893246e0fbae321712d5f3e54c5b11404e62c854869d8c6b9268678"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/SizedFamily.java",
@@ -5330,14 +5620,19 @@
       "sha256": "9d0e60483913f110b76b9c36ae3d6e0034b959160569e254ad27b8d2e3b73e42"
     },
     {
+      "path": "jvm/compiler/src/ghcjvm/compiler/TagToEnumFamily.java",
+      "bytes": 2646,
+      "sha256": "959a0f7087ca33578324be0eaebf4916ef2bf8f2a5d98488f7e69959eec4aa8b"
+    },
+    {
       "path": "jvm/compiler/src/ghcjvm/compiler/WordFamily.java",
       "bytes": 3001,
       "sha256": "b9d3ed330222e61c80a1a068088b1f1db54cc2cae354eb53c42e9c438be38df6"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 90139,
-      "sha256": "fb2f4394c2c1f9c6ef0beaaf0cb033cf82faec45b54ffb4ff9ed95cb554bb96f"
+      "bytes": 90223,
+      "sha256": "b1e96e45cccc477eef6492d6a68c4226c640378f0787e744910ae26e95ed8935"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FAct.jstg.json",
@@ -5467,7 +5762,7 @@
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
       "bytes": 3539,
-      "sha256": "e35f69c13476be3bd51925fd4bdb28d16ab3f5cfff1a69e7b4e063c29a0e0304"
+      "sha256": "a8653b9215ca86a4a70f58933e598e9fd456f29bf42974cf128f9e8741d8f4e7"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Addr.java",
@@ -5636,8 +5931,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 9406,
-      "sha256": "3cc8739a1479017d0c5702d5c1353660777613afbf3d34175d6c412a8593479b"
+      "bytes": 9440,
+      "sha256": "58366cb6c9f4d31a4d67de7174f09a1bed88958a0904d74cfc7d3abcce37b7d4"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
@@ -5731,8 +6026,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/RtsExceptions.java",
-      "bytes": 2604,
-      "sha256": "68b28b8dff635975a931b1e77e284bc196cf905d2811307101440e81c384b9cc"
+      "bytes": 3886,
+      "sha256": "ecfde8cf2358794f889a062f3579dd8873cf6123e69395245308336c64d5185a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/RtsLock.java",
@@ -5806,8 +6101,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/TopHandler.java",
-      "bytes": 2713,
-      "sha256": "58d33c36392ae0d1dcd22717b563a9c0b96114a86633a4043c2ad0ac554f6595"
+      "bytes": 3413,
+      "sha256": "a75a845757e0b6f75fb5f810c0cfa823cb823ed0b5ba79c7b43aa77596fe5afb"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
@@ -56175,6 +56470,11 @@
       "sha256": "60252d0d80ce57f5e97fae923db6b549f7e5170cbe1138d0eebe94b94fda91f7"
     },
     {
+      "path": "primops/families/tagtoenum.json",
+      "bytes": 213,
+      "sha256": "288b91ddb1f00260a9f52fd29f1060b0439b7055fbe22687ab44823cfa9853f7"
+    },
+    {
       "path": "primops/families/word.json",
       "bytes": 2146,
       "sha256": "dbcc77705e3f1aed5526adc9951e4351a825ba9cb30b33ed3ffb755179339015"
@@ -56186,48 +56486,48 @@
     },
     {
       "path": "primops/generated/compiler-stubs/RefusingPrimopTable.java",
-      "bytes": 71209,
-      "sha256": "c66d9b9710ac61c5f4428ab909843a1ee1f954c492dc0203db51ad914bda89e0"
+      "bytes": 71078,
+      "sha256": "fa049c3f781aee8857d0c1c917b32e1b4df6641baebf0610f3bff96ffa64eba8"
     },
     {
       "path": "primops/generated/doc-rows.md",
       "bytes": 87236,
-      "sha256": "91af0a1259eddc3a529c021fdd19a5be8976526bfbb2a152b85c5728c0fdafe1"
+      "sha256": "979f3fd573dfb978116f4fb5a1b967a0e7a6d93874e08d8ec356d3bd1a9be188"
     },
     {
       "path": "primops/generated/rts-stubs/RefusingPrimopRts.java",
-      "bytes": 12083,
-      "sha256": "fb3d8baaaebc490fad851885a3a25ad8faa8fed50ffd3b24e415e4ebb1564d7e"
+      "bytes": 12058,
+      "sha256": "886ff1f4a40f0c0711d09d714c7ef0361b53c1302bed24e5016a9a861569a425"
     },
     {
       "path": "primops/generated/table.jsonl",
-      "bytes": 282141,
-      "sha256": "7850a8345f8445edff82c886dad1bb58fa3061eae940fced6822d2cd7050e4bb"
+      "bytes": 282140,
+      "sha256": "51e3430ff73f2b73a2bcafc80bfd0a49db79f07f2d74d587a7bebc1d0a9bba8f"
     },
     {
       "path": "primops/generated/table.meta.json",
       "bytes": 187,
-      "sha256": "e697d44b56b6fef1cad0a59726f9624536ea5db8dd8ba1c21fb490e7fd5c7e05"
+      "sha256": "9f9f8f7c05dd36e62283f6d92565ca1a372372851a2e49def0d7b0347b95593f"
     },
     {
       "path": "primops/generated/table.tsv",
-      "bytes": 133115,
-      "sha256": "dc8bb4e29bb659ef88ed6462d8f449d069724f7b1be82c3e1de3b4ceffeabb0e"
+      "bytes": 133114,
+      "sha256": "1fdeab0babeabfad9f6051a60d7e5e236a4b5880bcf2d74b4da3357067febb3b"
     },
     {
       "path": "primops/generated/test-skeletons/test_unimplemented_primop_skeletons.py",
-      "bytes": 88634,
-      "sha256": "7d29dacf8e26718569bb878bde406ace2dfa0717658e355685a76f8a9326deea"
+      "bytes": 88417,
+      "sha256": "feb6a9d409042bc22b7d98158e21e7bea8719684c74a6d709b9797f1f17307f9"
     },
     {
       "path": "primops/implemented-names.txt",
-      "bytes": 5342,
-      "sha256": "066a871345d03f40b60a416596efecb795ee2257baee62346c952b6bf98a283a"
+      "bytes": 5353,
+      "sha256": "cedd953f63db67dfd193a22c767280f9464acf0059ac9ddc3974671e7438f1d6"
     },
     {
       "path": "primops/implemented-specs.tsv",
-      "bytes": 6882,
-      "sha256": "e039ee0399a9bf250feb089a6b73783fac9e1d048424bbe317b5827857883cff"
+      "bytes": 6897,
+      "sha256": "e83c98cfe28573e0d0ce021c94706148cd4989b0f1bf0613be8c678dabbdb491"
     },
     {
       "path": "primops/target_defined.json",
@@ -56241,8 +56541,8 @@
     },
     {
       "path": "profiles/initial-profile.json",
-      "bytes": 1647,
-      "sha256": "873c935dae9464f8a88bb2e35d0884291c27168ffa5b2d28fa2b73caef1ba947"
+      "bytes": 2316,
+      "sha256": "a5ef50b614a7f9f4a45589a3fda2fb29f033dbd819b262e93a9043b8cfb17d7e"
     },
     {
       "path": "schemas/README.md",
@@ -56271,8 +56571,8 @@
     },
     {
       "path": "schemas/jstg-v2.schema.json",
-      "bytes": 18216,
-      "sha256": "c1a476c254432899504dcf39659c4f0248d41fc54475242fd5d30f5729682ce5"
+      "bytes": 18336,
+      "sha256": "20037c8e4d077238743930b5c85baecc4d0e8dffc84ad49d3c0a9c0188ba9f31"
     },
     {
       "path": "schemas/leases.schema.json",
@@ -56286,8 +56586,8 @@
     },
     {
       "path": "schemas/profile.schema.json",
-      "bytes": 2031,
-      "sha256": "dc619db6d4cba553937ba0065f684f0293c75d661462e043cf3fb4e6fa18b7e5"
+      "bytes": 2851,
+      "sha256": "4d608d6316572b6414d78dad31a4d5c4a1b6ed247b2fda043d41847faea5c88b"
     },
     {
       "path": "schemas/source-manifest.schema.json",
@@ -56467,7 +56767,7 @@
     {
       "path": "scripts/generate_primops.py",
       "bytes": 47151,
-      "sha256": "badce1cc9230e7d23d30fb3f6723fa3b0901b43ef61b14207d86fb537a52f1bb"
+      "sha256": "38e15a0e514cd0252475d913af84dc55aec6da5800e5a19d3a71ed76b8f82a3b"
     },
     {
       "path": "scripts/ghc_jvm.py",
@@ -58001,8 +58301,8 @@
     },
     {
       "path": "tests/e2e/test_profile.py",
-      "bytes": 3015,
-      "sha256": "9115174cd40c929d3084857e12474cd9720bb3009e1b0868828a214f4461b36b"
+      "bytes": 4919,
+      "sha256": "df661d0020ba934564a5dd600399a8b836739de3e09b8bd15392fb2ca9e1a5c3"
     },
     {
       "path": "tests/e2e/test_runtime.py",
@@ -58176,8 +58476,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 33865,
-      "sha256": "c94bee1ba9b1d096d074ec533c8eb1096380b2ce030109ee895e31045952cd68"
+      "bytes": 34588,
+      "sha256": "a773e5e37aac0f8674d082ac656771158d7ba6fb6ab17624282f1e0e1a055239"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -58550,6 +58850,11 @@
       "sha256": "aaef368d6cced813fe16524e4da38d0c41f0e55e242106afeb2b580ac62d9f59"
     },
     {
+      "path": "tests/primops/fixtures/TagEnumExec.hs",
+      "bytes": 1784,
+      "sha256": "d49c0e420313703d51106eda2258e9b47d3bd8c678b18274f8be9299a4fb3076"
+    },
+    {
       "path": "tests/primops/fixtures/datatag-large-O0.jstg.json",
       "bytes": 32014,
       "sha256": "776c4498e5140ee9d4c8efb5369ed548dd2ba942b9b1bd2ffdfaf0bbd260de9a"
@@ -58570,9 +58875,19 @@
       "sha256": "0023a6cc82c282f2c4e69091cd472be56e878e39333598ef11806a0136f64995"
     },
     {
+      "path": "tests/primops/fixtures/tagtoenum-bool-O0.jstg.json",
+      "bytes": 5806,
+      "sha256": "5b89e47ffc55484d03af978296774e6bb200e1c1d400140cf95deb3d2aae9123"
+    },
+    {
+      "path": "tests/primops/fixtures/tagtoenum-ordering-O1.jstg.json",
+      "bytes": 6651,
+      "sha256": "4f4f1d676a0a1ffeb9360f230cf48069e853e74cb0b80ba6b94099d08bb70d30"
+    },
+    {
       "path": "tests/primops/s2b_golden.json",
-      "bytes": 46657,
-      "sha256": "c63d64548db08e4ec1c7cae32d8fe0bc9f49f943c0ae64413453f2d3a01cef38"
+      "bytes": 47291,
+      "sha256": "174335cfcb9315668cbe26d7e1272e4cf6286b2418aca39b82c51294a3747e03"
     },
     {
       "path": "tests/primops/test_datatag_admission.py",
@@ -58592,12 +58907,12 @@
     {
       "path": "tests/primops/test_primop_table.py",
       "bytes": 10235,
-      "sha256": "795ae6e4162492d85ac38e13690db6ece27939eb06a3432f561c79d27d04a101"
+      "sha256": "54357d8090e70d6edf7c1288e6d31241885c32daa5cef8d6526ab34730eb5653"
     },
     {
       "path": "tests/primops/test_spec_gen_a1.py",
       "bytes": 22776,
-      "sha256": "119f5988205048759b2ecda05ba8d42f51c9d30290b896678e2af091ed095ab4"
+      "sha256": "c6cc9e9146bccfd0ef1e61a687f6a2cab091004bde81322e037585db600e406f"
     },
     {
       "path": "tests/primops/test_spec_gen_s2a.py",
@@ -58606,8 +58921,18 @@
     },
     {
       "path": "tests/primops/test_spec_gen_s2b.py",
-      "bytes": 31354,
-      "sha256": "817c807352a08b250faacba18a10e7d6dd98455bd201f43f5ca4c9abfdb64cbe"
+      "bytes": 33156,
+      "sha256": "928f5677a4a0d97a7cd52a72ea2c414aa24cc293efe043e7e4f4561c01c53c9f"
+    },
+    {
+      "path": "tests/primops/test_tagtoenum_admission.py",
+      "bytes": 7080,
+      "sha256": "828b00051dbb6bfcbb6540227e26aa380cdd4b9121fbc189e760759552ca8d98"
+    },
+    {
+      "path": "tests/primops/test_tagtoenum_exec.py",
+      "bytes": 6965,
+      "sha256": "6c4ebc03d75a78239e3160e836e4b4979b336692262e44519c84d4082259c3ae"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
