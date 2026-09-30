@@ -219,7 +219,53 @@ public final class Linker {
     plan(module);
     Code entryCode = instance(module);
     fillCafs();
+    checkFormalArity();
     return entryCode.info(Json.num(e.get("label"), "label"));
+  }
+
+  /**
+   * R-7 (ADR 0018 §1): cross-check every reachable function binding's
+   * {@link Info#formalArity} against its manifest {@code arity}. The entry
+   * check and the import check already compare manifest arities; this pass
+   * guards the cross-module path against a skewed count by tying the defining
+   * module's {@link Info} to the same manifest number (transitively covering
+   * imports).
+   */
+  private void checkFormalArity() throws Refused, Json.Refused {
+    for (String k : reachable) {
+      Binding b = bindings.get(k);
+      if (b == null) {
+        continue;
+      }
+      Map<String, Object> e = b.entry();
+      if (!"function".equals(e.get("kind"))) {
+        continue;
+      }
+      Code code = instances.get(b.module());
+      if (code == null) {
+        continue;
+      }
+      int label = Json.num(e.get("label"), "label");
+      Info info;
+      try {
+        info = code.info(label);
+      } catch (RuntimeException ex) {
+        throw new Refused("binding " + pretty(e.get("id")) + " has no Info at label " + label);
+      }
+      if (info == null) {
+        // Test-only stub modules (SelfCheck.module) return null from info();
+        // production codegen always materialises a FUNCTION Info. Skip nulls.
+        continue;
+      }
+      if (info.kind != Abi.FUNCTION) {
+        throw new Refused("binding " + pretty(e.get("id")) + " is a manifest function but not a FUNCTION Info");
+      }
+      int manifestArity = Json.num(e.get("arity"), "arity");
+      if (info.formalArity != manifestArity) {
+        throw new Refused("binding " + pretty(e.get("id")) + " has formal arity " + info.formalArity
+            + " but manifest arity " + manifestArity);
+      }
+    }
   }
 
   private void reach(String start) throws Refused, Json.Refused {

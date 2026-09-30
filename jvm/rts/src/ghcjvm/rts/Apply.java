@@ -117,6 +117,10 @@ public final class Apply {
       return pap;
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
+      if (info.formalArity < 1) {
+        f.fault("apply of lane argument to formal-0 function (entered, never a value): " + info.name);
+        return null;
+      }
       return Pap.ofFunction(info);
     }
     f.fault(

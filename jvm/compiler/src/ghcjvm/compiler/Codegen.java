@@ -100,6 +100,9 @@ final class Codegen {
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
+  static final MethodTypeDesc MT_INFO_BLOCK_WITH_FORMAL =
+      MethodTypeDesc.of(
+          CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int, CD_int);
   static final MethodTypeDesc MT_THUNK_INFO = MethodTypeDesc.of(CD_void, CD_INFO);
   static final MethodTypeDesc MT_THUNK_ENV =
       MethodTypeDesc.of(CD_void, CD_long.arrayType(), CD_OBJECT_ARR);
@@ -123,6 +126,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_APPLY_VOID = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
+  static final MethodTypeDesc MT_APPLY_FRAME_VOID = MethodTypeDesc.of(CD_INFO);
   static final MethodTypeDesc MT_CAF_PUT =
       MethodTypeDesc.of(CD_Object, CD_String, CD_Object);
 
@@ -183,6 +188,8 @@ final class Codegen {
     final String name;
     int wordArgs;
     int refArgs;
+    /** Formal arity (RepArity, voids included, free vars excluded) for FUNCTION kinds (ADR 0018 §1). */
+    int formalArity;
     int wordSlots;
     int refSlots;
     java.util.function.Consumer<CodeBuilder> body;
@@ -422,9 +429,18 @@ final class Codegen {
         cb.ldc(b.name);
         cb.ldc(b.wordArgs);
         cb.ldc(b.refArgs);
-        cb.ldc(b.wordSlots);
-        cb.ldc(b.refSlots);
-        cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
+        if (b.kind == Abi.FUNCTION) {
+          // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
+          // formal arity; the lanes-sum default is test-only.
+          cb.ldc(b.formalArity);
+          cb.ldc(b.wordSlots);
+          cb.ldc(b.refSlots);
+          cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);
+        } else {
+          cb.ldc(b.wordSlots);
+          cb.ldc(b.refSlots);
+          cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
+        }
         cb.aastore();
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR);
@@ -498,6 +514,7 @@ final class Codegen {
     int[] lanes = laneCounts(cl.args());
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
+    spec.formalArity = cl.args().size();
     spec.body = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
       List<Local> params = new ArrayList<>();
@@ -706,6 +723,7 @@ final class Codegen {
       int[] lanes = laneCountsOfReps(paramReps);
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
+      spec.formalArity = cl.args().size();
       Map<String, LocalFn> fnsForBody = new HashMap<>(scope);
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
@@ -914,8 +932,7 @@ final class Codegen {
           nw++;
         }
       }
-      int arityLeft = laneCounts(((Closure) p.bind().rhs()).args())[0]
-          + laneCounts(((Closure) p.bind().rhs()).args())[1];
+      int arityLeft = ((Closure) p.bind().rhs()).args().size();
       CodeBuilder cb = m.cb;
       cb.ldc(p.bind().binder().id().pretty() + "/pap");
       cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
@@ -949,6 +966,7 @@ final class Codegen {
       capacity(lanes, "function value " + p.bind().binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
+      spec.formalArity = formals.size();
       List<Ident> freeList = p.free();
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
@@ -1253,9 +1271,14 @@ final class Codegen {
     m.cb.invokestatic(CD_PAP, "ofFunction", MT_PAP_OF_FUNCTION);
     m.cb.astore(pap.slot());
     for (int i = 0; i < args.size(); i++) {
-      // A PAP counts down the Info's lane arguments, which omit zero-width
-      // formals, so an argument for one is omitted here too.
       if (isVoidFormal(callee.args().get(i))) {
+        // Void formal (ADR 0018 §1): consume one void step with no payload.
+        // The void actual carries no value, so it is not loaded.
+        m.cb.aload(pap.slot());
+        m.cb.invokevirtual(CD_PAP, "applyVoid", MethodTypeDesc.of(CD_Object));
+        // Under-saturation must yield another Pap, not Saturated.
+        m.cb.checkcast(CD_PAP);
+        m.cb.astore(pap.slot());
         continue;
       }
       Val v = argVal(args.get(i), m);
@@ -1861,65 +1884,17 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
-  /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
+  /**
+   * Run a nullary action (thunk / 1-void PAP / bare FUNCTION {@link ghcjvm.rts.Info})
+   * by delivering the void step (ADR 0018 §4). Used by {@code catch#} io, {@code mask*},
+   * and the STM callers. Thunks are forced with the void frame pushed (VD-2 case (a));
+   * formal-0 FUNCTION Infos are entered with the void frame pushed, like THUNK.
+   */
   private void enterNullary(int targetSlot, Method m) {
     CodeBuilder cb = m.cb;
-    Label thunk = cb.newLabel();
-    Label pap = cb.newLabel();
-    Label info = cb.newLabel();
+    cb.aload(1);
     cb.aload(targetSlot);
-    cb.dup();
-    cb.instanceOf(CD_THUNK);
-    cb.ifne(thunk);
-    cb.dup();
-    cb.instanceOf(CD_PAP);
-    cb.ifne(pap);
-    cb.dup();
-    cb.instanceOf(CD_INFO);
-    cb.ifne(info);
-    cb.pop();
-    cb.aload(1);
-    cb.ldc("catch# io is not a function value");
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
-    cb.ireturn();
-
-    cb.labelBinding(thunk);
-    cb.pop();
-    cb.aload(1);
-    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-    cb.ldc(0);
-    cb.aload(targetSlot);
-    cb.aastore();
-    cb.ldc(Abi.ENTER);
-    cb.ireturn();
-
-    cb.labelBinding(pap);
-    cb.checkcast(CD_PAP);
-    cb.dup();
-    cb.getfield(CD_PAP, "arityLeft", CD_int);
-    Label papOk = cb.newLabel();
-    cb.ifeq(papOk);
-    cb.pop();
-    cb.aload(1);
-    cb.ldc("catch# io PAP is not saturated");
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
-    cb.ireturn();
-    cb.labelBinding(papOk);
-    // ST4-2: load Pap free-var env then enter fun (Pap.enterSaturated).
-    cb.aload(1);
-    cb.swap(); // fiber, pap
-    cb.invokestatic(
-        CD_PAP,
-        "enterSaturated",
-        MethodTypeDesc.of(CD_int, CD_FIBER, CD_PAP));
-    cb.ireturn();
-
-    cb.labelBinding(info);
-    cb.checkcast(CD_INFO);
-    cb.aload(1);
-    cb.swap();
-    cb.putfield(CD_FIBER, "next", CD_INFO);
-    cb.ldc(Abi.CONTINUE);
+    cb.invokestatic(CD_APPLY, "applyVoid", MT_APPLY_VOID);
     cb.ireturn();
   }
 
@@ -1963,6 +1938,7 @@ final class Codegen {
     BlockSpec spec = newBlock(Abi.FUNCTION, "<catch-handler>");
     spec.wordArgs = 0;
     spec.refArgs = 1;
+    spec.formalArity = 1;
     spec.body = cb -> {
       Method hm = new Method(cb, Map.of(), Map.of(), LocalFunctions.NONE);
       cb.aload(1);
@@ -1975,6 +1951,22 @@ final class Codegen {
       cb.aaload();
       Local ex = hm.alloc(true);
       cb.astore(ex.slot());
+      // S1 (ADR 0018 §4, VD-1b): the handler is \e s -> ... (formal 2). Push
+      // the marker-only void frame BEFORE the lane apply, because applyRef may
+      // ENTER or CONTINUE and the pending void lives only in that frame.
+      cb.aload(1);
+      cb.ldc(0);
+      cb.ldc(1);
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label vok = cb.newLabel();
+      cb.ifne(vok);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+      cb.ireturn();
+      cb.labelBinding(vok);
+      cb.aload(1);
+      cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
       cb.aload(1);
       cb.aload(h.slot());
       cb.aload(ex.slot());
