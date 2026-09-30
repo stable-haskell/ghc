@@ -30,6 +30,7 @@ import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.MVar;
+import ghcjvm.rts.NativeSegment;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
@@ -103,6 +104,7 @@ public final class CompilerAbiCheck {
     stmFamilyMatchesTable();
     arrayOutOfIntExact();
     sizedQuotRemDiv0();
+    wideCharOffAddrEmitRun();
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
@@ -805,6 +807,77 @@ public final class CompilerAbiCheck {
     return lookup.findStatic(lookup.lookupClass(), "rd",
             java.lang.invoke.MethodType.methodType(Object.class, Object.class, long.class))
         .invoke(arr, ix);
+  }
+
+  /**
+   * Emit a {@code (ref, long) -> long} OffAddr-read Spec and invoke it.
+   * Slots mirror {@link #emitAndRunReadArray}: ref@0, long@1, result@3.
+   */
+  private static long emitAndRunReadWideCharOffAddr(Primops.Spec rd, Object addr, long ix)
+      throws Throwable {
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler.WideCharReadExactStub");
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ClassDesc.ofDescriptor("J"),
+        ClassDesc.of("java.lang.Object"),
+        ClassDesc.ofDescriptor("J"));
+    byte[] bytes = ClassFile.of().build(cd, (ClassBuilder clb) -> {
+      clb.withMethodBody("rd", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+        // a[0]=ref slot 0, a[1]=long slot 1
+        rd.emitter().emit(cb, new int[] {0, 1}, new int[] {3});
+        cb.lload(3);
+        cb.lreturn();
+      });
+    });
+    MethodHandles.Lookup lookup = MethodHandles.lookup()
+        .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+    return (long) lookup.findStatic(lookup.lookupClass(), "rd",
+            java.lang.invoke.MethodType.methodType(long.class, Object.class, long.class))
+        .invoke(addr, ix);
+  }
+
+  /**
+   * WHC-1: the {@code readWideCharOffAddr#} emitter must forward the index
+   * operand to {@code Addr.readWideCharOff}. Drives the Spec emitter (not
+   * {@code Addr} directly) against a native segment with index != 0,
+   * closing the WC-1 residual: the exec test cannot see the index because
+   * the static profile refuses first, so index-&gt;0 and negated-index
+   * mutants survive it. Values mirror the MemCheck {@code widechar-*}
+   * pins and the native conformance twins.
+   */
+  private static void wideCharOffAddrEmitRun() {
+    Primops.Spec s = Primops.spec("readWideCharOffAddr#");
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
+      }
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(0), 2L);
+        check("WHC-1: readWideCharOffAddr# emit+run ix=2",
+            got == 185207048L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run ix=2", false, rootCause(t).toString());
+      }
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(1), 1L);
+        check("WHC-1: readWideCharOffAddr# emit+run base+1 ix=1",
+            got == 134678021L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run base+1 ix=1", false, rootCause(t).toString());
+      }
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0xFF, 0x00, (byte) 0x80, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(0), 0L);
+        check("WHC-1: readWideCharOffAddr# emit+run zero-extends",
+            got == 2147549183L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run zero-extends", false, rootCause(t).toString());
+      }
+    }
   }
 
   /**
