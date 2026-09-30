@@ -253,9 +253,9 @@ public final class Linker {
         throw new Refused("binding " + pretty(e.get("id")) + " has no Info at label " + label);
       }
       if (info == null) {
-        // Test-only stub modules (SelfCheck.module) return null from info();
-        // production codegen always materialises a FUNCTION Info. Skip nulls.
-        continue;
+        // VSF-3: no silent skip. Production codegen always materialises a
+        // FUNCTION Info, and test stubs must do the same.
+        throw new Refused("binding " + pretty(e.get("id")) + " has no Info at label " + label);
       }
       if (info.kind != Abi.FUNCTION) {
         throw new Refused("binding " + pretty(e.get("id")) + " is a manifest function but not a FUNCTION Info");
