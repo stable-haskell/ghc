@@ -395,7 +395,7 @@
     },
     "failclosed/FCallee.jstg.json": {
       "entries": {
-        "hs/main/FCallee.class": "c46265535671ec7328dd9006803a8a8435cb965194820c19e884d200a9ce3a44",
+        "hs/main/FCallee.class": "005ba596499387429da9d4fa56e3c7877e0c25ea8f8f5e67602ba84170b6148b",
         "hs/main/FCallee.link.json": "914cb92edc6d68d4fcbbc3a086a47a4685d94ad49341df70651d01e23dc00820"
       }
     },
@@ -419,7 +419,7 @@
     },
     "failclosed/FHelper.jstg.json": {
       "entries": {
-        "hs/main/FHelper.class": "cf2877a6b08cf402cc174f6d9dc91402835f90b29adde0c566a79b22edb82aa6",
+        "hs/main/FHelper.class": "9b90ecbecc5aea374eed189e4ef15dbb75063fdbe058b6ecb5be740d986433de",
         "hs/main/FHelper.link.json": "2882e19c67dce39d0485a40dfc8db98fc6e4033f4bfc6d9c13d6cd52520bd339"
       }
     },
@@ -437,7 +437,7 @@
     },
     "failclosed/ZUser.jstg.json": {
       "entries": {
-        "hs/main/ZUser.class": "644354291f1cdf543cee8bc1c15a8eee40aded396819000de50bdc61a5881b7a",
+        "hs/main/ZUser.class": "351f95716bb351a8cada2749aad8e49d9d63081f3059d1bfc4c3ad7e183fa3ee",
         "hs/main/ZUser.link.json": "ee0e3286301b7797e63ad005ca1091ea6e5cc8c9f6bd28aa22c08e552197ef55"
       }
     },
@@ -524,7 +524,7 @@
     },
     "stm-retry-park/SfRetryPark.jstg.json": {
       "entries": {
-        "hs/main/SfRetryPark.class": "b32891c109217ded1417c6c7abf7c8b464fbfa3c29c28b6d7da4c0bc82b5534d",
+        "hs/main/SfRetryPark.class": "32625e733fe2ca36d1eeacd58f813c401ea767f0d223b0f4c3d681740281dc35",
         "hs/main/SfRetryPark.link.json": "59263ff73d8f6793c9d0474b8bd73dbe07197c279e4c4f4577ebe135648f31f1"
       }
     }
@@ -532,61 +532,61 @@
   "generated": {
     "S2bAtomNT.jstg.json": {
       "entries": {
-        "hs/main/S2bAtomNT.class": "ec7c61f5cdd42cadfbb7bf251fff09cf3095f0300cb2b64f89185288604096dd",
+        "hs/main/S2bAtomNT.class": "f12b57839d8d60d47060d7a055de18972662ab2bb6355896e486496cbcf71508",
         "hs/main/S2bAtomNT.link.json": "45c84a2f67782d520b6a1bf8112fda5caba7677babde9c182e8845ff79da560a"
       }
     },
     "S2bAtomT.jstg.json": {
       "entries": {
-        "hs/main/S2bAtomT.class": "0c78ba46585a18076066bde5224a147cf45c98377c9830ada653bdd842313755",
+        "hs/main/S2bAtomT.class": "12ebd819b0db328f32741469a3facc636f86700b4b8870b6582755b32b32296d",
         "hs/main/S2bAtomT.link.json": "f5bbe770bbea7a2633736335126ab86fc9003aae650cf352ecc52f5b565d9722"
       }
     },
     "S2bCatchNT.jstg.json": {
       "entries": {
-        "hs/main/S2bCatchNT.class": "ee118ff3209ba6926f8da2418bb3e5aca3d3190a16d6629b316295a1a371f74c",
+        "hs/main/S2bCatchNT.class": "f636976fc4ac3526df514222df6bba0da647ff1868363571c31303428bb04829",
         "hs/main/S2bCatchNT.link.json": "0c631bff71c9dfa0941f68d88b7215546764d585ff780f997d193c020c56215d"
       }
     },
     "S2bCatchRetryNT.jstg.json": {
       "entries": {
-        "hs/main/S2bCatchRetryNT.class": "676c8ecb7daf2a7d179d991de8810183a6f7f6ac3c8dce2aba3590d4b55a9206",
+        "hs/main/S2bCatchRetryNT.class": "e7d69dbaadba34ad2926aa8dbe83b8eee8d7d93bd0e7846b2e16d783918ed8d6",
         "hs/main/S2bCatchRetryNT.link.json": "3c0eb2c47bcc7ae7e04d8e28da921e97a833ad1366822f4c2098b2aebd34636f"
       }
     },
     "S2bCatchRetryT.jstg.json": {
       "entries": {
-        "hs/main/S2bCatchRetryT.class": "cb4f833ec6412f9662a19a800d7f0a1544fb5a56b69907c1c60478f95991388d",
+        "hs/main/S2bCatchRetryT.class": "178ea744f8590c667528d95924a1489faae609d2be8e69aedc8c0b8e86f1a60c",
         "hs/main/S2bCatchRetryT.link.json": "2448f94bb2af6f97a250b5585b31b9225ad7ff6edffd5650196ee2a6d3718977"
       }
     },
     "S2bCatchT.jstg.json": {
       "entries": {
-        "hs/main/S2bCatchT.class": "f110b89e813d4400e96944cd7f76d3dd95317afac48ed809e8384fa331ed5831",
+        "hs/main/S2bCatchT.class": "6d4505ed54b79492286d0b98051bab68e6aaa1e4278ec6a1f1d742868d5a4fe8",
         "hs/main/S2bCatchT.link.json": "fc31dc6eb9b37da40340945b5d51eedf340464e388f532947db88b2b90826c9f"
       }
     },
     "S2bMaskANT.jstg.json": {
       "entries": {
-        "hs/main/S2bMaskANT.class": "e19402b448eff5f987dbeaaa38b9dad6851838c3aae6f281e3f1f70d069d42f8",
+        "hs/main/S2bMaskANT.class": "2529e3f75f0e0eea413b24724f4277723f593708c2af8a96efbd3fcc8be6ad52",
         "hs/main/S2bMaskANT.link.json": "43d2939db35c6041d36b73472c71914d404d56e41172581190616df0801bb273"
       }
     },
     "S2bMaskAT.jstg.json": {
       "entries": {
-        "hs/main/S2bMaskAT.class": "c2609fa7c7576e0db928bc93247a698de38c9f67c028b9ef13699bd1f890e98c",
+        "hs/main/S2bMaskAT.class": "5de73e326406e53f6992f74d9e5682b20e798e0ee2129b3a599c1a0ae0c70206",
         "hs/main/S2bMaskAT.link.json": "db716bacd333e03894fc5c779edb9c9c35ed9c09df970d6fcb11b4c85d403a6a"
       }
     },
     "S2bMaskUNT.jstg.json": {
       "entries": {
-        "hs/main/S2bMaskUNT.class": "79fd503e3782e4fccc6e956bc20a8debe9efae29cf957c1c5689a3faa03368e7",
+        "hs/main/S2bMaskUNT.class": "cb974e22aed0c2bd149f73c4794fab304ffc62e9ddf4bcadb2ca23af0e93573b",
         "hs/main/S2bMaskUNT.link.json": "e97dfb07c378443a887359ffc89386473ab493e9d4cf8298ab8e8d8c3e6c0682"
       }
     },
     "S2bMaskUT.jstg.json": {
       "entries": {
-        "hs/main/S2bMaskUT.class": "c04a490313afacd3a77a34aa45294fe97a626cd473962bc7691479dfc5513dc9",
+        "hs/main/S2bMaskUT.class": "28f68cd074ad66441593ed7c1d98a6b03d4bd383910caa5c02ce897b6aaddf31",
         "hs/main/S2bMaskUT.link.json": "35c9f6fcfb6233e8e28971e316dffd420c98ae04c0c01a98f294fba054e8823e"
       }
     },
@@ -646,17 +646,17 @@
     },
     "S2bUnmaskNT.jstg.json": {
       "entries": {
-        "hs/main/S2bUnmaskNT.class": "989316977266fec71aafccc2c78c38650eea3a1beb5743b4bbfb177efbc65784",
+        "hs/main/S2bUnmaskNT.class": "d80ea703874aff8338ab8b9972d6ca11d4e19c0ae782eeeb3e1fdff1a03c9da8",
         "hs/main/S2bUnmaskNT.link.json": "22d3115ed58265c4a2cad9dafb79ebd91f01095124510a79d673145cf13a366f"
       }
     },
     "S2bUnmaskT.jstg.json": {
       "entries": {
-        "hs/main/S2bUnmaskT.class": "c3f6f194ebbdb35939ff32e82bedd664a954741030fb80e5c8a11664331b5929",
+        "hs/main/S2bUnmaskT.class": "c3cadcb6542385926ba09ac90ae2026f25439a775f1797054126777665024abe",
         "hs/main/S2bUnmaskT.link.json": "d65a3a515fa413ac41ee61c04d7a49fbf1aa6ed6c06301e77cb0ce3bb4d026a5"
       }
     }
   },
-  "generated_from": "7d46b8c2",
+  "generated_from": "9ea5544e",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
