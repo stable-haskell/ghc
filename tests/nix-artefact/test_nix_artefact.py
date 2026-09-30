@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0026: fast static tests for the ghc-internal artefact derivation shell.
+"""Goal 0026: fast static tests for the ghc-internal artefact derivation.
 
 No nix build runs here (the heavy two-build gate is two_build_gate.py in
 this directory, run separately with its evidence quoted). Run directly:
@@ -52,18 +52,40 @@ class DerivationShellTests(unittest.TestCase):
         self.assertIn("ghcPin", text)
         self.assertIn("[0-9a-f]{40}", text)
 
-    def test_shell_marks_abis_unassigned(self) -> None:
+    def test_real_packaging_markers(self) -> None:
+        # NX-5 core: a real build, not the pre-X0 shell. ABI hashes stay
+        # null until the M4 schema revision (out of scope for NX-5 core).
         text = DERIVATION.read_text()
-        self.assertIn('"shell": true', text)
+        self.assertIn('"shell": false', text)
+        self.assertNotIn('"shell": true', text)
         self.assertIn('"jstg_abi": null', text)
         self.assertIn('"rts_abi": null', text)
+        self.assertIn('"jstg_unit": "ghc-internal"', text)
 
-    def test_no_src_packaging_pre_x0(self) -> None:
-        # X0 gate: the shell assembles empty trees; it must not bind a
-        # `src` input for library JSTG/classes yet. Assignment lines only
-        # (comment lines start with '#').
-        assigns = re.findall(r"^\s*src\s*=", DERIVATION.read_text(), re.MULTILINE)
-        self.assertEqual(assigns, [], "pre-X0 shell must not bind src")
+    def test_pinned_inputs_bound(self) -> None:
+        # NX-5 core: pinned GHC source + frontend + oracle as derivation
+        # inputs (no fetchers; see test_no_network_fetchers).
+        text = DERIVATION.read_text()
+        head = "\n".join(text.splitlines()[:60])
+        self.assertIn("ghcSrc", head)
+        self.assertIn("frontend", head)
+        self.assertIn("oracle", head)
+        self.assertIn("ghc-jvm-frontend", text)
+
+    def test_xu3_flags_present(self) -> None:
+        # Traced XU-3 flag set (LINK-NOTE section 4) plus the .cabal.in
+        # default-language/default-extensions fidelity flags.
+        text = DERIVATION.read_text()
+        for flag in (
+            "-O1",
+            "-this-unit-id ghc-internal",
+            "-DBIGNUM_NATIVE",
+            "-Wcompat",
+            "-Wnoncanonical-monad-instances",
+            "-XHaskell2010",
+            "-XNoImplicitPrelude",
+        ):
+            self.assertIn(flag, text, f"missing XU-3/fidelity flag: {flag}")
 
     def test_budget_line_measured(self) -> None:
         # Filled by the Goal 0026 step-3 commit from real gate numbers.
@@ -88,6 +110,14 @@ class GateWiringTests(unittest.TestCase):
         self.assertIn('"--rebuild"', text)
         self.assertIn("--self-test", text)
         self.assertNotIn("shell=True", text)
+
+    def test_gate_binds_real_inputs(self) -> None:
+        # NX-5 core: the gate expression binds the pinned source,
+        # frontend, and oracle, not just the pin.
+        text = GATE.read_text()
+        self.assertIn("ghc-jvm-frontend", text)
+        self.assertIn("ghc-src", text)
+        self.assertIn("storePath", text)
 
     def test_readme_present(self) -> None:
         self.assertTrue(README.is_file(), f"missing {README}")

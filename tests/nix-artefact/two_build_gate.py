@@ -33,7 +33,9 @@ import time
 from pathlib import Path
 
 REV_RE = re.compile(r"[0-9a-f]{40}\Z")
-DEFAULT_TIMEOUT = 600
+# NX-5 core builds all of ghc-internal (~5 min on aarch64-darwin); the
+# pre-X0 shell needed seconds. Per-build timeout for `nix build`.
+DEFAULT_TIMEOUT = 1200
 
 DERIVATION = "nix/ghc-internal-artefact.nix"
 
@@ -42,12 +44,19 @@ def build_expr(root: Path, rev: str) -> str:
     # Absolute root path on purpose: this worktree is not a flake output
     # yet (governor wires one at integration), so the derivation file is
     # read from the checkout while nixpkgs + rev come from the lock.
+    # The oracle binding replicates flake.nix (Goal 0022 / ADR 0010):
+    # builtins.storePath of the manifest's nix_output_path.
     nix_file = (root / DERIVATION).as_posix()
+    manifest = (root / "artifacts" / "native-ghc" / "manifest.json").as_posix()
     return (
         "let f = builtins.getFlake (toString " + nix_lit(root.as_posix()) + "); "
         "pkgs = import f.inputs.nixpkgs { system = builtins.currentSystem; }; "
         "in pkgs.callPackage " + nix_lit(nix_file)
-        + " { ghcPin = " + nix_lit(rev) + "; }"
+        + " { ghcPin = " + nix_lit(rev)
+        + "; ghcSrc = f.inputs.\"ghc-src\""
+        + "; frontend = f.packages.${builtins.currentSystem}.ghc-jvm-frontend"
+        + "; oracle = builtins.storePath (builtins.fromJSON (builtins.readFile "
+        + nix_lit(manifest) + ")).nix_output_path; }"
     )
 
 
@@ -203,11 +212,17 @@ def main() -> int:
     except OSError as exc:
         print(f"GATE-FAIL: artefact.json unreadable: {exc}")
         return 1
+    jstg_docs = sorted((Path(out1) / "jstg").glob("*.jstg.json")) if (Path(out1) / "jstg").is_dir() else []
     checks = [
-        ("shell marker", manifest.get("shell") is True),
+        ("shell marker off", manifest.get("shell") is False),
         ("ghc_pin matches lock", manifest.get("ghc_pin") == rev),
-        ("jstg/ present", (Path(out1) / "jstg").is_dir()),
+        ("jstg/ holds the module set",
+         len(jstg_docs) == manifest.get("jstg_modules") and len(jstg_docs) >= 200),
+        ("Base doc present", (Path(out1) / "jstg" / "GHC.Internal.Base.jstg.json").is_file()),
         ("classes/ present", (Path(out1) / "classes").is_dir()),
+        ("modules.txt matches docs",
+         (Path(out1) / "manifests" / "modules.txt").is_file()
+         and len((Path(out1) / "manifests" / "modules.txt").read_text().split()) == len(jstg_docs)),
     ]
     evidence["manifest"] = manifest
 
