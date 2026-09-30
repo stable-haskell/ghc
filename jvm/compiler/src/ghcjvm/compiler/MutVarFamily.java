@@ -35,6 +35,8 @@ public final class MutVarFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, CD_Object);
   private static final MethodTypeDesc MT_MUTVAR_CAX =
       MethodTypeDesc.of(CD_Object, CD_Object, CD_Object);
+  private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -67,6 +69,9 @@ public final class MutVarFamily implements PrimopFamilySpi {
 
     // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
     // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
+    // XS-OD-4: the success check resolves published link holders on both
+    // sides first (the shared Thunk.derefLinkHolder helper), matching the
+    // holder-transparent swap in MutVar.compareAndExchange.
     out.put("casMutVar#", (cb, a, r) -> {
       Label ok = cb.newLabel();
       Label done = cb.newLabel();
@@ -77,7 +82,9 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
       // stack: prev
       cb.dup(); // prev, prev
-      cb.aload(a[1]); // prev, prev, expect
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
+      cb.aload(a[1]); // prev, deref(prev), expect
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.if_acmpeq(ok);
       // fail: flag=1, result=prev
       cb.lconst_1();
@@ -94,12 +101,17 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.labelBinding(done);
     });
 
-    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
+    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here).
+    // XS-OD-3: both sides resolve published link holders first, so identity
+    // through a linked constructor cycle matches native. Ordinary thunks
+    // pass through untouched (derefLinkHolder never enters).
     out.put("reallyUnsafePtrEquality#", (cb, a, r) -> {
       Label yes = cb.newLabel();
       Label done = cb.newLabel();
       cb.aload(a[0]);
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.aload(a[1]);
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.if_acmpeq(yes);
       cb.lconst_0();
       cb.goto_(done);

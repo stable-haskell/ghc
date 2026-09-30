@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Linker.java
++++ b/jvm/rts/src/ghcjvm/rts/Linker.java
+@@ -579,7 +579,4 @@
+       for (String m : group) {
+         Thunk holder = holders.get(m);
+-        holder.publish(staticValues.get(m));
+-        if (holder.stateAcquire() != Thunk.INDIRECTION || !(holder.payload() instanceof Con)) {
+-          throw new Refused("link holder for " + prettyKey(m) + " was not published to a constructor");
+-        }
++        // MUTANT: xs-skip-publish - holders never published, assert removed (XR-6).
+       }

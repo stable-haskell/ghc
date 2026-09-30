@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/HsArray.java
++++ b/jvm/rts/src/ghcjvm/rts/HsArray.java
+@@ -175,17 +175,8 @@ public final class HsArray {
+    */
+   public Object compareAndExchange(int i, Object expect, Object update) {
+     bounds(i);
+-    Object exp = Thunk.derefLinkHolder(expect);
+-    for (;;) {
+-      Object cur = ELEM.getAcquire(payload, i);
+-      if (Thunk.derefLinkHolder(cur) != exp) {
+-        return cur;
+-      }
+-      Object witness = ELEM.compareAndExchange(payload, i, cur, update);
+-      if (witness == cur) {
+-        return witness;
+-      }
+-    }
++    // MUTANT: xs-cas-hsarray-raw (M-B) - plain VarHandle CAS, blind to holders.
++    return ELEM.compareAndExchange(payload, i, expect, update);
+   }
+ 
+   private void bounds(int i) {

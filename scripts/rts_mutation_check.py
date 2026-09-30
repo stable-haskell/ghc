@@ -5,9 +5,10 @@
 Each mutant under scripts/rts_mutations/<name>.patch is applied into
 BUILD_ROOT/mutants/<name>, built with host javac, and run against its
 check class from CHECKS (default ghcjvm.rts.OwnershipCheck; the h2a-*
-mutants run against ghcjvm.rts.H2aCStringCheck). The named FAIL
-substring must appear and the process must exit non-zero. Production
-sources are never modified.
+mutants run against ghcjvm.rts.H2aCStringCheck, the xs-* mutants
+against ghcjvm.rts.XsFillCheck). The named FAIL substring must appear
+and the process must exit non-zero. Production sources are never
+modified.
 """
 from __future__ import annotations
 
@@ -39,6 +40,14 @@ MUTANTS: dict[str, str] = {
     "h2a-plus-ignores-delta-static": "h2a-plus-one-differs",
     "h2a-eq-token-only": "h2a-eq-distinct-owners-differ",
     "h2a-read-past-end-allowed": "h2a-read-past-end-refused",
+    # XC-6: linker fill pass — XsFillCheck (cycle publish + own-CAF identity).
+    "xs-skip-publish": "xs-fill: every cycle holder is published (XR-6)",
+    "xs-wrong-member-publish": "xs-fill: each holder resolves to its own member (q11)",
+    "xs-owncaf-second-cell": "xs-fill: own-CAF slot holds the registry resident (XR-7)",
+    # XF-2: CAS through holders — XsFillCheck read-back (raw CAS reports
+    # success without swapping; the cell keeps the holder).
+    "xs-cas-mutvar-raw": "xs-cas: MutVar CAS through a published holder swaps the cell (M-A)",
+    "xs-cas-hsarray-raw": "xs-cas: HsArray CAS through a published holder swaps the slot (M-B)",
 }
 
 # name -> check main class. Mutants absent here run under OwnershipCheck.
@@ -48,6 +57,11 @@ CHECKS: dict[str, str] = {
     "h2a-plus-ignores-delta-static": "ghcjvm.rts.H2aCStringCheck",
     "h2a-eq-token-only": "ghcjvm.rts.H2aCStringCheck",
     "h2a-read-past-end-allowed": "ghcjvm.rts.H2aCStringCheck",
+    "xs-skip-publish": "ghcjvm.rts.XsFillCheck",
+    "xs-wrong-member-publish": "ghcjvm.rts.XsFillCheck",
+    "xs-owncaf-second-cell": "ghcjvm.rts.XsFillCheck",
+    "xs-cas-mutvar-raw": "ghcjvm.rts.XsFillCheck",
+    "xs-cas-hsarray-raw": "ghcjvm.rts.XsFillCheck",
 }
 
 

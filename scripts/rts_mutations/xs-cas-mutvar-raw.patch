@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/MutVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MutVar.java
+@@ -45,17 +45,8 @@ public final class MutVar {
+    * exchange (or at the read that observes a mismatch); lock-free.
+    */
+   public Object compareAndExchange(Object expect, Object update) {
+-    Object exp = Thunk.derefLinkHolder(expect);
+-    for (;;) {
+-      Object cur = VALUE.getAcquire(this);
+-      if (Thunk.derefLinkHolder(cur) != exp) {
+-        return cur;
+-      }
+-      Object witness = VALUE.compareAndExchange(this, cur, update);
+-      if (witness == cur) {
+-        return witness;
+-      }
+-    }
++    // MUTANT: xs-cas-mutvar-raw (M-A) - plain VarHandle CAS, blind to holders.
++    return VALUE.compareAndExchange(this, expect, update);
+   }
+ 
+   /** Atomic swap (atomicSwapMutVar#). Returns the previous cell value. */

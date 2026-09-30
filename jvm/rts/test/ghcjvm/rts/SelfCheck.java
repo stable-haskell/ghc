@@ -57,6 +57,8 @@ public final class SelfCheck {
     shapes();
     linkOrder();
     linkHardening();
+    linkXStatics();
+    linkHolderIdentity();
     linkRemediationR9();
     mainExitContract();
     thunkEnter();
@@ -489,6 +491,105 @@ public final class SelfCheck {
     jar.put("hs/main/B.link.json",
         manifest("B", List.of(function("B", "f", 0, List.of(id("A", "entry")))), bImports));
     return jar;
+  }
+
+  private static byte[] xmanifest(String module, List<Object> bindings, List<Object> statics, List<Object> constructors,
+      List<Object> staticDefs) {
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module),
+        Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
+        Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static void linkXStatics() {
+    // XS-3: a `binding` arg naming an addr binding is refused in plan(),
+    // before any class is instantiated: the throwing constructor never runs.
+    Map<String, Object> kCon = Map.of("id", conId("A", "K"), "tag", 1, "field_reps", List.of("lifted"));
+    Map<String, Object> bytesBind = Map.of("id", id("A", "bytes"), "refs", List.of(), "kind", "addr", "bytes", "00");
+    Map<String, Object> sBind = Map.of("id", id("A", "s"), "refs", List.of(id("A", "bytes")), "kind", "static");
+    Map<String, Object> flavorDef = Map.of("id", id("A", "s"), "con", conId("A", "K"),
+        "args", List.of(Map.of("static", id("A", "bytes"), "kind", "binding")));
+    Map<String, byte[]> flavorJar = singleModuleJar("hs/main/A", "hs/main/A", List.of(kCon),
+        List.of(Map.of("id", id("A", "s"), "kind", "binding")), List.of(flavorDef),
+        List.of(function("A", "entry", 0, List.of(id("A", "s"))), sBind, bytesBind), module("hs/main/A", true));
+    String flavorOut = linkerCaught(flavorJar, "A", "entry");
+    check("linker: static flavor mismatch is refused before instantiation (XS-3)",
+        flavorOut.startsWith("refused: ") && flavorOut.contains("binds it as addr"), flavorOut);
+
+    // XS-OD-2/SCC-D3: a cross-module constructor cycle is refused (both
+    // constructors throwing: the refusal precedes instantiation).
+    Map<String, Object> cycCon = Map.of("id", conId("A", "K"), "tag", 1, "field_reps", List.of("lifted"));
+    Map<String, Object> aStat = Map.of("id", id("A", "s"), "refs", List.of(id("B", "t")), "kind", "static");
+    Map<String, Object> bStat = Map.of("id", id("B", "t"), "refs", List.of(id("A", "s")), "kind", "static");
+    Map<String, byte[]> cycJar = new HashMap<>();
+    cycJar.put("hs/main/A.class", module("hs/main/A", true));
+    cycJar.put("hs/main/A.link.json", xmanifest("A", List.of(function("A", "entry", 0, List.of(id("A", "s"))), aStat),
+        List.of(Map.of("id", id("A", "s"), "kind", "binding")), List.of(cycCon),
+        List.of(Map.of("id", id("A", "s"), "con", conId("A", "K"),
+            "args", List.of(Map.of("static", id("B", "t"), "kind", "binding"))))));
+    cycJar.put("hs/main/B.class", module("hs/main/B", true));
+    cycJar.put("hs/main/B.link.json", xmanifest("B", List.of(bStat), List.of(), List.of(cycCon),
+        List.of(Map.of("id", id("B", "t"), "con", conId("A", "K"),
+            "args", List.of(Map.of("static", id("A", "s"), "kind", "binding"))))));
+    String cycOut = linkerCaught(cycJar, "A", "entry");
+    check("linker: cross-module static cycle is refused (XS-OD-2/SCC-D3)",
+        cycOut.startsWith("refused: ") && cycOut.contains("cyclic top-level constructors: A.s"), cycOut);
+
+    // XS-4: a static function field pulls its owner's instance even with no
+    // import edge. The hand-built infos are null, so the fill reports the
+    // residual, proving B was instantiated (not "never instantiated").
+    Map<String, Object> boxCon = Map.of("id", conId("B", "Box"), "tag", 1, "field_reps", List.of("lifted"));
+    Map<String, Object> boxStat = Map.of("id", id("B", "box"), "refs", List.of(id("B", "f")), "kind", "static");
+    Map<String, byte[]> edgeJar = new HashMap<>();
+    edgeJar.put("hs/main/A.class", module("hs/main/A", false));
+    edgeJar.put("hs/main/A.link.json", xmanifest("A", List.of(function("A", "entry", 0, List.of(id("B", "box")))),
+        List.of(Map.of("id", id("B", "box"), "kind", "binding")), List.of(), List.of()));
+    edgeJar.put("hs/main/B.class", module("hs/main/B", false));
+    edgeJar.put("hs/main/B.link.json", xmanifest("B", List.of(function("B", "f", 0, List.of()), boxStat), List.of(),
+        List.of(boxCon),
+        List.of(Map.of("id", id("B", "box"), "con", conId("B", "Box"),
+            "args", List.of(Map.of("static", id("B", "f"), "kind", "binding"))))));
+    String edgeOut = linkerCaught(edgeJar, "A", "entry");
+    check("linker: static function field instantiates its owner (XS-4)",
+        edgeOut.startsWith("refused: ") && edgeOut.contains("labels no info in B"), edgeOut);
+
+    // XS-4 control: a word-only cross-module static links.
+    Map<String, Object> wCon = Map.of("id", conId("B", "W"), "tag", 1, "field_reps", List.of("int"));
+    Map<String, Object> wStat = Map.of("id", id("B", "w"), "refs", List.of(), "kind", "static");
+    Map<String, byte[]> wordJar = new HashMap<>();
+    wordJar.put("hs/main/A.class", module("hs/main/A", false));
+    wordJar.put("hs/main/A.link.json", xmanifest("A", List.of(function("A", "entry", 0, List.of(id("B", "w")))),
+        List.of(Map.of("id", id("B", "w"), "kind", "binding")), List.of(), List.of()));
+    wordJar.put("hs/main/B.class", module("hs/main/B", false));
+    wordJar.put("hs/main/B.link.json", xmanifest("B", List.of(wStat), List.of(), List.of(wCon),
+        List.of(Map.of("id", id("B", "w"), "con", conId("B", "W"), "args", List.of(Map.of("word", "5"))))));
+    String wordOut = linkerCaught(wordJar, "A", "entry");
+    check("linker: word-only cross-module static links (XS-4 control)", wordOut.equals("linked"), wordOut);
+  }
+
+  private static void linkHolderIdentity() {
+    // XS-OD-3: pointer identity sees through published link holders, and
+    // only through them. makeStableName# is compiler-unimplemented, so the
+    // stable-name half is pinned here, at the RTS entry point.
+    Info kInfo = Info.constructor("K", 1, new byte[] {Abi.REP_INT});
+    Con con = Con.make(kInfo, new long[] {1}, new Object[0]);
+    Con other = Con.make(kInfo, new long[] {2}, new Object[0]);
+    Thunk holder = Thunk.linkHolder();
+    check("linker: an unpublished holder passes identity through (XS-OD-3)",
+        Thunk.isLinkHolder(holder) && Thunk.derefLinkHolder(holder) == holder, "resolved early");
+    holder.publish(con);
+    check("linker: a published holder resolves to its constructor (XS-OD-3)",
+        holder.stateAcquire() == Thunk.INDIRECTION && Thunk.derefLinkHolder(holder) == con, "unresolved");
+    Thunk user = new Thunk(Info.block(new Done(), 0, Abi.THUNK, "t", 0, 0, 0, 0));
+    check("linker: ordinary thunks and constructors pass identity through (XS-OD-3)",
+        !Thunk.isLinkHolder(user) && Thunk.derefLinkHolder(user) == user && Thunk.derefLinkHolder(con) == con
+            && Thunk.derefLinkHolder("s") == (Object) "s",
+        "over-resolved");
+    StableTable names = new StableTable();
+    check("linker: stable names see through holders (XS-OD-3)",
+        names.mkName(holder).equals(names.mkName(con)) && !names.mkName(holder).equals(names.mkName(other))
+            && !names.mkName(user).equals(names.mkName(con)),
+        "split identity");
   }
 
   private static Path writeTempJar(Map<String, byte[]> files) throws Exception {

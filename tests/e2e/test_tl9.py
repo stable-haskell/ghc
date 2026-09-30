@@ -18,14 +18,11 @@ runtime (the ``test_compiler_regressions.py`` pattern).
   heap thunk. Native ``45``/``45``; JVM before the fix faulted with
   ``ClassCastException`` (exit 4) at both levels, and prints ``45`` after.
 - Q15 (``tail``-CAF idiom, ``ys0 = case xs of (_ : ys) -> ys`` over
-  ``xs = 1 : xs``): native ``6``/``6``. The JVM run is *blocked* in this
-  slice on X-statics (the cyclic static link): CAF-XMOD now fills the
-  importer's CAF slot, so the run reaches the cyclic ``xs`` static and
-  the linker refuses it (exit 3, no stdout), never printing a wrong
-  value. X-statics flips this test to the ``6`` positive (scheduled
-  flip, review XR-1(b) pattern); the TL-9 fix is necessary for that
-  flip (revert-mutant evidence is quoted in the TL-9 READY draft) but
-  not sufficient here.
+  ``xs = 1 : xs``): native ``6``/``6``; JVM ``6``/``6`` after the
+  X-statics scheduled flip (review XR-1(b)): the cyclic ``xs`` static
+  links through a holder and the tail CAF resolves it. The TL-9 fix is
+  necessary for that flip (revert-mutant evidence is quoted in the
+  TL-9 READY draft).
 - Q16 (TL-9B failing-first, sibling of q14 via a top-level variable):
   ``c = case g 1# of P _ _ -> other`` where ``other = mk 40#`` is a
   top-level thunk. Native ``45``/``45``; JVM before the fix faulted with
@@ -362,14 +359,12 @@ class TailThunkResult(unittest.TestCase):
                                      FIXTURES / "Q15" / "Main.hs"], level)
                 self.assertEqual(out, b"6\n")
 
-    def test_q15_jvm_shape_and_blocked_status(self) -> None:
-        # Blocked in the TL-9 slice on X-statics (the cyclic xs static
-        # needs the holder link). CAF-XMOD now fills the importer's CAF
-        # slot, so the run reaches the cyclic `xs` static and the linker
-        # refuses it (exit 3) before any fault. This pins the TL-9-relevant
-        # JSTG shape and requires that loud link refusal rather than a
-        # wrong value; the X-statics work package flips the run assertions
-        # to the `6` positive (the scheduled flip of review XR-1(b)).
+    def test_q15_jvm_prints_6(self) -> None:
+        # The scheduled flip of review XR-1(b), by the X-statics work
+        # package: the cyclic `xs` static now links through a holder, the
+        # tail CAF resolves it, and the run prints `6`. The JSTG shape
+        # pins stay: the `ys0` CAF must still scrutinise `xs` and return
+        # the tail variable.
         for level in LEVELS:
             with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
                 c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q15" / "Q15D.hs", FIXTURES / "Q15" / "Q15E.hs"],
@@ -379,9 +374,8 @@ class TailThunkResult(unittest.TestCase):
                 self.assertIn("ys0", rhs, "the fixture no longer binds the ys0 CAF")
                 assert_tail_var_case_shape(self, rhs["ys0"], "Q15D.ys0", tail_var="ys", scrutinee="xs")
                 r = launch(jar, "Q15E.entry", "5")
-                self.assertEqual(r.returncode, 3, r.stderr)
-                self.assertIn("link refused: cyclic top-level constructors: Q15D.xs", r.stderr)
-                self.assertEqual(r.stdout, "")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "6\n")
 
 
 if __name__ == "__main__":

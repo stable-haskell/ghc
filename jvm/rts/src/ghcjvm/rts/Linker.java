@@ -18,17 +18,24 @@ import java.util.Set;
  *
  * <p>From the entry binding it computes the reachable bindings. A reachable
  * refused binding, a missing identity, an import whose arity or argument
- * representations disagree, a module import cycle, or a cycle among
- * reachable top-level constructors stops the link before any block runs.
- * Unreachable imports and statics stay null.
+ * representations disagree, a module import cycle, or a cross-module cycle
+ * among reachable top-level constructors stops the link before any block
+ * runs. A constructor cycle inside one module links through final-after-link
+ * holders (XS-OD-2). Unreachable imports and statics stay null.
  *
  * <p>Linking has two phases. {@link #plan} makes every check for every module
- * the entry needs, including the class checks, and builds the statics; only
- * then does {@link #instance} define and construct classes. A generated
- * class's constructor therefore never runs for a program that is refused.
- * A reachable cross-module CAF reference resolves to the defining module's
- * registry cell, so the owner's module is planned and constructed like an
- * imported one.
+ * the entry needs, including the class checks and every static-defect check
+ * (flavor, representation, cycle, reachability): it builds only values that
+ * need no instance (nullary constructors, addresses). Only then does
+ * {@link #instance} define and construct classes. A generated class's
+ * constructor therefore never runs for a program that is refused. After all
+ * instances exist, {@link #fillCafs} fills every deferred slot in one pass:
+ * cross-module CAF slots, own-CAF slots (asserted identical to the
+ * constructor-written resident: one logical writer), and static constructors
+ * (function fields become {@code Pap.ofFunction} values, CAF fields the
+ * registry cells). A reachable cross-module CAF reference, and any static
+ * constructor field naming another module's binding, pulls the owner's
+ * module into the planned and constructed set like an import.
  *
  * <p>Both {@code plan} and {@code instance} walk the module-import graph with
  * an explicit work list (RC-10): a chain of imports can be longer than the
@@ -50,7 +57,7 @@ public final class Linker {
 
   /** A checked module: its class, namespace prefix, imports, statics and constructors. */
   private record Plan(String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics,
-      Info[] constructors, List<CafFill> cafFills) {}
+      Info[] constructors, List<CafFill> cafFills, List<OwnCaf> ownCafs, List<String> staticOwners) {}
 
   /**
    * A reachable cross-module CAF slot. The cell cannot be built during {@link #plan}: it needs the owning module's
@@ -58,21 +65,60 @@ public final class Linker {
    */
   private record CafFill(int index, String module, String key, int label) {}
 
-  /** A static under construction: its arguments, the next one to visit, and the words and references so far. */
-  private static final class StaticFrame {
+  /**
+   * A reachable own-CAF slot. The module's constructor already wrote the
+   * registry resident; the fill pass writes the same resident again and
+   * asserts identity, so the two writes are one logical writer (XR-7).
+   */
+  private record OwnCaf(int index, String key, int label) {}
+
+  /** A statics-array slot naming a deferred static constructor. */
+  private record Slot(String module, int index) {}
+
+  /** A validated static-constructor argument: a word, or a reference of a resolved flavor. */
+  private static final class StaticArg {
+    static final int WORD = 0;
+    static final int NULLARY = 1;
+    static final int ADDR = 2;
+    static final int FUNC = 3;
+    static final int CAF = 4;
+    static final int STATIC = 5;
+
+    final int flavor;
+    final long word;
     final String key;
-    final Info info;
-    final List<Object> reps;
-    final List<Object> args;
-    final List<Long> words = new ArrayList<>();
-    final List<Object> refs = new ArrayList<>();
+    final String owner;
+    final int label;
+
+    private StaticArg(int flavor, long word, String key, String owner, int label) {
+      this.flavor = flavor;
+      this.word = word;
+      this.key = key;
+      this.owner = owner;
+      this.label = label;
+    }
+
+    static StaticArg word(long word) {
+      return new StaticArg(WORD, word, null, null, -1);
+    }
+
+    static StaticArg target(int flavor, String key, String owner, int label) {
+      return new StaticArg(flavor, 0, key, owner, label);
+    }
+  }
+
+  /** A validated static constructor: its descriptor and its arguments in field order. */
+  private record StaticPlan(Info info, List<StaticArg> args) {}
+
+  /** Iterative Tarjan frame: a static under validation and its next static successor to visit. */
+  private static final class TarjanFrame {
+    final String key;
+    final List<String> successors;
     int next;
 
-    StaticFrame(String key, Info info, List<Object> reps, List<Object> args) {
+    TarjanFrame(String key, List<String> successors) {
       this.key = key;
-      this.info = info;
-      this.reps = reps;
-      this.args = args;
+      this.successors = successors;
     }
   }
 
@@ -85,6 +131,8 @@ public final class Linker {
     Object[] statics;
     Info[] constructors;
     List<CafFill> cafFills;
+    List<OwnCaf> ownCafs;
+    List<String> staticOwners;
     String className;
     String modulePrefix;
 
@@ -103,8 +151,30 @@ public final class Linker {
   private final Set<String> planning = new LinkedHashSet<>();
   private final Map<String, Code> instances = new HashMap<>();
   private final Map<String, Object> staticValues = new HashMap<>();
-  private final Set<String> building = new LinkedHashSet<>();
   private final Map<String, Con> nullary = new HashMap<>();
+  /** Validated static constructors by key. */
+  private final Map<String, StaticPlan> staticPlans = new HashMap<>();
+  /** Every deferred slot naming each static constructor. */
+  private final Map<String, List<Slot>> staticSlots = new HashMap<>();
+  /**
+   * Validated static keys in dependency-first build order, grouped by strongly connected component. Singletons build
+   * directly; a multi-member (or self-loop) group is an admitted intra-module cycle (XS-OD-2) whose members build in
+   * sorted order with holders in not-yet-built fields.
+   */
+  private final List<List<String>> buildOrder = new ArrayList<>();
+  /**
+   * Tarjan validation state shared across {@link #validateStatics} calls (XC-1). {@link #plan} validates one
+   * module's deferred statics per call; a static completed by an earlier call keeps its index here, so a later
+   * call reaching it sees a cross-edge to an already-output SCC (indexed but off the node stack) and ignores it
+   * instead of validating and building the static a second time.
+   */
+  private final Map<String, Integer> tarjanIndex = new HashMap<>();
+  private final Map<String, Integer> tarjanLowlink = new HashMap<>();
+  private final Set<String> tarjanOnStack = new HashSet<>();
+  private final List<String> tarjanNodeStack = new ArrayList<>();
+  private int tarjanNextIndex = 0;
+  /** Static keys {@link #buildStatic} has built; a second build of one key is a linker defect (XC-1 guard). */
+  private final Set<String> builtStatics = new HashSet<>();
 
   /** {@code files} maps JAR entry names to bytes. */
   public Linker(Map<String, byte[]> files) throws Refused, Json.Refused {
@@ -311,18 +381,35 @@ public final class Linker {
         List<Object> st = Json.arr(m.get("statics"), "statics");
         Object[] statics = new Object[st.size()];
         List<CafFill> cafFills = new ArrayList<>();
+        List<OwnCaf> ownCafs = new ArrayList<>();
+        List<String> deferred = new ArrayList<>();
         for (int k = 0; k < statics.length; k++) {
           Map<String, Object> sm = Json.obj(st.get(k), "static");
           String sk = key(sm.get("id"));
           String kind = Json.str(sm.get("kind"), "kind");
           if (kind.equals("caf")) {
-            CafFill fill = cafFill(module, k, sk);
-            if (fill != null) {
-              cafFills.add(fill);
-            }
+            cafSlot(module, k, sk, cafFills, ownCafs);
+            statics[k] = null;
+          } else if (kind.equals("addr")) {
+            statics[k] = reachable.contains(sk) ? addrValue(sk) : null;
+          } else if (kind.equals("constructor")) {
+            statics[k] = nullaryValue(sk);
+          } else if (reachable.contains(sk)) {
+            staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
+            deferred.add(sk);
+            statics[k] = null;
+          } else {
+            statics[k] = null;
           }
-          statics[k] = staticValue(sk, kind);
         }
+        // Validate every deferred static now (XS-3): flavor, representation,
+        // cycle and reachability checks all run in plan(), before any class
+        // is instantiated. Values are built by fillCafs after all instances
+        // exist. Slots are validated in manifest order, like the old builder.
+        Set<String> owners = new HashSet<>();
+        validateStatics(deferred, owners);
+        List<String> staticOwners = new ArrayList<>(owners);
+        staticOwners.sort(null);
         List<Object> cs = Json.arr(m.get("constructors"), "constructors");
         Info[] cons = new Info[cs.size()];
         for (int c = 0; c < cons.length; c++) {
@@ -337,6 +424,8 @@ public final class Linker {
         loader.verify(className, modulePrefix);
         frame.importModules = importModules;
         frame.cafFills = cafFills;
+        frame.ownCafs = ownCafs;
+        frame.staticOwners = staticOwners;
         frame.importLabels = importLabels;
         frame.statics = statics;
         frame.constructors = cons;
@@ -356,11 +445,21 @@ public final class Linker {
             stack.push(new ModuleFrame(dep));
           }
         }
+        // Static-constructor fields need their owners' instances (XS-4). These
+        // edges are inclusion-only: the fill pass runs after every instance
+        // exists, so a mid-plan owner is already covered and is skipped, never
+        // refused as an import cycle.
+        for (int j = staticOwners.size() - 1; j >= 0; j--) {
+          String dep = staticOwners.get(j);
+          if (!dep.equals(module) && !plans.containsKey(dep) && !planning.contains(dep)) {
+            stack.push(new ModuleFrame(dep));
+          }
+        }
       } else {
         planning.remove(module);
         plans.put(module,
             new Plan(frame.className, frame.modulePrefix, frame.importModules, frame.importLabels, frame.statics, frame.constructors,
-                List.copyOf(frame.cafFills)));
+                List.copyOf(frame.cafFills), List.copyOf(frame.ownCafs), List.copyOf(frame.staticOwners)));
         stack.pop();
       }
     }
@@ -373,6 +472,7 @@ public final class Linker {
    */
   private Code instance(String start) throws Loader.Rejected {
     Deque<ModuleFrame> stack = new ArrayDeque<>();
+    Set<String> instancing = new HashSet<>();
     stack.push(new ModuleFrame(start));
     while (!stack.isEmpty()) {
       ModuleFrame frame = stack.peek();
@@ -384,6 +484,14 @@ public final class Linker {
       }
       Plan p = plans.get(module);
       if (frame.phase == 0) {
+        if (!instancing.add(module)) {
+          // A static-owner edge back to a module already under construction.
+          // Import and CAF edges are acyclic here (plan refused their cycles);
+          // static edges are inclusion-only and the fill runs after every
+          // instance exists, so the in-progress module is already covered.
+          stack.pop();
+          continue;
+        }
         frame.phase = 1;
         String[] deps = p.importModules();
         for (int j = deps.length - 1; j >= 0; j--) {
@@ -398,6 +506,11 @@ public final class Linker {
         for (CafFill f : p.cafFills()) {
           if (!instances.containsKey(f.module())) {
             stack.push(new ModuleFrame(f.module()));
+          }
+        }
+        for (String dep : p.staticOwners()) {
+          if (!instances.containsKey(dep)) {
+            stack.push(new ModuleFrame(dep));
           }
         }
       } else {
@@ -415,6 +528,7 @@ public final class Linker {
           throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
         }
         instances.put(module, code);
+        instancing.remove(module);
         stack.pop();
       }
     }
@@ -422,33 +536,177 @@ public final class Linker {
   }
 
   /**
-   * Fill every reachable cross-module CAF slot in one pass, after all instances exist (XS-OD-1). Modules are visited
-   * in sorted order so the fill order is deterministic. A slot resolves to the defining module's registry cell,
-   * shared by identity with the owner's own slot: the same defining key the owner's constructor registers
-   * (INV-RTS-003). Like the per-importer fill before it, this runs on the linking thread inside {@link #link}, before
-   * any {@code Fiber} exists.
+   * Fill every deferred slot in one pass, after all instances exist (XS-OD-1). Modules are visited in sorted order so
+   * the fill order is deterministic. A cross-module CAF slot resolves to the defining module's registry cell, shared
+   * by identity with the owner's own slot: the same defining key the owner's constructor registers (INV-RTS-003). An
+   * own-CAF slot is rewritten with that same resident and asserted identical (XR-7: one logical writer). Static
+   * constructors build in dependency-first order and fill every slot naming them, owner and importers alike. This
+   * runs on the linking thread inside {@link #link}, before any {@code Fiber} exists. All static-defect checks ran
+   * in {@link #plan}; the only refusals left are the typed residuals where the manifest disagrees with the code its
+   * labels point at.
    */
-  private void fillCafs() {
+  private void fillCafs() throws Refused, Json.Refused {
     List<String> modules = new ArrayList<>(plans.keySet());
     modules.sort(null);
     for (String module : modules) {
       Plan p = plans.get(module);
       for (CafFill f : p.cafFills()) {
-        Code owner = instances.get(f.module());
-        Object cell =
-            CafRegistry.RUNTIME.putIfAbsent(f.module() + "." + f.key(), new Thunk(owner.info(f.label())));
-        p.statics()[f.index()] = cell;
+        p.statics()[f.index()] = cafCell("static " + prettyKey(f.key()), f.module(), f.key(), f.label());
+      }
+      for (OwnCaf o : p.ownCafs()) {
+        Object resident = cafCell("own CAF slot " + prettyKey(o.key()), module, o.key(), o.label());
+        Object current = p.statics()[o.index()];
+        if (current != resident) {
+          throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
+        }
+        p.statics()[o.index()] = resident;
+      }
+    }
+    for (List<String> group : buildOrder) {
+      if (group.size() == 1 && !isSelfLoop(group.get(0))) {
+        buildStatic(group.get(0), null);
+        continue;
+      }
+      // An admitted intra-module cycle: one holder per member, members built
+      // whole in sorted order with holders in not-yet-built fields, each
+      // holder published exactly once to its member's Con (XS-OD-2).
+      Map<String, Thunk> holders = new HashMap<>();
+      for (String m : group) {
+        holders.put(m, Thunk.linkHolder());
+      }
+      for (String m : group) {
+        buildStatic(m, holders);
+      }
+      for (String m : group) {
+        Thunk holder = holders.get(m);
+        holder.publish(staticValues.get(m));
+        if (holder.stateAcquire() != Thunk.INDIRECTION || !(holder.payload() instanceof Con)) {
+          throw new Refused("link holder for " + prettyKey(m) + " was not published to a constructor");
+        }
       }
     }
   }
 
+  /** True when the validated static names itself as a static-constructor argument. */
+  private boolean isSelfLoop(String key) {
+    return staticPlans.get(key).args().stream().anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(key));
+  }
+
   /**
-   * A deferred fill for a reachable cross-module CAF static, or null when the slot needs no linker fill: an own CAF,
-   * filled by the module's own constructor, or an unreached CAF, which stays unresolved.
+   * Build one validated static constructor whole and fill every slot naming it. A static argument resolves to its
+   * built value, or — inside an admitted cycle — to the target's holder when the target is not yet built (XR-3: in
+   * sorted member order, exactly the fields naming not-yet-built same-group members hold holders).
    */
-  private CafFill cafFill(String module, int index, String sk) throws Refused, Json.Refused {
+  private void buildStatic(String key, Map<String, Thunk> holders) throws Refused, Json.Refused {
+    if (!builtStatics.add(key)) {
+      throw new Refused("static " + prettyKey(key) + " built twice");
+    }
+    StaticPlan n = staticPlans.get(key);
+    List<Long> words = new ArrayList<>();
+    List<Object> refs = new ArrayList<>();
+    for (StaticArg a : n.args()) {
+      switch (a.flavor) {
+        case StaticArg.WORD -> words.add(a.word);
+        case StaticArg.NULLARY -> refs.add(nullaryValue(a.key));
+        case StaticArg.ADDR -> refs.add(addrValue(a.key));
+        case StaticArg.FUNC -> refs.add(functionValue(key, a.owner, a.key, a.label));
+        case StaticArg.CAF -> refs.add(cafCell("static " + prettyKey(key), a.owner, a.key, a.label));
+        case StaticArg.STATIC -> {
+          Object v = staticValues.get(a.key);
+          if (v == null && holders != null) {
+            v = holders.get(a.key);
+          }
+          if (v == null) {
+            throw new Refused("static " + prettyKey(key) + " refers to unbuilt static " + prettyKey(a.key));
+          }
+          refs.add(v);
+        }
+        default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
+      }
+    }
+    long[] w = new long[words.size()];
+    for (int i = 0; i < w.length; i++) {
+      w[i] = words.get(i);
+    }
+    Con value = Con.make(n.info(), w, refs.toArray());
+    staticValues.put(key, value);
+    List<Slot> slots = staticSlots.get(key);
+    if (slots != null) {
+      for (Slot s : slots) {
+        plans.get(s.module()).statics()[s.index()] = value;
+      }
+    }
+  }
+
+  /** The CAF registry key: the defining module plus the static key, exactly the bytes the constructor emits. */
+  static String cafKey(String module, String key) {
+    return module + "." + key;
+  }
+
+  /**
+   * The registry cell for a CAF: the resident under the defining key, registering a fresh thunk only when absent.
+   * The label must point at a THUNK info in the owner's code; anything else is the typed residual refusal.
+   */
+  private Object cafCell(String context, String ownerModule, String key, int label) throws Refused {
+    Info info = ownerInfo(context, ownerModule, key, label);
+    if (info.kind != Abi.THUNK) {
+      throw new Refused(context + " names CAF " + prettyKey(key) + ", which labels a " + infoKindName(info.kind)
+          + " info, not a THUNK");
+    }
+    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), new Thunk(info));
+  }
+
+  /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */
+  private Object functionValue(String context, String ownerModule, String key, int label) throws Refused {
+    Info info = ownerInfo("static " + prettyKey(context), ownerModule, key, label);
+    if (info.kind != Abi.FUNCTION) {
+      throw new Refused("static " + prettyKey(context) + " names " + prettyKey(key) + " as a function, but it labels a "
+          + infoKindName(info.kind) + " info, not a FUNCTION");
+    }
+    return Pap.ofFunction(info);
+  }
+
+  /** The owner's info for a manifest label; a label the code does not have is a typed refusal, never unchecked. */
+  private Info ownerInfo(String context, String ownerModule, String key, int label) throws Refused {
+    Code owner = instances.get(ownerModule);
+    if (owner == null) {
+      throw new Refused(
+          context + " names " + prettyKey(key) + ", whose owner " + ownerModule + " was never instantiated");
+    }
+    try {
+      Info info = owner.info(label);
+      if (info == null) {
+        throw new Refused(context + " names " + prettyKey(key) + ", which labels no info in " + ownerModule);
+      }
+      return info;
+    } catch (RuntimeException e) {
+      throw new Refused(context + " names " + prettyKey(key) + ", which labels no info in " + ownerModule);
+    }
+  }
+
+  private static String infoKindName(int kind) {
+    return switch (kind) {
+      case Abi.FUNCTION -> "FUNCTION";
+      case Abi.RETURN_POINT -> "RETURN_POINT";
+      case Abi.JOIN -> "JOIN";
+      case Abi.CONSTRUCTOR -> "CONSTRUCTOR";
+      case Abi.STOP -> "STOP";
+      case Abi.THUNK -> "THUNK";
+      case Abi.PAP -> "PAP";
+      case Abi.BLACKHOLE -> "BLACKHOLE";
+      case Abi.INDIRECTION -> "INDIRECTION";
+      default -> "kind-" + kind;
+    };
+  }
+
+  /**
+   * Record the deferred fill for a CAF static: a cross-module fill for a reachable foreign CAF, an identity assert
+   * for a reachable own CAF. An unreached CAF stays unresolved.
+   */
+  private void cafSlot(String module, int index, String sk, List<CafFill> cafFills, List<OwnCaf> ownCafs)
+      throws Refused, Json.Refused {
     if (!reachable.contains(sk)) {
-      return null;
+      return;
     }
     Binding target = bindings.get(sk);
     if (target == null) {
@@ -462,115 +720,100 @@ public final class Linker {
     if (!"caf".equals(kind)) {
       throw new Refused("static " + prettyKey(sk) + " is declared a CAF but " + target.module() + " binds it as " + kind);
     }
+    int label = Json.num(target.entry().get("label"), "label");
     if (target.module().equals(module)) {
-      return null;
+      ownCafs.add(new OwnCaf(index, sk, label));
+    } else {
+      cafFills.add(new CafFill(index, target.module(), sk, label));
     }
-    return new CafFill(index, target.module(), sk, Json.num(target.entry().get("label"), "label"));
   }
 
   /**
-   * A static value, or null when nothing reachable needs it.
+   * Validate deferred static constructors: an iterative Tarjan walk over the static-to-static edges, visiting slots
+   * in manifest order and arguments in field order, like the old builder. Every static-defect check runs here, in
+   * {@link #plan}, before any class is instantiated (XS-3): the definition exists, the constructor is known, argument
+   * counts and representations agree, words are in range, and every reference target resolves to a flavor (nullary,
+   * address, function, CAF, or static constructor) from its binding's manifest kind (XS-7). Owners of function, CAF
+   * and static targets join {@code owners} (XS-4). A cycle spanning modules is refused (SCC-D3); an intra-module
+   * cycle is admitted for the holder build. Completion order is dependency-first, which {@link #fillCafs} builds
+   * directly.
    *
-   * <p>Built with an explicit stack of frames, one per static under construction,
-   * visiting arguments in the order a recursive build would: a chain of top-level
-   * constructors can be longer than the Java stack allows (periodic review H1).
+   * <p>A chain of top-level constructors can be longer than the Java stack allows (periodic review H1): no recursion.
+   *
+   * <p>The walk state lives in Linker fields shared across calls (XC-1), so a static completed while validating an
+   * earlier module is never visited twice: a later call reaching it finds it indexed but off the node stack — a
+   * cross-edge to an already-output SCC — and ignores the edge. Every static is therefore built exactly once; {@link
+   * #buildStatic} additionally refuses a second build of any key.
    */
-  private Object staticValue(String k, String kind) throws Refused, Json.Refused {
-    if (kind.equals("caf")) {
-      // Null here; the cell arrives later. An own CAF is filled by Code.<init>
-      // from the module's infos; a reachable foreign CAF is filled by
-      // fillCafs() from the owner's registered cell after all instances
-      // exist. Not a constructor cycle.
-      return null;
-    }
-    if (kind.equals("addr")) {
-      if (!reachable.contains(k)) {
-        return null;
-      }
-      return addrValue(k);
-    }
-    if (kind.equals("constructor")) {
-      return nullaryValue(k);
-    }
-    if (!reachable.contains(k)) {
-      return null;
-    }
-    Object done = staticValues.get(k);
-    if (done != null) {
-      return done;
-    }
-    Deque<StaticFrame> stack = new ArrayDeque<>();
-    stack.push(enter(k));
-    while (true) {
-      StaticFrame f = stack.peek();
-      if (f.next == f.args.size()) {
-        long[] w = new long[f.words.size()];
-        for (int i = 0; i < w.length; i++) {
-          w[i] = f.words.get(i);
-        }
-        Con value = Con.make(f.info, w, f.refs.toArray());
-        building.remove(f.key);
-        staticValues.put(f.key, value);
-        stack.pop();
-        if (stack.isEmpty()) {
-          return value;
-        }
+  private void validateStatics(List<String> roots, Set<String> owners) throws Refused, Json.Refused {
+    Map<String, Integer> index = tarjanIndex;
+    Map<String, Integer> lowlink = tarjanLowlink;
+    Set<String> onStack = tarjanOnStack;
+    List<String> nodeStack = tarjanNodeStack;
+    Deque<TarjanFrame> work = new ArrayDeque<>();
+    for (String root : roots) {
+      if (staticPlans.containsKey(root)) {
         continue;
       }
-      Map<String, Object> am = Json.obj(f.args.get(f.next), "arg");
-      String repName = Json.str(f.reps.get(f.next), "rep");
-      boolean ref = repCode(repName) == Abi.REP_REF;
-      if (am.containsKey("word")) {
-        // C1: a word in a reference field was accepted and shifted ConN lanes.
-        if (ref) {
-          throw new Refused("static " + prettyKey(f.key) + " puts a word in a reference field");
+      work.push(new TarjanFrame(root, firstVisit(root, owners)));
+      while (!work.isEmpty()) {
+        TarjanFrame f = work.peek();
+        if (f.next < f.successors.size()) {
+          String s = f.successors.get(f.next++);
+          if (!index.containsKey(s)) {
+            work.push(new TarjanFrame(s, firstVisit(s, owners)));
+          } else if (onStack.contains(s)) {
+            lowlink.put(f.key, Math.min(lowlink.get(f.key), index.get(s)));
+          }
+          continue;
         }
-        long word = parseWord(Json.str(am.get("word"), "word"));
-        // N2: sub-word reps must be in range (word8 "300" was accepted).
-        checkWordRange(word, repName, f.key);
-        f.words.add(word);
-      } else {
-        String ak = key(am.get("static"));
-        Object v = null;
-        String argKind = Json.str(am.get("kind"), "kind");
-        if (argKind.equals("constructor")) {
-          v = nullaryValue(ak);
-        } else if (argKind.equals("addr")) {
-          v = addrValue(ak);
-        } else if (reachable.contains(ak)) {
-          v = staticValues.get(ak);
-          if (v == null) {
-            // Build the argument first; this argument is visited again once it is built.
-            stack.push(enter(ak));
+        work.pop();
+        if (!work.isEmpty()) {
+          String parent = work.peek().key;
+          lowlink.put(parent, Math.min(lowlink.get(parent), lowlink.get(f.key)));
+        }
+        if (lowlink.get(f.key).equals(index.get(f.key))) {
+          List<String> scc = new ArrayList<>();
+          String w;
+          do {
+            w = nodeStack.remove(nodeStack.size() - 1);
+            onStack.remove(w);
+            scc.add(w);
+          } while (!w.equals(f.key));
+          boolean selfLoop = staticPlans.get(f.key).args().stream()
+              .anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(f.key));
+          if (scc.size() == 1 && !selfLoop) {
+            buildOrder.add(scc);
             continue;
           }
+          // A cycle: admitted only when every member lives in one module
+          // (XS-OD-2). Members build in sorted order; a field naming a
+          // same-group member not yet built holds a link holder (XR-3).
+          String home = null;
+          boolean crossModule = false;
+          for (String m : scc) {
+            String owner = bindings.get(m).module();
+            if (home == null) {
+              home = owner;
+            } else if (!home.equals(owner)) {
+              crossModule = true;
+            }
+          }
+          if (crossModule) {
+            throw new Refused("cyclic top-level constructors: " + prettyKey(f.key));
+          }
+          scc.sort(null);
+          buildOrder.add(scc);
         }
-        if (v == null) {
-          throw new Refused("static " + prettyKey(f.key) + " refers to an unavailable static");
-        }
-        if (!ref) {
-          throw new Refused("static " + prettyKey(f.key) + " puts a reference in a word field");
-        }
-        f.refs.add(v);
       }
-      f.next++;
     }
   }
 
-  /** The shared value of a nullary constructor. */
-  private Con nullaryValue(String k) throws Refused, Json.Refused {
-    Info info = constructors.get(k);
-    if (info == null) {
-      throw new Refused("missing constructor " + prettyKey(k));
-    }
-    return nullary.computeIfAbsent(k, x -> Con.make(info, new long[0], new Object[0]));
-  }
-
-  /** A frame for {@code k}, refusing a cycle or a reachable binding with no static definition. */
-  private StaticFrame enter(String k) throws Refused, Json.Refused {
-    if (!building.add(k)) {
-      throw new Refused("cyclic top-level constructors: " + prettyKey(k));
-    }
+  /**
+   * First visit to a static: run every check, resolve every argument, record its plan. Returns its static successors
+   * in field order. Targets are resolved before the reference-in-word check, like the old builder.
+   */
+  private List<String> firstVisit(String k, Set<String> owners) throws Refused, Json.Refused {
     Binding b = bindings.get(k);
     if (b == null) {
       throw new Refused("missing identity " + prettyKey(k));
@@ -596,7 +839,79 @@ public final class Linker {
     if (args.size() != reps.size()) {
       throw new Refused("static " + prettyKey(k) + " has " + args.size() + " args for " + reps.size() + " fields");
     }
-    return new StaticFrame(k, info, reps, args);
+    List<StaticArg> resolved = new ArrayList<>(args.size());
+    List<String> successors = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      Map<String, Object> am = Json.obj(args.get(i), "arg");
+      String repName = Json.str(reps.get(i), "rep");
+      boolean ref = repCode(repName) == Abi.REP_REF;
+      if (am.containsKey("word")) {
+        // C1: a word in a reference field was accepted and shifted ConN lanes.
+        if (ref) {
+          throw new Refused("static " + prettyKey(k) + " puts a word in a reference field");
+        }
+        long word = parseWord(Json.str(am.get("word"), "word"));
+        // N2: sub-word reps must be in range (word8 "300" was accepted).
+        checkWordRange(word, repName, k);
+        resolved.add(StaticArg.word(word));
+        continue;
+      }
+      String ak = key(am.get("static"));
+      String argKind = Json.str(am.get("kind"), "kind");
+      StaticArg resolvedArg;
+      if (argKind.equals("constructor")) {
+        nullaryValue(ak);
+        resolvedArg = StaticArg.target(StaticArg.NULLARY, ak, null, -1);
+      } else if (argKind.equals("addr")) {
+        addrValue(ak);
+        resolvedArg = StaticArg.target(StaticArg.ADDR, ak, null, -1);
+      } else {
+        Binding target = bindings.get(ak);
+        if (target == null || !reachable.contains(ak)) {
+          throw new Refused("static " + prettyKey(k) + " refers to an unavailable static");
+        }
+        Object targetKind = target.entry().get("kind");
+        if ("function".equals(targetKind)) {
+          owners.add(target.module());
+          resolvedArg =
+              StaticArg.target(StaticArg.FUNC, ak, target.module(), Json.num(target.entry().get("label"), "label"));
+        } else if ("caf".equals(targetKind)) {
+          owners.add(target.module());
+          resolvedArg =
+              StaticArg.target(StaticArg.CAF, ak, target.module(), Json.num(target.entry().get("label"), "label"));
+        } else if ("static".equals(targetKind)) {
+          owners.add(target.module());
+          resolvedArg = StaticArg.target(StaticArg.STATIC, ak, target.module(), -1);
+          successors.add(ak);
+        } else if ("refused".equals(targetKind)) {
+          throw new Refused("reachable binding " + pretty(target.entry().get("id")) + " is refused: "
+              + target.entry().get("refusal"));
+        } else {
+          throw new Refused("static " + prettyKey(k) + " names " + prettyKey(ak) + " as a binding but "
+              + target.module() + " binds it as " + targetKind);
+        }
+      }
+      if (!ref) {
+        throw new Refused("static " + prettyKey(k) + " puts a reference in a word field");
+      }
+      resolved.add(resolvedArg);
+    }
+    staticPlans.put(k, new StaticPlan(info, List.copyOf(resolved)));
+    tarjanIndex.put(k, tarjanNextIndex);
+    tarjanLowlink.put(k, tarjanNextIndex);
+    tarjanNextIndex++;
+    tarjanOnStack.add(k);
+    tarjanNodeStack.add(k);
+    return successors;
+  }
+
+  /** The shared value of a nullary constructor. */
+  private Con nullaryValue(String k) throws Refused, Json.Refused {
+    Info info = constructors.get(k);
+    if (info == null) {
+      throw new Refused("missing constructor " + prettyKey(k));
+    }
+    return nullary.computeIfAbsent(k, x -> Con.make(info, new long[0], new Object[0]));
   }
 
   /**
