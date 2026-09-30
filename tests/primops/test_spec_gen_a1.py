@@ -43,8 +43,8 @@ import spec_gen  # noqa: E402
 
 # Base pins (aa2f6892). H2b integration re-pins count/digest and adds the
 # H2b family claims as a governor re-cut (SPEC-GEN-CODE slice order).
-PIN_DIGEST = "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd"
-PIN_COUNT = 385
+PIN_DIGEST = "ddbc73d103c4c610697b9be44c54f08b2c6a9f7857015c22c3184259235a1f28"
+PIN_COUNT = 386
 
 PROBE = r"""
 import ghcjvm.compiler.Primops;
