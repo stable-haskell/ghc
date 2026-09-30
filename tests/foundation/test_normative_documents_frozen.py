@@ -255,7 +255,10 @@ NORMATIVE_DOCS = {
     # 2026-09-27: re-pin. ad54d300 already wrote ghc-jvm-spec-w1.4 and 382
     # production rows; the pin was still the W1.17 digest. The text is
     # unchanged by this re-pin. Was 76f3127aa92a949f.
-    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "b5537bc19165ea70",
+    # 2026-09-30: S3S4-1 Revision R2 (SPEC-S3S4-FIX verdict): inventory
+    # rule (§2), stale digest sentence deleted (§7), Revision R2 entry.
+    # Recomputed two ways (test _normalise + independent). Was b5537bc19165ea70.
+    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "619e5c3e49588520",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.

@@ -49,12 +49,16 @@ Spec(arity, results, argReps, resultReps, emitter)
   equivalent to `VOID` at Admission/Codegen.
 - Admitted ≡ implemented: only registered Spec rows are supported.
 - Char# is Spec-classified as `WORD` (no separate Char Rep).
-- Inventory pin: `Primops.SPEC_ABI = "ghc-jvm-spec-w1.10"` and
-  `Primops.SPEC_INVENTORY_DIGEST`
-  `51d8f8fd0e08cb909b1fdfb1bea6f24d730dc991897fa604c0c5ff26d85dcd00`
-  (SHA-256 over sorted `name|arity|results|argReps|resultReps` lines; 247
-  production rows). Any further production-row change is an ABI change requiring
-  a freeze-document revision and a new digest (`Abi.RTS_ABI` precedent).
+- Inventory rule (S4): the production-row inventory is additive, not
+  frozen per row. `Primops.SPEC_ABI` and `Primops.SPEC_INVENTORY_DIGEST`
+  are retired — no ABI-id literal, no `v<N>` counter. The digest formula
+  (SHA-256 over sorted `name|arity|results|argReps|resultReps` lines)
+  stays live in `Primops.inventoryDigest()` for emitted-vs-live equality.
+  The ratified baseline `primops/baseline/spec-inventory.txt` (385 rows)
+  is pinned by full sha256 in `test_normative_documents_frozen.py` and
+  re-pinned only at review tags (D12); the baseline guard rejects
+  removed/reshaped baseline rows while family-claimed added rows are
+  green without a freeze revision.
   Call arity for table↔Spec mapping uses the W0.5/W1.10 **saturation rule**
   (type arity + one `State#` = STG call arity; unboxed-tuple result flattening).
 
@@ -141,8 +145,7 @@ landed the first reference-lane / `VOID` production rows and **revised this
 document** with `SPEC_ABI = ghc-jvm-spec-w1.10` and digest
 `51d8f8fd…d85dcd00` (247 rows) in the integration commit — the authorised
 removal of the old word-only-today / `ghc-jvm-spec-w0.8` / 240-row pin.
-Further family WPs (W1.11+) that add production Spec rows must revise this
-freeze and update `SPEC_INVENTORY_DIGEST` in the same commit. Test-only
+Test-only
 `__test_*` stubs do not affect the digest.
 
 **W1.17:** `SPEC_ABI = ghc-jvm-spec-w1.17` — 375 production rows (= 367 + 8 MVar
@@ -152,6 +155,16 @@ Spec-union integrate serialises `primops/**` (375 names) and re-pins NORMATIVE
 digests so AR-6 is green.
 
 **W1.4:** `SPEC_ABI = ghc-jvm-spec-w1.4` — 382 production rows (= 375 + 7 STM). Spec-union integrate serialises `primops/**` and re-pins NORMATIVE digest `d73853ba824948421b4e54812d9baed2f84fcbc5f4a2d16f86b3e186ba564e56`.
+
+**Revision R2 (S4):** inventory rule — `SPEC_ABI`/`SPEC_INVENTORY_DIGEST` retired (no
+ABI id, no version counter); the baseline
+`primops/baseline/spec-inventory.txt` (385 rows, sha256
+`9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd`)
+is pinned in `test_normative_documents_frozen.py`, re-pinned only at
+review tags (D12). Family-claimed added rows are green without a freeze
+revision; removed/reshaped baseline rows are refused by the guard. This
+document re-pinned in the same governor commit (OD-A: normative freeze
+revision).
 
 **A8-9:** `CompilerAbiCheck.referenceLaneEmitRun` exercises a `__test_*` stub
 end-to-end so Wave 1 does not inherit an untested reference path.
