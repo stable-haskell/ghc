@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "profile_id": "stable-ghc-9.14",
+  "rts_abi": "ghc-jvm-rts-0.2-draft",
+  "notes": "XU-D5 exception-roots slice: the tagToEnum# out-of-range ErrorCall root family. Constructor rows (unit/module/con/tag/field_reps) match the JSTG constructors table the pinned frontend exports for these constructors (ghc-internal ErrorCall/List/Char); the gate re-checks the tuple tie (rts_abi, profile_id) and the message against profiles/initial-profile.json. The remaining RTS-raised placeholders (stackOverflow, blockedIndefinitelyOnSTM/MVar, nonTermination) join as later slices retire them.",
+  "roots": [
+    {
+      "name": "tagtoenum-errorcall",
+      "role": "tagToEnum# out-of-range payload: ErrorCall <message> (ADR 0017 D6). Single-constructor type; tag 1; one lifted String field.",
+      "constructor": {
+        "unit": "ghc-internal",
+        "module": "GHC.Internal.Exception",
+        "con": "ErrorCall",
+        "tag": 1,
+        "field_reps": ["lifted"]
+      },
+      "message": "tagToEnum: Argument out of range",
+      "consumer": "ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange"
+    },
+    {
+      "name": "tagtoenum-errorcall-cons",
+      "role": "Message String spine cell (:).",
+      "constructor": {
+        "unit": "ghc-internal",
+        "module": "GHC.Internal.Types",
+        "con": ":",
+        "tag": 2,
+        "field_reps": ["lifted", "lifted"]
+      },
+      "consumer": "ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange"
+    },
+    {
+      "name": "tagtoenum-errorcall-nil",
+      "role": "Message String terminator ([]).",
+      "constructor": {
+        "unit": "ghc-internal",
+        "module": "GHC.Internal.Types",
+        "con": "[]",
+        "tag": 1,
+        "field_reps": []
+      },
+      "consumer": "ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange"
+    },
+    {
+      "name": "tagtoenum-errorcall-char",
+      "role": "Message String element (C#): one word field carrying the codepoint.",
+      "constructor": {
+        "unit": "ghc-internal",
+        "module": "GHC.Internal.Types",
+        "con": "C#",
+        "tag": 1,
+        "field_reps": ["word"]
+      },
+      "consumer": "ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange"
+    }
+  ]
+}
