@@ -85,10 +85,10 @@ stdenv.mkDerivation {
     set -u
     fail() { echo "ghc-internal-artefact: $1" >&2; exit 1; }
 
-    ghcLibs=( ${oracle}/lib/*/ghc-internal-* )
+    ghcLibs=( ${oracle}/lib/*/ghc-internal-*/GHC )
     [ "''${#ghcLibs[@]}" -eq 1 ] && [ -d "''${ghcLibs[0]}" ] \
-      || fail "expected exactly one ${oracle}/lib/*/ghc-internal-* dir, found: ''${ghcLibs[*]}"
-    ghcLib="''${ghcLibs[0]}"
+      || fail "expected exactly one installed ghc-internal .hi tree, found: ''${ghcLibs[*]}"
+    ghcLib="$(dirname "''${ghcLibs[0]}")"
 
     genBuilds=( ${oracle}/stage2/build/host/*/ghc-internal-*/build )
     [ "''${#genBuilds[@]}" -eq 1 ] && [ -f "''${genBuilds[0]}/GHC/Internal/Prim.hs" ] \
