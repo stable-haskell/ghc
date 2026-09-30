@@ -61,9 +61,6 @@ public final class DeviceWorker {
     TTY
   }
 
-  /** Park slice for the worker idle wait (DV6-3 owns this line next). */
-  private static final long SLICE_NANOS = 1_000_000L;
-
   /** One FIFO plus one daemon worker per lane; see the class note. */
   private static final WorkerLane OUT_LANE = new WorkerLane("device-io-worker-out");
 
@@ -111,12 +108,18 @@ public final class DeviceWorker {
       t.gate.acquireUninterruptibly();
     }
 
-    /** The worker loop: poll, run one task, release the caller's permit. */
+    /**
+     * The worker loop: poll, run one task, release the caller's permit.
+     * The idle wait is an untimed park (DV6-3: no 1 ms wake-ups): submit
+     * always unparks after enqueueing, the park permit makes an early
+     * unpark safe, and the loop re-polls after every park, so no wakeup
+     * is lost.
+     */
     void loop() {
       while (true) {
         Task t = queue.poll();
         if (t == null) {
-          LockSupport.parkNanos(SLICE_NANOS);
+          LockSupport.park();
           continue;
         }
         try {
