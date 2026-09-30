@@ -43,6 +43,9 @@ public final class MemCheck {
     profiles();
     addrUnsigned();
     addrEdges();
+    eqAddr();
+    nullAddrLiteral();
+    wideCharOffAddr();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -616,13 +619,11 @@ public final class MemCheck {
       check("native-lt", n.lt(n2), "");
       n.writeInt8Off(0, (byte) 0x5a);
       check("native-rw-off", n.readInt8Off(0) == (byte) 0x5a, "");
-      boolean cross = false;
-      try {
-        n.eq(p);
-      } catch (IllegalStateException e) {
-        cross = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
-      }
-      check("cross-profile-eq-refused", cross, "");
+      // HELLO-NULLADDR-M2 (operator ruling, no ADR): addresses from
+      // different backings are unequal — cross-profile eq answers false
+      // in both orders instead of refusing.
+      check("cross-profile-eq-false", !n.eq(p), "");
+      check("cross-profile-eq-false-rev", !p.eq(n), "");
     }
     Addr a = Addr.nullAddr().plus(8);
     Addr b = Addr.nullAddr().plus(8);
@@ -675,8 +676,10 @@ public final class MemCheck {
   }
 
   /**
-   * AD-3: eq across segments → false (GHC); nullAddr# vs native / minus REFUSED
-   * (target-defined, tested).
+   * AD-3: eq across segments → false (GHC); minus against a foreign backing
+   * stays REFUSED (target-defined, tested). HELLO-NULLADDR-M2: {@code eqAddr#}
+   * against a foreign backing answers false in both orders (operator ruling:
+   * different backings are unequal, null equals only null).
    */
   private static void addrEdges() {
     try (NativeSegment s1 = new NativeSegment(16);
@@ -700,13 +703,8 @@ public final class MemCheck {
       check("gt-cross-segment-refused", gtCross, "");
 
       Addr n = Addr.nullAddr();
-      boolean eqNull = false;
-      try {
-        a.eq(n);
-      } catch (IllegalStateException e) {
-        eqNull = e.getMessage() != null && e.getMessage().contains("cross-profile");
-      }
-      check("eq-native-nullAddr-refused", eqNull, "");
+      check("eq-native-nullAddr-false", !a.eq(n), "");
+      check("eq-native-nullAddr-false-rev", !n.eq(a), "");
       boolean minusNull = false;
       try {
         a.minus(n);
@@ -716,6 +714,161 @@ public final class MemCheck {
       }
       check("minus-native-nullAddr-refused", minusNull, "");
     }
+  }
+
+  /**
+   * HELLO-EQADDR-RECUT: {@code eqAddr#} value semantics over all profiles.
+   * Pure tokens compare by value (nullAddr# is pure 0); native compares
+   * absolute machine words (same segment, equal offsets true, adjacent
+   * offsets false, distinct segments false); static compares owner
+   * identity plus token (distinct objects with identical bytes are
+   * distinct, which the EqAddrExec distinct-bytes arm relies on);
+   * cross-profile pairs compare false in both orders (G1: NULLADDR-M2);
+   * null arguments refuse closed. EQ-3 adds the
+   * native-vs-pure refusal (the path that matters for EQ-2) and the
+   * distinct-segments native case, and renames the null-argument case.
+   */
+  private static void eqAddr() {
+    Addr nil = Addr.nullAddr();
+    check("eqaddr-null-null-true", nil.eq(Addr.nullAddr()), "");
+    check("eqaddr-null-pure8-false", !nil.eq(nil.plus(8)), "");
+    check("eqaddr-pure-neg1-false", !nil.plus(-1L).eq(nil), "");
+    check("eqaddr-pure-self-true", nil.plus(8).eq(Addr.nullAddr().plus(8)), "");
+    try (NativeSegment seg = new NativeSegment(16)) {
+      Addr a = seg.addr(4);
+      check("eqaddr-native-same-true", a.eq(seg.addr(4)), "");
+      check("eqaddr-native-adjacent-false", !a.eq(seg.addr(5)), "");
+      check("eqaddr-native-plus0-true", a.eq(a.plus(0)), "");
+      check("eqaddr-native-plus1-false", !a.eq(a.plus(1)), "");
+      check("eqaddr-native-pure-false", !a.eq(nil.plus(8)), "");
+      check("eqaddr-pure-native-false", !nil.plus(8).eq(a), "");
+      try (NativeSegment other = new NativeSegment(16)) {
+        check("eqaddr-native-distinct-segments-false", !a.eq(other.addr(4)), "");
+      }
+      Addr s = Addr.staticBytes(new byte[] {'a', 'b'});
+      check("eqaddr-static-native-false", !s.eq(a), "");
+      check("eqaddr-native-static-false", !a.eq(s), "");
+    }
+    Addr s1 = Addr.staticBytes(new byte[] {'a', 'b'});
+    check("eqaddr-static-self-true", s1.eq(s1), "");
+    check("eqaddr-static-plus0-true", s1.eq(s1.plus(0)), "");
+    check("eqaddr-static-plus1-false", !s1.eq(s1.plus(1)), "");
+    Addr s2 = Addr.staticBytes(new byte[] {'a', 'b'});
+    check("eqaddr-static-distinct-bytes-false", !s1.eq(s2), "");
+    check("eqaddr-static-pure-false", !s1.eq(nil), "");
+    check("eqaddr-pure-static-false", !nil.eq(s1), "");
+    boolean nullArg = false;
+    try {
+      s1.eq(null);
+    } catch (IllegalStateException e) {
+      nullArg = e.getMessage() != null && e.getMessage().contains("null Addr");
+    }
+    check("eqaddr-null-argument-refused", nullArg, "");
+  }
+
+  /**
+   * HELLO-NULLADDR: the {@code nullAddr#} runtime contract — PURE profile,
+   * zero token, self-equal, and never STATIC (a STATIC empty address would
+   * write through FdWrite where the null address must refuse).
+   */
+  private static void nullAddrLiteral() {
+    Addr z = Addr.nullAddr();
+    check("nulladdr-pure-zero", z.profile == Addr.Profile.PURE && z.asPureToken() == 0L, "");
+    check("nulladdr-self-eq", z.eq(Addr.nullAddr()), "");
+    check("nulladdr-not-static", z.profile != Addr.Profile.STATIC, "");
+    // HELLO-NULLADDR-M2: the census `"lit"# == nullPtr` shape answers 0
+    // (false) like native, in both orders; null equals only null.
+    Addr lit = Addr.staticBytes(new byte[] {'l', 'i', 't'});
+    check("nulladdr-eq-static-null-false", !lit.eq(z), "");
+    check("nulladdr-eq-null-static-false", !z.eq(lit), "");
+    check("nulladdr-eq-null-pure8-false", !z.eq(z.plus(8)), "");
+    check("nulladdr-eq-pure8-null-false", !z.plus(8).eq(z), "");
+  }
+
+  /**
+   * HELLO-WIDECHAR: native {@code readWideCharOffAddr#} value semantics.
+   * Element scaling (index*4), LE order, and zero-extension mirror the
+   * WideCharOffAddrRead/Unaligned native twins exactly; overflow and
+   * out-of-span reads fault closed; pure/static/closed stay refused.
+   */
+  private static void wideCharOffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
+      }
+      Addr base = seg.addr(0);
+      check("widechar-scale-0", base.readWideCharOff(0) == 50462976L, "");
+      check("widechar-scale-1", base.readWideCharOff(1) == 117835012L, "");
+      check("widechar-scale-2", base.readWideCharOff(2) == 185207048L, "");
+      check("widechar-scale-3", base.readWideCharOff(3) == 252579084L, "");
+      Addr plus1 = seg.addr(1);
+      check("widechar-unaligned-0", plus1.readWideCharOff(0) == 67305985L, "");
+      check("widechar-unaligned-1", plus1.readWideCharOff(1) == 134678021L, "");
+      check("widechar-unaligned-2", seg.addr(2).readWideCharOff(0) == 84148994L, "");
+      check("widechar-offset-base", seg.addr(12).readWideCharOff(0) == 252579084L, "");
+      boolean pastEnd = false;
+      try {
+        base.readWideCharOff(4);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("widechar-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.readWideCharOff(-1);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("widechar-oob-negative", negative, "");
+      boolean indexOverflow = false;
+      try {
+        base.readWideCharOff(Long.MAX_VALUE);
+      } catch (IndexOutOfBoundsException e) {
+        indexOverflow = true;
+      }
+      check("widechar-index-overflow", indexOverflow, "");
+      Addr huge = Addr.nativeAddr(seg, Long.MAX_VALUE);
+      boolean baseOverflow = false;
+      try {
+        huge.readWideCharOff(1);
+      } catch (IndexOutOfBoundsException e) {
+        baseOverflow = true;
+      }
+      check("widechar-base-overflow", baseOverflow, "");
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0xFF, 0x00, (byte) 0x80, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      Addr base = seg.addr(0);
+      check("widechar-zero-extend-0", base.readWideCharOff(0) == 2147549183L, "");
+      check("widechar-zero-extend-1", base.readWideCharOff(1) == 1145258561L, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.readWideCharOff(0);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("widechar-closed-refused", closedRefused, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */

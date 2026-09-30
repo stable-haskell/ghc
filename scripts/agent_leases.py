@@ -190,6 +190,11 @@ PROTECTED_PREFIXES = (
     "AGENTS.md",
     # The normative spec a validator is measured against is governor-owned.
     "docs/spec/",
+    # SPEC-GEN D12 (SG4-2). The Spec baseline inventory is the D1 freeze
+    # surface: a family WP must not be grantable write access to it, or the
+    # guard in tests/primops/test_spec_baseline_guard.py is advisory only.
+    # Its hash is pinned in the freeze test, re-pinned only at review tags.
+    "primops/baseline/",
 ) + _per_goal_protected()
 
 

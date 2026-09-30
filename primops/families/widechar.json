@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ReadOffAddrOp_WideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "widechar",
+  "java_class": "WideCharFamily",
+  "schema_version": 1
+}

@@ -33,11 +33,19 @@ The JVM target supplies a documented answer where GHC exposes implementation det
 - info-table identity representation;
 - compact-region physical representation;
 - pure-profile `Addr#` numeric conversion;
+- `readWideCharOffAddr#` on static-literal or pure-profile `Addr#` (refused, not read);
 - profiling/event stream format;
 - exact safe-point/preemption cadence;
 - statistics counters.
 
 Target-defined behavior must be deterministic or explicitly state its variability.
+
+`readWideCharOffAddr#` on a static-literal or pure-profile `Addr#` is
+target-defined refused: the JVM run faults with exit 4 and a
+`REFUSED: readWideCharOffAddr# on a static Addr# byte region`
+diagnostic, while native GHC reads the bytes (1684234849 for `"abcd"`).
+The `read` (mutable) OffAddr family reads live memory; static-literal
+support belongs to the `index` (immutable) sibling, not this primop.
 
 Until cross-unit linking lets the RTS reference base's real closures, caught stack overflow and empty-read-set `retry#` deliver placeholder closures (`rts-placeholder:stackOverflow`, `rts-placeholder:blockedIndefinitelyOnSTM`, `rts-placeholder:blockedIndefinitelyOnMVar`, `rts-placeholder:nonTermination`). They are at WHNF; `seq` observes them. Pattern-matching `SomeException` is a known divergence (native 7, JVM exit 4). CP-2 is not met. The `seq` probes (`CatchStackOverflow` 7, `CatchStackOverflowIgn` 9, `CatchStmEmpty` 7) stay.
 

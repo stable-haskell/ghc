@@ -23,9 +23,16 @@ recursive linker gave:
 * D's first field made a word: x0 puts a reference in a word field;
 * both of the last two edits: still x0's word field, because each argument is
   checked before the next one is built;
-* x2's second argument names x0: cyclic top-level constructors;
 * x1's second argument names a constructor that no manifest describes: a
   missing constructor.
+
+A seventh edit from the H1 review (x2's second argument names x0, an
+intra-module cycle refused as `cyclic top-level constructors`) is gone:
+operator order XS-OD-2 admits intra-module constructor cycles, so that
+JAR now links. Cross-module cycle refusal is pinned by SelfCheck
+(XS-OD-2/SCC-D3) and `tests/e2e/test_xstatics.py`
+(`test_cross_module_constructor_cycle_stays_refused`); admission by the
+q4/q6/q7/q10/q11 positives.
 Control: the JAR with its manifest re-rendered but not edited links and prints
 11 (1 + 2 + 3 + 5).
 
@@ -134,10 +141,6 @@ def both(m: dict) -> None:
     drop_x2(m)
 
 
-def cycle(m: dict) -> None:
-    named(m["static_defs"], "x2")["args"][1]["static"] = named(m["bindings"], "x0")["id"]
-
-
 def missing_constructor(m: dict) -> None:
     named(m["static_defs"], "x1")["args"][1] = {
         "kind": "constructor",
@@ -149,7 +152,6 @@ REFUSALS = {
     "unavailable": (unavailable, "static StaticShapes.x2#0 refers to an unavailable static"),
     "word_field": (word_field, "static StaticShapes.x0#0 puts a reference in a word field"),
     "both": (both, "static StaticShapes.x0#0 puts a reference in a word field"),
-    "cycle": (cycle, "cyclic top-level constructors: StaticShapes.x0#0"),
     "missing_constructor": (missing_constructor, "missing constructor StaticShapes.Nowhere"),
 }
 

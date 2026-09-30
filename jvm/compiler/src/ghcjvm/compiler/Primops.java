@@ -108,24 +108,18 @@ public final class Primops {
     }
   }
 
-  /**
-   * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
-   * row's name, arity, results, or reps requires a freeze-document revision and
-   * a new digest. W1.10 extended the inventory with the exception family
-   * (reference lanes + {@code State#} void positions). W1.14 is the
-   * governor Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar
-   * / pointer-identity rows. W1.17 adds the MVar family (8 rows);
-   * W1.4 adds the STM corpus surface (7 rows) → 382.
+  /* Spec inventory history. W1.10 extended the inventory with the exception
+   * family (reference lanes + State# void positions). W1.14 is the governor
+   * Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar / pointer-identity
+   * rows. W1.17 adds the MVar family (8 rows); W1.4 adds the STM corpus
+   * surface (7 rows).
+   *
+   * D1 (SG4-4, D6): the SPEC_ABI / SPEC_INVENTORY_DIGEST source pins are
+   * retired. The inventory is additive now: removed/reshaped rows are the
+   * baseline guard's verdict (tests/primops/test_spec_baseline_guard.py),
+   * and the review-tag hash pin lives in the freeze test (D12).
+   * inventoryDigest() below stays as the live-digest computation.
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.4";
-
-  /**
-   * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
-   * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
-   * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
-   */
-  public static final String SPEC_INVENTORY_DIGEST =
-      "bd27999f37df54782aee311e4f7dc5b1cec3c25e778602c67de86d7841f5c983";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -619,6 +613,22 @@ public final class Primops {
     // throws. Post-S2b cut (TAGTOENUM-FIX TC-R1): the emitter and handler
     // live on TagToEnumFamily; the Spec shape stays here.
     registerTagToEnumFamily();
+    // HELLO-PLUSADDR-RECUT (census rank 2, post-S2b): pure Addr#+Int#->Addr#
+    // over the ordinary lane ABI (reference, word) -> reference; the
+    // emitter lives in AddrAddFamily and calls ghcjvm.rts.Addr.plus.
+    registerPlusAddrFamily();
+    // HELLO eqAddr# (census rank 6): Addr# x Addr# -> Int# over the
+    // ordinary lane ABI (reference, reference) -> word; the emitter in
+    // EqAddrFamily calls ghcjvm.rts.Addr.eq and delivers 1/0. Post-S2b:
+    // this file keeps the Spec shape (compareSpec), the family owns the
+    // emitter.
+    registerEqAddrFamily();
+    // HELLO readWideCharOffAddr# (census rank 5): Addr# + element index ->
+    // Char# over the ordinary lane ABI (reference, word) -> word; the
+    // emitter lives on WideCharFamily (post-S2b) and calls
+    // ghcjvm.rts.Addr.readWideCharOff. Lives under the current hand block
+    // per D13.
+    registerWideCharOffAddrFamily();
   }
 
   /**
@@ -1189,5 +1199,60 @@ public final class Primops {
     Map<String, Emitter> e = new TagToEnumFamily().emitters();
     SPECS.put("tagToEnum#", new Spec(1, 1,
         List.of(Rep.INT), List.of(Rep.LIFTED), need(e, "tagToEnum#")));
+  }
+
+  /**
+   * HELLO {@code plusAddr#} ({@code Addr# -> Int# -> Addr#}, saturated shape
+   * (2, 1)): adds the signed byte offset to the address via
+   * {@link ghcjvm.rts.Addr#plus(long)} (emitter in {@link AddrAddFamily}).
+   * Pure, no park, no control effect, so the ordinary emitter path applies
+   * (no Codegen-owned dispatch): the reference-lane operand is the
+   * {@code Addr} object, the word lane the offset. Pure and native
+   * profiles add with wraparound {@code long} arithmetic, matching native
+   * address arithmetic bit for bit; static-profile operands move the token
+   * offset within the same owner (H2a).
+   */
+  private static void registerPlusAddrFamily() {
+    Map<String, Emitter> e = new AddrAddFamily().emitters();
+    SPECS.put("plusAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR), need(e, "plusAddr#")));
+  }
+
+  /**
+   * HELLO {@code eqAddr#} ({@code Addr# -> Addr# -> Int#}, saturated shape
+   * (2, 1)): machine-word pointer equality (GHC {@code mo_wordEq}, pinned
+   * GHC 9.14 {@code StgToCmm/Prim.hs}); the emitter in {@link EqAddrFamily}
+   * delegates to {@code ghcjvm.rts.Addr#eq(Addr)} and delivers 1/0 on the
+   * word lane. Pure straight-line lowering with no park and no control
+   * effect, so the ordinary emitter path applies (no Codegen-owned
+   * dispatch). Cross-profile comparison is false in both orders inside
+   * {@code Addr.eq} (G1: NULLADDR-M2)
+   * (target-defined, pre-existing {@code Addr} contract).
+   */
+  private static void registerEqAddrFamily() {
+    Map<String, Emitter> e = new EqAddrFamily().emitters();
+    compareSpec(e, "eqAddr#", Rep.ADDR);
+  }
+
+  /**
+   * HELLO {@code readWideCharOffAddr#} ({@code Addr# -> Int# -> State# s ->
+   * (# State# s, Char# #)}, saturated shape (3, 2)): reads the 32-bit
+   * WideChar at element {@code index} (GHC scales by the 4-byte width) by
+   * delegating to {@link ghcjvm.rts.Addr#readWideCharOff(long)}. Pure
+   * straight-line lowering with no park and no control effect, so the
+   * ordinary emitter path applies (no Codegen-owned dispatch): the
+   * reference-lane operand is the {@code Addr} object, the word lane the
+   * element index, and the {@code Char#} result rides the word lane (no
+   * separate Char lane yet, like {@code readWideCharArray#}). Native
+   * addresses read little-endian and zero-extend; pure and static
+   * addresses refuse inside {@code Addr.readWideCharOff}
+   * (target-defined). Post-S2b: the emitter lives on
+   * {@link WideCharFamily}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerWideCharOffAddrFamily() {
+    Map<String, Emitter> e = new WideCharFamily().emitters();
+    SPECS.put("readWideCharOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readWideCharOffAddr#")));
   }
 }

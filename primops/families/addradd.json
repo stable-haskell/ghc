@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "AddrAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "addradd",
+  "java_class": "AddrAddFamily",
+  "schema_version": 1
+}

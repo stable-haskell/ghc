@@ -30,6 +30,7 @@ import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.MVar;
+import ghcjvm.rts.NativeSegment;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
@@ -98,11 +99,10 @@ public final class CompilerAbiCheck {
     a8t2ForeignDoesNotCallPrimopsSpec();
     exceptionFamilySpecs();
     arrayFamilySpecs();
-    mutVarFamilyMatchesTable();
-    mVarFamilyMatchesTable();
-    stmFamilyMatchesTable();
+    liveInventoryMatchesTable();
     arrayOutOfIntExact();
     sizedQuotRemDiv0();
+    wideCharOffAddrEmitRun();
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
@@ -125,11 +125,13 @@ public final class CompilerAbiCheck {
 
   private static void specInventory() {
     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.4"), Primops.SPEC_ABI);
-    check("spec: inventory digest",
-        Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
-        Primops.inventoryDigest());
-    check("spec: 386 production rows", names.size() == 386, "got " + names.size());
+    // D1 (SG4-4): the ABI-id and inventory-digest source pins are retired
+    // (D6); removed/reshaped/added rows are the baseline guard's verdict.
+    // This keeps an additive backstop: live rows must cover the baseline.
+    int baseline = baselineRowCount();
+    check("spec: production rows cover baseline",
+        baseline >= 0 && names.size() >= baseline,
+        "live=" + names.size() + " baseline=" + baseline);
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
@@ -148,6 +150,29 @@ public final class CompilerAbiCheck {
     check("spec: shift count is INT",
         shift.argReps().equals(List.of(Rep.INT, Rep.INT)),
         String.valueOf(shift.argReps()));
+  }
+
+  /**
+   * D1 (SG4-4): baseline row count for the additive backstop above. The
+   * precise removed/reshaped/added verdict lives in the Python baseline
+   * guard; this fails closed (-1) when the baseline file is unreadable.
+   */
+  private static int baselineRowCount() {
+    Path baseline = Path.of("primops/baseline/spec-inventory.txt");
+    if (!Files.isRegularFile(baseline)) {
+      baseline = Path.of("../primops/baseline/spec-inventory.txt");
+    }
+    try {
+      int n = 0;
+      for (String line : Files.readAllLines(baseline, StandardCharsets.UTF_8)) {
+        if (!line.isEmpty()) {
+          n++;
+        }
+      }
+      return n;
+    } catch (Exception e) {
+      return -1;
+    }
   }
 
   /**
@@ -213,7 +238,10 @@ public final class CompilerAbiCheck {
           arityMismatches.isEmpty() ? "" : String.join("; ", arityMismatches.subList(
               0, Math.min(5, arityMismatches.size()))));
 
-      // Table vector rows for colliding Array names stay unimplemented.
+      // D15 (SG4-5): the vector trap routes through the LIVE overlay (live
+      // Spec names), not the committed flag alone. The committed flags must
+      // equal the live-derived overlay on every row; the named Vec* checks
+      // keep their sharp labels on the committed (overlay-output) flag.
       Path table = Path.of("primops/generated/table.jsonl");
       if (!Files.isRegularFile(table)) {
         table = Path.of("../primops/generated/table.jsonl");
@@ -222,23 +250,32 @@ public final class CompilerAbiCheck {
         check("AR-6 vector trap: table.jsonl present", false, "missing");
         return;
       }
+      List<String> liveNames = Primops.names();
       int vectorImpl = 0;
+      List<String> overlayMismatch = new ArrayList<>();
       for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
         String name = jsonStringField(line, "name");
         String vector = jsonStringField(line, "vector");
-        boolean implemented = line.contains("\"implemented\":true");
-        if (implemented && vector != null && !vector.equals("[]") && !vector.isEmpty()) {
+        boolean committed = line.contains("\"implemented\":true");
+        boolean vectorRow = vector != null && !vector.equals("[]") && !vector.isEmpty();
+        boolean expected = liveNames.contains(name) && !vectorRow;
+        if (name != null && committed != expected) {
+          overlayMismatch.add(name);
+        }
+        if (committed && vectorRow) {
           vectorImpl++;
         }
         if (("readArray#".equals(name) || "writeArray#".equals(name)
                 || "indexArray#".equals(name))
             && vector != null && vector.contains("VECTOR")) {
           check("AR-6 vector trap: " + name + " Vec* not implemented",
-              !implemented, "vector=" + vector);
+              !committed, "vector=" + vector);
         }
       }
       check("AR-6 vector trap: zero vector implemented rows", vectorImpl == 0,
           "count=" + vectorImpl);
+      check("AR-6 vector trap: committed flags equal live overlay", overlayMismatch.isEmpty(),
+          "mismatch=" + overlayMismatch.subList(0, Math.min(5, overlayMismatch.size())));
     } catch (Exception e) {
       check("AR-6 names gate", false, e.toString());
     }
@@ -570,9 +607,6 @@ public final class CompilerAbiCheck {
         vl.refusal() != null && (vl.refusal().contains("expects") || vl.refusal().contains("lane")
             || vl.refusal().contains("lifted") || vl.refusal().contains("LIFTED")),
         String.valueOf(vl.refusal()));
-
-    exceptionFamilyMatchesTable();
-    bytearrayFamilyMatchesTable();
   }
 
   /** W1.12 Array#/SmallArray# Spec rows: State# void + LIFTED payloads; table×Spec. */
@@ -643,8 +677,6 @@ public final class CompilerAbiCheck {
     Verdict vw = admit(opBody(goodW, List.of(arrB, ixB, valB, s2)));
     check("admit: writeSmallArray# GHC shape",
         vw.refusal() == null, String.valueOf(vw.refusal()));
-
-    arrayFamilyMatchesTable();
   }
 
   /**
@@ -808,221 +840,118 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * Cross-check: Array-family Spec arity/results agree with table.jsonl under
-   * the saturation rule (same as exception family / X10R-1).
+   * Emit a {@code (ref, long) -> long} OffAddr-read Spec and invoke it.
+   * Slots mirror {@link #emitAndRunReadArray}: ref@0, long@1, result@3.
    */
-  private static void arrayFamilyMatchesTable() {
-    Path table = Path.of("primops/generated/table.jsonl");
-    if (!Files.isRegularFile(table)) {
-      table = Path.of("../primops/generated/table.jsonl");
-    }
-    if (!Files.isRegularFile(table)) {
-      check("array table cross-check: table.jsonl present", false, "missing");
-      return;
-    }
-    Set<String> want = Set.of(
-        "newArray#", "readArray#", "writeArray#",
-        "newSmallArray#", "readSmallArray#", "writeSmallArray#",
-        "copyMutableArray#", "copySmallMutableArray#",
-        "unsafeFreezeArray#", "unsafeFreezeSmallArray#",
-        "freezeArray#", "freezeSmallArray#",
-        "cloneMutableArray#", "cloneSmallMutableArray#",
-        "casArray#", "casSmallArray#",
-        "indexArray#", "indexSmallArray#");
-    Set<String> seen = new HashSet<>();
-    try {
-      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
-          continue;
-        }
-        // Skip vector ByteArray indexArray#/readArray# rows (different reps).
-        List<String> ops = jsonStringArrayField(line, "operand_reps");
-        List<String> res = jsonStringArrayField(line, "result_reps");
-        if (ops == null || res == null) {
-          check("array table×Spec: " + name + " parse", false, "missing arrays");
-          continue;
-        }
-        if (ops.stream().anyMatch(r -> r.contains("ByteArray") || r.equals("VECTOR"))
-            || res.stream().anyMatch(r -> r.equals("VECTOR"))) {
-          continue;
-        }
-        seen.add(name);
-        int[] call = stgCallArity(ops, res);
-        Primops.Spec s = Primops.spec(name);
-        check("array table×Spec: " + name + " arity",
-            s.arity() == call[0],
-            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
-        check("array table×Spec: " + name + " results",
-            s.results() == call[1],
-            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
+  private static long emitAndRunReadWideCharOffAddr(Primops.Spec rd, Object addr, long ix)
+      throws Throwable {
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler.WideCharReadExactStub");
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ClassDesc.ofDescriptor("J"),
+        ClassDesc.of("java.lang.Object"),
+        ClassDesc.ofDescriptor("J"));
+    byte[] bytes = ClassFile.of().build(cd, (ClassBuilder clb) -> {
+      clb.withMethodBody("rd", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+        // a[0]=ref slot 0, a[1]=long slot 1
+        rd.emitter().emit(cb, new int[] {0, 1}, new int[] {3});
+        cb.lload(3);
+        cb.lreturn();
+      });
+    });
+    MethodHandles.Lookup lookup = MethodHandles.lookup()
+        .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+    return (long) lookup.findStatic(lookup.lookupClass(), "rd",
+            java.lang.invoke.MethodType.methodType(long.class, Object.class, long.class))
+        .invoke(addr, ix);
+  }
+
+  /**
+   * WHC-1: the {@code readWideCharOffAddr#} emitter must forward the index
+   * operand to {@code Addr.readWideCharOff}. Drives the Spec emitter (not
+   * {@code Addr} directly) against a native segment with index != 0,
+   * closing the WC-1 residual: the exec test cannot see the index because
+   * the static profile refuses first, so index-&gt;0 and negated-index
+   * mutants survive it. Values mirror the MemCheck {@code widechar-*}
+   * pins and the native conformance twins.
+   */
+  private static void wideCharOffAddrEmitRun() {
+    Primops.Spec s = Primops.spec("readWideCharOffAddr#");
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
       }
-      check("array table×Spec: all array names present in TABLE",
-          seen.containsAll(want), "seen=" + seen);
-    } catch (Exception e) {
-      check("array table cross-check", false, e.toString());
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(0), 2L);
+        check("WHC-1: readWideCharOffAddr# emit+run ix=2",
+            got == 185207048L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run ix=2", false, rootCause(t).toString());
+      }
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(1), 1L);
+        check("WHC-1: readWideCharOffAddr# emit+run base+1 ix=1",
+            got == 134678021L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run base+1 ix=1", false, rootCause(t).toString());
+      }
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0xFF, 0x00, (byte) 0x80, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      try {
+        long got = emitAndRunReadWideCharOffAddr(s, seg.addr(0), 0L);
+        check("WHC-1: readWideCharOffAddr# emit+run zero-extends",
+            got == 2147549183L, "got=" + got);
+      } catch (Throwable t) {
+        check("WHC-1: readWideCharOffAddr# emit+run zero-extends", false, rootCause(t).toString());
+      }
     }
   }
 
   /**
-   * Cross-check: MutVar-family Spec arity/results agree with table.jsonl under
-   * {@code stg_call_arity} (no function-result saturation for this family).
+   * D7 (SG4-4): one generic TABLE×Spec cross-check over the full live
+   * inventory, replacing the six per-family *MatchesTable twins. Every live
+   * Spec row's arity/results must agree with its table row under the Java
+   * stgCallArity port (kept as the independent shape implementation per
+   * SG2-11); colliding external names resolve to the scalar (non-vector)
+   * table row. A new family adds no method here.
    */
-  private static void mutVarFamilyMatchesTable() {
+  private static void liveInventoryMatchesTable() {
     Path table = Path.of("primops/generated/table.jsonl");
     if (!Files.isRegularFile(table)) {
       table = Path.of("../primops/generated/table.jsonl");
     }
     if (!Files.isRegularFile(table)) {
-      check("mutvar table cross-check: table.jsonl present", false, "missing");
+      check("table×Spec: table.jsonl present", false, "missing");
       return;
     }
-    Set<String> want = Set.of(
-        "newMutVar#", "readMutVar#", "writeMutVar#", "casMutVar#",
-        "reallyUnsafePtrEquality#");
-    Set<String> seen = new HashSet<>();
     try {
+      // First non-vector row per external name (a vector twin of a colliding
+      // Array name never backs a live Spec).
+      Map<String, String> scalarRow = new LinkedHashMap<>();
       for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
         String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
+        String vector = jsonStringField(line, "vector");
+        if (name == null || scalarRow.containsKey(name)) {
           continue;
         }
-        seen.add(name);
-        List<String> ops = jsonStringArrayField(line, "operand_reps");
-        List<String> res = jsonStringArrayField(line, "result_reps");
-        if (ops == null || res == null) {
-          check("table×Spec mutvar: " + name + " parse", false, "missing operand/result arrays");
+        if (vector != null && !vector.equals("[]") && !vector.isEmpty()) {
           continue;
         }
-        int[] call = stgCallArity(ops, res);
-        Primops.Spec s = Primops.spec(name);
-        check("table×Spec mutvar: " + name + " arity",
-            s.arity() == call[0],
-            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
-        check("table×Spec mutvar: " + name + " results",
-            s.results() == call[1],
-            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
+        scalarRow.put(name, line);
       }
-      check("table×Spec: all mutvar names present in TABLE",
-          seen.containsAll(want), "seen=" + seen);
-    } catch (Exception e) {
-      check("mutvar table cross-check", false, e.toString());
-    }
-  }
-
-/**
-   * Cross-check: MVar-family Spec arity/results agree with table.jsonl under
-   * {@code stg_call_arity} (W1.17).
-   */
-  private static void mVarFamilyMatchesTable() {
-    Path table = Path.of("primops/generated/table.jsonl");
-    if (!Files.isRegularFile(table)) {
-      table = Path.of("../primops/generated/table.jsonl");
-    }
-    if (!Files.isRegularFile(table)) {
-      check("mvar table cross-check: table.jsonl present", false, "missing");
-      return;
-    }
-    Set<String> want = Set.of(
-        "newMVar#", "takeMVar#", "tryTakeMVar#", "putMVar#",
-        "tryPutMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#");
-    Set<String> seen = new HashSet<>();
-    try {
-      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
+      List<String> missing = new ArrayList<>();
+      for (String name : Primops.names()) {
+        if (name.startsWith("__test_")) {
           continue;
         }
-        seen.add(name);
-        List<String> ops = jsonStringArrayField(line, "operand_reps");
-        List<String> res = jsonStringArrayField(line, "result_reps");
-        if (ops == null || res == null) {
-          check("table×Spec mvar: " + name + " parse", false, "missing operand/result arrays");
+        String line = scalarRow.get(name);
+        if (line == null) {
+          missing.add(name);
           continue;
         }
-        int[] call = stgCallArity(ops, res);
-        Primops.Spec s = Primops.spec(name);
-        check("table×Spec mvar: " + name + " arity",
-            s.arity() == call[0],
-            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
-        check("table×Spec mvar: " + name + " results",
-            s.results() == call[1],
-            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
-      }
-      check("table×Spec: all mvar names present in TABLE",
-          seen.containsAll(want), "seen=" + seen);
-    } catch (Exception e) {
-      check("mvar table cross-check", false, e.toString());
-    }
-  }
-
-/**
-   * Cross-check: STM-family Spec arity/results agree with table.jsonl under
-   * {@code stg_call_arity} (catchRetry# saturates like mask*).
-   */
-  private static void stmFamilyMatchesTable() {
-    Path table = Path.of("primops/generated/table.jsonl");
-    if (!Files.isRegularFile(table)) {
-      table = Path.of("../primops/generated/table.jsonl");
-    }
-    if (!Files.isRegularFile(table)) {
-      check("stm table cross-check: table.jsonl present", false, "missing");
-      return;
-    }
-    Set<String> want = Set.of(
-        "atomically#", "retry#", "catchRetry#",
-        "newTVar#", "readTVar#", "writeTVar#", "readTVarIO#");
-    Set<String> seen = new HashSet<>();
-    try {
-      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
-          continue;
-        }
-        seen.add(name);
-        List<String> ops = jsonStringArrayField(line, "operand_reps");
-        List<String> res = jsonStringArrayField(line, "result_reps");
-        if (ops == null || res == null) {
-          check("table×Spec stm: " + name + " parse", false, "missing operand/result arrays");
-          continue;
-        }
-        int[] call = stgCallArity(ops, res);
-        Primops.Spec s = Primops.spec(name);
-        check("table×Spec stm: " + name + " arity",
-            s.arity() == call[0],
-            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
-        check("table×Spec stm: " + name + " results",
-            s.results() == call[1],
-            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
-      }
-      check("table×Spec: all stm names present in TABLE",
-          seen.equals(want),
-          "seen=" + seen);
-    } catch (Exception e) {
-      check("stm table cross-check", false, e.toString());
-    }
-  }
-  private static void exceptionFamilyMatchesTable() {
-    Path table = Path.of("primops/generated/table.jsonl");
-    if (!Files.isRegularFile(table)) {
-      table = Path.of("../primops/generated/table.jsonl");
-    }
-    if (!Files.isRegularFile(table)) {
-      check("table cross-check: table.jsonl present", false, "missing");
-      return;
-    }
-    Set<String> want = Set.of(
-        "catch#", "raise#", "raiseIO#",
-        "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
-        "getMaskingState#");
-    Set<String> seen = new HashSet<>();
-    try {
-      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
-          continue;
-        }
-        seen.add(name);
         List<String> ops = jsonStringArrayField(line, "operand_reps");
         List<String> res = jsonStringArrayField(line, "result_reps");
         if (ops == null || res == null) {
@@ -1038,56 +967,10 @@ public final class CompilerAbiCheck {
             s.results() == call[1],
             "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
       }
-      check("table×Spec: all exception names present in TABLE",
-          seen.containsAll(want), "seen=" + seen);
+      check("table×Spec: every live row present in TABLE", missing.isEmpty(),
+          "missing=" + missing.subList(0, Math.min(5, missing.size())));
     } catch (Exception e) {
-      check("table cross-check", false, e.toString());
-    }
-  }
-
-  /** W1.13: ByteArray-family Spec arity/results vs TABLE×saturation rule. */
-  private static void bytearrayFamilyMatchesTable() {
-    Path table = Path.of("primops/generated/table.jsonl");
-    if (!Files.isRegularFile(table)) {
-      table = Path.of("../primops/generated/table.jsonl");
-    }
-    if (!Files.isRegularFile(table)) {
-      check("ba table cross-check: table.jsonl present", false, "missing");
-      return;
-    }
-    Set<String> want = new HashSet<>();
-    for (String n : Primops.names()) {
-      if (Primops.isByteArrayFamily(n)) {
-        want.add(n);
-      }
-    }
-    Set<String> seen = new HashSet<>();
-    try {
-      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        String name = jsonStringField(line, "name");
-        if (name == null || !want.contains(name) || seen.contains(name)) {
-          continue;
-        }
-        seen.add(name);
-        List<String> ops = jsonStringArrayField(line, "operand_reps");
-        List<String> res = jsonStringArrayField(line, "result_reps");
-        if (ops == null || res == null) {
-          check("ba table×Spec: " + name + " parse", false, "missing arrays");
-          continue;
-        }
-        int[] call = stgCallArity(ops, res);
-        Primops.Spec s = Primops.spec(name);
-        check("ba table×Spec: " + name + " arity",
-            s.arity() == call[0],
-            "spec=" + s.arity() + " table+rule=" + call[0]);
-        check("ba table×Spec: " + name + " results",
-            s.results() == call[1],
-            "spec=" + s.results() + " table+rule=" + call[1]);
-      }
-      check("ba table×Spec: all ByteArray names in TABLE",
-          seen.containsAll(want), "missing=" + (want.size() - seen.size()));
-    } catch (Exception e) {
-      check("ba table cross-check", false, e.toString());
+      check("table×Spec cross-check", false, e.toString());
     }
   }
 
@@ -1741,7 +1624,9 @@ public final class CompilerAbiCheck {
           e.getMessage() != null && e.getMessage().contains("STATIC"), e.getMessage());
     }
     try {
-      FdWrite.write(1, Addr.staticBytes(new byte[] {1, 2, 3}), 4);
+      // H2F-1: count 4 over a 3-byte suffix is the terminator write (allowed);
+      // one past the terminator (5) refuses.
+      FdWrite.write(1, Addr.staticBytes(new byte[] {1, 2, 3}), 5);
       check("H1: count past payload is a loud fault", false, "wrote");
     } catch (IllegalStateException e) {
       check("H1: count past payload is a loud fault",

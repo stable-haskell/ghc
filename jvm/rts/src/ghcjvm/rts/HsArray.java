@@ -168,10 +168,24 @@ public final class HsArray {
   /**
    * {@code casArray#} / {@code casSmallArray#}: pointer-equality CAS at index.
    * Returns the previous value (VarHandle compareAndExchange).
+   *
+   * <p>XS-OD-4: the comparison sees through link holders via {@link Thunk#derefLinkHolder}, like
+   * {@link MutVar#compareAndExchange}. Stored and returned values stay raw; only the match is transparent. Ordering:
+   * an acquire read decides the match, then a volatile compare-and-exchange commits the swap; a lost race retries.
    */
   public Object compareAndExchange(int i, Object expect, Object update) {
     bounds(i);
-    return ELEM.compareAndExchange(payload, i, expect, update);
+    Object exp = Thunk.derefLinkHolder(expect);
+    for (;;) {
+      Object cur = ELEM.getAcquire(payload, i);
+      if (Thunk.derefLinkHolder(cur) != exp) {
+        return cur;
+      }
+      Object witness = ELEM.compareAndExchange(payload, i, cur, update);
+      if (witness == cur) {
+        return witness;
+      }
+    }
   }
 
   private void bounds(int i) {

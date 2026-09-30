@@ -46,6 +46,7 @@ dataToTagLarge#	1	1
 dataToTagSmall#	1	1
 divideFloat#	2	1
 double2Int#	1	1
+eqAddr#	2	1
 eqChar#	2	1
 eqFloat#	2	1
 eqInt16#	2	1
@@ -205,6 +206,7 @@ orWord16#	2	1
 orWord32#	2	1
 orWord8#	2	1
 ord#	1	1
+plusAddr#	2	1
 plusFloat#	2	1
 plusInt16#	2	1
 plusInt32#	2	1
@@ -245,6 +247,7 @@ readSmallArray#	3	2
 readTVar#	2	2
 readTVarIO#	2	2
 readWideCharArray#	3	2
+readWideCharOffAddr#	3	2
 readWord16Array#	3	2
 readWord32Array#	3	2
 readWord64Array#	3	2

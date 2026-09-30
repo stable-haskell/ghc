@@ -163,14 +163,12 @@ public final class RefusingPrimopRts {
     s.add("fetchNandIntArray#");
     s.add("fetchOrIntArray#");
     s.add("fetchXorIntArray#");
-    s.add("plusAddr#");
     s.add("minusAddr#");
     s.add("remAddr#");
     s.add("addr2Int#");
     s.add("int2Addr#");
     s.add("gtAddr#");
     s.add("geAddr#");
-    s.add("eqAddr#");
     s.add("neAddr#");
     s.add("ltAddr#");
     s.add("leAddr#");
@@ -205,7 +203,6 @@ public final class RefusingPrimopRts {
     s.add("indexWord8OffAddrAsInt64#");
     s.add("indexWord8OffAddrAsWord64#");
     s.add("readCharOffAddr#");
-    s.add("readWideCharOffAddr#");
     s.add("readIntOffAddr#");
     s.add("readWordOffAddr#");
     s.add("readAddrOffAddr#");

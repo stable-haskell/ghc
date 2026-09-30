@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -224,7 +225,12 @@ NORMATIVE_DOCS = {
     # 2026-09-27: target-defined interim. Caught stack overflow and empty
     # retry# deliver rts-placeholder closures. SomeException pattern match
     # diverges (native 7, JVM exit 4). CP-2 is not met. Was 078ace62ac447a5c.
-    "docs/architecture/COMPATIBILITY-CONTRACT.md": "36273a8fe5df09c7",
+    # 2026-09-30: HELLO-WIDECHAR-RECUT-FIX WHC-3 (verdict
+    # coord/verdicts/HELLO-WIDECHAR-RECUT-a9025e2e.md): target-defined
+    # static-literal refusal for readWideCharOffAddr# recorded (exit 4 +
+    # REFUSED diagnostic; native reads the bytes). Recomputed, never
+    # copied. Was 36273a8fe5df09c7.
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "2d4c5f168fd180c2",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
     "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",
@@ -254,7 +260,10 @@ NORMATIVE_DOCS = {
     # 2026-09-27: re-pin. ad54d300 already wrote ghc-jvm-spec-w1.4 and 382
     # production rows; the pin was still the W1.17 digest. The text is
     # unchanged by this re-pin. Was 76f3127aa92a949f.
-    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "b5537bc19165ea70",
+    # 2026-09-30: S3S4-1 Revision R2 (SPEC-S3S4-FIX verdict): inventory
+    # rule (§2), stale digest sentence deleted (§7), Revision R2 entry.
+    # Recomputed two ways (test _normalise + independent). Was b5537bc19165ea70.
+    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "619e5c3e49588520",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.
@@ -306,7 +315,15 @@ NORMATIVE_DOCS = {
     # 2026-09-27: §14 Revision 8 updates only the N06AddrPlus and N06AddrString
     # -O0 EXPECT diagnostics (OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27).
     # Was 0f23e7580a232174.
-    "docs/testing/GOAL-0005-FREEZE.md": "5d6801e938b3bd03",
+    # 2026-09-30: §14 Revision 9 updates only the N06AddrPlus EXPECT
+    # diagnostic plusAddr# -> minusAddr# at both levels
+    # (OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27 via ADDR-RECUTS-2026-09-30).
+    # Was 5d6801e938b3bd03.
+    # 2026-09-30: §14 Revision 10 only: N05Cycle→positive (XS-OD-2), Q18
+    # replaces, 0022 standing total stays 3; 0005 floor stays 24
+    # (renumbered from Revision 9 at batch-3 merge: N06 holds 9).
+    # Was 2d93fea600ac96b8.
+    "docs/testing/GOAL-0005-FREEZE.md": "29e611117a565089",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.
@@ -473,6 +490,29 @@ SPEC = ROOT / "docs/spec/JSTG-V1.md"
 RULE = re.compile(r"^\*\*(R\d+\.\d+a?)\b", re.M)
 HEAD = re.compile(r"^## .*$", re.M)
 
+#: SPEC-GEN D1/D12 (SG4-2). The Spec baseline inventory is not a normative
+#: Markdown document (the derivation only sees tracked ``.md`` files under
+#: the normative roots), so it cannot ride NORMATIVE_DOCS: a bare key would
+#: trip test_the_frozen_set_IS_the_derived_set. It is pinned here as a
+#: dedicated full-sha256 assertion instead, over the raw bytes (the file's
+#: bytes are the ``Primops.inventoryDigest()`` preimage, not normalised
+#: Markdown). Re-pinned only at review tags, in the same governor commit
+#: that revises the baseline.
+SPEC_BASELINE_PATH = ROOT / "primops" / "baseline" / "spec-inventory.txt"
+SPEC_BASELINE_PIN = (
+    "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd"
+)
+
+
+def check_spec_baseline_pinned(path: Path = SPEC_BASELINE_PATH) -> None:
+    """Fail unless the Spec baseline bytes match the D12 review-tag pin."""
+    got = hashlib.sha256(path.read_bytes()).hexdigest()
+    if got != SPEC_BASELINE_PIN:
+        raise AssertionError(
+            f"Spec baseline {path} drifted from the D12 pin: "
+            f"frozen {SPEC_BASELINE_PIN}, now {got} "
+            "(re-pin only at review tags, with the baseline revision)")
+
 
 class NormativeDocumentTests(unittest.TestCase):
     def test_every_normative_document_is_frozen(self) -> None:
@@ -507,6 +547,15 @@ class NormativeDocumentTests(unittest.TestCase):
             "a normative document changed:\n" + "\n".join(stale) +
             "\n\nIf intended, update NORMATIVE_DOCS here and say in the commit "
             "what a reader must now do differently.")
+        check_spec_baseline_pinned()
+        # SG4-2 mutant: a one-byte baseline edit must go red.
+        raw = bytearray(SPEC_BASELINE_PATH.read_bytes())
+        raw[len(raw) // 2] ^= 0x01
+        with tempfile.TemporaryDirectory(prefix="baseline-pin-") as td:
+            mutant = Path(td) / "spec-inventory.txt"
+            mutant.write_bytes(bytes(raw))
+            with self.assertRaises(AssertionError):
+                check_spec_baseline_pinned(mutant)
 
     def test_the_frozen_set_IS_the_derived_set(self) -> None:
         """AC10 round 16, HIGH 3 -- what makes the derivation load-bearing.

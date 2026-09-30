@@ -6,7 +6,9 @@ import java.util.Arrays;
 /**
  * Address profiles (Goal 0011 / W1.14). Native addresses wrap a segment offset;
  * pure addresses are opaque tokens. Cross-profile operations fail closed with a
- * loud REFUSED diagnostic. {@code int2Addr#}/{@code addr2Int#} are UNRESOLVED
+ * loud REFUSED diagnostic, except {@code eqAddr#}: addresses from different
+ * backings are unequal (operator ruling HELLO-NULLADDR-M2, no ADR — null
+ * equals only null). {@code int2Addr#}/{@code addr2Int#} are UNRESOLVED
  * target-defined edges and are refused rather than silently emulated.
  *
  * <p>GHC lowers Addr compares and {@code remAddr#} as unsigned word ops
@@ -33,8 +35,9 @@ public final class Addr {
      * (native: a {@code write(2)} from {@code plusAddr# lit n#} writes the
      * suffix). {@code minusAddr#} on static addresses stays REFUSED
      * (target-defined: native defines it within one literal; H2b may lift
-     * this). Every other operation stays refused, as does any cross-profile
-     * comparison.
+     * this). Every other operation stays refused; a cross-profile {@code
+     * eqAddr#} comparison answers false instead (different backings are
+     * unequal).
      */
     STATIC
   }
@@ -164,24 +167,22 @@ public final class Addr {
   }
 
   /**
-   * {@code eqAddr#}. Cross-profile is REFUSED (target-defined; nullAddr# is PURE).
-   * Distinct native owners compare absolute addresses (GHC: usually {@code 0#}).
-   * Static addresses compare owner identity and token offset.
+   * {@code eqAddr#}. Addresses from different backings are unequal (operator
+   * ruling HELLO-NULLADDR-M2: cross-profile answers false in both orders;
+   * nullAddr#, the PURE zero token, equals only itself). Same-profile
+   * semantics are unchanged: pure tokens compare by value, distinct native
+   * owners compare absolute addresses (GHC: usually {@code 0#}), and static
+   * addresses compare owner identity and token offset.
    */
   public boolean eq(Addr other) {
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
     }
-    if (profile == Profile.STATIC || other.profile == Profile.STATIC) {
-      if (profile != other.profile) {
-        throw new IllegalStateException(
-            "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
-      }
-      return owner == other.owner && token == other.token;
-    }
     if (profile != other.profile) {
-      throw new IllegalStateException(
-          "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
+      return false;
+    }
+    if (profile == Profile.STATIC) {
+      return owner == other.owner && token == other.token;
     }
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
@@ -256,6 +257,40 @@ public final class Addr {
     require(Profile.NATIVE);
     requireOpenOwner();
     return ((NativeSegment) owner).getByte(token + offset);
+  }
+
+  /**
+   * Native {@code readWideCharOffAddr#} at element {@code index}. GHC scales
+   * the offset by the 4-byte WideChar width (AccessOps
+   * {@code mkReadOffAddrOp}: "offset in 4-byte words", pinned GHC 9.14),
+   * so the byte span is {@code [token + index*4, token + index*4 + 4)}.
+   * The 4 bytes load little-endian and zero-extend to the word lane,
+   * matching {@link ByteArrayOps#indexWideChar}; verified bit-equal to
+   * native on LE hosts including unaligned bases (HELLO-WIDECHAR
+   * pinned-oracle differential). Index scaling and the base addition
+   * refuse silent wrap ({@link IndexOutOfBoundsException}, BA-8
+   * sibling); out-of-span reads fault via FFM. Pure and static
+   * addresses stay refused: the {@code read} (mutable) OffAddr family
+   * reads live memory, and static-literal support belongs to the
+   * {@code index} (immutable) sibling, not this primop.
+   */
+  public long readWideCharOff(long index) {
+    refuseIfStatic("readWideCharOffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(token, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return ((NativeSegment) owner).getInt(at) & 0xffffffffL;
   }
 
   /**

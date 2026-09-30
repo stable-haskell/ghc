@@ -161,14 +161,12 @@ UNIMPLEMENTED = [
     "fetchNandIntArray#",
     "fetchOrIntArray#",
     "fetchXorIntArray#",
-    "plusAddr#",
     "minusAddr#",
     "remAddr#",
     "addr2Int#",
     "int2Addr#",
     "gtAddr#",
     "geAddr#",
-    "eqAddr#",
     "neAddr#",
     "ltAddr#",
     "leAddr#",
@@ -203,7 +201,6 @@ UNIMPLEMENTED = [
     "indexWord8OffAddrAsInt64#",
     "indexWord8OffAddrAsWord64#",
     "readCharOffAddr#",
-    "readWideCharOffAddr#",
     "readIntOffAddr#",
     "readWordOffAddr#",
     "readAddrOffAddr#",
@@ -396,7 +393,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 379)
+        self.assertEqual(len(UNIMPLEMENTED), 376)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1292,12 +1289,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_plusAddr_(self) -> None:
-        self.fail(
-            'primop plusAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_minusAddr_(self) -> None:
         self.fail(
             'primop minusAddr# still lacks differential evidence; '
@@ -1331,12 +1322,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_geAddr_(self) -> None:
         self.fail(
             'primop geAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_eqAddr_(self) -> None:
-        self.fail(
-            'primop eqAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1541,12 +1526,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_readCharOffAddr_(self) -> None:
         self.fail(
             'primop readCharOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWideCharOffAddr_(self) -> None:
-        self.fail(
-            'primop readWideCharOffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

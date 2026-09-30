@@ -1,0 +1,10 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -2804,7 +2804,6 @@ final class Codegen {
+    */
+   private Val loadNullAddr(Method m) {
+     Local l = m.alloc(true);
+-    m.cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
+     m.cb.astore(l.slot());
+     return new Val(l, null);
+   }

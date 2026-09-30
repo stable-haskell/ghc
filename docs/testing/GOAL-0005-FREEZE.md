@@ -659,3 +659,70 @@ exited 5 at link:
 |---|---|
 | N06AddrPlus | `N06AddrPlus.entry is refused: primop plusAddr# is not supported` |
 | N06AddrString | `N06AddrString.entry is refused: primop indexCharOffAddr# is not supported` |
+
+### Revision 9 — N06AddrPlus diagnostic after plusAddr# admission (2026-09-30)
+
+**What was learned.** HELLO-PLUSADDR-RECUT admits `plusAddr#`, so the
+earlier blocker on `N06AddrPlus` is gone. The case still refuses at link
+with exit 5. The diagnostic was `primop plusAddr# is not supported`.
+After plusAddr# admission the same refusal names `minusAddr#` (the next
+unimplemented primop in `entry`: `minusAddr# (plusAddr# ...)`). Both
+levels name the new reason. The category stays N06. This is not a
+retirement.
+
+**Revision.** On `coord/verdicts/OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27.md`,
+applied by `coord/verdicts/ADDR-RECUTS-2026-09-30.md` (N06, AR-2). Only the
+diagnostic substrings change:
+
+- `oracle/0005/corpus/N06AddrPlus/EXPECT`: `primop minusAddr# is not supported`
+
+Status 5, phase link, tool build, argv, and `CATEGORY` stay.
+The §7.3 floor stays 24. Acceptance criteria are unchanged.
+
+**Measured effect.** Re-measured on tip `5f4e83f1` (PA-3 green) at both levels. Each run
+exited 5 at link:
+
+| Program | `-O0` and `-O1` diagnostic |
+|---|---|
+| N06AddrPlus | `N06AddrPlus.entry is refused: primop minusAddr# is not supported` |
+### Revision 10 — N05Cycle admitted under XS-OD-2; Q18 replaces; 0022 standing total stays 3 (2026-09-30)
+
+**What was learned.** Operator order XS-OD-2 admits intra-module
+constructor cycles on the shipped path, so Goal 0022 negative `N05Cycle`
+(`ring = Ring 1# ring`, a single-module self-loop) now links instead of
+refusing with `cyclic top-level constructors`. Keeping it in
+`tests/e2e/test_execution.py`'s `REFUSALS` would desync the test from
+behaviour (INV-TEST-003). Retiring it alone would drop the counted 0022
+negative total below its standing three.
+
+**Revision.** On operator order XS-OD-2
+(`coord/verdicts/OPERATOR-DECISION-XUNIT-2026-09-28.md`) and the standing
+negatives rule
+(`coord/verdicts/OPERATOR-DECISION-NEGATIVES-STANDING-2026-09-27.md`):
+
+1. `N05Cycle.hs` and `OPT` are archived byte-identical under
+   `oracle/0000/evidence/2026-09-30-xstatics-n05cycle-retired/`, with the
+   retired refusal texts, the native harness, and the capture record.
+2. `N05Cycle` is admitted as a positive: native `-O0`/`-O1` captured
+   through `scripts/goal0022_expected.py`'s `native_output` into
+   `oracle/0022/expected/N05Cycle-O0.out` / `-O1.out` (`6` at both
+   levels, ARGS `5`); `N05CycleAdmitted` reads those files. §13's
+   protection of Goal 0022's expected outputs is amended exactly by
+   these two added files; the corpus program itself is untouched.
+3. NEW counted cyclic-constructor negative **Q18**: a genuine
+   cross-module constructor cycle (D ↔ E via `E.hs-boot`), which stays
+   refused per XS-OD-2 (SCC-D3). The pinned oracle builds and runs it
+   (`7` at both levels); the JVM refuses it at link (rc 3, empty
+   stdout) at both levels. The older tampered-manifest SCC-D3 case
+   keeps running uncounted.
+4. The counted 0022 negative total stays **3** (N03Foreign, N04Base,
+   Q18), enforced in one check by `StandingNegativeTotal`. The §7.3
+   Goal 0005 floor stays **24** (unchanged from Revision 8); no 0005
+   corpus or EXPECT file is touched.
+5. Acceptance criteria are unchanged.
+
+**Measured effect.** `Refusals` (N03/N04 at their OPT levels),
+`N05CycleAdmitted` (JVM output equals the captured `6` at both levels),
+`GenuineCrossModuleCycle` (native `7`/`7`, JVM rc 3 + diagnostic +
+empty stdout at both levels), and `StandingNegativeTotal` (2 + 1 = 3)
+all pass; `goal0005-negative` still passes with the floor at 24.

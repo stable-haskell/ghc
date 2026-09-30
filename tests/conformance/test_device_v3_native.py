@@ -716,6 +716,7 @@ class WriteDifferential(DifferentialBase):
                 total += os.write(w, chunk)
         except BlockingIOError:
             pass
+        assert total >= free, f"pipe too small: {total} < {free}"
         got = b""
         while len(got) < free:
             piece = os.read(r, free - len(got))
@@ -795,13 +796,24 @@ class WriteDifferential(DifferentialBase):
         # write(2)); n > PIPE_BUF may land a prefix. The byte-wise tip
         # wrote a 100-byte prefix where C writes nothing; the worker owns
         # one FileChannel.write per call again. PIPE_BUF is host-valued.
+        # DV6-6: Linux accounts pipe space in page slots: draining a
+        # partial page frees no slot, so the old sub-page prefix wants
+        # ((300, 200), (100, pipebuf + 100)) fail natively on Linux with
+        # -1/EAGAIN (confirmed on Linux: pipebuf 4096, pagesz 4096). The
+        # prefix cases therefore drain whole host pages, which frees
+        # exactly that many bytes on both byte accounting (Darwin) and
+        # page-slot accounting (Linux); the wants derive from the host
+        # page size. The failure cases keep sub-page drains: on Linux no
+        # slot frees (still full), on Darwin 100 bytes free, and both
+        # answer -1/EAGAIN for n <= PIPE_BUF either way.
         pipebuf = self.pipe_buf()
+        pagesz = os.sysconf("SC_PAGE_SIZE")
         cases = [
             # (free, n, want_ret, want_errno, want_new_len)
             (100, 200, -1, host_errno.EAGAIN, 0),
             (100, pipebuf, -1, host_errno.EAGAIN, 0),
-            (300, 200, 200, 0, 200),
-            (100, pipebuf + 100, 100, 0, 100),
+            (2 * pagesz, pagesz, pagesz, 0, pagesz),
+            (pagesz, pagesz + 100, pagesz, 0, pagesz),
         ]
         for free, n, want_ret, want_err, want_new in cases:
             with self.subTest(free=free, n=n, pipebuf=pipebuf):

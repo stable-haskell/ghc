@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 386. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 389. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -511,14 +511,14 @@ Rows: 765. Implemented: 386. CanFail: 112. can_fail_warning: 190. Target-defined
 | 502 | `fetchNandIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 503 | `fetchOrIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 504 | `fetchXorIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 505 | `plusAddr#` | `Addr#, Int#` | `Addr#` | N | — | NoEffect | N | N | Addr# |
+| 505 | `plusAddr#` | `Addr#, Int#` | `Addr#` | N | — | NoEffect | N | Y | Addr# |
 | 506 | `minusAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 507 | `remAddr#` | `Addr#, Int#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 508 | `addr2Int#` | `Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 509 | `int2Addr#` | `Int#` | `Addr#` | N | — | NoEffect | N | N | Addr# |
 | 510 | `gtAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 511 | `geAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
-| 512 | `eqAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
+| 512 | `eqAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
 | 513 | `neAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 514 | `ltAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 515 | `leAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
@@ -553,7 +553,7 @@ Rows: 765. Implemented: 386. CanFail: 112. can_fail_warning: 190. Target-defined
 | 544 | `indexWord8OffAddrAsInt64#` | `Addr#, Int#` | `Int64#` | Y | — | CanFail | N | N | Addr# |
 | 545 | `indexWord8OffAddrAsWord64#` | `Addr#, Int#` | `Word64#` | Y | — | CanFail | N | N | Addr# |
 | 546 | `readCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 548 | `readIntOffAddr#` | `Addr#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 549 | `readWordOffAddr#` | `Addr#, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 550 | `readAddrOffAddr#` | `Addr#, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |

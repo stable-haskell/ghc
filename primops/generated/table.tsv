@@ -503,14 +503,14 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 502	FetchNandByteArrayOp_Int	fetchNandIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
 503	FetchOrByteArrayOp_Int	fetchOrIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
 504	FetchXorByteArrayOp_Int	fetchXorIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
-505	AddrAddOp	plusAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Addr#"]	false		NoEffect	false	false	[]	Addr# -> Int# -> Addr#
+505	AddrAddOp	plusAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Addr#"]	false		NoEffect	false	true	[]	Addr# -> Int# -> Addr#
 506	AddrSubOp	minusAddr#	GenPrimOp	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 507	AddrRemOp	remAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Int# -> Int#
 508	AddrToIntOp	addr2Int#	GenPrimOp	Addr#	["Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Int#
 509	IntToAddrOp	int2Addr#	GenPrimOp	Addr#	["Int#"]	["Addr#"]	false		NoEffect	false	false	[]	Int# -> Addr#
 510	AddrGtOp	gtAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 511	AddrGeOp	geAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-512	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+512	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 513	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
@@ -545,7 +545,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 544	IndexOffAddrOp_Word8AsInt64	indexWord8OffAddrAsInt64#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int64#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Int64#
 545	IndexOffAddrOp_Word8AsWord64	indexWord8OffAddrAsWord64#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word64#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Word64#
 546	ReadOffAddrOp_Char	readCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
-547	ReadOffAddrOp_WideChar	readWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
+547	ReadOffAddrOp_WideChar	readWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
 548	ReadOffAddrOp_Int	readIntOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Int# #)
 549	ReadOffAddrOp_Word	readWordOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Word# #)
 550	ReadOffAddrOp_Addr	readAddrOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Addr#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Addr# #)

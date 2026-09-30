@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Linker.java
++++ b/jvm/rts/src/ghcjvm/rts/Linker.java
+@@ -579,7 +579,8 @@
+       for (String m : group) {
+         Thunk holder = holders.get(m);
+-        holder.publish(staticValues.get(m));
++        // MUTANT: xs-wrong-member-publish - each holder gets another member's Con (q11).
++        holder.publish(staticValues.get(group.get(group.size() - 1 - group.indexOf(m))));
+         if (holder.stateAcquire() != Thunk.INDIRECTION || !(holder.payload() instanceof Con)) {
+           throw new Refused("link holder for " + prettyKey(m) + " was not published to a constructor");
+         }

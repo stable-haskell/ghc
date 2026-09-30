@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/Linker.java
++++ b/jvm/rts/src/ghcjvm/rts/Linker.java
+@@ -556,8 +556,5 @@
+       for (OwnCaf o : p.ownCafs()) {
+         Object resident = cafCell("own CAF slot " + prettyKey(o.key()), module, o.key(), o.label());
+-        Object current = p.statics()[o.index()];
+-        if (current != resident) {
+-          throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
+-        }
+-        p.statics()[o.index()] = resident;
++        // MUTANT: xs-owncaf-second-cell - assert bypassed, fresh Thunk replaces the resident (m3 XR-7).
++        p.statics()[o.index()] = new Thunk(ownerInfo("m3", module, o.key(), o.label()));
+       }

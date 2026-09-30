@@ -187,13 +187,18 @@ class PrimopTableTests(unittest.TestCase):
                 gen.candidate_sources = original  # type: ignore[assignment]
 
     def test_vector_bytearray_rows_not_marked_implemented(self) -> None:
-        """AR-6 / AS-5: name collision must not flag Vec*ByteArrayOp rows."""
+        """AR-6 / AS-5: name collision must not flag Vec*ByteArrayOp rows.
+
+        D9 (SG4-5): routed through the LIVE overlay (the tree's implemented
+        set), not a handmade three-name set.
+        """
         pin = json.loads(PIN.read_text(encoding="utf-8"))
         source = gen.resolve_source(pin, require=True)
         assert source is not None
         text = source.read_text(encoding="utf-8")
-        colliding = {"indexArray#", "readArray#", "writeArray#"}
-        rows = gen.parse_primops(text, target_defined=set(), implemented=colliding)
+        rows = gen.parse_primops(
+            text, target_defined=set(), implemented=gen.load_implemented()
+        )
         by_internal = {r.internal_name: r for r in rows}
         for internal in (
             "IndexArrayOp",
@@ -215,6 +220,32 @@ class PrimopTableTests(unittest.TestCase):
         vector_impl = [r for r in rows if r.implemented and gen.is_vector_row(r.vector)]
         self.assertEqual(vector_impl, [])
 
+    def test_vector_trap_bites_when_guard_removed(self) -> None:
+        """D9/SG4-5 discrimination: with the vector guard disabled, the trap
+        above goes red (single-hunk monkeypatch, restored after)."""
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
+        source = gen.resolve_source(pin, require=True)
+        assert source is not None
+        text = source.read_text(encoding="utf-8")
+        original = gen.is_vector_row
+        gen.is_vector_row = lambda vector: False  # type: ignore[assignment]
+        try:
+            rows = gen.parse_primops(
+                text, target_defined=set(), implemented=gen.load_implemented()
+            )
+            by_internal = {r.internal_name: r for r in rows}
+            self.assertTrue(
+                by_internal["VecIndexByteArrayOp"].implemented,
+                "mutant must flip the Vec flag",
+            )
+            with self.assertRaises(AssertionError):
+                self.assertFalse(
+                    by_internal["VecIndexByteArrayOp"].implemented,
+                    "trap must bite when the guard is removed",
+                )
+        finally:
+            gen.is_vector_row = original  # type: ignore[assignment]
+
     def test_implemented_count_matches_names_file(self) -> None:
         names = [
             ln.strip()
@@ -223,9 +254,11 @@ class PrimopTableTests(unittest.TestCase):
             .splitlines()
             if ln.strip()
         ]
-        self.assertEqual(len(names), gen.IMPLEMENTED_COUNT)
-        self.assertEqual(len(names), 386)
-        self.assertEqual(len(set(names)), 386)
+        # D1 (SG4-4): the expectation is derived from the baseline plus
+        # family claims, never a per-WP literal.
+        expected = gen.IMPLEMENTED_COUNT
+        self.assertEqual(len(names), expected)
+        self.assertEqual(len(set(names)), expected)
 
 
 if __name__ == "__main__":

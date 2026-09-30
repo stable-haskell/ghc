@@ -11,13 +11,15 @@ import java.io.IOException;
  * <p>Copies {@code count} bytes from a STATIC {@link Addr} to
  * {@link FileDescriptor#out} when the file descriptor is 1. Returns that count
  * as {@code Int#}. Success records errno 0. A non-static address, a descriptor
- * other than 1, or a count past the payload is a loud fault. This is not a
+ * other than 1, or a count past the terminator is a loud fault. This is not a
  * character encoding and it does not print through the launcher's decimal path.
  *
  * <p>The address's token offset is honoured (H2a fix H2-1): the bytes copied
  * are the suffix visible at the address, as native {@code write(2)} from
- * {@code plusAddr# lit n#} writes the suffix. A count past the remaining
- * suffix, or a token outside {@code [0, len]}, is a loud fault.
+ * {@code plusAddr# lit n#} writes the suffix. H2F-1: the count may include
+ * the NUL terminator (count == suffix length + 1 emits {@code 0x00} as the
+ * last byte, as native {@code write(1, p+3, 3)} yields {@code 6c 6f 00});
+ * one past the terminator, or a token outside {@code [0, len]}, refuses.
  */
 public final class FdWrite {
   private FdWrite() {}
@@ -50,15 +52,24 @@ public final class FdWrite {
       throw fault("write address is not a STATIC Addr");
     }
     // The suffix visible at the address's token offset; an out-of-range
-    // token refuses here, before any byte is written.
-    byte[] payload = a.staticPayload();
-    if (Long.compareUnsigned(count, payload.length) > 0) {
-      throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + payload.length);
+    // token refuses here, before any byte is written. H2F-1: the count
+    // may include the NUL terminator (suffix length + 1 emits 0x00);
+    // one past the terminator refuses. staticPayload stays the exact
+    // suffix (H0/H1 pin); the terminator is appended here only.
+    byte[] suffix = a.staticPayload();
+    long limit = (long) suffix.length + 1L;
+    if (Long.compareUnsigned(count, limit) > 0) {
+      throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + suffix.length);
     }
     int n = (int) count;
     try {
       synchronized (OUT) {
-        OUT.write(payload, 0, n);
+        if (n == suffix.length + 1) {
+          OUT.write(suffix, 0, suffix.length);
+          OUT.write(0);
+        } else {
+          OUT.write(suffix, 0, n);
+        }
         errno = 0;
       }
     } catch (IOException ex) {

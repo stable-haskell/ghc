@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "AddrEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "eqaddr",
+  "java_class": "EqAddrFamily",
+  "schema_version": 1
+}
