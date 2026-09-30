@@ -1,22 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
-import static java.lang.constant.ConstantDescs.CD_Double;
-import static java.lang.constant.ConstantDescs.CD_Long;
-import static java.lang.constant.ConstantDescs.CD_Float;
-import static java.lang.constant.ConstantDescs.CD_Object;
-import static java.lang.constant.ConstantDescs.CD_String;
-import static java.lang.constant.ConstantDescs.CD_double;
-import static java.lang.constant.ConstantDescs.CD_float;
-import static java.lang.constant.ConstantDescs.CD_int;
-import static java.lang.constant.ConstantDescs.CD_long;
-import static java.lang.constant.ConstantDescs.CD_void;
-
 import ghcjvm.compiler.Jstg.Rep;
 import java.lang.classfile.CodeBuilder;
-import java.lang.classfile.Label;
-import java.lang.constant.ClassDesc;
-import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -25,7 +11,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
 
 /**
  * The primops of the Goal 0022 subset and their bytecode.
@@ -48,6 +33,10 @@ import java.util.function.Consumer;
  * table. W1.12 adds the Array#/SmallArray# family (reference payloads +
  * {@code State#} void). Emitter slot arrays omit void positions
  * ({@link Spec#argSlots()} / {@link Spec#resultSlots()}).
+ *
+ * <p>SPEC-GEN S2b (R2): the emitters live in one Java class per family
+ * ({@link PrimopFamilySpi}); this file keeps the {@code Spec} record, the
+ * shapes (name/arity/reps), the lookup API and the digest.
  */
 public final class Primops {
   private Primops() {}
@@ -206,7 +195,6 @@ public final class Primops {
       "writeTVar#",
       "readTVarIO#");
 
-
   /** True for the W1.10 exception-family production rows. */
   public static boolean isExceptionFamily(String name) {
     return EXCEPTION_FAMILY.contains(name);
@@ -301,15 +289,6 @@ public final class Primops {
 
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
-  private static final MethodTypeDesc JJ_J = MethodTypeDesc.of(CD_long, CD_long, CD_long);
-  private static final MethodTypeDesc JJ_I = MethodTypeDesc.of(CD_int, CD_long, CD_long);
-  private static final MethodTypeDesc J_D = MethodTypeDesc.of(CD_double, CD_long);
-  private static final MethodTypeDesc D_J = MethodTypeDesc.of(CD_long, CD_double);
-  private static final MethodTypeDesc D_D = MethodTypeDesc.of(CD_double, CD_double);
-  private static final MethodTypeDesc I_F = MethodTypeDesc.of(CD_float, CD_int);
-  private static final MethodTypeDesc F_I = MethodTypeDesc.of(CD_int, CD_float);
-  private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
-
   public static boolean supported(String name) {
     return SPECS.containsKey(name);
   }
@@ -380,210 +359,48 @@ public final class Primops {
     SPECS.remove(name);
   }
 
-  private static void binary(String name, Rep t, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, List.of(t, t), List.of(t), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      op.accept(cb);
-      cb.lstore(r[0]);
-    }));
+  /**
+   * Look up the owning family's emitter, failing fast on a missing name so a
+   * shape/emitter skew breaks {@code Primops} initialisation loudly.
+   */
+  private static Emitter need(Map<String, Emitter> e, String name) {
+    Emitter out = e.get(name);
+    if (out == null) {
+      throw new IllegalStateException("missing emitter for " + name);
+    }
+    return out;
   }
 
-  private static void unary(String name, Rep t, Consumer<CodeBuilder> op) {
-    unary(name, t, t, op);
+  private static void binarySpec(Map<String, Emitter> e, String name, Rep t) {
+    SPECS.put(name, new Spec(2, 1, List.of(t, t), List.of(t), need(e, name)));
   }
 
-  private static void unary(String name, Rep in, Rep out, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(1, 1, List.of(in), List.of(out), (cb, a, r) -> {
-      cb.lload(a[0]);
-      op.accept(cb);
-      cb.lstore(r[0]);
-    }));
+  private static void unarySpec(Map<String, Emitter> e, String name, Rep t) {
+    unarySpec(e, name, t, t);
+  }
+
+  private static void unarySpec(Map<String, Emitter> e, String name, Rep in, Rep out) {
+    SPECS.put(name, new Spec(1, 1, List.of(in), List.of(out), need(e, name)));
   }
 
   /** Shift: the count is {@code Int#}; the JVM takes an int. */
-  private static void shift(String name, Rep value, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, List.of(value, Rep.INT), List.of(value), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.l2i();
-      op.accept(cb);
-      cb.lstore(r[0]);
-    }));
+  private static void shiftSpec(Map<String, Emitter> e, String name, Rep value) {
+    SPECS.put(name, new Spec(2, 1, List.of(value, Rep.INT), List.of(value), need(e, name)));
   }
 
-  /** Leaves an int on the stack that the comparison's branch tests. */
-  @FunctionalInterface
-  private interface Loader {
-    void load(CodeBuilder cb, int[] args);
+  /** A comparison yielding Int# 1 or 0. */
+  private static void compareSpec(Map<String, Emitter> e, String name, Rep arg) {
+    SPECS.put(name, new Spec(2, 1, List.of(arg, arg), List.of(Rep.INT), need(e, name)));
   }
 
-  @FunctionalInterface
-  private interface BranchOp {
-    void jump(CodeBuilder cb, Label target);
+  private static void doubleBinarySpec(Map<String, Emitter> e, String name) {
+    SPECS.put(name, new Spec(2, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, name)));
   }
 
-  /** A comparison yielding Int# 1 when {@code branch} jumps and 0 otherwise. */
-  private static void compare(String name, Rep arg, Loader load, BranchOp branch) {
-    SPECS.put(name, new Spec(2, 1, List.of(arg, arg), List.of(Rep.INT), (cb, a, r) -> {
-      Label yes = cb.newLabel();
-      Label done = cb.newLabel();
-      load.load(cb, a);
-      branch.jump(cb, yes);
-      cb.lconst_0();
-      cb.goto_(done);
-      cb.labelBinding(yes);
-      cb.lconst_1();
-      cb.labelBinding(done);
-      cb.lstore(r[0]);
-    }));
-  }
-
-  private static void signedCompare(String name, Rep arg, BranchOp branch) {
-    compare(name, arg, (cb, a) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.lcmp();
-    }, branch);
-  }
-
-  private static void unsignedCompare(String name, Rep arg, BranchOp branch) {
-    compare(name, arg, (cb, a) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Long, "compareUnsigned", JJ_I);
-    }, branch);
-  }
-
-  /** {@code nanIsGreater} picks dcmpg, so an unordered result fails a less-than test. */
-  private static void doubleCompare(String name, boolean nanIsGreater, BranchOp branch) {
-    compare(name, Rep.DOUBLE, (cb, a) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      if (nanIsGreater) {
-        cb.dcmpg();
-      } else {
-        cb.dcmpl();
-      }
-    }, branch);
-  }
-
-  private static void doubleBinary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, List.of(Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      op.accept(cb);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
-      cb.lstore(r[0]);
-    }));
-  }
-
-  /** Re-establishes the canonical form of a {@code bits}-wide value on the stack. */
-  private static void narrow(CodeBuilder cb, int bits, boolean signed) {
-    if (bits == 64) {
-      return;
-    }
-    if (signed) {
-      cb.bipush(64 - bits);
-      cb.lshl();
-      cb.bipush(64 - bits);
-      cb.lshr();
-    } else {
-      cb.ldc((1L << bits) - 1);
-      cb.land();
-    }
-  }
-
-  /** {@code op}, then the canonical form of its {@code bits}-wide result. */
-  private static Consumer<CodeBuilder> narrowed(Consumer<CodeBuilder> op, int bits, boolean signed) {
-    return op.andThen(cb -> narrow(cb, bits, signed));
-  }
-
-  private static void order(String name, Rep arg, BranchOp branch, boolean unsigned) {
-    if (unsigned) {
-      unsignedCompare(name, arg, branch);
-    } else {
-      signedCompare(name, arg, branch);
-    }
-  }
-
-  private static void loadFloat(CodeBuilder cb, int slot) {
-    cb.lload(slot);
-    cb.l2i();
-    cb.invokestatic(CD_Float, "intBitsToFloat", I_F);
-  }
-
-  private static void storeFloat(CodeBuilder cb, int slot) {
-    cb.invokestatic(CD_Float, "floatToRawIntBits", F_I);
-    cb.i2l();
-    cb.ldc(0xFFFF_FFFFL);
-    cb.land();
-    cb.lstore(slot);
-  }
-
-  private static void floatBinary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, List.of(Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), (cb, a, r) -> {
-      loadFloat(cb, a[0]);
-      loadFloat(cb, a[1]);
-      op.accept(cb);
-      storeFloat(cb, r[0]);
-    }));
-  }
-
-  /** As {@link #doubleCompare}, with fcmpg and fcmpl. */
-  private static void floatCompare(String name, boolean nanIsGreater, BranchOp branch) {
-    compare(name, Rep.FLOAT, (cb, a) -> {
-      loadFloat(cb, a[0]);
-      loadFloat(cb, a[1]);
-      if (nanIsGreater) {
-        cb.fcmpg();
-      } else {
-        cb.fcmpl();
-      }
-    }, branch);
-  }
-
-  /**
-   * Converts an unsigned 64-bit word to the nearest float or double. A word
-   * with its high bit set is halved with its low bit kept as a sticky bit,
-   * converted, and doubled, which rounds as a direct conversion would.
-   */
-  private static void unsignedToFloating(CodeBuilder cb, int slot, boolean toDouble) {
-    Label high = cb.newLabel();
-    Label done = cb.newLabel();
-    cb.lload(slot);
-    cb.lconst_0();
-    cb.lcmp();
-    cb.iflt(high);
-    cb.lload(slot);
-    if (toDouble) {
-      cb.l2d();
-    } else {
-      cb.l2f();
-    }
-    cb.goto_(done);
-    cb.labelBinding(high);
-    cb.lload(slot);
-    cb.iconst_1();
-    cb.lushr();
-    cb.lload(slot);
-    cb.lconst_1();
-    cb.land();
-    cb.lor();
-    if (toDouble) {
-      cb.l2d();
-      cb.ldc(2.0d);
-      cb.dmul();
-    } else {
-      cb.l2f();
-      cb.ldc(2.0f);
-      cb.fmul();
-    }
-    cb.labelBinding(done);
+  private static void floatBinarySpec(Map<String, Emitter> e, String name) {
+    SPECS.put(name, new Spec(2, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(e, name)));
   }
 
   private static Rep sizedRep(int bits, boolean signed) {
@@ -597,255 +414,181 @@ public final class Primops {
   }
 
   /**
-   * One width of the sized integer primops, named as GHC 9.14 names them:
-   * {@code IntN#} when {@code signed}, otherwise {@code WordN#}.
+   * One width of the sized integer {@code Spec} shapes, named as GHC 9.14
+   * names them. Mirrors {@code SizedFamily} (which owns the emitters);
+   * {@link #need} fails fast if the two skew.
    */
-  private static void sized(int bits, boolean signed) {
+  private static void sizedSpecs(Map<String, Emitter> e, int bits, boolean signed) {
     String base = signed ? "Int" : "Word";
     String type = base + bits;
     String lower = signed ? "int" : "word";
     Rep t = sizedRep(bits, signed);
     Rep other = sizedRep(bits, !signed);
     Rep wide = signed ? Rep.INT : Rep.WORD;
-    binary("plus" + type + "#", t, narrowed(CodeBuilder::ladd, bits, signed));
-    binary("sub" + type + "#", t, narrowed(CodeBuilder::lsub, bits, signed));
-    binary("times" + type + "#", t, narrowed(CodeBuilder::lmul, bits, signed));
+    binarySpec(e, "plus" + type + "#", t);
+    binarySpec(e, "sub" + type + "#", t);
+    binarySpec(e, "times" + type + "#", t);
     if (signed) {
-      binary("quot" + type + "#", t, narrowed(CodeBuilder::ldiv, bits, true));
-      binary("rem" + type + "#", t, narrowed(CodeBuilder::lrem, bits, true));
-      unary("negate" + type + "#", t, narrowed(CodeBuilder::lneg, bits, true));
+      binarySpec(e, "quot" + type + "#", t);
+      binarySpec(e, "rem" + type + "#", t);
+      unarySpec(e, "negate" + type + "#", t);
     } else if (bits == 64) {
-      binary("quotWord64#", t, cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
-      binary("remWord64#", t, cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
+      binarySpec(e, "quotWord64#", t);
+      binarySpec(e, "remWord64#", t);
     } else {
       // Zero-extended operands are non-negative, so signed division is exact.
-      binary("quot" + type + "#", t, CodeBuilder::ldiv);
-      binary("rem" + type + "#", t, CodeBuilder::lrem);
+      binarySpec(e, "quot" + type + "#", t);
+      binarySpec(e, "rem" + type + "#", t);
     }
     if (bits == 64) {
       String prefix = signed ? "uncheckedIShift" : "uncheckedShift";
-      shift(prefix + "L64#", t, CodeBuilder::lshl);
-      shift(prefix + "RL64#", t, CodeBuilder::lushr);
+      shiftSpec(e, prefix + "L64#", t);
+      shiftSpec(e, prefix + "RL64#", t);
       if (signed) {
-        shift(prefix + "RA64#", t, CodeBuilder::lshr);
+        shiftSpec(e, prefix + "RA64#", t);
       } else {
-        binary("and64#", t, CodeBuilder::land);
-        binary("or64#", t, CodeBuilder::lor);
-        binary("xor64#", t, CodeBuilder::lxor);
-        unary("not64#", t, cb -> {
-          cb.ldc(-1L);
-          cb.lxor();
-        });
+        binarySpec(e, "and64#", t);
+        binarySpec(e, "or64#", t);
+        binarySpec(e, "xor64#", t);
+        unarySpec(e, "not64#", t);
       }
     } else if (signed) {
-      shift("uncheckedShiftL" + type + "#", t, narrowed(CodeBuilder::lshl, bits, true));
-      shift("uncheckedShiftRA" + type + "#", t, CodeBuilder::lshr);
+      shiftSpec(e, "uncheckedShiftL" + type + "#", t);
+      shiftSpec(e, "uncheckedShiftRA" + type + "#", t);
       // A logical shift sees the N-bit pattern: zero-extend, shift, sign-extend.
-      SPECS.put("uncheckedShiftRL" + type + "#", new Spec(2, 1, List.of(t, Rep.INT), List.of(t), (cb, a, r) -> {
-        cb.lload(a[0]);
-        narrow(cb, bits, false);
-        cb.lload(a[1]);
-        cb.l2i();
-        cb.lushr();
-        narrow(cb, bits, true);
-        cb.lstore(r[0]);
-      }));
+      SPECS.put("uncheckedShiftRL" + type + "#", new Spec(2, 1,
+          List.of(t, Rep.INT), List.of(t), need(e, "uncheckedShiftRL" + type + "#")));
     } else {
-      shift("uncheckedShiftL" + type + "#", t, narrowed(CodeBuilder::lshl, bits, false));
-      shift("uncheckedShiftRL" + type + "#", t, CodeBuilder::lushr);
-      binary("and" + type + "#", t, CodeBuilder::land);
-      binary("or" + type + "#", t, CodeBuilder::lor);
-      binary("xor" + type + "#", t, CodeBuilder::lxor);
-      unary("not" + type + "#", t, narrowed(cb -> {
-        cb.ldc(-1L);
-        cb.lxor();
-      }, bits, false));
+      shiftSpec(e, "uncheckedShiftL" + type + "#", t);
+      shiftSpec(e, "uncheckedShiftRL" + type + "#", t);
+      binarySpec(e, "and" + type + "#", t);
+      binarySpec(e, "or" + type + "#", t);
+      binarySpec(e, "xor" + type + "#", t);
+      unarySpec(e, "not" + type + "#", t);
     }
     // Canonical IntN# order as signed longs, and so do zero-extended WordN# below 64 bits.
-    boolean unsigned = !signed && bits == 64;
-    signedCompare("eq" + type + "#", t, CodeBuilder::ifeq);
-    signedCompare("ne" + type + "#", t, CodeBuilder::ifne);
-    order("lt" + type + "#", t, CodeBuilder::iflt, unsigned);
-    order("le" + type + "#", t, CodeBuilder::ifle, unsigned);
-    order("gt" + type + "#", t, CodeBuilder::ifgt, unsigned);
-    order("ge" + type + "#", t, CodeBuilder::ifge, unsigned);
-    unary(lower + "To" + type + "#", wide, t, narrowed(cb -> {}, bits, signed));
-    unary(lower + bits + "To" + base + "#", t, wide, cb -> {});
-    unary(lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", t, other, narrowed(cb -> {}, bits, !signed));
+    compareSpec(e, "eq" + type + "#", t);
+    compareSpec(e, "ne" + type + "#", t);
+    compareSpec(e, "lt" + type + "#", t);
+    compareSpec(e, "le" + type + "#", t);
+    compareSpec(e, "gt" + type + "#", t);
+    compareSpec(e, "ge" + type + "#", t);
+    unarySpec(e, lower + "To" + type + "#", wide, t);
+    unarySpec(e, lower + bits + "To" + base + "#", t, wide);
+    unarySpec(e, lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", t, other);
     if (bits < 64) {
       // GHC / W0.5: narrowNInt# :: Int# -> Int# (and Word# -> Word#); result stays wide.
-      unary("narrow" + bits + base + "#", wide, wide, narrowed(cb -> {}, bits, signed));
+      unarySpec(e, "narrow" + bits + base + "#", wide, wide);
     }
   }
 
   static {
+    Map<String, Emitter> intEmitters = new IntFamily().emitters();
+    Map<String, Emitter> wordEmitters = new WordFamily().emitters();
+    Map<String, Emitter> charEmitters = new CharFamily().emitters();
+    Map<String, Emitter> doubleEmitters = new DoubleFamily().emitters();
+    Map<String, Emitter> floatEmitters = new FloatFamily().emitters();
+    Map<String, Emitter> sizedEmitters = new SizedFamily().emitters();
     // Int#
-    binary("+#", Rep.INT, CodeBuilder::ladd);
-    binary("-#", Rep.INT, CodeBuilder::lsub);
-    binary("*#", Rep.INT, CodeBuilder::lmul);
-    binary("quotInt#", Rep.INT, CodeBuilder::ldiv);
-    binary("remInt#", Rep.INT, CodeBuilder::lrem);
-    binary("andI#", Rep.INT, CodeBuilder::land);
-    binary("orI#", Rep.INT, CodeBuilder::lor);
-    binary("xorI#", Rep.INT, CodeBuilder::lxor);
-    unary("negateInt#", Rep.INT, CodeBuilder::lneg);
-    unary("notI#", Rep.INT, cb -> {
-      cb.ldc(-1L);
-      cb.lxor();
-    });
-    shift("uncheckedIShiftL#", Rep.INT, CodeBuilder::lshl);
-    shift("uncheckedIShiftRA#", Rep.INT, CodeBuilder::lshr);
-    shift("uncheckedIShiftRL#", Rep.INT, CodeBuilder::lushr);
-    signedCompare("==#", Rep.INT, CodeBuilder::ifeq);
-    signedCompare("/=#", Rep.INT, CodeBuilder::ifne);
-    signedCompare("<#", Rep.INT, CodeBuilder::iflt);
-    signedCompare("<=#", Rep.INT, CodeBuilder::ifle);
-    signedCompare(">#", Rep.INT, CodeBuilder::ifgt);
-    signedCompare(">=#", Rep.INT, CodeBuilder::ifge);
-    SPECS.put("quotRemInt#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.ldiv();
-      cb.lstore(r[0]);
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.lrem();
-      cb.lstore(r[1]);
-    }));
+    binarySpec(intEmitters, "+#", Rep.INT);
+    binarySpec(intEmitters, "-#", Rep.INT);
+    binarySpec(intEmitters, "*#", Rep.INT);
+    binarySpec(intEmitters, "quotInt#", Rep.INT);
+    binarySpec(intEmitters, "remInt#", Rep.INT);
+    binarySpec(intEmitters, "andI#", Rep.INT);
+    binarySpec(intEmitters, "orI#", Rep.INT);
+    binarySpec(intEmitters, "xorI#", Rep.INT);
+    unarySpec(intEmitters, "negateInt#", Rep.INT);
+    unarySpec(intEmitters, "notI#", Rep.INT);
+    shiftSpec(intEmitters, "uncheckedIShiftL#", Rep.INT);
+    shiftSpec(intEmitters, "uncheckedIShiftRA#", Rep.INT);
+    shiftSpec(intEmitters, "uncheckedIShiftRL#", Rep.INT);
+    compareSpec(intEmitters, "==#", Rep.INT);
+    compareSpec(intEmitters, "/=#", Rep.INT);
+    compareSpec(intEmitters, "<#", Rep.INT);
+    compareSpec(intEmitters, "<=#", Rep.INT);
+    compareSpec(intEmitters, ">#", Rep.INT);
+    compareSpec(intEmitters, ">=#", Rep.INT);
+    SPECS.put("quotRemInt#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "quotRemInt#")));
 
     // Word#
-    binary("plusWord#", Rep.WORD, CodeBuilder::ladd);
-    binary("minusWord#", Rep.WORD, CodeBuilder::lsub);
-    binary("timesWord#", Rep.WORD, CodeBuilder::lmul);
-    binary("quotWord#", Rep.WORD, cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
-    binary("remWord#", Rep.WORD, cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
-    binary("and#", Rep.WORD, CodeBuilder::land);
-    binary("or#", Rep.WORD, CodeBuilder::lor);
-    binary("xor#", Rep.WORD, CodeBuilder::lxor);
-    unary("not#", Rep.WORD, cb -> {
-      cb.ldc(-1L);
-      cb.lxor();
-    });
-    shift("uncheckedShiftL#", Rep.WORD, CodeBuilder::lshl);
-    shift("uncheckedShiftRL#", Rep.WORD, CodeBuilder::lushr);
-    signedCompare("eqWord#", Rep.WORD, CodeBuilder::ifeq);
-    signedCompare("neWord#", Rep.WORD, CodeBuilder::ifne);
-    unsignedCompare("ltWord#", Rep.WORD, CodeBuilder::iflt);
-    unsignedCompare("leWord#", Rep.WORD, CodeBuilder::ifle);
-    unsignedCompare("gtWord#", Rep.WORD, CodeBuilder::ifgt);
-    unsignedCompare("geWord#", Rep.WORD, CodeBuilder::ifge);
-    SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Long, "divideUnsigned", JJ_J);
-      cb.lstore(r[0]);
-      cb.lload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J);
-      cb.lstore(r[1]);
-    }));
+    binarySpec(wordEmitters, "plusWord#", Rep.WORD);
+    binarySpec(wordEmitters, "minusWord#", Rep.WORD);
+    binarySpec(wordEmitters, "timesWord#", Rep.WORD);
+    binarySpec(wordEmitters, "quotWord#", Rep.WORD);
+    binarySpec(wordEmitters, "remWord#", Rep.WORD);
+    binarySpec(wordEmitters, "and#", Rep.WORD);
+    binarySpec(wordEmitters, "or#", Rep.WORD);
+    binarySpec(wordEmitters, "xor#", Rep.WORD);
+    unarySpec(wordEmitters, "not#", Rep.WORD);
+    shiftSpec(wordEmitters, "uncheckedShiftL#", Rep.WORD);
+    shiftSpec(wordEmitters, "uncheckedShiftRL#", Rep.WORD);
+    compareSpec(wordEmitters, "eqWord#", Rep.WORD);
+    compareSpec(wordEmitters, "neWord#", Rep.WORD);
+    compareSpec(wordEmitters, "ltWord#", Rep.WORD);
+    compareSpec(wordEmitters, "leWord#", Rep.WORD);
+    compareSpec(wordEmitters, "gtWord#", Rep.WORD);
+    compareSpec(wordEmitters, "geWord#", Rep.WORD);
+    SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
 
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
     // range-check, and GHC orders Char# unsigned (StgToCmm/Prim.hs: MO_U_Lt,
     // MO_U_Le, MO_U_Gt, MO_U_Ge), so a Char# with its top bit set sorts above
     // every code point. Spec uses WORD for Char# (no separate Char Rep yet).
-    unary("int2Word#", Rep.INT, Rep.WORD, cb -> {});
-    unary("word2Int#", Rep.WORD, Rep.INT, cb -> {});
-    unary("chr#", Rep.INT, Rep.WORD, cb -> {});
-    unary("ord#", Rep.WORD, Rep.INT, cb -> {});
-    signedCompare("eqChar#", Rep.WORD, CodeBuilder::ifeq);
-    signedCompare("neChar#", Rep.WORD, CodeBuilder::ifne);
-    unsignedCompare("ltChar#", Rep.WORD, CodeBuilder::iflt);
-    unsignedCompare("leChar#", Rep.WORD, CodeBuilder::ifle);
-    unsignedCompare("gtChar#", Rep.WORD, CodeBuilder::ifgt);
-    unsignedCompare("geChar#", Rep.WORD, CodeBuilder::ifge);
+    unarySpec(intEmitters, "int2Word#", Rep.INT, Rep.WORD);
+    unarySpec(wordEmitters, "word2Int#", Rep.WORD, Rep.INT);
+    unarySpec(intEmitters, "chr#", Rep.INT, Rep.WORD);
+    unarySpec(charEmitters, "ord#", Rep.WORD, Rep.INT);
+    compareSpec(charEmitters, "eqChar#", Rep.WORD);
+    compareSpec(charEmitters, "neChar#", Rep.WORD);
+    compareSpec(charEmitters, "ltChar#", Rep.WORD);
+    compareSpec(charEmitters, "leChar#", Rep.WORD);
+    compareSpec(charEmitters, "gtChar#", Rep.WORD);
+    compareSpec(charEmitters, "geChar#", Rep.WORD);
 
     // Double#. NaN compares false except under /=.
-    doubleBinary("+##", CodeBuilder::dadd);
-    doubleBinary("-##", CodeBuilder::dsub);
-    doubleBinary("*##", CodeBuilder::dmul);
-    doubleBinary("/##", CodeBuilder::ddiv);
-    doubleCompare("==##", false, CodeBuilder::ifeq);
-    doubleCompare("/=##", false, CodeBuilder::ifne);
-    doubleCompare("<##", true, CodeBuilder::iflt);
-    doubleCompare("<=##", true, CodeBuilder::ifle);
-    doubleCompare(">##", false, CodeBuilder::ifgt);
-    doubleCompare(">=##", false, CodeBuilder::ifge);
-    SPECS.put("negateDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      cb.dneg();
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
-      cb.lstore(r[0]);
-    }));
-    SPECS.put("int2Double#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.DOUBLE), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.l2d();
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
-      cb.lstore(r[0]);
-    }));
-    SPECS.put("double2Int#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.INT), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      cb.d2l();
-      cb.lstore(r[0]);
-    }));
+    doubleBinarySpec(doubleEmitters, "+##");
+    doubleBinarySpec(doubleEmitters, "-##");
+    doubleBinarySpec(doubleEmitters, "*##");
+    doubleBinarySpec(doubleEmitters, "/##");
+    compareSpec(doubleEmitters, "==##", Rep.DOUBLE);
+    compareSpec(doubleEmitters, "/=##", Rep.DOUBLE);
+    compareSpec(doubleEmitters, "<##", Rep.DOUBLE);
+    compareSpec(doubleEmitters, "<=##", Rep.DOUBLE);
+    compareSpec(doubleEmitters, ">##", Rep.DOUBLE);
+    compareSpec(doubleEmitters, ">=##", Rep.DOUBLE);
+    SPECS.put("negateDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "negateDouble#")));
+    SPECS.put("int2Double#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.DOUBLE), need(intEmitters, "int2Double#")));
+    SPECS.put("double2Int#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.INT), need(doubleEmitters, "double2Int#")));
     // Math.sqrt is correctly rounded (its specification); fabs clears the sign bit, as C fabs does.
-    SPECS.put("sqrtDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
-      cb.invokestatic(CD_MATH, "sqrt", D_D);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
-      cb.lstore(r[0]);
-    }));
-    unary("fabsDouble#", Rep.DOUBLE, cb -> {
-      cb.ldc(Long.MAX_VALUE);
-      cb.land();
-    });
-    SPECS.put("word2Double#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.DOUBLE), (cb, a, r) -> {
-      unsignedToFloating(cb, a[0], true);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
-      cb.lstore(r[0]);
-    }));
-    unary("castDoubleToWord64#", Rep.DOUBLE, Rep.WORD64, cb -> {});
-    unary("castWord64ToDouble#", Rep.WORD64, Rep.DOUBLE, cb -> {});
+    SPECS.put("sqrtDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "sqrtDouble#")));
+    unarySpec(doubleEmitters, "fabsDouble#", Rep.DOUBLE);
+    SPECS.put("word2Double#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.DOUBLE), need(intEmitters, "word2Double#")));
+    unarySpec(doubleEmitters, "castDoubleToWord64#", Rep.DOUBLE, Rep.WORD64);
+    unarySpec(doubleEmitters, "castWord64ToDouble#", Rep.WORD64, Rep.DOUBLE);
 
     // Float#. NaN compares false except under /=. sqrtFloat# is not lowered.
-    floatBinary("plusFloat#", CodeBuilder::fadd);
-    floatBinary("minusFloat#", CodeBuilder::fsub);
-    floatBinary("timesFloat#", CodeBuilder::fmul);
-    floatBinary("divideFloat#", CodeBuilder::fdiv);
-    floatCompare("eqFloat#", false, CodeBuilder::ifeq);
-    floatCompare("neFloat#", false, CodeBuilder::ifne);
-    floatCompare("ltFloat#", true, CodeBuilder::iflt);
-    floatCompare("leFloat#", true, CodeBuilder::ifle);
-    floatCompare("gtFloat#", false, CodeBuilder::ifgt);
-    floatCompare("geFloat#", false, CodeBuilder::ifge);
-    SPECS.put("negateFloat#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.FLOAT), (cb, a, r) -> {
-      loadFloat(cb, a[0]);
-      cb.fneg();
-      storeFloat(cb, r[0]);
-    }));
-    unary("fabsFloat#", Rep.FLOAT, cb -> {
-      cb.ldc(0x7FFF_FFFFL);
-      cb.land();
-    });
-    SPECS.put("int2Float#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.FLOAT), (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.l2f();
-      storeFloat(cb, r[0]);
-    }));
-    SPECS.put("word2Float#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.FLOAT), (cb, a, r) -> {
-      unsignedToFloating(cb, a[0], false);
-      storeFloat(cb, r[0]);
-    }));
-    unary("castFloatToWord32#", Rep.FLOAT, Rep.WORD32, cb -> {});
-    unary("castWord32ToFloat#", Rep.WORD32, Rep.FLOAT, cb -> {});
+    floatBinarySpec(floatEmitters, "plusFloat#");
+    floatBinarySpec(floatEmitters, "minusFloat#");
+    floatBinarySpec(floatEmitters, "timesFloat#");
+    floatBinarySpec(floatEmitters, "divideFloat#");
+    compareSpec(floatEmitters, "eqFloat#", Rep.FLOAT);
+    compareSpec(floatEmitters, "neFloat#", Rep.FLOAT);
+    compareSpec(floatEmitters, "ltFloat#", Rep.FLOAT);
+    compareSpec(floatEmitters, "leFloat#", Rep.FLOAT);
+    compareSpec(floatEmitters, "gtFloat#", Rep.FLOAT);
+    compareSpec(floatEmitters, "geFloat#", Rep.FLOAT);
+    SPECS.put("negateFloat#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "negateFloat#")));
+    unarySpec(floatEmitters, "fabsFloat#", Rep.FLOAT);
+    SPECS.put("int2Float#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.FLOAT), need(intEmitters, "int2Float#")));
+    SPECS.put("word2Float#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.FLOAT), need(intEmitters, "word2Float#")));
+    unarySpec(floatEmitters, "castFloatToWord32#", Rep.FLOAT, Rep.WORD32);
+    unarySpec(floatEmitters, "castWord32ToFloat#", Rep.WORD32, Rep.FLOAT);
 
     // Sized integers: Int8# to Int64#, Word8# to Word64#.
     for (int bits : new int[] {8, 16, 32, 64}) {
-      sized(bits, true);
-      sized(bits, false);
+      sizedSpecs(sizedEmitters, bits, true);
+      sizedSpecs(sizedEmitters, bits, false);
     }
 
     // W1.10 exception family: State# void + reference lanes. Control-effect
@@ -872,107 +615,32 @@ public final class Primops {
     registerNoDuplicateFamily();
   }
 
-  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
-  private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
-  private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
-  private static final MethodTypeDesc MT_MVAR_INIT = MethodTypeDesc.of(CD_void);
-  private static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
-  private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
-  private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
-  private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
-  private static final ClassDesc CD_STM = ClassDesc.of("ghcjvm.rts.Stm");
-  private static final ClassDesc CD_TVAR = ClassDesc.of("ghcjvm.rts.TVar");
-  private static final MethodTypeDesc MT_STM_NEW_TVAR =
-      MethodTypeDesc.of(CD_TVAR, CD_Object);
-  private static final MethodTypeDesc MT_STM_READ_TVAR =
-      MethodTypeDesc.of(CD_Object, CD_FIBER, CD_TVAR);
-  private static final MethodTypeDesc MT_STM_WRITE_TVAR =
-      MethodTypeDesc.of(CD_void, CD_FIBER, CD_TVAR, CD_Object);
-  private static final MethodTypeDesc MT_STM_READ_TVAR_IO =
-      MethodTypeDesc.of(CD_Object, CD_TVAR);
-  private static final MethodTypeDesc MT_MUTVAR_INIT =
-      MethodTypeDesc.of(CD_void, CD_Object);
-  private static final MethodTypeDesc MT_MUTVAR_READ =
-      MethodTypeDesc.of(CD_Object);
-  private static final MethodTypeDesc MT_MUTVAR_WRITE =
-      MethodTypeDesc.of(CD_void, CD_Object);
-  private static final MethodTypeDesc MT_MUTVAR_CAX =
-      MethodTypeDesc.of(CD_Object, CD_Object, CD_Object);
-  private static final MethodTypeDesc MT_HS_EXCEPTION =
-      MethodTypeDesc.of(CD_void, CD_String, CD_Object);
-  private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
-  private static final MethodTypeDesc MT_NEW_FILLED =
-      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_Object);
-  private static final MethodTypeDesc MT_ARRAY_WRITE =
-      MethodTypeDesc.of(CD_void, CD_int, CD_Object);
-  private static final MethodTypeDesc MT_ARRAY_READ =
-      MethodTypeDesc.of(CD_Object, CD_int);
-  private static final MethodTypeDesc MT_UNSAFE_FREEZE =
-      MethodTypeDesc.of(CD_HS_ARRAY);
-  private static final MethodTypeDesc MT_FREEZE_SLICE =
-      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
-  private static final MethodTypeDesc MT_CLONE_SLICE =
-      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
-  private static final MethodTypeDesc MT_COPY_TO =
-      MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
-  private static final MethodTypeDesc MT_ARRAY_CAX =
-      MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
-  /** AR-7 / AS-6: Int# → Java int must not silently truncate via {@code l2i}. */
-  private static final MethodTypeDesc MT_TO_INT_EXACT =
-      MethodTypeDesc.of(CD_int, CD_long);
-
-  /** Load a long local and narrow with {@link Math#toIntExact(long)}. */
-  private static void emitExactInt(CodeBuilder cb, int longSlot) {
-    cb.lload(longSlot);
-    cb.invokestatic(CD_MATH, "toIntExact", MT_TO_INT_EXACT);
-  }
-
   /**
    * W1.10 exception-family Spec rows. {@code State#} is {@link Rep#VOID};
    * function / exception payloads are {@link Rep#LIFTED} reference lanes.
    * Polymorphic document lanes are admitted via {@link #argRepPoly}/{@link #resultRepPoly}.
    */
   private static void registerExceptionFamily() {
-    Emitter raiseEmit = (cb, a, r) -> {
-      cb.aload(1);
-      cb.new_(CD_HS_EXCEPTION);
-      cb.dup();
-      cb.ldc("user");
-      cb.aload(a[0]);
-      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
-      cb.invokevirtual(CD_FIBER, "raise", MT_RAISE);
-      cb.ireturn();
-    };
-    SPECS.put("raise#", new Spec(1, 1, List.of(Rep.LIFTED), List.of(Rep.LIFTED), raiseEmit));
+    Map<String, Emitter> e = new ExceptionFamily().emitters();
+    SPECS.put("raise#", new Spec(1, 1, List.of(Rep.LIFTED), List.of(Rep.LIFTED), need(e, "raise#")));
     SPECS.put("raiseIO#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), raiseEmit));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "raiseIO#")));
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
-    Emitter codegenOwned = (cb, a, r) -> {
-      throw new IllegalStateException("catch# must be emitted by Codegen");
-    };
     SPECS.put("catch#", new Spec(3, 2,
-        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), codegenOwned));
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "catch#")));
 
     // mask*: STG-saturated shape from primops TABLE type_sig + GHC dump
     // (action + State# → (# State#, a #)). Codegen owns MaskFrame install.
-    Emitter maskOwned = (cb, a, r) -> {
-      throw new IllegalStateException("mask primop must be emitted by Codegen");
-    };
     SPECS.put("maskAsyncExceptions#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "maskAsyncExceptions#")));
     SPECS.put("maskUninterruptible#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "maskUninterruptible#")));
     SPECS.put("unmaskAsyncExceptions#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "unmaskAsyncExceptions#")));
 
     SPECS.put("getMaskingState#", new Spec(1, 2,
-        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
-          cb.aload(1);
-          cb.getfield(CD_FIBER, "mask", CD_int);
-          cb.i2l();
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "getMaskingState#")));
   }
 
   /**
@@ -985,177 +653,81 @@ public final class Primops {
    * No blocking paths → no ReEnter/RETURN_POINT (RC-2 N/A).
    */
   private static void registerArrayFamily() {
-    Emitter newArr = (cb, a, r) -> {
-      emitExactInt(cb, a[0]);
-      cb.aload(a[1]);
-      cb.invokestatic(CD_HS_ARRAY, "newFilled", MT_NEW_FILLED);
-      cb.astore(r[0]);
-    };
-    Emitter writeArr = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      cb.aload(a[2]);
-      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
-    };
-    Emitter readArr = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
-      cb.astore(r[0]);
-    };
-    Emitter unsafeFreeze = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      cb.invokevirtual(CD_HS_ARRAY, "unsafeFreeze", MT_UNSAFE_FREEZE);
-      cb.astore(r[0]);
-    };
-    Emitter freezeSlice = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      emitExactInt(cb, a[2]);
-      cb.invokevirtual(CD_HS_ARRAY, "freezeSlice", MT_FREEZE_SLICE);
-      cb.astore(r[0]);
-    };
-    Emitter cloneSlice = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      emitExactInt(cb, a[2]);
-      cb.invokevirtual(CD_HS_ARRAY, "cloneSlice", MT_CLONE_SLICE);
-      cb.astore(r[0]);
-    };
+    Map<String, Emitter> e = new ArrayFamily().emitters();
     // copyMutableArray#: src, src_off, dest, dest_off, n, State#
-    Emitter copyMutable = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      cb.aload(a[2]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      emitExactInt(cb, a[3]);
-      emitExactInt(cb, a[4]);
-      cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
-    };
     // casArray#: arr, ix, old, new, State# → (# State#, Int#, a #)
-    Emitter casArr = (cb, a, r) -> {
-      Label ok = cb.newLabel();
-      Label done = cb.newLabel();
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      cb.aload(a[2]);
-      cb.aload(a[3]);
-      cb.invokevirtual(CD_HS_ARRAY, "compareAndExchange", MT_ARRAY_CAX);
-      cb.dup();
-      cb.aload(a[2]);
-      cb.if_acmpeq(ok);
-      cb.lconst_1();
-      cb.lstore(r[0]);
-      cb.astore(r[1]);
-      cb.goto_(done);
-      cb.labelBinding(ok);
-      cb.pop();
-      cb.lconst_0();
-      cb.lstore(r[0]);
-      cb.aload(a[3]);
-      cb.astore(r[1]);
-      cb.labelBinding(done);
-    };
 
     // newArray#: Int# -> a -> State# s -> (# State# s, MutableArray# s a #)
     SPECS.put("newArray#", new Spec(3, 2,
         List.of(Rep.INT, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), newArr));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newArray#")));
     // writeArray#: MutableArray# -> Int# -> a -> State# s -> State# s
     SPECS.put("writeArray#", new Spec(4, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID), writeArr));
+        List.of(Rep.VOID), need(e, "writeArray#")));
     // readArray#: MutableArray# -> Int# -> State# s -> (# State# s, a #)
     SPECS.put("readArray#", new Spec(3, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.LIFTED), readArr));
+        List.of(Rep.VOID, Rep.LIFTED), need(e, "readArray#")));
 
     SPECS.put("newSmallArray#", new Spec(3, 2,
         List.of(Rep.INT, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), newArr));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newSmallArray#")));
     SPECS.put("writeSmallArray#", new Spec(4, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID), writeArr));
+        List.of(Rep.VOID), need(e, "writeSmallArray#")));
     SPECS.put("readSmallArray#", new Spec(3, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.LIFTED), readArr));
+        List.of(Rep.VOID, Rep.LIFTED), need(e, "readSmallArray#")));
 
     // unsafeFreezeArray#: MutableArray# -> State# -> (# State#, Array# #)
     SPECS.put("unsafeFreezeArray#", new Spec(2, 2,
         List.of(Rep.UNLIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), unsafeFreeze));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeFreezeArray#")));
     SPECS.put("unsafeFreezeSmallArray#", new Spec(2, 2,
         List.of(Rep.UNLIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), unsafeFreeze));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeFreezeSmallArray#")));
 
     // freezeArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, Array# #)
     SPECS.put("freezeArray#", new Spec(4, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), freezeSlice));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "freezeArray#")));
     SPECS.put("freezeSmallArray#", new Spec(4, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), freezeSlice));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "freezeSmallArray#")));
 
     // copyMutableArray#: src -> soff -> dest -> doff -> n -> State# -> State#
     SPECS.put("copyMutableArray#", new Spec(6, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID), copyMutable));
+        List.of(Rep.VOID), need(e, "copyMutableArray#")));
     SPECS.put("copySmallMutableArray#", new Spec(6, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID), copyMutable));
+        List.of(Rep.VOID), need(e, "copySmallMutableArray#")));
 
     // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
     SPECS.put("cloneMutableArray#", new Spec(4, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), cloneSlice));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "cloneMutableArray#")));
     SPECS.put("cloneSmallMutableArray#", new Spec(4, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), cloneSlice));
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "cloneSmallMutableArray#")));
 
     // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
     SPECS.put("casArray#", new Spec(5, 3,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), casArr));
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), need(e, "casArray#")));
     SPECS.put("casSmallArray#", new Spec(5, 3,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), casArr));
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), need(e, "casSmallArray#")));
 
     // indexArray#: Array# -> Int# -> (# a #)  (no State#)
-    Emitter indexArr = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      emitExactInt(cb, a[1]);
-      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
-      cb.astore(r[0]);
-    };
     SPECS.put("indexArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
-        List.of(Rep.LIFTED), indexArr));
+        List.of(Rep.LIFTED), need(e, "indexArray#")));
     SPECS.put("indexSmallArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
-        List.of(Rep.LIFTED), indexArr));
+        List.of(Rep.LIFTED), need(e, "indexSmallArray#")));
   }
-
-  private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
-  private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
-  private static final MethodTypeDesc MT_J_BA = MethodTypeDesc.of(CD_BA, CD_long);
-  private static final MethodTypeDesc MT_JJ_BA = MethodTypeDesc.of(CD_BA, CD_long, CD_long);
-  private static final MethodTypeDesc MT_O_J = MethodTypeDesc.of(CD_long, CD_Object);
-  private static final MethodTypeDesc MT_O_BA = MethodTypeDesc.of(CD_BA, CD_Object);
-  private static final MethodTypeDesc MT_OJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long);
-  private static final MethodTypeDesc MT_OJ_BA = MethodTypeDesc.of(CD_BA, CD_Object, CD_long);
-  private static final MethodTypeDesc MT_OJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long);
-  private static final MethodTypeDesc MT_OJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
-  private static final MethodTypeDesc MT_OJJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long);
-  private static final MethodTypeDesc MT_OJOJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_Object, CD_long, CD_long);
-  private static final MethodTypeDesc MT_OJOJJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_Object, CD_long, CD_long);
 
   private static final java.util.Set<String> BYTEARRAY_FAMILY = java.util.Set.of(
       "newByteArray#",
@@ -1262,877 +834,201 @@ public final class Primops {
   }
 
   private static void registerByteArrayFamily() {
+    Map<String, Emitter> e = new ByteArrayFamily().emitters();
     SPECS.put("newByteArray#", new Spec(2, 2,
-        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.lload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "newByteArray", MT_J_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newByteArray#")));
     SPECS.put("newPinnedByteArray#", new Spec(2, 2,
-        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.lload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "newPinnedByteArray", MT_J_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newPinnedByteArray#")));
     SPECS.put("newAlignedPinnedByteArray#", new Spec(3, 2,
-        List.of(Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.lload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "newAlignedPinnedByteArray", MT_JJ_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newAlignedPinnedByteArray#")));
     SPECS.put("isMutableByteArrayPinned#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "isPinned", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "isMutableByteArrayPinned#")));
     SPECS.put("isByteArrayPinned#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "isPinned", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "isByteArrayPinned#")));
     SPECS.put("isByteArrayWeaklyPinned#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "isByteArrayWeaklyPinned#")));
     SPECS.put("isMutableByteArrayWeaklyPinned#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "isMutableByteArrayWeaklyPinned#")));
     SPECS.put("shrinkMutableByteArray#", new Spec(3, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "shrink", MT_OJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "shrinkMutableByteArray#")));
     SPECS.put("resizeMutableByteArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "resize", MT_OJ_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "resizeMutableByteArray#")));
     SPECS.put("unsafeFreezeByteArray#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "freeze", MT_O_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeFreezeByteArray#")));
     SPECS.put("unsafeThawByteArray#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "thaw", MT_O_BA);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeThawByteArray#")));
     SPECS.put("sizeofByteArray#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofByteArray#")));
     SPECS.put("sizeofMutableByteArray#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofMutableByteArray#")));
     SPECS.put("getSizeofMutableByteArray#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-
-          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "getSizeofMutableByteArray#")));
     SPECS.put("indexCharArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexCharArray#")));
     SPECS.put("indexWideCharArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexWideCharArray#")));
     SPECS.put("indexIntArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT), need(e, "indexIntArray#")));
     SPECS.put("indexWordArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexWordArray#")));
     SPECS.put("indexFloatArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT), need(e, "indexFloatArray#")));
     SPECS.put("indexDoubleArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE), need(e, "indexDoubleArray#")));
     SPECS.put("indexInt8Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT8),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt8", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT8), need(e, "indexInt8Array#")));
     SPECS.put("indexWord8Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD8),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord8", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD8), need(e, "indexWord8Array#")));
     SPECS.put("indexInt16Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16), need(e, "indexInt16Array#")));
     SPECS.put("indexWord16Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16), need(e, "indexWord16Array#")));
     SPECS.put("indexInt32Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32), need(e, "indexInt32Array#")));
     SPECS.put("indexWord32Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32), need(e, "indexWord32Array#")));
     SPECS.put("indexInt64Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64), need(e, "indexInt64Array#")));
     SPECS.put("indexWord64Array#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64), need(e, "indexWord64Array#")));
     SPECS.put("indexWord8ArrayAsChar#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexWord8ArrayAsChar#")));
     SPECS.put("indexWord8ArrayAsWideChar#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWideChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexWord8ArrayAsWideChar#")));
     SPECS.put("indexWord8ArrayAsInt#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT), need(e, "indexWord8ArrayAsInt#")));
     SPECS.put("indexWord8ArrayAsWord#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD), need(e, "indexWord8ArrayAsWord#")));
     SPECS.put("indexWord8ArrayAsFloat#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT), need(e, "indexWord8ArrayAsFloat#")));
     SPECS.put("indexWord8ArrayAsDouble#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE), need(e, "indexWord8ArrayAsDouble#")));
     SPECS.put("indexWord8ArrayAsInt16#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16), need(e, "indexWord8ArrayAsInt16#")));
     SPECS.put("indexWord8ArrayAsWord16#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16), need(e, "indexWord8ArrayAsWord16#")));
     SPECS.put("indexWord8ArrayAsInt32#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32), need(e, "indexWord8ArrayAsInt32#")));
     SPECS.put("indexWord8ArrayAsWord32#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32), need(e, "indexWord8ArrayAsWord32#")));
     SPECS.put("indexWord8ArrayAsInt64#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64), need(e, "indexWord8ArrayAsInt64#")));
     SPECS.put("indexWord8ArrayAsWord64#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64), need(e, "indexWord8ArrayAsWord64#")));
     SPECS.put("readCharArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readCharArray#")));
     SPECS.put("readWideCharArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readWideCharArray#")));
     SPECS.put("readIntArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "readIntArray#")));
     SPECS.put("readWordArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readWordArray#")));
     SPECS.put("readFloatArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT), need(e, "readFloatArray#")));
     SPECS.put("readDoubleArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE), need(e, "readDoubleArray#")));
     SPECS.put("readInt8Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT8),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt8", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT8), need(e, "readInt8Array#")));
     SPECS.put("readWord8Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD8),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord8", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD8), need(e, "readWord8Array#")));
     SPECS.put("readInt16Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16), need(e, "readInt16Array#")));
     SPECS.put("readWord16Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16), need(e, "readWord16Array#")));
     SPECS.put("readInt32Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32), need(e, "readInt32Array#")));
     SPECS.put("readWord32Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32), need(e, "readWord32Array#")));
     SPECS.put("readInt64Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexInt64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64), need(e, "readInt64Array#")));
     SPECS.put("readWord64Array#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "indexWord64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64), need(e, "readWord64Array#")));
     SPECS.put("readWord8ArrayAsChar#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readWord8ArrayAsChar#")));
     SPECS.put("readWord8ArrayAsWideChar#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWideChar", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readWord8ArrayAsWideChar#")));
     SPECS.put("readWord8ArrayAsInt#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "readWord8ArrayAsInt#")));
     SPECS.put("readWord8ArrayAsWord#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD), need(e, "readWord8ArrayAsWord#")));
     SPECS.put("readWord8ArrayAsFloat#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT), need(e, "readWord8ArrayAsFloat#")));
     SPECS.put("readWord8ArrayAsDouble#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE), need(e, "readWord8ArrayAsDouble#")));
     SPECS.put("readWord8ArrayAsInt16#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16), need(e, "readWord8ArrayAsInt16#")));
     SPECS.put("readWord8ArrayAsWord16#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord16", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16), need(e, "readWord8ArrayAsWord16#")));
     SPECS.put("readWord8ArrayAsInt32#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32), need(e, "readWord8ArrayAsInt32#")));
     SPECS.put("readWord8ArrayAsWord32#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord32", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32), need(e, "readWord8ArrayAsWord32#")));
     SPECS.put("readWord8ArrayAsInt64#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asInt64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64), need(e, "readWord8ArrayAsInt64#")));
     SPECS.put("readWord8ArrayAsWord64#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-
-          cb.invokestatic(CD_BA_OPS, "asWord64", MT_OJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64), need(e, "readWord8ArrayAsWord64#")));
     SPECS.put("writeCharArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeChar", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeCharArray#")));
     SPECS.put("writeWideCharArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWideChar", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeWideCharArray#")));
     SPECS.put("writeIntArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeInt", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "writeIntArray#")));
     SPECS.put("writeWordArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWord", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeWordArray#")));
     SPECS.put("writeFloatArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeFloatBits", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID), need(e, "writeFloatArray#")));
     SPECS.put("writeDoubleArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeDoubleBits", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID), need(e, "writeDoubleArray#")));
     SPECS.put("writeInt8Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeInt8", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.VOID), List.of(Rep.VOID), need(e, "writeInt8Array#")));
     SPECS.put("writeWord8Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWord8", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8Array#")));
     SPECS.put("writeInt16Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeInt16", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID), need(e, "writeInt16Array#")));
     SPECS.put("writeWord16Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWord16", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord16Array#")));
     SPECS.put("writeInt32Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeInt32", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID), need(e, "writeInt32Array#")));
     SPECS.put("writeWord32Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWord32", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord32Array#")));
     SPECS.put("writeInt64Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeInt64", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID), need(e, "writeInt64Array#")));
     SPECS.put("writeWord64Array#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeWord64", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord64Array#")));
     SPECS.put("writeWord8ArrayAsChar#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsChar", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsChar#")));
     SPECS.put("writeWord8ArrayAsWideChar#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsWideChar", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsWideChar#")));
     SPECS.put("writeWord8ArrayAsInt#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsInt", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsInt#")));
     SPECS.put("writeWord8ArrayAsWord#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsWord", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsWord#")));
     SPECS.put("writeWord8ArrayAsFloat#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsFloatBits", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsFloat#")));
     SPECS.put("writeWord8ArrayAsDouble#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsDoubleBits", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsDouble#")));
     SPECS.put("writeWord8ArrayAsInt16#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsInt16", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsInt16#")));
     SPECS.put("writeWord8ArrayAsWord16#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsWord16", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsWord16#")));
     SPECS.put("writeWord8ArrayAsInt32#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsInt32", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsInt32#")));
     SPECS.put("writeWord8ArrayAsWord32#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsWord32", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsWord32#")));
     SPECS.put("writeWord8ArrayAsInt64#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsInt64", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsInt64#")));
     SPECS.put("writeWord8ArrayAsWord64#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-
-          cb.invokestatic(CD_BA_OPS, "writeAsWord64", MT_OJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID), need(e, "writeWord8ArrayAsWord64#")));
     SPECS.put("compareByteArrays#", new Spec(5, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT), List.of(Rep.INT),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.aload(a[2]);
-          cb.lload(a[3]);
-          cb.lload(a[4]);
-
-          cb.invokestatic(CD_BA_OPS, "compare", MT_OJOJJ_J);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT), List.of(Rep.INT), need(e, "compareByteArrays#")));
     SPECS.put("copyByteArray#", new Spec(6, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.aload(a[2]);
-          cb.lload(a[3]);
-          cb.lload(a[4]);
-
-          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "copyByteArray#")));
     SPECS.put("copyMutableByteArray#", new Spec(6, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.aload(a[2]);
-          cb.lload(a[3]);
-          cb.lload(a[4]);
-
-          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "copyMutableByteArray#")));
     SPECS.put("copyMutableByteArrayNonOverlapping#", new Spec(6, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.aload(a[2]);
-          cb.lload(a[3]);
-          cb.lload(a[4]);
-
-          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "copyMutableByteArrayNonOverlapping#")));
     SPECS.put("setByteArray#", new Spec(5, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
-        (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.lload(a[1]);
-          cb.lload(a[2]);
-          cb.lload(a[3]);
-
-          cb.invokestatic(CD_BA_OPS, "set", MT_OJJJ_V);
-        }));
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "setByteArray#")));
   }
 
   /**
@@ -2141,185 +1037,70 @@ public final class Primops {
    * family). Blocking is not used; RC-2 RETURN_POINT is not required.
    */
   private static void registerMutVarFamily() {
+    Map<String, Emitter> e = new MutVarFamily().emitters();
     // newMutVar#: a → State# → (# State#, MutVar# #)
     SPECS.put("newMutVar#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
-          cb.new_(CD_MUTVAR);
-          cb.dup();
-          cb.aload(a[0]);
-          cb.invokespecial(CD_MUTVAR, "<init>", MT_MUTVAR_INIT);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newMutVar#")));
 
     // readMutVar#: MutVar# → State# → (# State#, a #)
     SPECS.put("readMutVar#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.checkcast(CD_MUTVAR);
-          cb.invokevirtual(CD_MUTVAR, "read", MT_MUTVAR_READ);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readMutVar#")));
 
     // writeMutVar#: MutVar# → a → State# → State#
     SPECS.put("writeMutVar#", new Spec(3, 1,
-        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.checkcast(CD_MUTVAR);
-          cb.aload(a[1]);
-          cb.invokevirtual(CD_MUTVAR, "write", MT_MUTVAR_WRITE);
-        }));
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "writeMutVar#")));
 
     // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
     // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
     SPECS.put("casMutVar#", new Spec(4, 3,
         List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
-          Label ok = cb.newLabel();
-          Label done = cb.newLabel();
-          cb.aload(a[0]);
-          cb.checkcast(CD_MUTVAR);
-          cb.aload(a[1]);
-          cb.aload(a[2]);
-          cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
-          // stack: prev
-          cb.dup(); // prev, prev
-          cb.aload(a[1]); // prev, prev, expect
-          cb.if_acmpeq(ok);
-          // fail: flag=1, result=prev
-          cb.lconst_1();
-          cb.lstore(r[0]);
-          cb.astore(r[1]);
-          cb.goto_(done);
-          cb.labelBinding(ok);
-          // success: flag=0, result=update (final cell value)
-          cb.pop(); // drop prev
-          cb.lconst_0();
-          cb.lstore(r[0]);
-          cb.aload(a[2]);
-          cb.astore(r[1]);
-          cb.labelBinding(done);
-        }));
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), need(e, "casMutVar#")));
 
     // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
     SPECS.put("reallyUnsafePtrEquality#", new Spec(2, 1,
-        List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), (cb, a, r) -> {
-          Label yes = cb.newLabel();
-          Label done = cb.newLabel();
-          cb.aload(a[0]);
-          cb.aload(a[1]);
-          cb.if_acmpeq(yes);
-          cb.lconst_0();
-          cb.goto_(done);
-          cb.labelBinding(yes);
-          cb.lconst_1();
-          cb.labelBinding(done);
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), need(e, "reallyUnsafePtrEquality#")));
   }
 
   /**
    * W1.17 MVar-family Spec rows. Call shapes match {@code table.jsonl} under
    * {@code stg_call_arity}. Blocking {@code takeMVar#}/{@code putMVar#}/
-   * {@code readMVar#} are Codegen-owned ({@code Codegen.emitMVarBlocking}:
+   * {@code readMVar#} are Codegen-owned ({@code MVarFamily} blocking handler:
    * return frame + ContinueResume, MV17-1 / RC-2 / INV-STACK-003). Spec emitters
    * for those three refuse (MF17-4) so inventory cannot emit a frameless BLOCK.
    */
   private static void registerMVarFamily() {
+    Map<String, Emitter> e = new MVarFamily().emitters();
     // newMVar#: State# → (# State#, MVar# #) — creates EMPTY
     SPECS.put("newMVar#", new Spec(1, 2,
-        List.of(Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
-          cb.new_(CD_MVAR);
-          cb.dup();
-          cb.invokespecial(CD_MVAR, "<init>", MT_MVAR_INIT);
-          cb.astore(r[0]);
-        }));
-
-    Emitter mvarBlockingOwned = (cb, a, r) -> {
-      throw new IllegalStateException("blocking MVar primop must be emitted by Codegen");
-    };
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newMVar#")));
 
     // takeMVar#: MVar# → State# → (# State#, a #)
     SPECS.put("takeMVar#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), mvarBlockingOwned));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "takeMVar#")));
 
     // putMVar#: MVar# → a → State# → State#
     SPECS.put("putMVar#", new Spec(3, 1,
-        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), mvarBlockingOwned));
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "putMVar#")));
 
     // readMVar#: MVar# → State# → (# State#, a #)
     SPECS.put("readMVar#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), mvarBlockingOwned));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readMVar#")));
 
     // tryTakeMVar#: MVar# → State# → (# State#, Int#, a #)
     SPECS.put("tryTakeMVar#", new Spec(2, 3,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
-          emitMVarTry(cb, a[0], "tryTake", r[0], r[1], /*hasValue*/ true);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), need(e, "tryTakeMVar#")));
 
     // tryPutMVar#: MVar# → a → State# → (# State#, Int# #)
     SPECS.put("tryPutMVar#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
-          // value → f.r[1]
-          cb.aload(1);
-          cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-          cb.iconst_1();
-          cb.aload(a[1]);
-          cb.aastore();
-          cb.aload(a[0]);
-          cb.checkcast(CD_MVAR);
-          cb.aload(1);
-          cb.invokevirtual(CD_MVAR, "tryPut", MT_MVAR_FIBER_I);
-          cb.pop(); // CONTINUE
-          cb.aload(1);
-          cb.getfield(CD_FIBER, "w", CD_long.arrayType());
-          cb.iconst_0();
-          cb.laload();
-          cb.lstore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "tryPutMVar#")));
 
     // tryReadMVar#: MVar# → State# → (# State#, Int#, a #)  (MR-9)
     SPECS.put("tryReadMVar#", new Spec(2, 3,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
-          emitMVarTry(cb, a[0], "tryRead", r[0], r[1], true);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), need(e, "tryReadMVar#")));
 
     // isEmptyMVar#: MVar# → State# → (# State#, Int# #) — 1# empty, 0# full
     SPECS.put("isEmptyMVar#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
-          Label empty = cb.newLabel();
-          Label done = cb.newLabel();
-          cb.aload(a[0]);
-          cb.checkcast(CD_MVAR);
-          cb.invokevirtual(CD_MVAR, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"));
-          cb.ifne(empty);
-          cb.lconst_0();
-          cb.goto_(done);
-          cb.labelBinding(empty);
-          cb.lconst_1();
-          cb.labelBinding(done);
-          cb.lstore(r[0]);
-        }));
-  }
-
-  private static void emitMVarTry(
-      CodeBuilder cb, int mvarSlot, String method, int flagSlot, int valueSlot, boolean hasValue) {
-    cb.aload(mvarSlot);
-    cb.checkcast(CD_MVAR);
-    cb.aload(1);
-    cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
-    cb.pop();
-    cb.aload(1);
-    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
-    cb.iconst_0();
-    cb.laload();
-    cb.lstore(flagSlot);
-    if (hasValue) {
-      cb.aload(1);
-      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-      cb.iconst_0();
-      cb.aaload();
-      cb.astore(valueSlot);
-    }
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), need(e, "isEmptyMVar#")));
   }
 
   /**
@@ -2329,48 +1110,25 @@ public final class Primops {
    * {@code catchRetry#} is Spec'd saturated (3,2) per {@code stg_call_arity}.
    */
   private static void registerStmFamily() {
-    Emitter stmOwned = (cb, a, r) -> {
-      throw new IllegalStateException("STM control primop must be emitted by Codegen");
-    };
+    Map<String, Emitter> e = new StmFamily().emitters();
     SPECS.put("atomically#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "atomically#")));
     SPECS.put("retry#", new Spec(1, 2,
-        List.of(Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "retry#")));
     SPECS.put("catchRetry#", new Spec(3, 2,
-        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "catchRetry#")));
 
     SPECS.put("newTVar#", new Spec(2, 2,
-        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.invokestatic(CD_STM, "newTVar", MT_STM_NEW_TVAR);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newTVar#")));
 
     SPECS.put("readTVar#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
-          cb.aload(1);
-          cb.aload(a[0]);
-          cb.checkcast(CD_TVAR);
-          cb.invokestatic(CD_STM, "readTVar", MT_STM_READ_TVAR);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readTVar#")));
 
     SPECS.put("writeTVar#", new Spec(3, 1,
-        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
-          cb.aload(1);
-          cb.aload(a[0]);
-          cb.checkcast(CD_TVAR);
-          cb.aload(a[1]);
-          cb.invokestatic(CD_STM, "writeTVar", MT_STM_WRITE_TVAR);
-        }));
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "writeTVar#")));
 
     SPECS.put("readTVarIO#", new Spec(2, 2,
-        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
-          cb.aload(a[0]);
-          cb.checkcast(CD_TVAR);
-          cb.invokestatic(CD_STM, "readTVarIO", MT_STM_READ_TVAR_IO);
-          cb.astore(r[0]);
-        }));
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readTVarIO#")));
   }
 
   /**
@@ -2382,13 +1140,11 @@ public final class Primops {
    * so the Spec emitters throw.
    */
   private static void registerDataToTagFamily() {
-    Emitter codegenOwned = (cb, a, r) -> {
-      throw new IllegalStateException("dataToTag primop must be emitted by Codegen");
-    };
+    Map<String, Emitter> e = new TagFamily().emitters();
     SPECS.put("dataToTagSmall#", new Spec(1, 1,
-        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+        List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "dataToTagSmall#")));
     SPECS.put("dataToTagLarge#", new Spec(1, 1,
-        List.of(Rep.LIFTED), List.of(Rep.INT), codegenOwned));
+        List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "dataToTagLarge#")));
   }
 
   /**
@@ -2406,10 +1162,8 @@ public final class Primops {
    * to the concurrency goals (target defined here).
    */
   private static void registerNoDuplicateFamily() {
+    Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
-        List.of(Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
-          // Zero-width in and out: the slot arrays are empty and there is
-          // nothing to move. The barrier is the ordered application itself.
-        }));
+        List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
   }
 }

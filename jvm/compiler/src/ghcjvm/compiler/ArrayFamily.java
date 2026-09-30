@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_void;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code array} family (SPEC-GEN S2b, R2): Array# / SmallArray# core new/read/write plus AR-2 discriminating shapes (copy / freeze / unsafeFreeze / clone / cas). Emitters moved from
+ * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
+ * {@code primops/families/array.json}.
+ */
+public final class ArrayFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "array";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
+  private static final MethodTypeDesc MT_NEW_FILLED =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_Object);
+  private static final MethodTypeDesc MT_ARRAY_WRITE =
+      MethodTypeDesc.of(CD_void, CD_int, CD_Object);
+  private static final MethodTypeDesc MT_ARRAY_READ =
+      MethodTypeDesc.of(CD_Object, CD_int);
+  private static final MethodTypeDesc MT_UNSAFE_FREEZE =
+      MethodTypeDesc.of(CD_HS_ARRAY);
+  private static final MethodTypeDesc MT_FREEZE_SLICE =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
+  private static final MethodTypeDesc MT_CLONE_SLICE =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
+  private static final MethodTypeDesc MT_COPY_TO =
+      MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
+  private static final MethodTypeDesc MT_ARRAY_CAX =
+      MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    Primops.Emitter newArr = (cb, a, r) -> {
+      EmitterSupport.emitExactInt(cb, a[0]);
+      cb.aload(a[1]);
+      cb.invokestatic(CD_HS_ARRAY, "newFilled", MT_NEW_FILLED);
+      cb.astore(r[0]);
+    };
+    Primops.Emitter writeArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
+    };
+    Primops.Emitter readArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+    };
+    Primops.Emitter unsafeFreeze = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.invokevirtual(CD_HS_ARRAY, "unsafeFreeze", MT_UNSAFE_FREEZE);
+      cb.astore(r[0]);
+    };
+    Primops.Emitter freezeSlice = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      EmitterSupport.emitExactInt(cb, a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "freezeSlice", MT_FREEZE_SLICE);
+      cb.astore(r[0]);
+    };
+    Primops.Emitter cloneSlice = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      EmitterSupport.emitExactInt(cb, a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "cloneSlice", MT_CLONE_SLICE);
+      cb.astore(r[0]);
+    };
+    // copyMutableArray#: src, src_off, dest, dest_off, n, State#
+    Primops.Emitter copyMutable = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.aload(a[2]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      EmitterSupport.emitExactInt(cb, a[3]);
+      EmitterSupport.emitExactInt(cb, a[4]);
+      cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
+    };
+    // casArray#: arr, ix, old, new, State# → (# State#, Int#, a #)
+    Primops.Emitter casArr = (cb, a, r) -> {
+      Label ok = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.aload(a[3]);
+      cb.invokevirtual(CD_HS_ARRAY, "compareAndExchange", MT_ARRAY_CAX);
+      cb.dup();
+      cb.aload(a[2]);
+      cb.if_acmpeq(ok);
+      cb.lconst_1();
+      cb.lstore(r[0]);
+      cb.astore(r[1]);
+      cb.goto_(done);
+      cb.labelBinding(ok);
+      cb.pop();
+      cb.lconst_0();
+      cb.lstore(r[0]);
+      cb.aload(a[3]);
+      cb.astore(r[1]);
+      cb.labelBinding(done);
+    };
+
+    // newArray#: Int# -> a -> State# s -> (# State# s, MutableArray# s a #)
+    out.put("newArray#", newArr);
+    // writeArray#: MutableArray# -> Int# -> a -> State# s -> State# s
+    out.put("writeArray#", writeArr);
+    // readArray#: MutableArray# -> Int# -> State# s -> (# State# s, a #)
+    out.put("readArray#", readArr);
+
+    out.put("newSmallArray#", newArr);
+    out.put("writeSmallArray#", writeArr);
+    out.put("readSmallArray#", readArr);
+
+    // unsafeFreezeArray#: MutableArray# -> State# -> (# State#, Array# #)
+    out.put("unsafeFreezeArray#", unsafeFreeze);
+    out.put("unsafeFreezeSmallArray#", unsafeFreeze);
+
+    // freezeArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, Array# #)
+    out.put("freezeArray#", freezeSlice);
+    out.put("freezeSmallArray#", freezeSlice);
+
+    // copyMutableArray#: src -> soff -> dest -> doff -> n -> State# -> State#
+    out.put("copyMutableArray#", copyMutable);
+    out.put("copySmallMutableArray#", copyMutable);
+
+    // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
+    out.put("cloneMutableArray#", cloneSlice);
+    out.put("cloneSmallMutableArray#", cloneSlice);
+
+    // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
+    out.put("casArray#", casArr);
+    out.put("casSmallArray#", casArr);
+
+    // indexArray#: Array# -> Int# -> (# a #)  (no State#)
+    Primops.Emitter indexArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+    };
+    out.put("indexArray#", indexArr);
+    out.put("indexSmallArray#", indexArr);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}
