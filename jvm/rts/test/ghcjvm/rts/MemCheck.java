@@ -2,7 +2,6 @@
 package ghcjvm.rts;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -965,58 +964,60 @@ public final class MemCheck {
 
   /**
    * PRIMOP-FAM-TOUCH: the {@code touch#} keep-alive contract. The emitter
-   * ({@code TouchFamily}) lowers to {@code Reference.reachabilityFence}, so
-   * these pins cover the exact linkage the emitter assumes, the no-op
-   * behaviour on every carrier shape (including a null edge), and the
-   * keep-alive edge itself: an object reachable through the fenced reference
-   * stays reachable across an explicit collection. A last-use-before-fence
-   * collection race is timing-dependent and is not tested here.
+   * ({@code TouchFamily}) lowers to a keep-alive call edge on the pure,
+   * side-effect-free {@code Thunk.isLinkHolder} predicate (the reference is
+   * strongly reachable in the callee parameter at that program point, in
+   * order; the boolean is discarded), so these pins cover the exact linkage
+   * the emitter assumes, the predicate's no-throw purity on every carrier
+   * shape (including a null edge), and the edge itself: an object passed
+   * through the call stays reachable across an explicit collection. A
+   * last-use-before-call collection race is timing-dependent and is not
+   * tested here.
    */
   private static void touchKeepAlive() {
-    // The (Object)V linkage the TouchFamily emitter is compiled against.
+    // The (Object)Z linkage the TouchFamily emitter is compiled against.
     boolean linkage = false;
     try {
       java.lang.reflect.Method m =
-          Reference.class.getMethod("reachabilityFence", Object.class);
-      linkage = m.getReturnType() == void.class
+          Thunk.class.getMethod("isLinkHolder", Object.class);
+      linkage = m.getReturnType() == boolean.class
           && java.lang.reflect.Modifier.isStatic(m.getModifiers());
     } catch (NoSuchMethodException e) {
       linkage = false;
     }
-    check("touch-fence-linkage", linkage, "");
-    // A null edge is a silent no-op (the emitter never null-checks).
+    check("touch-edge-linkage", linkage, "");
+    // A null edge answers false without throwing (the emitter never checks).
     boolean nullOk = false;
     try {
-      Reference.reachabilityFence(null);
-      nullOk = true;
+      nullOk = !Thunk.isLinkHolder(null);
     } catch (RuntimeException e) {
       nullOk = false;
     }
-    check("touch-fence-null-ok", nullOk, "");
-    // Every carrier shape the compiler passes on the reference lane.
+    check("touch-edge-null-false", nullOk, "");
+    // Every carrier shape the compiler passes on the reference lane: pure,
+    // undisturbed, and never a holder.
     Object box = Integer.valueOf(1000);
     Object text = "touch";
     Object vec = new Object[4];
     Object blob = new byte[8];
-    Reference.reachabilityFence(box);
-    Reference.reachabilityFence(text);
-    Reference.reachabilityFence(vec);
-    Reference.reachabilityFence(blob);
-    check("touch-fence-box-identity", box.equals(Integer.valueOf(1000)), "");
-    check("touch-fence-text-identity", text == "touch", "");
-    check("touch-fence-vec-identity", ((Object[]) vec).length == 4, "");
-    check("touch-fence-blob-identity", ((byte[]) blob).length == 8, "");
-    // The keep-alive edge: the fenced strong root survives a collection.
+    boolean carriers = !Thunk.isLinkHolder(box) && !Thunk.isLinkHolder(text)
+        && !Thunk.isLinkHolder(vec) && !Thunk.isLinkHolder(blob);
+    check("touch-edge-carriers-pure", carriers, "");
+    check("touch-edge-box-identity", box.equals(Integer.valueOf(1000)), "");
+    check("touch-edge-text-identity", text == "touch", "");
+    check("touch-edge-vec-identity", ((Object[]) vec).length == 4, "");
+    check("touch-edge-blob-identity", ((byte[]) blob).length == 8, "");
+    // The keep-alive edge: the passed strong root survives a collection.
     Object pinned = new Object();
     WeakReference<Object> witness = new WeakReference<>(pinned);
     System.gc();
-    Reference.reachabilityFence(pinned);
-    check("touch-fence-keeps-alive", witness.get() == pinned, "");
-    // A second fence after more allocation still holds the same edge.
+    Thunk.isLinkHolder(pinned);
+    check("touch-edge-keeps-alive", witness.get() == pinned, "");
+    // A second edge after more allocation still holds the same root.
     byte[] pressure = new byte[1 << 20];
-    Reference.reachabilityFence(pinned);
-    Reference.reachabilityFence(pressure);
-    check("touch-fence-keeps-alive-pressure",
+    Thunk.isLinkHolder(pinned);
+    Thunk.isLinkHolder(pressure);
+    check("touch-edge-keeps-alive-pressure",
         witness.get() == pinned && pressure.length == (1 << 20), "");
   }
 }

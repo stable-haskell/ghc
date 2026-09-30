@@ -631,8 +631,8 @@ public final class Primops {
     // per D13.
     registerWideCharOffAddrFamily();
     // PRIMOP-FAM-TOUCH: touch# (a -> State# -> State#) keeps the object
-    // alive across the token; the emitter in TouchFamily lowers to
-    // Reference.reachabilityFence over the ordinary lane ABI
+    // alive across the token; the emitter in TouchFamily lowers to a
+    // keep-alive call edge over the ordinary lane ABI
     // (reference, void) -> void. This file keeps the Spec shape.
     registerTouchFamily();
   }
@@ -1195,10 +1195,10 @@ public final class Primops {
    * representative {@link Rep#LIFTED} and is rep-polymorphic
    * ({@link #argRepPoly}); the state positions are zero-width, so the
    * emitter slot arrays carry only the object reference. Lowering is the
-   * ordinary emitter path ({@code TouchFamily}: {@code
-   * Reference.reachabilityFence}), the JVM keep-alive edge matching native
-   * {@code touch#} (no code emitted, but {@code ReadWriteEffect} keeps the
-   * call ordered so the object stays alive across the token).
+   * ordinary emitter path ({@code TouchFamily}: a keep-alive call edge),
+   * matching native {@code touch#} (no code emitted, but {@code
+   * ReadWriteEffect} keeps the call ordered so the object stays alive
+   * across the token).
    */
   private static void registerTouchFamily() {
     Map<String, Emitter> e = new TouchFamily().emitters();
