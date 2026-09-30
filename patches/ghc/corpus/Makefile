@@ -121,7 +121,7 @@ $(OUT)/C6Xmod-stg.txt: $(BUILD)/C1Prim.hi $(BUILD)/C2Data.hi
 
 verify-overlay: ## The overlay compiler must exist; no silent fallback
 	@test -x "$(OVERLAY_GHC)" || { \
-	  echo "MISSING OVERLAY COMPILER: $(OVERLAY_GHC)" >&2; \
+	  echo "overlay GHC missing: $(OVERLAY_GHC)" >&2; \
 	  echo "  %-stg.txt is POST-unarise and needs the patched compiler." >&2; \
 	  echo "  Regenerating with the oracle would silently revert the phase." >&2; \
 	  exit 2; }

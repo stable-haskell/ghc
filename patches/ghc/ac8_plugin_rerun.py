@@ -60,7 +60,8 @@ def main() -> int:
             shown = ghc.relative_to(REPO)
         except ValueError:
             shown = ghc
-        print(f"NOT AVAILABLE: no overlay compiler at {shown}")
+        # Overlay build removed 2026-09-29; see notes/overlay-ghc-loss-2026-09-29.md.
+        print(f"overlay GHC missing: no overlay compiler at {shown}")
         print("AC8 plugin: NOTHING MEASURED (exit 3 is not a pass)")
         return 3
     if not PLUGIN_HS.is_file() or not TARGET_HS.is_file():

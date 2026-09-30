@@ -33,7 +33,8 @@ WITNESS = "C5Unar.swapTup"
 
 def main() -> int:
     if not GHC.is_file():
-        print(f"NOT AVAILABLE: no overlay compiler at {GHC.relative_to(REPO)}")
+        # Overlay build removed 2026-09-29; see notes/overlay-ghc-loss-2026-09-29.md.
+        print(f"overlay GHC missing: no overlay compiler at {GHC.relative_to(REPO)}")
         print("AC8: NOTHING MEASURED (exit 3 is not a pass)")
         return 3
     ver = subprocess.run([str(GHC), "--version"], capture_output=True, text=True)
