@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * ADR 0015 allowlist version 3: the ghc-internal {@code ccall} {@code fdReady}
@@ -32,14 +33,14 @@ import java.io.IOException;
  * </ul>
  *
  * <p>No Haskell-side suspension is involved: the call performs no park and
- * keeps no continuation (the {@code msecs} wait is a bounded host sleep
+ * keeps no continuation (the {@code msecs} wait is a bounded host park
  * inside the call, as in C).
  */
 public final class DevicePoll {
   private DevicePoll() {}
 
-  /** Sleep slice for the msecs wait loop. */
-  private static final long SLICE_MS = 1L;
+  /** Park slice for the msecs wait loop. */
+  private static final long SLICE_NANOS = 1_000_000L;
 
   /** One stream on fd 0, for availability probes. Never closed. */
   private static final FileInputStream IN = new FileInputStream(FileDescriptor.in);
@@ -86,10 +87,12 @@ public final class DevicePoll {
       if (msecs > 0L && System.currentTimeMillis() >= deadline) {
         return 0L;
       }
-      try {
-        Thread.sleep(SLICE_MS);
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
+      // A flag-agnostic park, not a sleep: the wait ends with EINTR when
+      // the host flag is set, and the flag itself is never cleared or
+      // re-asserted here, so no interrupt API is touched and nothing is
+      // swallowed.
+      LockSupport.parkNanos(SLICE_NANOS);
+      if (Thread.currentThread().isInterrupted()) {
         DeviceErrno.set(DeviceErrno.EINTR);
         return -1L;
       }
