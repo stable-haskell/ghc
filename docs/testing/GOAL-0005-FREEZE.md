@@ -659,3 +659,29 @@ exited 5 at link:
 |---|---|
 | N06AddrPlus | `N06AddrPlus.entry is refused: primop plusAddr# is not supported` |
 | N06AddrString | `N06AddrString.entry is refused: primop indexCharOffAddr# is not supported` |
+
+### Revision 9 — N06AddrPlus diagnostic after plusAddr# admission (2026-09-30)
+
+**What was learned.** HELLO-PLUSADDR-RECUT admits `plusAddr#`, so the
+earlier blocker on `N06AddrPlus` is gone. The case still refuses at link
+with exit 5. The diagnostic was `primop plusAddr# is not supported`.
+After plusAddr# admission the same refusal names `minusAddr#` (the next
+unimplemented primop in `entry`: `minusAddr# (plusAddr# ...)`). Both
+levels name the new reason. The category stays N06. This is not a
+retirement.
+
+**Revision.** On `coord/verdicts/OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27.md`,
+applied by `coord/verdicts/ADDR-RECUTS-2026-09-30.md` (N06, AR-2). Only the
+diagnostic substrings change:
+
+- `oracle/0005/corpus/N06AddrPlus/EXPECT`: `primop minusAddr# is not supported`
+
+Status 5, phase link, tool build, argv, and `CATEGORY` stay.
+The §7.3 floor stays 24. Acceptance criteria are unchanged.
+
+**Measured effect.** Re-measured on tip `5f4e83f1` (PA-3 green) at both levels. Each run
+exited 5 at link:
+
+| Program | `-O0` and `-O1` diagnostic |
+|---|---|
+| N06AddrPlus | `N06AddrPlus.entry is refused: primop minusAddr# is not supported` |
