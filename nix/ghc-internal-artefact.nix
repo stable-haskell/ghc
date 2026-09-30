@@ -42,8 +42,10 @@
 # There is no fetcher and no network access.
 #
 # Determinism: the module list is sorted; JSTG documents embed no GHC
-# uniques and no paths (frontend/src/GhcJvm/Frontend/Export.hs); the
-# manifest is fixed content. Nix normalizes output mtimes, so two builds
+# uniques, and SrcLoc/HasCallStack literals carry relative src/... paths
+# (the builder cds into the source tree, matching the installed build;
+# no absolute store paths). The manifest is fixed content. Nix
+# normalizes output mtimes, so two builds
 # from the same inputs are byte-identical (verified by
 # tests/nix-artefact/two_build_gate.py, including --rebuild).
 #
@@ -121,15 +123,18 @@ stdenv.mkDerivation {
     export HOME="$TMPDIR"
     export PATH="$hscDir:${oracle}/bin:$PATH"
     mkdir -p work/jstg obj
-
-    ${frontend}/bin/ghc-jvm-frontend --jstg-out work/jstg \
+    # NX5-1: compile from inside the source tree so JSTG SrcLoc
+    # literals carry relative src/... paths like the installed build.
+    jstgOut="$PWD/work/jstg"
+    objDir="$PWD/obj"
+    ( cd "$libSrc" && ${frontend}/bin/ghc-jvm-frontend --jstg-out "$jstgOut" \
       -O1 -this-unit-id ghc-internal -DBIGNUM_NATIVE \
       -Wcompat -Wnoncanonical-monad-instances \
       -XHaskell2010 -XNoImplicitPrelude \
-      -i"$genBuild" -i"$libSrc/src" \
-      -I"$libSrc/include" -I"$genBuild/include" -I"$rtsInc" \
-      -outputdir obj \
-      "''${MODS[@]}"
+      -i"$genBuild" -isrc \
+      -Iinclude -I"$genBuild/include" -I"$rtsInc" \
+      -outputdir "$objDir" \
+      "''${MODS[@]}" )
 
     docs=$(find work/jstg -name '*.jstg.json' | wc -l)
     [ "$docs" -eq "''${#MODS[@]}" ] \
