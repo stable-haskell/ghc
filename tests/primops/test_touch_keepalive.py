@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: Apache-2.0
+"""TOUCH-TT-2 behavioural keep-alive: lowered touch# loads its argument and calls the fence helper.
+
+Compiles the committed ``touch-O0``/``touch-O1`` JSTG fixtures with the
+real compiler (``ghcjvm.compiler.Main``) and disassembles every emitted
+class with ``javap -c``. At least one method must contain the keep-alive
+sequence point, in order: an ``aload`` of the argument slot, then
+``invokestatic ghcjvm/rts/Thunk.isLinkHolder (Ljava/lang/Object;)Z``
+(the fence-helper call edge the TouchFamily emitter lowers touch# to),
+then ``pop`` discarding the boolean. The reference is therefore live on
+the operand stack and in the callee parameter at that program point, in
+order -- the JVM counterpart of native touch# (no code, ReadWriteEffect
+keeps the call ordered). The input fixture must still name ``touch#``
+or the test fails rather than passing vacuously.
+
+This is the behavioural kill for the single-hunk emitter mutant
+``fixtures/mutants/touch-noop-keepalive.patch`` (the emitter body is
+replaced with nothing, so touch# lowers to no bytecode): under the
+mutant no method references the fence helper and both tests fail.
+Replay with ``patch -p1`` in a scratch export, rebuild the jars,
+rerun. The mutant lives beside this test, not under
+``conformance/mutants/``: no value printed by a conformance twin can
+observe liveness, so the check-jvm runner could never report DIFFERENT
+for it and ``make ready`` would go red (NULLADDR/PLUSADDR precedent).
+
+Subsumes the retired MemCheck pins: ``touch-edge-linkage`` (the exact
+(Object)Z static target is asserted in emitted code, and
+test_touch_exec proves it resolves at run time),
+``touch-edge-keeps-alive``/``-pressure`` (those collected before the
+edge and rooted the object via witness.get, so they passed with or
+without it; the emitted sequence point is the only deterministic
+observable of the mechanism short of TT-1's reachabilityFence), and the
+``touch-edge-*-identity`` carrier pins (end-to-end value preservation
+through the real touch# call shape is proven by test_touch_exec and the
+TouchBarrier/TouchChain twins).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
+COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
+
+_INSN_RE = re.compile(r"^\s*(\d+):\s+(\S+)(.*)$")
+_FENCE = "Thunk.isLinkHolder:(Ljava/lang/Object;)Z"
+
+
+def _java() -> str:
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin" / "java") if home else "java"
+
+
+def _javap() -> str:
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin" / "javap") if home else "javap"
+
+
+def _ensure_jars() -> None:
+    if RTS_JAR.is_file() and COMPILER_JAR.is_file():
+        return
+    r = subprocess.run(
+        ["make", "--no-print-directory", "jvm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if r.returncode != 0:
+        raise AssertionError(f"make jvm failed:\n{r.stderr[-4000:]}\n{r.stdout[-2000:]}")
+
+
+def _disassemble(level: str) -> str:
+    """Compile the touch fixture and return javap -c of every emitted class."""
+    fixture = FIXTURES / f"touch-{level}.jstg.json"
+    text = fixture.read_text(encoding="utf-8")
+    if "touch#" not in text:
+        raise AssertionError(
+            f"fixture {fixture.name} names no touch#; test would be vacuous"
+        )
+    with tempfile.TemporaryDirectory(prefix="touch-keepalive-") as td:
+        jar = Path(td) / "out.jar"
+        proc = subprocess.run(
+            [_java(), "-Xmx1g", "-cp",
+             os.pathsep.join((str(COMPILER_JAR), str(RTS_JAR))),
+             "ghcjvm.compiler.Main", "--jar", str(jar), str(fixture)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(
+                f"compiler Main exit {proc.returncode} for {fixture.name}:\n"
+                f"{proc.stderr[-2000:]}"
+            )
+        if not jar.is_file():
+            raise AssertionError(f"compiler produced no jar for {fixture.name}")
+        with zipfile.ZipFile(jar) as zf:
+            classes = [n for n in zf.namelist() if n.endswith(".class")]
+        if not classes:
+            raise AssertionError(f"jar for {fixture.name} has no classes")
+        parts = []
+        for entry in classes:
+            dotted = entry[: -len(".class")].replace("/", ".")
+            jp = subprocess.run(
+                [_javap(), "-c", "-p", "-cp", str(jar), dotted],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if jp.returncode != 0:
+                raise AssertionError(
+                    f"javap -c {dotted} exit {jp.returncode}:\n{jp.stderr[-2000:]}"
+                )
+            parts.append(f"// class {dotted}\n{jp.stdout}")
+        return "\n".join(parts)
+
+
+def _edge_hits(dis: str) -> tuple[int, int]:
+    """Return (fence calls, full aload/invoke/pop triples) in disassembly."""
+    insns: list[tuple[str, str]] = []
+    for line in dis.splitlines():
+        m = _INSN_RE.match(line)
+        if m:
+            insns.append((m.group(2), m.group(3)))
+    calls = sum(
+        1 for mn, rest in insns if mn == "invokestatic" and _FENCE in rest
+    )
+    triples = 0
+    for i, (mn, rest) in enumerate(insns):
+        if mn != "invokestatic" or _FENCE not in rest:
+            continue
+        prev_ok = i > 0 and insns[i - 1][0].startswith("aload")
+        next_ok = i + 1 < len(insns) and insns[i + 1][0] == "pop"
+        if prev_ok and next_ok:
+            triples += 1
+    return calls, triples
+
+
+class TouchKeepAlive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _ensure_jars()
+
+    def _check_level(self, level: str) -> None:
+        dis = _disassemble(level)
+        calls, triples = _edge_hits(dis)
+        self.assertGreaterEqual(
+            calls, 1,
+            f"{level}: no invokestatic to {_FENCE} in lowered code "
+            f"(touch# keeps nothing alive):\n{dis[:4000]}",
+        )
+        self.assertGreaterEqual(
+            triples, 1,
+            f"{level}: fence call present {calls}x but never as the "
+            f"aload/invokestatic/pop sequence point:\n{dis[:4000]}",
+        )
+
+    def test_O0_emits_keepalive_edge(self) -> None:
+        self._check_level("O0")
+
+    def test_O1_emits_keepalive_edge(self) -> None:
+        self._check_level("O1")
+
+
+if __name__ == "__main__":
+    unittest.main()
