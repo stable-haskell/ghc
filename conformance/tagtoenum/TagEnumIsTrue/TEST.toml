@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+owner_goal = "tagtoenum-code"
+# -O1 only: at -O0 isTrue# stays a call into ghc-internal and link-refuses
+# (pre-existing gap); -O1 inlines it to a comparison.
+opt_levels = ["-O1"]
+args = "1"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+rts = "threaded"
+jvm_entry = "TagEnumIsTrue.entry"
