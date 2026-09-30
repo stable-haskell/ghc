@@ -395,7 +395,7 @@
       "id": "0026",
       "slug": "xunit-build-abi-roots-prim-routing",
       "title": "XUNIT build model, ABI gates, RTS roots, prim routing",
-      "status": "draft",
+      "status": "active",
       "depends_on": [
         "0025"
       ],
@@ -403,7 +403,11 @@
       "prompt_file": "goal-prompts/0026-xunit-build-abi-roots-prim-routing.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-09-29"
+      "updated_at": "2026-09-30",
+      "parallel_with": [
+        "0025"
+      ],
+      "interface_freeze_ref": "pre-X0 boundary (operator directive 2026-09-30): Nix artefact shell + exception-roots share no 0025 linker-mechanics surface (no library JSTG); full 0026 (packaging, ABI-hash, prim-routing) still gated on 0025+X0 per goals/0026 header"
     }
   ],
   "active_goals": [
@@ -411,7 +415,8 @@
     "0024",
     "0010",
     "0011",
-    "0025"
+    "0025",
+    "0026"
   ],
   "work_packages": {
     "schema_version": 1,
