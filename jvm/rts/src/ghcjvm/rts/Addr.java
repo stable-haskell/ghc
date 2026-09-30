@@ -259,6 +259,40 @@ public final class Addr {
   }
 
   /**
+   * Native {@code readWideCharOffAddr#} at element {@code index}. GHC scales
+   * the offset by the 4-byte WideChar width (AccessOps
+   * {@code mkReadOffAddrOp}: "offset in 4-byte words", pinned GHC 9.14),
+   * so the byte span is {@code [token + index*4, token + index*4 + 4)}.
+   * The 4 bytes load little-endian and zero-extend to the word lane,
+   * matching {@link ByteArrayOps#indexWideChar}; verified bit-equal to
+   * native on LE hosts including unaligned bases (HELLO-WIDECHAR
+   * pinned-oracle differential). Index scaling and the base addition
+   * refuse silent wrap ({@link IndexOutOfBoundsException}, BA-8
+   * sibling); out-of-span reads fault via FFM. Pure and static
+   * addresses stay refused: the {@code read} (mutable) OffAddr family
+   * reads live memory, and static-literal support belongs to the
+   * {@code index} (immutable) sibling, not this primop.
+   */
+  public long readWideCharOff(long index) {
+    refuseIfStatic("readWideCharOffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(token, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return ((NativeSegment) owner).getInt(at) & 0xffffffffL;
+  }
+
+  /**
    * Static {@code indexCharOffAddr#} at {@code this + offset} (H2a). The
    * stored bytes are the literal payload exactly; the NUL terminator is a
    * read rule, so the read at one past the end yields {@code '\0'} while the
