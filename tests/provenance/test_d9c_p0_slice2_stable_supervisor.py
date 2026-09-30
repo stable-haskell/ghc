@@ -4520,8 +4520,7 @@ class NinthAdversarialRemediationTests(unittest.TestCase):
             self.assertIs(retained_wrong, False)
         finally:
             for proc in (proc_a, proc_b):
-                with suppress(subprocess.TimeoutExpired, ProcessLookupError):
-                    os.killpg(budget_mod.verify_owned_session(proc.pid), signal.SIGKILL)
+                _kill_owned_child_group_for_cleanup(proc)
                 with suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=2)
             _cleanup_isolated_reaper_slot(reaper, slot, proc=proc)
@@ -4757,6 +4756,59 @@ class EleventhAdversarialRemediationTests(unittest.TestCase):
         finally:
             child.wait(timeout=5)
         self.assertEqual(child.returncode, 0)
+
+    def test_cleanup_verify_killpg_routed_via_helper(self) -> None:
+        """Every verify-then-SIGKILL cleanup routes via the helper (2026-09-30).
+
+        Second zombie-window EPERM site (batch-1 check-report errors=2:
+        test_slot_proc_matches...:4524 PermissionError + teardown
+        ResourceWarning). Same mechanism as 5b282695: Darwin reports
+        killpg on a zombie-only owned group as EPERM, and an inline
+        suppress set without PermissionError lets it escape the finally.
+        Per OPERATOR-DECISION-BATCH1-TRIAGE-2026-09-30 item 2, the only
+        inline os.killpg(verify_owned_session(...), SIGKILL) in this
+        file is the one inside _kill_owned_child_group_for_cleanup.
+        """
+        helper_start = None
+        helper_end = None
+        own_start = None
+        own_end = None
+        with open(__file__, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith("def _kill_owned_child_group_for_cleanup("):
+                helper_start = index
+            elif helper_start is not None and helper_end is None and (
+                line.startswith("def ") or line.startswith("class ")
+            ):
+                helper_end = index
+            if line.strip() == "def test_cleanup_verify_killpg_routed_via_helper(self) -> None:":
+                own_start = index
+            elif own_start is not None and own_end is None and line.startswith("    def "):
+                own_end = index
+        self.assertIsNotNone(helper_start, "helper not found; the scan is broken")
+        self.assertIsNotNone(helper_end, "helper end not found; the scan is broken")
+        body = lines[helper_start:helper_end]
+        self.assertTrue(
+            any("os.killpg" in line and "verify_owned_session" in line for line in body),
+            "helper no longer verify-kills; the scan is broken",
+        )
+        own_end = own_end if own_end is not None else len(lines)
+        outside = [
+            (number, line.strip())
+            for number, line in enumerate(lines, start=1)
+            if "os.killpg" in line
+            and "verify_owned_session" in line
+            and not (helper_start <= number - 1 < helper_end)
+            and not (own_start is not None and own_start <= number - 1 < own_end)
+            and "mock.patch" not in line
+            and "original_killpg" not in line
+        ]
+        self.assertEqual(
+            outside, [],
+            "inline verify-then-SIGKILL outside the helper (zombie-window EPERM risk): "
+            + "; ".join(f"{number}: {text}" for number, text in outside),
+        )
 
     def test_pending_kqueue_blocks_slot_complete_until_daemon_closes(self) -> None:
         import d9c_subprocess_budget as budget_mod
