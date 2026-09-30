@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -454,6 +455,29 @@ SPEC = ROOT / "docs/spec/JSTG-V1.md"
 RULE = re.compile(r"^\*\*(R\d+\.\d+a?)\b", re.M)
 HEAD = re.compile(r"^## .*$", re.M)
 
+#: SPEC-GEN D1/D12 (SG4-2). The Spec baseline inventory is not a normative
+#: Markdown document (the derivation only sees tracked ``.md`` files under
+#: the normative roots), so it cannot ride NORMATIVE_DOCS: a bare key would
+#: trip test_the_frozen_set_IS_the_derived_set. It is pinned here as a
+#: dedicated full-sha256 assertion instead, over the raw bytes (the file's
+#: bytes are the ``Primops.inventoryDigest()`` preimage, not normalised
+#: Markdown). Re-pinned only at review tags, in the same governor commit
+#: that revises the baseline.
+SPEC_BASELINE_PATH = ROOT / "primops" / "baseline" / "spec-inventory.txt"
+SPEC_BASELINE_PIN = (
+    "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd"
+)
+
+
+def check_spec_baseline_pinned(path: Path = SPEC_BASELINE_PATH) -> None:
+    """Fail unless the Spec baseline bytes match the D12 review-tag pin."""
+    got = hashlib.sha256(path.read_bytes()).hexdigest()
+    if got != SPEC_BASELINE_PIN:
+        raise AssertionError(
+            f"Spec baseline {path} drifted from the D12 pin: "
+            f"frozen {SPEC_BASELINE_PIN}, now {got} "
+            "(re-pin only at review tags, with the baseline revision)")
+
 
 class NormativeDocumentTests(unittest.TestCase):
     def test_every_normative_document_is_frozen(self) -> None:
@@ -488,6 +512,15 @@ class NormativeDocumentTests(unittest.TestCase):
             "a normative document changed:\n" + "\n".join(stale) +
             "\n\nIf intended, update NORMATIVE_DOCS here and say in the commit "
             "what a reader must now do differently.")
+        check_spec_baseline_pinned()
+        # SG4-2 mutant: a one-byte baseline edit must go red.
+        raw = bytearray(SPEC_BASELINE_PATH.read_bytes())
+        raw[len(raw) // 2] ^= 0x01
+        with tempfile.TemporaryDirectory(prefix="baseline-pin-") as td:
+            mutant = Path(td) / "spec-inventory.txt"
+            mutant.write_bytes(bytes(raw))
+            with self.assertRaises(AssertionError):
+                check_spec_baseline_pinned(mutant)
 
     def test_the_frozen_set_IS_the_derived_set(self) -> None:
         """AC10 round 16, HIGH 3 -- what makes the derivation load-bearing.
