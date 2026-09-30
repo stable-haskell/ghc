@@ -473,6 +473,13 @@ def assert_self_loop(test: unittest.TestCase, rhs: dict, what: str, name: str, p
         test.assertEqual(var.get("name"), name, f"{what} arg {i} is not a self reference: {args}")
 
 
+def assert_static_tail(test: unittest.TestCase, rhs: dict, what: str, name: str) -> None:
+    """Assert the con RHS names the given static in its trailing (reference) argument."""
+    args = rhs.get("args") or []
+    var = (args[1].get("var") or {}) if len(args) > 1 else {}
+    test.assertEqual(var.get("name"), name, f"{what} tail is not {name}: {args}")
+
+
 class IntraModuleCycles(unittest.TestCase):
     def test_q4_native_differential(self) -> None:
         for level in LEVELS:
@@ -630,6 +637,107 @@ class PointerIdentity(unittest.TestCase):
                 self.assertEqual(r.stdout, "3\n")
 
 
+class SharedStaticAcrossModules(unittest.TestCase):
+    """XC-1 p1: one acyclic static reached from two modules is built once.
+
+    E is planned first (e1 names D.d2), then D (d3 names d2 again). A
+    per-call Tarjan walk rebuilds d2: e1's tail keeps the first Con while
+    the slots hold the second, so the first identity bit reads 0.
+    """
+
+    def test_q13_native_differential(self) -> None:
+        for level, want in (("-O0", b"1\n"), ("-O1", b"11\n")):
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q13" / "D.hs", FIXTURES / "Q13" / "E.hs",
+                                     FIXTURES / "Q13" / "Main.hs"], level)
+                self.assertEqual(out, want)
+
+    def test_q13_jvm_prints_11(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q13" / "D.hs", FIXTURES / "Q13" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "d2")
+                assert_con_shape(self, rhs, "D.d2", "C", 2)
+                assert_static_tail(self, rhs, "D.d2", "N")
+                rhs = con_rhs_of(docs, "D", "d3")
+                assert_con_shape(self, rhs, "D.d3", "C", 2)
+                assert_static_tail(self, rhs, "D.d3", "d2")
+                rhs = con_rhs_of(docs, "E", "e1")
+                assert_con_shape(self, rhs, "E.e1", "C", 2)
+                assert_static_tail(self, rhs, "E.e1", "d2")
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "11\n")
+
+    def test_q13_O0_signal_bit_agrees_with_native(self) -> None:
+        """At -O0 native prints `1`: b2 is a pointer-tag artifact (D's d3
+        stores the tagged d2_closure+1; E's reference is untagged), not a
+        sharing signal. Only the b1 bit is oracle-fixed; the JVM (tag-free)
+        must agree on it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q13" / "D.hs", FIXTURES / "Q13" / "E.hs"],
+                                        "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = launch(jar, "E.entry", "5")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            native = native_output([FIXTURES / "Q13" / "D.hs", FIXTURES / "Q13" / "E.hs",
+                                    FIXTURES / "Q13" / "Main.hs"], "-O0")
+            self.assertEqual(int(r.stdout) % 10, int(native) % 10)
+            self.assertEqual(int(native) % 10, 1)
+
+
+class SharedCycleAcrossModules(unittest.TestCase):
+    """XC-1 p2: one cyclic static reached from two modules is built once.
+
+    E is planned first (e1 names D.xs, a self-loop), then D (ys names xs
+    again). A per-call Tarjan walk rebuilds the cycle with a second holder
+    set: every cross view disagrees, so all three identity bits read 0.
+    """
+
+    def test_q14_native_differential(self) -> None:
+        for level, want in (("-O0", b"10\n"), ("-O1", b"111\n")):
+            with self.subTest(level=level):
+                out = native_output([FIXTURES / "Q14" / "D.hs", FIXTURES / "Q14" / "E.hs",
+                                     FIXTURES / "Q14" / "Main.hs"], level)
+                self.assertEqual(out, want)
+
+    def test_q14_jvm_prints_111(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q14" / "D.hs", FIXTURES / "Q14" / "E.hs"],
+                                               level)
+                self.assertEqual(c.returncode, 0, c.stderr)
+                rhs = con_rhs_of(docs, "D", "xs")
+                assert_con_shape(self, rhs, "D.xs", "C", 2)
+                assert_self_loop(self, rhs, "D.xs", "xs", [1])
+                rhs = con_rhs_of(docs, "D", "ys")
+                assert_con_shape(self, rhs, "D.ys", "C", 2)
+                assert_static_tail(self, rhs, "D.ys", "xs")
+                rhs = con_rhs_of(docs, "E", "e1")
+                assert_con_shape(self, rhs, "E.e1", "C", 2)
+                assert_static_tail(self, rhs, "E.e1", "xs")
+                r = launch(jar, "E.entry", "5")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "111\n")
+
+    def test_q14_O0_signal_bit_agrees_with_native(self) -> None:
+        """At -O0 native prints `10`: b1/b3 are ENTER-retag artifacts (the
+        `case t of` re-tags the untagged cross-module field), not sharing
+        signals. Only the b2 bit is oracle-fixed; the JVM must agree on it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            c, jar, _ = compile_program(Path(tmp), [FIXTURES / "Q14" / "D.hs", FIXTURES / "Q14" / "E.hs"],
+                                        "-O0")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = launch(jar, "E.entry", "5")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            native = native_output([FIXTURES / "Q14" / "D.hs", FIXTURES / "Q14" / "E.hs",
+                                    FIXTURES / "Q14" / "Main.hs"], "-O0")
+            self.assertEqual((int(r.stdout) // 10) % 10, (int(native) // 10) % 10)
+            self.assertEqual((int(native) // 10) % 10, 1)
+
+
 def xsprobe(jar: Path, entry: str = "E.entry") -> subprocess.CompletedProcess:
     """Link the program without running any block; report the statics census."""
     root = build_root_guard.resolve_build_root(ROOT)
@@ -654,7 +762,8 @@ class LinkProbe(unittest.TestCase):
             with self.subTest(level=level):
                 r = self.probe_program("Q01", level)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(r.stdout, "registry-size 0\nslot D.box Con$R1\ncon D.Box Pap\n")
+                self.assertEqual(r.stdout, "registry-size 0\nslot D.box Con$R1\ncon D.Box Pap\n"
+                                 "distinct-cons D.box 1\n")
 
     def test_q2_probe_caf_field_is_the_registry_cell(self) -> None:
         for level in LEVELS:
@@ -664,7 +773,8 @@ class LinkProbe(unittest.TestCase):
                 self.assertEqual(r.stdout,
                                  "registry-size 1\n"
                                  "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"k\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
-                                 "slot D.box Con$R1\ncon D.B Thunk\nthunk user state=0 payload=null\n")
+                                 "slot D.box Con$R1\ncon D.B Thunk\nthunk user state=0 payload=null\n"
+                                 "distinct-cons D.box 1\n")
 
     def test_q6_probe_self_cycle_holder(self) -> None:
         """XR-6: the back-edge field holds a holder; after link it is
@@ -676,7 +786,8 @@ class LinkProbe(unittest.TestCase):
                 self.assertEqual(r.stdout,
                                  "registry-size 0\nslot D.xs Con$R2\n"
                                  "con GHC.Internal.Types.: Con$W1 holder\ncon GHC.Internal.Types.I#\n"
-                                 "holder state=2 payload=Con$R2\n")
+                                 "holder state=2 payload=Con$R2\n"
+                                 "distinct-cons D.xs 1\ndistinct-cons D.xs1#0 1\n")
 
     def test_q8_probe_two_cafs_no_holders(self) -> None:
         for level in LEVELS:
@@ -689,7 +800,8 @@ class LinkProbe(unittest.TestCase):
                                  "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"k\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
                                  "slot D.k Thunk\nslot D.box Con$R1\nslot D.getK Thunk\n"
                                  "thunk user state=0 payload=null\ncon D.B Thunk\n"
-                                 "thunk user state=0 payload=null\n")
+                                 "thunk user state=0 payload=null\n"
+                                 "distinct-cons D.box 1\n")
 
     def test_q11_probe_three_member_cycle(self) -> None:
         """XR-3: sorted build (a, b, c); exactly the fields naming
@@ -702,7 +814,10 @@ class LinkProbe(unittest.TestCase):
                          "con GHC.Internal.Types.I#\nholder state=2 payload=Con$R2\n"
                          "con D.A Con$W1 Con$R2\ncon GHC.Internal.Types.I#\n"
                          "con D.A Con$W1 holder\ncon GHC.Internal.Types.I#\n"
-                         "holder state=2 payload=Con$R2\n")
+                         "holder state=2 payload=Con$R2\n"
+                         "distinct-cons D.a 1\ndistinct-cons D.a1#0 1\n"
+                         "distinct-cons D.b 1\ndistinct-cons D.b1#0 1\n"
+                         "distinct-cons D.c 1\ndistinct-cons D.c1#0 1\n")
 
     def test_q11_probe_O1_floats_one_caf(self) -> None:
         """-O1 floats the `go 7# b` walk into the nullary CAF E.entry1; the
@@ -716,7 +831,58 @@ class LinkProbe(unittest.TestCase):
                          "thunk user state=0 payload=null\ncon GHC.Internal.Types.I#\n"
                          "holder state=2 payload=Con$R2\ncon D.A Con$W1 Con$R2\n"
                          "con GHC.Internal.Types.I#\ncon D.A Con$W1 holder\n"
-                         "con GHC.Internal.Types.I#\nholder state=2 payload=Con$R2\n")
+                         "con GHC.Internal.Types.I#\nholder state=2 payload=Con$R2\n"
+                         "distinct-cons D.a 1\ndistinct-cons D.a1#0 1\n"
+                         "distinct-cons D.b 1\ndistinct-cons D.b1#0 1\n"
+                         "distinct-cons D.c 1\ndistinct-cons D.c1#0 1\n")
+
+    def test_q13_probe_shared_static_built_once(self) -> None:
+        """XC-1: D.d2 is reached from E (planned first) and from D; the
+        census counts one Con per static key, never two."""
+        for level, e1 in (("-O0", "E.e1#0"), ("-O1", "E.e1")):
+            with self.subTest(level=level):
+                r = self.probe_program("Q13", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if level == "-O1":
+                    head = ("registry-size 2\n"
+                            "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"lvl\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
+                            "registry-key E.{\"entity\":\"binding\",\"module\":\"E\",\"name\":\"lvl\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n")
+                    slots = ("slot D.d3 Con$W1R1\nslot D.lvl Thunk\nslot E.e1 Con$W1R1\n"
+                             "slot E.lvl Thunk\nslot D.d2 Con$W1R1\n")
+                    walk = ("con D.C Con$W1R1\nthunk user state=0 payload=null\n"
+                            "con D.C Con$W1R1\nthunk user state=0 payload=null\n"
+                            "con D.C Con$C0\ncon D.N\n")
+                else:
+                    head = "registry-size 0\n"
+                    slots = "slot D.d3 Con$W1R1\nslot E.e1 Con$W1R1\nslot D.d2 Con$W1R1\n"
+                    walk = "con D.C Con$W1R1\ncon D.C Con$W1R1\ncon D.C Con$C0\ncon D.N\n"
+                tail = ("distinct-cons D.N 1\ndistinct-cons D.d2 1\n"
+                        "distinct-cons D.d3 1\ndistinct-cons %s 1\n" % e1)
+                self.assertEqual(r.stdout, head + slots + walk + tail)
+
+    def test_q14_probe_shared_cycle_built_once(self) -> None:
+        """XC-1: D.xs (a self-loop) is reached from E (planned first) and
+        from D; one Con per static key, one holder set for the cycle."""
+        for level, e1 in (("-O0", "E.e1#0"), ("-O1", "E.e1")):
+            with self.subTest(level=level):
+                r = self.probe_program("Q14", level)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if level == "-O1":
+                    head = ("registry-size 2\n"
+                            "registry-key D.{\"entity\":\"binding\",\"module\":\"D\",\"name\":\"lvl\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n"
+                            "registry-key E.{\"entity\":\"binding\",\"module\":\"E\",\"name\":\"lvl\",\"ns\":\"v\",\"ord\":0,\"unit\":\"main\"}\n")
+                    slots = ("slot D.ys Con$W1R1\nslot D.lvl Thunk\nslot E.e1 Con$W1R1\n"
+                             "slot E.lvl Thunk\nslot D.xs Con$W1R1\n")
+                    walk = ("con D.C Con$W1R1\nthunk user state=0 payload=null\n"
+                            "con D.C Con$W1R1\nthunk user state=0 payload=null\n"
+                            "con D.C holder\nholder state=2 payload=Con$W1R1\n")
+                else:
+                    head = "registry-size 0\n"
+                    slots = "slot D.ys Con$W1R1\nslot E.e1 Con$W1R1\nslot D.xs Con$W1R1\n"
+                    walk = "con D.C Con$W1R1\ncon D.C Con$W1R1\ncon D.C holder\nholder state=2 payload=Con$W1R1\n"
+                tail = ("distinct-cons D.xs 1\ndistinct-cons D.ys 1\n"
+                        "distinct-cons %s 1\n" % e1)
+                self.assertEqual(r.stdout, head + slots + walk + tail)
 
     def test_probe_is_deterministic_across_runs(self) -> None:
         """Holder placement is identical across runs (fresh JVM each)."""

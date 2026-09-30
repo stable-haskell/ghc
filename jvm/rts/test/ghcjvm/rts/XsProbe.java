@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -29,7 +30,15 @@ import java.util.jar.JarFile;
  * slot &lt;module&gt;.&lt;name&gt; &lt;slot class&gt; ... (modules sorted, then slot order)
  * con &lt;info name&gt; &lt;ref field classes...&gt; ... (breadth-first from slots)
  * holder &lt;state&gt; &lt;payload class&gt; ... (breadth-first)
+ * distinct-cons &lt;module&gt;.&lt;name&gt; &lt;n&gt; ... (sorted by static; one Con per build)
  * </pre>
+ *
+ * <p>Each {@code distinct-cons} line counts the distinct {@code Con} objects
+ * built for one static key: every {@code buildOrder} occurrence runs {@code
+ * buildStatic} exactly once, and every run allocates exactly one {@code Con}
+ * via {@code Con.make}. A count above one is a double build (XC-1): the
+ * first object stays in every static built between the two builds while the
+ * second overwrites the slots, so pointer identity diverges.
  *
  * <p>Exit status mirrors the launcher: 0 linked, 2 usage, 3 link refused, 5
  * load failure.
@@ -155,6 +164,22 @@ public final class XsProbe {
         }
         System.out.println(sb);
       }
+    }
+    Field buildOrderField = Linker.class.getDeclaredField("buildOrder");
+    buildOrderField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    List<List<String>> buildOrder = (List<List<String>>) buildOrderField.get(linker);
+    Method prettyKey = Linker.class.getDeclaredMethod("prettyKey", String.class);
+    prettyKey.setAccessible(true);
+    Map<String, Integer> builds = new TreeMap<>();
+    for (List<String> group : buildOrder) {
+      for (String key : group) {
+        String name = (String) prettyKey.invoke(null, key);
+        builds.merge(name, 1, Integer::sum);
+      }
+    }
+    for (Map.Entry<String, Integer> e : builds.entrySet()) {
+      System.out.println("distinct-cons " + e.getKey() + " " + e.getValue());
     }
   }
 
