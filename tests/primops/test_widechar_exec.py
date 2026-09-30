@@ -33,10 +33,15 @@ instead of the refusal. The mutants live beside this test, not under
 ``conformance/mutants/``: no addr case can declare ``jvm_entry`` for a
 readWideCharOffAddr# observer, so the check-jvm runner could never
 report DIFFERENT for them and ``make ready`` would go red (PLUSADDR
-precedent). Index-operand mutants (``lconst_0`` / ``lneg``) survive
-this test — the static profile refuses before the index is observed —
-and stay uncommitted (WC-1 residual; the 5-line emitter is read
-correct and the RTS index behavior is pinned by MemCheck).
+precedent). Index-operand mutants
+``fixtures/mutants/widechar-index-const0.patch`` (M3: the index load
+becomes ``lconst_0``) and
+``fixtures/mutants/widechar-index-negated.patch`` (M4: ``lneg`` after
+the index load) survive this test — the static profile refuses
+before the index is observed — and are killed instead by the
+``CompilerAbiCheck`` WHC-1 emit-and-run case (M3: ``ix=2`` reads
+``got=50462976``; M4: the negated index faults with
+``new offset = -8``), which closes the WC-1 residual.
 """
 
 from __future__ import annotations
