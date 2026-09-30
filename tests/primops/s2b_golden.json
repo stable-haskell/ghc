@@ -670,6 +670,6 @@
       }
     }
   },
-  "generated_from": "9ea5544e",
+  "generated_from": "23ca55ea",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
