@@ -52,7 +52,7 @@ Facts at `6e9f33db`:
    empty type, `(# #)`, newtypes, GADTs and existentials. The table rule
    approximates that boundary (`Void`-like empty lists fail n ≥ 1;
    unboxed entries carry `unboxed` instead of `field_reps`); the
-   remaining cases (field-less existential constructors) are refused by
+   remaining cases (field-less existential or GADT (equality-spec) constructors) are refused by
    the typechecker (`tcTagToEnum`) and by the R9 frontend `failWith`.
 3. **Completeness.** Every constructor of a type constructor named by
    `result_tycon` MUST have a `constructors` entry (V9.1 "used"

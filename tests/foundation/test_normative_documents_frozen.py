@@ -208,9 +208,10 @@ NORMATIVE_DOCS = {
     # 2026-09-29: ADR 0017 (TAGTOENUM-ADR fix tip) pinned the day it lands
     # as a draft (TE-5/R5: the frozen set is derived from docs/adr/, so a
     # new ADR must be pinned at once). Status flips + re-pin at acceptance.
-    # Accepted (F4 Status line + F5 approximates wording); recomputed.
-    # Was a87ed7fd87d2cda4 (draft).
-    "docs/adr/0017-tagtoenum-result-tycon.md": "dab8aa75b0322bcc",
+    # TAGTOENUM-CODE TC-5 (L1): D2 parenthetical covers field-less GADT
+    # (equality-spec) constructors; recomputed, never copied.
+    # Was dab8aa75b0322bcc.
+    "docs/adr/0017-tagtoenum-result-tycon.md": "74d9b0f873d63379",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
