@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0026 TC-R2 shape step (re-scoped, ER-2; NOT XU-D5): the interim
-tagToEnum# out-of-range bare-``ErrorCall`` graph is field-readable.
+"""Goal 0026 TC-R2 placeholder step (re-scoped, ER-7; NOT XU-D5): ``catch#``
+observes the disclosed CP-2 C0 placeholder without matching it.
 
 Builds ``fixtures/TagEnumTypedCatch.hs`` (frontend -> compiler -> jar ->
-link) at -O0 and -O1 and launches its three entries. Each ``catch#`` uses
-a handler matching the bare ``ErrorCall msg`` graph directly (non-native
-shape: native GHC raises a ``SomeException`` wrapping ``ErrorCall``, which
-faults on the JVM today) and observing the message: ``catchFirst``
-answers 116 (ord# 't'), ``catchLen`` answers 32, and ``catchSum`` answers
-3019. The C0 CP-2 placeholder fails every entry (it has no ErrorCall field
-to read); only the rooted interim graph satisfies all three. TC-R2 and
-Goal 0026 AC4 stay open; CP-2 retirement is pending X-statics/X-cycle and
-linked ghc-internal.
+link) at -O0 and -O1 and launches its three entries. No handler types the
+payload as ``ErrorCall``: ``catchPoly`` uses a polymorphic seq-only handler
+(the placeholder is WHNF-observable), ``catchSome`` a ``SomeException``-
+ascribed but argument-ignoring handler (7 with no fault, as native on the
+literal path), and ``catchNeg`` the polymorphic handler over a negative
+out-of-range tag (the ``0 <= t`` bound raises too). Each answers 7. A
+matching handler still faults (GHC specializes typed ``seq`` to a
+constructor match); typed matching stays open until CP-2 retirement. TC-R2
+and Goal 0026 AC4 stay open; CP-2 retirement is pending X-statics/X-cycle
+and linked ghc-internal.
 
 The build intentionally runs the compiler directly on the exported
 document instead of ``ghc_jvm.build`` (see test_tagtoenum_exec). Every
@@ -41,11 +42,11 @@ RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 
-# Typed observations of "tagToEnum: Argument out of range".
+# "caught" marker each entry answers (a broken raise never yields it).
 WANT = {
-    "catchFirst": "116",
-    "catchLen": "32",
-    "catchSum": "3019",
+    "catchPoly": "7",
+    "catchSome": "7",
+    "catchNeg": "7",
 }
 
 
@@ -106,7 +107,7 @@ def _build(level: str, work: Path) -> Path:
     if cc.returncode != 0:
         raise AssertionError(
             f"compiler {level} failed:\n{cc.stderr[-2000:]}")
-    entry = "TagEnumTypedCatch.catchFirst"
+    entry = "TagEnumTypedCatch.catchPoly"
     link = subprocess.run(
         [_java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main",
          "--link-only", str(tmp), entry, "0"],
@@ -154,23 +155,23 @@ class TagToEnumTypedCatch(unittest.TestCase):
         self.assertEqual(status, 0, f"stdout={out!r} stderr={err[-2000:]}")
         self.assertEqual(out.strip(), WANT[entry], f"stdout={out!r} stderr={err[-1000:]}")
 
-    def test_O0_catchFirst_answers_116(self) -> None:
-        self._entry_answers("-O0", "catchFirst")
+    def test_O0_catchPoly_answers_7(self) -> None:
+        self._entry_answers("-O0", "catchPoly")
 
-    def test_O1_catchFirst_answers_116(self) -> None:
-        self._entry_answers("-O1", "catchFirst")
+    def test_O1_catchPoly_answers_7(self) -> None:
+        self._entry_answers("-O1", "catchPoly")
 
-    def test_O0_catchLen_answers_32(self) -> None:
-        self._entry_answers("-O0", "catchLen")
+    def test_O0_catchSome_answers_7(self) -> None:
+        self._entry_answers("-O0", "catchSome")
 
-    def test_O1_catchLen_answers_32(self) -> None:
-        self._entry_answers("-O1", "catchLen")
+    def test_O1_catchSome_answers_7(self) -> None:
+        self._entry_answers("-O1", "catchSome")
 
-    def test_O0_catchSum_answers_3019(self) -> None:
-        self._entry_answers("-O0", "catchSum")
+    def test_O0_catchNeg_answers_7(self) -> None:
+        self._entry_answers("-O0", "catchNeg")
 
-    def test_O1_catchSum_answers_3019(self) -> None:
-        self._entry_answers("-O1", "catchSum")
+    def test_O1_catchNeg_answers_7(self) -> None:
+        self._entry_answers("-O1", "catchNeg")
 
 
 if __name__ == "__main__":
