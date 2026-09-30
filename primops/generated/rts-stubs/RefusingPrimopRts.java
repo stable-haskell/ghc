@@ -163,7 +163,6 @@ public final class RefusingPrimopRts {
     s.add("fetchNandIntArray#");
     s.add("fetchOrIntArray#");
     s.add("fetchXorIntArray#");
-    s.add("plusAddr#");
     s.add("minusAddr#");
     s.add("remAddr#");
     s.add("addr2Int#");
