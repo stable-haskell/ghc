@@ -58,6 +58,7 @@ public final class DeviceCheck {
     writeErrnos();
     writeInterrupt();
     writeLockInterrupt();
+    writeCrossFd();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -453,6 +454,30 @@ public final class DeviceCheck {
             && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
         "rc=" + g.rc() + " gate=" + quoted(g.gate())
             + " outlen=" + g.stdoutBytes().length + " out=" + quoted(g.stdout())
+            + " report=" + quoted(g.report()));
+  }
+
+  // ---- cross-fd independence: a blocked stdout must not block stderr/isatty (DV6-1) ----
+
+  private static void writeCrossFd() throws Exception {
+    // A blocks in a 1 MiB fd-1 write to the undrained stdout pipe while B
+    // writes 12 bytes to fd 2 and queries isatty(2): both must complete
+    // within the probe's 3 s bound (bdone=1, r2=12), and the gate carries
+    // B's marker bytes ahead of "cross". The shared worker couples the
+    // fds, so B never completes there (bdone=0, bare "cross" gate). The
+    // parent drains stdout only after the gate, so A still finishes (the
+    // 1 MiB of 'A') and the child exits on both shapes; the report
+    // distinguishes them.
+    Gated g = forkGated(ForkStdin.DEVNULL, "probe", "write-cross-fd");
+    byte[] wantOut = new byte[1048576];
+    Arrays.fill(wantOut, (byte) 'A');
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String wantReport = "A=1048576 bdone=1 r2=12 e2=0 tty=0 ablocked=1\n";
+    check("write: blocked fd1 does not block fd2 write/isatty (DV6-1)",
+        g.rc() == 0 && "CROSS-FD2-OKcross".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length
             + " report=" + quoted(g.report()));
   }
 
@@ -1040,7 +1065,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1050,6 +1075,7 @@ public final class DeviceCheck {
       case "write-partial" -> probeWritePartial();
       case "write-interrupt" -> probeWriteInterrupt();
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
+      case "write-cross-fd" -> probeWriteCrossFd();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1256,6 +1282,48 @@ public final class DeviceCheck {
     System.err.println("A=" + aRet.get() + " B=" + bRet.get() + " eB=" + bErr.get()
         + " bstate=" + bstate + " flag=" + (bFlag.get() ? 1 : 0)
         + " main-w3=" + w3 + " main-e=" + e3 + " ready=" + ready);
+    System.err.flush();
+  }
+
+  /**
+   * The DV6-1 shape: A writes 1 MiB to the undrained stdout pipe and
+   * blocks; B then writes 12 marker bytes (no newline) to fd 2 and
+   * queries isatty(2). B is joined with a 3 s bound: completion (or
+   * not) is recorded, then the gate ("cross", carrying B's marker when
+   * it landed) lets the parent drain stdout so A finishes. A's
+   * aliveness when B starts proves the blocked shape (a 1 MiB write
+   * cannot finish into an undrained 64 KiB pipe). The marker shares
+   * stderr with the gate and report, so the gate line is the marker
+   * plus "cross" when B completed. Capture-then-print otherwise.
+   */
+  private static void probeWriteCrossFd() throws Exception {
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrA = Addr.staticBytes(big);
+    AtomicLong aRet = new AtomicLong(-99L);
+    Thread a = new Thread(() -> aRet.set(DeviceWrite.write(1L, addrA, big.length)));
+    AtomicLong r2 = new AtomicLong(-99L);
+    AtomicInteger e2 = new AtomicInteger(-99);
+    AtomicLong tty = new AtomicLong(-99L);
+    Thread b = new Thread(() -> {
+      Addr addrB = Addr.staticBytes("CROSS-FD2-OK".getBytes(StandardCharsets.US_ASCII));
+      r2.set(DeviceWrite.write(2L, addrB, 12L));
+      e2.set(DeviceErrno.get());
+      tty.set(DeviceTty.isatty(2L));
+    });
+    a.start();
+    Thread.sleep(500);
+    boolean aBlocked = a.isAlive();
+    b.start();
+    b.join(3000);
+    boolean bDone = !b.isAlive();
+    System.err.println("cross");
+    System.err.flush();
+    a.join(15000);
+    b.join(15000);
+    System.err.println("A=" + aRet.get() + " bdone=" + (bDone ? 1 : 0)
+        + " r2=" + r2.get() + " e2=" + e2.get()
+        + " tty=" + tty.get() + " ablocked=" + (aBlocked ? 1 : 0));
     System.err.flush();
   }
 
