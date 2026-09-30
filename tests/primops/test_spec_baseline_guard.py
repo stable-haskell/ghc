@@ -24,9 +24,9 @@ arm reads live code (a single-hunk scratch-tree Spec change goes red).
 
 S2b note: the probe compiles with ``SRC_ROOT + RTS_ROOT`` on the
 ``--source-path`` (S2b moves emitters behind RTS references), so the
-positive arm is S2b-proof. The live-source discrimination hunk below is
-S2b-SENSITIVE (S2b rewrites the ``binary(...)`` helpers); it fail-closes
-via ``assertIn`` and is re-targeted post-S2b.
+positive arm is S2b-proof. The live-source discrimination hunk below uses
+post-S2b ``binarySpec(...)`` text (SG4-1; this branch merges S2b); it
+fail-closes via ``assertIn``.
 """
 from __future__ import annotations
 
@@ -327,16 +327,17 @@ class SpecBaselineGuardTests(unittest.TestCase):
 
     def test_live_probe_sees_source_change(self) -> None:
         """The live arm reads live code: a single-hunk Spec change in a
-        scratch tree copy goes red. S2b-SENSITIVE hunk (pre-S2b text)."""
+        scratch tree copy goes red. Post-S2b hunk (SG4-1 retarget onto the
+        merged S2b text; S2b's own A1 discrimination retarget is the precedent)."""
         td = tempfile.mkdtemp(prefix="specbase-src-", dir="/tmp")
         self.addCleanup(shutil.rmtree, td, True)
         scratch = Path(td) / "src"
         shutil.copytree(SRC_ROOT, scratch)
         primops = scratch / "ghcjvm" / "compiler" / "Primops.java"
         text = primops.read_text(encoding="utf-8")
-        hunk = 'binary("+#", Rep.INT, CodeBuilder::ladd);'
+        hunk = 'binarySpec(intEmitters, "+#", Rep.INT);'
         self.assertIn(hunk, text)
-        mutated = text.replace(hunk, 'binary("+#", Rep.WORD, CodeBuilder::ladd);', 1)
+        mutated = text.replace(hunk, 'binarySpec(intEmitters, "+#", Rep.WORD);', 1)
         self.assertNotEqual(mutated, text)
         primops.write_text(mutated, encoding="utf-8")
         live = run_live_probe(scratch)["rows"]
