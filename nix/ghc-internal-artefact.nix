@@ -87,7 +87,7 @@ stdenv.mkDerivation {
 
     ghcLibs=( ${oracle}/lib/*/ghc-internal-* )
     [ "''${#ghcLibs[@]}" -eq 1 ] && [ -d "''${ghcLibs[0]}" ] \
-      || fail "expected exactly one $oracle/lib/*/ghc-internal-* dir, found: ''${ghcLibs[*]}"
+      || fail "expected exactly one ${oracle}/lib/*/ghc-internal-* dir, found: ''${ghcLibs[*]}"
     ghcLib="''${ghcLibs[0]}"
 
     genBuilds=( ${oracle}/stage2/build/host/*/ghc-internal-*/build )
@@ -99,7 +99,7 @@ stdenv.mkDerivation {
     for cand in ${oracle}/lib/*/rts-*/include; do
       [ -f "$cand/MachDeps.h" ] && { rtsInc="$cand"; break; }
     done
-    [ -n "$rtsInc" ] || fail "no rts include dir with MachDeps.h under $oracle/lib"
+    [ -n "$rtsInc" ] || fail "no rts include dir with MachDeps.h under ${oracle}/lib"
 
     hscBins=( ${oracle}/cabal-store/stage2/host/*/bin/hsc2hs )
     [ "''${#hscBins[@]}" -eq 1 ] && [ -x "''${hscBins[0]}" ] \
