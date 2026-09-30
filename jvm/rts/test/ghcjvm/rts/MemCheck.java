@@ -46,6 +46,7 @@ public final class MemCheck {
     eqAddr();
     nullAddrLiteral();
     wideCharOffAddr();
+    readWord8OffAddr();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -869,6 +870,83 @@ public final class MemCheck {
       closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
     }
     check("widechar-closed-refused", closedRefused, "");
+  }
+
+  /**
+   * PRIMOP-FAM-READWORD8: native 1-byte OffAddr read value semantics via
+   * the shared {@code Addr.readInt8Off} path (Word8 width is 1, so the
+   * element index is the byte offset, no scaling). Index/offset identity,
+   * base+offset composition, and the signed-byte read mirror the
+   * Word8OffAddrRead/Offset native twins; out-of-span reads fault closed;
+   * pure/static/closed stay refused. Zero-extension to the word lane is
+   * emitter-owned ({@code iand}/{@code i2l} in {@code ReadWord8Family})
+   * and pinned by the readword8 emit-run test, not here: at this level
+   * 0xFF reads back as the signed byte -1.
+   */
+  private static void readWord8OffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
+      }
+      Addr base = seg.addr(0);
+      check("readword8-idx-0", base.readInt8Off(0) == (byte) 0, "");
+      check("readword8-idx-1", base.readInt8Off(1) == (byte) 1, "");
+      check("readword8-idx-2", base.readInt8Off(2) == (byte) 2, "");
+      check("readword8-idx-15", base.readInt8Off(15) == (byte) 15, "");
+      Addr plus1 = seg.addr(1);
+      check("readword8-base1-idx0", plus1.readInt8Off(0) == (byte) 1, "");
+      check("readword8-base1-idx1", plus1.readInt8Off(1) == (byte) 2, "");
+      check("readword8-offset-base", seg.addr(12).readInt8Off(0) == (byte) 12, "");
+      boolean pastEnd = false;
+      try {
+        base.readInt8Off(16);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("readword8-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.readInt8Off(-1);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("readword8-oob-negative", negative, "");
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0x80, 0x00, 0x7F, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      Addr base = seg.addr(0);
+      check("readword8-signed-ff", base.readInt8Off(0) == (byte) 0xFF, "");
+      check("readword8-signed-80", base.readInt8Off(1) == (byte) 0x80, "");
+      check("readword8-signed-00", base.readInt8Off(2) == (byte) 0x00, "");
+      check("readword8-signed-7f", base.readInt8Off(3) == (byte) 0x7F, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).readInt8Off(0);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).readInt8Off(0);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.readInt8Off(0);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-closed-refused", closedRefused, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
