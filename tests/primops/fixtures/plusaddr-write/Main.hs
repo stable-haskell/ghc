@@ -18,8 +18,8 @@ import GHC.Internal.Types (IO(..), Int(..))
 -- Runtime offsets also dodge a native-oracle limitation (prior PA-7):
 -- pinned GHC 9.14 on AArch64 fails to build a negative constant literal
 -- offset at -O1 (check_off : -2 is out of 12 bit); this fixture claims
--- no more than native by never writing one. All writes stay in bounds
--- (no terminator write; FdWrite unchanged in this re-cut).
+-- no more than native by never writing one. The fifth write includes
+-- the NUL terminator (H2F-1: offset 3, count 3 -> 6c 6f 00).
 foreign import capi unsafe "unistd.h write" c_write
   :: Int# -> Addr# -> Word# -> IO Int
 
@@ -28,8 +28,9 @@ bump :: Addr# -> Int# -> Addr#
 bump a k = plusAddr# a k
 
 -- Writes "hello" (offset 0, count 5), "lo" (offset 3, count 2),
--- "llo" (chained offsets 1+1, count 3), "llo" (offset 2, count 3):
--- 68 65 6c 6c 6f 6c 6f 6c 6c 6f 6c 6c 6f.
+-- "llo" (chained offsets 1+1, count 3), "llo" (offset 2, count 3),
+-- "lo\0" (offset 3, count 3, terminator):
+-- 68 65 6c 6c 6f 6c 6f 6c 6c 6f 6c 6c 6f 6c 6f 00.
 main :: IO ()
 main = IO (\s0 ->
   case c_write 1# "hello"# 5## of
@@ -44,4 +45,7 @@ main = IO (\s0 ->
                     (# s3, _ #) ->
                       case c_write 1# (bump "hello"# (n -# 3#)) 3## of
                         IO f4 -> case f4 s3 of
-                          (# s4, _ #) -> (# s4, () #))
+                          (# s4, _ #) ->
+                            case c_write 1# (bump "hello"# (n -# 2#)) 3## of
+                              IO f5 -> case f5 s4 of
+                                (# s5, _ #) -> (# s5, () #))

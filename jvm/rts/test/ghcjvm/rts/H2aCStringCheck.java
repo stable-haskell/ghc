@@ -200,10 +200,12 @@ public final class H2aCStringCheck {
   /**
    * A static address is its owner plus the token offset: every byte consumer
    * observes the suffix {@code [token, len)}, as native {@code write(2)}
-   * from {@code plusAddr# lit n#} writes the suffix. The positive write
-   * runs in a child {@link FdWriteProbe} so the captured bytes cannot
-   * pollute this check's stdout line count; the refusal paths throw before
-   * any byte is written, so they run in-process.
+   * from {@code plusAddr# lit n#} writes the suffix. H2F-1: a write may
+   * include the NUL terminator (count == suffix length + 1 emits {@code
+   * 0x00} as the last byte); one past the terminator refuses. The
+   * positive writes run in a child {@link FdWriteProbe} so the captured
+   * bytes cannot pollute this check's stdout line count; the refusal paths
+   * throw before any byte is written, so they run in-process.
    */
   private static void staticOffset() {
     Addr hello = Addr.staticBytes(L_OFFSET);
@@ -216,7 +218,8 @@ public final class H2aCStringCheck {
     expectRefused(
         () -> hello.plus(L_OFFSET.length + 1).staticPayload(), "h2a-static-payload-past-end-refused");
     fdWriteSuffix();
-    expectRefused(() -> FdWrite.write(1, hello.plus(3), 3), "h2a-fdwrite-count-past-suffix-refused");
+    fdWriteTerminator();
+    expectRefused(() -> FdWrite.write(1, hello.plus(3), 4), "h2a-fdwrite-one-past-terminator-refused");
     expectRefused(() -> FdWrite.write(1, hello.plus(-1), 1), "h2a-fdwrite-negative-token-refused");
     try {
       long n = FdWrite.write(1, hello.plus(L_OFFSET.length), 0);
@@ -224,8 +227,10 @@ public final class H2aCStringCheck {
     } catch (Throwable t) {
       check("h2a-fdwrite-empty-suffix-zero-count", false, t.toString());
     }
+    fdWriteTokenAtEndTerminator();
     expectRefused(
-        () -> FdWrite.write(1, hello.plus(L_OFFSET.length), 1), "h2a-fdwrite-token-at-end-count-refused");
+        () -> FdWrite.write(1, hello.plus(L_OFFSET.length), 2),
+        "h2a-fdwrite-token-at-end-one-past-terminator-refused");
   }
 
   /** Writes 2 bytes from {@code plusAddr# "hello"# 3#} in a child; expects exactly {@code "lo"}. */
@@ -246,6 +251,57 @@ public final class H2aCStringCheck {
       byte[] out = p.getInputStream().readAllBytes();
       byte[] err = p.getErrorStream().readAllBytes();
       check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {'l', 'o'}),
+          "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
+              + new String(err, StandardCharsets.UTF_8));
+    } catch (Throwable t) {
+      check(name, false, t.toString());
+    }
+  }
+
+  /** Writes 3 bytes from {@code plusAddr# "hello"# 3#} in a child; expects exactly {@code "lo\0"}. */
+  private static void fdWriteTerminator() {
+    String name = "h2a-fdwrite-terminator-write";
+    try {
+      String javaBin = System.getProperty("java.home") + "/bin/java";
+      String cp = System.getProperty("java.class.path");
+      String hex = HexFormat.of().formatHex(L_OFFSET);
+      Process p =
+          new ProcessBuilder(javaBin, "-cp", cp, "ghcjvm.rts.FdWriteProbe", hex, "3", "3").start();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      if (!exited) {
+        p.destroyForcibly();
+        check(name, false, "probe timed out after 60s");
+        return;
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      byte[] err = p.getErrorStream().readAllBytes();
+      check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {'l', 'o', 0}),
+          "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
+              + new String(err, StandardCharsets.UTF_8));
+    } catch (Throwable t) {
+      check(name, false, t.toString());
+    }
+  }
+
+  /** Writes 1 byte from {@code plusAddr# "hello"# 5#} in a child; expects exactly {@code "\0"}. */
+  private static void fdWriteTokenAtEndTerminator() {
+    String name = "h2a-fdwrite-token-at-end-terminator-write";
+    try {
+      String javaBin = System.getProperty("java.home") + "/bin/java";
+      String cp = System.getProperty("java.class.path");
+      String hex = HexFormat.of().formatHex(L_OFFSET);
+      String token = String.valueOf(L_OFFSET.length);
+      Process p =
+          new ProcessBuilder(javaBin, "-cp", cp, "ghcjvm.rts.FdWriteProbe", hex, token, "1").start();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      if (!exited) {
+        p.destroyForcibly();
+        check(name, false, "probe timed out after 60s");
+        return;
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      byte[] err = p.getErrorStream().readAllBytes();
+      check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {0}),
           "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
               + new String(err, StandardCharsets.UTF_8));
     } catch (Throwable t) {

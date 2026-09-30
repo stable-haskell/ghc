@@ -5,8 +5,8 @@ This test builds ``fixtures/plusaddr-write/Main.hs`` natively (pinned
 oracle GHC 9.14, ``-threaded``) and through the real pipeline (frontend
 -> compiler -> jar, ``--io`` launch) at ``-O0`` and ``-O1`` and compares
 the exact stdout bytes: ``"hello"`` (offset 0) + ``"lo"`` (offset 3) +
-``"llo"`` (chained 1+1) + ``"llo"`` (offset 2). All writes stay in
-bounds (FdWrite unchanged in this re-cut).
+``"llo"`` (chained 1+1) + ``"llo"`` (offset 2) + ``"lo\\0"`` (offset 3,
+count 3, H2F-1 terminator write ``6c 6f 00``).
 
 Every offset derives from the first write's byte count, a runtime value
 GHC cannot fold; the test asserts ``plusAddr#`` survived in the emitted
@@ -19,7 +19,8 @@ Single-hunk emitter mutants, each killed by this test — replay with
 ``patch -p1`` in a scratch export, rebuild the jars, rerun:
 ``fixtures/mutants/plusaddr-drop-plus-call.patch`` (M1: the emitter
 becomes aload/astore, so every offset is dropped) fails both levels on
-the value, ``b'hellohehelhel' != EXPECTED`` — the silent "he" for "lo";
+the value, ``b'hellohehelhelhel' != EXPECTED`` — the silent "he" for
+"lo" (plus "hel" for "llo" and "lo\\0");
 ``fixtures/mutants/plusaddr-negate-offset.patch`` (M3: ``lneg`` before
 the plus call) fails both levels with ``rc=4 ... staticPayload token
 -3``. The mutants live beside this test (TL-9 precedent), not under
@@ -44,7 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 SRC = ROOT / "tests" / "primops" / "fixtures" / "plusaddr-write" / "Main.hs"
-EXPECTED = bytes.fromhex("68656c6c6f6c6f6c6c6f6c6c6f")
+EXPECTED = bytes.fromhex("68656c6c6f6c6f6c6c6f6c6c6f6c6f00")
 HELLO_HEX = "68656c6c6f"
 LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite"
 
