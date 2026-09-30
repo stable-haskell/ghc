@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0026 XU-D4 preliminary (re-scoped, ER-2): the versioned RTS root file and its consumer gate.
+"""Goal 0026 XU-D4 preliminary (re-scoped, EF-1): the versioned RTS root file and its consumer gate.
 
 ``jvm/rts/rts-roots.json`` must validate against
 ``schemas/rts-roots.schema.json``, its ``rts_abi``/``profile_id`` must tie
@@ -8,7 +8,11 @@ root must resolve to the RTS code that consumes it (XU2-7 rule). A root
 without a consumer is a gate failure: ``test_orphan_root_fails_the_gate``
 pins that rejection, and ``test_runtime_shape_matches_roots`` proves the
 tie is real by reading the live ``RtsExceptions.tagToEnumOutOfRange``
-closure (names, tags, field reps, message) off a freshly built RTS jar.
+closure (class, info name, tag, field reps) off a freshly built RTS jar.
+The rooted payload is the disclosed CP-2 C0 placeholder, not a typed
+``ErrorCall`` graph; only the top-handler rendering carries the profile's
+native class and message. The real ``SomeException``-wrapped graph lands
+with CP-2 retirement.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ ROOTS = ROOT / "jvm" / "rts" / "rts-roots.json"
 SCHEMA = ROOT / "schemas" / "rts-roots.schema.json"
 PROFILE = ROOT / "profiles" / "initial-profile.json"
 RTS_SRC = ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
+TOP_HANDLER_SRC = RTS_SRC / "TopHandler.java"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 
 # JSTG field_rep name -> Abi.REP_* code, mirroring Linker.repCode (only the
@@ -46,6 +51,18 @@ REP_CODES = {
 
 class OrphanRoot(ValueError):
     """A root whose consumer does not resolve to RTS code (gate failure)."""
+
+
+def info_name(ctor: dict) -> str:
+    """The ``Info.name`` a root's constructor triple denotes.
+
+    Compiler-built constructors render ``Module.Con`` (mirroring
+    ``Linker.pretty``); RTS placeholder constructors render the
+    ``namespace:name`` info literal instead.
+    """
+    if ctor["unit"] == "rts-placeholder":
+        return f"{ctor['module']}:{ctor['con']}"
+    return f"{ctor['module']}.{ctor['con']}"
 
 
 def resolve_consumer(root: dict) -> str:
@@ -67,7 +84,7 @@ def resolve_consumer(root: dict) -> str:
     if re.search(r"\b" + re.escape(meth) + r"\s*\(", text) is None:
         raise OrphanRoot(f"root {root.get('name')!r}: {cls}.java defines no {meth}")
     ctor = root["constructor"]
-    want_name = f"{ctor['module']}.{ctor['con']}"
+    want_name = info_name(ctor)
     if re.search(re.escape(f'"{want_name}"') + r"\s*,\s*" + str(int(ctor["tag"])), text) is None:
         raise OrphanRoot(
             f"root {root.get('name')!r}: {cls}.java never builds {want_name} tag {ctor['tag']}"
@@ -95,31 +112,6 @@ public class RootsProbe {
     StringBuilder sb = new StringBuilder();
     sb.append("payload-class=").append(payload.getClass().getName()).append('\\n');
     emit(sb, "payload", payload.info);
-    Con.R1 err = (Con.R1) payload;
-    StringBuilder text = new StringBuilder();
-    Con spine = (Con) err.r0;
-    boolean firstCons = true;
-    while (true) {
-      if (spine instanceof Con.C0 nil) {
-        emit(sb, "nil", nil.info);
-        break;
-      }
-      Con.R2 cell = (Con.R2) spine;
-      if (firstCons) {
-        emit(sb, "cons", cell.info);
-        firstCons = false;
-      }
-      Con.W1 ch = (Con.W1) cell.r0;
-      if (text.length() == 0) {
-        emit(sb, "char", ch.info);
-      }
-      text.append((char) ch.w0);
-      spine = (Con) cell.r1;
-      if (text.length() > 1000) {
-        throw new IllegalStateException("message spine too long");
-      }
-    }
-    sb.append("message=").append(text).append('\\n');
     System.out.print(sb);
   }
 
@@ -235,7 +227,12 @@ class RtsRoots(unittest.TestCase):
         self.assertEqual(self.roots["profile_id"], self.profile["profile_id"])
         oor = self.profile["target_defined"]["tagtoenum_out_of_range"]
         self.assertEqual(oor["exception"], "ErrorCall")
-        self.assertEqual(self.by_name["tagtoenum-errorcall"]["message"], oor["message"])
+        # The placeholder root carries no message; the top handler renders
+        # the profile's class and message for it instead. The byte-equal
+        # uncaught rendering itself is pinned by test_tagtoenum_exec.
+        rendering = TOP_HANDLER_SRC.read_text(encoding="utf-8")
+        self.assertIn(oor["message"], rendering)
+        self.assertIn(f"GHC.Internal.Exception.{oor['exception']}", rendering)
 
     def test_every_root_has_a_consumer(self) -> None:
         for root in self.roots["roots"]:
@@ -244,7 +241,7 @@ class RtsRoots(unittest.TestCase):
                 self.assertIn(root["consumer"], evidence)
 
     def test_orphan_root_fails_the_gate(self) -> None:
-        base = self.by_name["tagtoenum-errorcall"]
+        base = self.by_name["tagtoenum-placeholder"]
         no_class = copy.deepcopy(base)
         no_class["consumer"] = "ghcjvm.rts.NoSuchClass.tagToEnumOutOfRange"
         no_method = copy.deepcopy(base)
@@ -255,6 +252,8 @@ class RtsRoots(unittest.TestCase):
         wrong_tag["constructor"]["tag"] = 7
         wrong_message = copy.deepcopy(base)
         wrong_message["message"] = "no such message anywhere"
+        wrong_rep = copy.deepcopy(base)
+        wrong_rep["constructor"]["field_reps"] = ["nope"]
         malformed = copy.deepcopy(base)
         malformed["consumer"] = "not-a-consumer"
         cases = (
@@ -263,6 +262,7 @@ class RtsRoots(unittest.TestCase):
             ("unbuilt constructor", wrong_name),
             ("wrong tag", wrong_tag),
             ("absent message", wrong_message),
+            ("unknown rep", wrong_rep),
             ("malformed consumer", malformed),
         )
         for label, root in cases:
@@ -272,24 +272,13 @@ class RtsRoots(unittest.TestCase):
 
     def test_runtime_shape_matches_roots(self) -> None:
         live = _probe_runtime()
-        self.assertEqual(live["payload-class"], "ghcjvm.rts.Con$R1")
-        pairs = (
-            ("payload", "tagtoenum-errorcall"),
-            ("cons", "tagtoenum-errorcall-cons"),
-            ("nil", "tagtoenum-errorcall-nil"),
-            ("char", "tagtoenum-errorcall-char"),
-        )
-        for prefix, name in pairs:
-            root = self.by_name[name]
-            ctor = root["constructor"]
-            with self.subTest(root=name):
-                # Info.name renders Module.Name, mirroring Linker.pretty for a
-                # module-qualified constructor identity.
-                self.assertEqual(live[f"{prefix}-info"], f"{ctor['module']}.{ctor['con']}")
-                self.assertEqual(live[f"{prefix}-tag"], str(ctor["tag"]))
-                want_reps = ",".join(str(REP_CODES[r]) for r in ctor["field_reps"])
-                self.assertEqual(live[f"{prefix}-fieldreps"], want_reps)
-        self.assertEqual(live["message"], self.by_name["tagtoenum-errorcall"]["message"])
+        self.assertEqual(live["payload-class"], "ghcjvm.rts.Con$C0")
+        root = self.by_name["tagtoenum-placeholder"]
+        ctor = root["constructor"]
+        self.assertEqual(live["payload-info"], info_name(ctor))
+        self.assertEqual(live["payload-tag"], str(ctor["tag"]))
+        want_reps = ",".join(str(REP_CODES[r]) for r in ctor["field_reps"])
+        self.assertEqual(live["payload-fieldreps"], want_reps)
 
 
 if __name__ == "__main__":

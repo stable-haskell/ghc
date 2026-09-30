@@ -1842,17 +1842,15 @@ final class Codegen {
    * JSTG {@code tag == t+1} (GHC tags count from 0, JSTG tags are the
    * one-based {@code dataConTag}). The tag is bounds-checked as a signed
    * 64-bit {@code Int#} against {@code 0 <= t < n}; a tag outside the range
-   * raises the interim {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
-   * {@code ErrorCall} graph through the {@code raise#} protocol (a {@code
-   * "user"} {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so
-   * {@code catch#} observes it and the top handler renders the profile's
-   * {@code target_defined.tagtoenum_out_of_range} class and message. Scope
-   * is the root file + roots gate (a TC-R2 shape step); CP-2 retirement is
-   * pending X-statics/X-cycle and linked ghc-internal. TC-R2 and Goal 0026
-   * AC4 stay open. Native GHC raises a {@code SomeException} wrapping
-   * {@code ErrorCall} (ER-1): a {@code SomeException} handler works
-   * natively but faults on the JVM today; the real closure is not linkable
-   * yet, so no {@code SomeException}-shaped payload is fabricated.
+   * raises the {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
+   * placeholder through the {@code raise#} protocol (a {@code "user"}
+   * {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so {@code
+   * catch#} observes it and the top handler renders the profile's {@code
+   * target_defined.tagtoenum_out_of_range} class and message. Interim
+   * (EF-1 revert to the disclosed CP-2 placeholder): a typed handler
+   * cannot match it until the exception-roots slice retires the
+   * placeholder (XU-D5), which owns that switch. No typed catchability
+   * is claimed until then; TC-R2 and Goal 0026 AC4 stay open.
    *
    * <p>Table agreement (the named tycon exists, is an enumeration, lists
    * dense tags, every constructor has a descriptor) is the jstg2

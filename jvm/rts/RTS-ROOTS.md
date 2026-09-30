@@ -10,21 +10,19 @@ code that consumes it, and a root without a consumer is a gate failure
 
 The file carries `profile_id` and `rts_abi`, which MUST equal the
 `rts_abi` / INV-COMP-003 tuple in `profiles/initial-profile.json`. The
-gate re-checks that tie plus the rooted message against the profile's
-`target_defined` entry, so the root file cannot drift from the ABI it
-claims.
+gate re-checks that tie plus the top-handler rendering against the
+profile's `target_defined` class and message, so the root file cannot
+drift from the ABI it claims.
 
-## Scope: root file + roots gate (re-scoped, ER-2)
+## Scope: root file + roots gate (re-scoped, EF-1)
 
-This slice roots the `tagToEnum#` out-of-range payload (ADR 0017 D6): an
-interim `ErrorCall <message>` closure graph (a TC-R2 shape step, NOT the
-native `SomeException`-wrapped throw) plus the `:` / `[]` / `C#`
-constructors its `String` field is built from, all consumed by
-`ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange`. Constructor rows match
-the JSTG `constructors` table the pinned frontend exports for
-`ghc-internal` `ErrorCall`/`List`/`Char`, so compiled `case` code (which
-discriminates on `info.tag` and reads fields per the JSTG descriptor)
-reads the RTS-built graph's fields exactly as a compiler-built one.
+This slice roots the `tagToEnum#` out-of-range payload (ADR 0017 D6):
+the disclosed CP-2 placeholder, a nullary `C0` closure whose info name
+is `rts-placeholder:tagToEnumOutOfRange`, consumed by
+`ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange`. It is NOT a typed
+`ErrorCall` graph and NOT the native `SomeException`-wrapped throw: only
+the top-handler rendering carries the native class and message. No typed
+catchability is claimed.
 
 CP-2 retirement is pending X-statics/X-cycle and linked ghc-internal
 (the real `SomeException` closure is not linkable yet). TC-R2 and Goal

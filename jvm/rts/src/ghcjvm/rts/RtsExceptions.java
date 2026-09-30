@@ -17,9 +17,9 @@ package ghcjvm.rts;
  * two. The MVar and {@code nonTermination} stand-ins have no raise site here.
  * {@code tagToEnumOutOfRange} is raised by {@code tagToEnum#} lowering for a
  * tag outside its type constructor (ADR 0017 D6). Scope is the root file +
- * roots gate (a TC-R2 shape step); CP-2 retirement is pending X-statics /
- * X-cycle and linked ghc-internal. TC-R2 and Goal 0026 AC4 stay open; the
- * four stand-ins above keep their disclosed interim status.
+ * roots gate over the disclosed placeholder; CP-2 retirement is pending
+ * X-statics / X-cycle and linked ghc-internal. TC-R2 and Goal 0026 AC4
+ * stay open; all five stand-ins keep their disclosed interim status.
  *
  * <p>Target-defined timing: GHC raises the MVar and {@code <<loop>>} closures
  * when GC finds a thread blocked on an unreachable MVar or black hole. This
