@@ -444,7 +444,11 @@ public final class StmCheck {
               return action[0];
             }
           };
-      action[0] = Info.block(body, 0, Abi.FUNCTION, "<st4-1-txn>", 0, 0, 0, 0);
+      // ADR 0018 §8 migration: this action runs through AtomicallyResume →
+      // Stm.enterNullaryAction → Apply.applyVoid, so it needs explicit
+      // formal arity ≥ 1 (the lanes-sum default 0 means "entered, never a
+      // value", which pushes the void frame and faults on the Int result).
+      action[0] = Info.blockWithFormal(body, 0, Abi.FUNCTION, "<st4-1-txn>", 0, 0, 1, 0, 0);
       check("st4-1: push", AtomicallyFrame.push(f, action[0]), "");
       f.next = action[0];
       int first = Dispatcher.run(f);
