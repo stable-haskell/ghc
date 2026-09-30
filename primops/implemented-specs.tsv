@@ -46,6 +46,7 @@ dataToTagLarge#	1	1
 dataToTagSmall#	1	1
 divideFloat#	2	1
 double2Int#	1	1
+eqAddr#	2	1
 eqChar#	2	1
 eqFloat#	2	1
 eqInt16#	2	1
