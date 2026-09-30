@@ -24,9 +24,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
-# 262 ok lines from SelfCheck: 194 base + 68 h2a-cstring (58 slice + 2
-# high-byte + 9 static-offset - 1 duplicate). Measured, not carried.
-EXPECTED_CHECKS = 262
+# 282 ok lines from SelfCheck: 262 base (194 + 68 h2a-cstring: 58 slice +
+# 2 high-byte + 9 static-offset - 1 duplicate) + 20 S1 void checks
+# (SelfCheck.voidApply). Measured, not carried.
+EXPECTED_CHECKS = 282
 
 
 def java() -> str:
