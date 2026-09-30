@@ -20,9 +20,11 @@ import java.util.Map;
  *
  * <p>Test-only (rts-test, never on the production path). Links synthetic
  * in-memory jars shaped like the Q11 cycle and a single own CAF, then
- * asserts on the linked graph. Driven by {@code
- * scripts/rts_mutation_check.py} (mutants {@code xs-skip-publish}, {@code
- * xs-wrong-member-publish}, {@code xs-owncaf-second-cell}); also runnable
+ * asserts on the linked graph; also drives the CAS entry points through a
+ * published holder with a read-back (XF-2, the p4/p5 shape). Driven by
+ * {@code scripts/rts_mutation_check.py} (mutants {@code xs-skip-publish},
+ * {@code xs-wrong-member-publish}, {@code xs-owncaf-second-cell}, {@code
+ * xs-cas-mutvar-raw} (M-A), {@code xs-cas-hsarray-raw} (M-B)); also runnable
  * directly as a control. Prints one line per check and exits 1 if any fails.
  */
 public final class XsFillCheck {
@@ -43,6 +45,7 @@ public final class XsFillCheck {
   public static void main(String[] args) throws Exception {
     cycle();
     ownCaf();
+    casThroughHolder();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -301,6 +304,30 @@ public final class XsFillCheck {
     check("xs-fill: own-CAF slot holds the registry resident (XR-7)",
         slots.length == 1 && resident != null && slots[0] == resident,
         "slot=" + cls(slots.length == 1 ? slots[0] : null) + " resident=" + cls(resident));
+  }
+
+  /**
+   * XF-2 (p4/p5 at the RTS entry point): a CAS through a published link
+   * holder must swap the cell, not merely report success. The read-back
+   * kills M-A ({@code xs-cas-mutvar-raw}) and M-B ({@code
+   * xs-cas-hsarray-raw}), which report flag 0 while the cell keeps the
+   * holder.
+   */
+  private static void casThroughHolder() {
+    Info kInfo = Info.constructor("K", 1, new byte[] {Abi.REP_INT});
+    Con con = Con.make(kInfo, new long[] {1}, new Object[0]);
+    Con update = Con.make(kInfo, new long[] {9}, new Object[0]);
+    Thunk holder = Thunk.linkHolder();
+    holder.publish(con);
+    MutVar mv = new MutVar(holder);
+    Object mprev = mv.compareAndExchange(con, update);
+    check("xs-cas: MutVar CAS through a published holder swaps the cell (M-A)",
+        mprev == holder && mv.read() == update, "prev=" + cls(mprev) + " cell=" + cls(mv.read()));
+    HsArray arr = new HsArray(1);
+    arr.write(0, holder);
+    Object aprev = arr.compareAndExchange(0, con, update);
+    check("xs-cas: HsArray CAS through a published holder swaps the slot (M-B)",
+        aprev == holder && arr.read(0) == update, "prev=" + cls(aprev) + " slot=" + cls(arr.read(0)));
   }
 
   private static String cls(Object o) {

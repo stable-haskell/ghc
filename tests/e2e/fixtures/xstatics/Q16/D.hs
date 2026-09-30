@@ -9,12 +9,15 @@ xs = C 1# xs
 newC :: C
 newC = C 9# N
 {-# NOINLINE newC #-}
--- XS-OD-4 casArray#: the slot holds t (tail xs: a link holder on the JVM)
--- while the expected value is xs itself. Native swaps (flag 0#).
+-- XS-OD-4 casArray#: the slot holds t (tail xs: a link holder on the
+-- JVM) while the expected value is xs itself. Native swaps (flag 0#).
+-- XF-2 (p5): read the slot back after the CAS and fingerprint its tag,
+-- so a raw CAS that reports success without swapping prints 1, not 9.
 doCas :: C -> Int# -> Int#
 doCas t _ = case runRW# (\s0 ->
   case newArray# 1# t s0 of { (# s1, arr #) ->
-  case casArray# arr 0# xs newC s1 of { (# s2, flag, v #) ->
-  case v of { C n _ -> (# s2, flag *# 100# +# n #) ; N -> (# s2, flag *# 100# +# 999# #) } } }) of
+  case casArray# arr 0# xs newC s1 of { (# s2, flag, _ #) ->
+  case readArray# arr 0# s2 of { (# s3, w #) ->
+  case w of { C n _ -> (# s3, flag *# 100# +# n #) ; N -> (# s3, flag *# 100# +# 999# #) } } } }) of
   (# _, r #) -> r
 {-# NOINLINE doCas #-}

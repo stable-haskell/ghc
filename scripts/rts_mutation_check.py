@@ -44,6 +44,10 @@ MUTANTS: dict[str, str] = {
     "xs-skip-publish": "xs-fill: every cycle holder is published (XR-6)",
     "xs-wrong-member-publish": "xs-fill: each holder resolves to its own member (q11)",
     "xs-owncaf-second-cell": "xs-fill: own-CAF slot holds the registry resident (XR-7)",
+    # XF-2: CAS through holders — XsFillCheck read-back (raw CAS reports
+    # success without swapping; the cell keeps the holder).
+    "xs-cas-mutvar-raw": "xs-cas: MutVar CAS through a published holder swaps the cell (M-A)",
+    "xs-cas-hsarray-raw": "xs-cas: HsArray CAS through a published holder swaps the slot (M-B)",
 }
 
 # name -> check main class. Mutants absent here run under OwnershipCheck.
@@ -56,6 +60,8 @@ CHECKS: dict[str, str] = {
     "xs-skip-publish": "ghcjvm.rts.XsFillCheck",
     "xs-wrong-member-publish": "ghcjvm.rts.XsFillCheck",
     "xs-owncaf-second-cell": "ghcjvm.rts.XsFillCheck",
+    "xs-cas-mutvar-raw": "ghcjvm.rts.XsFillCheck",
+    "xs-cas-hsarray-raw": "ghcjvm.rts.XsFillCheck",
 }
 
 

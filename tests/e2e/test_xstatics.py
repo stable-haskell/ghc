@@ -755,7 +755,9 @@ class CasThroughHolder(unittest.TestCase):
     both levels: the CAS runs in D, xs's home module, so the tag artifact
     behind the Q13/Q14 -O0 values does not apply. One differential per CAS
     primop: casMutVar# (Q15, the p3 case), casArray# (Q16),
-    casSmallArray# (Q17). Fingerprint: flag * 100 + payload tag → 9.
+    casSmallArray# (Q17). Fingerprint: flag * 100 + tag(cell after the
+    CAS) → 9. The read-back (review p4/p5) pins the RTS half: M-A/M-B
+    (raw VarHandle CAS) report flag 0 while the cell keeps t, printing 1.
     """
 
     CASES = ("Q15", "Q16", "Q17")
