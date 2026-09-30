@@ -877,12 +877,44 @@ public final class DeviceCheck {
       p.getOutputStream().close();
     }
     boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+    if (!exited) {
+      // Bounded wait (DV5-5): the child never exits (e.g. the EINTR mutant
+      // leaves a non-daemon waiter looping), so destroy it and return a
+      // timeout marker instead of hanging on the still-open pipes. The
+      // caller's check then FAILs with its name (rc 124, like GNU timeout)
+      // instead of hanging the harness past the outer timeout.
+      p.destroyForcibly();
+      boolean reaped = false;
+      try {
+        reaped = p.waitFor(10, TimeUnit.SECONDS);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+      }
+      byte[] out = new byte[0];
+      byte[] err = new byte[0];
+      if (reaped) {
+        try {
+          out = p.getInputStream().readAllBytes();
+        } catch (IOException ignored) {
+          // Timeout already; return what we have.
+        }
+        try {
+          err = p.getErrorStream().readAllBytes();
+        } catch (IOException ignored) {
+          // Timeout already; return what we have.
+        }
+      }
+      if (stdin == ForkStdin.EMPTY_PIPE) {
+        try {
+          p.getOutputStream().close();
+        } catch (IOException ignored) {
+          // Timeout already; the child is gone.
+        }
+      }
+      return new Forked(124, out, err);
+    }
     byte[] out = p.getInputStream().readAllBytes();
     byte[] err = p.getErrorStream().readAllBytes();
-    if (!exited) {
-      p.destroyForcibly();
-      throw new IllegalStateException("probe timed out: " + List.of(args));
-    }
     if (stdin == ForkStdin.EMPTY_PIPE) {
       // The write end stayed open for the child's whole life: its stdin was a
       // live pipe with no data.

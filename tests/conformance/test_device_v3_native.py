@@ -691,6 +691,128 @@ class WriteDifferential(DifferentialBase):
                 self.assertEqual(jerr, nerr)
                 self.assertEqual(nerr, want)
 
+    def pipe_buf(self) -> int:
+        """The host PIPE_BUF for pipes (512 on Darwin, 4096 on Linux)."""
+        r, w = os.pipe()
+        try:
+            return os.fpathconf(w, "PC_PIPE_BUF")
+        finally:
+            os.close(r)
+            os.close(w)
+
+    def fill_leave_free(self, free: int) -> tuple[int, int, int]:
+        """A nonblocking pipe filled to capacity minus `free`.
+
+        Returns (read fd, write fd, total capacity). The pipe holds
+        `total - free` fill bytes (b'f'); `free` bytes are free. The
+        caller owns both fds.
+        """
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        total = 0
+        chunk = b"f" * 65536
+        try:
+            while True:
+                total += os.write(w, chunk)
+        except BlockingIOError:
+            pass
+        got = b""
+        while len(got) < free:
+            piece = os.read(r, free - len(got))
+            if not piece:
+                break
+            got += piece
+        assert len(got) == free, f"pre-drain short: {len(got)} != {free}"
+        return r, w, total
+
+    def native_atom(self, free: int, n: int) -> tuple[int, int, bytes]:
+        """One native write(2) of n bytes with `free` free; returns (ret, errno, new)."""
+        r, w, total = self.fill_leave_free(free)
+        try:
+            try:
+                ret = os.write(w, b"x" * n)
+                err = 0
+            except BlockingIOError as ex:
+                ret = -1
+                err = ex.errno if ex.errno is not None else host_errno.EAGAIN
+        finally:
+            try:
+                os.close(w)
+            except OSError:
+                pass
+        data = b""
+        while True:
+            piece = os.read(r, 65536)
+            if not piece:
+                break
+            data += piece
+        os.close(r)
+        new = data[total - free :]
+        assert data[: total - free] == b"f" * (total - free), "fill corrupted"
+        return ret, err, new
+
+    def java_atom(self, free: int, n: int) -> tuple[int, int, bytes]:
+        """One DeviceAtom write of n bytes with `free` free; returns (ret, errno, new)."""
+        r, w, total = self.fill_leave_free(free)
+        try:
+            proc = subprocess.Popen(
+                [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceAtom", str(n)],
+                stdin=subprocess.DEVNULL,
+                stdout=w,
+                stderr=subprocess.PIPE,
+                env=self.runner.env(),
+                close_fds=True,
+            )
+            try:
+                _, errb = proc.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, errb = proc.communicate()
+                raise AssertionError(f"DeviceAtom timed out: free={free} n={n}")
+            self.assertEqual(proc.returncode, 0, errb)
+            report = errb.decode("ascii")
+            ret = int(report.split("ret=")[1].split()[0])
+            err = int(report.split("errno=")[1].split()[0])
+        finally:
+            try:
+                os.close(w)
+            except OSError:
+                pass
+        data = b""
+        while True:
+            piece = os.read(r, 65536)
+            if not piece:
+                break
+            data += piece
+        os.close(r)
+        new = data[total - free :]
+        self.assertEqual(data[: total - free], b"f" * (total - free), "fill corrupted")
+        return ret, err, new
+
+    def test_pipe_atomicity_matches(self) -> None:
+        # DV5-1: POSIX pipe-write atomicity. A nonblocking pipe with room
+        # < n <= PIPE_BUF answers -1/EAGAIN with nothing written (a single
+        # write(2)); n > PIPE_BUF may land a prefix. The byte-wise tip
+        # wrote a 100-byte prefix where C writes nothing; the worker owns
+        # one FileChannel.write per call again. PIPE_BUF is host-valued.
+        pipebuf = self.pipe_buf()
+        cases = [
+            # (free, n, want_ret, want_errno, want_new_len)
+            (100, 200, -1, host_errno.EAGAIN, 0),
+            (100, pipebuf, -1, host_errno.EAGAIN, 0),
+            (300, 200, 200, 0, 200),
+            (100, pipebuf + 100, 100, 0, 100),
+        ]
+        for free, n, want_ret, want_err, want_new in cases:
+            with self.subTest(free=free, n=n, pipebuf=pipebuf):
+                nret, nerr, nnew = self.native_atom(free, n)
+                self.assertEqual((nret, nerr), (want_ret, want_err))
+                self.assertEqual(nnew, b"x" * want_new)
+                jret, jerr, jnew = self.java_atom(free, n)
+                self.assertEqual((jret, jerr), (want_ret, want_err))
+                self.assertEqual(jnew, b"x" * want_new)
+                self.assertEqual((jret, jerr, jnew), (nret, nerr, nnew))
+
     def run_stdout_pty_hangup(self, argv: list[str], env) -> tuple[int, bytes]:
         """Stdout on a pty slave whose master is already closed.
 
