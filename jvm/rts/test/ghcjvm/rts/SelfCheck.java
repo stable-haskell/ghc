@@ -849,6 +849,7 @@ public final class SelfCheck {
         "status " + wr + ", result " + waiter.r[0] + ", fault " + waiter.faultMessage());
 
     papApply();
+    voidApply();
     cafRegistry();
   }
 
@@ -911,6 +912,149 @@ public final class SelfCheck {
     check("apply: ApplyFrame.word exists",
         ApplyFrame.word() != null && ApplyFrame.word().kind == Abi.RETURN_POINT,
         String.valueOf(ApplyFrame.word()));
+  }
+
+  /**
+   * S1 void step (ADR 0018 §1/§3): the marker-only void frame, {@link Pap#applyVoid},
+   * {@link Apply#applyVoid} on every target kind, the structural {@code arityLeft >= 1}
+   * invariant (R-7), and the retired {@code enterSaturated}.
+   */
+  private static void voidApply() {
+    // The void frame is ABI: (0,1,0,0) after reserve(0,1); never REF_FRAME's (0,1,0,1).
+    Info vf = ApplyFrame.voidFrame();
+    check("void: frame tuple is (0,1,0,0) <apply/v>",
+        vf != null && vf.kind == Abi.RETURN_POINT && vf.name.equals("<apply/v>")
+            && vf.wordArgs == 0 && vf.refArgs == 1 && vf.wordSlots == 0 && vf.refSlots == 0,
+        String.valueOf(vf) + " " + vf.wordArgs + "," + vf.refArgs + "," + vf.wordSlots + "," + vf.refSlots);
+    check("void: frame is not REF_FRAME (refSlots 1 would corrupt unwind)",
+        vf != ApplyFrame.ref() && ApplyFrame.ref().refSlots == 1 && vf.refSlots == 0,
+        "void refSlots=" + vf.refSlots + " ref refSlots=" + ApplyFrame.ref().refSlots);
+
+    // Pap.applyVoid: single void saturates, multi-void decrements without entering.
+    Info kFun = Info.blockWithFormal(new Done(), 0, Abi.FUNCTION, "k", 1, 0, 2, 0, 0);
+    Pap k1 = new Pap(Pap.descriptor("k/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 1);
+    Object kSat = k1.applyVoid();
+    check("void: Pap.applyVoid on arityLeft 1 saturates with lane payload kept",
+        kSat instanceof Pap.Saturated s && s.fun() == kFun && s.words().length == 1 && s.words()[0] == 7,
+        String.valueOf(kSat));
+    Pap k2 = new Pap(Pap.descriptor("k2/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 2);
+    Object kPap = k2.applyVoid();
+    check("void: Pap.applyVoid on arityLeft 2 decrements once without entering",
+        kPap instanceof Pap p && p.arityLeft == 1 && p.words.length == 1 && p.words[0] == 7,
+        String.valueOf(kPap));
+
+    // Structural arityLeft >= 1 (R-7): the constructor faults on 0.
+    boolean ctorFault = false;
+    try {
+      new Pap(Pap.descriptor("z/pap"), kFun, new long[0], new Object[0], new byte[0], 0);
+    } catch (IllegalArgumentException e) {
+      ctorFault = e.getMessage().contains("arityLeft >= 1");
+    }
+    check("void: Pap constructor faults unless arityLeft >= 1", ctorFault, "no fault");
+    boolean shareFault = false;
+    try {
+      Pap.unsafeSharingEnv(Pap.descriptor("z2/pap"), kFun, new long[0], new Object[0], new byte[0], 0);
+    } catch (IllegalArgumentException e) {
+      shareFault = e.getMessage().contains("arityLeft >= 1");
+    }
+    check("void: unsafeSharingEnv faults unless arityLeft >= 1", shareFault, "no fault");
+
+    // ofFunction uses the formal arity and faults on formal 0 (entered, never a value).
+    Pap kVal = Pap.ofFunction(kFun);
+    check("void: ofFunction uses formal arity (2, not lanes 1)",
+        kVal.arityLeft == 2, "arityLeft=" + kVal.arityLeft);
+    Info zeroFun = Info.block(new Done(), 0, Abi.FUNCTION, "z", 0, 0, 0, 0);
+    boolean zeroFault = false;
+    try {
+      Pap.ofFunction(zeroFun);
+    } catch (IllegalArgumentException e) {
+      zeroFault = e.getMessage().contains("formal arity >= 1");
+    }
+    check("void: ofFunction faults on formal 0", zeroFault, "no fault");
+
+    // Apply.applyVoid on Pap: saturating enters, undersaturated returns a Pap.
+    Fiber f1 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s1 = Apply.applyVoid(f1, k1);
+    check("void: applyVoid on 1-void Pap enters",
+        s1 == Abi.CONTINUE && f1.next == kFun && f1.w[0] == 7,
+        "status " + s1 + " next=" + f1.next + " w0=" + f1.w[0]);
+    Fiber f2 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s2 = Apply.applyVoid(f2, k2);
+    check("void: applyVoid on 2-void Pap returns a 1-void Pap",
+        s2 == Abi.RETURN && f2.r[0] instanceof Pap p2 && p2.arityLeft == 1,
+        "status " + s2 + " r0=" + f2.r[0]);
+
+    // Apply.applyVoid on FUNCTION Info: formal 1 enters, formal 2 yields a Pap.
+    Info oneFun = Info.blockWithFormal(new Done(), 0, Abi.FUNCTION, "one", 0, 0, 1, 0, 0);
+    Fiber f3 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s3 = Apply.applyVoid(f3, oneFun);
+    check("void: applyVoid on formal-1 Info enters",
+        s3 == Abi.CONTINUE && f3.next == oneFun, "status " + s3 + " next=" + f3.next);
+    Fiber f4 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s4 = Apply.applyVoid(f4, kFun);
+    check("void: applyVoid on formal-2 Info returns a 1-void Pap",
+        s4 == Abi.RETURN && f4.r[0] instanceof Pap p4 && p4.arityLeft == 1,
+        "status " + s4 + " r0=" + f4.r[0]);
+
+    // Formal-0 FUNCTION: push the void frame, then enter (like THUNK).
+    Fiber f5 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s5 = Apply.applyVoid(f5, zeroFun);
+    check("void: applyVoid on formal-0 Info pushes the void frame and enters",
+        s5 == Abi.CONTINUE && f5.next == zeroFun && f5.topInfo() == ApplyFrame.voidFrame(),
+        "status " + s5 + " next=" + f5.next);
+
+    // Thunk path: push the void frame, then ENTER (VD-2 case (a)).
+    Con v = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}), new long[] {7}, new Object[0]);
+    Thunk th = new Thunk(Info.block(new ConstBody(v), 0, Abi.THUNK, "t", 0, 0, 0, 0));
+    Fiber f6 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s6 = Apply.applyVoid(f6, th);
+    check("void: applyVoid on a thunk pushes the void frame and ENTERs",
+        s6 == Abi.ENTER && f6.r[0] == th && f6.topInfo() == ApplyFrame.voidFrame(),
+        "status " + s6 + " r0=" + f6.r[0]);
+
+    // Named fault on evaluated data (target-defined, unreachable from admitted output).
+    Fiber f7 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s7 = Apply.applyVoid(f7, v);
+    check("void: applyVoid on data faults with the named reason",
+        s7 == Abi.FAULT && f7.faultMessage() != null
+            && f7.faultMessage().contains("apply of void# to a non-function value"),
+        "status " + s7 + " fault=" + f7.faultMessage());
+
+    // The void frame runs applyVoid on r[0] and pops only its Info (no payload slots).
+    Fiber f8 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    f8.reserve(0, 1);
+    f8.pushInfo(ApplyFrame.voidFrame());
+    int depthBefore = f8.stackDepthRefs();
+    f8.r[0] = k1;
+    int s8 = ApplyFrame.voidFrame().code.run(0, f8);
+    check("void: the void frame delivers the void to r[0]",
+        s8 == Abi.CONTINUE && f8.next == kFun, "status " + s8 + " next=" + f8.next);
+    check("void: the void frame pops exactly one ref slot (its Info)",
+        f8.stackDepthRefs() == depthBefore - 1, "depth " + f8.stackDepthRefs() + " was " + depthBefore);
+
+    // Synchronous unwind pops the void frame by its (0,0) slot counts.
+    Fiber f9 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    f9.reserve(0, 1);
+    f9.pushInfo(ApplyFrame.voidFrame());
+    int uw = f9.stackDepthWords();
+    int ur = f9.stackDepthRefs();
+    int su = ApplyFrame.voidFrame().code.unwind(f9);
+    check("void: unwind pops the void frame and keeps unwinding",
+        su == Abi.RAISE && f9.stackDepthWords() == uw && f9.stackDepthRefs() == ur - 1,
+        "status " + su);
+
+    // enterSaturated is retired: it always faults.
+    Fiber f10 = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int s10 = Pap.enterSaturated(f10, k1);
+    check("void: enterSaturated faults (retired under void arity)",
+        s10 == Abi.FAULT && f10.faultMessage() != null && f10.faultMessage().contains("retired"),
+        "status " + s10 + " fault=" + f10.faultMessage());
+
+    // No-0 regression: saturating lane applies return Saturated, never a 0-arity Pap.
+    Pap one = new Pap(Pap.descriptor("o/pap"), oneFun, new long[0], new Object[0], new byte[0], 1);
+    Object laneSat = one.applyVoid();
+    check("void: no Pap ever has arityLeft == 0 (void saturation yields Saturated)",
+        laneSat instanceof Pap.Saturated, String.valueOf(laneSat));
   }
 
   private static void syncFrames() {
