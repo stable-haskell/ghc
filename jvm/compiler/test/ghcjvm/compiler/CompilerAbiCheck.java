@@ -236,7 +236,10 @@ public final class CompilerAbiCheck {
           arityMismatches.isEmpty() ? "" : String.join("; ", arityMismatches.subList(
               0, Math.min(5, arityMismatches.size()))));
 
-      // Table vector rows for colliding Array names stay unimplemented.
+      // D15 (SG4-5): the vector trap routes through the LIVE overlay (live
+      // Spec names), not the committed flag alone. The committed flags must
+      // equal the live-derived overlay on every row; the named Vec* checks
+      // keep their sharp labels on the committed (overlay-output) flag.
       Path table = Path.of("primops/generated/table.jsonl");
       if (!Files.isRegularFile(table)) {
         table = Path.of("../primops/generated/table.jsonl");
@@ -245,23 +248,32 @@ public final class CompilerAbiCheck {
         check("AR-6 vector trap: table.jsonl present", false, "missing");
         return;
       }
+      List<String> liveNames = Primops.names();
       int vectorImpl = 0;
+      List<String> overlayMismatch = new ArrayList<>();
       for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
         String name = jsonStringField(line, "name");
         String vector = jsonStringField(line, "vector");
-        boolean implemented = line.contains("\"implemented\":true");
-        if (implemented && vector != null && !vector.equals("[]") && !vector.isEmpty()) {
+        boolean committed = line.contains("\"implemented\":true");
+        boolean vectorRow = vector != null && !vector.equals("[]") && !vector.isEmpty();
+        boolean expected = liveNames.contains(name) && !vectorRow;
+        if (name != null && committed != expected) {
+          overlayMismatch.add(name);
+        }
+        if (committed && vectorRow) {
           vectorImpl++;
         }
         if (("readArray#".equals(name) || "writeArray#".equals(name)
                 || "indexArray#".equals(name))
             && vector != null && vector.contains("VECTOR")) {
           check("AR-6 vector trap: " + name + " Vec* not implemented",
-              !implemented, "vector=" + vector);
+              !committed, "vector=" + vector);
         }
       }
       check("AR-6 vector trap: zero vector implemented rows", vectorImpl == 0,
           "count=" + vectorImpl);
+      check("AR-6 vector trap: committed flags equal live overlay", overlayMismatch.isEmpty(),
+          "mismatch=" + overlayMismatch.subList(0, Math.min(5, overlayMismatch.size())));
     } catch (Exception e) {
       check("AR-6 names gate", false, e.toString());
     }
