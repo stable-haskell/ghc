@@ -48,6 +48,7 @@
     "dataToTagSmall#": "REFUSING:dataToTag primop must be emitted by Codegen",
     "divideFloat#": "7f801d97faeae79b0baf310d16935966e2f668424da7e976a6b1510e95fbf0cf",
     "double2Int#": "dbdfd4e3accbf11f6d34471f466383082126c868eb4c055b73c31843eb00c993",
+    "eqAddr#": "84c489475e79b0f9215deffb4a9bfa0f592346b0e00731e17b55295c634f5663",
     "eqChar#": "16716f08ebbfc671e08d1b192f3bc7e21bf22e4f8de699c6487bd87928770154",
     "eqFloat#": "99cc8093e7e5b6fcc12074b5506d2c992767e81a1acf7cb95992d953b21feaeb",
     "eqInt16#": "4ab375345ca13225b9a8874a1e422dde812cc323a59cc40d2100bd299de12278",
@@ -657,6 +658,6 @@
       }
     }
   },
-  "generated_from": "9ea5544e",
+  "generated_from": "a0fccf1d",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
