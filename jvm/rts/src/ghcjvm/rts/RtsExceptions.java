@@ -81,6 +81,13 @@ public final class RtsExceptions {
    * faults: the profile's {@code target_defined.tagtoenum_out_of_range} entry
    * records the class and message the top handler renders instead. Caught by
    * {@code catch#}; a handler that ignores its argument observes "caught".
+   *
+   * <p>Interim (TAGTOENUM-FIX TC-R2): until the exception-roots slice retires
+   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con}, not
+   * a real {@code ErrorCall}; only the top-handler rendering carries the
+   * exact native text. The exception-roots slice owns the switch to a real
+   * {@code ErrorCall} catchable by a typed handler. No typed catchability is
+   * claimed until then.
    */
   public static Con tagToEnumOutOfRange() {
     return TAG_TO_ENUM_OUT_OF_RANGE;
