@@ -245,6 +245,7 @@ readSmallArray#	3	2
 readTVar#	2	2
 readTVarIO#	2	2
 readWideCharArray#	3	2
+readWideCharOffAddr#	3	2
 readWord16Array#	3	2
 readWord32Array#	3	2
 readWord64Array#	3	2
