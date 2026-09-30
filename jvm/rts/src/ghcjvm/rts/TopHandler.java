@@ -58,9 +58,10 @@ public final class TopHandler {
       // -O1 (ghc-internal:GHC.Internal.Exception.ErrorCall, no HasCallStack;
       // measured on the pinned 9.14 oracle), whose class and message the
       // profile's target_defined.tagtoenum_out_of_range entry records.
-      // Interim (TAGTOENUM-FIX TC-R2): the payload is the CP-2 placeholder,
-      // not a real ErrorCall; the exception-roots slice owns the switch
-      // to a real ErrorCall (XU-D5). No typed catchability until then.
+      // Re-scoped (EF-1): the payload is the disclosed CP-2 placeholder;
+      // CP-2 retirement pending X-statics/X-cycle and linked ghc-internal.
+      // TC-R2 and Goal 0026 AC4 stay open. The rendering stays byte-equal
+      // to the native literal path.
       return "ghc-internal:GHC.Internal.Exception.ErrorCall:\n\n"
           + "tagToEnum: Argument out of range";
     }

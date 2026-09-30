@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "profile_id": "stable-ghc-9.14",
+  "rts_abi": "ghc-jvm-rts-0.2-draft",
+  "notes": "Re-scoped (EF-1): root file + roots gate over the disclosed CP-2 placeholder; CP-2 retirement pending X-statics/X-cycle and linked ghc-internal; TC-R2 and Goal 0026 AC4 stay open. Covers the tagToEnum# out-of-range placeholder root (ADR 0017 D6): a nullary C0 closure whose info name is rts-placeholder:tagToEnumOutOfRange. The gate re-checks the tuple tie (rts_abi, profile_id) against profiles/initial-profile.json and the top-handler rendering against the profile message. The real SomeException-wrapped ErrorCall graph lands with CP-2 retirement. The remaining RTS-raised placeholders (stackOverflow, blockedIndefinitelyOnSTM/MVar, nonTermination) join as later slices retire them.",
+  "roots": [
+    {
+      "name": "tagtoenum-placeholder",
+      "role": "tagToEnum# out-of-range payload: disclosed CP-2 placeholder C0 closure (ADR 0017 D6). Nullary; tag 1; no fields. Only the top-handler rendering carries the native class and message.",
+      "constructor": {
+        "unit": "rts-placeholder",
+        "module": "rts-placeholder",
+        "con": "tagToEnumOutOfRange",
+        "tag": 1,
+        "field_reps": []
+      },
+      "consumer": "ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange"
+    }
+  ]
+}

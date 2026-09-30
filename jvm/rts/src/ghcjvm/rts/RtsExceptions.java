@@ -16,7 +16,10 @@ package ghcjvm.rts;
  * <p>Caught stack overflow and empty-read-set {@code retry#} deliver the first
  * two. The MVar and {@code nonTermination} stand-ins have no raise site here.
  * {@code tagToEnumOutOfRange} is raised by {@code tagToEnum#} lowering for a
- * tag outside its type constructor (ADR 0017 D6).
+ * tag outside its type constructor (ADR 0017 D6). Scope is the root file +
+ * roots gate over the disclosed placeholder; CP-2 retirement is pending
+ * X-statics / X-cycle and linked ghc-internal. TC-R2 and Goal 0026 AC4
+ * stay open; all five stand-ins keep their disclosed interim status.
  *
  * <p>Target-defined timing: GHC raises the MVar and {@code <<loop>>} closures
  * when GC finds a thread blocked on an unreachable MVar or black hole. This
@@ -82,12 +85,13 @@ public final class RtsExceptions {
    * records the class and message the top handler renders instead. Caught by
    * {@code catch#}; a handler that ignores its argument observes "caught".
    *
-   * <p>Interim (TAGTOENUM-FIX TC-R2): until the exception-roots slice retires
-   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con}, not
-   * a real {@code ErrorCall}; only the top-handler rendering carries the
-   * exact native text. The exception-roots slice owns the switch to a real
-   * {@code ErrorCall} catchable by a typed handler. No typed catchability is
-   * claimed until then.
+   * <p>Interim (EF-1 revert to the disclosed CP-2 placeholder): until the
+   * exception-roots slice retires the CP-2 placeholders (XU-D5), this stays
+   * a placeholder {@code Con}, not a real {@code ErrorCall}; only the
+   * top-handler rendering carries the exact native text. The
+   * exception-roots slice owns the switch to a real {@code
+   * SomeException}-wrapped {@code ErrorCall} catchable by a typed handler.
+   * No typed catchability is claimed until then.
    */
   public static Con tagToEnumOutOfRange() {
     return TAG_TO_ENUM_OUT_OF_RANGE;

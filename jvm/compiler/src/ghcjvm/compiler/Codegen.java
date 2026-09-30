@@ -1849,10 +1849,10 @@ final class Codegen {
    * {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so {@code
    * catch#} observes it and the top handler renders the profile's {@code
    * target_defined.tagtoenum_out_of_range} class and message. Interim
-   * (TAGTOENUM-FIX TC-R2): the payload is the CP-2 placeholder, not a real
-   * {@code ErrorCall} — a typed handler cannot match it until the
-   * exception-roots slice retires the placeholder (XU-D5), which owns that
-   * switch. No typed catchability is claimed until then.
+   * (EF-1 revert to the disclosed CP-2 placeholder): a typed handler
+   * cannot match it until the exception-roots slice retires the
+   * placeholder (XU-D5), which owns that switch. No typed catchability
+   * is claimed until then; TC-R2 and Goal 0026 AC4 stay open.
    *
    * <p>Table agreement (the named tycon exists, is an enumeration, lists
    * dense tags, every constructor has a descriptor) is the jstg2
