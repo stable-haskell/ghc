@@ -15,8 +15,8 @@ import java.util.Arrays;
  * descriptor is 1, or to {@link FileDescriptor#err} when it is 2. Never
  * {@code System.out}/{@code System.err}. Never {@code java.nio.charset}.
  * The write goes through a {@link FileChannel}, one
- * {@code FileChannel.write} per call on the shared never-interrupted
- * worker thread ({@link DeviceWorker}): one host {@code write(2)} that
+ * {@code FileChannel.write} per call on the fd's lane worker thread,
+ * never interrupted ({@link DeviceWorker}): one host {@code write(2)} that
  * reports what the host accepted, so the call returns the accepted byte
  * count -- all of {@code count}, or a short count when the host took a
  * prefix (a nonblocking pipe with room for some but not all bytes),
@@ -37,7 +37,8 @@ import java.util.Arrays;
  * loud fault. A write that would block the host thread (full blocking
  * pipe) is a version-3 boundary: Hello writes less than pipe capacity.
  *
- * <p>The channel write runs on the worker, never on the caller, so a set
+ * <p>The channel write runs on the fd's lane worker, never on the caller,
+ * so a set
  * interrupt flag on the calling thread neither fails the write nor closes
  * the channel: the call touches no interrupt API, needs no
  * clear-and-restore dance around the monitor (DV3F2-1, DV3F3-1), and lets
@@ -99,7 +100,8 @@ public final class DeviceWrite {
     // and writes once the pipe drains.
     final DeviceWorker.WriteOutcome outcome;
     synchronized (lock) {
-      outcome = DeviceWorker.write(dst, bytes);
+      DeviceWorker.Lane lane = fd == 1L ? DeviceWorker.Lane.OUT : DeviceWorker.Lane.ERR;
+      outcome = DeviceWorker.write(lane, dst, bytes);
     }
     if (outcome.failure() != null) {
       // The host accepted nothing reportable: C reports -1 here (EAGAIN

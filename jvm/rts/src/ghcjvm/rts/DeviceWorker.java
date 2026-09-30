@@ -8,25 +8,33 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * ADR 0015 allowlist version 3: the shared device I/O worker (DV5-1, DV5-4).
+ * ADR 0015 allowlist version 3: the device I/O workers (DV5-1, DV5-4, DV6-1).
  *
- * <p>A single long-lived daemon thread owns every interrupt-sensitive channel
- * syscall (one {@code FileChannel.write} per {@link DeviceWrite} call, one
- * {@code position()} probe per {@link DeviceTty} query). The worker thread is
- * never interrupted: no reference escapes except this class's own handle, no
- * code interrupts it, and it never calls an interrupt-sensitive wait, so its
- * flag stays clear and its channel calls can neither throw
- * {@code ClosedByInterruptException} nor close the fd. Callers keep their own
- * flag untouched (never cleared, never reported) and wait flag-agnostically.
+ * <p>One long-lived daemon thread per lane owns the interrupt-sensitive channel
+ * syscalls (one {@code FileChannel.write} per {@link DeviceWrite} call, one
+ * {@code position()} probe per {@link DeviceTty} query). The lanes are fd-1
+ * writes, fd-2 writes, and the tty probe: a write to a blocked stdout no
+ * longer head-of-line-blocks stderr writes or isatty queries behind the same
+ * queue (DV6-1). Three daemon threads is still O(1), and fd-1/fd-2 writes
+ * keep their per-fd caller monitors, so same-fd whole-call serialization is
+ * unchanged.
  *
- * <p>Callers submit through a lock-free queue and wait on a volatile done bit:
- * {@code parkNanos} while the caller's flag is clear, {@code Thread.yield}
- * while it is set (a park returns at once under a set flag, so yielding avoids
- * the DV5-4 tight park spin; the flag itself is only queried, never cleared).
- * The worker unparks each caller after its task. Whole-call serialization for
- * writes still comes from the caller's monitor (see {@link DeviceWrite}); the
- * queue is then at most one deep per fd, and a thread arriving behind a
- * blocking pipe still shows BLOCKED on entry (DV3F3-1).
+ * <p>Each worker thread is never interrupted: no reference escapes except this
+ * class's own handles, no code interrupts them, and they never call an
+ * interrupt-sensitive wait, so their flags stay clear and their channel calls
+ * can neither throw {@code ClosedByInterruptException} nor close the fd.
+ * Callers keep their own flag untouched (never cleared, never reported) and
+ * wait flag-agnostically.
+ *
+ * <p>Callers submit through their lane's lock-free queue and wait on a
+ * volatile done bit: {@code parkNanos} while the caller's flag is clear,
+ * {@code Thread.yield} while it is set (a park returns at once under a set
+ * flag, so yielding avoids the DV5-4 tight park spin; the flag itself is only
+ * queried, never cleared). The lane worker unparks each caller after its
+ * task. Whole-call serialization for writes still comes from the caller's
+ * monitor (see {@link DeviceWrite}); the queue is then at most one deep per
+ * fd, and a thread arriving behind a blocking pipe still shows BLOCKED on
+ * entry (DV3F3-1).
  *
  * <p>This class touches no interrupt API: no {@code interrupt}, no
  * {@code interrupted}, no {@code stop}/{@code suspend}/{@code resume}, no
@@ -38,20 +46,94 @@ import java.util.concurrent.locks.LockSupport;
 public final class DeviceWorker {
   private DeviceWorker() {}
 
+  /** Which daemon worker owns a task: fd-1 writes, fd-2 writes, or the tty probe. */
+  public enum Lane {
+    /** The fd-1 write worker. */
+    OUT,
+    /** The fd-2 write worker. */
+    ERR,
+    /** The tty position-probe worker. */
+    TTY
+  }
+
   /** Park slice for caller and worker waits. */
   private static final long SLICE_NANOS = 1_000_000L;
 
-  /** Lock-free FIFO of pending tasks. */
-  private static final ConcurrentLinkedQueue<Task> QUEUE = new ConcurrentLinkedQueue<>();
+  /** One FIFO plus one daemon worker per lane; see the class note. */
+  private static final WorkerLane OUT_LANE = new WorkerLane("device-io-worker-out");
 
-  /** Single daemon worker, never interrupted, owning all channel syscalls. */
-  private static final Thread WORKER;
+  private static final WorkerLane ERR_LANE = new WorkerLane("device-io-worker-err");
 
-  static {
-    Thread w = new Thread(DeviceWorker::loop, "device-io-worker");
-    w.setDaemon(true);
-    w.start();
-    WORKER = w;
+  private static final WorkerLane TTY_LANE = new WorkerLane("device-io-worker-tty");
+
+  private static WorkerLane laneFor(Lane lane) {
+    return switch (lane) {
+      case OUT -> OUT_LANE;
+      case ERR -> ERR_LANE;
+      case TTY -> TTY_LANE;
+    };
+  }
+
+  /** A lane's FIFO queue and its owning daemon worker. */
+  private static final class WorkerLane {
+    /** Lock-free FIFO of pending tasks for this lane. */
+    final ConcurrentLinkedQueue<Task> queue = new ConcurrentLinkedQueue<>();
+
+    /** The lane's daemon worker, never interrupted, owning its channel syscalls. */
+    final Thread worker;
+
+    WorkerLane(String name) {
+      Thread w = new Thread(this::loop, name);
+      w.setDaemon(true);
+      w.start();
+      worker = w;
+    }
+
+    /** Enqueue a task and wait flag-agnostically for its done bit. */
+    void submitAndAwait(Task t) {
+      Thread self = Thread.currentThread();
+      if (self == worker) {
+        // Defensive: a worker never submits, but running inline avoids a
+        // self-deadlock if it ever does; the flag is still pristine here.
+        try {
+          t.runOnWorker();
+        } catch (Throwable th) {
+          t.error = th;
+        } finally {
+          t.done = true;
+        }
+        return;
+      }
+      t.caller = self;
+      queue.add(t);
+      LockSupport.unpark(worker);
+      while (!t.done) {
+        if (Thread.currentThread().isInterrupted()) {
+          Thread.yield();
+        } else {
+          LockSupport.parkNanos(SLICE_NANOS);
+        }
+      }
+    }
+
+    /** The worker loop: poll, run one task, mark done, unpark the caller. */
+    void loop() {
+      while (true) {
+        Task t = queue.poll();
+        if (t == null) {
+          LockSupport.parkNanos(SLICE_NANOS);
+          continue;
+        }
+        try {
+          t.runOnWorker();
+        } catch (Throwable th) {
+          t.error = th;
+        } finally {
+          t.done = true;
+          LockSupport.unpark(t.caller);
+        }
+      }
+    }
   }
 
   /** A unit of worker-owned channel work, awaited by its caller. */
@@ -113,29 +195,31 @@ public final class DeviceWorker {
   public record WriteOutcome(int written, IOException failure) {}
 
   /**
-   * One {@code FileChannel.write} on the worker thread.
+   * One {@code FileChannel.write} on the lane's worker thread.
    *
+   * @param lane the owning worker ({@link Lane#OUT} for fd 1, {@link Lane#ERR}
+   *     for fd 2); the tty probe never calls this
    * @param dst the shared never-closed channel for fd 1 or 2
    * @param bytes the bytes to write (non-empty; ownership stays with caller)
    * @return the accepted count and/or the host failure, exactly as the single
    *     {@code write(2)} reported (a zero count means the host took nothing)
    */
-  public static WriteOutcome write(FileChannel dst, byte[] bytes) {
+  public static WriteOutcome write(Lane lane, FileChannel dst, byte[] bytes) {
     WriteTask t = new WriteTask(dst, bytes);
-    submitAndAwait(t);
+    laneFor(lane).submitAndAwait(t);
     checked(t);
     return new WriteOutcome(t.written, t.failure);
   }
 
   /**
-   * One {@code position()} probe on the worker thread.
+   * One {@code position()} probe on the tty lane's worker thread.
    *
    * @param ch the shared never-closed channel for fd 0, 1 or 2
    * @return true when the descriptor supports a position query
    */
   public static boolean seekable(FileChannel ch) {
     SeekTask t = new SeekTask(ch);
-    submitAndAwait(t);
+    TTY_LANE.submitAndAwait(t);
     checked(t);
     return t.answer;
   }
@@ -153,51 +237,5 @@ public final class DeviceWorker {
       throw err;
     }
     throw new IllegalStateException("device worker failed", th);
-  }
-
-  /** Enqueue a task and wait flag-agnostically for its done bit. */
-  private static void submitAndAwait(Task t) {
-    Thread self = Thread.currentThread();
-    if (self == WORKER) {
-      // Defensive: the worker never submits, but running inline avoids a
-      // self-deadlock if it ever does; the flag is still pristine here.
-      try {
-        t.runOnWorker();
-      } catch (Throwable th) {
-        t.error = th;
-      } finally {
-        t.done = true;
-      }
-      return;
-    }
-    t.caller = self;
-    QUEUE.add(t);
-    LockSupport.unpark(WORKER);
-    while (!t.done) {
-      if (Thread.currentThread().isInterrupted()) {
-        Thread.yield();
-      } else {
-        LockSupport.parkNanos(SLICE_NANOS);
-      }
-    }
-  }
-
-  /** The worker loop: poll, run one task, mark done, unpark the caller. */
-  private static void loop() {
-    while (true) {
-      Task t = QUEUE.poll();
-      if (t == null) {
-        LockSupport.parkNanos(SLICE_NANOS);
-        continue;
-      }
-      try {
-        t.runOnWorker();
-      } catch (Throwable th) {
-        t.error = th;
-      } finally {
-        t.done = true;
-        LockSupport.unpark(t.caller);
-      }
-    }
   }
 }

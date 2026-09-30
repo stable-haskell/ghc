@@ -38,7 +38,7 @@ import java.nio.file.Path;
  * pty fd without a console answers 0 where C answers 1; a pipe fd with
  * a console answers 1 where C answers 0). Exotic terminal devices
  * outside the link-target rule are likewise target-defined. The
- * position query runs on the shared never-interrupted worker thread
+ * position query runs on the tty lane's never-interrupted worker thread
  * ({@link DeviceWorker}) while the caller waits flag-agnostically
  * (DV3F2-1, DV5-4): no flag state on the calling thread can close the
  * channel, the call touches no interrupt API, costs no thread per call,
@@ -98,10 +98,10 @@ public final class DeviceTty {
    * throw ({@code ESPIPE}); regular files and {@code /dev/null} answer.
    * A position query never moves the offset.
    *
-   * <p>The query runs on the shared worker (DV3F2-1, DV5-4): a channel
-   * query on a thread with a set host flag closes the channel and loses
-   * the fd for the whole process, and this call must not touch the
-   * caller's flag at all. The worker's flag stays clear (no reference
+   * <p>The query runs on the tty lane worker (DV3F2-1, DV5-4, DV6-1): a
+   * channel query on a thread with a set host flag closes the channel
+   * and loses the fd for the whole process, and this call must not touch
+   * the caller's flag at all. The worker's flag stays clear (no reference
    * escapes, nothing interrupts it), so its query always runs clean;
    * the caller waits flag-agnostically (park while clear, yield while
    * set, so no tight park spin), which reports nothing and clears
