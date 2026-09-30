@@ -43,6 +43,7 @@ public final class MemCheck {
     profiles();
     addrUnsigned();
     addrEdges();
+    nullAddrLiteral();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -716,6 +717,18 @@ public final class MemCheck {
       }
       check("minus-native-nullAddr-refused", minusNull, "");
     }
+  }
+
+  /**
+   * HELLO-NULLADDR: the {@code nullAddr#} runtime contract — PURE profile,
+   * zero token, self-equal, and never STATIC (a STATIC empty address would
+   * write through FdWrite where the null address must refuse).
+   */
+  private static void nullAddrLiteral() {
+    Addr z = Addr.nullAddr();
+    check("nulladdr-pure-zero", z.profile == Addr.Profile.PURE && z.asPureToken() == 0L, "");
+    check("nulladdr-self-eq", z.eq(Addr.nullAddr()), "");
+    check("nulladdr-not-static", z.profile != Addr.Profile.STATIC, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
