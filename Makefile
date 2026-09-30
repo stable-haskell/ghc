@@ -328,6 +328,7 @@ rts-wait-litmus: ## Goal 0023 W1.1-r3 A′ harness + RC-4 (real RTS; invariants)
 	@$(MAKE) --no-print-directory rts-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver --gate
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Rc4RealThreadLitmus all 400
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThunkPayloadLitmusCheck
 	@$(PYTHON) -m unittest discover -s tests/rts_conc -v
 	@n=$$(grep -c 'def test_' tests/rts_conc/test_*.py); \
 	  test "$$n" -ge 9 || { echo "rts-wait-litmus: expected >=9 tests, got '$$n'" >&2; exit 1; }
