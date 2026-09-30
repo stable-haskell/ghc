@@ -1,0 +1,49 @@
+# TAGTOENUM-FIX TC-R6: no-raise exec-coverage evidence (NOT a committed mutant:
+# in-range-only corpus never takes the oor block, so check-jvm cannot see it).
+# mutant: tagtoenum-no-raise (from 63a91d37, transient application @ 63ef0550, reverted after).
+# command: python3 -m unittest discover -s tests/primops -p test_tagtoenum_exec.py
+# verdict: 4/6 red (catch + uncaught, both levels); reverted tree is 6/6 green.
+
+F.FF.F
+======================================================================
+FAIL: test_O0_catch_computed_oor_answers_7 (test_tagtoenum_exec.TagToEnumExec.test_O0_catch_computed_oor_answers_7)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 167, in test_O0_catch_computed_oor_answers_7
+    self.assertEqual(out.strip(), "7", f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: '0' != '7'
+- 0
++ 7
+ : stdout='0\n' stderr=
+
+======================================================================
+FAIL: test_O0_uncaught_oor_renders_and_exits_1 (test_tagtoenum_exec.TagToEnumExec.test_O0_uncaught_oor_renders_and_exits_1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 176, in test_O0_uncaught_oor_renders_and_exits_1
+    self.assertEqual(status, 1, f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: 0 != 1 : stdout='0\n' stderr=
+
+======================================================================
+FAIL: test_O1_catch_computed_oor_answers_7 (test_tagtoenum_exec.TagToEnumExec.test_O1_catch_computed_oor_answers_7)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 172, in test_O1_catch_computed_oor_answers_7
+    self.assertEqual(out.strip(), "7", f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: '0' != '7'
+- 0
++ 7
+ : stdout='0\n' stderr=
+
+======================================================================
+FAIL: test_O1_uncaught_oor_renders_and_exits_1 (test_tagtoenum_exec.TagToEnumExec.test_O1_uncaught_oor_renders_and_exits_1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-tagtoenum-code/tests/primops/test_tagtoenum_exec.py", line 182, in test_O1_uncaught_oor_renders_and_exits_1
+    self.assertEqual(status, 1, f"stdout={out!r} stderr={err[-1000:]}")
+AssertionError: 0 != 1 : stdout='0\n' stderr=
+
+----------------------------------------------------------------------
+Ran 6 tests in 6.806s
+
+FAILED (failures=4)

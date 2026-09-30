@@ -208,7 +208,13 @@ public final class Jstg {
 
   public record ConE(Ident con, List<Arg> args, List<List<Rep>> argReps) implements Expr {}
 
-  public record OpE(Op op, List<Arg> args, List<Rep> resultReps) implements Expr {}
+  /**
+   * An operation expression (spec section 6). {@code resultTycon} is the
+   * {@code result_tycon} identity (spec V6.6, Revision 2): non-null exactly
+   * on {@code tagToEnum#} sites, naming the result type constructor the tag
+   * resolves through; null on every other operation.
+   */
+  public record OpE(Op op, List<Arg> args, List<Rep> resultReps, Ident resultTycon) implements Expr {}
 
   public record CaseE(Expr scrut, Binder binder, AltType altType, List<Alt> alts) implements Expr {}
 

@@ -125,7 +125,7 @@ public final class Primops {
    * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd";
+      "bd27999f37df54782aee311e4f7dc5b1cec3c25e778602c67de86d7841f5c983";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -270,6 +270,7 @@ public final class Primops {
       case "retry#" -> i == 1;
       case "catchRetry#" -> i == 1;
       case "readTVar#", "readTVarIO#" -> i == 1;
+      case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
       default -> false;
     };
   }
@@ -613,6 +614,11 @@ public final class Primops {
     // n_caps == 1 fast path is exactly this no-op). Lives under the current
     // hand block per D13.
     registerNoDuplicateFamily();
+    // TAGTOENUM-CODE TC-3 (census rank 3): tagToEnum# (Int# -> a) lowers in
+    // Codegen through the op's result_tycon (ADR 0017); the Spec emitter
+    // throws. Post-S2b cut (TAGTOENUM-FIX TC-R1): the emitter and handler
+    // live on TagToEnumFamily; the Spec shape stays here.
+    registerTagToEnumFamily();
   }
 
   /**
@@ -1165,5 +1171,23 @@ public final class Primops {
     Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
         List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
+  }
+
+  /**
+   * TAGTOENUM-CODE TC-3: {@code tagToEnum#} ({@code Int# -> a}, saturated
+   * shape (1, 1)). The argument is the zero-indexed tag; the single result
+   * carries representative {@link Rep#LIFTED} for the table's bare {@code a}
+   * ({@link #resultRepPoly}, so admission checks non-void only): every
+   * producer-written site is the lifted enumeration value (ADR 0017 D2),
+   * and caller/callee consistency still refuses a wrong-lane consumer.
+   * Lowering is Codegen-owned (resolve {@code result_tycon} through the
+   * {@code tycons}/{@code constructors} tables, bounds-check, jump-table to
+   * the constructor with {@code tag == t+1}, raise on out-of-range), so the
+   * Spec emitter throws.
+   */
+  private static void registerTagToEnumFamily() {
+    Map<String, Emitter> e = new TagToEnumFamily().emitters();
+    SPECS.put("tagToEnum#", new Spec(1, 1,
+        List.of(Rep.INT), List.of(Rep.LIFTED), need(e, "tagToEnum#")));
   }
 }

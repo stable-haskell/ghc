@@ -290,6 +290,7 @@
     "subWord32#": "e42a7be012865cf9fe73ab28f71e5a022b4253204db67287c8cbd46264cd9583",
     "subWord64#": "8a0885f2f13063ab4d663b8ec8d4384c53c056c6dcbcb9f7c41c2f07a3e3bcdf",
     "subWord8#": "f792b1e5ba609e2ef75b62f3dc7117ccdfe80afa806f8590fe1a19be71a7cc6b",
+    "tagToEnum#": "REFUSING:tagToEnum# primop must be emitted by Codegen",
     "takeMVar#": "REFUSING:blocking MVar primop must be emitted by Codegen",
     "timesFloat#": "e762a140584add8b9389b6132742207e922bb9841a254de9e401f971997f629e",
     "timesInt16#": "8cfdf47b142c750cdcf9cd62cb1473f974de031a5ef2d44ed7a986b9081883f6",
@@ -612,6 +613,18 @@
       "entries": {
         "hs/main/S2bRetryT.class": "c3dba4fa741310655732548355612764b9ef02d12426d218e09eeb937e5347ea",
         "hs/main/S2bRetryT.link.json": "0f80fba99cb24319369b4429e984503910a9c9462c1d26e8f8d3b7317bd6336e"
+      }
+    },
+    "S2bTagEnumNT.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagEnumNT.class": "4df77367957ae99430f06f6ed70016845072ed489d61e7ad95e54c3ff7a2cc6d",
+        "hs/main/S2bTagEnumNT.link.json": "b66fece8204d91b60aa5c5d3acdceee7c59db1d7c08815929f57ff3c64a85e35"
+      }
+    },
+    "S2bTagEnumT.jstg.json": {
+      "entries": {
+        "hs/main/S2bTagEnumT.class": "053b376ce08206160adb4e27899f40417480b3ed188ec249156f2ad93f5236c5",
+        "hs/main/S2bTagEnumT.link.json": "cbf0e6a1dda837b5365c5698b1eb33ca926fe8e1cf6823339f88a499465b0148"
       }
     },
     "S2bTagLNT.jstg.json": {

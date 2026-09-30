@@ -15,6 +15,8 @@ package ghcjvm.rts;
  *
  * <p>Caught stack overflow and empty-read-set {@code retry#} deliver the first
  * two. The MVar and {@code nonTermination} stand-ins have no raise site here.
+ * {@code tagToEnumOutOfRange} is raised by {@code tagToEnum#} lowering for a
+ * tag outside its type constructor (ADR 0017 D6).
  *
  * <p>Target-defined timing: GHC raises the MVar and {@code <<loop>>} closures
  * when GC finds a thread blocked on an unreachable MVar or black hole. This
@@ -65,5 +67,29 @@ public final class RtsExceptions {
   /** Placeholder at WHNF ({@code <<loop>>}). {@code seq} observes it. A SomeException pattern match faults. */
   public static Con nonTermination() {
     return NON_TERMINATION;
+  }
+
+  private static final Info TAG_TO_ENUM_OUT_OF_RANGE_INFO =
+      Info.constructor(
+          "rts-placeholder:tagToEnumOutOfRange", 1, new byte[0]);
+
+  private static final Con TAG_TO_ENUM_OUT_OF_RANGE = new Con.C0(TAG_TO_ENUM_OUT_OF_RANGE_INFO);
+
+  /**
+   * Placeholder at WHNF for a {@code tagToEnum#} tag outside 0 &le; t &lt; n
+   * (ADR 0017 D6). {@code seq} observes it. An {@code ErrorCall} pattern match
+   * faults: the profile's {@code target_defined.tagtoenum_out_of_range} entry
+   * records the class and message the top handler renders instead. Caught by
+   * {@code catch#}; a handler that ignores its argument observes "caught".
+   *
+   * <p>Interim (TAGTOENUM-FIX TC-R2): until the exception-roots slice retires
+   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con}, not
+   * a real {@code ErrorCall}; only the top-handler rendering carries the
+   * exact native text. The exception-roots slice owns the switch to a real
+   * {@code ErrorCall} catchable by a typed handler. No typed catchability is
+   * claimed until then.
+   */
+  public static Con tagToEnumOutOfRange() {
+    return TAG_TO_ENUM_OUT_OF_RANGE;
   }
 }

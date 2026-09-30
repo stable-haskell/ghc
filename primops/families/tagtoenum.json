@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "TagToEnumOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "tagtoenum",
+  "java_class": "TagToEnumFamily",
+  "schema_version": 1
+}

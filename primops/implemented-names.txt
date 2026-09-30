@@ -288,6 +288,7 @@ subWord16#
 subWord32#
 subWord64#
 subWord8#
+tagToEnum#
 takeMVar#
 timesFloat#
 timesInt16#

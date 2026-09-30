@@ -8,6 +8,8 @@ This is the governor's final header text of 2026-09-14:
 
 - V1.2: the top-level keys are bindings, constructors, externals, format,
   interface, module, opt, opt_flags, producer, profile, requires, tycons, version.
+- Revision 2: the producer writes version 2.1-draft; readers also accept
+  pre-Revision-2 2.0-draft. V6.6 is enforced on both.
 - V2.3: opt_flags are the Show names of the GeneralFlags on in the module's
   effective flags; a validator checks shape, sorting and uniqueness only.
 - V2.6: profile is exactly {jstg_abi, machine_model, profile_id, source_profile:
@@ -25,7 +27,11 @@ property when the schema does not define it, and profile() checks V2.6 itself.
 from .finding import Finding
 
 FORMAT = "jstg"
-VERSION = "2.0-draft"
+VERSION = "2.1-draft"
+# Revision 2 (TE-6/OD-2): the producer writes VERSION; readers also accept
+# pre-Revision-2 documents. V6.6 is enforced on both, so an old document
+# with a tagToEnum# site is refused for the missing field, not the version.
+ACCEPTED_VERSIONS = ("2.0-draft", "2.1-draft")
 TOP_KEYS = frozenset(
     [
         "bindings",
@@ -79,7 +85,7 @@ def section_rule(key):
 
 
 def top_level(doc):
-    """V1.2 on a JSON object: exactly the top-level keys, format jstg, version 2.0-draft.
+    """V1.2 on a JSON object: exactly the top-level keys, format jstg, an accepted version.
 
     A missing header key is also reported under the rule that defines it."""
     findings = []
@@ -91,8 +97,8 @@ def top_level(doc):
         findings.append(Finding("V1.2", "#/" + _pointer(key), f"unknown top-level key {key!r}"))
     if "format" in doc and doc["format"] != FORMAT:
         findings.append(Finding("V1.2", "#/format", f"format is {doc['format']!r}, not {FORMAT!r}"))
-    if "version" in doc and doc["version"] != VERSION:
-        findings.append(Finding("V1.2", "#/version", f"version {doc['version']!r} is not {VERSION!r}"))
+    if "version" in doc and doc["version"] not in ACCEPTED_VERSIONS:
+        findings.append(Finding("V1.2", "#/version", f"version {doc['version']!r} is not one of {', '.join(ACCEPTED_VERSIONS)}"))
     return findings
 
 

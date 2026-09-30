@@ -53,6 +53,17 @@ public final class TopHandler {
     if (payload == RtsExceptions.stackOverflow()) {
       return "ghc-internal:GHC.Internal.IO.Exception.SomeAsyncException:\n\nstack overflow";
     }
+    if (payload == RtsExceptions.tagToEnumOutOfRange()) {
+      // ADR 0017 D6/OD-1: byte-equal to the native literal path at -O0 and
+      // -O1 (ghc-internal:GHC.Internal.Exception.ErrorCall, no HasCallStack;
+      // measured on the pinned 9.14 oracle), whose class and message the
+      // profile's target_defined.tagtoenum_out_of_range entry records.
+      // Interim (TAGTOENUM-FIX TC-R2): the payload is the CP-2 placeholder,
+      // not a real ErrorCall; the exception-roots slice owns the switch
+      // to a real ErrorCall (XU-D5). No typed catchability until then.
+      return "ghc-internal:GHC.Internal.Exception.ErrorCall:\n\n"
+          + "tagToEnum: Argument out of range";
+    }
     if (payload instanceof Con con) {
       return con.info.name;
     }

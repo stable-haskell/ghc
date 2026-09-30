@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.OpE;
 import java.lang.classfile.CodeBuilder;
 import java.util.List;
 import java.util.Set;
@@ -135,4 +136,16 @@ public interface CodegenCtx {
    */
   int dataToTagReturnBlock(String name, Codegen.Cont k, List<Ident> saved, Codegen.Method m)
       throws Codegen.Failure;
+
+  /**
+   * TAGTOENUM's {@code Codegen.emitTagToEnum} (TAGTOENUM-FIX TC-R1, post-S2b
+   * cut). Used by the {@code tagToEnum#} handler: the lowering resolves the
+   * op's {@code result_tycon} through the {@code tycons}/{@code constructors}
+   * tables, bounds-checks the tag, and jump-tables to the constructor with
+   * {@code tag == t+1} (out-of-range raises through the {@code raise#}
+   * protocol). Its body keeps using table/allocate/owner internals that stay
+   * {@code Codegen}-private, so the whole lowering sits behind this one
+   * member (the {@code dataToTagReturnBlock} precedent above).
+   */
+  void emitTagToEnum(OpE op, Codegen.Cont k, Codegen.Method m) throws Codegen.Failure;
 }

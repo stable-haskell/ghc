@@ -39,6 +39,7 @@
       "V1.2.neg.version-2.0.json"
     ],
     "positive": [
+      "V1.2.pos.synthetic-version-2-1.json",
       "pos.C1Prim-O0.json",
       "pos.C1Prim-O1.json",
       "pos.C2Data-O0.json",
@@ -634,6 +635,27 @@
       "pos.C6Xmod-O0.json"
     ]
   },
+  "V6.6": {
+    "negative": [
+      "V6.6.neg.field-on-foreign-op.json",
+      "V6.6.neg.field-on-non-enum-primop.json",
+      "V6.6.neg.field-on-primcall-op.json",
+      "V6.6.neg.non-enumeration-tycon.json",
+      "V6.6.neg.raise-at-bool-field-present.json",
+      "V6.6.neg.result-tycon-empty.json",
+      "V6.6.neg.tagtoenum-missing-field.json",
+      "V6.6.neg.tagtoenum-result-reps-int.json",
+      "V6.6.neg.tagtoenum-two-args.json"
+    ],
+    "positive": [
+      "V6.6.pos.synthetic-tagtoenum-bool.json",
+      "V6.6.pos.synthetic-tagtoenum-tag-0.json",
+      "V6.6.pos.synthetic-tagtoenum-tag-1.json",
+      "V6.6.pos.synthetic-tagtoenum-tag-2.json",
+      "V6.6.pos.synthetic-tagtoenum-tag-neg1.json",
+      "V6.6.pos.synthetic-tagtoenum-unit.json"
+    ]
+  },
   "V7.1": {
     "negative": [
       "V7.1.neg.argument-empty.json",
@@ -719,6 +741,7 @@
       "V9.1.neg.constructor-twice.json",
       "V9.1.neg.constructors-unsorted.json",
       "V9.1.neg.field-reps-and-unboxed.json",
+      "V9.1.neg.result-tycon-constructor-missing.json",
       "V9.1.neg.tag-zero.json",
       "V9.1.neg.tycon-listing-binding-identity.json",
       "V9.1.neg.used-constructor-missing.json",
@@ -746,6 +769,7 @@
   "V9.2": {
     "negative": [
       "V9.2.neg.listing-tag-zero.json",
+      "V9.2.neg.result-tycon-unknown-tycon.json",
       "V9.2.neg.tags-not-one-to-n.json",
       "V9.2.neg.tycon-of-alternative-missing.json",
       "V9.2.neg.tycon-of-constructor-entry-missing.json",

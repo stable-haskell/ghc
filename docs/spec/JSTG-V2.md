@@ -26,6 +26,25 @@ binder whose unit or module differs from the document, including an ordinal
 on `:Main.main`, a unit other than `main`, a name other than `main`, module
 `Main`, and a second `:Main.main`.
 
+**Revision 2 — 2026-09-29 — V6.6 result type constructors, version
+`2.1-draft`.** An `op` expression whose `op` is the primop `tagToEnum#`
+carries `result_tycon`, the `TYCON` identity of the `StgOpApp` result
+type's head type constructor (§6 table row, V6.1, V6.6); the field is
+absent on every other `op`. A type constructor is used when it is named
+by `result_tycon` (V9.2), every constructor of a named type constructor
+is used (V9.1), and the §10 `StgOpApp` row exports the result type
+there. Authority: ADR 0017 over operator decision
+`OPERATOR-DECISION-TAGTOENUM-2026-09-29` items 1–2 plus OD-1 (catchable
+`ErrorCall`) and OD-2 (`jstg_abi` bump). The document version is
+`2.1-draft`; a reader accepts `2.1-draft` and pre-Revision-2
+`2.0-draft`, and enforces V6.6 on both (V1.2). A reader and validator
+must accept the field exactly on `tagToEnum#` sites and must still
+refuse every document that lacks it there (including every pre-Revision
+2 document with such a site), carries it elsewhere, or names an unknown
+or non-enumeration type constructor; a `tagToEnum#` application with an
+out-of-range tag is not refused, and throws the catchable `ErrorCall`
+at runtime (target-defined; see V6.6).
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
@@ -49,7 +68,10 @@ the value they parse to.
 **V1.2 — top-level keys.** The document is an object with exactly these keys:
 `bindings`, `constructors`, `externals`, `format`, `interface`, `module`, `opt`,
 `opt_flags`, `producer`, `profile`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
-`version` is `"2.0-draft"`; a reader refuses any other version.
+`version` is `"2.1-draft"`; a reader also accepts pre-Revision-2
+`"2.0-draft"` (Revision 2) and refuses any other version. V6.6 is
+enforced on both versions, so a pre-Revision-2 document with a
+`tagToEnum#` site is refused for the missing field, not for the version.
 
 **V1.3 — not v1.** A v2 reader refuses an input that is not a JSON object,
 including a v1 bundle, whose first line is `GHC-JVM-ADAPTER-BUNDLE-v0`. A v1
@@ -227,7 +249,7 @@ An expression `EXPR` is an object with key `e`:
 | `app` | `fun` (binding identity), `args` (array of `ARG`) |
 | `lit` | `lit` (`LIT`) |
 | `con` | `con` (constructor identity), `args` (array of `ARG`), `arg_reps` (array of `REPS`) |
-| `op` | `op` (`OP`), `args` (array of `ARG`), `result_reps` (`REPS`) |
+| `op` | `op` (`OP`), `args` (array of `ARG`), `result_reps` (`REPS`), and `result_tycon` (`TYCON`) exactly on `tagToEnum#` sites (V6.6) |
 | `case` | `scrut` (`EXPR`), `binder` (`BINDER`), `alt_type` (`ALTTYPE`), `alts` (array of `ALT`) |
 | `let` | `rec` (boolean), `binds` (array of `{"binder": BINDER, "rhs": RHS}`), `body` (`EXPR`) |
 | `let-no-escape` | as `let` |
@@ -264,6 +286,56 @@ every `data` alternative names a constructor of that type constructor. Under
 
 **V6.5 — let groups.** A non-recursive `let` or `let-no-escape` has exactly one
 element in `binds`.
+
+**V6.6 — result type constructors (Revision 2).** The closed primop
+list is `tagToEnum#`: `result_tycon` is present exactly on `op`
+expressions whose `op` is `{"k": "primop", "name": "tagToEnum#"}`, and
+absent on every other `op` expression — `primcall`, `foreign`, and every
+other `primop`, even one whose instantiated result type is an enumeration
+(Fact: `raise# e :: Bool` has an enumeration result type). Naming another
+primop here requires a numbered Revision. An enumeration type is one whose
+head satisfies GHC's `isEnumerationTyCon`, observed through the tables:
+the named `tycons` entry lists n ≥ 1 constructors, and every listed
+constructor has a `constructors` entry (V9.1) with `"rep_arity": 0` and
+`"field_reps": []`.
+
+- The frontend MUST emit `result_tycon` on an `op` expression exactly
+  when its `op` is `tagToEnum#`, with the `TYCON` identity of the
+  `StgOpApp` result type's head; for a data family instance that is the
+  representation tycon, whose identity is whatever the `tycons` identity
+  rule gives. It MUST emit `conRef` for every constructor of the named
+  type constructor. It MUST NOT emit the key otherwise.
+- The validator MUST refuse an `op` expression that carries
+  `result_tycon` unless its `op` is `tagToEnum#`; a `tagToEnum#` site
+  that lacks `result_tycon`, including every pre-Revision 2 document
+  with such a site (a missing field is never defaulted); a `tagToEnum#`
+  site whose `args` has other than exactly one element or whose
+  `result_reps` is not `["lifted"]`; and a `result_tycon` naming a
+  `tycons` entry with no constructors, or any constructor entry with
+  fields. A `result_tycon` that names no `tycons` entry is refused under
+  V9.2. `TYCON` identity shape follows §3 and V3.1. A literal
+  out-of-range tag argument is NOT a validator refusal: valid `-O0` STG
+  can hold one in dead code; the failure happens only at runtime. A
+  wrong-tycon export (a `Bool` site naming `Ordering`) cannot be decided
+  by the validator; it is covered by frontend tests plus differential
+  tests.
+- The reader MUST resolve the result value through the named type
+  constructor's `tycons` entry and its `constructors` entries (V9.1,
+  V9.3): tag *t* denotes the constructor with `"tag": t+1`. The range is
+  0 ≤ t < n, where *t* is the signed 64-bit `Int#` value; negative
+  values are out of range.
+- Out-of-range rule [Target-defined]: a `tagToEnum#` application whose
+  tag argument is outside 0 ≤ t < n MUST throw the catchable Haskell
+  exception `ErrorCall "tagToEnum: Argument out of range"`. [Fact: native
+  GHC leaves this undefined: at `-O` a literal out-of-range tag folds to
+  an `impossibleError` carrying this message (pinned `ghc-src`,
+  `GHC/Core/Opt/ConstantFold.hs`, `tagToEnumRule`), while `-O0` codegen
+  indexes the closure table unchecked. Decision OD-1: catchable, not
+  fatal, knowing native has no such behavior; the message matches the
+  `-O` literal path so differential runs agree there.] The compatibility
+  profile MUST record the class and message under
+  `target_defined.tagtoenum_out_of_range`, so differential runs match on
+  the profile rather than on native GHC.
 
 ## 7. Arguments and literals
 
@@ -316,16 +388,19 @@ exactly.
 `dataConRepArity`; `field_reps` concatenates the representations of the
 constructor's representation argument types, so no relation between their
 lengths is required. Every constructor identity used by a `con` expression, a
-`data` alternative or a constructor right-hand side appears. The constructor
-lists inside `tycons` entries (V9.2) are exempt: they name every constructor of
-the type, described or not.
+`data` alternative, a constructor right-hand side, or — Revision 2, V6.6 —
+listed by the `tycons` entry of a type constructor named by an `op`
+expression's `result_tycon`, appears. The constructor lists inside `tycons`
+entries (V9.2) are otherwise exempt: they name every constructor of the type,
+described or not.
 
 **V9.2 — type constructors.** `tycons` is sorted by the canonical rendering of
 `id`, without duplicates. An entry is `{"constructors": [{"id": CONSTRUCTOR,
 "tag": number}, …], "id": TYCON}`, with tags 1, 2, …, n in order. Every type
 constructor identity used in the document appears. A type constructor is used
-when it is the `tycon` of an `alg` alternative type or of a `constructors`
-entry. An entry that nothing uses is allowed.
+when it is the `tycon` of an `alg` alternative type, of a `constructors`
+entry, or named by an `op` expression's `result_tycon` (Revision 2, V6.6).
+An entry that nothing uses is allowed.
 
 **V9.3 — agreement.** A constructor entry's `tycon` lists that constructor with
 the same `tag`.
@@ -359,7 +434,7 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `StgLit` | `lit` |
 | `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (always empty in codegen-input STG, V6.2) |
 | `StgConApp` `ConstructorNumber` | dropped: as for `StgRhsCon` |
-| `StgOpApp` operation, arguments, result type | `op`, `args`, `result_reps` |
+| `StgOpApp` operation, arguments, result type | `op`, `args`, `result_reps`, and `result_tycon` naming the result type's head type constructor exactly on `tagToEnum#` sites (Revision 2, V6.6) |
 | `StgCase` | `case` |
 | `StgLet`, `StgLetNoEscape` | `let`, `let-no-escape`; the extension field is empty in the codegen pass |
 | `StgTick` | `tick`, kind only (feature `ticks`) |

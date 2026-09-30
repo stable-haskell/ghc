@@ -1588,7 +1588,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 13 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 14 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -1606,6 +1606,7 @@ final class Codegen {
         new SizedFamily(),
         new StmFamily(),
         new TagFamily(),
+        new TagToEnumFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {
       for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {
@@ -1682,6 +1683,11 @@ final class Codegen {
     public int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
         throws Failure {
       return Codegen.this.dataToTagReturnBlock(name, k, saved, m);
+    }
+
+    @Override
+    public void emitTagToEnum(OpE op, Cont k, Method m) throws Failure {
+      Codegen.this.emitTagToEnum(op, k, m);
     }
   }
 
@@ -1814,6 +1820,165 @@ final class Codegen {
       deliver(List.of(new Val(tag, null)), k, rm);
     });
     return spec.label;
+  }
+
+  // TAGTOENUM-CODE TC-3 region (private to the tagToEnum# lowering below,
+  // entered post-S2b via the TagToEnumFamily handler through CodegenCtx).
+
+  private static final ClassDesc CD_TAGTOENUM_HS_EXCEPTION =
+      ClassDesc.of("ghcjvm.rts.HsException");
+  private static final ClassDesc CD_TAGTOENUM_RTS_EXCEPTIONS =
+      ClassDesc.of("ghcjvm.rts.RtsExceptions");
+  private static final MethodTypeDesc MT_TAGTOENUM_HS_EXCEPTION =
+      MethodTypeDesc.of(CD_void, CD_String, CD_Object);
+  private static final MethodTypeDesc MT_TAGTOENUM_RAISE =
+      MethodTypeDesc.of(CD_int, CD_TAGTOENUM_HS_EXCEPTION);
+  private static final MethodTypeDesc MT_TAGTOENUM_OUT_OF_RANGE =
+      MethodTypeDesc.of(CD_CON);
+
+  /**
+   * {@code tagToEnum# tag#} at the enumeration named by the op's {@code
+   * result_tycon} (ADR 0017 D4): tag <i>t</i> denotes the constructor with
+   * JSTG {@code tag == t+1} (GHC tags count from 0, JSTG tags are the
+   * one-based {@code dataConTag}). The tag is bounds-checked as a signed
+   * 64-bit {@code Int#} against {@code 0 <= t < n}; a tag outside the range
+   * raises the {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
+   * placeholder through the {@code raise#} protocol (a {@code "user"}
+   * {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so {@code
+   * catch#} observes it and the top handler renders the profile's {@code
+   * target_defined.tagtoenum_out_of_range} class and message. Interim
+   * (TAGTOENUM-FIX TC-R2): the payload is the CP-2 placeholder, not a real
+   * {@code ErrorCall} — a typed handler cannot match it until the
+   * exception-roots slice retires the placeholder (XU-D5), which owns that
+   * switch. No typed catchability is claimed until then.
+   *
+   * <p>Table agreement (the named tycon exists, is an enumeration, lists
+   * dense tags, every constructor has a descriptor) is the jstg2
+   * validator's finding (M1/M5/M7); anything the reader admits but the
+   * tables cannot resolve fails closed here with {@link Failure}.
+   * In-range results are allocated exactly like a {@code con} occurrence
+   * ({@link #allocate}), so {@code tagToEnum# t} behaves as the compiled
+   * constructor literal. A literal out-of-range tag is still a runtime
+   * raise, never a compile refusal (ADR 0017 D6).
+   */
+  private void emitTagToEnum(OpE op, Cont k, Method m) throws Failure {
+    String name = op.op().name();
+    // Defence in depth: the Spec result position is rep-polymorphic (the
+    // table's bare `a`), so admission checks non-void only; the lowering
+    // always delivers the lifted constructor, and anything else is refused
+    // rather than trusted (the validator refuses it first on the merged tree).
+    if (!op.resultReps().equals(List.of(Rep.LIFTED))) {
+      throw new Failure(name + " declares a non-lifted result");
+    }
+    List<Ident> byTag = tagToEnumConstructors(op);
+    int n = byTag.size();
+    Val tagArg = argVal(op.args().get(0), m);
+    Local tag;
+    if (tagArg.local() != null) {
+      if (tagArg.ref()) {
+        throw new Failure(name + " expects a word-lane (Int#) tag argument");
+      }
+      tag = tagArg.local();
+    } else if (tagArg.word() != null) {
+      tag = m.alloc(false);
+      m.cb.ldc(tagArg.word());
+      m.cb.lstore(tag.slot());
+    } else {
+      throw new Failure(name + " tag argument has no value");
+    }
+    ClassLimits.requireMethodCode(owner == null ? name : owner.pretty(), 256 + 64 * n);
+    CodeBuilder cb = m.cb;
+    Label oor = cb.newLabel();
+    Label done = cb.newLabel();
+    // Signed 64-bit bounds check: t < 0 and t >= n both raise, including
+    // tags that only fit after a truncating narrowing (AR-7: no silent l2i).
+    cb.lload(tag.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.iflt(oor);
+    cb.lload(tag.slot());
+    cb.ldc((long) n);
+    cb.lcmp();
+    cb.ifge(oor);
+    // The dominating check pins 0 <= t < n, so this narrowing is exact.
+    cb.lload(tag.slot());
+    cb.l2i();
+    List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+    List<Label> targets = new ArrayList<>();
+    for (int t = 0; t < n; t++) {
+      Label l = cb.newLabel();
+      targets.add(l);
+      cases.add(java.lang.classfile.instruction.SwitchCase.of(t, l));
+    }
+    cb.tableswitch(0, n - 1, oor, cases);
+    Local result = m.alloc(true);
+    for (int t = 0; t < n; t++) {
+      cb.labelBinding(targets.get(t));
+      allocate(byTag.get(t), List.of(), m);
+      cb.astore(result.slot());
+      cb.goto_(done);
+    }
+    cb.labelBinding(oor);
+    cb.aload(1);
+    cb.new_(CD_TAGTOENUM_HS_EXCEPTION);
+    cb.dup();
+    cb.ldc(ghcjvm.rts.HsException.USER);
+    cb.invokestatic(CD_TAGTOENUM_RTS_EXCEPTIONS, "tagToEnumOutOfRange",
+        MT_TAGTOENUM_OUT_OF_RANGE);
+    cb.invokespecial(CD_TAGTOENUM_HS_EXCEPTION, "<init>", MT_TAGTOENUM_HS_EXCEPTION);
+    cb.invokevirtual(CD_FIBER, "raise", MT_TAGTOENUM_RAISE);
+    cb.ireturn();
+    cb.labelBinding(done);
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * The {@code result_tycon} enumeration as constructor identities indexed
+   * by zero-based tag: entry {@code t} is the constructor with JSTG {@code
+   * tag == t+1}. Fails closed ({@link Failure}) on a missing field, an
+   * unknown tycon, an empty or non-dense tag row, a constructor without a
+   * descriptor, or a non-nullary constructor entry.
+   */
+  private List<Ident> tagToEnumConstructors(OpE op) throws Failure {
+    Ident tc = op.resultTycon();
+    if (tc == null) {
+      throw new Failure("tagToEnum# without result_tycon");
+    }
+    Jstg.TyConEntry entry = doc.tycons().get(tc.key());
+    if (entry == null) {
+      throw new Failure("tagToEnum# names unknown tycon " + tc.pretty());
+    }
+    int n = entry.constructors().size();
+    if (n == 0) {
+      throw new Failure("tagToEnum# names empty tycon " + tc.pretty());
+    }
+    Map<Integer, Ident> byTag = new HashMap<>();
+    for (int i = 0; i < n; i++) {
+      Ident con = entry.constructors().get(i);
+      int tag = entry.tags().get(i);
+      Constructor descriptor = doc.constructors().get(con.key());
+      if (descriptor == null) {
+        throw new Failure("tagToEnum# constructor " + con.pretty() + " has no descriptor");
+      }
+      if (descriptor.tag() != tag) {
+        throw new Failure("tagToEnum# constructor " + con.pretty() + " tag disagrees");
+      }
+      if (descriptor.repArity() != 0 || !descriptor.fieldReps().isEmpty()) {
+        throw new Failure("tagToEnum# constructor " + con.pretty() + " is not nullary");
+      }
+      if (byTag.put(tag, con) != null) {
+        throw new Failure("tagToEnum# tycon " + tc.pretty() + " repeats tag " + tag);
+      }
+    }
+    List<Ident> ordered = new ArrayList<>(n);
+    for (int t = 0; t < n; t++) {
+      Ident con = byTag.get(t + 1);
+      if (con == null) {
+        throw new Failure("tagToEnum# tycon " + tc.pretty() + " has no tag " + (t + 1));
+      }
+      ordered.add(con);
+    }
+    return ordered;
   }
 
   /**

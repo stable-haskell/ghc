@@ -51,7 +51,8 @@ SHORT = {"takeMVar#": "Take", "readMVar#": "Read", "putMVar#": "Put",
          "catch#": "Catch", "maskAsyncExceptions#": "MaskA",
          "maskUninterruptible#": "MaskU", "unmaskAsyncExceptions#": "Unmask",
          "atomically#": "Atom", "retry#": "Retry", "catchRetry#": "CatchRetry",
-         "dataToTagSmall#": "TagS", "dataToTagLarge#": "TagL"}
+         "dataToTagSmall#": "TagS", "dataToTagLarge#": "TagL",
+         "tagToEnum#": "TagEnum"}
 
 # key -> (closure args [(name, rep)], op arg names in order with None = void#,
 #         result_reps, closure type_reps)
@@ -73,10 +74,11 @@ TAILS: dict[str, tuple[list, list, list, list]] = {
                     ["lifted"], ["lifted"]),
     "dataToTagSmall#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
     "dataToTagLarge#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
+    "tagToEnum#": ([("t", "int")], ["t"], ["lifted"], ["lifted"]),
 }
 
 # key -> (extra entry args, op arg names); take/read/put non-tail come from
-# the committed Bc fixtures, so only the remaining seven are generated.
+# the committed Bc fixtures, so only the remaining eight are generated.
 NONTAILS: dict[str, tuple[list, list]] = {
     "catch#": ([("io", "lifted"), ("h", "lifted")], ["io", "h", None]),
     "maskAsyncExceptions#": ([("action", "lifted")], ["action", None]),
@@ -85,6 +87,7 @@ NONTAILS: dict[str, tuple[list, list]] = {
     "atomically#": ([("action", "lifted")], ["action", None]),
     "retry#": ([], [None]),
     "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None]),
+    "tagToEnum#": ([("t", "int")], ["t"]),
 }
 
 # dataToTag keys return Int#, so their non-tail docs are minimal
@@ -103,6 +106,37 @@ VOID_ID = {"entity": "binding", "module": "GHC.Internal.Prim", "name": "void#",
 
 def _void_var() -> dict:
     return {"var": dict(VOID_ID)}
+
+
+# tagToEnum# sites carry result_tycon (V6.6) plus the tycon/constructor
+# tables the lowering resolves (Bool, the minimal enumeration; shapes mirror
+# tests/primops/fixtures/tagtoenum-bool-O0.jstg.json).
+TAGTOENUM_BOOL_TYCON = {"entity": "tycon", "module": "GHC.Internal.Types",
+                        "name": "Bool", "ns": "t", "unit": "ghc-internal"}
+
+
+def _tagtoenum_bool_tables() -> tuple[list, list]:
+    false = {"entity": "constructor", "module": "GHC.Internal.Types",
+             "name": "False", "ns": "d", "unit": "ghc-internal"}
+    true = {"entity": "constructor", "module": "GHC.Internal.Types",
+            "name": "True", "ns": "d", "unit": "ghc-internal"}
+    tycon = dict(TAGTOENUM_BOOL_TYCON)
+    tycons = [{"constructors": [{"id": dict(false), "tag": 1},
+                               {"id": dict(true), "tag": 2}],
+               "id": dict(tycon)}]
+    cons = [{"field_reps": [], "id": dict(false), "rep_arity": 0, "tag": 1,
+             "tycon": dict(tycon)},
+            {"field_reps": [], "id": dict(true), "rep_arity": 0, "tag": 2,
+             "tycon": dict(tycon)}]
+    return tycons, cons
+
+
+def _attach_tagtoenum_tables(doc: dict, op: dict) -> None:
+    """Attach result_tycon + Bool tables to a tagToEnum# doc (TAGTOENUM-FIX TC-R1)."""
+    op["result_tycon"] = dict(TAGTOENUM_BOOL_TYCON)
+    tycons, cons = _tagtoenum_bool_tables()
+    doc["tycons"] = list(doc.get("tycons", [])) + tycons
+    doc["constructors"] = list(doc.get("constructors", [])) + cons
 
 
 def _gen_base_doc(module: str, skeleton: dict) -> dict:
@@ -216,7 +250,10 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
         mod = f"S2b{SHORT[key]}T"
         d = _gen_base_doc(mod, skeleton)
         ords = {n: i for i, (n, _r) in enumerate(args)}
-        d["bindings"] = [_gen_entry(mod, args, _gen_op(key, op_args, ords, res), ty)]
+        op = _gen_op(key, op_args, ords, res)
+        d["bindings"] = [_gen_entry(mod, args, op, ty)]
+        if key == "tagToEnum#":
+            _attach_tagtoenum_tables(d, op)
         _write_doc(outdir / f"{mod}.jstg.json", d)
         names.append(f"{mod}.jstg.json")
     for key, (extra_args, op_args) in NONTAILS.items():
@@ -247,6 +284,8 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
                                "ord": ords[a]}}
                       for a in op_args]
         assert op["result_reps"] == ["lifted"], (mod, op["result_reps"])
+        if key == "tagToEnum#":
+            _attach_tagtoenum_tables(d, op)
         _write_doc(outdir / f"{mod}.jstg.json", d)
         names.append(f"{mod}.jstg.json")
     for key in TAG_NONTAILS:

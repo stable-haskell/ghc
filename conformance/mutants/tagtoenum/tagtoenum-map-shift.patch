@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -2155,6 +2155,7 @@
+     Local result = m.alloc(true);
+     for (int t = 0; t < n; t++) {
+       cb.labelBinding(targets.get(t));
+-      allocate(byTag.get(t), List.of(), m);
++      // MUTANT: tagtoenum-map-shift -- tag t delivers constructor t+1 (mod n).
++      allocate(byTag.get((t + 1) % n), List.of(), m);
+       cb.astore(result.slot());
+       cb.goto_(done);
+     }

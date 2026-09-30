@@ -700,7 +700,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 699	KeepAliveOp	keepAlive#	GenPrimOp	Controlling object lifetime	["a_levpoly","State# s","(State# s -> b_reppoly)"]	["b_reppoly"]	false		ReadWriteEffect	false	false	[]	a_levpoly -> State# s -> (State# s -> b_reppoly) -> b_reppoly
 700	DataToTagSmallOp	dataToTagSmall#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#
 701	DataToTagLargeOp	dataToTagLarge#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#
-702	TagToEnumOp	tagToEnum#	GenPrimOp	Tag to enum stuff	["Int#"]	["a"]	true		CanFail	false	false	[]	Int# -> a
+702	TagToEnumOp	tagToEnum#	GenPrimOp	Tag to enum stuff	["Int#"]	["a"]	true		CanFail	false	true	[]	Int# -> a
 703	AddrToAnyOp	addrToAny#	GenPrimOp	Bytecode operations	["Addr#"]	["a_levpoly"]	false		NoEffect	false	false	[]	Addr# -> (# a_levpoly #)
 704	AnyToAddrOp	anyToAddr#	GenPrimOp	Bytecode operations	["a","State# RealWorld"]	["State# RealWorld","Addr#"]	false		NoEffect	false	false	[]	a -> State# RealWorld -> (# State# RealWorld, Addr# #)
 705	MkApUpd0_Op	mkApUpd0#	GenPrimOp	Bytecode operations	["BCO"]	["a"]	false		NoEffect	false	false	[]	BCO -> (# a #)

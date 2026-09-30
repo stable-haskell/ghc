@@ -40,6 +40,7 @@ R = canonical.rendering
 
 C2 = "pos.C2Data-O1.json"
 C4 = "pos.C4Rec-O0.json"
+C4O1 = "pos.C4Rec-O1.json"
 C5 = "pos.C5Unar-O1.json"
 C6 = "pos.C6Xmod-O0.json"
 F1 = "pos.F1Ffi-O1.json"
@@ -309,6 +310,13 @@ def _(doc, data):
 @negative("V1.2", "unknown-top-level-key", C5)
 def _(doc, data):
     doc["comment"] = "not a v2 key"
+
+
+@synthetic("V1.2", "version-2-1", C5)
+def _(doc):
+    """Revision 2: the producer version; readers accept it and 2.0-draft."""
+    doc["version"] = "2.1-draft"
+    doc["profile"]["jstg_abi"] = "jstg-2.1-draft"
 
 
 @negative("V1.3", "array", C5)
@@ -973,6 +981,140 @@ def _(doc, data):
     outer["binds"] = []
 
 
+# -- V6.6: result type constructors (Revision 2) -------------------------------
+
+
+def first_op(doc):
+    return first(doc["bindings"], lambda n: n.get("e") == "op")
+
+
+def tycon_id(unit, module, name):
+    return {"entity": "tycon", "module": module, "name": name, "ns": "t", "unit": unit}
+
+
+def tagtoenum_site(doc, tycon_name):
+    """The first primop as a tagToEnum# site naming tycon_name: one argument, lifted result."""
+    site = first_op(doc)
+    assert site["op"]["k"] == "primop"
+    site["op"] = {"k": "primop", "name": "tagToEnum#"}
+    site["args"] = site["args"][:1]
+    site["result_reps"] = ["lifted"]
+    site["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], tycon_name)["id"])
+    return site
+
+
+@synthetic("V6.6", "tagtoenum-bool", C4O1)
+def _(doc):
+    """A tagToEnum# @Bool site: one variable argument, lifted result."""
+    tagtoenum_site(doc, "Bool")
+
+
+@synthetic("V6.6", "tagtoenum-tag-0", C4O1)
+def _(doc):
+    tagtoenum_site(doc, "Bool")["args"] = [{"lit": {"l": "number", "type": "int", "value": "0"}}]
+
+
+@synthetic("V6.6", "tagtoenum-tag-1", C4O1)
+def _(doc):
+    """t = n-1 for Bool (n = 2)."""
+    tagtoenum_site(doc, "Bool")["args"] = [{"lit": {"l": "number", "type": "int", "value": "1"}}]
+
+
+@synthetic("V6.6", "tagtoenum-tag-2", C4O1)
+def _(doc):
+    """t = n is out of range but NOT a validator refusal: the failure is runtime-only."""
+    tagtoenum_site(doc, "Bool")["args"] = [{"lit": {"l": "number", "type": "int", "value": "2"}}]
+
+
+@synthetic("V6.6", "tagtoenum-tag-neg1", C4O1)
+def _(doc):
+    """t = -1 is out of range but NOT a validator refusal."""
+    tagtoenum_site(doc, "Bool")["args"] = [{"lit": {"l": "number", "type": "int", "value": "-1"}}]
+
+
+@synthetic("V6.6", "tagtoenum-unit", C4O1)
+def _(doc):
+    """tagToEnum# @(): unit is an enumeration; its entries are added sorted."""
+    unit = tycon_id("ghc-internal", "GHC.Internal.Types", "()")
+    one = constructor("ghc-internal", "GHC.Internal.Types", "()")
+    doc["tycons"].append({"constructors": [{"id": copy.deepcopy(one), "tag": 1}], "id": copy.deepcopy(unit)})
+    by_id(doc["tycons"])
+    doc["constructors"].append(
+        {"field_reps": [], "id": copy.deepcopy(one), "rep_arity": 0, "tag": 1, "tycon": copy.deepcopy(unit)}
+    )
+    by_id(doc["constructors"])
+    site = first_op(doc)
+    site["op"] = {"k": "primop", "name": "tagToEnum#"}
+    site["args"] = site["args"][:1]
+    site["result_reps"] = ["lifted"]
+    site["result_tycon"] = unit
+
+
+@negative("V6.6", "tagtoenum-missing-field", C4O1)
+def _(doc, data):
+    """M4: a pre-Revision-2 tagToEnum# site has no field (it keeps two args and int reps)."""
+    site = first_op(doc)
+    assert site["op"]["k"] == "primop"
+    site["op"] = {"k": "primop", "name": "tagToEnum#"}
+
+
+@negative("V6.6", "raise-at-bool-field-present", C4O1)
+def _(doc, data):
+    """R1: raise# e :: Bool has an enumeration result type but takes no field."""
+    site = first_op(doc)
+    assert site["op"]["k"] == "primop"
+    site["op"] = {"k": "primop", "name": "raise#"}
+    site["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Bool")["id"])
+
+
+@negative("V6.6", "field-on-non-enum-primop", C4O1)
+def _(doc, data):
+    """M3: the field on a primop outside the closed list."""
+    first_op(doc)["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Bool")["id"])
+
+
+@negative("V6.6", "non-enumeration-tycon", C4O1)
+def _(doc, data):
+    """M5: Int is not an enumeration (I# takes a field)."""
+    tagtoenum_site(doc, "Int")
+
+
+@negative("V6.6", "result-tycon-empty", C4O1)
+def _(doc, data):
+    """n >= 1: a tycon listing no constructors is not an enumeration."""
+    doc["tycons"].append({"constructors": [], "id": tycon_id("base", "Data.Void", "Void")})
+    by_id(doc["tycons"])
+    tagtoenum_site(doc, "Void")
+
+
+@negative("V6.6", "tagtoenum-two-args", C4O1)
+def _(doc, data):
+    """R8: a tagToEnum# site takes exactly one argument."""
+    site = first_op(doc)
+    assert site["op"]["k"] == "primop" and len(site["args"]) == 2
+    site["op"] = {"k": "primop", "name": "tagToEnum#"}
+    site["result_reps"] = ["lifted"]
+    site["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Bool")["id"])
+
+
+@negative("V6.6", "tagtoenum-result-reps-int", C4O1)
+def _(doc, data):
+    """R8: a tagToEnum# site returns lifted."""
+    tagtoenum_site(doc, "Bool")["result_reps"] = ["int"]
+
+
+@negative("V6.6", "field-on-foreign-op", F1)
+def _(doc, data):
+    assert first_op(doc)["op"]["k"] == "foreign"
+    first_op(doc)["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Int")["id"])
+
+
+@negative("V6.6", "field-on-primcall-op", F3)
+def _(doc, data):
+    assert first_op(doc)["op"]["k"] == "primcall"
+    first_op(doc)["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Module")["id"])
+
+
 # -- V7: arguments and literals ----------------------------------------------
 
 
@@ -1128,6 +1270,13 @@ def _(doc, data):
     listing["id"] = global_("ghc-internal", "GHC.Internal.Types", "TrNameD")
 
 
+@negative("V9.1", "result-tycon-constructor-missing", C4O1)
+def _(doc, data):
+    """Revision 2: every constructor of a result_tycon-named tycon needs an entry."""
+    tagtoenum_site(doc, "Bool")
+    doc["constructors"].remove(table_entry(doc["constructors"], "True"))
+
+
 @negative("V9.2", "tycons-unsorted", C5)
 def _(doc, data):
     table = doc["tycons"]
@@ -1159,6 +1308,13 @@ def _(doc, data):
 @negative("V9.2", "listing-tag-zero", C5)
 def _(doc, data):
     table_entry(doc["tycons"], "Module")["constructors"][0]["tag"] = 0
+
+
+@negative("V9.2", "result-tycon-unknown-tycon", C4O1)
+def _(doc, data):
+    """M1: a result_tycon naming no tycons entry is refused under V9.2."""
+    site = tagtoenum_site(doc, "Bool")
+    site["result_tycon"] = tycon_id("ghc-internal", "GHC.Internal.Types", "Ordering")
 
 
 @negative("V9.3", "tag-disagrees", C5)
