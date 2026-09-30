@@ -613,6 +613,10 @@ public final class Primops {
     // n_caps == 1 fast path is exactly this no-op). Lives under the current
     // hand block per D13.
     registerNoDuplicateFamily();
+    // HELLO-PLUSADDR-RECUT (census rank 2, post-S2b): pure Addr#+Int#->Addr#
+    // over the ordinary lane ABI (reference, word) -> reference; the
+    // emitter lives in AddrAddFamily and calls ghcjvm.rts.Addr.plus.
+    registerPlusAddrFamily();
   }
 
   /**
@@ -1165,5 +1169,22 @@ public final class Primops {
     Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
         List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
+  }
+
+  /**
+   * HELLO {@code plusAddr#} ({@code Addr# -> Int# -> Addr#}, saturated shape
+   * (2, 1)): adds the signed byte offset to the address via
+   * {@link ghcjvm.rts.Addr#plus(long)} (emitter in {@link AddrAddFamily}).
+   * Pure, no park, no control effect, so the ordinary emitter path applies
+   * (no Codegen-owned dispatch): the reference-lane operand is the
+   * {@code Addr} object, the word lane the offset. Pure and native
+   * profiles add with wraparound {@code long} arithmetic, matching native
+   * address arithmetic bit for bit; static-profile operands move the token
+   * offset within the same owner (H2a).
+   */
+  private static void registerPlusAddrFamily() {
+    Map<String, Emitter> e = new AddrAddFamily().emitters();
+    SPECS.put("plusAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR), need(e, "plusAddr#")));
   }
 }
