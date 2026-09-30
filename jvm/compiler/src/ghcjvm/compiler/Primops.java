@@ -125,7 +125,7 @@ public final class Primops {
    * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "9847949b0d2e0594c86124759e26feff19195175a997cabe0198d5d2fade3ecd";
+      "927c62852844038aa4858dae9107b4f450674cf0dc859d29ca2d5c6497fdf3e2";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(

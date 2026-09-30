@@ -224,8 +224,8 @@ class PrimopTableTests(unittest.TestCase):
             if ln.strip()
         ]
         self.assertEqual(len(names), gen.IMPLEMENTED_COUNT)
-        self.assertEqual(len(names), 385)
-        self.assertEqual(len(set(names)), 385)
+        self.assertEqual(len(names), 387)
+        self.assertEqual(len(set(names)), 387)
 
 
 if __name__ == "__main__":

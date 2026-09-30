@@ -129,7 +129,7 @@ public final class CompilerAbiCheck {
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         Primops.inventoryDigest());
-    check("spec: 385 production rows", names.size() == 385, "got " + names.size());
+    check("spec: 387 production rows", names.size() == 387, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
