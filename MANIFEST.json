@@ -4571,8 +4571,8 @@
     },
     {
       "path": "goals/0026-xunit-build-abi-roots-prim-routing.md",
-      "bytes": 9082,
-      "sha256": "5dd14db7293429e0ea13c3c2c71fcbee1ea7e5d50ffc337f32a973d473e41e9c"
+      "bytes": 9425,
+      "sha256": "7d43d53d125d54216eb9a9a61fea3a86825a895d9c7cf2684fcb6702755b8b72"
     },
     {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
@@ -4591,8 +4591,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 4030,
-      "sha256": "80ccbb774fe291cfe230476024d0c450ecdd780b8010f751b48b5b36782d0e81"
+      "bytes": 4031,
+      "sha256": "60b7413d0c5a13ae58ad6f3a0317340c2c9213126429c59ca8200e8a57174062"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -59396,8 +59396,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7656,
-      "sha256": "9e0b2f3ad67bc187b51e9b46c446857f65ca7fa87243deb185deff6c0392b6c9"
+      "bytes": 7674,
+      "sha256": "2fbc98c578693cd87bb04d7e66f9b0e52a3e8b9145cee2addae46c464144fb40"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
