@@ -442,7 +442,10 @@ NORMATIVE_DOCS = {
     "goals/0025-xunit-cross-unit-linking.md": "7a318c45e3e5828f",
     # 2026-09-29: Goal 0026 (OD-B follow-on draft; status draft), pinned
     # the day it lands. Recomputed, never copied.
-    "goals/0026-xunit-build-abi-roots-prim-routing.md": "d91a3c1ab31408aa",
+    # 2026-09-30: early activation for pre-X0 slices (operator directive;
+    # d6fd69db set header active, this commit completes state + re-pin).
+    # Recomputed, never copied. Was d91a3c1ab31408aa.
+    "goals/0026-xunit-build-abi-roots-prim-routing.md": "e19471cd3ae3efc2",
 }
 
 

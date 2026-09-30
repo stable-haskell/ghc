@@ -58306,8 +58306,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 15790,
-      "sha256": "dfd59629a9784671f65ce65545ef4882270809f3dd8bafea58cf5cea16e57980"
+      "bytes": 16120,
+      "sha256": "7fda68b3e5b4e4c879ba3dbdc684f106e8ce6982adfb18d1a472b385a6809a6a"
     },
     {
       "path": "state/review-stop-waiver.json",
@@ -59376,8 +59376,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 37253,
-      "sha256": "e7088e7b9d62b399c3726f8ddd74df300125c59886308a481a81cc6bc228ced5"
+      "bytes": 37454,
+      "sha256": "03edeece9097b3d1e68325bbd6c78cc72ad114b8af8db756c4aa1f6e9d2335c0"
     },
     {
       "path": "tests/foundation/test_oracle.py",
