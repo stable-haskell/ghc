@@ -2,6 +2,9 @@
 # CLASS-SIZE design note (DRAFT): splitting oversized `<init>`/classes
 
 - Status: DRAFT for governor review. No implementation in this slice.
+- Rev 2 addresses verdict `CLASS-SIZE-NOTE-64152a58`
+  (ACCEPT-WITH-REVISIONS): CS-1/2/4/6 plus the operator
+  rulings (no-shard fast path; separate run-shard constant).
 - Base: `78041f1f` (batch-3 master). Branch:
   `agent/grok/hello-class-size-note`. Worktree:
   `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-hello-class-size-note`.
@@ -214,9 +217,23 @@ No implementation in this slice.
 ### 4.1 Split criterion
 
 - `SHARD_BLOCKS = 2000` blocks per shard (constant to live in
-  `ClassLimits`). At ~25 B/block all-in this caps an `<init>`
-  shard at ~50 KiB — headroom for `ldc_w` growth and long
-  names — and a `run` shard at ~20 KiB.
+  `ClassLimits`). Sufficiency is a static worst-case bound,
+  not the §1 fitted average: each per-block `<init>`
+  sequence (`Codegen.java:419-430`: `dup`, 8×`ldc`,
+  `aload_0`, `invokestatic`, `aastore`) costs at most **30
+  B/block** (`ldc` worst case `ldc_w`, 3 B), so 2000 blocks
+  cost at most 60000 B plus a small fixed prologue — under
+  65535 in the worst case (provable ceiling ≈ 2180 blocks;
+  worst-case margin ≈ 5.5 KiB). The per-CAF sequence
+  (`:439-451`) costs at most 29 B/CAF and therefore MUST
+  live in its own `fillCafs$<k>` methods (a requirement, not
+  an option); any later change to either sequence must
+  update the bound, with a unit test pinning it. Run
+  sharding uses a SEPARATE constant `RUN_SHARD_BLOCKS`,
+  initially 2000 (review CS-9, INFO: HotSpot excludes
+  methods over 8000 B from JIT by default, so run ranges may
+  later be re-tuned from a measured dispatch profile without
+  touching `<init>` sharding or the byte-identity baseline).
 - Shard count `K = ceil(blocks / SHARD_BLOCKS)`, computed at
   emission time from the FINAL block list (after the
   `buildClass` fixpoint loop, `Codegen.java:379-386`).
@@ -225,8 +242,12 @@ No implementation in this slice.
   automatically. Expected: `Classes` 4, `Ix` 2, in-combine
   `Data.Data` 3 (from §1 estimates).
 - Modules with ≤2000 blocks keep the CURRENT single-method
-  shape byte-identically (fast path; see the S1
-  byte-identical gate in §6).
+  shape byte-identically (no-shard fast path, confirmed by
+  operator ruling; see the S1 byte-identical gate in §6).
+  Frozen changed-module list (block counts measured at base
+  by the adversarial review): per-doc `Data.Data` (2259
+  blocks); in-combine `Data.Data` (5814), `Generics` (2464),
+  `Heap/Closures` (2149). Every other module is byte-identical.
 - The CAF registration loop shards with the same rule: each
   CAF entry is assigned to the shard containing its block
   label (`cafLabels` → label is known), keeping one uniform
@@ -255,7 +276,7 @@ No implementation in this slice.
   invokes `fillCafs$0..$K-1` with the `statics` parameter,
   then returns. Array CONTENTS are identical to today.
 - `run(int,Fiber)` keeps its signature and becomes a range
-  dispatcher: `if (label < 2000) runRange$0 else if ...`
+  dispatcher: `if (label < RUN_SHARD_BLOCKS) runRange$0 else if ...`
   (or a small quotient `tableswitch` — S1 micro-decision).
   Each `runRange$k` subtracts its base and holds a dense
   `tableswitch` over its range; behavior identical.
@@ -263,8 +284,8 @@ No implementation in this slice.
   `ClassFile.build`, parse the built bytes (precedent:
   `estimatePoolEntries`, `Codegen.java:363-368`) and apply
   `ClassLimits.requireMethodCode` to every measured method
-  `code_length` plus the existing `requirePool`. If the
-  25 B/block model ever drifts, emission fails with an
+  `code_length` plus the existing `requirePool`. If emission
+  ever exceeds the 30 B/block bound, S1 fails with an
   attributed diagnostic instead of a bare JDK throw.
 
 ### 4.4 Determinism
@@ -275,17 +296,30 @@ order); identical inputs yield identical shards. JAR
 determinism machinery (`ENTRY_TIME`, sorted entries,
 `Main.java:47,207-219`) is untouched.
 
-### 4.5 Stage-2 trigger (inter-class split, deferred)
+### 4.5 Stage-2 trigger (inter-class split, deferred; within ADR 0012 §1)
 
-If a pre-build estimate exceeds `POOL_SAFE = 60000` entries
-(~9750 blocks at 6.15/block) or `METHODS_SAFE = 60000`,
-emission MUST refuse with a diagnostic naming Stage 2
-(multi-class emission: `hs/.../Mod$P<k>` partition plus a
-Linker/manifest protocol change under a new ADR) instead of
-emitting a corrupt class. Rationale for deferring: worst
-projection today is ~39K pool entries — ≥35% headroom — and
-multi-class emission changes the Linker, the manifest
-schema, and the class-naming ABI for no current need.
+Stage 2 needs NO new ADR and NO Linker/manifest-protocol
+change: ADR 0012 §1 already provides that "when size limits
+require it, the module also has shard classes; each is a
+final `Code` subclass with its own labels. The RTS linker
+creates one instance of the module class, whose constructor
+creates its shard instances." The real Stage-2 gaps are:
+(i) the Loader must define the `Mod$…` shard classes from
+the same JAR (`Loader.findClass` refuses today); (ii) the
+frozen SPI emission helper `infoLoad`
+(`Codegen.java:2784-2790`, `this.infos`) assumes one class,
+so SPI blocks cannot move to a shard unchanged; (iii) which
+class holds the Info table — `Info.code` must name the shard
+instance so `f.next.code.run(...)` dispatches correctly.
+Open question the ADR leaves: inner vs separate class file.
+Trigger (unchanged): if a pre-build estimate exceeds
+`POOL_SAFE = 60000` entries (~9750 blocks at 6.15/block) or
+`METHODS_SAFE = 60000`, emission MUST refuse with a
+diagnostic naming Stage 2 (shard classes under ADR 0012 §1)
+instead of emitting a corrupt class. Rationale for
+deferring: worst projection today is ~39K pool entries —
+≥35% headroom — and shard classes are unneeded while no
+module approaches the trigger.
 
 ## 5. Alternatives rejected (with reasons)
 
@@ -309,20 +343,28 @@ schema, and the class-naming ABI for no current need.
   `<clinit>` for CAF semantics is forbidden (INV-RTS-003).
 - A4 — one class per binding / split classes now: REJECTED
   as premature (see §4.5). Kept as Stage 2 with a numeric
-  trigger.
+  trigger, within ADR 0012 §1 (no new ADR).
 - A5 — raising the limit / expecting JDK leniency: IMPOSSIBLE.
   JVMS cap, enforced by the Class-File API builder.
 
 ## 6. Implementation slice sketch with gates
 
-- S1 — mechanism (emission-only, no RTS/manifest change):
-  implement `initInfos$`/`fillCafs$`/`runRange$` sharding in
-  `Codegen` (`constructor`/`run`), add `SHARD_BLOCKS` to
-  `ClassLimits`, add the §4.3 post-build assertion. Gates:
+- S1 — mechanism (emission-only, no RTS/manifest change),
+  owned by Goal 0024 (operator D6: class-sharding slice of
+  Goal 0024): implement
+  `initInfos$`/`fillCafs$`/`runRange$` sharding in `Codegen`
+  (`constructor`/`run`), add `SHARD_BLOCKS` and
+  `RUN_SHARD_BLOCKS` (initially both 2000; envelope recorded
+  in `RESOURCE-BUDGETS.md`) to `ClassLimits`, add the §4.3
+  post-build assertion. Gates:
   (i) all existing compiler tests pass; (ii) BYTE-IDENTICAL
-  gate — every module with ≤2000 blocks emits exactly
-  current bytes (prove by recompiling the 205 AC15 rc=0 docs
-  and diffing jars); (iii) new unit tests — synthetic
+  gate — every module EXCEPT the §4.1 frozen changed-module
+  list emits exactly current bytes (prove by recompiling the
+  AC15 rc=0 docs and diffing jars; each listed module must
+  differ ONLY in `<init>`/`run` plus the new helper methods,
+  compared as parsed methods and pool, not just JAR bytes;
+  Goal 0026 reproducibility: rebuild-twice identity check
+  for the sharded modules); (iii) new unit tests — synthetic
   0/1/1999/2000/2001/4000/6000-block modules give shard
   counts 1/1/1/1/2/3, every `<init>`/`run` ≤ 65535 bytes,
   `infos` contents equal to unsharded emission, boundary
@@ -337,19 +379,31 @@ schema, and the class-naming ABI for no current need.
   re-measure every `<init>`/`run`/pool size); pool watch —
   assert pool < 60000 for all modules or open the Stage-2
   design task. S2 does not change emission.
-- S3 — Stage 2, ONLY if the §4.5 trigger fires: multi-class
-  design under a new ADR (Linker + manifest protocol).
+- S3 — Stage 2, ONLY if the §4.5 trigger fires: shard
+  classes within ADR 0012 §1 (Loader definition, `infoLoad`/
+  SPI impact, Info-table placement).
+- Deferred LOW review items (S1-slice follow-ups, not in
+  this note): CS-3 (test-plan arithmetic: `K =
+  max(1,ceil(n/2000))`, counts 1/1/1/1/2/2/3, add 4001 and a
+  CAF-heavy synthetic); CS-5 (replace §1/§3 estimates with
+  review-measured block/run figures, FACT); CS-7 (aggregate
+  checks pass owner `null`; pool trigger post-build or a
+  real pre-estimator; negative test); CS-10 (move
+  calibration evidence to `oracle/.../evidence/` or label
+  non-durable; repo-relative commands). CS-9 applied via the
+  separate `RUN_SHARD_BLOCKS` constant (§4.1).
 
 ## 7. Open questions
 
-- Q1: exact per-block `<init>` byte distribution (`ldc` vs
-  `ldc_w` vs `iconst`/short forms as the pool grows). S1
-  must assert shard size ≤ 60 KiB (headroom), not merely
-  ≤ 65535.
-- Q2: no-shard fast path (byte-identical, recommended) vs
-  always-shard uniformly (simpler code, churns every jar).
-  Governor to confirm jar-churn policy; default is the fast
-  path with the §6(ii) gate.
+- Q1: MOOT for sufficiency — the §4.1 static bound (≤30
+  B/block worst case) proves 2000-block shards fit
+  regardless of the `ldc`/`ldc_w` distribution. S1 still
+  asserts shard size ≤ 60 KiB (backstop, not merely ≤ 65535)
+  and pins the bound with a unit test.
+- Q2: DECIDED by operator ruling — keep the no-shard fast
+  path for modules under the limit (frozen changed-module
+  list, §4.1; §6(ii) gate). Always-shard is rejected (would
+  churn every jar).
 - Q3: `run()` range-dispatch shape — `if`-chain vs
   quotient `tableswitch`. S1 micro-decision; keep it simple
   and branch-predictable.
