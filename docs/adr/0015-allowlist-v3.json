@@ -4,8 +4,8 @@
   "note": "ADR 0015 rows live in the ADR text (frozen pin). This file is the versioned allowlist DATA for version 3: the version-2 H1 write row carried unchanged, plus the rows hPutStr/runMainIO need. Governor follow-up: amend ADR 0015 to point at this file and move the freeze pin (see READY). No row here is admitted by any reader until that amendment lands.",
   "profile": {
     "ghc_source": "stable-ghc-9.14 rev 2c2ebfa8a18a017f023d3681efc98e6731281abd",
-    "jstg_abi": "jstg-2.0-draft",
-    "rts_abi": "ghc-jvm-rts-0.2-draft",
+    "jstg_abi": "jstg-2.1-draft",
+    "rts_abi": "ghc-jvm-rts-0.3-draft",
     "jvm": "Temurin 25.0.3 (JDK 25, --release 25)",
     "machine_model": "64-bit",
     "platform_profile": "pure (no FFM, no JNI; Device* shims only)",

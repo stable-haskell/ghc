@@ -11,7 +11,7 @@ public final class Abi {
   private Abi() {}
 
   public static final String JSTG_ABI = "jstg-2.1-draft";
-  public static final String RTS_ABI = "ghc-jvm-rts-0.2-draft";
+  public static final String RTS_ABI = "ghc-jvm-rts-0.3-draft";
 
   // Block statuses: the set of the architecture plan section 6.1. This ABI
   // version uses CONTINUE, RETURN, YIELD, ENTER, DONE and FAULT; the

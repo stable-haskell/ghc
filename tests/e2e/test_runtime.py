@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
-# 274 ok lines from SelfCheck: 194 base + 71 h2a-cstring + 8 x-statics
+# 274 batch-4 lines from SelfCheck: 194 base + 71 h2a-cstring + 8 x-statics
 # (XS-3 flavor, XS-OD-2/SCC-D3 cycle, XS-4 edge + control, 4 XS-OD-3
 # holder-identity) + 1 X-cycle SCC-D1 replacement negative.
 # h2a-cstring: 68 carried (58 slice + 2 high-byte + 9 static-offset -
@@ -34,8 +34,10 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # eq *-refused -> *-false renames [NULLADDR-M2 G1] are count-neutral.
 # The X-cycle inversion is count-neutral (1 check becomes 1); the
 # arity-mismatch replacement negative adds the +1.
+# VSF-4 union: + 20 S1 void checks (SelfCheck.voidApply). The b00df1b8
+# verdict's 293 was measured against master pre-X-cycle; +1 here.
 # Measured, not carried.
-EXPECTED_CHECKS = 274
+EXPECTED_CHECKS = 294
 
 
 def java() -> str:

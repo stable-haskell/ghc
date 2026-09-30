@@ -80,8 +80,8 @@ public final class Pap {
     if (info == null || info.kind != Abi.PAP) {
       throw new IllegalArgumentException("PAP requires a PAP Info");
     }
-    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 0) {
-      throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with non-negative arityLeft");
+    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
+      throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
     }
     if (argReps == null || words == null || refs == null) {
       throw new IllegalArgumentException("PAP requires non-null env arrays");
@@ -104,14 +104,18 @@ public final class Pap {
 
   /**
    * A function value: a PAP with no captured arguments and {@code arityLeft}
-   * equal to the function's formal arity (word + reference argument counts).
+   * equal to the function's formal arity (RepArity, voids included — ADR 0018
+   * §1). Faults on formal arity 0 ("entered, never a value", R-7).
    */
   public static Pap ofFunction(Info fun) {
     if (fun == null || fun.kind != Abi.FUNCTION) {
       throw new IllegalArgumentException("ofFunction requires a FUNCTION Info");
     }
-    int arity = fun.wordArgs + fun.refArgs;
-    return new Pap(descriptor(fun.name + "/pap"), fun, new long[0], new Object[0], new byte[0], arity);
+    if (fun.formalArity < 1) {
+      throw new IllegalArgumentException(
+          "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
+    }
+    return new Pap(descriptor(fun.name + "/pap"), fun, new long[0], new Object[0], new byte[0], fun.formalArity);
   }
 
   /**
@@ -162,6 +166,22 @@ public final class Pap {
     return new Pap(info, fun, words, nrefs, nr, left);
   }
 
+  /**
+   * Deliver one void actual (ADR 0018 §1, the {@code stg_ap_v} analogue at the
+   * PAP level). Decrements {@link #arityLeft} by exactly one and consumes no
+   * payload; entering at 0. Payload arrays stay lane-only.
+   */
+  public Object applyVoid() {
+    if (arityLeft <= 0) {
+      throw new IllegalStateException("PAP is already saturated");
+    }
+    int left = arityLeft - 1;
+    if (left == 0) {
+      return new Saturated(fun, words.clone(), refs.clone());
+    }
+    return new Pap(info, fun, words, refs, argReps, left);
+  }
+
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
   public static int enter(Fiber f, Saturated sat) {
     long[] w = sat.words();
@@ -182,16 +202,10 @@ public final class Pap {
   }
 
   /**
-   * Enter a PAP that already has {@code arityLeft == 0} (free-var env only).
-   * Loads {@link #words}/{@link #refs} then continues at {@link #fun} (ST4-2).
+   * Retired under void arity (ADR 0018 §1, R-7): no PAP has {@code arityLeft ==
+   * 0}, so this always faults. Callers use {@link Apply#applyVoid} instead.
    */
   public static int enterSaturated(Fiber f, Pap pap) {
-    if (pap == null) {
-      return f.fault("enterSaturated of null PAP");
-    }
-    if (pap.arityLeft != 0) {
-      return f.fault("PAP is not saturated");
-    }
-    return enter(f, new Saturated(pap.fun, pap.words, pap.refs));
+    return f.fault("enterSaturated retired under void arity (ADR 0018); use Apply.applyVoid");
   }
 }

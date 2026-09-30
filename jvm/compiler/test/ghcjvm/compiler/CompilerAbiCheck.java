@@ -112,6 +112,7 @@ public final class CompilerAbiCheck {
     h0PassAddr();
     h1ExprWrite();
     failClosedZeroWidth();
+    s1VoidArityProofs();
     return FAILURES.size();
   }
 
@@ -1711,6 +1712,60 @@ public final class CompilerAbiCheck {
       check("H1: write errno is 0", FdWrite.errno() == 0, "errno=" + FdWrite.errno());
     } catch (Throwable t) {
       check("H1: allowlisted write", false, t.toString());
+    }
+  }
+
+  /**
+   * S1 void-arity compiler proofs (ADR 0018 §5): the {@code ek} admitted
+   * control (known saturated call with a trailing void actual — the native
+   * -O0 shape per VD-4b — runs 7) and the kept end-to-end refusals for
+   * {@code th}/{@code thb} (unknown all-void apply, the {@code runThunk}
+   * body shape) and {@code pu}/{@code gu}/{@code mv} (unknown mixed void
+   * apply, the {@code fident}-completion shape). Fixture
+   * {@code fixtures/failclosed/FVoidKeep.jstg.json} plus
+   * {@code FCallee.jstg.json} for the unknown {@code f}; the lane
+   * stand-ins ({@code k}, {@code p}) pin the refusal site, not the
+   * probe's payload. S2 flips {@code th}/{@code thb}, S4 flips
+   * {@code pu}/{@code gu}/{@code mv}; S1 keeps every refusal.
+   */
+  private static void s1VoidArityProofs() {
+    try {
+      Map<String, byte[]> jarFiles =
+          compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "s1-vk-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FVoidKeep.link.json"), StandardCharsets.UTF_8);
+      check("S1-VK: jar emits the keeper module class",
+          jarFiles.containsKey("hs/main/FVoidKeep.class"), jarFiles.keySet().toString());
+      check("S1-VK: ek stays admitted",
+          manifest.contains("\"name\":\"ek\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      Info ek = new Linker(jarFiles).link("FVoidKeep", "ek", 1, List.of("int"), List.of("int"));
+      Fiber f = runIntEntry(ek, 7, "S1-VK: ek control");
+      check("S1-VK: ek runs k n void# to 7", f.w[0] == 7, "w0=" + f.w[0]);
+      for (String b : List.of("puE", "guE", "mvE")) {
+        check("S1-VK: " + b + " keeps the void-arity refusal",
+            manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+                && manifest.contains("is not lowered (void arity, ADR pending)"),
+            manifest);
+      }
+      checkLinkRefused(jarFiles, "FVoidKeep", "puE", 1,
+          List.of("int"), List.of("int"),
+          "is not lowered (void arity, ADR pending)", "S1-VK: puE link refused");
+      checkLinkRefused(jarFiles, "FVoidKeep", "guE", 1,
+          List.of("lifted"), List.of("lifted"),
+          "is not lowered (void arity, ADR pending)", "S1-VK: guE link refused");
+      checkLinkRefused(jarFiles, "FVoidKeep", "mvE", 1,
+          List.of("int"), List.of("int"),
+          "is not lowered (void arity, ADR pending)", "S1-VK: mvE link refused");
+      check("S1-VK: thE keeps the all-void unknown-apply refusal",
+          manifest.contains("\"name\":\"thE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("unknown apply passes only zero-width arguments"),
+          manifest);
+      checkLinkRefused(jarFiles, "FVoidKeep", "thE", 1,
+          List.of("lifted"), List.of("lifted"),
+          "unknown apply passes only zero-width arguments", "S1-VK: thE link refused");
+    } catch (Throwable t) {
+      check("S1-VK: void-arity compiler proofs", false, t.toString());
     }
   }
 

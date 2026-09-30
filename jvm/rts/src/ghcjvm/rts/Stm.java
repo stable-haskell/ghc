@@ -58,21 +58,16 @@ public final class Stm {
   }
 
   /**
-   * Enter a saturated STM action (thunk / zero-arity PAP / bare {@link Info}),
-   * matching Codegen {@code enterNullary}. Saturated PAPs load captured free
-   * variables via {@link Pap#enterSaturated} (ST4-2).
+   * Run an STM action by delivering the void step (ADR 0018 §4), matching
+   * Codegen {@code enterNullary}. The action is a 1-void PAP, a thunk (forced
+   * with the void frame pushed, VD-2 case (a)), or a bare FUNCTION {@link Info}
+   * (formal 1 takes the void step; formal 0 is entered with the void frame
+   * pushed, like THUNK).
    */
   public static int enterNullaryAction(Fiber f, Object action) {
-    if (action instanceof Thunk) {
-      f.r[0] = action;
-      return Abi.ENTER;
-    }
-    if (action instanceof Pap pap) {
-      return Pap.enterSaturated(f, pap);
-    }
-    if (action instanceof Info info) {
-      f.next = info;
-      return Abi.CONTINUE;
+    if (action instanceof Thunk || action instanceof Pap
+        || (action instanceof Info info && info.kind == Abi.FUNCTION)) {
+      return Apply.applyVoid(f, action);
     }
     return f.fault("STM action is not a function value");
   }

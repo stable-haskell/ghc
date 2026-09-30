@@ -22,7 +22,7 @@
       "behavior": "a registry reset between links in tests"
     }
   },
-  "rts_abi": "ghc-jvm-rts-0.2-draft",
+  "rts_abi": "ghc-jvm-rts-0.3-draft",
   "jdk_profile": "jdk-25",
   "classfile_major": 69,
   "machine_model": "jvm64",

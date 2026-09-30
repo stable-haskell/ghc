@@ -77,6 +77,11 @@ public final class XCycleProbe {
     }
   }
 
+  /** {@code Info.blockWithFormal} descriptor, mirroring production codegen (Codegen.MT_INFO_BLOCK_WITH_FORMAL). */
+  private static final MethodTypeDesc MT_STUB_INFO_BLOCK_WITH_FORMAL = MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"),
+      ClassDesc.of("ghcjvm.rts.Code"), ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_String,
+      ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int);
+
   /** A generated class with the linker's constructor shape. */
   private static byte[] module(String name) {
     ClassDesc self = ClassDesc.ofInternalName(name);
@@ -99,7 +104,19 @@ public final class XCycleProbe {
             cb.ireturn();
           });
       clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int), ClassFile.ACC_PUBLIC, cb -> {
-        cb.aconst_null();
+        // VSF-4 repair (VSF-3 doctrine): a real FUNCTION Info like production
+        // codegen emits, so the R-7 formal-arity cross-check exercises this
+        // stub. Every function binding in the probe manifests has arity 1.
+        cb.aload(0);
+        cb.iload(1);
+        cb.ldc(Abi.FUNCTION);
+        cb.ldc(name);
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.iconst_1();
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal", MT_STUB_INFO_BLOCK_WITH_FORMAL);
         cb.areturn();
       });
     });
