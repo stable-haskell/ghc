@@ -37,14 +37,16 @@ import java.util.concurrent.TimeUnit;
  * {@code '\0'}. Reads past the terminator are refused; GHC would read
  * adjacent object bytes there, which this runtime cannot observe honestly.
  *
- * <p>The linked {@code GHC.CString} module is a test double: verified module
- * bytecode cannot name {@code ghcjvm.rts.Addr} (the loader allowlist, proved
- * by {@code h2a-link-addr-reference-rejected}), so generated code cannot call
- * the RTS ops until a later work package adds an allowlisted entry point and
- * the primop Spec rows. The double keeps the real shape (arity 1, {@code
- * [addr] -> [lifted]}) and threads the literal; this check then runs the
- * exact GHC unpack loop against the linked literal and compares with the
- * committed native outputs at -O0 and -O1.
+ * <p>The linked {@code GHC.CString} module is a test double: HELLO-PLUSADDR-RECUT
+ * allowlisted {@code ghcjvm.rts.Addr} (proved by {@code
+ * h2a-link-addr-reference-accepted}), so generated code can call the RTS
+ * plus op through the primop Spec row. A module class naming the
+ * still-disallowed {@code ghcjvm.rts.NativeSegment} stays rejected (proved
+ * by {@code h2a-link-nativesegment-reference-rejected}). The double keeps
+ * the real shape (arity 1, {@code [addr] -> [lifted]}) and threads the
+ * literal; this check then runs the exact GHC unpack loop against the
+ * linked literal and compares with the committed native outputs at -O0
+ * and -O1.
  */
 public final class H2aCStringCheck {
   private H2aCStringCheck() {}
@@ -322,11 +324,12 @@ public final class H2aCStringCheck {
 
   /**
    * The GHC.CString module: the entry block just returns (the argument is
-   * already the result register). With {@code addrRef} the block first casts
-   * the argument to {@code Addr}, which strict linking must reject: verified
-   * module bytecode cannot name {@code ghcjvm.rts.Addr}.
+   * already the result register). With a non-null {@code refClass} the block
+   * first casts the argument to that runtime class (binary name, e.g.
+   * {@code ghcjvm.rts.Addr}), which strict linking accepts only when the
+   * loader allowlists it.
    */
-  private static byte[] cstringClass(boolean addrRef) {
+  private static byte[] cstringClass(String refClass) {
     ClassDesc self = ClassDesc.ofInternalName("hs/ghc-prim/GHC/CString");
     return ClassFile.of().build(self, clb -> {
       clb.withSuperclass(CD_CODE);
@@ -345,12 +348,12 @@ public final class H2aCStringCheck {
         cb.return_();
       });
       clb.withMethodBody("run", MT_RUN, ClassFile.ACC_PUBLIC, cb -> {
-        if (addrRef) {
+        if (refClass != null) {
           cb.aload(2);
           cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
           cb.iconst_0();
           cb.aaload();
-          cb.checkcast(ClassDesc.of("ghcjvm.rts.Addr"));
+          cb.checkcast(ClassDesc.of(refClass));
           cb.pop();
         }
         cb.ldc(2);
@@ -387,7 +390,7 @@ public final class H2aCStringCheck {
     return Map.of("id", bindingId, "refs", List.of(), "kind", "addr", "bytes", HexFormat.of().formatHex(bytes));
   }
 
-  private static Map<String, byte[]> jarFor(byte[] lit, int importArity, boolean addrRef) {
+  private static Map<String, byte[]> jarFor(byte[] lit, int importArity, String refClass) {
     Map<String, Object> unpackId = id("ghc-prim", "GHC.CString", "unpackCString#");
     Map<String, Object> tyconId = id("ghc-prim", "GHC.CString", "$trCString");
     Map<String, Object> mainId = id("main", "Main", "main");
@@ -400,7 +403,7 @@ public final class H2aCStringCheck {
     Map<String, Object> imp = Map.of("id", unpackId, "arity", importArity, "arg_reps",
         importArity == 1 ? List.of("addr") : List.of("addr", "addr"), "result_reps", List.of("lifted"));
     Map<String, byte[]> jar = new java.util.HashMap<>();
-    jar.put("hs/ghc-prim/GHC/CString.class", cstringClass(addrRef));
+    jar.put("hs/ghc-prim/GHC/CString.class", cstringClass(refClass));
     jar.put("hs/ghc-prim/GHC/CString.link.json",
         manifest("ghc-prim", "GHC.CString", "hs/ghc-prim/GHC/CString", List.of(unpack, addrBinding(tyconId, L_TYCON)),
             List.of(), List.of(Map.of("id", tyconId, "kind", "addr"))));
@@ -419,8 +422,9 @@ public final class H2aCStringCheck {
   /**
    * Strict-links Main against the GHC.CString double for each literal, runs
    * the entry, and returns the three linked literal addresses. Also proves
-   * the link refuses a tampered library import and a module class that names
-   * {@code ghcjvm.rts.Addr}.
+   * the link refuses a tampered library import, accepts a module class that
+   * names the allowlisted {@code ghcjvm.rts.Addr}, and refuses one that
+   * names the still-disallowed {@code ghcjvm.rts.NativeSegment}.
    */
   private static List<Addr> strictLink() throws Exception {
     List<Addr> linked = new ArrayList<>();
@@ -428,7 +432,7 @@ public final class H2aCStringCheck {
     for (int i = 0; i < lits.length; i++) {
       byte[] lit = lits[i];
       String label = LABELS[i];
-      Info entry = new Linker(jarFor(lit, 1, false)).link("Main", "main", 0, List.of(), List.of("lifted"));
+      Info entry = new Linker(jarFor(lit, 1, null)).link("Main", "main", 0, List.of(), List.of("lifted"));
       check("h2a-link-entry-" + label, entry != null, "no entry");
       Scheduler sched = new Scheduler(1);
       Fiber f = sched.newFiber(0);
@@ -455,7 +459,7 @@ public final class H2aCStringCheck {
       check("h2a-link-library-static-" + label, unpack != null && tycon, "tycon static");
     }
     try {
-      new Linker(jarFor(L_HELLO, 2, false)).link("Main", "main", 0, List.of(), List.of("lifted"));
+      new Linker(jarFor(L_HELLO, 2, null)).link("Main", "main", 0, List.of(), List.of("lifted"));
       check("h2a-link-arity-mismatch-refused", false, "linked");
     } catch (Linker.Refused e) {
       check("h2a-link-arity-mismatch-refused",
@@ -463,11 +467,19 @@ public final class H2aCStringCheck {
           String.valueOf(e.getMessage()));
     }
     try {
-      new Linker(jarFor(L_HELLO, 1, true)).link("Main", "main", 0, List.of(), List.of("lifted"));
-      check("h2a-link-addr-reference-rejected", false, "linked");
+      Info addrEntry =
+          new Linker(jarFor(L_HELLO, 1, "ghcjvm.rts.Addr")).link("Main", "main", 0, List.of(), List.of("lifted"));
+      check("h2a-link-addr-reference-accepted", addrEntry != null, "no entry");
+    } catch (Exception e) {
+      check("h2a-link-addr-reference-accepted", false, String.valueOf(e.getMessage()));
+    }
+    try {
+      new Linker(jarFor(L_HELLO, 1, "ghcjvm.rts.NativeSegment")).link("Main", "main", 0, List.of(), List.of("lifted"));
+      check("h2a-link-nativesegment-reference-rejected", false, "linked");
     } catch (Loader.Rejected e) {
-      check("h2a-link-addr-reference-rejected",
-          e.getMessage() != null && e.getMessage().contains("ghcjvm/rts/Addr"), String.valueOf(e.getMessage()));
+      check("h2a-link-nativesegment-reference-rejected",
+          e.getMessage() != null && e.getMessage().contains("ghcjvm/rts/NativeSegment"),
+          String.valueOf(e.getMessage()));
     }
     return linked;
   }
