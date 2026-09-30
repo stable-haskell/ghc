@@ -158,3 +158,222 @@ reflectively — `jvm/rts/src/ghcjvm/rts/Linker.java:526`
 Info[].class)` — so the `<init>` signature, the `infos` array
 contents, and `run(int,Fiber)` behavior are ABI and must be
 preserved by any sharding.
+
+## 3. Root cause per case (why one method / one class)
+
+Common cause (FACT from §2 + §1): one class per module × one
+`<init>` × straight-line per-block emission makes `<init>`
+length linear in the admitted-block count (~25 B/block
+all-in). Admission is program-sensitive: a bigger program
+means fewer "not in the program" refusals, hence more
+admitted closures, more blocks, and a longer `<init>`. The
+failure is ownerless, so F4 per-binding degradation cannot
+apply — the whole module exits 3.
+
+- `Classes` (159036, per-doc): the biggest module — 5129
+  binds, 2531 closures — and with zero thunk-shape bindings
+  its `<init>` is pure per-block cost. Even alone with 137
+  refusals it emits ~6360 blocks (INFERENCE), 2.43× the cap.
+  Root cause: sheer admitted-block count in a single method.
+- `Ix` (67072, per-doc): a small module (326 binds) with dense
+  code per binding — ~279 admitted closures expand to ~2680
+  blocks (INFERENCE; case-heavy `Ix` methods produce many
+  return/join blocks). It exceeds the cap by only 1537 bytes
+  (~60 blocks of margin). Root cause: same single-method
+  linearity, thinnest margin of the three.
+- `Data.Data` (148045, combination-only): per-doc fits
+  (685 refusals strip cross-module bindings; measured 2259
+  blocks → 56455 bytes, 86% of the cap). In the 204-combine
+  only 24 refusals remain — all naming members of the 3
+  excluded modules (`Classes`/`Ix`/`Show`) — so the admitted
+  set roughly doubles to ~5920 blocks (INFERENCE) → 148045,
+  2.26× the cap. Root cause: admission growth across the
+  program boundary; the emission path is identical, the input
+  program is bigger.
+- `run()` is the shadow constraint (INFERENCE from the
+  §1 model): projected `run` is ~63.6 KiB for `Classes`
+  (survives today by ~1.9 KiB), ~59.2 KiB for in-combine
+  `Data.Data`. Any admission growth past sharding breaks
+  `run` next — it MUST be sharded jointly with `<init>`.
+- Pool / methods-count fit with margin (INFERENCE): ~39K pool
+  entries and ~6.4K methods projected for `Classes`. No
+  second binding constraint is hit today.
+
+`Show.$wintToDigit` (the third per-doc rc=3) is a
+representation-mismatch refusal, not a size refusal — out of
+scope (FACT: distinct diagnostic, no `Code length`).
+
+## 4. Sharding rule (decision)
+
+DECISION: an **intra-class method-sharding rule** for `<init>`
+AND `run` is necessary and sufficient for all three cases. An
+**inter-class split is NOT needed now**; its trigger is
+stated below so a future slice knows exactly when to revisit.
+No implementation in this slice.
+
+### 4.1 Split criterion
+
+- `SHARD_BLOCKS = 2000` blocks per shard (constant to live in
+  `ClassLimits`). At ~25 B/block all-in this caps an `<init>`
+  shard at ~50 KiB — headroom for `ldc_w` growth and long
+  names — and a `run` shard at ~20 KiB.
+- Shard count `K = ceil(blocks / SHARD_BLOCKS)`, computed at
+  emission time from the FINAL block list (after the
+  `buildClass` fixpoint loop, `Codegen.java:379-386`).
+  Dynamic, never per-module fixed: post-shard admission
+  growth (e.g. `Classes` joining combines) is absorbed
+  automatically. Expected: `Classes` 4, `Ix` 2, in-combine
+  `Data.Data` 3 (from §1 estimates).
+- Modules with ≤2000 blocks keep the CURRENT single-method
+  shape byte-identically (fast path; see the S1
+  byte-identical gate in §6).
+- The CAF registration loop shards with the same rule: each
+  CAF entry is assigned to the shard containing its block
+  label (`cafLabels` → label is known), keeping one uniform
+  label-range partition.
+
+### 4.2 Naming
+
+- `initInfos$<k>`: private instance method, fills `infos`
+  entries for label range `[k·2000, (k+1)·2000)`.
+- `fillCafs$<k>`: private instance method, registers the CAF
+  entries assigned to shard `k`.
+- `runRange$<k>`: private instance method, dispatches labels
+  in shard `k`'s range.
+- `k` is 0-based in label order. Names are deterministic
+  from the (already deterministic) block order; no manifest,
+  link, or RTS ABI change; `methods_count` grows by ~3K
+  (negligible against 65535).
+
+### 4.3 Call shape (ABI-preserving)
+
+- `<init>(Info[],Object[],Info[])` keeps its EXACT signature
+  (`Linker.java:526`). After the `super()` call it allocates
+  the `infos` array, invokes `initInfos$0..$K-1` (each taking
+  the array as a parameter — final fields are still assigned
+  exactly once in `<init>` itself), `putfield`s `infos`, then
+  invokes `fillCafs$0..$K-1` with the `statics` parameter,
+  then returns. Array CONTENTS are identical to today.
+- `run(int,Fiber)` keeps its signature and becomes a range
+  dispatcher: `if (label < 2000) runRange$0 else if ...`
+  (or a small quotient `tableswitch` — S1 micro-decision).
+  Each `runRange$k` subtracts its base and holds a dense
+  `tableswitch` over its range; behavior identical.
+- Post-build assertion (fail-closed, not a refusal): after
+  `ClassFile.build`, parse the built bytes (precedent:
+  `estimatePoolEntries`, `Codegen.java:363-368`) and apply
+  `ClassLimits.requireMethodCode` to every measured method
+  `code_length` plus the existing `requirePool`. If the
+  25 B/block model ever drifts, emission fails with an
+  attributed diagnostic instead of a bare JDK throw.
+
+### 4.4 Determinism
+
+Shard boundaries sit at fixed label intervals over an
+already-deterministic block order (document order + emission
+order); identical inputs yield identical shards. JAR
+determinism machinery (`ENTRY_TIME`, sorted entries,
+`Main.java:47,207-219`) is untouched.
+
+### 4.5 Stage-2 trigger (inter-class split, deferred)
+
+If a pre-build estimate exceeds `POOL_SAFE = 60000` entries
+(~9750 blocks at 6.15/block) or `METHODS_SAFE = 60000`,
+emission MUST refuse with a diagnostic naming Stage 2
+(multi-class emission: `hs/.../Mod$P<k>` partition plus a
+Linker/manifest protocol change under a new ADR) instead of
+emitting a corrupt class. Rationale for deferring: worst
+projection today is ~39K pool entries — ≥35% headroom — and
+multi-class emission changes the Linker, the manifest
+schema, and the class-naming ABI for no current need.
+
+## 5. Alternatives rejected (with reasons)
+
+- A1 — F4-style per-binding refusal on oversize (attribute an
+  owner, re-emit with fewer bindings): REJECTED. A mechanical
+  emission limit would become semantic refusals; reachable
+  bindings would then fail at link; blame is unassignable
+  (all bindings share the one method); iteration may not
+  converge to a useful program.
+- A2 — table-driven `<init>` (static descriptor arrays +
+  decode loop, ~100 B of code): REJECTED for now. `run()`
+  still needs range dispatch regardless (two mechanisms, not
+  one uniform rule); larger review surface (encoding +
+  decoder); and tables do NOT relieve pool pressure either
+  (names remain pool entries), so the Stage-2 trigger is
+  unchanged. Revisit only if shard-count growth ever makes
+  `methods_count` a concern (not projected).
+- A3 — `<clinit>`-based or lazy `Info` creation: REJECTED.
+  `<clinit>` has the same 64 KiB cap; lazy creation changes
+  the Linker protocol and CAF timing, and relying on
+  `<clinit>` for CAF semantics is forbidden (INV-RTS-003).
+- A4 — one class per binding / split classes now: REJECTED
+  as premature (see §4.5). Kept as Stage 2 with a numeric
+  trigger.
+- A5 — raising the limit / expecting JDK leniency: IMPOSSIBLE.
+  JVMS cap, enforced by the Class-File API builder.
+
+## 6. Implementation slice sketch with gates
+
+- S1 — mechanism (emission-only, no RTS/manifest change):
+  implement `initInfos$`/`fillCafs$`/`runRange$` sharding in
+  `Codegen` (`constructor`/`run`), add `SHARD_BLOCKS` to
+  `ClassLimits`, add the §4.3 post-build assertion. Gates:
+  (i) all existing compiler tests pass; (ii) BYTE-IDENTICAL
+  gate — every module with ≤2000 blocks emits exactly
+  current bytes (prove by recompiling the 205 AC15 rc=0 docs
+  and diffing jars); (iii) new unit tests — synthetic
+  0/1/1999/2000/2001/4000/6000-block modules give shard
+  counts 1/1/1/1/2/3, every `<init>`/`run` ≤ 65535 bytes,
+  `infos` contents equal to unsharded emission, boundary
+  labels (1999/2000/2001, 3999/4000/4001) dispatch to the
+  right block; (iv) acceptance — `Classes`/`Ix` per-doc rc 0
+  and 204-combine rc 0 with sizes quoted; (v) full AC15
+  census re-run shows ZERO `Code length` refusals;
+  (vi) post-build assertion test — forced model drift yields
+  an attributed `Failure`, not a bare JDK throw.
+- S2 — coverage (after S1): re-run Hello link-only with
+  `Classes`/`Ix` now IN the program (admission grows —
+  re-measure every `<init>`/`run`/pool size); pool watch —
+  assert pool < 60000 for all modules or open the Stage-2
+  design task. S2 does not change emission.
+- S3 — Stage 2, ONLY if the §4.5 trigger fires: multi-class
+  design under a new ADR (Linker + manifest protocol).
+
+## 7. Open questions
+
+- Q1: exact per-block `<init>` byte distribution (`ldc` vs
+  `ldc_w` vs `iconst`/short forms as the pool grows). S1
+  must assert shard size ≤ 60 KiB (headroom), not merely
+  ≤ 65535.
+- Q2: no-shard fast path (byte-identical, recommended) vs
+  always-shard uniformly (simpler code, churns every jar).
+  Governor to confirm jar-churn policy; default is the fast
+  path with the §6(ii) gate.
+- Q3: `run()` range-dispatch shape — `if`-chain vs
+  quotient `tableswitch`. S1 micro-decision; keep it simple
+  and branch-predictable.
+- Q4: the 6.15 pool-entries/block projection is a single
+  point (`Data.Data`); S2 must measure `Classes`-in-combine
+  pool and confirm Stage-2 headroom.
+- Q5: S1 must grep the RTS for reflection over module-class
+  methods (`getMethods`/`getDeclaredMethods` on `Code`
+  subclasses) — only the ctor (`Linker.java:526`) plus
+  `run`/`info` are assumed; new private methods must be
+  invisible to the linker.
+
+## 8. Uncertainty ledger
+
+- FACT: the three `Code length` figures, rcs, refusal counts
+  (mine re-measured; `Ix` refusals 72 from the AC15 log),
+  JSTG census counts, calibration table (§1), emission-path
+  citations (§2), the RTS ABI constraint, the `Show`
+  out-of-scope classification.
+- INFERENCE: the 25 B/block all-in model (two points, strong
+  agreement), the `run` = 21+10n model (predicts both
+  calibration points within 3 bytes), block/run/pool
+  projections for the three failing cases (no class is
+  emitted on failure, so these are estimates, not
+  measurements), the ~60-block `Ix` margin conversion.
+- Neither FACT-normative nor blocking: Q1–Q5 are owned by
+  S1/S2 with gates that fail closed if the models drift.
