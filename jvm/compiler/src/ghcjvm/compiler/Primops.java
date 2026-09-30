@@ -108,24 +108,18 @@ public final class Primops {
     }
   }
 
-  /**
-   * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
-   * row's name, arity, results, or reps requires a freeze-document revision and
-   * a new digest. W1.10 extended the inventory with the exception family
-   * (reference lanes + {@code State#} void positions). W1.14 is the
-   * governor Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar
-   * / pointer-identity rows. W1.17 adds the MVar family (8 rows);
-   * W1.4 adds the STM corpus surface (7 rows) → 382.
+  /* Spec inventory history. W1.10 extended the inventory with the exception
+   * family (reference lanes + State# void positions). W1.14 is the governor
+   * Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar / pointer-identity
+   * rows. W1.17 adds the MVar family (8 rows); W1.4 adds the STM corpus
+   * surface (7 rows).
+   *
+   * D1 (SG4-4, D6): the SPEC_ABI / SPEC_INVENTORY_DIGEST source pins are
+   * retired. The inventory is additive now: removed/reshaped rows are the
+   * baseline guard's verdict (tests/primops/test_spec_baseline_guard.py),
+   * and the review-tag hash pin lives in the freeze test (D12).
+   * inventoryDigest() below stays as the live-digest computation.
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.4";
-
-  /**
-   * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
-   * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
-   * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
-   */
-  public static final String SPEC_INVENTORY_DIGEST =
-      "bd27999f37df54782aee311e4f7dc5b1cec3c25e778602c67de86d7841f5c983";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
