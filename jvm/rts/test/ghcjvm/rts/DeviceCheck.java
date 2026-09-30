@@ -63,6 +63,7 @@ public final class DeviceCheck {
     writeCrossFd();
     writeFlagCpu();
     workerIdle();
+    workerDeath();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -551,6 +552,36 @@ public final class DeviceCheck {
     }
     check("worker: idle lane workers park untimed (DV6-3)",
         r == 1L && parked, "r=" + r + " " + seen);
+  }
+
+  // ---- dead lane workers fail callers loudly (DV6-4) ----
+
+  private static void workerDeath() throws Exception {
+    // The forked probe marks all three lanes dead through their real
+    // death path and asserts every later caller fails promptly with
+    // the named error, never hangs. Thread.stop is unusable (it throws
+    // UnsupportedOperationException on this JDK), so the probe drives
+    // the lane's own death entry with a genuinely blocked OUT caller
+    // (nobody drains the stdout pipe, so A must be woken by the death
+    // path with the named error: awoken=1) plus a handler-wiring read
+    // per lane. Each attempt is bounded (3 s) and the probe exits
+    // itself, so a hanging tip fails on the report content instead of
+    // the fork timeout; the fork isolates the poisoning. Stdout is
+    // "X" (the OUT-lane starter), then A's pipe-capacity flood of 'A'
+    // (capacity-dependent, asserted loosely), then the exact report;
+    // "Y" (the ERR-lane starter) is the whole of stderr.
+    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-death");
+    String tail = "lanes=3 wired=1 flagged=1 awoken=1 w1=named w2=named tty=named\n";
+    String out = f.stdout();
+    boolean shape = out.startsWith("X") && out.endsWith(tail);
+    String mid = shape ? out.substring(1, out.length() - tail.length()) : "";
+    boolean flood = !mid.isEmpty();
+    for (int i = 0; flood && i < mid.length(); i++) {
+      flood = mid.charAt(i) == 'A';
+    }
+    check("worker: dead lane workers fail callers loudly (DV6-4)",
+        f.rc == 0 && shape && flood && "Y".equals(f.stderr()),
+        "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
   }
 
   // ---- isatty ----
@@ -1137,7 +1168,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1149,6 +1180,7 @@ public final class DeviceCheck {
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
       case "write-cross-fd" -> probeWriteCrossFd();
       case "write-flag-cpu" -> probeWriteFlagCpu();
+      case "worker-death" -> probeWorkerDeath();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1440,6 +1472,127 @@ public final class DeviceCheck {
     w.join(15000);
     System.err.println("W=" + wRet.get() + " cpu=" + cpuMs + " flag=" + (wFlag.get() ? 1 : 0));
     System.err.flush();
+  }
+
+  /** One post-kill caller attempt: "named", "hung", or "other:...". */
+  private static String attemptWrite(long fd) throws Exception {
+    AtomicReference<String> outcome = new AtomicReference<>("hung");
+    Thread t = new Thread(() -> {
+      try {
+        long r = DeviceWrite.write(fd, Addr.staticBytes(new byte[] {'q'}), 1L);
+        outcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        outcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        outcome.set("other:" + th.getClass().getName());
+      }
+    });
+    t.setDaemon(true);
+    t.start();
+    t.join(3000);
+    return t.isAlive() ? "hung" : outcome.get();
+  }
+
+  /** One post-kill tty attempt: "named", "hung", or "other:...". */
+  private static String attemptIsatty() throws Exception {
+    AtomicReference<String> outcome = new AtomicReference<>("hung");
+    Thread t = new Thread(() -> {
+      try {
+        long r = DeviceTty.isatty(0L);
+        outcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        outcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        outcome.set("other:" + th.getClass().getName());
+      }
+    });
+    t.setDaemon(true);
+    t.start();
+    t.join(3000);
+    return t.isAlive() ? "hung" : outcome.get();
+  }
+
+  /**
+   * The DV6-4 shape: start all three lanes, block A in a 1 MiB fd-1
+   * write (nobody drains the stdout pipe, so A waits in its permit),
+   * then mark every lane dead through its real death entry and assert
+   * A wakes with the named error plus one prompt named failure per
+   * lane afterwards. A hang anywhere reports "hung". The probe exits
+   * itself so blocked attempt threads (daemon) cannot hold the child
+   * past the report. Production carries no test hook: the probe only
+   * reflects over private lane members from the test side.
+   */
+  private static void probeWorkerDeath() throws Exception {
+    DeviceWrite.write(1L, Addr.staticBytes(new byte[] {'X'}), 1L);
+    DeviceWrite.write(2L, Addr.staticBytes(new byte[] {'Y'}), 1L);
+    DeviceTty.isatty(0L);
+    Class<?> worker = Class.forName("ghcjvm.rts.DeviceWorker");
+    Object[] lanes = new Object[] {
+      field(worker, "OUT_LANE"), field(worker, "ERR_LANE"), field(worker, "TTY_LANE")};
+    boolean wired = true;
+    for (Object lane : lanes) {
+      Thread w = (Thread) field(lane.getClass(), lane, "worker");
+      if (w.getUncaughtExceptionHandler() == w.getThreadGroup()) {
+        wired = false;
+      }
+    }
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrA = Addr.staticBytes(big);
+    AtomicReference<String> aOutcome = new AtomicReference<>("hung");
+    Thread a = new Thread(() -> {
+      try {
+        long r = DeviceWrite.write(1L, addrA, big.length);
+        aOutcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        aOutcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        aOutcome.set("other:" + th.getClass().getName());
+      }
+    });
+    a.setDaemon(true);
+    a.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (a.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    boolean aWaiting = a.getState() == Thread.State.WAITING;
+    for (Object lane : lanes) {
+      java.lang.reflect.Method died = lane.getClass().getDeclaredMethod("workerDied", Throwable.class);
+      died.setAccessible(true);
+      died.invoke(lane, new AssertionError("dv6-4 probe"));
+    }
+    boolean flagged = true;
+    for (Object lane : lanes) {
+      if (field(lane.getClass(), lane, "death") == null) {
+        flagged = false;
+      }
+    }
+    a.join(3000);
+    boolean awoken = aWaiting && !a.isAlive() && "named".equals(aOutcome.get());
+    String w1 = attemptWrite(1L);
+    String w2 = attemptWrite(2L);
+    String tty = attemptIsatty();
+    System.out.println("lanes=" + lanes.length + " wired=" + (wired ? 1 : 0)
+        + " flagged=" + (flagged ? 1 : 0) + " awoken=" + (awoken ? 1 : 0)
+        + " w1=" + w1 + " w2=" + w2 + " tty=" + tty);
+    System.out.flush();
+    System.err.flush();
+    System.exit(0);
+  }
+
+  /** A private static field's value (test-side reflection; no production hook). */
+  private static Object field(Class<?> owner, String name) throws Exception {
+    java.lang.reflect.Field f = owner.getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(null);
+  }
+
+  /** A private instance field's value (test-side reflection; no production hook). */
+  private static Object field(Class<?> owner, Object target, String name) throws Exception {
+    java.lang.reflect.Field f = owner.getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(target);
   }
 
   /**
