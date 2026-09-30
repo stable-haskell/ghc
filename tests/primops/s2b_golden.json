@@ -26,9 +26,9 @@
     "andWord32#": "8238ab0347733de0db4e5af80ae2a4b49e9e307236b647c4eb2b453f529236e5",
     "andWord8#": "f1735e874e1a4a72f4a2565c5a6b78976c7b579f6d28124b40b9b42c194c2731",
     "atomically#": "REFUSING:STM control primop must be emitted by Codegen",
-    "casArray#": "d0097058384a167b8495d8ac1e05517cfbe161cbc5c3390f77d362a1f381141e",
-    "casMutVar#": "d19dff05a2d73260b961979b9e5d646023010b72dcced0a8a71c8fa5b011aa75",
-    "casSmallArray#": "7f56245c44fa34b9c663cf2dd0fd50e29cae1f65f56005af6655a33a54ade0a7",
+    "casArray#": "1c42a7470b6d9a5c6b0253375e2fc1a8987a4a3e1dff45028279ab8a8c09ddeb",
+    "casMutVar#": "852415c60311598e76345c4b1340ff4ebe411776e4169c7c6e46818eb1d09cce",
+    "casSmallArray#": "e3853a035f70cf7f1143a0bc2c423a5beea4c5e2f0ac11eea5556b96eb09ef77",
     "castDoubleToWord64#": "6cbf3c02c795d38a39b0896b665d7f9a31f10fe71682296e7d4ed3e4fef3b3e0",
     "castFloatToWord32#": "a80e9c91368b71b6e6eba312094c200d6e673d0edd447b9c6e561564312952fc",
     "castWord32ToFloat#": "31583d2ae38abd8fe22004adac789255a0082682fa91d1e84e3892da62bd0a0b",
@@ -657,6 +657,6 @@
       }
     }
   },
-  "generated_from": "c88b3757",
+  "generated_from": "47714073",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
