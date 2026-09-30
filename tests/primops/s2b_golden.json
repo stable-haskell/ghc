@@ -26,9 +26,9 @@
     "andWord32#": "8238ab0347733de0db4e5af80ae2a4b49e9e307236b647c4eb2b453f529236e5",
     "andWord8#": "f1735e874e1a4a72f4a2565c5a6b78976c7b579f6d28124b40b9b42c194c2731",
     "atomically#": "REFUSING:STM control primop must be emitted by Codegen",
-    "casArray#": "d0097058384a167b8495d8ac1e05517cfbe161cbc5c3390f77d362a1f381141e",
-    "casMutVar#": "d19dff05a2d73260b961979b9e5d646023010b72dcced0a8a71c8fa5b011aa75",
-    "casSmallArray#": "7f56245c44fa34b9c663cf2dd0fd50e29cae1f65f56005af6655a33a54ade0a7",
+    "casArray#": "1c42a7470b6d9a5c6b0253375e2fc1a8987a4a3e1dff45028279ab8a8c09ddeb",
+    "casMutVar#": "852415c60311598e76345c4b1340ff4ebe411776e4169c7c6e46818eb1d09cce",
+    "casSmallArray#": "e3853a035f70cf7f1143a0bc2c423a5beea4c5e2f0ac11eea5556b96eb09ef77",
     "castDoubleToWord64#": "6cbf3c02c795d38a39b0896b665d7f9a31f10fe71682296e7d4ed3e4fef3b3e0",
     "castFloatToWord32#": "a80e9c91368b71b6e6eba312094c200d6e673d0edd447b9c6e561564312952fc",
     "castWord32ToFloat#": "31583d2ae38abd8fe22004adac789255a0082682fa91d1e84e3892da62bd0a0b",
@@ -48,6 +48,7 @@
     "dataToTagSmall#": "REFUSING:dataToTag primop must be emitted by Codegen",
     "divideFloat#": "7f801d97faeae79b0baf310d16935966e2f668424da7e976a6b1510e95fbf0cf",
     "double2Int#": "dbdfd4e3accbf11f6d34471f466383082126c868eb4c055b73c31843eb00c993",
+    "eqAddr#": "84c489475e79b0f9215deffb4a9bfa0f592346b0e00731e17b55295c634f5663",
     "eqChar#": "16716f08ebbfc671e08d1b192f3bc7e21bf22e4f8de699c6487bd87928770154",
     "eqFloat#": "99cc8093e7e5b6fcc12074b5506d2c992767e81a1acf7cb95992d953b21feaeb",
     "eqInt16#": "4ab375345ca13225b9a8874a1e422dde812cc323a59cc40d2100bd299de12278",
@@ -207,6 +208,7 @@
     "orWord32#": "3f16e35062b46b1efde09dfdcda013c837740e5666288d2532526347fbe1083e",
     "orWord8#": "06fdc64a07776278aad9d94ebe883ee4eb3fbc4bdadd8c033a18eda0094e5ce7",
     "ord#": "c11c271e32642dc27c8b6149f0283c66beca131fcd721a965768076499e83f94",
+    "plusAddr#": "1208e2a1be5eef57302431edd62c16621fd442f4a2ab8d8e0a4182f255ca2756",
     "plusFloat#": "85ae725b9b5377d7bb978dbce69edf7bd12c5b4fa07cdd61849b10afd3ce7009",
     "plusInt16#": "b7f1187d538488803e8600ca76b60d6dda5d44fed8f204989014ab92068895aa",
     "plusInt32#": "443900188e4746f66d0a41768b9cde49f590e4d81e80fa6c0422a60a9240427d",
@@ -247,6 +249,7 @@
     "readTVar#": "b9409cd77d0a6764e9abe61b008eb4f5ab642c0ec7bf9ec9b9d0d7fae26a49ab",
     "readTVarIO#": "0008ed2011d97c8d129a8807c43694d769b126d645acfdc7e7d78d93a18cae03",
     "readWideCharArray#": "5bcbdaca3a3b54ecff2d6d419a8a6def522671135410d5a99a01f45950a930d4",
+    "readWideCharOffAddr#": "1bd8800d83ea3ede7a264e0b0edbe3b10b129bbd27e2869c06b413b62b632559",
     "readWord16Array#": "87dc0889146d25463cad799d3caa4ac8dcec89a0b4fd812228c543a0cdce782d",
     "readWord32Array#": "470e54156957c53cc41941e6ce6e0dc461b795447b7f1983c3bb68fd2d777a0f",
     "readWord64Array#": "571a102f64d423ad3dfdfc60a45ed430d893217a01b21fa197958c1540c41cf8",
@@ -264,7 +267,7 @@
     "readWord8ArrayAsWord32#": "896af0f3fc10a81f3c155ad369daab5d8d0b6b860e9345c8d0f9d909dc9e68c8",
     "readWord8ArrayAsWord64#": "10c263181bb521b27f6bb5b8c44ca1dab22ff9c0295c27b1d8e46dc4f422b025",
     "readWordArray#": "597f8fce2d090e4edf9834d89258fea71eca5f5df089d7acc8e23b7e29f118eb",
-    "reallyUnsafePtrEquality#": "f006347c6266657a65252d4f4dc1909935899db3cf8e7a948af1ed9ad53081e1",
+    "reallyUnsafePtrEquality#": "e98e72c718467d2bcbd9503ece83fb467c307703dffdc8eec980c7d5a0a9d411",
     "remInt#": "4d223c9881ecddb28988418e42818b0759d88a57c205d79d1cabcf69b8fd0633",
     "remInt16#": "b530044303a4170abfe206d3094d29e23d3b4eef9a55a4dc55e4ede1e5e763b9",
     "remInt32#": "07a008f97fb2612c283afa2d99aec39892c1c17f047c64fb617bc1a1c7faf2a2",
@@ -670,6 +673,6 @@
       }
     }
   },
-  "generated_from": "23ca55ea",
+  "generated_from": "HEAD",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
