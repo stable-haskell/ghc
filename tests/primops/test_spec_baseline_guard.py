@@ -24,6 +24,11 @@ and add-a-row (green, claimed through scratch family files). A fourth test
 proves arm (ii) bites (unclaimed add goes red) and a fifth proves the live
 arm reads live code (a single-hunk scratch-tree Spec change goes red).
 
+Scope note (M3c precedent): a family-claimed add whose live shape disagrees
+with the table stays green here; per-row shape agreement for added rows is
+the A1 gate's job (``test_shapes_match_live_all_rows`` over all rows), not
+the guard's. The guard owns baseline rows only.
+
 S2b note: the probe compiles with ``SRC_ROOT + RTS_ROOT`` on the
 ``--source-path`` (S2b moves emitters behind RTS references), so the
 positive arm is S2b-proof. The live-source discrimination hunk below uses
