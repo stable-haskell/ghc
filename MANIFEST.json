@@ -5891,8 +5891,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 82553,
-      "sha256": "908b2a15959c9f010f33508bca4ec4c9f068f852e1231984a3efe042bac431ca"
+      "bytes": 85670,
+      "sha256": "df4d1f5e95a97b7843e5bc234cdc531c8ae0391ca93487995178f5e2e4b6ae14"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/FAct.jstg.json",
@@ -59201,8 +59201,8 @@
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 3207,
-      "sha256": "dce130841b6bf37c27b009dbf406c670c82a6f8c184ea9dfabb35d61835712e3"
+      "bytes": 3488,
+      "sha256": "f02c292998d8fb061f7e6c5035eeda02a1e29bf9bf93096f8aa2572d28daee22"
     },
     {
       "path": "tests/e2e/test_tl9.py",
