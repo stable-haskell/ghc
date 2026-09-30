@@ -3,6 +3,12 @@
   "profile_id": "stable-ghc-9.14",
   "source_profile": "stable-ghc-9.14",
   "jstg_abi": "jstg-2.1-draft",
+  "target_defined": {
+    "tagtoenum_out_of_range": {
+      "exception": "ErrorCall",
+      "message": "tagToEnum: Argument out of range"
+    }
+  },
   "rts_abi": "ghc-jvm-rts-0.2-draft",
   "jdk_profile": "jdk-25",
   "classfile_major": 69,

@@ -95,6 +95,24 @@
     },
     "notes": {
       "type": "string"
+    },
+    "target_defined": {
+      "type": "object",
+      "description": "Behaviors this target defines where native GHC is undefined or differs (INV-TEST-002): each key names one behavior. An entry is either an exception entry (exception + message, e.g. JSTG-V2 V6.6 tagToEnum# out-of-range tags) or a non-exception entry (behavior, e.g. one program per JVM); kind optionally classifies either.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string"},
+          "behavior": {"type": "string"},
+          "exception": {"type": "string"},
+          "message": {"type": "string"}
+        },
+        "anyOf": [
+          {"required": ["exception", "message"]},
+          {"required": ["behavior"]}
+        ]
+      }
     }
   }
 }

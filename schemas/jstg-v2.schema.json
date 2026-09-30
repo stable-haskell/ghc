@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "jstg-v2.schema.json",
-  "title": "JSTG v2 module document, version 2.0-draft",
+  "title": "JSTG v2 module document, versions 2.0-draft and 2.1-draft (Revision 2)",
   "description": "Structure only (docs/spec/JSTG-V2.md sections 2 and 5-9). The spec is normative where the two differ. Canonical bytes, identities, ordinals, scope, table agreement and exact features are semantic rules checked by jstg2/.",
   "type": "object",
   "additionalProperties": false,
   "required": ["bindings", "constructors", "externals", "format", "interface", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"],
   "properties": {
     "format": {"const": "jstg"},
-    "version": {"const": "2.0-draft"},
+    "version": {"enum": ["2.0-draft", "2.1-draft"]},
     "producer": {
       "type": "object",
       "additionalProperties": false,
@@ -48,7 +48,7 @@
       "additionalProperties": false,
       "required": ["jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits"],
       "properties": {
-        "jstg_abi": {"const": "jstg-2.0-draft"},
+        "jstg_abi": {"enum": ["jstg-2.0-draft", "jstg-2.1-draft"]},
         "machine_model": {"const": "jvm64"},
         "profile_id": {"type": "string"},
         "source_profile": {"type": "string"},
@@ -280,7 +280,8 @@
         "e": {"const": "op"},
         "op": {"$ref": "#/$defs/op"},
         "args": {"type": "array", "items": {"$ref": "#/$defs/arg"}},
-        "result_reps": {"$ref": "#/$defs/reps"}
+        "result_reps": {"$ref": "#/$defs/reps"},
+        "result_tycon": {"$ref": "#/$defs/tyconIdentity"}
       }
     },
     "caseExpr": {

@@ -205,6 +205,12 @@ NORMATIVE_DOCS = {
     # change reviewed by W1.7-R3-189bff0a-REVIEW.md + the verdict's
     # text-delta review. Pinned at integration (R3F-1).
     "docs/adr/0013-note-2026-09-28-w17-r3-thunk-semantics.md": "e19c7fa8b124a7bc",
+    # 2026-09-29: ADR 0017 (TAGTOENUM-ADR fix tip) pinned the day it lands
+    # as a draft (TE-5/R5: the frozen set is derived from docs/adr/, so a
+    # new ADR must be pinned at once). Status flips + re-pin at acceptance.
+    # Accepted (F4 Status line + F5 approximates wording); recomputed.
+    # Was a87ed7fd87d2cda4 (draft).
+    "docs/adr/0017-tagtoenum-result-tycon.md": "dab8aa75b0322bcc",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
@@ -259,11 +265,15 @@ NORMATIVE_DOCS = {
     # OPERATOR-DECISION-HELLO-PATH-2026-09-27 item 2. A reader must accept
     # that one binder and still refuse every other mismatched top-level
     # binder. Was 8e158cedf3d2b55e.
-    # 2026-09-29: XB-1 V8.1 (verdict coord/verdicts/XB-1-3ecf5a8c.md,
-    # XB1-1): a `lifted` result lane may be a representative only for
-    # the five raise primops; any other unknowable lane means no
-    # document. Was 79d4aca993806d99.
-    "docs/spec/JSTG-V2.md": "19286560cd9ea006",
+    # 2026-09-29: XB-1 V8.1 + TAGTOENUM Revision 2 (governor merge of
+    # master 3270a2e6; XB-1 verdict XB1-1 + ADR 0017 over
+    # OPERATOR-DECISION-TAGTOENUM items 1-2 + OD-1/OD-2). V8.1 lifted
+    # representative + V6.6 result_tycon on {tagToEnum#}. Merged digest
+    # recomputed (matches the reviewer's c0ab13d0d67870dc pre-F2).
+    # Was 19286560cd9ea006 (XB-1), c9bb4299c10f4993 (branch text).
+    # F2 preamble fix (out-of-range not a refusal); recomputed.
+    # Was c0ab13d0d67870dc (merged pre-F2).
+    "docs/spec/JSTG-V2.md": "c7b3f572159bd43b",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status
