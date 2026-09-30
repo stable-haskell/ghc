@@ -60432,7 +60432,7 @@
     {
       "path": "tests/primops/s2b_golden.json",
       "bytes": 48017,
-      "sha256": "f15b225623409cbfc63845bb5248239072b4052f39c5fb0608c314ef80954904"
+      "sha256": "411201517363cfc370fda0beaf6bbfbd07680f4dabef8fd2eeeb478093a0a178"
     },
     {
       "path": "tests/primops/test_datatag_admission.py",
