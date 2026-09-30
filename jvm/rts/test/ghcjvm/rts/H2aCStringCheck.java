@@ -139,14 +139,16 @@ public final class H2aCStringCheck {
     check("h2a-eq-distinct-owners-differ", !hello.eq(Addr.staticBytes(L_HELLO)), "distinct owners must differ");
     check("h2a-eq-distinct-bytes-differ", !hello.eq(Addr.staticBytes(L_EMBED)), "distinct bytes must differ");
     Addr pure = Addr.pure(7);
-    expectRefused(() -> hello.eq(pure), "h2a-eq-static-pure-refused");
-    expectRefused(() -> pure.eq(hello), "h2a-eq-pure-static-refused");
+    // HELLO-NULLADDR-M2 (operator ruling, no ADR): different backings are
+    // unequal — cross-profile eq answers false, both orders.
+    check("h2a-eq-static-pure-false", !hello.eq(pure), "static vs pure must differ");
+    check("h2a-eq-pure-static-false", !pure.eq(hello), "pure vs static must differ");
     expectRefused(() -> hello.eq(null), "h2a-eq-null-refused");
     expectRefused(() -> pure.readCharOff(0), "h2a-read-pure-refused");
     try (NativeSegment seg = new NativeSegment(16)) {
       Addr n = seg.addr(0);
-      expectRefused(() -> hello.eq(n), "h2a-eq-static-native-refused");
-      expectRefused(() -> n.eq(hello), "h2a-eq-native-static-refused");
+      check("h2a-eq-static-native-false", !hello.eq(n), "static vs native must differ");
+      check("h2a-eq-native-static-false", !n.eq(hello), "native vs static must differ");
       expectRefused(() -> n.readCharOff(0), "h2a-read-native-refused");
     }
     // Untouched operations still refuse a static address.
