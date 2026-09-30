@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * W1.6 Slice A delivery probes (DO-2 raise gate, LIFO, self-throw, exactly-once,
@@ -47,6 +48,7 @@ public final class ThrowToDeliveryCheck {
     tt2RaiseTable();
     twoOwnerRaiseRace();
     throwToRequestsNoLeakOnDeath();
+    voidFrameThrowToPending();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -912,6 +914,86 @@ public final class ThrowToDeliveryCheck {
     }
   }
 
+  /**
+   * S1 (ADR 0018 §1 async clause): {@code throwTo} delivered while a void
+   * frame sits on the stack above an update frame inside a thunk
+   * evaluation. The void frame is captured into the outer {@link ApStack}
+   * with an empty payload and replayed when the thunk is re-entered; the
+   * action's effect runs exactly once. Stack: Catch, UPD(T2), voidFrame,
+   * UPD(T1); T1's body yields a 1-void PAP whose entry bumps the counter.
+   * Deterministic: one capability, harness delivery, {@link Dispatcher#run}.
+   */
+  private static void voidFrameThrowToPending() {
+    Scheduler s = new Scheduler(1);
+    try {
+      AtomicInteger effect = new AtomicInteger();
+      AtomicInteger outerRuns = new AtomicInteger();
+      ActBody act = new ActBody(effect);
+      Pap pap = Pap.ofFunction(act.self());
+      PapBody innerBody = new PapBody(pap);
+      Thunk t1 = new Thunk(innerBody.self());
+      Thunk t2 = new Thunk(new OuterBody(outerRuns).self());
+      if (!t1.tryClaimForTest() || !t2.tryClaimForTest()) {
+        check("S1-VT: claim both thunks", false, "claim failed");
+        return;
+      }
+      Fiber f = s.newFiber(0);
+      clearRunq(s);
+      f.mask = Abi.UNMASKED;
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "s1-h", 0, 0, 0, 0);
+      if (!CatchFrame.push(f, handler.self, Abi.UNMASKED)) {
+        check("S1-VT: catch push", false, "reserve failed");
+        return;
+      }
+      t2.installUpdateFrameForTest(f);
+      if (!f.reserve(0, 1)) {
+        check("S1-VT: void frame reserve", false, String.valueOf(f.faultMessage()));
+        return;
+      }
+      f.pushInfo(ApplyFrame.voidFrame());
+      t1.installUpdateFrameForTest(f);
+      f.next = innerBody.self();
+      f.asyncHarness.throwTo(f, new HsException(HsException.USER, "s1-v"), "s1-v");
+      int st = Dispatcher.run(f);
+      boolean packaged = t1.stateAcquire() == Thunk.INDIRECTION && t1.payload() instanceof ApStack
+          && t2.stateAcquire() == Thunk.INDIRECTION && t2.payload() instanceof ApStack;
+      check("S1-VT: throwTo delivered; both thunks packaged as ApStacks",
+          packaged && saw.get() && st == Abi.DONE,
+          "st=" + st + " saw=" + saw.get() + " t1=" + t1.stateAcquire() + "/" + t1.payload()
+              + " t2=" + t2.stateAcquire() + "/" + t2.payload());
+      if (!packaged) {
+        return;
+      }
+      ApStack outer = (ApStack) t2.payload();
+      ApStack inner = (ApStack) t1.payload();
+      check("S1-VT: outer ApStack captures enter + void frame (2 frames)",
+          outer.frameCount() == 2, "frames=" + outer.frameCount());
+      check("S1-VT: inner ApStack holds only the resume snap",
+          inner.frameCount() == 1, "frames=" + inner.frameCount());
+      check("S1-VT: effect not run before the re-force",
+          effect.get() == 0 && outerRuns.get() == 0,
+          "effect=" + effect.get() + " outer=" + outerRuns.get());
+      Fiber g = s.newFiber(0);
+      clearRunq(s);
+      g.next = new EnterThunk(t2).entry();
+      int st2 = Dispatcher.run(g);
+      check("S1-VT: re-force replays to DONE with the effect exactly once",
+          st2 == Abi.DONE && effect.get() == 1 && g.w[0] == 7,
+          "st=" + st2 + " effect=" + effect.get() + " w0=" + g.w[0]
+              + " fault=" + g.faultMessage());
+      check("S1-VT: outer body never re-ran", outerRuns.get() == 0,
+          "outerRuns=" + outerRuns.get());
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Never bound; Dispatcher-only path like the BH-6 check.
+      }
+    }
+  }
+
   private static void clearRunq(Scheduler s) {
     synchronized (RtsLock.LOCK) {
       for (Capability c : s.caps) {
@@ -929,6 +1011,107 @@ public final class ThrowToDeliveryCheck {
   private static void steps(Scheduler s, int cap, int n) {
     for (int i = 0; i < n; i++) {
       s.stepCapability(cap);
+    }
+  }
+
+  /** S1-VT: the 1-void action whose entry is the counted effect. */
+  private static final class ActBody extends Code {
+    private final AtomicInteger effect;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "s1-act", 0, 0, 1, 0, 0);
+
+    ActBody(AtomicInteger effect) {
+      this.effect = effect;
+    }
+
+    Info self() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      effect.incrementAndGet();
+      f.w[0] = 7;
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** S1-VT: inner thunk body yielding the 1-void PAP. */
+  private static final class PapBody extends Code {
+    private final Pap pap;
+    private final Info self = Info.thunk(this, 0, "s1-inner");
+
+    PapBody(Pap pap) {
+      this.pap = pap;
+    }
+
+    Info self() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = pap;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** S1-VT: outer thunk body; must never run (suspend/resume, not re-run). */
+  private static final class OuterBody extends Code {
+    private final AtomicInteger runs;
+    private final Info self = Info.thunk(this, 0, "s1-outer");
+
+    OuterBody(AtomicInteger runs) {
+      this.runs = runs;
+    }
+
+    Info self() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs.incrementAndGet();
+      return f.fault("S1-VT: outer body re-ran");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** S1-VT: ENTER a thunk (re-force). */
+  private static final class EnterThunk extends Code {
+    private final Thunk thunk;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "s1-enter", 0, 0, 0, 0);
+
+    EnterThunk(Thunk thunk) {
+      this.thunk = thunk;
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = thunk;
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
     }
   }
 
