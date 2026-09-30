@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0026 XU-D4/XU-D5: the versioned RTS root file and its consumer gate.
+"""Goal 0026 XU-D4 preliminary (re-scoped, ER-2): the versioned RTS root file and its consumer gate.
 
 ``jvm/rts/rts-roots.json`` must validate against
 ``schemas/rts-roots.schema.json``, its ``rts_abi``/``profile_id`` must tie

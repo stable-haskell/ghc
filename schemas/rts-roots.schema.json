@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/ghc-jvm/rts-roots-v1.schema.json",
   "title": "GHC-JVM RTS root file v1",
-  "description": "Versioned RTS root set (Goal 0026 XU-D4/XU-D5, XU2-7 rule): every root names the RTS code that consumes it. A root without a consumer is a gate failure.",
+  "description": "Versioned RTS root set (Goal 0026 XU-D4 preliminary, XU2-7 rule; XU-D5/CP-2 retirement pending X-statics/X-cycle and linked ghc-internal): every root names the RTS code that consumes it. A root without a consumer is a gate failure.",
   "type": "object",
   "additionalProperties": false,
   "required": [

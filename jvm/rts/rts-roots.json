@@ -2,7 +2,7 @@
   "version": 1,
   "profile_id": "stable-ghc-9.14",
   "rts_abi": "ghc-jvm-rts-0.2-draft",
-  "notes": "XU-D5 exception-roots slice: the tagToEnum# out-of-range ErrorCall root family. Constructor rows (unit/module/con/tag/field_reps) match the JSTG constructors table the pinned frontend exports for these constructors (ghc-internal ErrorCall/List/Char); the gate re-checks the tuple tie (rts_abi, profile_id) and the message against profiles/initial-profile.json. The remaining RTS-raised placeholders (stackOverflow, blockedIndefinitelyOnSTM/MVar, nonTermination) join as later slices retire them.",
+  "notes": "Re-scoped (ER-2): root file + roots gate; CP-2 retirement pending X-statics/X-cycle and linked ghc-internal; TC-R2 and Goal 0026 AC4 stay open. Covers the tagToEnum# out-of-range ErrorCall root family (a TC-R2 shape step, not the native SomeException-wrapped throw). Constructor rows (unit/module/con/tag/field_reps) match the JSTG constructors table the pinned frontend exports for these constructors (ghc-internal ErrorCall/List/Char); the gate re-checks the tuple tie (rts_abi, profile_id) and the message against profiles/initial-profile.json. The remaining RTS-raised placeholders (stackOverflow, blockedIndefinitelyOnSTM/MVar, nonTermination) join as later slices retire them.",
   "roots": [
     {
       "name": "tagtoenum-errorcall",

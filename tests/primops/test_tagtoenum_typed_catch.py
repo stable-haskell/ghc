@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0026 XU-D5: tagToEnum# out-of-range raises a real catchable ErrorCall.
+"""Goal 0026 TC-R2 shape step (re-scoped, ER-2; NOT XU-D5): the interim
+tagToEnum# out-of-range bare-``ErrorCall`` graph is field-readable.
 
 Builds ``fixtures/TagEnumTypedCatch.hs`` (frontend -> compiler -> jar ->
 link) at -O0 and -O1 and launches its three entries. Each ``catch#`` uses
-a TYPED handler matching ``ErrorCall msg`` and observing the message:
-``catchFirst`` answers 116 (ord# 't'), ``catchLen`` answers 32, and
-``catchSum`` answers 3019. The CP-2 placeholder fails every entry (it has
-no ErrorCall field to read); only the rooted XU-D5 payload satisfies all
-three.
+a handler matching the bare ``ErrorCall msg`` graph directly (non-native
+shape: native GHC raises a ``SomeException`` wrapping ``ErrorCall``, which
+faults on the JVM today) and observing the message: ``catchFirst``
+answers 116 (ord# 't'), ``catchLen`` answers 32, and ``catchSum`` answers
+3019. The C0 CP-2 placeholder fails every entry (it has no ErrorCall field
+to read); only the rooted interim graph satisfies all three. TC-R2 and
+Goal 0026 AC4 stay open; CP-2 retirement is pending X-statics/X-cycle and
+linked ghc-internal.
 
 The build intentionally runs the compiler directly on the exported
 document instead of ``ghc_jvm.build`` (see test_tagtoenum_exec). Every

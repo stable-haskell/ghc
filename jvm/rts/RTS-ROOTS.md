@@ -14,16 +14,21 @@ gate re-checks that tie plus the rooted message against the profile's
 `target_defined` entry, so the root file cannot drift from the ABI it
 claims.
 
-## Scope: XU-D5
+## Scope: root file + roots gate (re-scoped, ER-2)
 
-This slice roots the `tagToEnum#` out-of-range payload (ADR 0017 D6): a
-real `ErrorCall <message>` closure plus the `:` / `[]` / `C#`
+This slice roots the `tagToEnum#` out-of-range payload (ADR 0017 D6): an
+interim `ErrorCall <message>` closure graph (a TC-R2 shape step, NOT the
+native `SomeException`-wrapped throw) plus the `:` / `[]` / `C#`
 constructors its `String` field is built from, all consumed by
 `ghcjvm.rts.RtsExceptions.tagToEnumOutOfRange`. Constructor rows match
 the JSTG `constructors` table the pinned frontend exports for
 `ghc-internal` `ErrorCall`/`List`/`Char`, so compiled `case` code (which
 discriminates on `info.tag` and reads fields per the JSTG descriptor)
-observes the RTS-built value exactly as a compiler-built one.
+reads the RTS-built graph's fields exactly as a compiler-built one.
+
+CP-2 retirement is pending X-statics/X-cycle and linked ghc-internal
+(the real `SomeException` closure is not linkable yet). TC-R2 and Goal
+0026 AC4 stay open.
 
 The remaining RTS-raised placeholders (`stackOverflow`,
 `blockedIndefinitelyOnSTM`, `blockedIndefinitelyOnMVar`,

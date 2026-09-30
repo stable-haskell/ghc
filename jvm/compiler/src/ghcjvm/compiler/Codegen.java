@@ -1842,13 +1842,14 @@ final class Codegen {
    * JSTG {@code tag == t+1} (GHC tags count from 0, JSTG tags are the
    * one-based {@code dataConTag}). The tag is bounds-checked as a signed
    * 64-bit {@code Int#} against {@code 0 <= t < n}; a tag outside the range
-   * raises the rooted real {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
-   * {@code ErrorCall} through the {@code raise#} protocol (a {@code "user"}
-   * {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so {@code
-   * catch#} observes it, a typed handler matches {@code ErrorCall} and
-   * reads its {@code String} field (XU-D5: CP-2 retired on this path),
-   * and the top handler renders the profile's {@code
-   * target_defined.tagtoenum_out_of_range} class and message.
+   * raises the interim {@link ghcjvm.rts.RtsExceptions#tagToEnumOutOfRange}
+   * {@code ErrorCall} graph through the {@code raise#} protocol (a {@code
+   * "user"} {@link ghcjvm.rts.HsException} via {@code Fiber.raise}), so
+   * {@code catch#} observes it and the top handler renders the profile's
+   * {@code target_defined.tagtoenum_out_of_range} class and message. Scope
+   * is the root file + roots gate (a TC-R2 shape step); CP-2 retirement is
+   * pending X-statics/X-cycle and linked ghc-internal. TC-R2 and Goal 0026
+   * AC4 stay open.
    *
    * <p>Table agreement (the named tycon exists, is an enumeration, lists
    * dense tags, every constructor has a descriptor) is the jstg2

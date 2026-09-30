@@ -4,8 +4,10 @@
 -- one export. Every tagToEnum# site takes an opaque (NOINLINE, arg-derived)
 -- tag so the site survives at -O0 and -O1 (the test refuses to run vacuous).
 -- Unlike TagEnumExec's seq-only handler, these handlers match the raised
--- value against the real ErrorCall constructor and observe its String
--- field, which only the rooted XU-D5 payload satisfies.
+-- value directly against the bare ErrorCall constructor (non-native shape
+-- step: native GHC raises a SomeException wrapping ErrorCall) and observe
+-- its String field, which only the rooted interim graph satisfies. TC-R2
+-- and Goal 0026 AC4 stay open.
 module TagEnumTypedCatch (catchFirst, catchLen, catchSum) where
 
 import GHC.Exts
