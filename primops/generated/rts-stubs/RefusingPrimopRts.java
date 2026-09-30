@@ -240,7 +240,6 @@ public final class RefusingPrimopRts {
     s.add("writeDoubleOffAddr#");
     s.add("writeStablePtrOffAddr#");
     s.add("writeInt8OffAddr#");
-    s.add("writeWord8OffAddr#");
     s.add("writeInt16OffAddr#");
     s.add("writeWord16OffAddr#");
     s.add("writeInt32OffAddr#");

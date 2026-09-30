@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 389. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 390. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -591,7 +591,7 @@ Rows: 765. Implemented: 389. CanFail: 112. can_fail_warning: 190. Target-defined
 | 582 | `writeDoubleOffAddr#` | `Addr#, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 583 | `writeStablePtrOffAddr#` | `Addr#, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 584 | `writeInt8OffAddr#` | `Addr#, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 585 | `writeWord8OffAddr#` | `Addr#, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 585 | `writeWord8OffAddr#` | `Addr#, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 586 | `writeInt16OffAddr#` | `Addr#, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 587 | `writeWord16OffAddr#` | `Addr#, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 588 | `writeInt32OffAddr#` | `Addr#, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
