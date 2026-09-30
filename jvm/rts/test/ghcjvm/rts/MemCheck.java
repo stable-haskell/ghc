@@ -958,5 +958,52 @@ public final class MemCheck {
       Object x = new Object();
       check("sname-loop " + i, t.mkName(x).equals(t.mkName(x)), "");
     }
+    // IND chase (native removeIndirections, rts/StableName.c): naming a
+    // published thunk resolves to its value; naming before evaluation and
+    // after evaluation give different stable names (documented GHC property).
+    Object val = new Object();
+    Thunk uth = new Thunk(Info.thunk(new DummyCode(), 0, "sname-ind"));
+    StableTable.StableName pre = t.mkName(uth);
+    uth.publish(val);
+    StableTable.StableName post = t.mkName(uth);
+    StableTable.StableName direct = t.mkName(val);
+    check("sname-ind-chase", post == direct, "");
+    check("sname-ind-preeval-differs", !pre.equals(post), "");
+    // BLACKHOLE names the thunk itself (target-defined; native names the
+    // blackhole queue word).
+    Thunk bh = new Thunk(Info.thunk(new DummyCode(), 0, "sname-bh"));
+    check("sname-bh-claim", bh.tryClaimForTest(), "");
+    StableTable.StableName bhName = t.mkName(bh);
+    check("sname-bh-names-thunk", bhName == t.mkName(bh), "");
+    // toInt: same entry maps to the same int; distinct live entries map to
+    // distinct ints; a non-StableName argument is refused loudly.
+    check("sname-toint-same",
+        StableTable.stableNameToInt(post) == StableTable.stableNameToInt(direct), "");
+    check("sname-toint-diff",
+        StableTable.stableNameToInt(pre) != StableTable.stableNameToInt(post), "");
+    boolean refused = false;
+    try {
+      StableTable.stableNameToInt(new Object());
+    } catch (IllegalStateException e) {
+      refused = e.getMessage() != null && e.getMessage().contains("REFUSED: stableNameToInt#");
+    }
+    check("sname-toint-refused", refused, "");
+    // RUNTIME serves generated code: idempotent on the shared table.
+    Object r1 = StableTable.makeStableName(val);
+    check("sname-runtime",
+        r1 instanceof StableTable.StableName && r1 == StableTable.makeStableName(val), "");
+  }
+
+  /** Never-run Code for sname test thunks (Info requires a Code). */
+  private static final class DummyCode extends Code {
+    @Override
+    public int run(int label, Fiber f) {
+      throw new UnsupportedOperationException("sname test code never runs");
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("sname test code never runs");
+    }
   }
 }

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 389. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -687,8 +687,8 @@ Rows: 765. Implemented: 389. CanFail: 112. can_fail_warning: 190. Target-defined
 | 678 | `makeStablePtr#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StablePtr# a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 679 | `deRefStablePtr#` | `StablePtr# a_levpoly, State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 680 | `eqStablePtr#` | `StablePtr# a_levpoly, StablePtr# a_levpoly` | `Int#` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
-| 681 | `makeStableName#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StableName# a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
-| 682 | `stableNameToInt#` | `StableName# a_levpoly` | `Int#` | N | — | NoEffect | N | N | Stable pointers and names |
+| 681 | `makeStableName#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StableName# a_levpoly` | N | — | ReadWriteEffect | N | Y | Stable pointers and names |
+| 682 | `stableNameToInt#` | `StableName# a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Stable pointers and names |
 | 683 | `compactNew#` | `Word#, State# RealWorld` | `State# RealWorld, Compact#` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 684 | `compactResize#` | `Compact#, Word#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 685 | `compactContains#` | `Compact#, a, State# RealWorld` | `State# RealWorld, Int#` | N | — | NoEffect | N | N | Compact normal form |

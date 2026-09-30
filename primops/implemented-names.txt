@@ -156,6 +156,7 @@ ltWord16#
 ltWord32#
 ltWord64#
 ltWord8#
+makeStableName#
 maskAsyncExceptions#
 maskUninterruptible#
 minusFloat#
@@ -283,6 +284,7 @@ shrinkMutableByteArray#
 sizeofByteArray#
 sizeofMutableByteArray#
 sqrtDouble#
+stableNameToInt#
 subInt16#
 subInt32#
 subInt64#

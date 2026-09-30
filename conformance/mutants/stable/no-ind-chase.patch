@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/StableTable.java
++++ b/jvm/rts/src/ghcjvm/rts/StableTable.java
+@@ -121,7 +121,8 @@
+     // read cannot float above the acquire, so a settled indirectee is visible
+     // (no new ordering; same shape as Thunk.enter).
+     Object key = referent;
+-    while (key instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
++    // MUTANT: IND chase disabled (stable names see the unsettled holder)
++    while (false && key instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
+       Object p = t.payload();
+       if (p == null) {
+         break; // Defensive: an unpublished holder names itself, never NPEs.

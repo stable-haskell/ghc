@@ -132,7 +132,10 @@ public final class Thunk implements Blocker {
   /**
    * Resolve a link holder to its published constructor for pointer identity
    * (X-statics XS-OD-3, shared by every identity comparison under XS-OD-4:
-   * {@code reallyUnsafePtrEquality#}, the CAS primops, stable names).
+   * {@code reallyUnsafePtrEquality#} and the CAS primops). Stable names
+   * chase settled indirections with their own IND loop in
+   * {@code StableTable.mkName} (native {@code removeIndirections}), which
+   * subsumes this one-step helper for published holders.
    * Returns the acquired {@link #INDIRECTION} payload when {@code value} is
    * a published holder, otherwise {@code value} unchanged: ordinary thunks
    * (never entered, never resolved), unpublished holders, and every

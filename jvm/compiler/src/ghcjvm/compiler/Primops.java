@@ -240,6 +240,8 @@ public final class Primops {
       case "readTVar#", "readTVarIO#" -> false;
       case "writeTVar#" -> i == 1; // a_levpoly
       case "dataToTagSmall#", "dataToTagLarge#" -> i == 0; // a_levpoly
+      case "makeStableName#" -> i == 0; // a_levpoly
+      case "stableNameToInt#" -> false; // concrete StableName#
       default -> false;
     };
   }
@@ -608,6 +610,9 @@ public final class Primops {
     // n_caps == 1 fast path is exactly this no-op). Lives under the current
     // hand block per D13.
     registerNoDuplicateFamily();
+    // HELLO-STABLENAME (Goal 0025 AC8): makeStableName# + stableNameToInt#.
+    // Spec-path emission only (StableNameFamily); Codegen untouched.
+    registerStableNameFamily();
     // TAGTOENUM-CODE TC-3 (census rank 3): tagToEnum# (Int# -> a) lowers in
     // Codegen through the op's result_tycon (ADR 0017); the Spec emitter
     // throws. Post-S2b cut (TAGTOENUM-FIX TC-R1): the emitter and handler
@@ -1181,6 +1186,23 @@ public final class Primops {
     Map<String, Emitter> e = new NoDuplicateFamily().emitters();
     SPECS.put("noDuplicate#", new Spec(1, 1,
         List.of(Rep.VOID), List.of(Rep.VOID), need(e, "noDuplicate#")));
+  }
+
+  /**
+   * HELLO-STABLENAME (Goal 0025 AC8): {@code makeStableName#}
+   * ({@code a_levpoly -> State# RealWorld -> (# State# RealWorld, StableName# a #)},
+   * saturated shape (2, 2)) and {@code stableNameToInt#}
+   * ({@code StableName# a -> Int#}, saturated shape (1, 1)). The value
+   * argument of {@code makeStableName#} is levity-polymorphic (representative
+   * {@link Rep#LIFTED}); the {@code StableName#} carrier is
+   * {@link Rep#UNLIFTED}. Neither parks nor needs Codegen-owned dispatch.
+   */
+  private static void registerStableNameFamily() {
+    Map<String, Emitter> e = new StableNameFamily().emitters();
+    SPECS.put("makeStableName#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), need(e, "makeStableName#")));
+    SPECS.put("stableNameToInt#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "stableNameToInt#")));
   }
 
   /**

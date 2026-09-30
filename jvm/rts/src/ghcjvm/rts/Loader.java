@@ -70,7 +70,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ContinueResume",
       "ghcjvm/rts/FdWrite",
       "ghcjvm/rts/RtsExceptions",
-      "ghcjvm/rts/Addr");
+      "ghcjvm/rts/Addr",
+      "ghcjvm/rts/StableTable");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

@@ -19,8 +19,10 @@ Derivation (verified against the live tree at base ``aa2f6892``):
   default map): ``State#`` to ``VOID``; ``Int#``/``Word#``/``Char#`` (no
   separate Char lane yet, so ``WORD``)/``Double#``/``Float#``/sized widths to
   word lanes; ``Addr#`` to reference lane ``ADDR``; array/mutvar/mvar/tvar/
-  bytearray carriers to ``UNLIFTED``; function types and bare type variables
-  to representative ``LIFTED``.
+  bytearray/stablename carriers to ``UNLIFTED``; function types and bare
+  type variables to representative ``LIFTED``.
+  (HELLO-STABLENAME: ``StableName#`` joins the carrier heads; the
+  ``StableName#`` carrier is ``UNLIFTED`` like the other object carriers.)
 - A position is rep-polymorphic iff its saturated rep is a bare type
   variable; this reproduces ``argRepPoly``/``resultRepPoly`` for all rows.
 - ``codegen_owned``/``control_effect``/``parks`` are split per-claim flags
@@ -96,6 +98,7 @@ _CARRIER_HEADS = frozenset(
         "TVar#",
         "ByteArray#",
         "MutableByteArray#",
+        "StableName#",
     }
 )
 

@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "MakeStableNameOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "StableNameToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "stablename",
+  "java_class": "StableNameFamily",
+  "schema_version": 1
+}

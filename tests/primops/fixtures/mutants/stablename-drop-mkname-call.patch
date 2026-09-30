@@ -1,0 +1,11 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/StableNameFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/StableNameFamily.java
+@@ -40,7 +40,6 @@ public final class StableNameFamily implements PrimopFamilySpi {
+     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+     // makeStableName#: a -> State# -> (# State#, StableName# #)
+     out.put("makeStableName#", (cb, a, r) -> {
+-      cb.aload(a[0]);
+-      cb.invokestatic(CD_STABLE_TABLE, "makeStableName", MT_MAKE);
++      cb.aconst_null();
+       cb.astore(r[0]);
+     });

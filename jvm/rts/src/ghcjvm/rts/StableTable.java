@@ -10,6 +10,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * death cleanup is deferred to Goal 0012.
  */
 public final class StableTable {
+  /**
+   * The program's stable table (one program per JVM is the documented
+   * target-defined constraint; cf. {@link CafRegistry#RUNTIME}). Generated
+   * code reaches it through {@link #makeStableName} / {@link #stableNameToInt}.
+   */
+  public static final StableTable RUNTIME = new StableTable();
+
   public static final class StablePtr {
     public final long id;
     public final Object referent;
@@ -104,10 +111,49 @@ public final class StableTable {
     if (referent == null) {
       throw new IllegalStateException("REFUSED: makeStableName# on null referent");
     }
-    // XS-OD-3: a stable name through a link holder names the published
-    // constructor, matching native identity through a static cycle.
-    referent = Thunk.derefLinkHolder(referent);
+    // Native removeIndirections (rts/StableName.c, pinned GHC 9.14): IND and
+    // IND_STATIC chase to the indirectee before the table lookup; every other
+    // closure is named as-is. Only settled INDIRECTIONs chase here, so naming
+    // before evaluation and after evaluation may differ, exactly as documented
+    // for makeStableName. A BLACKHOLE names the thunk object itself
+    // (target-defined; native names the blackhole queue word).
+    // JMM: stateAcquire pairs with Thunk.publish's release; the plain payload
+    // read cannot float above the acquire, so a settled indirectee is visible
+    // (no new ordering; same shape as Thunk.enter).
+    Object key = referent;
+    while (key instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
+      Object p = t.payload();
+      if (p == null) {
+        break; // Defensive: an unpublished holder names itself, never NPEs.
+      }
+      key = p;
+    }
+    final Object resolved = key;
     return names.computeIfAbsent(
-        new IdKey(referent), k -> new StableName(next.getAndIncrement(), k.obj));
+        new IdKey(resolved), k -> new StableName(next.getAndIncrement(), k.obj));
+  }
+
+  /**
+   * Generated-code entry point for {@code makeStableName#} (StableNameFamily).
+   * The carrier type stays RTS-private so the loader allowlist names only this
+   * class. Returns the {@link StableName} as {@code Object}.
+   */
+  public static Object makeStableName(Object referent) {
+    return RUNTIME.mkName(referent);
+  }
+
+  /**
+   * Generated-code entry point for {@code stableNameToInt#}: the unique id of
+   * a live entry (native: the SNO {@code sn} field, StgToCmm/Prim.hs
+   * StableNameToIntOp). Same entry maps to the same int; distinct live entries
+   * map to distinct ints (monotonic ids are never reused). A non-StableName
+   * argument is refused loudly, never a bare ClassCastException.
+   */
+  public static long stableNameToInt(Object name) {
+    if (!(name instanceof StableName sn)) {
+      throw new IllegalStateException("REFUSED: stableNameToInt# on non-StableName "
+          + (name == null ? "null" : name.getClass().getName()));
+    }
+    return sn.id;
   }
 }
