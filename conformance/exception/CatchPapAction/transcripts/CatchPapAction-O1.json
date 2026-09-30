@@ -1,0 +1,31 @@
+{
+  "args": "7",
+  "captured_at": "2026-09-30T11:47:07Z",
+  "case": "exception/CatchPapAction",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O1",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O1",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "goal0005",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "bcea5d7d8b256f1bda5f90a3ede41899e94b89fccb4e4d2786073b5bfaa0002a",
+  "target": "conformance/exception/CatchPapAction/expected/CatchPapAction-O1.out"
+}

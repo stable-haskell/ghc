@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# S1 primop-site probe: catchRetry# with a 1-void PAP right branch.
+owner_goal = "goal0005"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "StmCatchRetryPap.entry"
