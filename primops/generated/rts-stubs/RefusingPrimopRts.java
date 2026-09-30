@@ -312,8 +312,6 @@ public final class RefusingPrimopRts {
     s.add("makeStablePtr#");
     s.add("deRefStablePtr#");
     s.add("eqStablePtr#");
-    s.add("makeStableName#");
-    s.add("stableNameToInt#");
     s.add("compactNew#");
     s.add("compactResize#");
     s.add("compactContains#");

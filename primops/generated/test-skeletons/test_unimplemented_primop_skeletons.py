@@ -310,8 +310,6 @@ UNIMPLEMENTED = [
     "makeStablePtr#",
     "deRefStablePtr#",
     "eqStablePtr#",
-    "makeStableName#",
-    "stableNameToInt#",
     "compactNew#",
     "compactResize#",
     "compactContains#",
@@ -397,7 +395,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 380)
+        self.assertEqual(len(UNIMPLEMENTED), 378)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2184,18 +2182,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_eqStablePtr_(self) -> None:
         self.fail(
             'primop eqStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_makeStableName_(self) -> None:
-        self.fail(
-            'primop makeStableName# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_stableNameToInt_(self) -> None:
-        self.fail(
-            'primop stableNameToInt# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
