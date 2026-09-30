@@ -223,9 +223,11 @@ class PrimopTableTests(unittest.TestCase):
             .splitlines()
             if ln.strip()
         ]
-        self.assertEqual(len(names), gen.IMPLEMENTED_COUNT)
-        self.assertEqual(len(names), 385)
-        self.assertEqual(len(set(names)), 385)
+        # D1 (SG4-4): the expectation is derived from the baseline plus
+        # family claims, never a per-WP literal.
+        expected = gen.IMPLEMENTED_COUNT
+        self.assertEqual(len(names), expected)
+        self.assertEqual(len(set(names)), expected)
 
 
 if __name__ == "__main__":

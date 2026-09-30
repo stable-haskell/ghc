@@ -25,6 +25,9 @@ PIN_PATH = ROOT / "primops" / "PIN.json"
 TARGET_DEFINED_PATH = ROOT / "primops" / "target_defined.json"
 IMPLEMENTED_NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
 GENERATED = ROOT / "primops" / "generated"
+BASELINE_PATH = ROOT / "primops" / "baseline" / "spec-inventory.txt"
+FAMILIES_DIR = ROOT / "primops" / "families"
+TABLE_JSONL_PATH = GENERATED / "table.jsonl"
 
 # Top-level genprimopcode tokens we recognise. Anything else fails closed
 # so a future ``#if``-introduced directive cannot be silently skipped.
@@ -617,10 +620,6 @@ def stg_call_arity(
     return ops + [normalize_rep(fn_ops[0])], list(fn_res)
 
 
-# Distinct names in Primops.java / implemented-names.txt (W1.4 = 375 + STM family (7)).
-IMPLEMENTED_COUNT = 385
-
-
 def is_vector_row(vector: str) -> bool:
     """True for unexpanded SIMD/vector table rows (share external names with Array).
 
@@ -630,6 +629,167 @@ def is_vector_row(vector: str) -> bool:
     """
     return bool(vector) and vector not in ("[]",)
 
+
+def overlay_implemented(name: str, vector: str, implemented: set[str]) -> bool:
+    """R4-overlay rule, single definition (D5/SG3-12).
+
+    A table row is implemented iff its external name is in the implemented
+    set AND the row is scalar: vector ByteArray rows share external names
+    with Array# index/read/write and must never inherit the flag (AR-6).
+    """
+    return name in implemented and not is_vector_row(vector)
+
+
+def load_baseline_names(path: Path = BASELINE_PATH) -> frozenset[str]:
+    """Strict baseline-name load (D1/D12): sorted unique 5-field rows.
+
+    Shapes are the guard's job
+    (``tests/primops/test_spec_baseline_guard.py``); this is the name set
+    the D1 count derives from. Any malformation fails closed: a corrupt
+    baseline must never yield a quiet count.
+    """
+    if not path.is_file():
+        die(f"missing Spec baseline {path}")
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        die(f"Spec baseline {path} is not UTF-8")
+        raise AssertionError("unreachable")
+    if not text.endswith("\n") or text.startswith("\n"):
+        die(f"Spec baseline {path}: must be newline-terminated non-empty lines")
+    names: list[str] = []
+    prev: str | None = None
+    for line in text.splitlines():
+        fields = line.split("|")
+        if len(fields) != 5 or not fields[0]:
+            die(f"Spec baseline {path}: bad row shape: {line!r}")
+        if prev is not None and not prev < fields[0]:
+            die(f"Spec baseline {path}: not strictly sorted at {fields[0]!r}")
+        prev = fields[0]
+        names.append(fields[0])
+    if not names:
+        die(f"Spec baseline {path}: empty inventory")
+    return frozenset(names)
+
+
+def _no_dup_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """``json`` object hook that fails closed on duplicate keys (SG16-1)."""
+    out: dict[str, object] = {}
+    for key, value in pairs:
+        if key in out:
+            die(f"duplicate key {key!r} in family file JSON")
+        out[key] = value
+    return out
+
+
+def family_claimed_names(
+    table_path: Path = TABLE_JSONL_PATH,
+    families_dir: Path = FAMILIES_DIR,
+) -> frozenset[str]:
+    """External names claimed by the family JSONs (D1 count input).
+
+    Mirrors ``scripts/spec_gen.py`` ``build_inventory`` NAME logic only:
+    claims are keyed by ``internal_name`` and external names derive via
+    ``table.jsonl``. Unknown internals (SG16-2), vector-row claims (SG16-3),
+    duplicate internals across files and duplicate external names (SG16-1)
+    all fail closed. Shapes, arity and flags are spec_gen/A1's job and are
+    deliberately out of scope here; the A1 gate asserts this set equals
+    ``spec_gen.check``'s emission, so the two cannot silently diverge.
+    """
+    if not table_path.is_file():
+        die(f"missing table {table_path}")
+    internal_to_name: dict[str, str] = {}
+    internal_to_vector: dict[str, str] = {}
+    for lineno, line in enumerate(
+        table_path.read_text(encoding="utf-8").splitlines(), 1
+    ):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            die(f"{table_path}:{lineno}: invalid JSON: {exc}")
+            raise AssertionError("unreachable")
+        if not isinstance(row, dict):
+            die(f"{table_path}:{lineno}: row is not an object")
+        internal = row.get("internal_name")
+        name = row.get("name")
+        vector = row.get("vector")
+        if not isinstance(internal, str) or not internal:
+            die(f"{table_path}:{lineno}: bad internal_name")
+        if internal in internal_to_name:
+            die(f"{table_path}:{lineno}: duplicate internal_name {internal!r}")
+        if not isinstance(name, str) or not name:
+            die(f"{table_path}:{lineno}: bad name for {internal!r}")
+        if not isinstance(vector, str):
+            die(f"{table_path}:{lineno}: bad vector for {internal!r}")
+        internal_to_name[internal] = name
+        internal_to_vector[internal] = vector
+    if not internal_to_name:
+        die(f"{table_path}: empty table")
+    if not families_dir.is_dir():
+        die(f"missing families dir {families_dir}")
+    files = sorted(families_dir.glob("*.json"))
+    if not files:
+        die(f"no family files in {families_dir}")
+    seen: dict[str, str] = {}
+    externals: list[str] = []
+    for fam_path in files:
+        try:
+            doc = json.loads(
+                fam_path.read_text(encoding="utf-8"),
+                object_pairs_hook=_no_dup_object,
+            )
+        except json.JSONDecodeError as exc:
+            die(f"{fam_path}: invalid JSON: {exc}")
+            raise AssertionError("unreachable")
+        if not isinstance(doc, dict):
+            die(f"{fam_path}: top level is not an object")
+        claims = doc.get("claims")
+        if not isinstance(claims, dict) or not claims:
+            die(f"{fam_path}: claims is not a non-empty object")
+        for internal in claims:
+            if not isinstance(internal, str) or not internal:
+                die(f"{fam_path}: bad claim key {internal!r}")
+            if internal in seen:
+                die(
+                    f"duplicate internal_name {internal!r}: "
+                    f"{seen[internal]} and {fam_path.name} (SG16-1)"
+                )
+            seen[internal] = fam_path.name
+            if internal not in internal_to_name:
+                die(
+                    f"{fam_path.name}: unknown internal_name "
+                    f"{internal!r} (SG16-2)"
+                )
+            if is_vector_row(internal_to_vector[internal]):
+                die(
+                    f"{fam_path.name}: vector-row claim "
+                    f"{internal!r} (SG16-3)"
+                )
+            externals.append(internal_to_name[internal])
+    if len(set(externals)) != len(externals):
+        dupes = sorted({n for n in externals if externals.count(n) > 1})
+        die(f"duplicate external names in claims: {dupes[:5]} (SG16-1)")
+    return frozenset(externals)
+
+
+def derived_implemented_count() -> int:
+    """D1 inventory count: |baseline| + |family-claimed names outside it|.
+
+    Single definition replacing every ``IMPLEMENTED_COUNT`` / ``385`` /
+    ``PIN_COUNT`` literal: a family WP adds rows by claiming them, and the
+    count follows the claims. Never edited per WP; the baseline half moves
+    only with the baseline file at review tags (D12).
+    """
+    baseline = load_baseline_names()
+    return len(baseline) + len(family_claimed_names() - baseline)
+
+
+# D1 (SG4-4): the implemented count is DERIVED from the ratified baseline
+# plus family-file claims, never pinned per WP. Former literal: 385.
+IMPLEMENTED_COUNT = derived_implemented_count()
 
 def extract_type_and_attrs(body_lines: list[str]) -> tuple[str, str, dict[str, str]]:
     """Return (category_maybe_empty, type_sig, attrs) from a primop block body."""
@@ -783,8 +943,8 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
                 # Scalar rows only: vector ByteArray rows share external names
                 # with Array# index/read/write (AR-6 / TA-4). Do not mark
                 # Vec{Index,Read,Write}ByteArrayOp target_defined by name.
-                target_defined=(name in target_defined and not is_vector_row(vector)),
-                implemented=(name in implemented and not is_vector_row(vector)),
+                target_defined=overlay_implemented(name, vector, target_defined),
+                implemented=overlay_implemented(name, vector, implemented),
                 vector=vector,
                 type_sig=type_sig,
             )

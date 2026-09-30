@@ -96,12 +96,19 @@ def check_mapping(table_path: Path) -> None:
             arity_mismatches.append(f"{name}: implemented flag false in table")
     if arity_mismatches:
         die("arity/mapping mismatches:\n  " + "\n  ".join(arity_mismatches[:20]))
-    # Exactly IMPLEMENTED_COUNT distinct implemented names flagged in the table.
-    flagged = {r["name"] for r in rows if r["implemented"]}
-    if flagged != names:
+    # D5/SG3-12: the committed flags must equal the live-overlay derivation
+    # (implemented names routed through overlay_implemented per row), not
+    # merely agree as sets with the names file.
+    committed = {r["name"] for r in rows if r["implemented"]}
+    overlaid: set[str] = set()
+    for r in rows:
+        if gen.overlay_implemented(r["name"], r.get("vector") or "[]", names):
+            overlaid.add(r["name"])
+    if committed != overlaid:
         die(
-            "implemented flags disagree with implemented-names.txt: "
-            f"extra={sorted(flagged - names)[:5]} missing={sorted(names - flagged)[:5]}"
+            "committed table flags disagree with the live overlay: "
+            f"extra={sorted(committed - overlaid)[:5]} "
+            f"missing={sorted(overlaid - committed)[:5]}"
         )
     # AR-6: vector ByteArray rows must never inherit the Array name flag.
     vector_impl = [
