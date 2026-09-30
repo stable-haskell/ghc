@@ -215,8 +215,10 @@ public final class Thunk implements Blocker {
 
   /**
    * Publish {@code value} as the thunk's result. Caller must be the claim
-   * owner. Payload is written plain; state is release-published as
-   * {@link #INDIRECTION}; waiters are woken exactly once.
+   * owner, except that the linker publishes unclaimed factory link holders
+   * (RTS-owned factory per XR-6). Payload is written plain; state is
+   * release-published as {@link #INDIRECTION}; waiters are woken exactly
+   * once.
    */
   public void publish(Object value) {
     payload = value;

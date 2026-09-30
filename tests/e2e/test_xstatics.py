@@ -572,6 +572,15 @@ class StrictFieldCycle(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "11\n")
 
+    def test_q10_jvm_O1_recorded_loop(self) -> None:
+        """Recorded (XC-8): JVM -O1 raises <<loop>> (rc 1), matching native. Parity pin."""
+        with tempfile.TemporaryDirectory() as tmp:
+            c, jar, docs = compile_program(Path(tmp), [FIXTURES / "Q10" / "D.hs", FIXTURES / "Q10" / "E.hs"], "-O1")
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = launch(jar, "E.entry", "5")
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("<<loop>>", r.stderr)
+
 
 class MultiMemberCycle(unittest.TestCase):
     def test_q11_native_differential(self) -> None:
