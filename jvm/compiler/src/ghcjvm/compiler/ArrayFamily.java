@@ -44,6 +44,8 @@ public final class ArrayFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
   private static final MethodTypeDesc MT_ARRAY_CAX =
       MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
+  private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -103,6 +105,10 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
     };
     // casArray#: arr, ix, old, new, State# → (# State#, Int#, a #)
+    // XS-OD-4: the success check resolves published link holders on both
+    // sides first (the shared Thunk.derefLinkHolder helper), matching the
+    // holder-transparent swap in HsArray.compareAndExchange. Shared by
+    // casSmallArray#.
     Primops.Emitter casArr = (cb, a, r) -> {
       Label ok = cb.newLabel();
       Label done = cb.newLabel();
@@ -113,7 +119,9 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.aload(a[3]);
       cb.invokevirtual(CD_HS_ARRAY, "compareAndExchange", MT_ARRAY_CAX);
       cb.dup();
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.aload(a[2]);
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.if_acmpeq(ok);
       cb.lconst_1();
       cb.lstore(r[0]);

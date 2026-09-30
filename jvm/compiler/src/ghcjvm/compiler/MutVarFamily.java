@@ -69,6 +69,9 @@ public final class MutVarFamily implements PrimopFamilySpi {
 
     // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
     // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
+    // XS-OD-4: the success check resolves published link holders on both
+    // sides first (the shared Thunk.derefLinkHolder helper), matching the
+    // holder-transparent swap in MutVar.compareAndExchange.
     out.put("casMutVar#", (cb, a, r) -> {
       Label ok = cb.newLabel();
       Label done = cb.newLabel();
@@ -79,7 +82,9 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
       // stack: prev
       cb.dup(); // prev, prev
-      cb.aload(a[1]); // prev, prev, expect
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
+      cb.aload(a[1]); // prev, deref(prev), expect
+      cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.if_acmpeq(ok);
       // fail: flag=1, result=prev
       cb.lconst_1();
