@@ -37,14 +37,16 @@ import java.util.concurrent.TimeUnit;
  * {@code '\0'}. Reads past the terminator are refused; GHC would read
  * adjacent object bytes there, which this runtime cannot observe honestly.
  *
- * <p>The linked {@code GHC.CString} module is a test double: verified module
- * bytecode cannot name {@code ghcjvm.rts.Addr} (the loader allowlist, proved
- * by {@code h2a-link-addr-reference-rejected}), so generated code cannot call
- * the RTS ops until a later work package adds an allowlisted entry point and
- * the primop Spec rows. The double keeps the real shape (arity 1, {@code
- * [addr] -> [lifted]}) and threads the literal; this check then runs the
- * exact GHC unpack loop against the linked literal and compares with the
- * committed native outputs at -O0 and -O1.
+ * <p>The linked {@code GHC.CString} module is a test double: HELLO-PLUSADDR-RECUT
+ * allowlisted {@code ghcjvm.rts.Addr} (proved by {@code
+ * h2a-link-addr-reference-accepted}), so generated code can call the RTS
+ * plus op through the primop Spec row. A module class naming the
+ * still-disallowed {@code ghcjvm.rts.NativeSegment} stays rejected (proved
+ * by {@code h2a-link-nativesegment-reference-rejected}). The double keeps
+ * the real shape (arity 1, {@code [addr] -> [lifted]}) and threads the
+ * literal; this check then runs the exact GHC unpack loop against the
+ * linked literal and compares with the committed native outputs at -O0
+ * and -O1.
  */
 public final class H2aCStringCheck {
   private H2aCStringCheck() {}
@@ -198,10 +200,12 @@ public final class H2aCStringCheck {
   /**
    * A static address is its owner plus the token offset: every byte consumer
    * observes the suffix {@code [token, len)}, as native {@code write(2)}
-   * from {@code plusAddr# lit n#} writes the suffix. The positive write
-   * runs in a child {@link FdWriteProbe} so the captured bytes cannot
-   * pollute this check's stdout line count; the refusal paths throw before
-   * any byte is written, so they run in-process.
+   * from {@code plusAddr# lit n#} writes the suffix. H2F-1: a write may
+   * include the NUL terminator (count == suffix length + 1 emits {@code
+   * 0x00} as the last byte); one past the terminator refuses. The
+   * positive writes run in a child {@link FdWriteProbe} so the captured
+   * bytes cannot pollute this check's stdout line count; the refusal paths
+   * throw before any byte is written, so they run in-process.
    */
   private static void staticOffset() {
     Addr hello = Addr.staticBytes(L_OFFSET);
@@ -214,7 +218,8 @@ public final class H2aCStringCheck {
     expectRefused(
         () -> hello.plus(L_OFFSET.length + 1).staticPayload(), "h2a-static-payload-past-end-refused");
     fdWriteSuffix();
-    expectRefused(() -> FdWrite.write(1, hello.plus(3), 3), "h2a-fdwrite-count-past-suffix-refused");
+    fdWriteTerminator();
+    expectRefused(() -> FdWrite.write(1, hello.plus(3), 4), "h2a-fdwrite-one-past-terminator-refused");
     expectRefused(() -> FdWrite.write(1, hello.plus(-1), 1), "h2a-fdwrite-negative-token-refused");
     try {
       long n = FdWrite.write(1, hello.plus(L_OFFSET.length), 0);
@@ -222,8 +227,10 @@ public final class H2aCStringCheck {
     } catch (Throwable t) {
       check("h2a-fdwrite-empty-suffix-zero-count", false, t.toString());
     }
+    fdWriteTokenAtEndTerminator();
     expectRefused(
-        () -> FdWrite.write(1, hello.plus(L_OFFSET.length), 1), "h2a-fdwrite-token-at-end-count-refused");
+        () -> FdWrite.write(1, hello.plus(L_OFFSET.length), 2),
+        "h2a-fdwrite-token-at-end-one-past-terminator-refused");
   }
 
   /** Writes 2 bytes from {@code plusAddr# "hello"# 3#} in a child; expects exactly {@code "lo"}. */
@@ -244,6 +251,57 @@ public final class H2aCStringCheck {
       byte[] out = p.getInputStream().readAllBytes();
       byte[] err = p.getErrorStream().readAllBytes();
       check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {'l', 'o'}),
+          "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
+              + new String(err, StandardCharsets.UTF_8));
+    } catch (Throwable t) {
+      check(name, false, t.toString());
+    }
+  }
+
+  /** Writes 3 bytes from {@code plusAddr# "hello"# 3#} in a child; expects exactly {@code "lo\0"}. */
+  private static void fdWriteTerminator() {
+    String name = "h2a-fdwrite-terminator-write";
+    try {
+      String javaBin = System.getProperty("java.home") + "/bin/java";
+      String cp = System.getProperty("java.class.path");
+      String hex = HexFormat.of().formatHex(L_OFFSET);
+      Process p =
+          new ProcessBuilder(javaBin, "-cp", cp, "ghcjvm.rts.FdWriteProbe", hex, "3", "3").start();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      if (!exited) {
+        p.destroyForcibly();
+        check(name, false, "probe timed out after 60s");
+        return;
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      byte[] err = p.getErrorStream().readAllBytes();
+      check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {'l', 'o', 0}),
+          "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
+              + new String(err, StandardCharsets.UTF_8));
+    } catch (Throwable t) {
+      check(name, false, t.toString());
+    }
+  }
+
+  /** Writes 1 byte from {@code plusAddr# "hello"# 5#} in a child; expects exactly {@code "\0"}. */
+  private static void fdWriteTokenAtEndTerminator() {
+    String name = "h2a-fdwrite-token-at-end-terminator-write";
+    try {
+      String javaBin = System.getProperty("java.home") + "/bin/java";
+      String cp = System.getProperty("java.class.path");
+      String hex = HexFormat.of().formatHex(L_OFFSET);
+      String token = String.valueOf(L_OFFSET.length);
+      Process p =
+          new ProcessBuilder(javaBin, "-cp", cp, "ghcjvm.rts.FdWriteProbe", hex, token, "1").start();
+      boolean exited = p.waitFor(60, TimeUnit.SECONDS);
+      if (!exited) {
+        p.destroyForcibly();
+        check(name, false, "probe timed out after 60s");
+        return;
+      }
+      byte[] out = p.getInputStream().readAllBytes();
+      byte[] err = p.getErrorStream().readAllBytes();
+      check(name, p.exitValue() == 0 && Arrays.equals(out, new byte[] {0}),
           "rc=" + p.exitValue() + " out=" + Arrays.toString(out) + " err="
               + new String(err, StandardCharsets.UTF_8));
     } catch (Throwable t) {
@@ -322,11 +380,12 @@ public final class H2aCStringCheck {
 
   /**
    * The GHC.CString module: the entry block just returns (the argument is
-   * already the result register). With {@code addrRef} the block first casts
-   * the argument to {@code Addr}, which strict linking must reject: verified
-   * module bytecode cannot name {@code ghcjvm.rts.Addr}.
+   * already the result register). With a non-null {@code refClass} the block
+   * first casts the argument to that runtime class (binary name, e.g.
+   * {@code ghcjvm.rts.Addr}), which strict linking accepts only when the
+   * loader allowlists it.
    */
-  private static byte[] cstringClass(boolean addrRef) {
+  private static byte[] cstringClass(String refClass) {
     ClassDesc self = ClassDesc.ofInternalName("hs/ghc-prim/GHC/CString");
     return ClassFile.of().build(self, clb -> {
       clb.withSuperclass(CD_CODE);
@@ -345,12 +404,12 @@ public final class H2aCStringCheck {
         cb.return_();
       });
       clb.withMethodBody("run", MT_RUN, ClassFile.ACC_PUBLIC, cb -> {
-        if (addrRef) {
+        if (refClass != null) {
           cb.aload(2);
           cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
           cb.iconst_0();
           cb.aaload();
-          cb.checkcast(ClassDesc.of("ghcjvm.rts.Addr"));
+          cb.checkcast(ClassDesc.of(refClass));
           cb.pop();
         }
         cb.ldc(2);
@@ -387,7 +446,7 @@ public final class H2aCStringCheck {
     return Map.of("id", bindingId, "refs", List.of(), "kind", "addr", "bytes", HexFormat.of().formatHex(bytes));
   }
 
-  private static Map<String, byte[]> jarFor(byte[] lit, int importArity, boolean addrRef) {
+  private static Map<String, byte[]> jarFor(byte[] lit, int importArity, String refClass) {
     Map<String, Object> unpackId = id("ghc-prim", "GHC.CString", "unpackCString#");
     Map<String, Object> tyconId = id("ghc-prim", "GHC.CString", "$trCString");
     Map<String, Object> mainId = id("main", "Main", "main");
@@ -400,7 +459,7 @@ public final class H2aCStringCheck {
     Map<String, Object> imp = Map.of("id", unpackId, "arity", importArity, "arg_reps",
         importArity == 1 ? List.of("addr") : List.of("addr", "addr"), "result_reps", List.of("lifted"));
     Map<String, byte[]> jar = new java.util.HashMap<>();
-    jar.put("hs/ghc-prim/GHC/CString.class", cstringClass(addrRef));
+    jar.put("hs/ghc-prim/GHC/CString.class", cstringClass(refClass));
     jar.put("hs/ghc-prim/GHC/CString.link.json",
         manifest("ghc-prim", "GHC.CString", "hs/ghc-prim/GHC/CString", List.of(unpack, addrBinding(tyconId, L_TYCON)),
             List.of(), List.of(Map.of("id", tyconId, "kind", "addr"))));
@@ -419,8 +478,9 @@ public final class H2aCStringCheck {
   /**
    * Strict-links Main against the GHC.CString double for each literal, runs
    * the entry, and returns the three linked literal addresses. Also proves
-   * the link refuses a tampered library import and a module class that names
-   * {@code ghcjvm.rts.Addr}.
+   * the link refuses a tampered library import, accepts a module class that
+   * names the allowlisted {@code ghcjvm.rts.Addr}, and refuses one that
+   * names the still-disallowed {@code ghcjvm.rts.NativeSegment}.
    */
   private static List<Addr> strictLink() throws Exception {
     List<Addr> linked = new ArrayList<>();
@@ -428,7 +488,7 @@ public final class H2aCStringCheck {
     for (int i = 0; i < lits.length; i++) {
       byte[] lit = lits[i];
       String label = LABELS[i];
-      Info entry = new Linker(jarFor(lit, 1, false)).link("Main", "main", 0, List.of(), List.of("lifted"));
+      Info entry = new Linker(jarFor(lit, 1, null)).link("Main", "main", 0, List.of(), List.of("lifted"));
       check("h2a-link-entry-" + label, entry != null, "no entry");
       Scheduler sched = new Scheduler(1);
       Fiber f = sched.newFiber(0);
@@ -455,7 +515,7 @@ public final class H2aCStringCheck {
       check("h2a-link-library-static-" + label, unpack != null && tycon, "tycon static");
     }
     try {
-      new Linker(jarFor(L_HELLO, 2, false)).link("Main", "main", 0, List.of(), List.of("lifted"));
+      new Linker(jarFor(L_HELLO, 2, null)).link("Main", "main", 0, List.of(), List.of("lifted"));
       check("h2a-link-arity-mismatch-refused", false, "linked");
     } catch (Linker.Refused e) {
       check("h2a-link-arity-mismatch-refused",
@@ -463,11 +523,19 @@ public final class H2aCStringCheck {
           String.valueOf(e.getMessage()));
     }
     try {
-      new Linker(jarFor(L_HELLO, 1, true)).link("Main", "main", 0, List.of(), List.of("lifted"));
-      check("h2a-link-addr-reference-rejected", false, "linked");
+      Info addrEntry =
+          new Linker(jarFor(L_HELLO, 1, "ghcjvm.rts.Addr")).link("Main", "main", 0, List.of(), List.of("lifted"));
+      check("h2a-link-addr-reference-accepted", addrEntry != null, "no entry");
+    } catch (Exception e) {
+      check("h2a-link-addr-reference-accepted", false, String.valueOf(e.getMessage()));
+    }
+    try {
+      new Linker(jarFor(L_HELLO, 1, "ghcjvm.rts.NativeSegment")).link("Main", "main", 0, List.of(), List.of("lifted"));
+      check("h2a-link-nativesegment-reference-rejected", false, "linked");
     } catch (Loader.Rejected e) {
-      check("h2a-link-addr-reference-rejected",
-          e.getMessage() != null && e.getMessage().contains("ghcjvm/rts/Addr"), String.valueOf(e.getMessage()));
+      check("h2a-link-nativesegment-reference-rejected",
+          e.getMessage() != null && e.getMessage().contains("ghcjvm/rts/NativeSegment"),
+          String.valueOf(e.getMessage()));
     }
     return linked;
   }

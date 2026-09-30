@@ -11,7 +11,7 @@
         "-O0",
         "{modules}"
       ],
-      "diagnostic": "N06AddrPlus.entry is refused: primop plusAddr# is not supported",
+      "diagnostic": "N06AddrPlus.entry is refused: primop minusAddr# is not supported",
       "phase": "link",
       "status": 5,
       "tool": "build"
@@ -27,7 +27,7 @@
         "-O1",
         "{modules}"
       ],
-      "diagnostic": "N06AddrPlus.entry is refused: primop plusAddr# is not supported",
+      "diagnostic": "N06AddrPlus.entry is refused: primop minusAddr# is not supported",
       "phase": "link",
       "status": 5,
       "tool": "build"

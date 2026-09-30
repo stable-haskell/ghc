@@ -613,6 +613,10 @@ public final class Primops {
     // throws. Post-S2b cut (TAGTOENUM-FIX TC-R1): the emitter and handler
     // live on TagToEnumFamily; the Spec shape stays here.
     registerTagToEnumFamily();
+    // HELLO-PLUSADDR-RECUT (census rank 2, post-S2b): pure Addr#+Int#->Addr#
+    // over the ordinary lane ABI (reference, word) -> reference; the
+    // emitter lives in AddrAddFamily and calls ghcjvm.rts.Addr.plus.
+    registerPlusAddrFamily();
   }
 
   /**
@@ -1183,5 +1187,22 @@ public final class Primops {
     Map<String, Emitter> e = new TagToEnumFamily().emitters();
     SPECS.put("tagToEnum#", new Spec(1, 1,
         List.of(Rep.INT), List.of(Rep.LIFTED), need(e, "tagToEnum#")));
+  }
+
+  /**
+   * HELLO {@code plusAddr#} ({@code Addr# -> Int# -> Addr#}, saturated shape
+   * (2, 1)): adds the signed byte offset to the address via
+   * {@link ghcjvm.rts.Addr#plus(long)} (emitter in {@link AddrAddFamily}).
+   * Pure, no park, no control effect, so the ordinary emitter path applies
+   * (no Codegen-owned dispatch): the reference-lane operand is the
+   * {@code Addr} object, the word lane the offset. Pure and native
+   * profiles add with wraparound {@code long} arithmetic, matching native
+   * address arithmetic bit for bit; static-profile operands move the token
+   * offset within the same owner (H2a).
+   */
+  private static void registerPlusAddrFamily() {
+    Map<String, Emitter> e = new AddrAddFamily().emitters();
+    SPECS.put("plusAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR), need(e, "plusAddr#")));
   }
 }

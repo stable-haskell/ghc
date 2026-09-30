@@ -161,7 +161,6 @@ UNIMPLEMENTED = [
     "fetchNandIntArray#",
     "fetchOrIntArray#",
     "fetchXorIntArray#",
-    "plusAddr#",
     "minusAddr#",
     "remAddr#",
     "addr2Int#",
@@ -1289,12 +1288,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_fetchXorIntArray_(self) -> None:
         self.fail(
             'primop fetchXorIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_plusAddr_(self) -> None:
-        self.fail(
-            'primop plusAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

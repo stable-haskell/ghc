@@ -1551,7 +1551,9 @@ public final class CompilerAbiCheck {
           e.getMessage() != null && e.getMessage().contains("STATIC"), e.getMessage());
     }
     try {
-      FdWrite.write(1, Addr.staticBytes(new byte[] {1, 2, 3}), 4);
+      // H2F-1: count 4 over a 3-byte suffix is the terminator write (allowed);
+      // one past the terminator (5) refuses.
+      FdWrite.write(1, Addr.staticBytes(new byte[] {1, 2, 3}), 5);
       check("H1: count past payload is a loud fault", false, "wrote");
     } catch (IllegalStateException e) {
       check("H1: count past payload is a loud fault",

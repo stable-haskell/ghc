@@ -310,7 +310,11 @@ NORMATIVE_DOCS = {
     # 2026-09-27: §14 Revision 8 updates only the N06AddrPlus and N06AddrString
     # -O0 EXPECT diagnostics (OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27).
     # Was 0f23e7580a232174.
-    "docs/testing/GOAL-0005-FREEZE.md": "5d6801e938b3bd03",
+    # 2026-09-30: §14 Revision 9 updates only the N06AddrPlus EXPECT
+    # diagnostic plusAddr# -> minusAddr# at both levels
+    # (OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27 via ADDR-RECUTS-2026-09-30).
+    # Was 5d6801e938b3bd03.
+    "docs/testing/GOAL-0005-FREEZE.md": "2d93fea600ac96b8",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.
