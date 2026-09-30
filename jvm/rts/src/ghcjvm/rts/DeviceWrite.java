@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.util.Arrays;
 
 /**
@@ -13,46 +14,51 @@ import java.util.Arrays;
  * <p>Copies {@code count} bytes to {@link FileDescriptor#out} when the file
  * descriptor is 1, or to {@link FileDescriptor#err} when it is 2. Never
  * {@code System.out}/{@code System.err}. Never {@code java.nio.charset}.
- * The write goes through a {@link FileOutputStream}, one byte per host
- * call: a stream reports no accepted count, and one byte is the only
- * chunk that is all-or-nothing on a nonblocking fd, so the first
- * refused byte yields the exact short count C reports for the same
- * buffer (a bulk chunk could be half-accepted with no way to tell how
- * much landed). The call returns the accepted byte count -- all of
- * {@code count}, or a short count when the host took a prefix (a
- * nonblocking pipe with room for some but not all bytes), exactly
- * like C. A short count preserves errno, matching C;
- * returning -1 there would make the Haskell retry layer re-send the
- * accepted prefix. Only when the host accepts nothing on a
- * nonblocking-full pipe does the call return -1, with EAGAIN, and the
- * Haskell layer ({@code throwErrnoIfMinus1RetryMayBlock}) waits and
- * retries. A descriptor other than 1 or 2 -- including fd 0, where a
- * native write may succeed when the descriptor is writable -- returns -1
- * with {@link DeviceErrno#EBADF}. A host {@link IOException} returns -1
- * with the platform errno for the failure ({@link #errnoFor}: broken pipe
- * is EPIPE, which GHC's silent-exit rule for stdout requires; anything
- * unrecognized is EIO, never EPIPE), never a blanket EBADF. A successful
- * call preserves the device errno, matching C. An address that is neither
- * STATIC nor NATIVE, or a count past the payload/segment, is a loud
- * fault. A write that would block the host thread (full blocking pipe)
- * is a version-3 boundary: Hello writes less than pipe capacity.
+ * The write goes through a {@link FileChannel}, one
+ * {@code FileChannel.write} per call on the shared never-interrupted
+ * worker thread ({@link DeviceWorker}): one host {@code write(2)} that
+ * reports what the host accepted, so the call returns the accepted byte
+ * count -- all of {@code count}, or a short count when the host took a
+ * prefix (a nonblocking pipe with room for some but not all bytes),
+ * exactly like C, and a write of at most PIPE_BUF bytes with too little
+ * room fails atomically with -1/EAGAIN and nothing written (DV5-1). A
+ * short count preserves errno, matching C; returning -1 there would make
+ * the Haskell retry layer re-send the accepted prefix. Only when the host
+ * accepts nothing on a nonblocking-full pipe does the call return -1, with
+ * EAGAIN, and the Haskell layer ({@code throwErrnoIfMinus1RetryMayBlock})
+ * waits and retries. A descriptor other than 1 or 2 -- including fd 0,
+ * where a native write may succeed when the descriptor is writable --
+ * returns -1 with {@link DeviceErrno#EBADF}. A host {@link IOException}
+ * returns -1 with the platform errno for the failure ({@link #errnoFor}:
+ * broken pipe is EPIPE, which GHC's silent-exit rule for stdout requires;
+ * anything unrecognized is EIO, never EPIPE), never a blanket EBADF. A
+ * successful call preserves the device errno, matching C. An address that
+ * is neither STATIC nor NATIVE, or a count past the payload/segment, is a
+ * loud fault. A write that would block the host thread (full blocking
+ * pipe) is a version-3 boundary: Hello writes less than pipe capacity.
  *
- * <p>Stream writes never consult the host thread's interrupt flag: a
- * set flag neither fails them nor closes the stream, so the write
- * touches no interrupt API, needs no clear-and-restore dance around
- * the monitor (DV3F2-1, DV3F3-1), and lets the flag pass through
- * untouched. No window of this call can lose the fd (the old
- * channel-based write closed the channel, and with it the fd for the
- * whole process, when the flag was set).
+ * <p>The channel write runs on the worker, never on the caller, so a set
+ * interrupt flag on the calling thread neither fails the write nor closes
+ * the channel: the call touches no interrupt API, needs no
+ * clear-and-restore dance around the monitor (DV3F2-1, DV3F3-1), and lets
+ * the flag pass through untouched. No window of this call can lose the fd
+ * (the old in-place channel write closed the channel, and with it the fd
+ * for the whole process, when the flag was set).
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
 
-  /** One stream on fd 1. Never closed: closing it would close the descriptor. */
-  private static final FileOutputStream OUT = new FileOutputStream(FileDescriptor.out);
+  /** One channel on fd 1. Never closed: closing it would close the descriptor. */
+  private static final FileChannel OUT = new FileOutputStream(FileDescriptor.out).getChannel();
 
-  /** One stream on fd 2. Never closed: closing it would close the descriptor. */
-  private static final FileOutputStream ERR = new FileOutputStream(FileDescriptor.err);
+  /** One channel on fd 2. Never closed: closing it would close the descriptor. */
+  private static final FileChannel ERR = new FileOutputStream(FileDescriptor.err).getChannel();
+
+  /** Serializes whole fd-1 calls; a waiter behind a blocking pipe shows BLOCKED. */
+  private static final Object OUT_LOCK = new Object();
+
+  /** Serializes whole fd-2 calls; a waiter behind a blocking pipe shows BLOCKED. */
+  private static final Object ERR_LOCK = new Object();
 
   /**
    * @param fd file descriptor; 1 writes stdout, 2 writes stderr
@@ -75,34 +81,32 @@ public final class DeviceWrite {
       // errno preserved. No syscall is needed (and none is made).
       return 0L;
     }
-    FileOutputStream dst = fd == 1L ? OUT : ERR;
-    int written = 0;
-    // Stream writes ignore the host flag (see the class note), so there
+    FileChannel dst = fd == 1L ? OUT : ERR;
+    Object lock = fd == 1L ? OUT_LOCK : ERR_LOCK;
+    // The channel write runs on the worker (see the class note), so there
     // is no flag dance here: not before entry, not inside the monitor.
-    // Bytes go out one at a time, and one byte is all-or-nothing, so
-    // the first refused byte ends the call with the exact accepted
-    // count. The monitor still serializes whole calls, so a thread
-    // arriving while another fills an undrained pipe blocks on entry
-    // (DV3F3-1) and writes once the pipe drains.
-    synchronized (dst) {
-      while (written < bytes.length) {
-        try {
-          dst.write(bytes[written]);
-        } catch (IOException ex) {
-          if (written == 0) {
-            // The host accepted nothing: C reports -1 here (EAGAIN on a
-            // nonblocking-full pipe), and the Haskell layer waits and
-            // retries.
-            DeviceErrno.set(errnoFor(ex));
-            return -1L;
-          }
-          // A prefix landed before the failure: C reports the short
-          // count with errno preserved, and the error surfaces on the
-          // next call.
-          return written;
-        }
-        written++;
-      }
+    // One FileChannel.write is one write(2), so the accepted count is
+    // exact and a short write of at most PIPE_BUF bytes stays atomic.
+    // The monitor still serializes whole calls, so a thread arriving
+    // while another fills an undrained pipe blocks on entry (DV3F3-1)
+    // and writes once the pipe drains.
+    final DeviceWorker.WriteOutcome outcome;
+    synchronized (lock) {
+      outcome = DeviceWorker.write(dst, bytes);
+    }
+    if (outcome.failure() != null) {
+      // The host accepted nothing reportable: C reports -1 here (EAGAIN
+      // on a nonblocking-full pipe, EPIPE on a broken pipe), and the
+      // Haskell layer waits and retries where it must.
+      DeviceErrno.set(errnoFor(outcome.failure()));
+      return -1L;
+    }
+    int written = outcome.written();
+    if (written == 0) {
+      // The host accepted nothing on a nonblocking-full pipe: C write(2)
+      // reports -1/EAGAIN here, and the Haskell layer waits and retries.
+      DeviceErrno.set(DeviceErrno.EAGAIN);
+      return -1L;
     }
     // Bytes accepted, all or short: C returns the count, errno preserved.
     return written;

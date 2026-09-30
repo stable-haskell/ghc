@@ -1,12 +1,13 @@
 --- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
 +++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
-@@ -75,7 +75,8 @@
+@@ -81,7 +81,8 @@
        // errno preserved. No syscall is needed (and none is made).
        return 0L;
      }
--    FileOutputStream dst = fd == 1L ? OUT : ERR;
+-    FileChannel dst = fd == 1L ? OUT : ERR;
+-    Object lock = fd == 1L ? OUT_LOCK : ERR_LOCK;
 +    // MUTANT: device-write-route-fd2 -- route fd 2 to stdout (DeviceCheck).
-+    FileOutputStream dst = fd == 1L ? OUT : OUT;
-     int written = 0;
-     // Stream writes ignore the host flag (see the class note), so there
++    FileChannel dst = fd == 1L ? OUT : OUT;
++    Object lock = fd == 1L ? OUT_LOCK : OUT_LOCK;
+     // The channel write runs on the worker (see the class note), so there
      // is no flag dance here: not before entry, not inside the monitor.
