@@ -84,3 +84,7 @@ Compress or delete after recording:
 - generated corpora reproducible from committed seed/generator.
 
 Never delete evidence merely to make a resource gate pass.
+
+## JVM class-emission envelope (Goal 0024, operator D6)
+
+- Class sharding: at most 2000 blocks per `<init>`/`run` shard (`SHARD_BLOCKS`/`RUN_SHARD_BLOCKS`, initially 2000); per-block `<init>` worst case 30 B; Stage-2 (ADR 0012 §1 shard classes) trigger at pool 60000 entries or 60000 methods. Increasing a limit requires a committed goal revision before the run, not after a breach.
