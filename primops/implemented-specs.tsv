@@ -380,6 +380,7 @@ writeWord8ArrayAsWord#	4	1
 writeWord8ArrayAsWord16#	4	1
 writeWord8ArrayAsWord32#	4	1
 writeWord8ArrayAsWord64#	4	1
+writeWord8OffAddr#	4	1
 writeWordArray#	4	1
 xor#	2	1
 xor64#	2	1

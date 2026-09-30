@@ -629,6 +629,13 @@ public final class Primops {
     // ghcjvm.rts.Addr.readWideCharOff. Lives under the current hand block
     // per D13.
     registerWideCharOffAddrFamily();
+    // WRITEWORD8 writeWord8OffAddr# (AC15 census: 9 genuine sites): Addr# +
+    // byte offset + Word8# value over the ordinary lane ABI (reference,
+    // word, word) -> void; the emitter lives on WriteWord8Family (post-S2b)
+    // and calls ghcjvm.rts.Addr.writeInt8Off (the same single-byte store;
+    // no Word8 OffAddr RTS entry point exists). Lives under the current
+    // hand block per D13.
+    registerWriteWord8OffAddrFamily();
   }
 
   /**
@@ -1254,5 +1261,27 @@ public final class Primops {
     SPECS.put("readWideCharOffAddr#", new Spec(3, 2,
         List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         need(e, "readWideCharOffAddr#")));
+  }
+
+  /**
+   * WRITEWORD8 {@code writeWord8OffAddr#} ({@code Addr# -> Int# -> Word8# ->
+   * State# s -> State# s}, saturated shape (4, 1)): stores the low 8 bits of
+   * the value at {@code base+offset} (GHC byte offset, no element scaling)
+   * by delegating to {@link ghcjvm.rts.Addr#writeInt8Off(long, byte)}. Pure
+   * straight-line lowering with no park and no control effect, so the
+   * ordinary emitter path applies (no Codegen-owned dispatch): the
+   * reference-lane operand is the {@code Addr} object, the word lanes the
+   * offset and the value, and the {@code State#} result is zero-width
+   * (elided). The emitter truncates the value lane ({@code l2i+i2b},
+   * mirroring {@code ByteArrayOps.writeWord8}'s {@code (byte) v}); pure and
+   * static addresses refuse inside {@code Addr.writeInt8Off}
+   * (target-defined). Post-S2b: the emitter lives on
+   * {@link WriteWord8Family}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerWriteWord8OffAddrFamily() {
+    Map<String, Emitter> e = new WriteWord8Family().emitters();
+    SPECS.put("writeWord8OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddr#")));
   }
 }
