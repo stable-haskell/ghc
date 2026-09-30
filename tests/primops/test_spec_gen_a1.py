@@ -36,6 +36,7 @@ FAMILIES = ROOT / "primops" / "families"
 NAMES = ROOT / "primops" / "implemented-names.txt"
 GEN = ROOT / "scripts" / "spec_gen.py"
 SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
+RTS_ROOT = ROOT / "jvm" / "rts" / "src"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import spec_gen  # noqa: E402
@@ -113,7 +114,8 @@ def run_live_probe(src_root: Path) -> dict:
         out.mkdir()
         compiled = subprocess.run(
             [javac(), "--release", "25", "-d", str(out),
-             "--source-path", str(src_root), str(root / "SpecGenProbe.java")],
+             "--source-path", str(src_root) + os.pathsep + str(RTS_ROOT),
+             str(root / "SpecGenProbe.java")],
             capture_output=True, text=True, timeout=300,
         )
         if compiled.returncode != 0:
@@ -353,18 +355,16 @@ class SpecGenA1Tests(ScratchDirs):
             spec_gen.load_families(FAMILIES), self.scratch_java()
         )
 
-    def test_java_check_fails_closed_on_live_tree(self) -> None:
-        """SG16-6 is real: the S2 classes do not exist yet, so the live
-        --java-dir check must fail (S2 flips this expectation with the
-        classes, as a reviewed change)."""
+    def test_java_check_passes_with_live_s2_classes(self) -> None:
+        """SG16-6 live arm (S2 flip, reviewed): the 12 S2 family classes
+        exist, so the live --java-dir check must pass."""
         live_dir = SRC_ROOT / "ghcjvm" / "compiler"
-        self.assertFalse((live_dir / "MVarFamily.java").is_file(), "S2 family classes already present?")
+        self.assertTrue((live_dir / "MVarFamily.java").is_file(), "S2 family classes missing?")
         proc = subprocess.run(
             [sys.executable, str(GEN), "check", "--java-dir", str(live_dir)],
             cwd=ROOT, capture_output=True, text=True, timeout=120,
         )
-        self.assertNotEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("SG16-6", proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     # SG-16 schema mutants: one single-hunk mutant per rule, each red.
     def test_mutant_duplicate_across_files(self) -> None:
@@ -524,20 +524,21 @@ class SpecGenA1Tests(ScratchDirs):
 
     def test_discrimination_live_probe_sees_primops_change(self) -> None:
         """The live arm compares against live code: a single-hunk Spec
-        change in a scratch Primops.java copy goes red."""
+        change in a scratch tree copy goes red."""
         td = tempfile.mkdtemp(prefix="specgen-src-", dir="/tmp")
         self.addCleanup(shutil.rmtree, td, True)
-        pkg = Path(td) / "ghcjvm" / "compiler"
-        pkg.mkdir(parents=True)
-        live_primops = SRC_ROOT / "ghcjvm" / "compiler" / "Primops.java"
+        # Post-S2b Primops resolves emitters from the family classes, so the
+        # scratch tree is a full live copy with one shape hunk flipped.
+        scratch = Path(td) / "src"
+        shutil.copytree(SRC_ROOT, scratch)
+        live_primops = scratch / "ghcjvm" / "compiler" / "Primops.java"
         text = live_primops.read_text(encoding="utf-8")
-        hunk = 'binary("+#", Rep.INT, CodeBuilder::ladd);'
+        hunk = 'binarySpec(intEmitters, "+#", Rep.INT);'
         self.assertIn(hunk, text)
-        mutated = text.replace(hunk, 'binary("+#", Rep.WORD, CodeBuilder::ladd);', 1)
+        mutated = text.replace(hunk, 'binarySpec(intEmitters, "+#", Rep.WORD);', 1)
         self.assertNotEqual(mutated, text)
-        (pkg / "Primops.java").write_text(mutated, encoding="utf-8")
-        shutil.copyfile(SRC_ROOT / "ghcjvm" / "compiler" / "Jstg.java", pkg / "Jstg.java")
-        live = run_live_probe(Path(td))
+        live_primops.write_text(mutated, encoding="utf-8")
+        live = run_live_probe(scratch)
         with self.assertRaises(AssertionError):
             check_digest(self.rows, live)
         with self.assertRaises(AssertionError):

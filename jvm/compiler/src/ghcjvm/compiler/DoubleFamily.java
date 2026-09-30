@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Double;
+
+import java.lang.classfile.CodeBuilder;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code double} family (SPEC-GEN S2b, R2): {@code Double#} arithmetic,
+ * comparisons (NaN compares false except under {@code /=}), conversions and
+ * bit casts. Emitters moved from {@code Primops}; {@code Primops} keeps the
+ * {@code Spec} shapes. Claims: {@code primops/families/double.json}.
+ */
+public final class DoubleFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "double";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Double#. NaN compares false except under /=.
+    out.put("+##", EmitterSupport.doubleBinary(CodeBuilder::dadd));
+    out.put("-##", EmitterSupport.doubleBinary(CodeBuilder::dsub));
+    out.put("*##", EmitterSupport.doubleBinary(CodeBuilder::dmul));
+    out.put("/##", EmitterSupport.doubleBinary(CodeBuilder::ddiv));
+    out.put("==##", EmitterSupport.doubleCompare(false, CodeBuilder::ifeq));
+    out.put("/=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifne));
+    out.put("<##", EmitterSupport.doubleCompare(true, CodeBuilder::iflt));
+    out.put("<=##", EmitterSupport.doubleCompare(true, CodeBuilder::ifle));
+    out.put(">##", EmitterSupport.doubleCompare(false, CodeBuilder::ifgt));
+    out.put(">=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifge));
+    out.put("negateDouble#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.dneg();
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
+    out.put("double2Int#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.d2l();
+      cb.lstore(r[0]);
+    });
+    // Math.sqrt is correctly rounded (its specification); fabs clears the sign bit, as C fabs does.
+    out.put("sqrtDouble#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
+    out.put("fabsDouble#", EmitterSupport.unary(cb -> {
+      cb.ldc(Long.MAX_VALUE);
+      cb.land();
+    }));
+    out.put("castDoubleToWord64#", EmitterSupport.unary(cb -> {}));
+    out.put("castWord64ToDouble#", EmitterSupport.unary(cb -> {}));
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

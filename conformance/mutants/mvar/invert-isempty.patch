@@ -1,16 +1,16 @@
---- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
-+++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
-@@ -2257,10 +2257,11 @@
-           cb.checkcast(CD_MVAR);
-           cb.invokevirtual(CD_MVAR, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"));
-           cb.ifne(empty);
--          cb.lconst_0();
-+          // MUTANT: invert-isempty — full reports 1#, empty reports 0#
-+          cb.lconst_1();
-           cb.goto_(done);
-           cb.labelBinding(empty);
--          cb.lconst_1();
-+          cb.lconst_0();
-           cb.labelBinding(done);
-           cb.lstore(r[0]);
-         }));
+--- a/jvm/compiler/src/ghcjvm/compiler/MVarFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/MVarFamily.java
+@@ -118,10 +118,11 @@
+       cb.checkcast(CD_MVAR);
+       cb.invokevirtual(CD_MVAR, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"));
+       cb.ifne(empty);
+-      cb.lconst_0();
++      // MUTANT: invert-isempty — full reports 1#, empty reports 0#
++      cb.lconst_1();
+       cb.goto_(done);
+       cb.labelBinding(empty);
+-      cb.lconst_1();
++      cb.lconst_0();
+       cb.labelBinding(done);
+       cb.lstore(r[0]);
+     });
