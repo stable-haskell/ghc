@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, NoImplicitPrelude #-}
 module D (C(..), S(..), T(..), useS) where
 import GHC.Exts
