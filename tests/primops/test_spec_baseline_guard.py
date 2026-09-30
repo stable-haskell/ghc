@@ -9,7 +9,9 @@ the ratified baseline ``primops/baseline/spec-inventory.txt``:
   (removed or reshaped rows FAIL);
 - (ii) live rows absent from the baseline must equal the family-file claims
   absent from the baseline (added rows are OK iff a family JSON claims them);
-- (iii) live count == |baseline| + |added|.
+- (iii) live count == |baseline| + |family-claimed new| (the count comes
+  from the Java probe, the new names from the family JSON: each side is
+  independent, so the arm bites in isolation).
 
 Baseline format is exactly the ``Primops.inventoryDigest()`` preimage:
 sorted ``name|arity|results|argReps|resultReps`` lines (comma-joined rep
@@ -246,10 +248,10 @@ def check_baseline(
             f"baseline guard: {len(missing)} family-claimed row(s) absent from "
             f"live: {missing[:5]}"
         )
-    if len(live) != len(baseline) + len(added):
+    if len(live) != len(baseline) + len(family_new):
         raise AssertionError(
-            f"baseline guard: count {len(live)} != "
-            f"|baseline| {len(baseline)} + |added| {len(added)}"
+            f"baseline guard: live count {len(live)} != "
+            f"|baseline| {len(baseline)} + |family-claimed new| {len(family_new)}"
         )
 
 
