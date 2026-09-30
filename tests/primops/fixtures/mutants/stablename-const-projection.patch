@@ -1,0 +1,10 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/StableNameFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/StableNameFamily.java
+@@ -48,6 +48,5 @@ public final class StableNameFamily implements PrimopFamilySpi {
+     // stableNameToInt#: StableName# -> Int#
+     out.put("stableNameToInt#", (cb, a, r) -> {
+-      cb.aload(a[0]);
+-      cb.invokestatic(CD_STABLE_TABLE, "stableNameToInt", MT_TO_INT);
++      cb.lconst_0();
+       cb.lstore(r[0]);
+     });
