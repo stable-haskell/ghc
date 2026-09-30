@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12074,
+  "file_count": 12076,
   "files": [
     {
       "path": ".envrc",
@@ -3576,8 +3576,8 @@
     },
     {
       "path": "docs/adr/0015-allowlist-v3.json",
-      "bytes": 20503,
-      "sha256": "59d91e2afe48d7681e3c21cebb42f23f37cfa2cc6a5aa07f2fa230dff1396b68"
+      "bytes": 20414,
+      "sha256": "a1999e6a31e67fb998cf979402b1dd5c96fec38c477b6d82e296c00f086b5430"
     },
     {
       "path": "docs/adr/0015-hello-device-layer.md",
@@ -5906,13 +5906,18 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/DeviceTty.java",
-      "bytes": 7012,
-      "sha256": "df8a1acb0a72ec7ead5028aa67a2b14070510ed33576dd335268567cc77f88c8"
+      "bytes": 6564,
+      "sha256": "cf73e565c501137eb09bb2f494b119b6028b1cf709d557ca4ad96307347136cd"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/DeviceWorker.java",
+      "bytes": 6492,
+      "sha256": "c90016d106157ddf97328c75545227a7ada59255295b5b66008eef5260c9b515"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/DeviceWrite.java",
-      "bytes": 8576,
-      "sha256": "9db7193e8ef7796b981034691a31a796fd3d9b3692442cdcc89c11cbed3187de"
+      "bytes": 9399,
+      "sha256": "348e3c341b33ae00b6db83e7ab20014b835711598943960c14d1d18fb2d5821d"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
@@ -6205,9 +6210,14 @@
       "sha256": "d6b2d0c335d4865d1d1be14a99f55cc63302fa71fb839e0f6bdbc80cba99222e"
     },
     {
+      "path": "jvm/rts/test/ghcjvm/rts/DeviceAtom.java",
+      "bytes": 1335,
+      "sha256": "9dd81a3c0bcd8ca6d361b2fee908e08f7dce935093c5194c33a66ab36659a9c2"
+    },
+    {
       "path": "jvm/rts/test/ghcjvm/rts/DeviceCheck.java",
-      "bytes": 54932,
-      "sha256": "8907013f71082876395993f5f3910f6ca9d659201e7d1cfcb9c7400d32a0aedc"
+      "bytes": 56070,
+      "sha256": "04bfc555ed43e4dec04cf9fc06e91eaff9b6cce2cea32d81917351b09e2c93b7"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/FdWriteProbe.java",
@@ -57111,8 +57121,8 @@
     },
     {
       "path": "scripts/rts_mutations/device-write-route-fd2.patch",
-      "bytes": 550,
-      "sha256": "dae2d6b4267d47435a38e8efaad798a6dfcbe422b832b0176b85385a1ca276a0"
+      "bytes": 622,
+      "sha256": "4f02630021d30e985a1d09ae58b1f7e5d919243ae679fa5ffd0f288801c2fc18"
     },
     {
       "path": "scripts/rts_mutations/h2a-eq-token-only.patch",
@@ -58041,8 +58051,8 @@
     },
     {
       "path": "tests/conformance/test_device_v3_native.py",
-      "bytes": 51880,
-      "sha256": "713981040c87a5955042da059a6084bfb38d7a619e83773e832d466ba703f95f"
+      "bytes": 56595,
+      "sha256": "86fcce275ea5c3532a3d77020144ae1f69b30a91a8dc9ba871f01b7bec6f21b0"
     },
     {
       "path": "tests/conformance/test_h0_string_bytes.py",
