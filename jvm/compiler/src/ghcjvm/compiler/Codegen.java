@@ -94,6 +94,8 @@ final class Codegen {
   static final ClassDesc CD_FD_WRITE = ClassDesc.of("ghcjvm.rts.FdWrite");
   static final MethodTypeDesc MT_FD_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
+  static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
@@ -2920,10 +2922,16 @@ final class Codegen {
     return null;
   }
 
-  /** A literal value. A string is a reference to its static {@code Addr#}. */
+  /**
+   * A literal value. A string is a reference to its static {@code Addr#};
+   * null-addr is the RTS pure zero address (not a static, not a Java null).
+   */
   private Val litVal(Lit l, Method m) throws Failure {
     if ("string".equals(l.kind())) {
       return loadExprLiteral(l.bytes(), m);
+    }
+    if ("null-addr".equals(l.kind())) {
+      return loadNullAddr(m);
     }
     return literal(l);
   }
@@ -2949,6 +2957,19 @@ final class Codegen {
     m.cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
     m.cb.ldc(index);
     m.cb.aaload();
+    m.cb.astore(l.slot());
+    return new Val(l, null);
+  }
+
+  /**
+   * The {@code nullAddr#} pseudoop literal (HELLO-NULLADDR): the RTS pure
+   * zero address ({@code Addr.nullAddr()}, PURE profile, token 0). Admission
+   * refuses static-position use, so this only serves expression and argument
+   * positions, on the ordinary literal path (no primop dispatch).
+   */
+  private Val loadNullAddr(Method m) {
+    Local l = m.alloc(true);
+    m.cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
     m.cb.astore(l.slot());
     return new Val(l, null);
   }

@@ -40,13 +40,14 @@ import java.util.concurrent.TimeUnit;
  * <p>The linked {@code GHC.CString} module is a test double: the Addr
  * re-cuts allowlisted {@code ghcjvm.rts.Addr} (proved by {@code
  * h2a-link-addr-reference-accepted}), so generated code can call the RTS
- * plus/eq ops through the primop Spec rows. A module class naming the
- * still-disallowed {@code ghcjvm.rts.NativeSegment} stays rejected (proved
- * by {@code h2a-link-nativesegment-reference-rejected}). The double keeps
- * the real shape (arity 1, {@code [addr] -> [lifted]}) and threads the
- * literal; this check then runs the exact GHC unpack loop against the
- * linked literal and compares with the committed native outputs at -O0
- * and -O1.
+ * plus/eq ops through the primop Spec rows and materialize the {@code
+ * nullAddr#} literal via {@code Addr.nullAddr()}. A module class naming
+ * the still-disallowed {@code ghcjvm.rts.NativeSegment} stays rejected
+ * (proved by {@code h2a-link-nativesegment-reference-rejected}). The
+ * double keeps the real shape (arity 1, {@code [addr] -> [lifted]}) and
+ * threads the literal; this check then runs the exact GHC unpack loop
+ * against the linked literal and compares with the committed native
+ * outputs at -O0 and -O1.
  */
 public final class H2aCStringCheck {
   private H2aCStringCheck() {}
@@ -139,14 +140,16 @@ public final class H2aCStringCheck {
     check("h2a-eq-distinct-owners-differ", !hello.eq(Addr.staticBytes(L_HELLO)), "distinct owners must differ");
     check("h2a-eq-distinct-bytes-differ", !hello.eq(Addr.staticBytes(L_EMBED)), "distinct bytes must differ");
     Addr pure = Addr.pure(7);
-    expectRefused(() -> hello.eq(pure), "h2a-eq-static-pure-refused");
-    expectRefused(() -> pure.eq(hello), "h2a-eq-pure-static-refused");
+    // HELLO-NULLADDR-M2 (operator ruling, no ADR): different backings are
+    // unequal — cross-profile eq answers false, both orders.
+    check("h2a-eq-static-pure-false", !hello.eq(pure), "static vs pure must differ");
+    check("h2a-eq-pure-static-false", !pure.eq(hello), "pure vs static must differ");
     expectRefused(() -> hello.eq(null), "h2a-eq-null-refused");
     expectRefused(() -> pure.readCharOff(0), "h2a-read-pure-refused");
     try (NativeSegment seg = new NativeSegment(16)) {
       Addr n = seg.addr(0);
-      expectRefused(() -> hello.eq(n), "h2a-eq-static-native-refused");
-      expectRefused(() -> n.eq(hello), "h2a-eq-native-static-refused");
+      check("h2a-eq-static-native-false", !hello.eq(n), "static vs native must differ");
+      check("h2a-eq-native-static-false", !n.eq(hello), "native vs static must differ");
       expectRefused(() -> n.readCharOff(0), "h2a-read-native-refused");
     }
     // Untouched operations still refuse a static address.

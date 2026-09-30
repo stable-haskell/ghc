@@ -372,6 +372,11 @@ public final class Admission {
           }
         }
         case "char", "float", "double" -> {}
+        // HELLO-NULLADDR: the nullAddr# pseudoop literal (primops.txt.pp:2390)
+        // is an Addr# value in expression and argument positions. Static
+        // constructors keep refusing it (staticArg below): the linker cannot
+        // materialize a PURE address without a Linker change (governor-owned).
+        case "null-addr" -> {}
         case "string" -> {
           if (l.bytes() == null) {
             refuse("literal string has no bytes");
@@ -387,7 +392,14 @@ public final class Admission {
     /** A static constructor's field: a literal or another static value. */
     void staticArg(Arg a) throws Refusal {
       switch (a) {
-        case LitArg la -> lit(la.lit());
+        case LitArg la -> {
+          if ("null-addr".equals(la.lit().kind())) {
+            // The census diagnostic verbatim: statics (nullPtr, nullFunPtr)
+            // stay refused until the linker can materialize a PURE address.
+            refuse("literal null-addr is not supported");
+          }
+          lit(la.lit());
+        }
         case VarArg va -> valueVar(va.id(), Map.of());
       }
     }
@@ -717,6 +729,7 @@ public final class Admission {
           case "float" -> List.of(Rep.FLOAT);
           case "char" -> List.of(Rep.WORD);
           case "string" -> List.of(Rep.ADDR);
+          case "null-addr" -> List.of(Rep.ADDR);
           default -> null;
         };
         case VarArg va -> {
