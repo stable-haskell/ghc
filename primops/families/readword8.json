@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ReadOffAddrOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "readword8",
+  "java_class": "ReadWord8Family",
+  "schema_version": 1
+}

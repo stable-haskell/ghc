@@ -264,6 +264,7 @@ readWord8ArrayAsWord#
 readWord8ArrayAsWord16#
 readWord8ArrayAsWord32#
 readWord8ArrayAsWord64#
+readWord8OffAddr#
 readWordArray#
 reallyUnsafePtrEquality#
 remInt#
