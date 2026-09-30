@@ -26,7 +26,7 @@ export, rebuild the jars, rerun:
 ``fixtures/mutants/widechar-drop-read-call.patch`` (M1: the emitter is
 reduced to ``lload(a[1]); lstore(r[0])``, so the lowering never reaches
 ``Addr.readWideCharOff``) fails both levels with exit 0 and
-``stdout='7'`` instead of faulting;
+``stdout='7\n'`` instead of faulting;
 ``fixtures/mutants/widechar-null-receiver.patch`` (M2: the receiver load
 is replaced by null) faults both levels with NullPointerException
 instead of the refusal. The mutants live beside this test, not under
