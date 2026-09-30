@@ -1,11 +1,9 @@
 --- a/jvm/compiler/src/ghcjvm/compiler/EqAddrFamily.java
 +++ b/jvm/compiler/src/ghcjvm/compiler/EqAddrFamily.java
-@@ -51,7 +51,7 @@ public final class EqAddrFamily implements PrimopFamilySpi {
-       cb.aload(a[1]);
+@@ -52,5 +52,5 @@ public final class EqAddrFamily implements PrimopFamilySpi {
        cb.checkcast(CD_ADDR);
        cb.invokevirtual(CD_ADDR, "eq", MT_ADDR_EQ);
 -    }, CodeBuilder::ifne));
 +    }, CodeBuilder::ifeq));
      return Map.copyOf(out);
    }
- 
