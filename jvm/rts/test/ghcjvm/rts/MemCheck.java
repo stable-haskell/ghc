@@ -43,6 +43,7 @@ public final class MemCheck {
     profiles();
     addrUnsigned();
     addrEdges();
+    eqAddr();
     mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
@@ -716,6 +717,71 @@ public final class MemCheck {
       }
       check("minus-native-nullAddr-refused", minusNull, "");
     }
+  }
+
+  /**
+   * HELLO-EQADDR-RECUT: {@code eqAddr#} value semantics over all profiles.
+   * Pure tokens compare by value (nullAddr# is pure 0); native compares
+   * absolute machine words (same segment, equal offsets true, adjacent
+   * offsets false, distinct segments false); static compares owner
+   * identity plus token (distinct objects with identical bytes are
+   * distinct, which the EqAddrExec distinct-bytes arm relies on);
+   * cross-profile pairs and null arguments refuse closed. EQ-3 adds the
+   * native-vs-pure refusal (the path that matters for EQ-2) and the
+   * distinct-segments native case, and renames the null-argument case.
+   */
+  private static void eqAddr() {
+    Addr nil = Addr.nullAddr();
+    check("eqaddr-null-null-true", nil.eq(Addr.nullAddr()), "");
+    check("eqaddr-null-pure8-false", !nil.eq(nil.plus(8)), "");
+    check("eqaddr-pure-neg1-false", !nil.plus(-1L).eq(nil), "");
+    check("eqaddr-pure-self-true", nil.plus(8).eq(Addr.nullAddr().plus(8)), "");
+    try (NativeSegment seg = new NativeSegment(16)) {
+      Addr a = seg.addr(4);
+      check("eqaddr-native-same-true", a.eq(seg.addr(4)), "");
+      check("eqaddr-native-adjacent-false", !a.eq(seg.addr(5)), "");
+      check("eqaddr-native-plus0-true", a.eq(a.plus(0)), "");
+      check("eqaddr-native-plus1-false", !a.eq(a.plus(1)), "");
+      boolean nativePure = false;
+      try {
+        a.eq(nil.plus(8));
+      } catch (IllegalStateException e) {
+        nativePure = e.getMessage() != null && e.getMessage().contains("cross-profile");
+      }
+      check("eqaddr-native-pure-refused", nativePure, "");
+      try (NativeSegment other = new NativeSegment(16)) {
+        check("eqaddr-native-distinct-segments-false", !a.eq(other.addr(4)), "");
+      }
+      Addr s = Addr.staticBytes(new byte[] {'a', 'b'});
+      boolean staticNative = false;
+      try {
+        s.eq(a);
+      } catch (IllegalStateException e) {
+        staticNative =
+            e.getMessage() != null && e.getMessage().contains("cross-profile");
+      }
+      check("eqaddr-static-native-refused", staticNative, "");
+    }
+    Addr s1 = Addr.staticBytes(new byte[] {'a', 'b'});
+    check("eqaddr-static-self-true", s1.eq(s1), "");
+    check("eqaddr-static-plus0-true", s1.eq(s1.plus(0)), "");
+    check("eqaddr-static-plus1-false", !s1.eq(s1.plus(1)), "");
+    Addr s2 = Addr.staticBytes(new byte[] {'a', 'b'});
+    check("eqaddr-static-distinct-bytes-false", !s1.eq(s2), "");
+    boolean staticPure = false;
+    try {
+      s1.eq(nil);
+    } catch (IllegalStateException e) {
+      staticPure = e.getMessage() != null && e.getMessage().contains("cross-profile");
+    }
+    check("eqaddr-static-pure-refused", staticPure, "");
+    boolean nullArg = false;
+    try {
+      s1.eq(null);
+    } catch (IllegalStateException e) {
+      nullArg = e.getMessage() != null && e.getMessage().contains("null Addr");
+    }
+    check("eqaddr-null-argument-refused", nullArg, "");
   }
 
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
