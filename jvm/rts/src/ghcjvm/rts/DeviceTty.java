@@ -103,9 +103,10 @@ public final class DeviceTty {
    * and loses the fd for the whole process, and this call must not touch
    * the caller's flag at all. The worker's flag stays clear (no reference
    * escapes, nothing interrupts it), so its query always runs clean;
-   * the caller waits flag-agnostically (park while clear, yield while
-   * set, so no tight park spin), which reports nothing and clears
-   * nothing however the wait ends. No thread is created per call. The
+   * the caller waits parked on a per-task permit however its flag is
+   * set (DV6-2: no spin), which reports nothing and leaves the flag
+   * value unchanged however the wait ends. No thread is created per
+   * call. The
    * channels stay shared: a position query is thread-safe and moves no
    * offset.
    */

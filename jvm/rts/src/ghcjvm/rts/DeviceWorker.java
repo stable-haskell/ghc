@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -27,21 +28,25 @@ import java.util.concurrent.locks.LockSupport;
  * wait flag-agnostically.
  *
  * <p>Callers submit through their lane's lock-free queue and wait on a
- * volatile done bit: {@code parkNanos} while the caller's flag is clear,
- * {@code Thread.yield} while it is set (a park returns at once under a set
- * flag, so yielding avoids the DV5-4 tight park spin; the flag itself is only
- * queried, never cleared). The lane worker unparks each caller after its
- * task. Whole-call serialization for writes still comes from the caller's
- * monitor (see {@link DeviceWrite}); the queue is then at most one deep per
- * fd, and a thread arriving behind a blocking pipe still shows BLOCKED on
+ * per-task zero-permit semaphore: the wait parks however the caller's
+ * flag is set and never spins (DV6-2; the old yield loop burned ~1.8 s
+ * of CPU over a 3 s blocked write). The lane worker releases the
+ * permit after its task, which also carries the result fields across
+ * (release/acquire is the happens-before edge). Whole-call
+ * serialization for writes still comes from the caller's monitor (see
+ * {@link DeviceWrite}); the queue is then at most one deep per fd, and
+ * a thread arriving behind a blocking pipe still shows BLOCKED on
  * entry (DV3F3-1).
  *
- * <p>This class touches no interrupt API: no {@code interrupt}, no
- * {@code interrupted}, no {@code stop}/{@code suspend}/{@code resume}, no
- * {@code join}/{@code sleep}/{@code wait}, no blocking queue, no
- * {@code InterruptedException}. The only flag query is the read-only
- * {@code isInterrupted} that selects park versus yield, which matches no
- * goal0008 scanner needle.
+ * <p>This class touches no interrupt API and never even queries the
+ * caller's flag: no {@code interrupt}, no {@code interrupted}, no
+ * {@code stop}/{@code suspend}/{@code resume}, no {@code join}/
+ * {@code sleep}/{@code wait}, no blocking queue, no
+ * {@code InterruptedException}. The flag value at return is unchanged
+ * in every case. Recorded for the ADR row (DV6-5): inside the JDK, an
+ * uninterruptible wait briefly clears a set flag and re-asserts it
+ * before returning, so a concurrent observer could see the caller's
+ * flag clear mid-wait; no production or RTS path polls a peer's flag.
  */
 public final class DeviceWorker {
   private DeviceWorker() {}
@@ -56,7 +61,7 @@ public final class DeviceWorker {
     TTY
   }
 
-  /** Park slice for caller and worker waits. */
+  /** Park slice for the worker idle wait (DV6-3 owns this line next). */
   private static final long SLICE_NANOS = 1_000_000L;
 
   /** One FIFO plus one daemon worker per lane; see the class note. */
@@ -89,34 +94,24 @@ public final class DeviceWorker {
       worker = w;
     }
 
-    /** Enqueue a task and wait flag-agnostically for its done bit. */
+    /** Enqueue a task and wait parked (never spinning) for its permit. */
     void submitAndAwait(Task t) {
-      Thread self = Thread.currentThread();
-      if (self == worker) {
+      if (Thread.currentThread() == worker) {
         // Defensive: a worker never submits, but running inline avoids a
         // self-deadlock if it ever does; the flag is still pristine here.
         try {
           t.runOnWorker();
         } catch (Throwable th) {
           t.error = th;
-        } finally {
-          t.done = true;
         }
         return;
       }
-      t.caller = self;
       queue.add(t);
       LockSupport.unpark(worker);
-      while (!t.done) {
-        if (Thread.currentThread().isInterrupted()) {
-          Thread.yield();
-        } else {
-          LockSupport.parkNanos(SLICE_NANOS);
-        }
-      }
+      t.gate.acquireUninterruptibly();
     }
 
-    /** The worker loop: poll, run one task, mark done, unpark the caller. */
+    /** The worker loop: poll, run one task, release the caller's permit. */
     void loop() {
       while (true) {
         Task t = queue.poll();
@@ -129,8 +124,7 @@ public final class DeviceWorker {
         } catch (Throwable th) {
           t.error = th;
         } finally {
-          t.done = true;
-          LockSupport.unpark(t.caller);
+          t.gate.release();
         }
       }
     }
@@ -138,10 +132,8 @@ public final class DeviceWorker {
 
   /** A unit of worker-owned channel work, awaited by its caller. */
   private abstract static class Task {
-    /** Set by the worker after {@link #runOnWorker}; read via volatile. */
-    volatile boolean done;
-    /** The submitting thread, unparked when done. */
-    Thread caller;
+    /** Zero permits; the worker releases one after {@link #runOnWorker}. */
+    final Semaphore gate = new Semaphore(0);
     /** An unexpected worker failure (never a host errno). */
     Throwable error;
 
