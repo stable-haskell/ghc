@@ -61,9 +61,11 @@
 #   ghc-internal-artefact = pkgs.callPackage
 #     ./nix/ghc-internal-artefact.nix { ghcPin = ghc-src.rev; inherit ghc-src; ... };
 #
-# Budget (measured YYYY-MM-DD, PLATFORM, NIX-VERSION, two offline
-# builds incl. eval): wall=0.0s peak_rss_child_bytes=0
-# output_bytes=0 (files=0) nar=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+# Budget (measured 2026-09-30, aarch64-darwin, nix 2.35.2, two offline
+# builds incl. eval): wall=550.8s peak_rss_child_bytes=205438976
+# output_bytes=116415057 (files=269) nar=sha256-YyirDvO957KOezrPMYN0nushnDUD26nhYqGYpPZ4d0s=
+# Per-pass walls: build1=6.1s (cached) build2=544.7s (--rebuild, full
+# 267-module frontend build); a from-scratch build is ~2x build2.
 # peak_rss_child_bytes is max RSS of direct nix-client children only
 # (evaluator + client); daemon-side builder RSS is not captured.
 { lib, stdenv, ghcPin, ghcSrc, frontend, oracle }:
