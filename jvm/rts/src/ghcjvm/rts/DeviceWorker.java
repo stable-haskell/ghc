@@ -38,6 +38,14 @@ import java.util.concurrent.locks.LockSupport;
  * a thread arriving behind a blocking pipe still shows BLOCKED on
  * entry (DV3F3-1).
  *
+ * <p>A dead lane fails its callers loudly (DV6-4): the worker's
+ * uncaught handler marks the lane dead and fails the in-flight task
+ * plus everything still queued with an {@code IllegalStateException}
+ * ("device worker died"), and later callers fail at submit on the
+ * death flag (or on a dead thread, belt and braces). Only an
+ * asynchronous VM error outside the task try block can kill a worker;
+ * task failures stay on the task. Callers never hang on a dead lane.
+ *
  * <p>This class touches no interrupt API and never even queries the
  * caller's flag: no {@code interrupt}, no {@code interrupted}, no
  * {@code stop}/{@code suspend}/{@code resume}, no {@code join}/
@@ -84,15 +92,50 @@ public final class DeviceWorker {
     /** The lane's daemon worker, never interrupted, owning its channel syscalls. */
     final Thread worker;
 
+    /** The dequeued task whose outcome is not yet released, if any. */
+    volatile Task current;
+
+    /** Non-null once the lane is dead; read by every submitter. */
+    volatile Throwable death;
+
     WorkerLane(String name) {
       Thread w = new Thread(this::loop, name);
       w.setDaemon(true);
+      w.setUncaughtExceptionHandler((t, e) -> workerDied(e));
       w.start();
       worker = w;
     }
 
+    /**
+     * Mark the lane dead and fail every outstanding caller loudly. Runs
+     * as the worker's uncaught handler when the thread dies outside its
+     * task try block; fails the in-flight task plus everything still
+     * queued, each with the named error and a released permit, so no
+     * waiter hangs. Later callers fail at submit on {@link #death}.
+     */
+    void workerDied(Throwable cause) {
+      death = cause;
+      Task c = current;
+      if (c != null) {
+        failTask(c, cause);
+      }
+      Task q;
+      while ((q = queue.poll()) != null) {
+        failTask(q, cause);
+      }
+    }
+
+    /** Fail one task with the named death error and release its caller. */
+    void failTask(Task t, Throwable cause) {
+      t.error = new IllegalStateException("device worker died", cause);
+      t.gate.release();
+    }
+
     /** Enqueue a task and wait parked (never spinning) for its permit. */
     void submitAndAwait(Task t) {
+      if (death != null || !worker.isAlive()) {
+        throw new IllegalStateException("device worker died");
+      }
       if (Thread.currentThread() == worker) {
         // Defensive: a worker never submits, but running inline avoids a
         // self-deadlock if it ever does; the flag is still pristine here.
@@ -122,12 +165,17 @@ public final class DeviceWorker {
           LockSupport.park();
           continue;
         }
+        current = t;
         try {
           t.runOnWorker();
         } catch (Throwable th) {
           t.error = th;
         } finally {
+          // Release before clearing: a death racing here re-fails an
+          // already-released task (a benign extra permit), while the
+          // reverse order could miss a caller and hang it.
           t.gate.release();
+          current = null;
         }
       }
     }

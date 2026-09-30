@@ -566,21 +566,23 @@ public final class DeviceCheck {
     // path with the named error: awoken=1) plus a handler-wiring read
     // per lane. Each attempt is bounded (3 s) and the probe exits
     // itself, so a hanging tip fails on the report content instead of
-    // the fork timeout; the fork isolates the poisoning. Stdout is
-    // "X" (the OUT-lane starter), then A's pipe-capacity flood of 'A'
-    // (capacity-dependent, asserted loosely), then the exact report;
-    // "Y" (the ERR-lane starter) is the whole of stderr.
+    // the fork timeout; the fork isolates the poisoning. Stdout is the
+    // pipe under test (the report cannot go there: a full undrained
+    // pipe would block the report write), so stdout is "X" (the
+    // OUT-lane starter) plus A's pipe-capacity flood of 'A'
+    // (capacity-dependent, asserted loosely), and the exact report goes
+    // to stderr after "Y" (the ERR-lane starter).
     Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-death");
-    String tail = "lanes=3 wired=1 flagged=1 awoken=1 w1=named w2=named tty=named\n";
+    String report = "lanes=3 wired=1 flagged=1 awoken=1 w1=named w2=named tty=named\n";
     String out = f.stdout();
-    boolean shape = out.startsWith("X") && out.endsWith(tail);
-    String mid = shape ? out.substring(1, out.length() - tail.length()) : "";
+    boolean shape = out.startsWith("X");
+    String mid = shape ? out.substring(1) : "";
     boolean flood = !mid.isEmpty();
     for (int i = 0; flood && i < mid.length(); i++) {
       flood = mid.charAt(i) == 'A';
     }
     check("worker: dead lane workers fail callers loudly (DV6-4)",
-        f.rc == 0 && shape && flood && "Y".equals(f.stderr()),
+        f.rc == 0 && shape && flood && ("Y" + report).equals(f.stderr()),
         "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
   }
 
@@ -1573,10 +1575,9 @@ public final class DeviceCheck {
     String w1 = attemptWrite(1L);
     String w2 = attemptWrite(2L);
     String tty = attemptIsatty();
-    System.out.println("lanes=" + lanes.length + " wired=" + (wired ? 1 : 0)
+    System.err.println("lanes=" + lanes.length + " wired=" + (wired ? 1 : 0)
         + " flagged=" + (flagged ? 1 : 0) + " awoken=" + (awoken ? 1 : 0)
         + " w1=" + w1 + " w2=" + w2 + " tty=" + tty);
-    System.out.flush();
     System.err.flush();
     System.exit(0);
   }
