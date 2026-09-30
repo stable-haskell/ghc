@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,6 +60,10 @@ public final class DeviceCheck {
     writeErrnos();
     writeInterrupt();
     writeLockInterrupt();
+    writeCrossFd();
+    writeFlagCpu();
+    workerIdle();
+    workerDeath();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -454,6 +460,130 @@ public final class DeviceCheck {
         "rc=" + g.rc() + " gate=" + quoted(g.gate())
             + " outlen=" + g.stdoutBytes().length + " out=" + quoted(g.stdout())
             + " report=" + quoted(g.report()));
+  }
+
+  // ---- cross-fd independence: a blocked stdout must not block stderr/isatty (DV6-1) ----
+
+  private static void writeCrossFd() throws Exception {
+    // A blocks in a 1 MiB fd-1 write to the undrained stdout pipe while B
+    // writes 12 bytes to fd 2 and queries isatty(2): both must complete
+    // within the probe's 3 s bound (bdone=1, r2=12), and the gate carries
+    // B's marker bytes ahead of "cross". The shared worker couples the
+    // fds, so B never completes there (bdone=0, bare "cross" gate). The
+    // parent drains stdout only after the gate, so A still finishes (the
+    // 1 MiB of 'A') and the child exits on both shapes; the report
+    // distinguishes them.
+    Gated g = forkGated(ForkStdin.DEVNULL, "probe", "write-cross-fd");
+    byte[] wantOut = new byte[1048576];
+    Arrays.fill(wantOut, (byte) 'A');
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String wantReport = "A=1048576 bdone=1 r2=12 e2=0 tty=0 ablocked=1\n";
+    check("write: blocked fd1 does not block fd2 write/isatty (DV6-1)",
+        g.rc() == 0 && "CROSS-FD2-OKcross".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length
+            + " report=" + quoted(g.report()));
+  }
+
+  // ---- flagged waiter burns no CPU behind a blocked write (DV6-2) ----
+
+  private static void writeFlagCpu() throws Exception {
+    // W sets its flag and writes 1 MiB to the undrained stdout pipe: the
+    // lane worker blocks in the write while W waits. The probe samples
+    // W's thread CPU over 3 s before printing the gate (the parent
+    // drains only after it, so W waits the whole window). A yielding
+    // waiter burns ~700 ms; a parked waiter burns ~0. The bound is
+    // 400 ms of CPU: far above parked noise, well below the yield
+    // rate. The flag stays set throughout (flag=1) and W finishes
+    // after the drain.
+    Gated g = forkGated(ForkStdin.DEVNULL, "probe", "write-flag-cpu");
+    byte[] wantOut = new byte[1048576];
+    Arrays.fill(wantOut, (byte) 'A');
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String rep = g.report();
+    boolean shape = rep.startsWith("W=1048576 cpu=") && rep.endsWith(" flag=1\n");
+    long cpu = -1L;
+    if (shape) {
+      try {
+        cpu = Long.parseLong(rep.substring("W=1048576 cpu=".length(), rep.length() - " flag=1\n".length()));
+      } catch (NumberFormatException nfe) {
+        shape = false;
+      }
+    }
+    check("write: flagged waiter behind a blocked write burns no CPU (DV6-2)",
+        g.rc() == 0 && "cpu".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && shape && cpu >= 0L && cpu < 400L,
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length
+            + " report=" + quoted(g.report()));
+  }
+
+  // ---- idle lane workers park untimed (DV6-3) ----
+
+  private static void workerIdle() throws Exception {
+    // Start the ERR lane (one byte to this JVM's stderr, unasserted)
+    // and the TTY lane (a silent probe), let both go idle, then sample
+    // every device-io-worker thread 5 times: an untimed park shows
+    // WAITING, the 1 ms idle poll shows TIMED_WAITING. Nothing else
+    // runs in this JVM at this point, so idle is exact, not sampled
+    // luck. The first touch starts all three lane workers (static
+    // init), so all three idle states are asserted here.
+    long r = DeviceWrite.write(2L, Addr.staticBytes(new byte[] {'v'}), 1L);
+    DeviceTty.isatty(0L);
+    Thread.sleep(100);
+    List<Thread> workers = new ArrayList<>();
+    for (Thread t : Thread.getAllStackTraces().keySet()) {
+      if (t.getName().startsWith("device-io-worker")) {
+        workers.add(t);
+      }
+    }
+    StringBuilder seen = new StringBuilder();
+    boolean parked = !workers.isEmpty();
+    for (int i = 0; parked && i < 5; i++) {
+      for (Thread w : workers) {
+        Thread.State st = w.getState();
+        seen.append(w.getName()).append('=').append(st).append(' ');
+        if (st != Thread.State.WAITING) {
+          parked = false;
+        }
+      }
+      Thread.sleep(20);
+    }
+    check("worker: idle lane workers park untimed (DV6-3)",
+        r == 1L && parked, "r=" + r + " " + seen);
+  }
+
+  // ---- dead lane workers fail callers loudly (DV6-4) ----
+
+  private static void workerDeath() throws Exception {
+    // The forked probe marks all three lanes dead through their real
+    // death path and asserts every later caller fails promptly with
+    // the named error, never hangs. Thread.stop is unusable (it throws
+    // UnsupportedOperationException on this JDK), so the probe drives
+    // the lane's own death entry with a genuinely blocked OUT caller
+    // (nobody drains the stdout pipe, so A must be woken by the death
+    // path with the named error: awoken=1) plus a handler-wiring read
+    // per lane. Each attempt is bounded (3 s) and the probe exits
+    // itself, so a hanging tip fails on the report content instead of
+    // the fork timeout; the fork isolates the poisoning. Stdout is the
+    // pipe under test (the report cannot go there: a full undrained
+    // pipe would block the report write), so stdout is "X" (the
+    // OUT-lane starter) plus A's pipe-capacity flood of 'A'
+    // (capacity-dependent, asserted loosely), and the exact report goes
+    // to stderr after "Y" (the ERR-lane starter).
+    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-death");
+    String report = "lanes=3 wired=1 flagged=1 awoken=1 w1=named w2=named tty=named\n";
+    String out = f.stdout();
+    boolean shape = out.startsWith("X");
+    String mid = shape ? out.substring(1) : "";
+    boolean flood = !mid.isEmpty();
+    for (int i = 0; flood && i < mid.length(); i++) {
+      flood = mid.charAt(i) == 'A';
+    }
+    check("worker: dead lane workers fail callers loudly (DV6-4)",
+        f.rc == 0 && shape && flood && ("Y" + report).equals(f.stderr()),
+        "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
   }
 
   // ---- isatty ----
@@ -1040,7 +1170,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1050,6 +1180,9 @@ public final class DeviceCheck {
       case "write-partial" -> probeWritePartial();
       case "write-interrupt" -> probeWriteInterrupt();
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
+      case "write-cross-fd" -> probeWriteCrossFd();
+      case "write-flag-cpu" -> probeWriteFlagCpu();
+      case "worker-death" -> probeWorkerDeath();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1257,6 +1390,210 @@ public final class DeviceCheck {
         + " bstate=" + bstate + " flag=" + (bFlag.get() ? 1 : 0)
         + " main-w3=" + w3 + " main-e=" + e3 + " ready=" + ready);
     System.err.flush();
+  }
+
+  /**
+   * The DV6-1 shape: A writes 1 MiB to the undrained stdout pipe and
+   * blocks; B then writes 12 marker bytes (no newline) to fd 2 and
+   * queries isatty(2). B is joined with a 3 s bound: completion (or
+   * not) is recorded, then the gate ("cross", carrying B's marker when
+   * it landed) lets the parent drain stdout so A finishes. A's
+   * aliveness when B starts proves the blocked shape (a 1 MiB write
+   * cannot finish into an undrained 64 KiB pipe). The marker shares
+   * stderr with the gate and report, so the gate line is the marker
+   * plus "cross" when B completed. Capture-then-print otherwise.
+   */
+  private static void probeWriteCrossFd() throws Exception {
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrA = Addr.staticBytes(big);
+    AtomicLong aRet = new AtomicLong(-99L);
+    Thread a = new Thread(() -> aRet.set(DeviceWrite.write(1L, addrA, big.length)));
+    AtomicLong r2 = new AtomicLong(-99L);
+    AtomicInteger e2 = new AtomicInteger(-99);
+    AtomicLong tty = new AtomicLong(-99L);
+    Thread b = new Thread(() -> {
+      Addr addrB = Addr.staticBytes("CROSS-FD2-OK".getBytes(StandardCharsets.US_ASCII));
+      r2.set(DeviceWrite.write(2L, addrB, 12L));
+      e2.set(DeviceErrno.get());
+      tty.set(DeviceTty.isatty(2L));
+    });
+    a.start();
+    Thread.sleep(500);
+    boolean aBlocked = a.isAlive();
+    b.start();
+    b.join(3000);
+    boolean bDone = !b.isAlive();
+    System.err.println("cross");
+    System.err.flush();
+    a.join(15000);
+    b.join(15000);
+    System.err.println("A=" + aRet.get() + " bdone=" + (bDone ? 1 : 0)
+        + " r2=" + r2.get() + " e2=" + e2.get()
+        + " tty=" + tty.get() + " ablocked=" + (aBlocked ? 1 : 0));
+    System.err.flush();
+  }
+
+  /**
+   * The DV6-2 shape: W sets its flag and writes 1 MiB to the undrained
+   * stdout pipe, so the lane worker blocks in the write while W waits.
+   * Main samples W's thread CPU over 3 s, then prints the gate (the
+   * parent drains only after it, so W waits the whole window) and the
+   * report once W finishes. cpu=-1 when the host cannot measure thread
+   * CPU time (the parent then fails loudly: the bound is unverified).
+   */
+  private static void probeWriteFlagCpu() throws Exception {
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addr = Addr.staticBytes(big);
+    AtomicLong wRet = new AtomicLong(-99L);
+    AtomicBoolean wFlag = new AtomicBoolean(false);
+    Thread w = new Thread(() -> {
+      Thread.currentThread().interrupt();
+      wRet.set(DeviceWrite.write(1L, addr, big.length));
+      wFlag.set(Thread.currentThread().isInterrupted());
+    });
+    w.start();
+    Thread.sleep(500);
+    ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+    long cpuMs;
+    if (!mx.isThreadCpuTimeSupported()) {
+      cpuMs = -1L;
+      Thread.sleep(3000);
+    } else {
+      if (!mx.isThreadCpuTimeEnabled()) {
+        mx.setThreadCpuTimeEnabled(true);
+      }
+      long c0 = mx.getThreadCpuTime(w.threadId());
+      Thread.sleep(3000);
+      long c1 = mx.getThreadCpuTime(w.threadId());
+      cpuMs = (c0 < 0L || c1 < 0L) ? -1L : (c1 - c0) / 1_000_000L;
+    }
+    System.err.println("cpu");
+    System.err.flush();
+    w.join(15000);
+    System.err.println("W=" + wRet.get() + " cpu=" + cpuMs + " flag=" + (wFlag.get() ? 1 : 0));
+    System.err.flush();
+  }
+
+  /** One post-kill caller attempt: "named", "hung", or "other:...". */
+  private static String attemptWrite(long fd) throws Exception {
+    AtomicReference<String> outcome = new AtomicReference<>("hung");
+    Thread t = new Thread(() -> {
+      try {
+        long r = DeviceWrite.write(fd, Addr.staticBytes(new byte[] {'q'}), 1L);
+        outcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        outcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        outcome.set("other:" + th.getClass().getName());
+      }
+    });
+    t.setDaemon(true);
+    t.start();
+    t.join(3000);
+    return t.isAlive() ? "hung" : outcome.get();
+  }
+
+  /** One post-kill tty attempt: "named", "hung", or "other:...". */
+  private static String attemptIsatty() throws Exception {
+    AtomicReference<String> outcome = new AtomicReference<>("hung");
+    Thread t = new Thread(() -> {
+      try {
+        long r = DeviceTty.isatty(0L);
+        outcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        outcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        outcome.set("other:" + th.getClass().getName());
+      }
+    });
+    t.setDaemon(true);
+    t.start();
+    t.join(3000);
+    return t.isAlive() ? "hung" : outcome.get();
+  }
+
+  /**
+   * The DV6-4 shape: start all three lanes, block A in a 1 MiB fd-1
+   * write (nobody drains the stdout pipe, so A waits in its permit),
+   * then mark every lane dead through its real death entry and assert
+   * A wakes with the named error plus one prompt named failure per
+   * lane afterwards. A hang anywhere reports "hung". The probe exits
+   * itself so blocked attempt threads (daemon) cannot hold the child
+   * past the report. Production carries no test hook: the probe only
+   * reflects over private lane members from the test side.
+   */
+  private static void probeWorkerDeath() throws Exception {
+    DeviceWrite.write(1L, Addr.staticBytes(new byte[] {'X'}), 1L);
+    DeviceWrite.write(2L, Addr.staticBytes(new byte[] {'Y'}), 1L);
+    DeviceTty.isatty(0L);
+    Class<?> worker = Class.forName("ghcjvm.rts.DeviceWorker");
+    Object[] lanes = new Object[] {
+      field(worker, "OUT_LANE"), field(worker, "ERR_LANE"), field(worker, "TTY_LANE")};
+    boolean wired = true;
+    for (Object lane : lanes) {
+      Thread w = (Thread) field(lane.getClass(), lane, "worker");
+      if (w.getUncaughtExceptionHandler() == w.getThreadGroup()) {
+        wired = false;
+      }
+    }
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrA = Addr.staticBytes(big);
+    AtomicReference<String> aOutcome = new AtomicReference<>("hung");
+    Thread a = new Thread(() -> {
+      try {
+        long r = DeviceWrite.write(1L, addrA, big.length);
+        aOutcome.set("other:returned=" + r);
+      } catch (IllegalStateException ise) {
+        aOutcome.set("device worker died".equals(ise.getMessage()) ? "named" : "other:" + ise.getMessage());
+      } catch (Throwable th) {
+        aOutcome.set("other:" + th.getClass().getName());
+      }
+    });
+    a.setDaemon(true);
+    a.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (a.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    boolean aWaiting = a.getState() == Thread.State.WAITING;
+    for (Object lane : lanes) {
+      java.lang.reflect.Method died = lane.getClass().getDeclaredMethod("workerDied", Throwable.class);
+      died.setAccessible(true);
+      died.invoke(lane, new AssertionError("dv6-4 probe"));
+    }
+    boolean flagged = true;
+    for (Object lane : lanes) {
+      if (field(lane.getClass(), lane, "death") == null) {
+        flagged = false;
+      }
+    }
+    a.join(3000);
+    boolean awoken = aWaiting && !a.isAlive() && "named".equals(aOutcome.get());
+    String w1 = attemptWrite(1L);
+    String w2 = attemptWrite(2L);
+    String tty = attemptIsatty();
+    System.err.println("lanes=" + lanes.length + " wired=" + (wired ? 1 : 0)
+        + " flagged=" + (flagged ? 1 : 0) + " awoken=" + (awoken ? 1 : 0)
+        + " w1=" + w1 + " w2=" + w2 + " tty=" + tty);
+    System.err.flush();
+    System.exit(0);
+  }
+
+  /** A private static field's value (test-side reflection; no production hook). */
+  private static Object field(Class<?> owner, String name) throws Exception {
+    java.lang.reflect.Field f = owner.getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(null);
+  }
+
+  /** A private instance field's value (test-side reflection; no production hook). */
+  private static Object field(Class<?> owner, Object target, String name) throws Exception {
+    java.lang.reflect.Field f = owner.getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(target);
   }
 
   /**
