@@ -929,9 +929,21 @@ public final class Admission {
           }
           // n < arity: under-saturated PAP.
         }
-        case STATIC_CON, THUNK -> {
+        case STATIC_CON -> {
           if (n > 0) {
-            refuse("call of " + (t.kind() == TopKind.THUNK ? "thunk" : "constructor value") + " " + f);
+            refuse("call of constructor value " + f);
+          }
+        }
+        case THUNK -> {
+          // CALL-OF-THUNK (AC15): a top-level thunk/CAF applied to arguments
+          // is entered, then the value is applied (codegen routes it through
+          // Apply, which enters Thunk targets behind an apply frame). Only
+          // all-real applications are admitted: a zero-width actual needs the
+          // ADR 0018 void step (Pap.applyVoid, void-arg-s1, RTS-owned), so it
+          // keeps refusing loudly. The predicate agrees exactly with codegen's
+          // zeroWidthArg, which backstops anyway (owned refusal, F4).
+          if (n > 0) {
+            thunkCallArgs(app, f, t);
           }
         }
         case ADDR -> {
@@ -943,6 +955,47 @@ public final class Admission {
           if (n > 0) {
             refuse("call of " + f + ", which is not a function");
           }
+        }
+      }
+    }
+
+    /**
+     * Refuse a top-level thunk/CAF call outside the lowered shape
+     * (CALL-OF-THUNK narrowness). The target must be able to evaluate to a
+     * function value: exactly one lifted (or levity-unknown {@code boxed})
+     * representation — arrow types are always lifted, so any other binder
+     * shape is ill-typed and stays refused (FC-4). Then every actual must
+     * carry a runtime value: the local rule mirrors {@code Method.bind} (an
+     * empty or single-void binder takes no slot); the global rule mirrors
+     * {@code zeroWidthGlobal} (an empty-reps external with no constructor
+     * descriptor — the {@code (##)} worker keeps its constructor load — and
+     * no program binding carries no value). Literals always carry a value;
+     * an unknown local shape admits and lets codegen fail closed (F4).
+     */
+    void thunkCallArgs(App app, Ident f, Top t) throws Refusal {
+      List<Rep> target = t.bind().binder().reps();
+      if (target.size() != 1 || (target.get(0).kind() != Rep.Kind.LIFTED && target.get(0).kind() != Rep.Kind.BOXED)) {
+        refuse("call of thunk " + f + ", whose value is not a function");
+      }
+      for (Arg a : app.args()) {
+        if (!(a instanceof VarArg va)) {
+          continue;
+        }
+        if (va.id().isLocal()) {
+          List<Rep> r = localReps.get(va.id().key());
+          if (r != null && (r.isEmpty() || (r.size() == 1 && r.get(0).isVoid()))) {
+            refuse("call of thunk " + f + " applies a zero-width argument (void arity, ADR 0018 pending)");
+          }
+          continue;
+        }
+        // A program binding is real (zeroWidthGlobal agrees via program()).
+        if (top(va.id()) != null) {
+          continue;
+        }
+        External e = doc.externals().get(va.id().key());
+        if (e != null && e.reps().isEmpty()
+            && !doc.constructors().containsKey(conKeyOfWorker(va.id()))) {
+          refuse("call of thunk " + f + " applies a zero-width argument (void arity, ADR 0018 pending)");
         }
       }
     }

@@ -1152,6 +1152,15 @@ final class Codegen {
     Admission.Top top = admission.top(f);
     if (top == null || top.kind() != Admission.TopKind.FUNCTION) {
       if (!args.isEmpty()) {
+        if (top != null && top.kind() == Admission.TopKind.THUNK) {
+          // CALL-OF-THUNK (AC15): enter-then-apply. The static is the CAF's
+          // Thunk; Apply.applyRef/Word enter it behind an apply frame, and
+          // surplus args become APPLY frames, exactly like the local path
+          // above. Zero-width actuals were refused in admission; genericApply
+          // backstops anyway (owned refusal, F4).
+          genericApply(staticVal(f, m), args, k, m);
+          return;
+        }
         throw new Failure("call of " + f + " reached code generation");
       }
       Val sv = staticVal(f, m);
