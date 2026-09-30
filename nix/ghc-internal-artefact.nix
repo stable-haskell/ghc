@@ -35,7 +35,11 @@
 #   ghc-internal-artefact = pkgs.callPackage
 #     ./nix/ghc-internal-artefact.nix { ghcPin = ghc-src.rev; };
 #
-# Budget: pending measurement (Goal 0026 step 3 fills this line).
+# Budget (measured 2026-09-30, aarch64-darwin, nix 2.35.2, two offline
+# builds incl. eval): wall=14.6s peak_rss_child_bytes=99532800
+# output_bytes=468 (files=1) nar=sha256-2ixT6cTrA87SoLPk/XhnOvkdHWAuxgKaIhjBYV3lRaw=
+# peak_rss_child_bytes is max RSS of direct nix-client children only
+# (evaluator + client); daemon-side builder RSS is not captured.
 { lib, stdenvNoCC, ghcPin }:
 
 assert lib.assertMsg (builtins.match "[0-9a-f]{40}" ghcPin != null)
