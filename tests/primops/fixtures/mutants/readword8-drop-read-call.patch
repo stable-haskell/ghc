@@ -1,0 +1,15 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/ReadWord8Family.java
++++ b/jvm/compiler/src/ghcjvm/compiler/ReadWord8Family.java
+@@ -54,12 +54,6 @@
+     // as an int; sipush+iand zero-extends to the Word8# value, i2l widens to
+     // the word lane.
+     out.put("readWord8OffAddr#", (cb, a, r) -> {
+-      cb.aload(a[0]);
+-      cb.checkcast(CD_ADDR);
+       cb.lload(a[1]);
+-      cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ_INT8);
+-      cb.sipush(0xFF);
+-      cb.iand();
+-      cb.i2l();
+       cb.lstore(r[0]);
+     });

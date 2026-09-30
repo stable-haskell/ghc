@@ -34,9 +34,10 @@ readWord8OffAddr# observer, so the check-jvm runner could never report
 DIFFERENT for them and ``make ready`` would go red (PLUSADDR precedent).
 Index-operand mutant ``fixtures/mutants/readword8-index-const0.patch``
 (M3: the index load becomes ``lconst_0``) survives this test — the
-static profile refuses before the index is observed — and is killed
-instead by the readword8 emit-run test (M3: ``ix=2`` reads ``got=0``),
-which closes the WC-1-style residual.
+static profile refuses before the index is observed (proven: OK 2/2
+in scratch) — and is killed instead by the readword8 emit-run test
+(M3: probe exits 1 with ``FAIL emitrun-ix-2: ix=2``), which closes
+the WC-1-style residual.
 """
 
 from __future__ import annotations

@@ -11,8 +11,10 @@ CompilerAbiCheck emit-and-run case (which this slice may not extend:
 governor-owned file).
 
 Kills ``fixtures/mutants/readword8-index-const0.patch`` (M3: the index
-load becomes ``lconst_0``): ``ix=2`` reads ``got=0``. Replay with
-``patch -p1`` in a scratch export, rebuild the jars, rerun.
+load becomes ``lconst_0``): the probe exits 1 with
+``FAIL emitrun-ix-2: ix=2`` (plus base1-ix1 and zx-80/00/7f; zx-ff
+passes since byte 0 is 0xFF). Replay with ``patch -p1`` in a scratch
+export, rebuild the jars, rerun.
 """
 
 from __future__ import annotations
