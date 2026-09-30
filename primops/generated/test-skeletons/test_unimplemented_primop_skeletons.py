@@ -168,7 +168,6 @@ UNIMPLEMENTED = [
     "int2Addr#",
     "gtAddr#",
     "geAddr#",
-    "eqAddr#",
     "neAddr#",
     "ltAddr#",
     "leAddr#",
@@ -397,7 +396,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 380)
+        self.assertEqual(len(UNIMPLEMENTED), 379)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1332,12 +1331,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_geAddr_(self) -> None:
         self.fail(
             'primop geAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_eqAddr_(self) -> None:
-        self.fail(
-            'primop eqAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

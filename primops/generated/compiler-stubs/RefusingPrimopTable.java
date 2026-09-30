@@ -191,7 +191,6 @@ public final class RefusingPrimopTable {
     m.put("IntToAddrOp", new Row("IntToAddrOp", "int2Addr#", new String[] {"Int#"}, new String[] {"Addr#"}, false, "NoEffect", false));
     m.put("AddrGtOp", new Row("AddrGtOp", "gtAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrGeOp", new Row("AddrGeOp", "geAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("AddrEqOp", new Row("AddrEqOp", "eqAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrNeOp", new Row("AddrNeOp", "neAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrLtOp", new Row("AddrLtOp", "ltAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrLeOp", new Row("AddrLeOp", "leAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));

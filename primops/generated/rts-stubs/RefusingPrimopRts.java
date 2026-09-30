@@ -170,7 +170,6 @@ public final class RefusingPrimopRts {
     s.add("int2Addr#");
     s.add("gtAddr#");
     s.add("geAddr#");
-    s.add("eqAddr#");
     s.add("neAddr#");
     s.add("ltAddr#");
     s.add("leAddr#");
