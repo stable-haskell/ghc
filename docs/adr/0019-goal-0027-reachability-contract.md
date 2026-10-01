@@ -20,7 +20,7 @@
 - **Does not amend in place:** accepted ADRs stay byte-identical,
   except the single F-B pointer line in ADR 0013
   (operator-authorized, R-9) and the new Goal-0027-owned pending
-  row in `docs/adr/0015-allowlist-v3.json` (operator-authorized, R-6)
+  rows in `docs/adr/0015-allowlist-v3.json` (operator-authorized, R-6)
 - **Scope record (verdict):** 0027 owns the MVar
   `BlockedIndefinitely` check; STM stays Goal 0012; D2 splits into
   D2a (0027) / D2b (I/O goal)
@@ -162,16 +162,21 @@ build (REACHABILITY-AND-GC §4).
 ### 3. Triggers and bounds
 
 - **`performGC` routes to the HRP.** The routing is owned by 0027
-  (OF-4) via an ADR 0015 allowlist row owned by Goal 0027 (F-D):
-  the row is staged as pending in
+  (OF-4) via ADR 0015 allowlist rows owned by Goal 0027 (F-D):
+  the rows are staged as pending in
   `docs/adr/0015-allowlist-v3.json` (`rows_owned_by_goal_0027`,
-  not admitted by any reader) and joins the admitted `rows` only
+  not admitted by any reader) and join the admitted `rows` only
   after the separate ADR 0015 v3-admission amendment (OF-R3, own
   ADR-event review) has landed **and** 0027 lands its routing
   test. It is not a Goal 0024
-  primop-ABI item (`performGC`/`performMajorGC` are `foreign
-  import ccall` symbols; `Admission.java:72` refuses other
-  labels). The residual of that file (jstg-2.1-draft /
+  primop-ABI item (Haskell `performGC` is plain Haskell, `=
+  performMajorGC`; the `foreign import ccall` symbols are
+  `performMajorGC`, `performBlockingMajorGC`, and `performGC` —
+  bound by Haskell `performMinorGC` — all safe; pinned ghc-src
+  rev `2c2ebfa8`,
+  `libraries/ghc-internal/src/GHC/Internal/System/Mem.hs:37-54`,
+  C decls `rts/include/rts/storage/GC.h:290-292`;
+  `Admission.java:72` refuses other labels). The residual of that file (jstg-2.1-draft /
   rts-0.3-draft re-verified current at 693ab7fb against
   `Abi.java` and `profiles/initial-profile.json`) is recorded
   here and closed by the OF-R3 amendment event; the live
@@ -332,8 +337,9 @@ each litmus ships with a failing plant.
   native never refuses, it collects; overflow schedules a pass and
   refusal is only the post-failed-pass hard cap.
 - Routing `performGC` across the Goal 0024 primop-ABI interface:
-  rejected (F-D) — it is a `ccall` symbol and goes via the ADR
-  0015 allowlist row owned by 0027.
+  rejected (F-D) — they are safe `ccall` symbols (Haskell
+  `performGC` itself is `= performMajorGC`) and go via the ADR
+  0015 allowlist rows owned by 0027.
 
 ## Acceptance checklist (operator / reviewer)
 
