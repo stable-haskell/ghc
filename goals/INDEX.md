@@ -29,4 +29,4 @@
 | [0024](./0024-primop-abi-block-resume-and-families.md) | active | 0009 | Primop calling ABI, BLOCK resume, generated table, and family corpora |
 | [0025](./0025-xunit-cross-unit-linking.md) | active | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
 | [0026](./0026-xunit-build-abi-roots-prim-routing.md) | active | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
-| [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
+| [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |

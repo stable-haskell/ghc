@@ -34,7 +34,7 @@ transitively through 0027).
 ## Objective
 
 On top of Goal 0027's HRP core, implement STM blocked-indefinitely
-detection, stable-name cleanup, stable-table/foreign-root integration,
+detection, stable-name cleanup, foreign-root integration (StablePtr roots in 0027),
 logical compact serialization, CAF-liveness SRT with the
 registry-weakening turn, multi-capability stress, FFI/bound-thread
 roots, host-GC interaction qualification, and the exact-support
