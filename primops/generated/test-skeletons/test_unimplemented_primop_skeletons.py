@@ -237,7 +237,6 @@ UNIMPLEMENTED = [
     "writeDoubleOffAddr#",
     "writeStablePtrOffAddr#",
     "writeInt8OffAddr#",
-    "writeWord8OffAddr#",
     "writeInt16OffAddr#",
     "writeWord16OffAddr#",
     "writeInt32OffAddr#",
@@ -389,7 +388,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 372)
+        self.assertEqual(len(UNIMPLEMENTED), 371)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1738,12 +1737,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeInt8OffAddr_(self) -> None:
         self.fail(
             'primop writeInt8OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddr_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
