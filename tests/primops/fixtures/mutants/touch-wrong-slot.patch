@@ -1,0 +1,8 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/TouchFamily.java
++++ b/jvm/compiler/src/ghcjvm/compiler/TouchFamily.java
+@@ -55,4 +55,4 @@
+     out.put("touch#", (cb, a, r) -> {
+-      cb.aload(a[0]);
++      cb.aload(0);
+       cb.invokestatic(CD_THUNK, "touch", MT_TOUCH);
+     });
