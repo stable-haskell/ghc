@@ -57,12 +57,12 @@ def resolve_build_dir(root: Path, cli_arg: str | None) -> Path:
     raw = cli_arg or os.environ.get("BUILD_ROOT")
     base = Path(raw).expanduser() if raw else Path(tempfile.gettempdir())
     build_dir = (base / GATE_SUBDIR).resolve()
-    build_dir.mkdir(parents=True, exist_ok=True)
     tests_dir = (root / "tests").resolve()
     if build_dir == tests_dir or tests_dir in build_dir.parents:
         raise RuntimeError(
             f"refusing BUILD_ROOT inside tests/: {build_dir} (root={root})"
         )
+    build_dir.mkdir(parents=True, exist_ok=True)
     return build_dir
 
 
