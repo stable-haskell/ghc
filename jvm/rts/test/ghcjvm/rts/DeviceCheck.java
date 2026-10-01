@@ -558,7 +558,7 @@ public final class DeviceCheck {
 
   private static void workerDeath() throws Exception {
     // The forked probe marks all three lanes dead through their real
-    // death path and asserts every later caller fails promptly with
+    // uncaught handlers and asserts every later caller fails promptly with
     // the named error, never hangs. Thread.stop is unusable (it throws
     // UnsupportedOperationException on this JDK), so the probe drives
     // the lane's own death entry with a genuinely blocked OUT caller
@@ -1517,7 +1517,7 @@ public final class DeviceCheck {
   /**
    * The DV6-4 shape: start all three lanes, block A in a 1 MiB fd-1
    * write (nobody drains the stdout pipe, so A waits in its permit),
-   * then mark every lane dead through its real death entry and assert
+   * then mark every lane dead through its real uncaught handler and assert
    * A wakes with the named error plus one prompt named failure per
    * lane afterwards. A hang anywhere reports "hung". The probe exits
    * itself so blocked attempt threads (daemon) cannot hold the child
@@ -1532,8 +1532,10 @@ public final class DeviceCheck {
     Object[] lanes = new Object[] {
       field(worker, "OUT_LANE"), field(worker, "ERR_LANE"), field(worker, "TTY_LANE")};
     boolean wired = true;
-    for (Object lane : lanes) {
-      Thread w = (Thread) field(lane.getClass(), lane, "worker");
+    Thread[] workers = new Thread[lanes.length];
+    for (int i = 0; i < lanes.length; i++) {
+      Thread w = (Thread) field(lanes[i].getClass(), lanes[i], "worker");
+      workers[i] = w;
       if (w.getUncaughtExceptionHandler() == w.getThreadGroup()) {
         wired = false;
       }
@@ -1559,10 +1561,11 @@ public final class DeviceCheck {
       Thread.sleep(10);
     }
     boolean aWaiting = a.getState() == Thread.State.WAITING;
-    for (Object lane : lanes) {
-      java.lang.reflect.Method died = lane.getClass().getDeclaredMethod("workerDied", Throwable.class);
-      died.setAccessible(true);
-      died.invoke(lane, new AssertionError("dv6-4 probe"));
+    for (Thread w : workers) {
+      // DV6R-2: drive the kill through the lane's real uncaught handler,
+      // exactly as a worker death would, never by calling the death entry
+      // directly: a no-op handler wiring must fail this probe (flagged=0).
+      w.getUncaughtExceptionHandler().uncaughtException(w, new AssertionError("dv6-4 probe"));
     }
     boolean flagged = true;
     for (Object lane : lanes) {
