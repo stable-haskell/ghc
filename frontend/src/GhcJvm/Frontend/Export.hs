@@ -38,7 +38,7 @@ import GHC.Core.DataCon
   , isUnboxedSumDataCon
   , isUnboxedTupleDataCon
   )
-import GHC.Core.Type (splitTyConApp_maybe)
+import GHC.Core.Type (splitForAllTyVars, splitFunTy_maybe, splitTyConApp_maybe)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Core.TyCon
@@ -58,6 +58,7 @@ import GHC.Stg.Syntax
 import GHC.StgToCmm.Types (LambdaFormInfo (..))
 import GHC.Types.Basic (FunctionOrData (..), Levity (..))
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
+import GHC.Types.Demand (isDeadEndAppSig)
 import GHC.Types.ForeignCall
   ( CCallConv (..)
   , CCallSpec (..)
@@ -65,7 +66,7 @@ import GHC.Types.ForeignCall
   , ForeignCall (..)
   , Safety (..)
   )
-import GHC.Types.Id (Id, idArity, idDetails, idLFInfo_maybe, idName, idType, isExportedId)
+import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, isExportedId)
 import GHC.Types.Id.Info (IdDetails (..))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
@@ -106,6 +107,15 @@ data ExportInput = ExportInput
 -- ---------------------------------------------------------------------------
 -- A small state monad. The ghc package exposes no mtl to a -package ghc build.
 
+-- | SHOW-A1 D3: what the P1-P5 trigger needs about an intra-document
+-- callee: its emitted (post-unarise) formal count, its closure result
+-- type, and whether it has the admission FUNCTION shape (reentrant).
+data CalleeInfo = CalleeInfo
+  { ciFormals :: !Int
+  , ciResTy :: Type
+  , ciReentrant :: !Bool
+  }
+
 data St = St
   { stTop :: !(M.Map Word64 J)
   , stLocal :: !(M.Map Word64 J)
@@ -115,6 +125,7 @@ data St = St
   , stTyCons :: !(M.Map String J)
   , stFeat :: !(S.Set String)
   , stErr :: ![String]
+  , stCallee :: !(M.Map Word64 CalleeInfo)
   }
 
 newtype Ex a = Ex {runEx :: St -> (a, St)}
@@ -152,7 +163,7 @@ profileJ =
   obj
     [ ("profile_id", JStr "stable-ghc-9.14")
     , ("source_profile", JStr "stable-ghc-9.14")
-    , ("jstg_abi", JStr "jstg-2.1-draft")
+    , ("jstg_abi", JStr "jstg-2.2-draft")
     , ("machine_model", JStr "jvm64")
     , ("word_bits", JNum 64)
     ]
@@ -162,19 +173,20 @@ exportModule ei = case reverse (stErr final) of
   [] -> Right doc
   errs -> Left errs
   where
-    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [])
+    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty)
     unit = unitString (moduleUnit (eiModule ei))
     modName = moduleNameString (moduleName (eiModule ei))
 
     build = do
       assignTop M.empty (concatMap topIds (eiBinds ei))
+      mapM_ recordCallee (eiBinds ei)
       mapM_ localTyCon (eiTyCons ei)
       items <- mapM topItem (eiBinds ei)
       s <- getsSt id
       pure $
         obj
           [ ("format", JStr "jstg")
-          , ("version", JStr "2.1-draft")
+          , ("version", JStr "2.2-draft")
           , ("producer", obj [("ghc", JStr (eiGhcVersion ei)), ("frontend", JStr (eiFrontendVersion ei))])
           , ("module", obj [("unit", JStr unit), ("name", JStr modName)])
           , ("opt", JStr (eiOpt ei))
@@ -213,6 +225,19 @@ exportModule ei = case reverse (stErr final) of
           modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
           assignTop (M.insert nk (k + 1) counts) is
 
+    -- SHOW-A1 D3: pre-scan every top-level closure for the P1-P5
+    -- trigger (P2/P3/P4 read the callee side from here).
+    recordCallee = \case
+      StgTopLifted b -> mapM_ recordPair (snd (groupPairs b))
+      StgTopStringLit _ _ -> pure ()
+      where
+        recordPair (i, StgRhsClosure _ _ upd args _ ty) =
+          modifySt $ \s -> s {stCallee = M.insert (key i) (CalleeInfo (length args) ty (isReEntr upd)) (stCallee s)}
+        recordPair _ = pure ()
+        isReEntr = \case
+          ReEntrant -> True
+          _ -> False
+
     localTyCon tc
       | isAlgTyCon tc && not (isClassTyCon tc) && not (isNewTyCon tc) = do
           _ <- tyConRef tc
@@ -235,7 +260,7 @@ exportModule ei = case reverse (stErr final) of
           resetLocals
           j <- topRef i
           reps <- idReps i
-          rj <- rhs r
+          rj <- rhsTop i r
           pure (obj [("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))]), ("rhs", rj)])
         pure (obj [("kind", JStr "bind"), ("rec", JBool isRec), ("binds", JArr binds)])
 
@@ -319,6 +344,7 @@ external i j = do
     repsField <- case typePrimRep_maybe (idType i) of
       Just rs -> (\x -> [("reps", JArr x)]) <$> mapM repJ rs
       Nothing -> pure []
+    dj <- deadEndFieldExt i
     let entry =
           obj $
             [ ("id", j)
@@ -327,6 +353,7 @@ external i j = do
             , ("details", JStr det)
             ]
               ++ repsField
+              ++ dj
     modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
   where
     details = \case
@@ -557,38 +584,122 @@ resultTyconField _ _ = pure []
 -- | The @type_reps@ of a closure RHS: the exact derivation when every lane
 -- is known, omitted otherwise.
 closureTypeReps :: Type -> Ex [(String, J)]
-closureTypeReps ty
+closureTypeReps ty = maybe [] (\x -> [("type_reps", JArr x)]) <$> closureTypeRepsAtoms ty
+
+-- | The same derivation as 'closureTypeReps' as bare rep atoms, for the
+-- SHOW-A1 P4 comparison (which reads what the callee emits).
+closureTypeRepsAtoms :: Type -> Ex (Maybe [J])
+closureTypeRepsAtoms ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
-      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
-      Nothing -> pure []
+      Just rs -> Just <$> mapM repJ rs
+      Nothing -> pure Nothing
   | otherwise = case mapM typePrimRep_maybe (laneTypes ty) of
-      Just rss -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ (concat rss)
-      Nothing -> pure []
+      Just rss -> Just <$> mapM repJ (concat rss)
+      Nothing -> pure Nothing
 
 -- ---------------------------------------------------------------------------
 -- Bindings and expressions
 
 -- | SHOW-A1 exporter plumbing (D3): the trigger deciding whether a tail call
--- is GHC's erased empty case. The exact P1-P5 predicate is SDR-owned (under
--- revision); it stays a parameter so it plugs in later without touching the
--- traversal or the emission. 'Nothing' keeps the bare @app@; @Just reps@
+-- is GHC's erased empty case. 'Nothing' keeps the bare @app@; @Just reps@
 -- wraps it, with @reps@ the callee's concrete result-rep atoms (what
--- admission checks, D4 binder rule).
+-- admission checks, D4 binder rule). The live trigger is
+-- 'a1EmptyCaseTrigger'; the parameter stays for the never-reconstruct
+-- mutant.
 type EmptyCaseTrigger = CgStgExpr -> Type -> Ex (Maybe [J])
 
--- | Fail-closed default trigger: never reconstruct.
--- A1-TODO(SDR) SDR-3/SDA-1..SDA-10: the normative P1-P5 trigger plugs in here.
+-- | Fail-closed default trigger: never reconstruct. Kept for the
+-- never-reconstruct mutant; the live wiring is 'a1EmptyCaseTrigger'.
 neverEmptyCase :: EmptyCaseTrigger
 neverEmptyCase _ _ = pure Nothing
 
+-- | The normative SHOW-A1 D3 P1-P5 trigger: reconstruct the erased empty
+-- case iff the tail is a saturated call to a known dead-ending function
+-- whose concrete result reps mismatch the tail's. Returns the callee's
+-- concrete result-rep atoms (what admission checks, D4 binder rule).
+a1EmptyCaseTrigger :: EmptyCaseTrigger
+a1EmptyCaseTrigger (StgApp f args) ty = do
+  callee <- getsSt (M.lookup (key f) . stCallee)
+  isLocal <- getsSt (M.member (key f) . stLocal)
+  -- P2 excludes local join/function binders (never in stTop).
+  if isLocal
+    then pure Nothing
+    else case callee of
+      Just ci -> intraTrigger f args ty ci
+      Nothing
+        | isExternalName (idName f) -> importTrigger f args ty
+        | otherwise -> pure Nothing
+a1EmptyCaseTrigger _ _ = pure Nothing
+
+-- | P1-P5 with the callee side from the intra-document pre-scan (D3).
+intraTrigger :: Id -> [StgArg] -> Type -> CalleeInfo -> Ex (Maybe [J])
+intraTrigger f args ty ci
+  -- P2: the admission FUNCTION shape (SDA-9).
+  | not (ciReentrant ci && ciFormals ci >= 1) = pure Nothing
+  -- P3: saturated on the post-unarise formal count the callee emits.
+  | length args /= ciFormals ci = pure Nothing
+  | otherwise = do
+      mHave <- closureTypeRepsAtoms (ciResTy ci)
+      p4p5 f args ty mHave
+
+-- | P1-P5 with the callee side derived from the interface (D3 P3/P4:
+-- 'idFunRepArity', Core-arity result stripping; D6f census-checked).
+importTrigger :: Id -> [StgArg] -> Type -> Ex (Maybe [J])
+importTrigger f args ty
+  -- P2: interface type/arity plus the FUNCTION shape.
+  | idArity f < 1 = pure Nothing
+  | not (isFunLf (idLFInfo_maybe f)) = pure Nothing
+  -- P3: saturated on the RepArity (void counts 1).
+  | length args /= idFunRepArity f = pure Nothing
+  | otherwise = do
+      mHave <- closureTypeRepsAtoms (stripResultTy (idArity f) (idType f))
+      p4p5 f args ty mHave
+  where
+    isFunLf = \case
+      Just LFReEntrant {} -> True
+      _ -> False
+
+-- | P4 (concrete rep mismatch on emitted reps, both sides present,
+-- non-empty, @boxed@-free, differing) then P5 (GHC confirms divergence
+-- at this arity, F1/SA1-2). Either failing keeps the bare @app@.
+p4p5 :: Id -> [StgArg] -> Type -> Maybe [J] -> Ex (Maybe [J])
+p4p5 f args ty mHave = do
+  mWant <- closureTypeRepsAtoms ty
+  case (mHave, mWant) of
+    (Just have, Just want)
+      | not (null have)
+      , not (null want)
+      , all (not . isBoxedAtom) have
+      , all (not . isBoxedAtom) want
+      , repAtomsDiffer have want
+      , isDeadEndAppSig (idDmdSig f) (length args) -> pure (Just have)
+    _ -> pure Nothing
+
+-- | 'J' carries no 'Eq' instance; rep atoms compare by rendering.
+repAtomsDiffer :: [J] -> [J] -> Bool
+repAtomsDiffer a b = render (JArr a) /= render (JArr b)
+
+isBoxedAtom :: J -> Bool
+isBoxedAtom (JStr "boxed") = True
+isBoxedAtom _ = False
+
+-- | Strip @forall@s and @n@ arrows (Core arity) to reach a result type
+-- (D3 P4 cross-module derivation).
+stripResultTy :: Int -> Type -> Type
+stripResultTy n t
+  | n <= 0 = snd (splitForAllTyVars t)
+  | otherwise = case splitFunTy_maybe (snd (splitForAllTyVars t)) of
+      Just (_, _, _, res) -> stripResultTy (n - 1) res
+      Nothing -> snd (splitForAllTyVars t)
+
 -- | Wrap the already-built @app@ node in the reconstructed empty-case marker
--- when the trigger fires. Wired with the fail-closed default; the SDR slice
--- passes the normative trigger to 'reconstructEmptyCaseWith'.
--- A1-TODO(SDR) SDR-3: @dead_end@ emission at the top-level bind site
--- ('topItem') and expected-reps threading to LNE/alt/let tails are SDR-owned
--- and deliberately absent here (outside this slice's case region).
+-- when the trigger fires. @dead_end@ emission lives at the top-level bind
+-- site ('rhsTop') and on @externals[]@ ('external').
+-- A1-TODO(SDR) F2 remainder: expected-reps threading to alt/let tails
+-- (the two Stack.Decode alternative-position sites) is a follow-up; the
+-- @rhs@ hook reaches closure bodies (3/5 corpus sites).
 reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
-reconstructEmptyCase = reconstructEmptyCaseWith neverEmptyCase
+reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
 
 reconstructEmptyCaseWith :: EmptyCaseTrigger -> CgStgExpr -> Type -> J -> Ex J
 reconstructEmptyCaseWith trigger body ty appJ = do
@@ -643,6 +754,33 @@ ccsJ ccs
   | isCafCCS ccs = pure (JStr "caf")
   | Just _ <- maybeSingletonCCS ccs = feature "profiling" >> pure (JStr "singleton")
   | otherwise = pure (JStr "dont-care")
+
+-- | Top-level 'rhs' with the F1 @dead_end@ fact (D3-P5 emission).
+rhsTop :: Id -> CgStgRhs -> Ex J
+rhsTop i r = do
+  rj <- rhs r
+  dj <- deadEndFieldTop i r
+  pure (addFields dj rj)
+
+-- | The F1 @dead_end@ fact for a top-level closure: reentrant, with
+-- formals, whose demand signature dead-ends at its saturated arity.
+deadEndFieldTop :: Id -> CgStgRhs -> Ex [(String, J)]
+deadEndFieldTop i (StgRhsClosure _ _ ReEntrant args _ _)
+  | not (null args)
+  , isDeadEndAppSig (idDmdSig i) (length args) = pure [("dead_end", JBool True)]
+deadEndFieldTop _ _ = pure []
+
+-- | The F1 @dead_end@ fact for an @externals[]@ entry: an interface Id
+-- with the FUNCTION shape and a dead-ending signature at its RepArity.
+deadEndFieldExt :: Id -> Ex [(String, J)]
+deadEndFieldExt i = case idLFInfo_maybe i of
+  Just LFReEntrant {}
+    | isDeadEndAppSig (idDmdSig i) (idFunRepArity i) -> pure [("dead_end", JBool True)]
+  _ -> pure []
+
+addFields :: [(String, J)] -> J -> J
+addFields fs (JObj kvs) = JObj (kvs ++ fs)
+addFields _ j = j
 
 rhs :: CgStgRhs -> Ex J
 rhs = \case
