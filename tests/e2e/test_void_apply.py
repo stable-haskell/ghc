@@ -26,7 +26,11 @@ itself is untouched. Admission and codegen still agree exactly: admit
   equals EXPECTED at -O0 and -O1. Cases: single (tail entry call, the D1
   repro), state-fwd (forwarded token + known void call), ref (lifted
   result through the return frame), over (void PAP completed locally with
-  a real argument), throw (raising CAF under catch#, twice).
+  an unboxed argument), refarg (CT-4 reference args: void PAP completed
+  locally with a lifted Box), throw (raising CAF under catch#, twice).
+  CT-4 under-saturation is the `under` negative: a void PAP completed by
+  a local void application cannot link until void-arg S2, so the refusal
+  (+ native value) is the test.
 - VoidApplyNegatives: multi-void (two tokens), mixed void+reference, and
   under-saturated (local void completion of the PAP, the S2 gap) still
   refuse loudly. Non-vacuity: each program runs natively to the committed
@@ -67,11 +71,12 @@ CASES = {
     "ref": ("BEntry.entry", ["BLib.hs", "BEntry.hs"]),
     "over": ("OEntry.entry", ["OLib.hs", "OEntry.hs"]),
     "throw": ("TEntry.entry", ["TLib.hs", "TEntry.hs"]),
+    "refarg": ("REntry.entry", ["RLib.hs", "REntry.hs"]),
     "multi": ("V2Entry.entry", ["V2Lib.hs", "V2Entry.hs"]),
     "mixed": ("MEntry.entry", ["MLib.hs", "MEntry.hs"]),
     "under": ("UEntry.entry", ["ULib.hs", "UEntry.hs"]),
 }
-POSITIVES = ("single", "state-fwd", "ref", "over", "throw")
+POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw")
 NEGATIVES = ("multi", "mixed", "under")
 
 # case -> (thunk module, thunk name) for the pinned single-void THUNK call.
@@ -81,6 +86,7 @@ SINGLE_VOID_TARGET = {
     "ref": ("BLib", "getB"),
     "over": ("OLib", "getO"),
     "throw": ("TLib", "getT"),
+    "refarg": ("RLib", "getR"),
     "under": ("ULib", "getU"),
 }
 TOKENS = ("realWorld#", "void#")
@@ -244,6 +250,19 @@ def entry_body(docs: dict[str, object], module: str, name: str) -> dict:
     return body
 
 
+def closure_args(docs: dict[str, object], module: str, name: str) -> list:
+    """The formal list of one top-level closure (each with id + reps)."""
+    doc = docs[module]
+    assert isinstance(doc, dict)
+    found = [b.get("rhs", {}).get("args", [])
+             for item in doc.get("bindings", [])
+             for b in item.get("binds", [])
+             if b["binder"]["id"].get("name") == name]
+    assert len(found) == 1, f"{module}.{name} binding not found"
+    assert isinstance(found[0], list)
+    return found[0]
+
+
 def single_void_thunk_calls(shapes: list[tuple[str, str, str, int, tuple[str, ...]]],
                             module: str, name: str) -> list[tuple[str, ...]]:
     """Arg-name tuples of every single-token call of the named THUNK."""
@@ -254,7 +273,7 @@ def single_void_thunk_calls(shapes: list[tuple[str, str, str, int, tuple[str, ..
 
 class VoidApplyShapePremises(unittest.TestCase):
     def test_positive_cases_export_single_void_thunk_calls(self) -> None:
-        for case in ("single", "state-fwd", "ref", "over"):
+        for case in ("single", "state-fwd", "ref", "over", "refarg"):
             module, name = SINGLE_VOID_TARGET[case]
             for level in LEVELS:
                 with self.subTest(case=case, level=level), tempfile.TemporaryDirectory() as tmp:
@@ -304,6 +323,24 @@ class VoidApplyShapePremises(unittest.TestCase):
                     if k == "THUNK" and m == "TLib" and f == "getT" and n == 0]
             self.assertTrue(known, f"no known io [void#] call at -O1:\n{shapes}")
             self.assertTrue(bare, f"no bare getT enter at -O1:\n{shapes}")
+
+    def test_refarg_completes_the_void_pap_with_a_lifted_actual(self) -> None:
+        # CT-4 reference args: the void PAP is applied to a lifted Box
+        # through the NOINLINE `complete` barrier (applyRef on the
+        # void-produced PAP), at both levels.
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                docs = export_jstg(Path(tmp), "refarg", level)
+                shapes = app_shapes(docs)
+                local = [s for s in shapes
+                         if s[0] == "LOCAL" and s[3] == 1
+                         and len(s[4]) == 1 and s[4][0].startswith("L:")
+                         and s[4][0] not in ("void#",)]
+                self.assertTrue(local, f"no local completion with a local actual at {level}:\n{shapes}")
+                args = closure_args(docs, "REntry", "complete")
+                self.assertEqual(len(args), 2, f"complete arity drifted at {level}:\n{args}")
+                self.assertEqual(args[1].get("reps"), ["lifted"],
+                                 f"complete takes no lifted actual at {level}:\n{args}")
 
     def test_negatives_export_the_refused_shapes(self) -> None:
         for level in LEVELS:
@@ -366,6 +403,13 @@ class VoidApplyPositiveOver(unittest.TestCase):
         for level in LEVELS:
             with self.subTest(level=level):
                 check_positive("over", level, self)
+
+
+class VoidApplyPositiveRefarg(unittest.TestCase):
+    def test_jvm_agrees_with_native_and_expected_at_both_levels(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                check_positive("refarg", level, self)
 
 
 class VoidApplyPositiveThrow(unittest.TestCase):
