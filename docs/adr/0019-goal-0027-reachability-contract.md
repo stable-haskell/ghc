@@ -165,14 +165,17 @@ build (REACHABILITY-AND-GC §4).
   (OF-4) via an ADR 0015 allowlist row owned by Goal 0027 (F-D):
   the row is staged as pending in
   `docs/adr/0015-allowlist-v3.json` (`rows_owned_by_goal_0027`,
-  not admitted by any reader) and joins the admitted `rows` when
-  0027 lands with its routing test. It is not a Goal 0024
+  not admitted by any reader) and joins the admitted `rows` only
+  after the separate ADR 0015 v3-admission amendment (OF-R3, own
+  ADR-event review) has landed **and** 0027 lands its routing
+  test. It is not a Goal 0024
   primop-ABI item (`performGC`/`performMajorGC` are `foreign
   import ccall` symbols; `Admission.java:72` refuses other
-  labels). The same event folds the tracked stale-profile
-  residual of that file (re-verified against `Abi.java` and
-  `profiles/initial-profile.json`; the live INV-COMP-003 claim
-  stays in `profiles/`).
+  labels). The residual of that file (jstg-2.1-draft /
+  rts-0.3-draft re-verified current at 693ab7fb against
+  `Abi.java` and `profiles/initial-profile.json`) is recorded
+  here and closed by the OF-R3 amendment event; the live
+  INV-COMP-003 claim stays in `profiles/`.
 - **The MVar deadlock path forces a pass** and runs resulting
   finalizer fibers before declaring `BlockedIndefinitelyOnMVar`
   (staged FORK-8, §4). STM classification stays Goal 0012.
@@ -310,6 +313,10 @@ each litmus ships with a failing plant.
   `tests/foundation/test_normative_documents_frozen.py` and
   re-pins ADR 0013 for the one-line F-B pointer (governor-owned,
   R-10; this branch is `docs/adr/`-only per its allowlist).
+- 0027's performGC routing criterion is prerequisite on the
+  separate ADR 0015 v3-admission amendment (OF-R3, own ADR-event
+  review); this event only stages the pending rows, it admits
+  nothing.
 - No packed guest heap (ADR 0003 / INV-HEAP-004); no Java interop
   surface (INV-COMP-005).
 
