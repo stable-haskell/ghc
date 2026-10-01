@@ -499,7 +499,7 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `StgRhsCon` `ConstructorNumber` | dropped: numbers info tables for IPE profiling only |
 | `StgRhsCon` ticks | `ticks`, kinds only (feature `ticks`) |
 | `StgRhsCon` type | dropped: GHC keeps it only to rewrite the right-hand side into a closure |
-| `StgApp` | `app` |
+| `StgApp` | `app`, or `case` with empty alts under the reconstruction rule (Revision 3, V6.4) |
 | `StgLit` | `lit` |
 | `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (always empty in codegen-input STG, V6.2) |
 | `StgConApp` `ConstructorNumber` | dropped: as for `StgRhsCon` |
