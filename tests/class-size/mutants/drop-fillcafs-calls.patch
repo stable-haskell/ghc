@@ -1,0 +1,13 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -518,7 +518,9 @@
+         }
+         cb.aload(0);
+         cb.aload(2); // statics parameter
+-        cb.invokevirtual(thisClass, "fillCafs$" + k, MT_FILL_CAF);
++        // MUTANT M1 (CS1-3): drop the fillCafs$k call; pop receiver and array.
++        cb.pop();
++        cb.pop();
+       }
+       cb.return_();
+     });

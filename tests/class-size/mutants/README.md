@@ -1,0 +1,33 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Class-size (S1-FIX) mutants
+
+Replayable wrong-code mutants for the sharded-emission tests in
+`jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java`. Patch-per-mutant,
+same layout as `conformance/mutants/` (`patch -p1` against a scratch export
+whose root contains `jvm/`; only `jvm/compiler/src/**` paths).
+
+## Mutants
+
+- `drop-fillcafs-calls.patch` (M1, CS1-3): in `constructorSharded`, the
+  `invokevirtual fillCafs$k` becomes two `pop`s, so no CAF is registered in
+  any sharded module. Killed by `shard: fill-cafs` (statics slots stay
+  null): `FAIL shard: fill-cafs: every statics slot holds a distinct
+  Thunk: slot 0 is null`.
+- `swap-infos-slots.patch` (M2, CS1-4): in the shared `emitBlockInfo`, the
+  `wordSlots`/`refSlots` loads are swapped for both `Info` overloads.
+  Killed by `shard: infos-equality` (emitter value probe).
+
+## Replay (offline, timeout-wrapped; production tree untouched)
+
+```sh
+rm -rf /tmp/cs1-mutant && mkdir -p /tmp/cs1-mutant
+git archive HEAD | tar -x -C /tmp/cs1-mutant
+patch -p1 -d /tmp/cs1-mutant < tests/class-size/mutants/<name>.patch
+cd /tmp/cs1-mutant
+timeout 280 nix develop --offline --command bash -c \
+  'timeout 260 bash -c "make rts-build-fast compiler-build-fast compiler-test-build-fast >/dev/null 2>&1 && java -cp .build/jvm/rts:.build/jvm/compiler:.build/jvm/compiler-test ghcjvm.compiler.CompilerAbiCheck"'
+# expect rc=1 with the FAIL line above (M1) / the value-probe FAIL (M2)
+```
+
+A kill requires process `rc=1` plus the named `FAIL` row. Never apply these
+patches to the working tree and never run gates on a mutated tree.
