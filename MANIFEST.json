@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12551,
+  "file_count": 12552,
   "files": [
     {
       "path": ".envrc",
@@ -4498,6 +4498,11 @@
       "path": "docs/notes/CLASS-SIZE-DESIGN-DRAFT.md",
       "bytes": 21367,
       "sha256": "bb6ed74b2a3788321d3143150882686df97ceee724e6cc720f3a43e9a18f1d35"
+    },
+    {
+      "path": "docs/notes/H3-PLAN-DRAFT.md",
+      "bytes": 48348,
+      "sha256": "cfecff84cccb0ebaabd0bcf42350fef7f9df5bed37f96463f021009a58a61f4f"
     },
     {
       "path": "docs/notes/JSTG-V2-EMPTY-ALTS-DRAFT.md",
