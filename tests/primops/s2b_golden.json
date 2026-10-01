@@ -396,6 +396,72 @@
     "xorWord8#": "3af166b1adaea1b8d0769682c6e6a869522791ea0be2c25b9c5d2bd543b9607a"
   },
   "fixtures": {
+    "empty-alts/EABare.jstg.json": {
+      "entries": {
+        "hs/main/EAWord.class": "2274cef44ea2b5b0732743c75af5c015009184475a1956e95d88b7b6e9e05367",
+        "hs/main/EAWord.link.json": "90bbeb1b51eba2a0c15ab2bcdca23c19cdbef0527075b0ab34a206741884c8bb"
+      }
+    },
+    "empty-alts/EACase.jstg.json": {
+      "entries": {
+        "hs/main/EAWord.class": "2274cef44ea2b5b0732743c75af5c015009184475a1956e95d88b7b6e9e05367",
+        "hs/main/EAWord.link.json": "90bbeb1b51eba2a0c15ab2bcdca23c19cdbef0527075b0ab34a206741884c8bb"
+      }
+    },
+    "empty-alts/EAMultiBare.jstg.json": {
+      "entries": {
+        "hs/main/EAMulti.class": "8cbc754080efb841bd1d2d63607c00066ff95e26d60495fdb1c6b1b59269a0c1",
+        "hs/main/EAMulti.link.json": "41549f862e699bc1f6d46f1717be4ade19e5cdb4e7acd0b7cda9dc620e89a81f"
+      }
+    },
+    "empty-alts/EAMultiCase.jstg.json": {
+      "entries": {
+        "hs/main/EAMulti.class": "8cbc754080efb841bd1d2d63607c00066ff95e26d60495fdb1c6b1b59269a0c1",
+        "hs/main/EAMulti.link.json": "41549f862e699bc1f6d46f1717be4ade19e5cdb4e7acd0b7cda9dc620e89a81f"
+      }
+    },
+    "empty-alts/EAPolyBare.jstg.json": {
+      "entries": {
+        "hs/main/EAPoly.class": "90d4ed333adb57005c6f11715b7e1a66d992106bd3a0adbcfed339080f4025a1",
+        "hs/main/EAPoly.link.json": "856bca2399034f2cba2658f980f9e2e437710cca0f7dc475d5d5e33bb0d5b698"
+      }
+    },
+    "empty-alts/EAPolyCase.jstg.json": {
+      "entries": {
+        "hs/main/EAPoly.class": "90d4ed333adb57005c6f11715b7e1a66d992106bd3a0adbcfed339080f4025a1",
+        "hs/main/EAPoly.link.json": "856bca2399034f2cba2658f980f9e2e437710cca0f7dc475d5d5e33bb0d5b698"
+      }
+    },
+    "empty-alts/EARefuseArity21.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefuseArity21.jstg.json: V6.4: alts is empty on version 2.1-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefuseBare21.jstg.json": {
+      "entries": {
+        "hs/main/EAWord.class": "daa594fb102828b2af89eacbb30121d6dc23499fe6ad22f15c141c60188da60e",
+        "hs/main/EAWord.link.json": "1775e0610be8791195775a7fe9613a3d63f883a7fc4ed245a06aa1efaa760440"
+      }
+    },
+    "empty-alts/EARefuseMulti21.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefuseMulti21.jstg.json: V6.4: alts is empty on version 2.1-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefusePap21.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefusePap21.jstg.json: V6.4: alts is empty on version 2.1-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefusePoly21.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefusePoly21.jstg.json: V6.4: alts is empty on version 2.1-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefusePrim20.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefusePrim20.jstg.json: V6.4: alts is empty on version 2.0-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefusePrim21.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: EARefusePrim21.jstg.json: V6.4: alts is empty on version 2.1-draft; the empty-alts shape needs 2.2-draft"
+    },
+    "empty-alts/EARefusePrimNonEmpty21.jstg.json": {
+      "entries": {
+        "hs/main/EAWord.class": "d99d323511004d3007a1c995570707fdf7e2f5ee4c4ac7a51fa9f623f96cddf5",
+        "hs/main/EAWord.link.json": "1775e0610be8791195775a7fe9613a3d63f883a7fc4ed245a06aa1efaa760440"
+      }
+    },
     "failclosed/FAct.jstg.json": {
       "entries": {
         "hs/main/FAct.class": "2a1d66f936946a054ed8db98c240bbd1c0f50a96e6862f08240792662bd011ad",
@@ -536,6 +602,18 @@
         "hs/main/BcTake.class": "b631defb65410189225cd68bd13e1b7be5fd9fb326c00033a88a6af13aedaba3",
         "hs/main/BcTake.link.json": "352a3c2fb4b54ec60370d2f27f5c7b91ef8327320669ae5205d489afdf9e9c5d"
       }
+    },
+    "sdr/SDRClosureDeadEndFalse.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: SDRClosureDeadEndFalse.jstg.json: V5.3: dead_end is true when present on closure rhs"
+    },
+    "sdr/SDRExtDeadEnd.jstg.json": {
+      "entries": {
+        "hs/u/M.class": "1120e1eb221fbcb0e3b3fbec7b50896ae50b0b4af60a46d549ee5ddb5c60ef27",
+        "hs/u/M.link.json": "2ba74b4a1e813dbb8017dbe12d8e3f7721afbf070d25c8e00585294e51c00afb"
+      }
+    },
+    "sdr/SDRExtDeadEndFalse.jstg.json": {
+      "fail": "ghcjvm.rts.Json$Refused: SDRExtDeadEndFalse.jstg.json: V9.4: dead_end is true when present on external"
     },
     "stm-retry-park/SfRetryPark.jstg.json": {
       "entries": {
@@ -684,6 +762,6 @@
       }
     }
   },
-  "generated_from": "8b18e2f7",
+  "generated_from": "b89316ff",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }

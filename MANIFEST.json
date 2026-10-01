@@ -61416,8 +61416,8 @@
     },
     {
       "path": "tests/primops/s2b_golden.json",
-      "bytes": 48290,
-      "sha256": "544b4b4b055290e46818417a3a694bfac2aa416d33d01e3b0562ecb0946322be"
+      "bytes": 52323,
+      "sha256": "c845e2b6e1fdfb4c409da75e30febec87c3c59e795f9a49388fb2feae026dbc5"
     },
     {
       "path": "tests/primops/test_datatag_admission.py",
