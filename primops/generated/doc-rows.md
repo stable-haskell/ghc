@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 392. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -683,7 +683,7 @@ Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined
 | 674 | `addCFinalizerToWeak#` | `Addr#, Addr#, Int#, Addr#, Weak# b_levpoly, State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | N | Weak pointers |
 | 675 | `deRefWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Weak pointers |
 | 676 | `finalizeWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, (State# RealWorld -> (# State# RealWorld, b #) )` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 677 | `touch#` | `a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Weak pointers |
+| 677 | `touch#` | `a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 678 | `makeStablePtr#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StablePtr# a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 679 | `deRefStablePtr#` | `StablePtr# a_levpoly, State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 680 | `eqStablePtr#` | `StablePtr# a_levpoly, StablePtr# a_levpoly` | `Int#` | N | — | ReadWriteEffect | N | N | Stable pointers and names |

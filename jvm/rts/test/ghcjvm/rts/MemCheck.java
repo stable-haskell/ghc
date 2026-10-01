@@ -48,6 +48,7 @@ public final class MemCheck {
     wideCharOffAddr();
     mm6CrossThread();
     stables();
+    touchKeepAlive();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -1005,5 +1006,46 @@ public final class MemCheck {
     public Info info(int label) {
       throw new UnsupportedOperationException("sname test code never runs");
     }
+  }
+
+  /**
+   * PRIMOP-FAM-TOUCH: the {@code touch#} callee-side contract. The emitter
+   * ({@code TouchFamily}) lowers to a keep-alive call edge on the pure,
+   * side-effect-free {@code Thunk.isLinkHolder} predicate (the reference is
+   * strongly reachable in the callee parameter at that program point, in
+   * order; the boolean is discarded). These pins cover only what the
+   * emitter assumes of the callee: the predicate never throws and never
+   * runs user code, on a null edge or on any carrier shape the
+   * rep-polymorphic reference lane can pass. Everything else moved to the
+   * behavioural keep-alive test
+   * ({@code tests/primops/test_touch_keepalive.py}), which asserts the
+   * emitted {@code aload/invokestatic/pop} sequence point at -O0/-O1 and
+   * kills the {@code touch-noop-keepalive} mutant: retired
+   * {@code touch-edge-linkage} (exact target now asserted in emitted code;
+   * resolution proven by the exec test), {@code touch-edge-keeps-alive} /
+   * {@code -pressure} (vacuous: collected before the edge and rooted the
+   * object via the witness read, passing with or without the edge), and
+   * the {@code touch-edge-*-identity} carrier pins (value preservation
+   * through the real call shape proven end to end by the exec test and
+   * the TouchBarrier/TouchChain twins).
+   */
+  private static void touchKeepAlive() {
+    // A null edge answers false without throwing (the emitter never checks).
+    boolean nullOk = false;
+    try {
+      nullOk = !Thunk.isLinkHolder(null);
+    } catch (RuntimeException e) {
+      nullOk = false;
+    }
+    check("touch-edge-null-false", nullOk, "");
+    // Every carrier shape the compiler passes on the reference lane: pure
+    // and never a holder.
+    Object box = Integer.valueOf(1000);
+    Object text = "touch";
+    Object vec = new Object[4];
+    Object blob = new byte[8];
+    boolean carriers = !Thunk.isLinkHolder(box) && !Thunk.isLinkHolder(text)
+        && !Thunk.isLinkHolder(vec) && !Thunk.isLinkHolder(blob);
+    check("touch-edge-carriers-pure", carriers, "");
   }
 }

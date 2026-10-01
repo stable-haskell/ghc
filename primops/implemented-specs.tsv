@@ -305,6 +305,7 @@ timesWord16#	2	1
 timesWord32#	2	1
 timesWord64#	2	1
 timesWord8#	2	1
+touch#	2	1
 tryPutMVar#	3	2
 tryReadMVar#	2	3
 tryTakeMVar#	2	3

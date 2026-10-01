@@ -303,7 +303,6 @@ UNIMPLEMENTED = [
     "addCFinalizerToWeak#",
     "deRefWeak#",
     "finalizeWeak#",
-    "touch#",
     "makeStablePtr#",
     "deRefStablePtr#",
     "eqStablePtr#",
@@ -391,7 +390,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 374)
+        self.assertEqual(len(UNIMPLEMENTED), 373)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2136,12 +2135,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_finalizeWeak_(self) -> None:
         self.fail(
             'primop finalizeWeak# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_touch_(self) -> None:
-        self.fail(
-            'primop touch# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

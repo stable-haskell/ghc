@@ -305,7 +305,6 @@ public final class RefusingPrimopRts {
     s.add("addCFinalizerToWeak#");
     s.add("deRefWeak#");
     s.add("finalizeWeak#");
-    s.add("touch#");
     s.add("makeStablePtr#");
     s.add("deRefStablePtr#");
     s.add("eqStablePtr#");

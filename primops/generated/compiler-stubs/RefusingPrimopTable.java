@@ -326,7 +326,6 @@ public final class RefusingPrimopTable {
     m.put("AddCFinalizerToWeakOp", new Row("AddCFinalizerToWeakOp", "addCFinalizerToWeak#", new String[] {"Addr#", "Addr#", "Int#", "Addr#", "Weak# b_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "ReadWriteEffect", false));
     m.put("DeRefWeakOp", new Row("DeRefWeakOp", "deRefWeak#", new String[] {"Weak# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("FinalizeWeakOp", new Row("FinalizeWeakOp", "finalizeWeak#", new String[] {"Weak# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "(State# RealWorld -> (# State# RealWorld, b #) )"}, false, "ReadWriteEffect", false));
-    m.put("TouchOp", new Row("TouchOp", "touch#", new String[] {"a_levpoly", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("MakeStablePtrOp", new Row("MakeStablePtrOp", "makeStablePtr#", new String[] {"a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "StablePtr# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("DeRefStablePtrOp", new Row("DeRefStablePtrOp", "deRefStablePtr#", new String[] {"StablePtr# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("EqStablePtrOp", new Row("EqStablePtrOp", "eqStablePtr#", new String[] {"StablePtr# a_levpoly", "StablePtr# a_levpoly"}, new String[] {"Int#"}, false, "ReadWriteEffect", false));
