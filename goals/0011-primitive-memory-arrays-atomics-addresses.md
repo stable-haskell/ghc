@@ -20,6 +20,14 @@ governor-frozen schema (or the build fails). Rationale: 0011 runs
 concurrently with the 0027 freeze, so the moving baseline needs a
 landing rule; no 0011 scope is removed.
 
+GR-6/GR-11 update (2026-10-01; verdict GOAL0027-REVISIONS-87c56cbb,
+pre-result): the landing rule applies from the 0027 GR revision's
+integration, not from the schema freeze. A class landing before the
+schema freezes is classified by the governor at 0027's step-1 freeze;
+the acceptance criterion below is vacuous until the schema freezes.
+This is a strengthening (earlier start), not a weakening: no 0011
+scope is removed.
+
 ## Objective
 
 Implement object/primitive arrays, MutVar-like cells, byte arrays and views, freeze/shrink semantics, atomic operations, pinned/native storage, native and pure address profiles, stable pointers, provisional stable names, and a generated memory-order/lifetime table.
@@ -70,7 +78,7 @@ The governor must add exact path allow/deny lists to every delegated task. Goal 
 - [ ] Pinned/native segment allocator/owner scopes and address conversion API.
 - [ ] Pure-profile abstract address implementation/diagnostics.
 - [ ] Stable pointer/name tables with explicit root/administrative classifications.
-- [ ] Trace descriptors for every new RTS class with a reference field, per the governor-frozen schema (landing rule: descriptor ships with the class or the build fails).
+- [ ] Trace descriptors for every new RTS class with a reference field, per the governor-frozen schema (landing rule applies from the 0027 GR revision's integration: descriptor ships with the class or the build fails; pre-schema-freeze interim classes are classified by the governor at 0027's step-1 freeze).
 - [ ] ABI/endian/alignment/aliasing/lifetime differential and negative corpus.
 - [ ] Machine-readable operation memory-order/lifetime inventory.
 
@@ -106,7 +114,7 @@ Every delegated run uses a fresh context, isolated worktree/branch, non-overlapp
 - [ ] Stable pointers maintain strong registered roots and reject stale/freed handles.
 - [ ] Stable names satisfy same-object equality tests and defer semantic-death cleanup to Goal 0012 explicitly.
 - [ ] Every mutable operation has a documented VarHandle mode/happens-before rationale and test ID.
-- [ ] Every new RTS class with a reference field landed after the descriptor-schema freeze ships its trace descriptor; a missing descriptor fails the build.
+- [ ] Every new RTS class with a reference field landed after the 0027 GR revision's integration ships its trace descriptor once the schema is frozen; a missing descriptor fails the build (vacuous until the schema freeze; interim classes are classified by the governor at 0027's step-1 freeze — GR-6/GR-11).
 - [ ] No unresolved critical/high JMM, aliasing, native lifetime, stable-handle, or profile finding.
 
 A criterion is not satisfied by source presence or an agent assertion. Record exact executable evidence, artifact hashes, and test IDs. Do not waive a failed criterion merely to continue the roadmap.
