@@ -12,6 +12,14 @@
 
 Modern GHC code relies on primitive arrays, mutable cells, byte arrays, atomics, stable pointers/names, pinned storage, addresses, and precise RuntimeRep mappings. These must have explicit JMM and lifetime contracts before broad primop/base support.
 
+Edge revision (2026-10-01; verdict GOAL-0027-e1011a3e, G-2/G-5;
+reviewed alongside Goal 0027, not folded into it): the non-goal
+pointer for HRP-core/weak-firing re-homes from 0012 to 0027, and new
+RTS classes with reference fields land with trace descriptors per the
+governor-frozen schema (or the build fails). Rationale: 0011 runs
+concurrently with the 0027 freeze, so the moving baseline needs a
+landing rule; no 0011 scope is removed.
+
 ## Objective
 
 Implement object/primitive arrays, MutVar-like cells, byte arrays and views, freeze/shrink semantics, atomic operations, pinned/native storage, native and pure address profiles, stable pointers, provisional stable names, and a generated memory-order/lifetime table.
@@ -40,7 +48,7 @@ Do not proceed around a failed prerequisite, dirty oracle/profile input, unresol
 
 ## Non-goals
 
-- No final Weak#/HRP/finalizer semantics; Goal 0012.
+- No final Weak#/HRP-core/finalizer-firing/MVar-deadlock semantics; Goal 0027. No stable-name cleanup/compact/CAF-SRT/STM-deadlock verdict; Goal 0012.
 - No broad primop completeness; Goal 0013.
 - No vector optimization.
 - No silent machine-address emulation in the native profile.
@@ -62,6 +70,7 @@ The governor must add exact path allow/deny lists to every delegated task. Goal 
 - [ ] Pinned/native segment allocator/owner scopes and address conversion API.
 - [ ] Pure-profile abstract address implementation/diagnostics.
 - [ ] Stable pointer/name tables with explicit root/administrative classifications.
+- [ ] Trace descriptors for every new RTS class with a reference field, per the governor-frozen schema (landing rule: descriptor ships with the class or the build fails).
 - [ ] ABI/endian/alignment/aliasing/lifetime differential and negative corpus.
 - [ ] Machine-readable operation memory-order/lifetime inventory.
 
@@ -97,6 +106,7 @@ Every delegated run uses a fresh context, isolated worktree/branch, non-overlapp
 - [ ] Stable pointers maintain strong registered roots and reject stale/freed handles.
 - [ ] Stable names satisfy same-object equality tests and defer semantic-death cleanup to Goal 0012 explicitly.
 - [ ] Every mutable operation has a documented VarHandle mode/happens-before rationale and test ID.
+- [ ] Every new RTS class with a reference field landed after the descriptor-schema freeze ships its trace descriptor; a missing descriptor fails the build.
 - [ ] No unresolved critical/high JMM, aliasing, native lifetime, stable-handle, or profile finding.
 
 A criterion is not satisfied by source presence or an agent assertion. Record exact executable evidence, artifact hashes, and test IDs. Do not waive a failed criterion merely to continue the roadmap.
