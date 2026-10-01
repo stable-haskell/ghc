@@ -1817,6 +1817,11 @@ public final class CompilerAbiCheck {
    * pins and an emitter value probe. The module comparison cannot see a
    * same-shape field swap (both shapes share the emitter), so the value
    * probe executes the emitter on fabricated specs with distinct slots.
+   * CSF-4: the cross-shape comparison also covers shard 1 via the common
+   * prefix of an unsharded 1401-block module with the sharded 1821-block
+   * module, plus an absolute FUNCTION pin at label 1819 (shard 1). (1817
+   * blocks cannot stay unsharded: the single-shape {@code <init>} would
+   * exceed the JVMS cap, so 1401 is the comparison vehicle.)
    */
   private static void shardInfosEquality() {
     String tag = "shard: infos-equality";
@@ -1861,6 +1866,47 @@ public final class CompilerAbiCheck {
     check(tag + ": sharded trailing thunk absolute",
         cu.kind == Abi.THUNK && cu.name.equals("M.ecu") && cu.formalArity == 0,
         infoString(cu));
+    // CSF-4: the labels 0..1 comparison above covers shard 0 only. Compare
+    // the common prefix of an unsharded 1401-block module with the sharded
+    // 1821-block module, and pin one FUNCTION living in shard 1.
+    List<Verdict> orderMid = new ArrayList<>();
+    String[] manifestMid = new String[1];
+    byte[] mid = shardCompile(tag + " mid", cafDoc(700, "e"), orderMid, manifestMid);
+    if (mid == null) {
+      return;
+    }
+    Map<String, Integer> midMethods = shardMethods(mid);
+    check(tag + ": 1401-block module keeps the single shape",
+        midMethods.keySet().stream().noneMatch(n -> n.startsWith("initInfos$")),
+        midMethods.keySet().toString());
+    Map<String, Integer> bigMethods = shardMethods(big);
+    check(tag + ": 1821-block module shards initInfos",
+        bigMethods.containsKey("initInfos$0") && bigMethods.containsKey("initInfos$1")
+            && !bigMethods.containsKey("initInfos$2"),
+        bigMethods.keySet().toString());
+    ghcjvm.rts.Code midCode = shardInstantiate(tag + " mid", mid, new Object[700]);
+    if (midCode == null) {
+      return;
+    }
+    // Labels 0..1399 are the same logical blocks (ec0..ef699) in both
+    // shapes; label 1400 diverges (trailing ecu vs ec700).
+    boolean prefixOk = true;
+    String prefixDetail = "";
+    for (int i = 0; i < 1400; i++) {
+      String diff = infoDiff(midCode.info(i), sharded.info(i));
+      if (diff != null) {
+        prefixOk = false;
+        prefixDetail = "label " + i + ": " + diff;
+        break;
+      }
+    }
+    check(tag + ": unsharded prefix equals sharded on every field", prefixOk, prefixDetail);
+    // Label 1819 is ef909, a FUNCTION in shard 1 (labels 1818..1820).
+    ghcjvm.rts.Info f909 = sharded.info(1819);
+    check(tag + ": sharded shard-1 function absolute",
+        f909.kind == Abi.FUNCTION && f909.name.equals("M.ef909") && f909.wordArgs == 1 && f909.refArgs == 0
+            && f909.formalArity == 2 && f909.wordSlots == 0 && f909.refSlots == 0,
+        infoString(f909));
     shardEmitterValues(tag);
   }
 
