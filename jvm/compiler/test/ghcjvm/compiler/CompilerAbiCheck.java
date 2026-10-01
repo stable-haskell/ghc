@@ -22,6 +22,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.CafRegistry;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.FdWrite;
@@ -36,6 +37,7 @@ import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
 import ghcjvm.rts.TVar;
+import ghcjvm.rts.Thunk;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
@@ -1315,6 +1317,7 @@ public final class CompilerAbiCheck {
     syntheticShardEmission();
     shardFormalArity();
     shardDerivedBound();
+    shardFillCafs();
   }
 
   /** Synthetic {@code f_i = i +# 0} module: one block per binding, all admitted. */
@@ -1540,20 +1543,21 @@ public final class CompilerAbiCheck {
   /**
    * Synthetic CAF module: {@code pairs} of ({@code c_i} updatable thunk
    * {@code i +# 0}, {@code f_i} reentrant {@code \x s(void) -> enter c_i})
-   * plus one trailing unused thunk {@code cu}. Every {@code f_i} block is a
-   * FUNCTION with formal arity 2 over one lane, so the {@code Info.block}
-   * lanes-sum default (1) is observably wrong; every {@code c_i} is used
-   * (tail enter) and takes a statics slot while {@code cu} takes none.
+   * plus one trailing unused thunk {@code cu}, all under {@code prefix}.
+   * Every {@code f_i} block is a FUNCTION with formal arity 2 over one lane,
+   * so the {@code Info.block} lanes-sum default (1) is observably wrong;
+   * every {@code c_i} is used (tail enter) and takes a statics slot while
+   * {@code cu} takes none.
    */
-  private static Doc cafDoc(int pairs) {
+  private static Doc cafDoc(int pairs, String prefix) {
     List<Bind> binds = new ArrayList<>();
     for (int i = 0; i < pairs; i++) {
-      Ident c = top("c" + i);
+      Ident c = top(prefix + "c" + i);
       binds.add(new Bind(new Binder(c, List.of(Rep.INT), true),
           new Closure("updatable", "none", List.of(), List.of(),
               new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
               List.of(Rep.INT))));
-      Ident f = top("f" + i);
+      Ident f = top(prefix + "f" + i);
       binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
           new Closure("reentrant", "none", List.of(),
               List.of(new Binder(local("x" + i), List.of(Rep.INT), false),
@@ -1561,7 +1565,7 @@ public final class CompilerAbiCheck {
               new App(c, List.of()),
               List.of(Rep.INT))));
     }
-    Ident cu = top("cu");
+    Ident cu = top(prefix + "cu");
     binds.add(new Bind(new Binder(cu, List.of(Rep.INT), true),
         new Closure("updatable", "none", List.of(), List.of(),
             new OpE(primop("+#"), List.of(intLit(7), intLit(0)), List.of(Rep.INT), null),
@@ -1667,10 +1671,10 @@ public final class CompilerAbiCheck {
     int pairs = ClassLimits.SHARD_BLOCKS / 2 + 1;
     List<Verdict> orderSmall = new ArrayList<>();
     String[] manifestSmall = new String[1];
-    byte[] small = shardCompile(tag + " small", cafDoc(1), orderSmall, manifestSmall);
+    byte[] small = shardCompile(tag + " small", cafDoc(1, ""), orderSmall, manifestSmall);
     List<Verdict> orderBig = new ArrayList<>();
     String[] manifestBig = new String[1];
-    byte[] big = shardCompile(tag + " big", cafDoc(pairs), orderBig, manifestBig);
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, ""), orderBig, manifestBig);
     if (small == null || big == null) {
       return;
     }
@@ -1700,6 +1704,95 @@ public final class CompilerAbiCheck {
     check(tag + ": sharded void-formal function records arity 2",
         sharded.info(1).formalArity == 2,
         "formal=" + sharded.info(1).formalArity);
+  }
+
+  /**
+   * CS1-3: multi-shard {@code fillCafs$k}. A 3-shard CAF module with used
+   * CAFs in every shard must fill every used CAF's statics slot with the
+   * Thunk registered under its key (label 0 shared with the single-shape
+   * registration via {@code putIfAbsent}, the rest freshly registered),
+   * while the unused trailing CAF registers nothing.
+   */
+  private static void shardFillCafs() {
+    String tag = "shard: fill-cafs";
+    int pairs = 1900;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1, "m"), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, "m"), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    Map<String, Integer> methods = shardMethods(big);
+    long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
+    long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
+    check(tag + ": three init shards", initHelpers == 3, "helpers=" + initHelpers);
+    check(tag + ": one fillCafs helper per non-empty shard", cafHelpers == 3, "helpers=" + cafHelpers);
+    Object[] staticsSmall = new Object[1];
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, staticsSmall);
+    Object[] staticsBig = new Object[pairs];
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, staticsBig);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    Map<Integer, Thunk> byLabel = new LinkedHashMap<>();
+    boolean slotsOk = true;
+    String slotsDetail = "";
+    for (int i = 0; i < staticsBig.length; i++) {
+      Object cell = staticsBig[i];
+      if (!(cell instanceof Thunk th)) {
+        slotsOk = false;
+        slotsDetail = "slot " + i + " is " + cell;
+        break;
+      }
+      if (byLabel.put(th.info.label, th) != null) {
+        slotsOk = false;
+        slotsDetail = "duplicate label " + th.info.label;
+        break;
+      }
+    }
+    check(tag + ": every statics slot holds a distinct Thunk", slotsOk, slotsDetail);
+    boolean labelsOk = byLabel.size() == pairs;
+    String labelsDetail = "thunks=" + byLabel.size() + " pairs=" + pairs;
+    for (int i = 0; labelsOk && i < pairs; i++) {
+      if (!byLabel.containsKey(2 * i)) {
+        labelsOk = false;
+        labelsDetail = "missing thunk label " + (2 * i);
+      }
+    }
+    check(tag + ": one Thunk per used CAF label", labelsOk, labelsDetail);
+    check(tag + ": unused CAF takes no slot", !byLabel.containsKey(2 * pairs),
+        "label " + (2 * pairs) + " present");
+    boolean regOk = true;
+    String regDetail = "";
+    for (int i = 0; i < pairs; i++) {
+      Thunk th = byLabel.get(2 * i);
+      if (th == null) {
+        continue;
+      }
+      Object reg = CafRegistry.RUNTIME.get("M." + top("mc" + i).key());
+      if (reg != th) {
+        regOk = false;
+        regDetail = "mc" + i + " not registered under its key";
+        break;
+      }
+      if (i == 0) {
+        if (staticsSmall[0] != th) {
+          regOk = false;
+          regDetail = "label 0 not shared with the single-shape registration";
+          break;
+        }
+      } else if (th.info.code != sharded) {
+        regOk = false;
+        regDetail = "mc" + i + " not freshly registered here";
+        break;
+      }
+    }
+    check(tag + ": Thunks registered under their keys", regOk, regDetail);
+    check(tag + ": unused CAF registers nothing",
+        CafRegistry.RUNTIME.get("M." + top("mcu").key()) == null, "mcu registered");
   }
 
   /** Build a tiny class that applies {@code stub}'s emitter and invoke it. */
