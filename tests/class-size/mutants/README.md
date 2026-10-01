@@ -19,14 +19,17 @@ whose root contains `jvm/`; only `jvm/compiler/src/**` paths).
 
 ## Replay (offline, timeout-wrapped; production tree untouched)
 
+A detached worktree (not a bare export: the fast-build guard needs git
+metadata). Remove it afterwards.
+
 ```sh
-rm -rf /tmp/cs1-mutant && mkdir -p /tmp/cs1-mutant
-git archive HEAD | tar -x -C /tmp/cs1-mutant
+git worktree add --detach /tmp/cs1-mutant HEAD
 patch -p1 -d /tmp/cs1-mutant < tests/class-size/mutants/<name>.patch
 cd /tmp/cs1-mutant
 timeout 280 nix develop --offline --command bash -c \
   'timeout 260 bash -c "make rts-build-fast compiler-build-fast compiler-test-build-fast >/dev/null 2>&1 && java -cp .build/jvm/rts:.build/jvm/compiler:.build/jvm/compiler-test ghcjvm.compiler.CompilerAbiCheck"'
 # expect rc=1 with the FAIL line above (M1) / the value-probe FAIL (M2)
+git worktree remove --force /tmp/cs1-mutant
 ```
 
 A kill requires process `rc=1` plus the named `FAIL` row. Never apply these
