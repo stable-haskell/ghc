@@ -963,6 +963,182 @@ def _(doc, data):
     pick_case(doc)["alts"] = []
 
 
+@negative("V6.4", "empty-alternatives-2-1", C5)
+def _(doc, data):
+    """SHOW-A1 SDA-4: the 2.1 empty-alts refusal (the existing negative is 2.0-draft)."""
+    doc["version"] = "2.1-draft"
+    doc["profile"]["jstg_abi"] = "jstg-2.1-draft"
+    pick_case(doc)["alts"] = []
+
+
+# -- SHOW-A1 (Revision 3): empty-alts positives and V6.4' negatives ---------
+# Binder reps always equal the callee's type_reps, as the D4 binder rule
+# requires; the validator does not check that equality (Admission V6.4'b
+# does), but the fixtures stay truthful so no positive encodes a refused shape.
+
+
+def _bump_2_2(doc):
+    doc["version"] = "2.2-draft"
+    doc["profile"]["jstg_abi"] = "jstg-2.2-draft"
+
+
+def _empty_case(fun, args, binder_reps, alt_type):
+    return {
+        "e": "case",
+        "scrut": {"e": "app", "fun": fun, "args": args},
+        "binder": {"id": local("$jvm_empty_case", 0), "reps": binder_reps},
+        "alt_type": alt_type,
+        "alts": [],
+    }
+
+
+def _c5_vars():
+    return [{"var": local("us", 0)}, {"var": local("us", 1)}]
+
+
+def _c5_picksum_site(doc):
+    """A truthful 1-lane site in swapTup over pickSum ([int], prim)."""
+    bind(doc, "swapTup")["rhs"]["body"] = _empty_case(
+        global_("main", "C5Unar", "pickSum"), _c5_vars(), ["int"], {"t": "prim", "rep": "int"}
+    )
+
+
+def _c5_swaptup_site(doc):
+    """A truthful 2-lane site in pickSum over swapTup ([int, int], multi)."""
+    bind(doc, "pickSum")["rhs"]["body"] = _empty_case(
+        global_("main", "C5Unar", "swapTup"), _c5_vars(), ["int", "int"], {"t": "multi", "arity": 2}
+    )
+
+
+@synthetic("V6.4", "empty-alts-prim", C5)
+def _(doc):
+    """SHOW-A1: the 2.2 prim empty-alts positive (a 1-lane Show-shaped site)."""
+    _bump_2_2(doc)
+    bind(doc, "pickSum")["rhs"]["dead_end"] = True
+    _c5_picksum_site(doc)
+
+
+@synthetic("V6.4", "empty-alts-multi", C5)
+def _(doc):
+    """SHOW-A1: the 2.2 multi empty-alts positive (2 lanes, SA1-1)."""
+    _bump_2_2(doc)
+    bind(doc, "swapTup")["rhs"]["dead_end"] = True
+    _c5_swaptup_site(doc)
+
+
+@synthetic("V6.4", "empty-alts-two-bindings", C5)
+def _(doc):
+    """SHOW-A1 SDR-1: two bindings each reconstruct one site (both ord 0)."""
+    _bump_2_2(doc)
+    bind(doc, "pickSum")["rhs"]["dead_end"] = True
+    bind(doc, "swapTup")["rhs"]["dead_end"] = True
+    _c5_picksum_site(doc)
+    _c5_swaptup_site(doc)
+
+
+@negative("V6.4", "empty-alts-multi-arity", C5)
+def _(doc, data):
+    """SHOW-A1 V6.4'a: multi arity 3 over 2 binder lanes."""
+    _bump_2_2(doc)
+    bind(doc, "swapTup")["rhs"]["dead_end"] = True
+    bind(doc, "pickSum")["rhs"]["body"] = _empty_case(
+        global_("main", "C5Unar", "swapTup"), _c5_vars(), ["int", "int"], {"t": "multi", "arity": 3}
+    )
+
+
+@negative("V6.4", "empty-alts-word-typed-poly", C5)
+def _(doc, data):
+    """SHOW-A1 V6.4'a/SDA-8: a 1-lane word site typed poly, not prim."""
+    _bump_2_2(doc)
+    bind(doc, "pickSum")["rhs"]["dead_end"] = True
+    bind(doc, "swapTup")["rhs"]["body"] = _empty_case(
+        global_("main", "C5Unar", "pickSum"), _c5_vars(), ["word"], {"t": "poly"}
+    )
+
+
+@negative("V6.4", "empty-alts-unlifted-typed-poly", C5)
+def _(doc, data):
+    """SHOW-A1 V6.4'a/SDA-8: a single unlifted lane typed poly, not prim."""
+    _bump_2_2(doc)
+    bind(doc, "pickSum")["rhs"]["dead_end"] = True
+    bind(doc, "swapTup")["rhs"]["body"] = _empty_case(
+        global_("main", "C5Unar", "pickSum"), _c5_vars(), ["unlifted"], {"t": "poly"}
+    )
+
+
+@negative("V6.4", "empty-alts-missing-fact", C5)
+def _(doc, data):
+    """SHOW-A1 V6.4'd (ii): an intra-doc callee without dead_end."""
+    _bump_2_2(doc)
+    _c5_picksum_site(doc)
+
+
+@negative("V6.4", "empty-alts-missing-external-fact", C6)
+def _(doc, data):
+    """SHOW-A1 V6.4'd (iii): an external callee without dead_end in externals[]."""
+    _bump_2_2(doc)
+    _, inner = mix_lets(doc)
+    inner["body"] = {
+        "e": "case",
+        "scrut": inner["body"],
+        "binder": {"id": local("$jvm_empty_case", 0), "reps": ["lifted"]},
+        "alt_type": {"t": "poly"},
+        "alts": [],
+    }
+
+
+@negative("V6.4", "empty-alts-dead-end-on-thunk", "pos.C3Clos-O1.json")
+def _(doc, data):
+    """SHOW-A1 V6.4'd (i): dead_end on a top-level thunk."""
+    _bump_2_2(doc)
+    bind(doc, "usePap")["rhs"]["dead_end"] = True
+
+
+@negative("V6.4", "empty-alts-dead-end-on-let-closure", "pos.C3Clos-O1.json")
+def _(doc, data):
+    """SHOW-A1 V6.4'd (i): dead_end on a let-bound reentrant closure."""
+    _bump_2_2(doc)
+    for _, node in walk(doc["bindings"]):
+        rhs = node.get("rhs") if isinstance(node, dict) else None
+        if (
+            isinstance(rhs, dict)
+            and rhs.get("kind") == "closure"
+            and node["binder"]["id"].get("name") == "capture_sat"
+            and rhs.get("update") == "reentrant"
+        ):
+            rhs["dead_end"] = True
+            return
+    raise LookupError("no let-bound reentrant capture_sat closure")
+
+
+@negative("V6.4", "empty-alts-dead-end-on-absent-external", C6)
+def _(doc, data):
+    """SHOW-A1 V6.4'd (i): dead_end on an externals[] entry with lf absent."""
+    _bump_2_2(doc)
+    assert doc["externals"][0]["lf"] == "absent"
+    doc["externals"][0]["dead_end"] = True
+
+
+@negative("V6.4", "dead-end-on-2-1", C5)
+def _(doc, data):
+    """SHOW-A1 V6.4'c/SDA-3: dead_end present on a 2.1-draft document."""
+    doc["version"] = "2.1-draft"
+    doc["profile"]["jstg_abi"] = "jstg-2.1-draft"
+    bind(doc, "swapTup")["rhs"]["dead_end"] = True
+
+
+@negative("V3.4", "empty-case-ordinal-second-binding", C5)
+def _(doc, data):
+    """SHOW-A1 SDR-1: the second binding's first site is ord 0, not 1."""
+    _bump_2_2(doc)
+    bind(doc, "pickSum")["rhs"]["dead_end"] = True
+    bind(doc, "swapTup")["rhs"]["dead_end"] = True
+    _c5_picksum_site(doc)
+    site = _empty_case(global_("main", "C5Unar", "swapTup"), _c5_vars(), ["int", "int"], {"t": "multi", "arity": 2})
+    site["binder"]["id"]["ord"] = 1
+    bind(doc, "pickSum")["rhs"]["body"] = site
+
+
 @negative("V6.4", "unknown-alternative-type", C5)
 def _(doc, data):
     pick_case(doc)["alt_type"] = {"t": "unboxed"}

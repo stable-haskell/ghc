@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, Revision 2: 2.1-draft, also accepting pre-Revision-2 2.0-draft).
+"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, Revision 3: 2.2-draft, also accepting 2.1-draft and pre-Revision-2 2.0-draft).
 
 validate(data) checks, in this order, and stops after the first phase that
 finds anything:
@@ -187,8 +187,9 @@ EXPR_DEFS = {
     "tick": "tickExpr",
 }
 
-# Keys of an expression whose own shape a later rule states: alts non-empty
-# (V6.4), let groups (V6.5), arg_reps (V6.2). Their elements are nodes of their own.
+# Keys of an expression whose own shape a later rule states: alts (V6.4,
+# non-empty before Revision 3; the empty form is gated on 2.2-draft by V6.4'c),
+# let groups (V6.5), arg_reps (V6.2). Their elements are nodes of their own.
 EXPR_KEY_RULES = {
     "case": {"alts": "V6.4"},
     "let": {"binds": "V6.5"},
@@ -445,6 +446,10 @@ MAX_CODE_POINT = 0x10FFFF
 
 R = canonical.rendering
 
+# Revision 3 (SHOW-A1-SDR): versions older than 2.2-draft refuse the
+# empty-alts shape and the dead_end key (V6.4'c version gate).
+PRE_2_2_VERSIONS = frozenset(("2.0-draft", "2.1-draft"))
+
 
 def _local_binders(rhs, path, out):
     """Append (binder, path) for the binders of a right-hand side, in the pre-order of section 4."""
@@ -482,7 +487,24 @@ class _Semantics:
         self.used_constructors = {}  # rendering -> (identity, first path)
         self.used_tycons = {}  # rendering -> (identity, first path)
         self.top = {}  # rendering -> path of the top-level binder
-        self.external_ids = {R(entry["id"]) for entry in doc["externals"]}
+        self.top_closures = {}  # rendering -> closure rhs of a top-level bind
+        self.top_kinds = {}  # rendering -> "closure", another rhs kind, or "string"
+        for item in doc["bindings"]:
+            if item["kind"] == "string":
+                self.top_kinds.setdefault(R(item["binder"]["id"]), "string")
+                continue
+            for bind in item["binds"]:
+                rendering = R(bind["binder"]["id"])
+                rhs = bind["rhs"]
+                if rhs["kind"] == "closure":
+                    self.top_closures.setdefault(rendering, rhs)
+                    self.top_kinds.setdefault(rendering, "closure")
+                else:
+                    self.top_kinds.setdefault(rendering, rhs["kind"])
+        self.external_entries = {}  # rendering -> externals[] entry
+        for entry in doc["externals"]:
+            self.external_entries.setdefault(R(entry["id"]), entry)
+        self.external_ids = set(self.external_entries)
         self.resolved = set()  # renderings resolved through externals
         self.scope = {}  # rendering of a local identity -> nesting count
         self.tycon_table = {}
@@ -662,6 +684,19 @@ class _Semantics:
                 self.feature("ticks", path + "/ticks")
             self.args(rhs["args"], path + "/args")
             return
+        if "dead_end" in rhs:
+            if self.doc["version"] in PRE_2_2_VERSIONS:
+                self.add(
+                    "V6.4",
+                    path + "/dead_end",
+                    f"dead_end is present on version {self.doc['version']}; the key needs 2.2-draft",
+                )
+            if not (top and rhs["update"] == "reentrant" and rhs["args"]):
+                self.add(
+                    "V6.4",
+                    path + "/dead_end",
+                    "dead_end is carried only by a top-level reentrant closure with arguments",
+                )
         seen = {}
         for k, ident in enumerate(rhs["free"]):
             where = f"{path}/free/{k}"
@@ -766,6 +801,8 @@ class _Semantics:
         self.reps(binder["reps"], path + "/binder/reps")
         alt_type = expr["alt_type"]
         alts = expr["alts"]
+        if not alts:
+            self.empty_alts(expr, path)
         tycon_constructors = None
         if alt_type["t"] == "alg":
             key = R(alt_type["tycon"])
@@ -804,6 +841,71 @@ class _Semantics:
             self.expr(alt["rhs"], here + "/rhs")
             self.leave(alt["binders"])
         self.leave([binder])
+
+    # V6.4' (Revision 3, SHOW-A1): the empty-alts shape. V6.4'a checks the
+    # shape, V6.4'c gates it on version 2.2-draft, V6.4'd (ii)/(iii) checks the
+    # callee's dead_end presence. Every finding reports rule id exactly V6.4.
+    # Binder-vs-callee rep equality and saturation are Admission V6.4'b, not
+    # validator rules: the validator accepts a well-formed claim it cannot
+    # disprove, and the compiler re-checks it per binding.
+    def empty_alts(self, expr, path):
+        if self.doc["version"] in PRE_2_2_VERSIONS:
+            self.add(
+                "V6.4",
+                path + "/alts",
+                f"alts is empty on version {self.doc['version']}; the empty-alts shape needs 2.2-draft",
+            )
+        scrut = expr["scrut"]
+        if scrut["e"] != "app":
+            self.add("V6.4", path + "/scrut", "the scrutinee of a case with no alternatives is an application")
+            return
+        fun = scrut["fun"]
+        if "unit" not in fun:
+            self.add("V6.4", path + "/scrut/fun", "the callee of a case with no alternatives must not be a local identity")
+            return
+        binder_reps = expr["binder"]["reps"]
+        if not binder_reps or "boxed" in binder_reps:
+            self.add(
+                "V6.4",
+                path + "/binder/reps",
+                "the binder of a case with no alternatives has a non-empty, boxed-free rep list",
+            )
+        else:
+            self.empty_alts_alt_type(expr["alt_type"], binder_reps, path + "/alt_type")
+        self.empty_alts_callee(fun, path + "/scrut/fun")
+
+    def empty_alts_alt_type(self, alt_type, binder_reps, path):
+        """V6.4'a alt_type check: the D3/SDA-8 length rule, mechanically."""
+
+        def mismatch(want):
+            self.add("V6.4", path, f"a {len(binder_reps)}-lane empty case has alt_type {want}")
+
+        lanes = len(binder_reps)
+        got = alt_type["t"]
+        if lanes >= 2:
+            if got != "multi" or alt_type.get("arity") != lanes:
+                mismatch(f"multi with arity {lanes}")
+        elif binder_reps[0] == "lifted":
+            if got != "poly":
+                mismatch("poly")
+        elif got != "prim" or alt_type.get("rep") != binder_reps[0]:
+            mismatch(f"prim with rep {binder_reps[0]}")
+
+    def empty_alts_callee(self, fun, path):
+        """V6.4'd (ii)/(iii): the callee carries dead_end in this document."""
+
+        def missing(where):
+            self.add("V6.4", path, f"the callee {_show(fun)} of a case with no alternatives carries no dead_end claim in {where}")
+
+        key = R(fun)
+        if key in self.top_kinds:
+            callee = self.top_closures.get(key)
+            if callee is None or not callee.get("dead_end"):
+                missing("this document's bindings")
+        elif key in self.external_entries:
+            if not self.external_entries[key].get("dead_end"):
+                missing("this document's externals")
+        # Else V4.1 owns the unresolvable fun (use() already reported it).
 
     def let(self, expr, path):
         binds = expr["binds"]
@@ -897,6 +999,19 @@ class _Semantics:
             ident = entry["id"]
             if "reps" in entry:
                 self.reps(entry["reps"], f"#/externals/{k}/reps")
+            if "dead_end" in entry:
+                if self.doc["version"] in PRE_2_2_VERSIONS:
+                    self.add(
+                        "V6.4",
+                        f"#/externals/{k}/dead_end",
+                        f"dead_end is present on version {self.doc['version']}; the key needs 2.2-draft",
+                    )
+                if entry.get("lf") != "function":
+                    self.add(
+                        "V6.4",
+                        f"#/externals/{k}/dead_end",
+                        "dead_end on an externals entry needs lf function",
+                    )
             if (ident["unit"], ident["module"]) == self.home:
                 self.add("V4.3", f"#/externals/{k}/id", f"external {_show(ident)} is in this document's module")
             elif R(ident) not in self.resolved:
