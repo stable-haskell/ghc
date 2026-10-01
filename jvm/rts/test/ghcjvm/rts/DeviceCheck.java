@@ -566,7 +566,7 @@ public final class DeviceCheck {
     // uncaught handlers and asserts every later caller fails promptly with
     // the named error, never hangs. Thread.stop is unusable (it throws
     // UnsupportedOperationException on this JDK), so the probe drives
-    // the lane's own death entry with a genuinely blocked OUT caller
+    // the lane's real uncaught handler with a genuinely blocked OUT caller
     // (nobody drains the stdout pipe, so A must be woken by the death
     // path with the named error: awoken=1) plus a handler-wiring read
     // per lane. Each attempt is bounded (3 s) and the probe exits
