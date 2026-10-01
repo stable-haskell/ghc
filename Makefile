@@ -83,6 +83,9 @@ no-tracked-build-artifacts-check: ## Fail if the git index carries any build-art
 nix-gate-path-check: ## Fail while any BUILD_ROOT/W0.3-NIX-OFFLINE-FALLBACK-*.txt marker exists (SG-1; red until W0.3j)
 	@$(PYTHON) scripts/nix_gate_path_check.py
 
+nix-artefact-check: ## Goal 0026 NX-1: static suite for the ghc-internal artefact gate (two-build/self-test stay manual, see tests/nix-artefact/README.md)
+	@$(PYTHON) tests/nix-artefact/test_nix_artefact.py
+
 supervise-realization-check: ## Unit-test the supervised-realization progress detector and evaluator call site
 	@$(PYTHON) -m unittest tests.provenance.test_supervise_nix_realization -v
 
@@ -158,7 +161,7 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   bench-check primops-check conformance-check jstg-reader-check \
   rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check rts-wait-litmus r3-checks
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check rts-wait-litmus r3-checks ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check nix-artefact-check rts-wait-litmus r3-checks ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -220,7 +223,7 @@ check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
 check-compiler: compiler-build compiler-test ## Compiler module gate
 
-ready: spikes-build-check check-report conformance-mutation-check manifest-fresh-check review-status resources ## Scaffold + spike gates + conformance mutants (no-fail-fast report; CM builds jars)
+ready: spikes-build-check check-report conformance-mutation-check class-size-mutation-check sdr-mutation-check manifest-fresh-check review-status resources ## Scaffold + spike gates + mutants (no-fail-fast report; CM builds jars)
 	@echo "ready: scaffold gates and spike gates passed"
 
 worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a .cache symlink)
@@ -364,6 +367,12 @@ rts-mutation-check: ## Scratch-export RTS mutations; assert named OwnershipCheck
 # Wired into `ready` (builds jars); intentionally NOT in `check` / CHECKS.
 conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT + exit=1 (ready-only; not check)
 	@$(PYTHON) scripts/conformance_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(FEATURE),--feature "$(FEATURE)",) $(if $(ONLY),--only "$(ONLY)",) $(if $(ALLOW_EMPTY),--allow-empty,)
+
+class-size-mutation-check: ## Batch-5b LOW: replay tests/class-size/mutants/*.patch in scratch worktrees; require rc=1 + FAIL row each (ready-only; not check)
+	@$(PYTHON) scripts/jvm_patch_mutation_check.py tests/class-size/mutants
+
+sdr-mutation-check: ## SHOW-A1 SDRA-5: replay fixtures/mutants/sdr-*.patch in scratch worktrees; require rc=1 + FAIL row each (ready-only; not check)
+	@$(PYTHON) scripts/jvm_patch_mutation_check.py jvm/compiler/test/ghcjvm/compiler/fixtures/mutants
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
 compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)

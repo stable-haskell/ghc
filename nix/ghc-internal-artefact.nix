@@ -63,11 +63,16 @@
 #   ghc-internal-artefact = pkgs.callPackage
 #     ./nix/ghc-internal-artefact.nix { ghcPin = ghc-src.rev; inherit ghc-src; ... };
 #
-# Budget (measured 2026-09-30, aarch64-darwin, nix 2.35.2, two offline
-# builds incl. eval): wall=550.8s peak_rss_child_bytes=205438976
-# output_bytes=116415057 (files=269) nar=sha256-YyirDvO957KOezrPMYN0nushnDUD26nhYqGYpPZ4d0s=
-# Per-pass walls: build1=6.1s (cached) build2=544.7s (--rebuild, full
-# 267-module frontend build); a from-scratch build is ~2x build2.
+# Budget (re-measured 2026-10-01 at batch-5b close, aarch64-darwin, nix
+# 2.35.2, two offline from-scratch builds, NX-CLOSEOUT run 3): wall builds +
+# hashing=3344.6s peak_rss_child_bytes=205225984
+# output_bytes=116397449 (files=269) nar=sha256-5MSi4VrHz2YWxjM5ZIwyIrEItsuRuJzKMcVMMIK4SKU=
+# store path /nix/store/q1zsnaa0gl1dc6ihl264sj9mmz35w59y-ghc-internal-artefact-0.2
+# (both builds) tree=a0794d063f6001dc08fde731c8533d4de601afe2adcfbf5451b071f749ae7585.
+# Per-pass walls: build1=2085.0s (from scratch; prior output GC'd) build2=1259.6s
+# (--rebuild). Prior line (2026-09-30: 116415057 B, nar sha256-Yyir…) is stale
+# because the in-src-tree build change moved the output bytes; comment-only change
+# here does not alter build actions, so the run-3 NAR stands for this tree.
 # peak_rss_child_bytes is max RSS of direct nix-client children only
 # (evaluator + client); daemon-side builder RSS is not captured.
 { lib, stdenv, ghcPin, ghcSrc, frontend, oracle }:

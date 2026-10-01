@@ -300,7 +300,10 @@ NORMATIVE_DOCS = {
     # Was 19286560cd9ea006 (XB-1), c9bb4299c10f4993 (branch text).
     # F2 preamble fix (out-of-range not a refusal); recomputed.
     # Was c0ab13d0d67870dc (merged pre-F2).
-    "docs/spec/JSTG-V2.md": "c7b3f572159bd43b",
+    # 2026-10-01: batch-5b Revision 3 (SDRA-2, verdict SHOW-A1-SDR-EXPORT-A-1de895b5):
+    # V6.4 empty-alts 2.2-only + dead_end + externals[] rule. Recomputed, never copied.
+    # Was c7b3f572159bd43b.
+    "docs/spec/JSTG-V2.md": "9545df301b9c9963",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status
@@ -541,8 +544,11 @@ def check_spec_baseline_pinned(path: Path = SPEC_BASELINE_PATH) -> None:
 #: considered and rejected for drift surface). Re-pinned only at review
 #: tags, in the same governor commit that revises the allowlist data.
 ALLOWLIST_V3_PATH = ROOT / "docs/adr/0015-allowlist-v3.json"
+# 2026-10-01: batch-5b SDRA-1 (verdict SHOW-A1-SDR-EXPORT-A-1de895b5; the later F3
+# decision wins): jstg_abi re-pointed 2.1→2.2-draft + residual note closed.
+# Recomputed, never copied. Was 8036d38ba6fa7c121995c4d992bd53196b0a835e…
 ALLOWLIST_V3_PIN = (
-    "8036d38ba6fa7c121995c4d992bd53196b0a835ebfdc2b3f4eee0611639df425"
+    "ad4601eab44537f1a2d88e8ac2aa14ec122c0831e4080b3ea24a395a471d9bb3"
 )
 
 
