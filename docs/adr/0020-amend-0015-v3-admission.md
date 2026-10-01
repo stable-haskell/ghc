@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0020: Amend ADR 0015 — admit allowlist v3 data, stage the Goal-0027-owned Mem GC rows
 
-- **Status:** Proposed (draft for its own ADR-event review per OF-R3; not part of the ADR 0019 event)
+- **Status:** Accepted (2026-10-01, by the operator)
 - **Date:** 2026-10-01
 - **Goal:** prerequisite to Goal 0027 (reachability pull-ahead)
 - **Amends:** ADR 0015 only — executes the "Governor follow-up" in

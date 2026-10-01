@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0019: Goal 0027 reachability-pull-ahead contract
 
-- **Status:** Draft (for operator/governor acceptance)
+- **Status:** Accepted (2026-10-01, by the operator)
 - **Date:** 2026-10-01
 - **Rev:** R-1..R-9 per verdict `ADR-0019-aa637a42`
   (operator decisions F-A..F-G, 2026-10-01); short delta review
