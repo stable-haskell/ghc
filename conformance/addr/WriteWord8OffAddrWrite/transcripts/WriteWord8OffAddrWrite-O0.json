@@ -1,0 +1,31 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-30T17:29:09Z",
+  "case": "addr/WriteWord8OffAddrWrite",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "hello-writeword8",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "cf82cc8b18e94ab8a3e6072e5d69a598a70db5284daa986def21421f1b1c1c31",
+  "target": "conformance/addr/WriteWord8OffAddrWrite/expected/WriteWord8OffAddrWrite-O0.out"
+}
