@@ -1,20 +1,35 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TOUCH-TT-1 fence observation: the touch# helper is a real reachability fence.
+"""TOUCH-TT-1 fence wiring plus the TT-2b fence-mechanism pin.
 
 Compiles ``fixtures/TouchFenceProbe.java`` against the real RTS jar and
-executes the fence it routes through (``ghcjvm.rts.Thunk.touch``), once
-under the default tiered JIT and once under ``-Xcomp``. The verdict
-comes from observed liveness, never from bytecode or call shape:
+executes the helper it routes through (``ghcjvm.rts.Thunk.touch``),
+once under the default tiered JIT and once under ``-Xcomp``:
 
 - ``control`` (negative control): an object held only weakly must be
   observed cleared, proving the harness can observe death. If this
   fails the run is inconclusive, not a pass.
 - ``fence``: the fenced strong root survives 20 explicit collections
-  with the fence executed after every one.
+  with the helper executed after every one. This pins the helper
+  wiring plus JIT-observed liveness, NOT the fence mechanism (TT1-1).
 - ``nulledge``: ``touch(null)`` is a silent no-op (the emitter never
   null-checks).
 - ``carriers``: every carrier shape on the reference lane passes
   through undisturbed.
+
+TT1-1 honesty note: no probe mode here can observe the fence itself.
+The ``witness.get() != pinned`` comparison after each collection roots
+``pinned`` whatever ``touch`` does, so the empty-helper mutant passes
+every liveness mode. The fence mechanism is pinned structurally
+instead: ``test_helper_calls_reachability_fence`` asserts via
+``javap -c`` that ``Thunk.touch`` calls
+``Reference.reachabilityFence``, and the JLS 12.6.1 spec guarantee
+(reachability at least until the fence, even past DCE of a dead pure
+call) does the rest. The single-hunk mutant
+``fixtures/mutants/touch-empty-helper.patch`` (fence body removed) is
+killed only by that check. Replay with ``patch -p1`` in a scratch
+export, rebuild the jars, rerun. The mutant lives beside this test,
+not under ``conformance/mutants/``: no value printed by a conformance
+twin can observe liveness (TOUCH-TT-2 precedent).
 
 Failing-first: on base 0d5007cd the probe does not compile
 (``cannot find symbol: Thunk.touch``), so every test here fails.
@@ -22,12 +37,11 @@ Failing-first: on base 0d5007cd the probe does not compile
 FACT (FAM-TOUCH-READW8 review probe, pinned Temurin 25.0.3): HotSpot
 keeps bytecode-live locals alive in practice, so the old
 ``isLinkHolder`` edge also survives; no liveness timing on this JDK
-can distinguish it from the fence. INFERENCE: this test pins the
-fence behavior plus the helper wiring; the spec guarantee (JLS
-12.6.1, reachability at least until the fence even past DCE of a
-dead pure call) comes from routing through
-``Reference.reachabilityFence``. The emitter-to-helper edge itself is
-pinned by the s2b class-bytes golden.
+can distinguish it from the fence. INFERENCE: the liveness modes pin
+the helper wiring plus observed behavior; the fence itself is pinned
+by the javap check plus the ``reachabilityFence`` spec guarantee. The
+emitter-to-helper edge is pinned by the s2b class-bytes golden and
+the keepalive tests.
 """
 
 from __future__ import annotations
@@ -102,6 +116,42 @@ def _run_probe(classes: Path, mode: str, jvm_opts: list[str]) -> str:
     return proc.stdout
 
 
+def _thunk_disassembly() -> str:
+    proc = subprocess.run(
+        [_tool("javap"), "-c", "-p", "-cp", str(RTS_JAR),
+         "ghcjvm.rts.Thunk"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"javap -c ghcjvm.rts.Thunk exit {proc.returncode}:\n"
+            f"{proc.stderr[-2000:]}"
+        )
+    return proc.stdout
+
+
+def _touch_method_block(dis: str) -> str:
+    """javap block of ``Thunk.touch(Object)`` (up to the blank line)."""
+    lines = dis.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if "static void touch(" in line),
+        None,
+    )
+    if start is None:
+        raise AssertionError(
+            "Thunk.touch absent from javap output; helper lost?\n"
+            + dis[:2000]
+        )
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].strip() == ""),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
+
 class TouchFence(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -132,6 +182,14 @@ class TouchFence(unittest.TestCase):
     def test_carriers_undisturbed(self) -> None:
         out = _run_probe(self.classes, "carriers", [])
         self.assertIn("CARRIERS-OK", out)
+
+    def test_helper_calls_reachability_fence(self) -> None:
+        block = _touch_method_block(_thunk_disassembly())
+        self.assertIn(
+            "java/lang/ref/Reference.reachabilityFence",
+            block,
+            f"Thunk.touch no longer calls the reachability fence:\n{block}",
+        )
 
 
 if __name__ == "__main__":
