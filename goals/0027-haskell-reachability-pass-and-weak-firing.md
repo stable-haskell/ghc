@@ -96,7 +96,7 @@ blocked until 0011 and 0027 complete).
 
 - Production trace descriptors and root publication for the runtime
   object baseline that exists on master at the freeze commit: every
-  production runtime class under `jvm/rts/src/ghcjvm/rts/` (72 files
+  production runtime class under `jvm/rts/src/ghcjvm/rts/` (79 files
   at `693ab7fb`, enumerated from code — see Hypotheses), expressly
   including `StableTable` (StablePtr strong roots), `MutVar`,
   `HsArray`, `ByteArray`, `TVar`/`Stm`/`StmTxn`, `NativeSegment`,
@@ -214,7 +214,7 @@ the native oracle and D1/D3/D4a/D7 held green.
 
 - The traced baseline is every production runtime class on master at
   the freeze commit (`693ab7fb`), enumerated from code
-  (`ls jvm/rts/src/ghcjvm/rts/*.java`, 72 files), not a hand list;
+  (`ls jvm/rts/src/ghcjvm/rts/*.java`, 79 files), not a hand list;
   generated trace descriptors cover every runtime reference field in
   it; unclassified fields fail the build. A pass meeting an object
   kind with no descriptor aborts with zero transitions (fail closed),
