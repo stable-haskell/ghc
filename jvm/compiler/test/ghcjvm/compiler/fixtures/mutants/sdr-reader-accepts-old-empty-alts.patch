@@ -1,0 +1,13 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Reader.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Reader.java
+@@ -475,10 +475,6 @@
+               List.copyOf(bs),
+               expr(get(am, "rhs", "alt"), version)));
+         }
+-        // SHOW-A1 V6.4'c: the empty-alts shape needs 2.2-draft.
+-        if (alts.isEmpty() && !"2.2-draft".equals(version)) {
+-          throw new Refused("V6.4: alts is empty on version " + version + "; the empty-alts shape needs 2.2-draft");
+-        }
+         return new CaseE(expr(get(m, "scrut", "case"), version), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
+       }
+       case "let":

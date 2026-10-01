@@ -189,8 +189,8 @@ public final class Jstg {
 
   public sealed interface Rhs permits Closure, ConRhs {}
 
-  /** {@code typeReps} is the result type's representation (spec V5.3), or null when the document gives none. */
-  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps) implements Rhs {}
+  /** {@code typeReps} is the result type's representation (spec V5.3), or null when the document gives none. {@code deadEnd} is the Revision 3 dead-end claim (spec V6.4'), false when the document carries no key. */
+  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps, boolean deadEnd) implements Rhs {}
 
   /**
    * Constructor RHS. {@code ticks} is empty when absent; otherwise the non-empty
@@ -273,7 +273,8 @@ public final class Jstg {
 
   public record TyConEntry(Ident id, List<Ident> constructors, List<Integer> tags) {}
 
-  public record External(Ident id, int arity, String lf, String details, List<Rep> reps) {}
+  /** {@code deadEnd} is the Revision 3 dead-end claim (spec V6.4'), false when the document carries no key. */
+  public record External(Ident id, int arity, String lf, String details, List<Rep> reps, boolean deadEnd) {}
 
   /** One module document. Table maps are keyed by identity key. */
   public record Doc(

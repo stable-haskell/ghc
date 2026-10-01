@@ -6,13 +6,16 @@ import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Lit;
@@ -134,6 +137,7 @@ public final class CompilerAbiCheck {
     emptyAltsTailLowering();
     emptyAltsReaderRefusal();
     emptyAltsDispatchGuards();
+    sdrReaderIntake();
     return FAILURES.size();
   }
 
@@ -1348,7 +1352,7 @@ public final class CompilerAbiCheck {
       binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
           new Closure("reentrant", "none", List.of(), List.of(dummy),
               new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
-              List.of(Rep.INT))));
+              List.of(Rep.INT), false)));
     }
     return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
         Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
@@ -1575,20 +1579,20 @@ public final class CompilerAbiCheck {
       binds.add(new Bind(new Binder(c, List.of(Rep.INT), true),
           new Closure("updatable", "none", List.of(), List.of(),
               new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
-              List.of(Rep.INT))));
+              List.of(Rep.INT), false)));
       Ident f = top(prefix + "f" + i);
       binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
           new Closure("reentrant", "none", List.of(),
               List.of(new Binder(local("x" + i), List.of(Rep.INT), false),
                   new Binder(local("s" + i), List.of(), false)),
               new App(c, List.of()),
-              List.of(Rep.INT))));
+              List.of(Rep.INT), false)));
     }
     Ident cu = top(prefix + "cu");
     binds.add(new Bind(new Binder(cu, List.of(Rep.INT), true),
         new Closure("updatable", "none", List.of(), List.of(),
             new OpE(primop("+#"), List.of(intLit(7), intLit(0)), List.of(Rep.INT), null),
-            List.of(Rep.INT))));
+            List.of(Rep.INT), false)));
     return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
         Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
   }
@@ -2052,7 +2056,7 @@ public final class CompilerAbiCheck {
     List<Binder> params = args.isEmpty()
         ? List.of(new Binder(local("dummy"), List.of(Rep.INT), false))
         : args;
-    Closure cl = new Closure("reentrant", "none", List.of(), params, body, List.of(Rep.INT));
+    Closure cl = new Closure("reentrant", "none", List.of(), params, body, List.of(Rep.INT), false);
     return new Bind(fb, cl);
   }
 
@@ -2959,7 +2963,7 @@ public final class CompilerAbiCheck {
     Ident x = eaLocal("x", 0);
     Binder xb = new Binder(x, argReps, false);
     Expr body = new App(f, List.of(new VarArg(x)));
-    Closure cl = new Closure("reentrant", "dont-care", List.of(), List.of(xb), body, resReps);
+    Closure cl = new Closure("reentrant", "dont-care", List.of(), List.of(xb), body, resReps, true);
     return new Bind(new Binder(f, List.of(Rep.LIFTED), true), cl);
   }
 
@@ -2979,7 +2983,7 @@ public final class CompilerAbiCheck {
         : new CaseE(
             call, new Binder(eaLocal("$jvm_empty_case", 0), resReps, false), altType, List.of());
     Closure entryCl =
-        new Closure("reentrant", "dont-care", List.of(), List.of(nb), body, resReps);
+        new Closure("reentrant", "dont-care", List.of(), List.of(nb), body, resReps, false);
     Bind entryBind = new Bind(new Binder(entry, List.of(Rep.LIFTED), true), entryCl);
     return new Doc("main", module, List.of(),
         List.of(new BindGroup(true, List.of(calleeBind)), new BindGroup(false, List.of(entryBind))),
@@ -3404,5 +3408,173 @@ public final class CompilerAbiCheck {
       b.append(' ');
     }
     return b.toString();
+  }
+
+  // ------------------------------------------------------------------
+  // SHOW-A1-SDR: 2.2-draft Reader intake (SDA-6 records + V6.4'c gate).
+  // ------------------------------------------------------------------
+
+  private static Path sdrFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/sdr/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/sdr/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path sdrCorpusFixture(String name) {
+    Path src = Path.of("jstg2/fixtures/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("../jstg2/fixtures/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Closure sdrTopClosure(Doc doc, String name) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (name.equals(b.binder().id().name()) && b.rhs() instanceof Closure c) {
+            return c;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private static void sdrExpectCorpusRefused(String fixture, String needle, String label) {
+    try {
+      Path src = sdrCorpusFixture(fixture);
+      if (src == null) {
+        check(label + " fixture", false, fixture);
+        return;
+      }
+      try {
+        Reader.read(Files.readAllBytes(src));
+        check(label, false, "accepted");
+      } catch (Json.Refused r) {
+        check(label, r.getMessage().contains(needle), r.getMessage());
+      }
+    } catch (Throwable t) {
+      check(label, false, t.toString());
+    }
+  }
+
+  /**
+   * SHOW-A1-SDR deliverable 2 (Reader half): 2.2-draft intake. The 2.2
+   * corpus positives parse with the dead_end flags set; 2.0/2.1 empty-alts
+   * and pre-2.2 dead_end refuse with V6.4; dead_end:false refuses with the
+   * jstg2-matching owner (V5.3 closure, V9.4 external).
+   */
+  private static void sdrReaderIntake() {
+    // (+) 2.2 prim positive: parses; pickSum carries dead_end, swapTup does not.
+    try {
+      Path src = sdrCorpusFixture("V6.4.pos.synthetic-empty-alts-prim.json");
+      if (src == null) {
+        check("SDR reader: prim fixture present", false, "missing file");
+      } else {
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        Closure pickSum = sdrTopClosure(doc, "pickSum");
+        Closure swapTup = sdrTopClosure(doc, "swapTup");
+        check("SDR reader: 2.2 prim parses with dead_end on pickSum",
+            pickSum != null && pickSum.deadEnd(), String.valueOf(pickSum));
+        check("SDR reader: 2.2 prim swapTup has no dead_end",
+            swapTup != null && !swapTup.deadEnd(), String.valueOf(swapTup));
+        boolean emptyAlts =
+            swapTup != null && swapTup.body() instanceof CaseE c && c.alts().isEmpty();
+        check("SDR reader: 2.2 prim site reads alts:[]", emptyAlts,
+            swapTup == null ? "no swapTup" : swapTup.body().toString());
+      }
+    } catch (Throwable t) {
+      check("SDR reader: 2.2 prim parses", false, t.toString());
+    }
+    // (+) 2.2 multi and two-bindings positives parse.
+    for (String fixture : List.of("V6.4.pos.synthetic-empty-alts-multi.json",
+        "V6.4.pos.synthetic-empty-alts-two-bindings.json")) {
+      try {
+        Path src = sdrCorpusFixture(fixture);
+        if (src == null) {
+          check("SDR reader: " + fixture + " present", false, "missing file");
+        } else {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: " + fixture + " parses", true, "");
+        }
+      } catch (Throwable t) {
+        check("SDR reader: " + fixture + " parses", false, t.toString());
+      }
+    }
+    // (+) 2.0 bare control (no empty alts, no dead_end) still parses.
+    try {
+      Path src = sdrCorpusFixture("pos.C5Unar-O1.json");
+      if (src == null) {
+        check("SDR reader: bare control present", false, "missing file");
+      } else {
+        Reader.read(Files.readAllBytes(src));
+        check("SDR reader: 2.0 bare control parses", true, "");
+      }
+    } catch (Throwable t) {
+      check("SDR reader: 2.0 bare control parses", false, t.toString());
+    }
+    // (-) version gate: 2.0/2.1 empty-alts and 2.1 dead_end refuse with V6.4.
+    sdrExpectCorpusRefused("V6.4.neg.empty-alternatives-2-1.json", "V6.4",
+        "SDR reader: 2.1 empty-alts refused");
+    sdrExpectCorpusRefused("V6.4.neg.empty-alternatives.json", "V6.4", "SDR reader: 2.0 empty-alts refused");
+    sdrExpectCorpusRefused(
+        "V6.4.neg.dead-end-on-2-1.json", "V6.4", "SDR reader: 2.1 dead_end refused");
+    // (+) externals dead_end:true parses into the record.
+    try {
+      Path src = sdrFixture("SDRExtDeadEnd.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRExtDeadEnd fixture present", false, "missing file");
+      } else {
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        External g = null;
+        for (External e : doc.externals().values()) {
+          if ("g".equals(e.id().name())) {
+            g = e;
+          }
+        }
+        check("SDR reader: external dead_end:true parses", g != null && g.deadEnd(),
+            String.valueOf(g));
+      }
+    } catch (Throwable t) {
+      check("SDR reader: external dead_end:true parses", false, t.toString());
+    }
+    // (-) dead_end:false refuses with the jstg2-matching owner.
+    try {
+      Path src = sdrFixture("SDRExtDeadEndFalse.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRExtDeadEndFalse fixture present", false, "missing file");
+      } else {
+        try {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: external dead_end:false refused", false, "accepted");
+        } catch (Json.Refused r) {
+          check("SDR reader: external dead_end:false refused",
+              r.getMessage().contains("V9.4"), r.getMessage());
+        }
+      }
+    } catch (Throwable t) {
+      check("SDR reader: external dead_end:false refused", false, t.toString());
+    }
+    try {
+      Path src = sdrFixture("SDRClosureDeadEndFalse.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRClosureDeadEndFalse fixture present", false, "missing file");
+      } else {
+        try {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: closure dead_end:false refused", false, "accepted");
+        } catch (Json.Refused r) {
+          check("SDR reader: closure dead_end:false refused",
+              r.getMessage().contains("V5.3"), r.getMessage());
+        }
+      }
+    } catch (Throwable t) {
+      check("SDR reader: closure dead_end:false refused", false, t.toString());
+    }
   }
 }
