@@ -35,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULES = (
     "tests/primops/test_writeword8_emitrun.py",
     "tests/primops/test_touch_keepalive.py",
+    "tests/primops/test_readword8_admission.py",
+    "tests/primops/test_readword8_emitrun.py",
+    "tests/primops/test_writeword8_admission.py",
+    "tests/primops/test_touch_admission.py",
+    "tests/primops/test_touch_fence.py",
 )
 
 _JAR_SRC_DIRS = ("jvm/rts/src", "jvm/compiler/src")
