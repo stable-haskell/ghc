@@ -1156,8 +1156,13 @@ final class Codegen {
           // CALL-OF-THUNK (AC15): enter-then-apply. The static is the CAF's
           // Thunk; Apply.applyRef/Word enter it behind an apply frame, and
           // surplus args become APPLY frames, exactly like the local path
-          // above. Zero-width actuals were refused in admission; genericApply
-          // backstops anyway (owned refusal, F4).
+          // above. A single zero-width actual lowers through Apply.applyVoid
+          // (HELLO-VOID-APPLY); every other void shape was refused in
+          // admission, and genericApply backstops anyway (owned refusal, F4).
+          if (args.size() == 1 && zeroWidthArg(args.get(0), m)) {
+            thunkApplyVoid(staticVal(f, m), k, m);
+            return;
+          }
           genericApply(staticVal(f, m), args, k, m);
           return;
         }
@@ -1516,6 +1521,69 @@ final class Codegen {
     } else {
       cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
     }
+    cb.ireturn();
+  }
+
+  /**
+   * Single-void call of a top-level THUNK/CAF value through
+   * {@link ghcjvm.rts.Apply#applyVoid} (HELLO-VOID-APPLY, CT-1): the static
+   * is the CAF's Thunk; applyVoid enters it behind a marker-only void frame,
+   * then applies the void to the value (ADR 0018 S1, RTS-owned). Tail calls
+   * transfer directly; non-tail calls push the return frame first, exactly
+   * like {@link #genericApply} (no surplus frames: the one void actual
+   * carries no value). No Haskell state lives only in Java locals across
+   * the transfer (INV-STACK-003 holds as for the applyRef/Word path).
+   *
+   * <p>Scoped to THUNK targets on purpose: a local unknown applied to a
+   * single void ({@code th void#}) is void-arg S2's flip (S1-VK pins its
+   * refusal), so {@code genericApply} is untouched and keeps refusing it.
+   */
+  private void thunkApplyVoid(Val target, Cont k, Method m) throws Failure {
+    if (k instanceof Tail) {
+      m.cb.aload(1);
+      load(target, m.cb);
+      m.cb.invokestatic(CD_APPLY, "applyVoid", MT_APPLY_VOID);
+      m.cb.ireturn();
+      return;
+    }
+    // Non-tail: return frame first, then the void step (no surplus frames).
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    load(target, cb);
+    cb.invokestatic(CD_APPLY, "applyVoid", MT_APPLY_VOID);
     cb.ireturn();
   }
 

@@ -7,16 +7,13 @@ THUNK. The fix admits the call and lowers it as enter-then-apply: the CAF
 static (a ``Thunk``) goes through ``Apply.applyRef/Word``, which enters it
 behind an apply frame (RTS-owned, no RTS change).
 
-Scope (narrow by design): only calls whose arguments all carry a runtime
-value are admitted. A zero-width actual (``void#``/``realWorld#``/``State#``,
-the real ``getLocaleEncoding [void#]`` shape) keeps refusing loudly: its
-correct lowering is the ADR 0018 void step (``Pap.applyVoid``,
-marker-only ``<apply/v>`` frames, RepArity scale), owned by the in-flight
-void-arg-s1 slice with RTS changes this slice may not make. Emulating the
-void step compiler-only on the lanes-only scale would contradict accepted
-ADR 0018, so the refusal names the dependency and the follow-up composes
-there (widen the admission predicate once void-arg-s1 lands; the lowering
-hook needs no change).
+Scope (narrow by design): calls whose arguments all carry a runtime
+value are admitted, plus -- since HELLO-VOID-APPLY (CT-1) -- the
+single-void shape (``StgApp getV [realWorld#]``, the real
+``getLocaleEncoding [void#]`` shape), lowered through ``Apply.applyVoid``
+(ADR 0018, batch-4 S1). Every other void shape (multi-void, mixed
+void+real, local void completion) keeps refusing loudly; those negatives
+live in ``test_void_apply.py``.
 
 - CallOfThunkPositive: the user-level repro (fixtures/call-of-thunk/pos:
   ``CotLib.addK``/``addK2`` THUNKs called with 1 and 2 real arguments).
@@ -25,12 +22,11 @@ hook needs no change).
 - CallOfThunkShapePremises: the repro is non-vacuous -- the exported
   JSTG really holds StgApp-of-THUNK call sites (1-arg, 2-arg, void-arg)
   at both levels, so a GREEN cannot come from GHC reshaping the input.
-- CallOfThunkVoidNegative: the AC15 void shape
-  (fixtures/call-of-thunk/neg-void: ``StgApp getV [realWorld#]``) still
-  refuses loudly, naming the void/ADR-0018 dependency. Non-vacuity: the
-  same program runs natively to the committed NATIVE bytes, so the
-  backend refuses a well-typed program with a definite value, and the
-  refusal (not a silent miscompile or a crash) is the asserted outcome.
+- CallOfThunkVoidPositive (flipped by HELLO-VOID-APPLY per the CT-1 fix):
+  the AC15 void shape (fixtures/call-of-thunk/neg-void:
+  ``StgApp getV [realWorld#]``) now links: JVM output equals live native
+  equals EXPECTED (46) at -O0 and -O1. The directory keeps its historical
+  ``neg-void`` name; the NATIVE bytes became EXPECTED bytes unchanged.
 
 Run through `make e2e` (builds the frontend and JARs first), inside
 `nix develop`.
@@ -228,22 +224,19 @@ class CallOfThunkPositive(unittest.TestCase):
                 self.assertEqual(jvm_out, expected)
 
 
-class CallOfThunkVoidNegative(unittest.TestCase):
-    def test_void_thunk_call_refuses_loudly_naming_the_void_step(self) -> None:
+class CallOfThunkVoidPositive(unittest.TestCase):
+    def test_jvm_agrees_with_native_and_expected_at_both_levels(self) -> None:
         for level in LEVELS:
             with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 b = jvm_build(work, "neg-void", level)
-                self.assertNotEqual(b.returncode, 0, "void thunk call linked; must refuse")
-                out = (b.stdout or "") + (b.stderr or "")
-                self.assertIn("call of thunk", out, f"refusal names no thunk call:\n{out}")
-                self.assertIn("zero-width", out, f"refusal names no void step:\n{out}")
-
-    def test_void_program_runs_natively_to_the_committed_value(self) -> None:
-        for level in LEVELS:
-            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
-                native_out = native_run(Path(tmp), "neg-void", level)
-                self.assertEqual(native_out, (FIX / "neg-void" / f"NATIVE{level}.out").read_bytes())
+                self.assertEqual(b.returncode, 0, f"jvm build failed:\n{b.stderr}")
+                jvm_out = jvm_run(work, "neg-void", level)
+                native_out = native_run(work, "neg-void", level)
+                self.assertEqual(jvm_out, native_out)
+                expected = (FIX / "neg-void" / f"EXPECTED{level}.out").read_bytes()
+                self.assertEqual(native_out, expected)
+                self.assertEqual(jvm_out, expected)
 
 
 if __name__ == "__main__":

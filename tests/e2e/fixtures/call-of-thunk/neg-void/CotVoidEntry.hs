@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
--- CALL-OF-THUNK void negative fixture entry: entry n = 43 + n (native).
--- The JVM backend refuses the StgApp getV [realWorld#] (void arity).
+-- CALL-OF-THUNK void fixture entry: entry n = 43 + n.
+-- The JVM backend lowers the StgApp getV [realWorld#] via Apply.applyVoid.
 {-# LANGUAGE MagicHash, NoImplicitPrelude #-}
 module CotVoidEntry (entry) where
 import GHC.Exts
