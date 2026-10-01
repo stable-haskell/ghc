@@ -185,8 +185,9 @@ build (REACHABILITY-AND-GC §4).
   capture or `docs/operations/RESOURCE-BUDGETS.md`, never from
   JVM runs, and is frozen before any implementation commit. The
   freeze fixes all of: the registry threshold, the per-pass
-  wall-clock cap, the peak-RSS ceiling, the fixed-point round
-  cap, and the seeds and N.
+  wall-clock cap, the peak-RSS ceiling, the fixed-point work cap
+  (traced-edge/object budget; no fixed round count, native
+  parity), and the seeds and N.
 - **Every pass is gated by a completed global safepoint.**
   Timeout/abort yields zero semantic transitions and a recorded
   incident (REACHABILITY-AND-GC §7). A pass that aborts **on the
@@ -194,8 +195,8 @@ build (REACHABILITY-AND-GC §4).
   (exit 4) — fibers are never left blocked forever by an
   aborted pass (F-F).
 - Every bounded retry loop carries a wall-clock cap; 0027 freezes
-  and measures the trigger policy (pause, edge count, fixed-point
-  rounds, retention).
+  the trigger policy (pause, edge count, retention) and measures
+  fixed-point rounds as an observation, never as a bound.
 
 ### 4. Pass locations
 
