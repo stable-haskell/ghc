@@ -61,6 +61,7 @@ state; successful evaluation publishes `INDIRECTION(value)`.
 | UPDATE frame on Fiber | enter/update codegen → unwinder / 0008 | — | plain frame slots under confinement | frame published before interruptible work | stack/extent tests |
 | APPLY frame on Fiber | apply codegen → enter | — | plain under confinement | oversat args on explicit stack | apply unit tests |
 | Fiber fields (w,r,stacks,next,fuel,…) | carrier → same fiber | none cross-thread at 0006 | plain; §1 | single-carrier | — |
+The `Weak-LIVE` memory-order row lives in ADR 0019 §5, which is its authority (F-B pointer; ADR 0019 also overrides the Fiber-fields row for the HRP pass).
 
 ### 4. Explicit stack obligation (non-optional)
 
