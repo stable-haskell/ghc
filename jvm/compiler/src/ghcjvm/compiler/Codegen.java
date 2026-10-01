@@ -869,7 +869,22 @@ final class Codegen {
 
   private void expr(Expr e, Cont k, Method m) throws Failure {
     switch (e) {
-      case CaseE c -> expr(c.scrut(), new Scrut(c, k), m);
+      // SHOW-A1 F3: an empty case evaluates the scrutinee in the case's OWN
+      // continuation — enter, never return. Exactly GHC CoreToStg (Note [Empty
+      // case alternatives]): no Scrut is built, no return frame is pushed, no
+      // locals are saved. Once the SDR slice lands, file intake (Reader 2.2
+      // dead_end gate + Admission V6.4'b re-check) guarantees this shape
+      // reaches here only on a saturated dead-end call; until then the
+      // Reader SAC-1 refusal keeps file-driven compiles fail-closed and only
+      // below-intake tests drive this arm with empty alts.
+      // A1-TODO(SDR) SDR-3/SDA-5: the V6.4'b per-binding re-check plugs in at Admission.
+      case CaseE c -> {
+        if (c.alts().isEmpty()) {
+          expr(c.scrut(), k, m);
+        } else {
+          expr(c.scrut(), new Scrut(c, k), m);
+        }
+      }
       case LetE let -> let(let, k, m);
       case App app -> app(app, k, m);
       case LitE l -> deliver(List.of(litVal(l.lit(), m)), k, m);
@@ -2689,6 +2704,12 @@ final class Codegen {
       return;
     }
     if (t.equals("multi")) {
+      // SHOW-A1 D5 hardening: unreachable under the F3 interception (which
+      // precedes dispatch), but a future path reaching here with [] must
+      // refuse cleanly, not IOOBE.
+      if (c.alts().isEmpty()) {
+        throw new Failure("empty case alternatives lower as the scrutinee, never dispatch");
+      }
       Alt alt = c.alts().get(c.alts().size() - 1);
       int need = 0;
       for (Binder b : alt.binders()) {
@@ -3485,6 +3506,12 @@ final class Codegen {
       case ToBlock tb -> tb.valueReps();
       case Scrut s -> {
         CaseE c = s.caseE();
+        // SHOW-A1 D5 hardening: the F3 interception never presents an empty
+        // case here; return the binder reps so the multi indexing below can
+        // never IOOBE however this shape is reached.
+        if (c.alts().isEmpty()) {
+          yield c.binder().reps();
+        }
         if (c.altType().t().equals("multi")) {
           Alt alt = c.alts().get(c.alts().size() - 1);
           if (!alt.c().equals("data")) {

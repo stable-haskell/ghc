@@ -76,6 +76,7 @@ import GHC.Types.Name.Occurrence
   , isTcClsNameSpace
   , isTvNameSpace
   , isVarNameSpace
+  , mkVarOcc
   , occNameSpace
   , occNameString
   )
@@ -567,6 +568,63 @@ closureTypeReps ty
 -- ---------------------------------------------------------------------------
 -- Bindings and expressions
 
+-- | SHOW-A1 exporter plumbing (D3): the trigger deciding whether a tail call
+-- is GHC's erased empty case. The exact P1-P5 predicate is SDR-owned (under
+-- revision); it stays a parameter so it plugs in later without touching the
+-- traversal or the emission. 'Nothing' keeps the bare @app@; @Just reps@
+-- wraps it, with @reps@ the callee's concrete result-rep atoms (what
+-- admission checks, D4 binder rule).
+type EmptyCaseTrigger = CgStgExpr -> Type -> Ex (Maybe [J])
+
+-- | Fail-closed default trigger: never reconstruct.
+-- A1-TODO(SDR) SDR-3/SDA-1..SDA-10: the normative P1-P5 trigger plugs in here.
+neverEmptyCase :: EmptyCaseTrigger
+neverEmptyCase _ _ = pure Nothing
+
+-- | Wrap the already-built @app@ node in the reconstructed empty-case marker
+-- when the trigger fires. Wired with the fail-closed default; the SDR slice
+-- passes the normative trigger to 'reconstructEmptyCaseWith'.
+-- A1-TODO(SDR) SDR-3: @dead_end@ emission at the top-level bind site
+-- ('topItem') and expected-reps threading to LNE/alt/let tails are SDR-owned
+-- and deliberately absent here (outside this slice's case region).
+reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
+reconstructEmptyCase = reconstructEmptyCaseWith neverEmptyCase
+
+reconstructEmptyCaseWith :: EmptyCaseTrigger -> CgStgExpr -> Type -> J -> Ex J
+reconstructEmptyCaseWith trigger body ty appJ = do
+  decision <- trigger body ty
+  case decision of
+    Nothing -> pure appJ
+    Just reps -> emitEmptyCase reps appJ
+
+-- | Emit the reconstructed marker @case \<app> of \<binder> { alts: [] }@.
+-- The binder carries the callee's concrete result reps (D4 binder rule) and
+-- the @alt_type@ follows the D3/SDA-8 length rule.
+emitEmptyCase :: [J] -> J -> Ex J
+emitEmptyCase reps appJ = do
+  bid <- emptyCaseBinderId
+  let binder = obj [("id", bid), ("reps", JArr reps)]
+  pure (obj [("e", JStr "case"), ("scrut", appJ), ("binder", binder), ("alt_type", emptyCaseAltType reps), ("alts", JArr [])])
+
+-- | The D3/SDA-8 length rule: 2+ lanes -> @multi@, one @lifted@ lane ->
+-- @poly@, one other lane -> @prim@ with that rep. V6.4'a checks this
+-- mechanically (A1-TODO(SDR) SDA-8: the validator rule itself is SDR-owned).
+emptyCaseAltType :: [J] -> J
+emptyCaseAltType [JStr "lifted"] = obj [("t", JStr "poly")]
+emptyCaseAltType [r] = obj [("t", JStr "prim"), ("rep", r)]
+emptyCaseAltType rs = obj [("t", JStr "multi"), ("arity", JNum (length rs))]
+
+-- | The @$jvm_empty_case@ binder id: per-top-level-binding pre-order ordinal
+-- under the reserved name (V3.4), allocated through 'stLocalOrd' exactly like
+-- 'introLocal' (SDR-1). No 'stLocal' entry: nothing references the binder.
+emptyCaseBinderId :: Ex J
+emptyCaseBinderId = do
+  let occ = mkVarOcc "$jvm_empty_case"
+      nk = nsKey occ
+  k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
+  modifySt $ \s -> s {stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
+  pure (obj ([("entity", JStr "binding"), ("name", JStr "$jvm_empty_case"), ("ord", JNum k)] ++ nsFields occ))
+
 groupPairs :: GenStgBinding pass -> (Bool, [(BinderP pass, GenStgRhs pass)])
 groupPairs (StgNonRec i r) = (False, [(i, r)])
 groupPairs (StgRec ps) = (True, ps)
@@ -594,13 +652,16 @@ rhs = \case
     as <- mapM introLocal args
     b <- expr body
     tyReps <- closureTypeReps ty
+    -- SHOW-A1 D3: reconstruct the erased empty-case marker when the
+    -- SDR-owned trigger fires (fail-closed default: keep the bare app).
+    b' <- reconstructEmptyCase body ty b
     pure . obj $
       [ ("kind", JStr "closure")
       , ("update", JStr (updName upd))
       , ("ccs", c)
       , ("free", JArr free)
       , ("args", JArr as)
-      , ("body", b)
+      , ("body", b')
       ]
         ++ tyReps
   StgRhsCon ccs dc _conNumber ticks args _ty -> do

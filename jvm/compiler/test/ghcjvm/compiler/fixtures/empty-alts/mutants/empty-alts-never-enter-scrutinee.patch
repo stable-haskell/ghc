@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -560,7 +560,8 @@ public final class Codegen {
+       // A1-TODO(SDR) SDR-3/SDA-5: the V6.4'b per-binding re-check plugs in at Admission.
+       case CaseE c -> {
+         if (c.alts().isEmpty()) {
+-          expr(c.scrut(), k, m);
++          // MUTANT MB (SHOW-A1-SAC1-FIX): never enter the scrutinee; fault instead.
++          otherwise(null, k, m);
+         } else {
+           expr(c.scrut(), new Scrut(c, k), m);
+         }

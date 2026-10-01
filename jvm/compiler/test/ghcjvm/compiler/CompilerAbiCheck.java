@@ -7,12 +7,14 @@ import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
@@ -129,6 +131,8 @@ public final class CompilerAbiCheck {
     failClosedZeroWidth();
     s1VoidArityProofs();
     cs10FormalArityGate();
+    emptyAltsTailLowering();
+    emptyAltsReaderRefusal();
     return FAILURES.size();
   }
 
@@ -2836,6 +2840,373 @@ public final class CompilerAbiCheck {
       check(label + " refuses the link", refused && msg.contains(needle), msg);
     } catch (Throwable t) {
       check(label, false, t.toString());
+    }
+  }
+
+  /**
+   * SHOW-A1 F3: {@code case <saturated call> of <binder> { alts: [] }} lowers
+   * to the scrutinee in the case's own continuation — enter, never return, no
+   * return frame, no saved locals (GHC CoreToStg Note [Empty case
+   * alternatives]). Each lane builds the empty-alts shape and its bare-call
+   * twin directly as documents (below Reader file intake), compiles both,
+   * links (Loader.verify + defineClass, so the verifier accepts), and requires
+   * class bytes identical to the bare twin.
+   *
+   * <p>No lane runs a callee under empty alts: the committed fixtures carry
+   * genuinely diverging callees, and asserting values from a returning callee
+   * there would pin target-defined undefined behaviour (SDA-7).
+   *
+   * <p>A1-TODO(SDR) SDR-2/SDA-3: the committed {@code empty-alts} fixtures are
+   * {@code 2.2-draft} with {@code dead_end: true}. The current Reader refuses
+   * both (version gate, V6.1 key check), so these tests pin the fixture facts
+   * ({@code emptyAltsFixtureFacts}) and drive the lowering below Reader
+   * intake. The SDR slice implements the 2.2 intake + V6.4'b re-check and
+   * switches these lanes to compile the files.
+   */
+  private static void emptyAltsTailLowering() {
+    emptyAltsFixtureFacts();
+    emptyAltsPrim();
+    emptyAltsPoly();
+    emptyAltsMulti();
+  }
+
+  private static Path eaFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  /**
+   * Pin the committed 2.2 fixture facts without Reader intake (which SDR-owns
+   * the 2.2 version + {@code dead_end} key): every twin is {@code 2.2-draft},
+   * every Case twin carries an empty-alts entry, and every callee carries
+   * {@code dead_end: true} with a genuinely diverging (self-loop) body.
+   * A1-TODO(SDR) SDA-4: the SDR slice compiles these files once intake lands.
+   */
+  private static void emptyAltsFixtureFacts() {
+    String[] names = {"EACase.jstg.json", "EABare.jstg.json", "EAPolyCase.jstg.json",
+        "EAPolyBare.jstg.json", "EAMultiCase.jstg.json", "EAMultiBare.jstg.json"};
+    for (String name : names) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA fixtures: " + name + " present", false, name);
+          continue;
+        }
+        Map<String, Object> doc = Json.obj(Json.parse(Files.readAllBytes(src)), name);
+        check("EA fixtures: " + name + " is 2.2-draft",
+            "2.2-draft".equals(doc.get("version"))
+                && "jstg-2.2-draft".equals(Json.obj(doc.get("profile"), "profile").get("jstg_abi")),
+            String.valueOf(doc.get("version")));
+        boolean calleeOk = false;
+        boolean entryOk = false;
+        for (Object item : Json.arr(doc.get("bindings"), "bindings")) {
+          Map<String, Object> group = Json.obj(item, "bind");
+          for (Object b : Json.arr(group.get("binds"), "binds")) {
+            Map<String, Object> bind = Json.obj(b, "bind");
+            Map<String, Object> id =
+                Json.obj(Json.obj(bind.get("binder"), "binder").get("id"), "id");
+            Map<String, Object> rhs = Json.obj(bind.get("rhs"), "rhs");
+            Map<String, Object> body = Json.obj(rhs.get("body"), "body");
+            if ("g".equals(id.get("name")) || "h".equals(id.get("name")) || "m".equals(id.get("name"))) {
+              Map<String, Object> fun = Json.obj(body.get("fun"), "fun");
+              calleeOk = Boolean.TRUE.equals(rhs.get("dead_end"))
+                  && "app".equals(body.get("e"))
+                  && id.get("name").equals(fun.get("name"))
+                  && Boolean.TRUE.equals(group.get("rec"));
+            } else if ("entry".equals(id.get("name"))) {
+              entryOk = name.contains("Case")
+                  ? "case".equals(body.get("e"))
+                      && Json.arr(body.get("alts"), "alts").isEmpty()
+                  : "app".equals(body.get("e"));
+            }
+          }
+        }
+        check("EA fixtures: " + name + " callee dead_end + diverging", calleeOk, name);
+        check("EA fixtures: " + name + " entry shape", entryOk, name);
+      } catch (Throwable t) {
+        check("EA fixtures: " + name + " facts", false, t.toString());
+      }
+    }
+  }
+
+  private static Ident eaGlobal(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "main");
+    return new Ident(Json.render(m), "binding", "main", module, "v", name, null, -1);
+  }
+
+  private static Ident eaLocal(String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  /** A diverging callee {@code f = \x -> f x} with the given reps (mirrors the 2.2 fixtures). */
+  private static Bind eaDivergingCallee(String module, String name, List<Rep> argReps, List<Rep> resReps) {
+    Ident f = eaGlobal(module, name);
+    Ident x = eaLocal("x", 0);
+    Binder xb = new Binder(x, argReps, false);
+    Expr body = new App(f, List.of(new VarArg(x)));
+    Closure cl = new Closure("reentrant", "dont-care", List.of(), List.of(xb), body, resReps);
+    return new Bind(new Binder(f, List.of(Rep.LIFTED), true), cl);
+  }
+
+  /**
+   * One empty-alts document (or its bare-call twin): a diverging callee plus
+   * an entry whose body is either {@code case (f n) of b { alts: [] }} or the
+   * bare {@code f n}. Mirrors the committed 2.2 fixtures below Reader intake.
+   */
+  private static Doc eaDoc(
+      String module, String callee, List<Rep> argReps, List<Rep> resReps, AltType altType, boolean bare) {
+    Bind calleeBind = eaDivergingCallee(module, callee, argReps, resReps);
+    Ident entry = eaGlobal(module, "entry");
+    Ident n = eaLocal("n", 0);
+    Binder nb = new Binder(n, argReps, false);
+    Expr call = new App(calleeBind.binder().id(), List.of(new VarArg(n)));
+    Expr body = bare ? call
+        : new CaseE(
+            call, new Binder(eaLocal("$jvm_empty_case", 0), resReps, false), altType, List.of());
+    Closure entryCl =
+        new Closure("reentrant", "dont-care", List.of(), List.of(nb), body, resReps);
+    Bind entryBind = new Bind(new Binder(entry, List.of(Rep.LIFTED), true), entryCl);
+    return new Doc("main", module, List.of(),
+        List.of(new BindGroup(true, List.of(calleeBind)), new BindGroup(false, List.of(entryBind))),
+        Map.of(), Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  /**
+   * Admit + compile one programmatic document below Reader intake (no version
+   * or key checks involved): mirrors {@code Main.compileModule} admission plus
+   * the {@code compileJar} jar round-trip. Null (with a check) on any refusal
+   * or failure.
+   */
+  private static Map<String, byte[]> eaCompileDoc(Doc doc, String label) {
+    try {
+      Admission admission = new Admission(Map.of(doc.module(), doc));
+      Map<String, Verdict> verdicts = new LinkedHashMap<>();
+      List<Verdict> order = new ArrayList<>();
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            Verdict v = admission.admitBind(doc, b);
+            if (v.refusal() != null) {
+              check(label + " admitted: " + v.id().pretty(), false, v.refusal());
+              return null;
+            }
+            verdicts.put(v.id().key(), v);
+            order.add(v);
+          }
+        }
+      }
+      Codegen cg = new Codegen(admission, doc, verdicts);
+      byte[] cls = cg.compile();
+      Map<String, byte[]> entries = new LinkedHashMap<>();
+      entries.put(cg.className + ".class", cls);
+      entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
+      Path dir = Files.createTempDirectory("ea-");
+      Path jar = dir.resolve("out.jar");
+      Main.writeJar(jar, entries);
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+        java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+        while (en.hasMoreElements()) {
+          java.util.jar.JarEntry e = en.nextElement();
+          if (!e.isDirectory()) {
+            try (InputStream in = jf.getInputStream(e)) {
+              jarFiles.put(e.getName(), in.readAllBytes());
+            }
+          }
+        }
+      }
+      return jarFiles;
+    } catch (Throwable t) {
+      check(label + " compiles", false, t.toString());
+      return null;
+    }
+  }
+
+  private static void emptyAltsPrim() {
+    AltType altType = new AltType("prim", 0, null, Rep.INT);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAWord", "g", List.of(Rep.INT), List.of(Rep.INT), altType, false), "EA prim");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA prim: compiles", true, "");
+    check("EA prim: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAWord.class"), jarFiles.keySet().toString());
+    String manifest =
+        new String(jarFiles.get("hs/main/EAWord.link.json"), StandardCharsets.UTF_8);
+    check("EA prim: entry stays admitted",
+        manifest.contains("\"name\":\"entry\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+        manifest);
+    try {
+      new Linker(jarFiles).link("EAWord", "entry", 1, List.of("int"), List.of("int"));
+      check("EA prim: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA prim: link", false, t.toString());
+    }
+    // No frame, no saved locals, no fault: the case emits exactly the scrutinee.
+    // No run: the callee diverges, and a returning value here would be UB (SDA-7).
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAWord", "g", List.of(Rep.INT), List.of(Rep.INT), altType, true), "EA prim twin");
+    if (bare != null) {
+      check("EA prim: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAWord.class"), bare.get("hs/main/EAWord.class")),
+          "lengths " + jarFiles.get("hs/main/EAWord.class").length
+              + " vs " + bare.get("hs/main/EAWord.class").length);
+    }
+  }
+
+  private static void emptyAltsPoly() {
+    AltType altType = new AltType("poly", 0, null, null);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAPoly", "h", List.of(Rep.LIFTED), List.of(Rep.LIFTED), altType, false), "EA poly");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA poly: compiles", true, "");
+    check("EA poly: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAPoly.class"), jarFiles.keySet().toString());
+    try {
+      new Linker(jarFiles).link("EAPoly", "entry", 1, List.of("lifted"), List.of("lifted"));
+      check("EA poly: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA poly: link", false, t.toString());
+    }
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAPoly", "h", List.of(Rep.LIFTED), List.of(Rep.LIFTED), altType, true), "EA poly twin");
+    if (bare != null) {
+      check("EA poly: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAPoly.class"), bare.get("hs/main/EAPoly.class")),
+          "lengths " + jarFiles.get("hs/main/EAPoly.class").length
+              + " vs " + bare.get("hs/main/EAPoly.class").length);
+    }
+  }
+
+  private static void emptyAltsMulti() {
+    AltType altType = new AltType("multi", 2, null, null);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAMulti", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT), altType, false),
+        "EA multi");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA multi: compiles", true, "");
+    check("EA multi: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAMulti.class"), jarFiles.keySet().toString());
+    try {
+      new Linker(jarFiles).link("EAMulti", "entry", 1, List.of("int"), List.of("int", "int"));
+      check("EA multi: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA multi: link", false, t.toString());
+    }
+    // No run: the callee diverges, and a returning value here would be UB (SDA-7).
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAMulti", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT), altType, true),
+        "EA multi twin");
+    if (bare != null) {
+      check("EA multi: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAMulti.class"), bare.get("hs/main/EAMulti.class")),
+          "lengths " + jarFiles.get("hs/main/EAMulti.class").length
+              + " vs " + bare.get("hs/main/EAMulti.class").length);
+    }
+  }
+
+  /**
+   * SHOW-A1 SAC-1: {@code alts: []} is refused at Reader intake on every
+   * accepted version until the SDR slice delivers the 2.2 {@code dead_end}
+   * gate. Six negatives (prim/poly/multi + an under-saturated PAP wrap +
+   * a multi arity mismatch + prim at 2.0-draft) fail first: each compiled
+   * with its entry admitted before the refusal. The bare twin and the
+   * non-empty-alts twin stay accepted, and the refusal surfaces end to end
+   * through {@code Main.compile}.
+   * A1-TODO(SDR) SDR-2/SDA-3: the SDR slice accepts 2.2 dead-end shapes
+   * and narrows these negatives to the still-refused remainder.
+   */
+  private static void emptyAltsReaderRefusal() {
+    String[] negatives = {"EARefusePrim21.jstg.json", "EARefusePoly21.jstg.json",
+        "EARefuseMulti21.jstg.json", "EARefusePap21.jstg.json",
+        "EARefuseArity21.jstg.json", "EARefusePrim20.jstg.json"};
+    for (String name : negatives) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA refuse: " + name + " present", false, name);
+          continue;
+        }
+        boolean refused = false;
+        String msg = "";
+        try {
+          Reader.read(Files.readAllBytes(src));
+        } catch (Json.Refused r) {
+          refused = true;
+          msg = r.getMessage();
+        }
+        check("EA refuse: " + name + " refused at Reader intake",
+            refused && msg.contains("alts"), msg);
+      } catch (Throwable t) {
+        check("EA refuse: " + name + " refused at Reader intake", false, t.toString());
+      }
+    }
+    // The refusal surfaces end to end: Main.compile refuses the file.
+    try {
+      Path src = eaFixture("EARefusePrim21.jstg.json");
+      if (src == null) {
+        check("EA refuse: end-to-end fixture present", false, "EARefusePrim21.jstg.json");
+      } else {
+        boolean refused = false;
+        String msg = "";
+        try {
+          Main.compile(List.of(src));
+        } catch (Json.Refused r) {
+          refused = true;
+          msg = r.getMessage();
+        }
+        check("EA refuse: Main.compile refuses the empty-alts file",
+            refused && msg.contains("alts"), msg);
+      }
+    } catch (Throwable t) {
+      check("EA refuse: Main.compile refuses the empty-alts file", false, t.toString());
+    }
+    // Positive controls: the bare twin and a non-empty case still read
+    // and the bare twin still compiles end to end.
+    for (String name : new String[] {"EARefuseBare21.jstg.json", "EARefusePrimNonEmpty21.jstg.json"}) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA refuse control: " + name + " present", false, name);
+          continue;
+        }
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        check("EA refuse control: " + name + " still accepted",
+            "EAWord".equals(doc.module()), doc.module());
+      } catch (Throwable t) {
+        check("EA refuse control: " + name + " still accepted", false, t.toString());
+      }
+    }
+    try {
+      Path src = eaFixture("EARefuseBare21.jstg.json");
+      if (src == null) {
+        check("EA refuse control: bare twin compiles", false, "missing fixture");
+      } else {
+        Map<String, byte[]> entries = Main.compile(List.of(src));
+        check("EA refuse control: bare twin still compiles",
+            entries.containsKey("hs/main/EAWord.class"), entries.keySet().toString());
+      }
+    } catch (Throwable t) {
+      check("EA refuse control: bare twin still compiles", false, t.toString());
     }
   }
 

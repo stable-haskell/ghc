@@ -452,6 +452,15 @@ public final class Reader {
               List.copyOf(bs),
               expr(get(am, "rhs", "alt"))));
         }
+        // SHOW-A1 SAC-1 (fail-closed until the SDR slice delivers the 2.2
+        // gate): an empty-alts case admitted here would lower in Codegen F3
+        // with no dead_end check — a returning callee silently confuses
+        // representations. Refuse at intake on every accepted version.
+        // A1-TODO(SDR) SDR-2/SDA-3: accept alts: [] exactly on 2.2-draft
+        // with dead_end + the V6.4'a..d checks (Admission adds V6.4'b).
+        if (alts.isEmpty()) {
+          throw new Refused("V6.4: case with empty alts is refused until the 2.2 dead_end gate lands");
+        }
         return new CaseE(expr(get(m, "scrut", "case")), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
       }
       case "let":
