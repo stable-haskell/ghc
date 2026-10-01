@@ -46,6 +46,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 
+sys.path.insert(0, str(ROOT))
+from jstg2 import canonical  # noqa: E402
+from jstg2.validate import validate  # noqa: E402
+
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
@@ -314,6 +318,57 @@ class EmptyCaseGoldens(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             docs0 = export(Path(tmp), "-O0", "EA1Lib", "EA1XmodAlt")
         self.assertEqual(doc_sites(docs0["EA1XmodAlt"]), {}, "-O0 ignores interface pragmas (SDR-4)")
+
+
+class IntakeVersionNegatives(unittest.TestCase):
+    """SHOW-A1 SDRA-3 (SDRA-4 extends this class): 2.1 negatives refused
+    FOR the version gate.
+
+    The shipped 2.1 empty-alts negative does not isolate the V6.4'c
+    version rule: `V6.4.neg.empty-alternatives-2-1.json` has a LOCAL
+    callee, so the shape check refuses it even with the version gate
+    deleted (review mutant V-alts-version SURVIVES).
+
+    Provenance: `sdra3-2.1-real-dead-end.jstg.json` is the corpus 2.2
+    prim positive with `version`/`jstg_abi` set back to 2.1 and the
+    REAL `dead_end` callee kept, so the refusal is purely the version
+    (the 2.2 control validates clean). Findings: the alts version
+    gate plus the closure key gate (conjunction).
+
+    Green-to-red: under V-alts-version the version message vanishes
+    (refusal persists via the key gate), so the message assertion
+    below is the pin and goes red. Executed in a scratch worktree
+    (see the SDRA-3 commit).
+    """
+
+    def compile_refusal(self, name: str) -> tuple[int, str]:
+        data = (FIXTURES / name).read_bytes()
+        self.assertTrue(COMPILER_JAR.is_file(), f"{COMPILER_JAR} is missing; run `make e2e`")
+        self.assertTrue(RTS_JAR.is_file(), f"{RTS_JAR} is missing; run `make e2e`")
+        with tempfile.TemporaryDirectory() as tmp:
+            doc_path = Path(tmp) / name
+            doc_path.write_bytes(data)
+            c = procgroup.run(
+                [java(), "-Xmx1g", "-cp", os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)]),
+                 "ghcjvm.compiler.Main", "--jar", str(Path(tmp) / "program.jar"), str(doc_path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
+            return c.returncode, c.stderr
+
+    def test_sdra3_validator_refuses_for_version_gate(self) -> None:
+        data = (FIXTURES / "sdra3-2.1-real-dead-end.jstg.json").read_bytes()
+        canonical.parse(data)  # stays canonical, so it fails only for its rule
+        findings = validate(data)
+        self.assertTrue(findings)
+        self.assertEqual({f.rule for f in findings}, {"V6.4"})
+        self.assertTrue(
+            any("the empty-alts shape needs 2.2-draft" in f.message for f in findings),
+            f"version-gate finding missing: {findings}")
+
+    def test_sdra3_compiler_refuses_at_intake(self) -> None:
+        rc, err = self.compile_refusal("sdra3-2.1-real-dead-end.jstg.json")
+        self.assertEqual(rc, 3, f"expected intake refusal (rc 3), got rc {rc}: {err}")
+        self.assertIn("V6.4", err)
+        self.assertIn("the empty-alts shape needs 2.2-draft", err)
 
 
 if __name__ == "__main__":
