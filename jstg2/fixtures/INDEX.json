@@ -336,6 +336,7 @@
   },
   "V3.4": {
     "negative": [
+      "V3.4.neg.empty-case-ordinal-second-binding.json",
       "V3.4.neg.global-identity-as-local-binder.json",
       "V3.4.neg.merged-local-binders.json",
       "V3.4.neg.ordinal-gap.json",
@@ -601,12 +602,25 @@
       "V6.4.neg.binders-on-literal-alternative.json",
       "V6.4.neg.constructor-of-another-tycon.json",
       "V6.4.neg.data-alternative-under-prim.json",
+      "V6.4.neg.dead-end-on-2-1.json",
       "V6.4.neg.default-not-first.json",
+      "V6.4.neg.empty-alternatives-2-1.json",
       "V6.4.neg.empty-alternatives.json",
+      "V6.4.neg.empty-alts-dead-end-on-absent-external.json",
+      "V6.4.neg.empty-alts-dead-end-on-let-closure.json",
+      "V6.4.neg.empty-alts-dead-end-on-thunk.json",
+      "V6.4.neg.empty-alts-missing-external-fact.json",
+      "V6.4.neg.empty-alts-missing-fact.json",
+      "V6.4.neg.empty-alts-multi-arity.json",
+      "V6.4.neg.empty-alts-unlifted-typed-poly.json",
+      "V6.4.neg.empty-alts-word-typed-poly.json",
       "V6.4.neg.two-defaults.json",
       "V6.4.neg.unknown-alternative-type.json"
     ],
     "positive": [
+      "V6.4.pos.synthetic-empty-alts-multi.json",
+      "V6.4.pos.synthetic-empty-alts-prim.json",
+      "V6.4.pos.synthetic-empty-alts-two-bindings.json",
       "pos.C1Prim-O0.json",
       "pos.C1Prim-O1.json",
       "pos.C2Data-O0.json",

@@ -1,0 +1,22 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -564,7 +564,18 @@
+       for (int i = lo; i < hi; i++) {
+         BlockSpec b = blocks.get(i);
+         cb.aload(1); // infos array parameter
+-        emitBlockInfo(cb, b);
++        // MUTANT A (CS1-1): shard helper back to the lanes-sum default.
++        cb.ldc(b.label);
++        cb.aload(0);
++        cb.ldc(b.label);
++        cb.ldc(b.kind);
++        cb.ldc(b.name);
++        cb.ldc(b.wordArgs);
++        cb.ldc(b.refArgs);
++        cb.ldc(b.wordSlots);
++        cb.ldc(b.refSlots);
++        cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
++        cb.aastore();
+       }
+       cb.return_();
+     });

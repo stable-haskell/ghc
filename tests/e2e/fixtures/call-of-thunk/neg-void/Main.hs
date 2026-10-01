@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash #-}
 
--- | Native harness for the call-of-thunk void negative. Compiled only by the
--- oracle: the program is well-typed with a definite value (43 + n); only the
--- JVM backend refuses it (loudly), pending the ADR 0018 void step.
+-- | Native harness for the call-of-thunk void fixture. Compiled only by the
+-- oracle: the program is well-typed with a definite value (43 + n), which
+-- the JVM backend must reproduce.
 module Main (main) where
 
 import CotVoidEntry (entry)

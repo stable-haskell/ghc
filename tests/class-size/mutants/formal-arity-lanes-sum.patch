@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -546,7 +546,8 @@
+     if (b.kind == Abi.FUNCTION) {
+       // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
+       // formal arity; the lanes-sum default is test-only.
+-      cb.ldc(b.formalArity);
++      // MUTANT CS1-10-WV (wrong-value): lanes sum in place of formal arity.
++      cb.ldc(b.wordArgs + b.refArgs);
+       cb.ldc(b.wordSlots);
+       cb.ldc(b.refSlots);
+       cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);

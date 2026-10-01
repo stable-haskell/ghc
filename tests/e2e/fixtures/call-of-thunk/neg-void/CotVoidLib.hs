@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
--- CALL-OF-THUNK void negative fixture: getV is a top-level THUNK whose value
--- is a function of the state token (the AC15 getLocaleEncoding shape:
--- StgApp getV [realWorld#]). Correct lowering needs the ADR 0018 void step
--- (void-arg-s1, RTS-owned), so the backend must refuse it loudly.
+-- CALL-OF-THUNK void fixture (positive since HELLO-VOID-APPLY): getV is a
+-- top-level THUNK whose value is a function of the state token (the AC15
+-- getLocaleEncoding shape: StgApp getV [realWorld#]), lowered through the
+-- ADR 0018 void step (Apply.applyVoid). The directory keeps its historical
+-- neg-void name.
 {-# LANGUAGE MagicHash, NoImplicitPrelude #-}
 module CotVoidLib (getV, VBox(..)) where
 import GHC.Exts

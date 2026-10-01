@@ -542,6 +542,9 @@ public final class Admission {
           }
         }
         case CaseE c -> {
+          if (c.alts().isEmpty()) {
+            emptyAltsDeadEnd(c);
+          }
           expr(c.scrut(), env);
           reps(c.binder().reps(), "case binder");
           switch (c.altType().t()) {
@@ -809,6 +812,47 @@ public final class Admission {
     }
 
     /**
+     * SHOW-A1 V6.4'b (SDA-5): every empty-alts case, for every alt type
+     * including {@code multi}, needs a saturated call to a resolved FUNCTION
+     * callee that carries {@code dead_end} with present, concrete result
+     * representations equal to the binder reps. A per-binding {@link Refusal},
+     * never {@link Inconsistent}: an absent defining document refuses one
+     * binding instead of aborting the program.
+     */
+    void emptyAltsDeadEnd(CaseE c) throws Refusal {
+      if (!(c.scrut() instanceof App)) {
+        refuse("case with no alternatives over a scrutinee that is not a call");
+      }
+      App app = (App) c.scrut();
+      if (app.fun().isLocal()) {
+        refuse("case with no alternatives calls a local identity");
+      }
+      Top t = top(app.fun());
+      if (t == null) {
+        refuse("case with no alternatives calls " + app.fun() + ", which is not in the program");
+      }
+      if (t.kind() != TopKind.FUNCTION) {
+        refuse("case with no alternatives calls " + app.fun() + ", which is not a function");
+      }
+      if (app.args().size() != t.arity()) {
+        refuse("case with no alternatives calls " + app.fun() + " with " + app.args().size()
+            + " arguments, arity " + t.arity());
+      }
+      Closure callee = (Closure) t.bind().rhs();
+      List<Rep> have = callee.typeReps();
+      if (have == null || have.isEmpty() || have.contains(Rep.BOXED)) {
+        refuse("case with no alternatives calls " + app.fun() + ", which has no concrete result representation");
+      }
+      if (!callee.deadEnd()) {
+        refuse("case with no alternatives calls " + app.fun() + ", which carries no dead_end claim");
+      }
+      if (!c.binder().reps().equals(have)) {
+        refuse("case with no alternatives binds representations " + names(c.binder().reps()) + ", and "
+            + app.fun() + " returns " + names(have));
+      }
+    }
+
+    /**
      * Check result representations below {@code e}, whose value returns where
      * {@code tail} is taken (null when {@code e} is not in tail position).
      */
@@ -937,10 +981,11 @@ public final class Admission {
         case THUNK -> {
           // CALL-OF-THUNK (AC15): a top-level thunk/CAF applied to arguments
           // is entered, then the value is applied (codegen routes it through
-          // Apply, which enters Thunk targets behind an apply frame). Only
-          // all-real applications are admitted: a zero-width actual needs the
-          // ADR 0018 void step (Pap.applyVoid, void-arg-s1, RTS-owned), so it
-          // keeps refusing loudly. The predicate agrees exactly with codegen's
+          // Apply, which enters Thunk targets behind an apply frame). All-real
+          // applications are admitted, plus (HELLO-VOID-APPLY) exactly one
+          // zero-width actual, lowered through the ADR 0018 void step
+          // (Apply.applyVoid, S1 RTS-owned). Every other void shape keeps
+          // refusing loudly. The predicate agrees exactly with codegen's
           // zeroWidthArg, which backstops anyway (owned refusal, F4).
           if (n > 0) {
             thunkCallArgs(app, f, t);
@@ -964,40 +1009,62 @@ public final class Admission {
      * (CALL-OF-THUNK narrowness). The target must be able to evaluate to a
      * function value: exactly one lifted (or levity-unknown {@code boxed})
      * representation — arrow types are always lifted, so any other binder
-     * shape is ill-typed and stays refused (FC-4). Then every actual must
-     * carry a runtime value: the local rule mirrors {@code Method.bind} (an
-     * empty or single-void binder takes no slot); the global rule mirrors
-     * {@code zeroWidthGlobal} (an empty-reps external with no constructor
-     * descriptor — the {@code (##)} worker keeps its constructor load — and
-     * no program binding carries no value). Literals always carry a value;
-     * an unknown local shape admits and lets codegen fail closed (F4).
+     * shape is ill-typed and stays refused (FC-4). Then either every actual
+     * carries a runtime value, or the call is exactly one zero-width actual
+     * (HELLO-VOID-APPLY: lowered through {@code Apply.applyVoid}); every
+     * other void shape (multi-void, mixed, local completion) still refuses.
+     * The local rule mirrors {@code Method.bind} (an empty or single-void
+     * binder takes no slot); the global rule mirrors {@code zeroWidthGlobal}
+     * (an empty-reps external with no constructor descriptor — the {@code
+     * (##)} worker keeps its constructor load — and no program binding
+     * carries no value). Literals always carry a value; an unknown local
+     * shape admits and lets codegen fail closed (F4).
+     *
+     * <p>CT-2 note: the local rule never fires on unarised GHC output —
+     * unarisation globalises State# actuals to {@code void#} (the M-C
+     * mutant, which disables this rule, survives the suite). It stays as
+     * defense-in-depth: handcrafted JSTG with a local VOID-rep actual
+     * still classifies correctly, and codegen backstops anyway.
      */
     void thunkCallArgs(App app, Ident f, Top t) throws Refusal {
       List<Rep> target = t.bind().binder().reps();
       if (target.size() != 1 || (target.get(0).kind() != Rep.Kind.LIFTED && target.get(0).kind() != Rep.Kind.BOXED)) {
         refuse("call of thunk " + f + ", whose value is not a function");
       }
+      // HELLO-VOID-APPLY (CT-1): exactly one zero-width actual lowers
+      // through Apply.applyVoid on the THUNK codegen path; every other
+      // void shape still refuses below.
+      if (app.args().size() == 1 && isZeroWidthActual(app.args().get(0))) {
+        return;
+      }
       for (Arg a : app.args()) {
-        if (!(a instanceof VarArg va)) {
-          continue;
-        }
-        if (va.id().isLocal()) {
-          List<Rep> r = localReps.get(va.id().key());
-          if (r != null && (r.isEmpty() || (r.size() == 1 && r.get(0).isVoid()))) {
-            refuse("call of thunk " + f + " applies a zero-width argument (void arity, ADR 0018 pending)");
-          }
-          continue;
-        }
-        // A program binding is real (zeroWidthGlobal agrees via program()).
-        if (top(va.id()) != null) {
-          continue;
-        }
-        External e = doc.externals().get(va.id().key());
-        if (e != null && e.reps().isEmpty()
-            && !doc.constructors().containsKey(conKeyOfWorker(va.id()))) {
+        if (isZeroWidthActual(a)) {
           refuse("call of thunk " + f + " applies a zero-width argument (void arity, ADR 0018 pending)");
         }
       }
+    }
+
+    /**
+     * Whether an actual carries no runtime value: a zero-width local (the
+     * {@code Method.bind} mirror), or a zero-width global (the {@code
+     * zeroWidthGlobal} mirror). Literals, program bindings, and unknown
+     * local shapes are real (unknown locals admit; codegen fails closed).
+     */
+    boolean isZeroWidthActual(Arg a) {
+      if (!(a instanceof VarArg va)) {
+        return false;
+      }
+      if (va.id().isLocal()) {
+        List<Rep> r = localReps.get(va.id().key());
+        return r != null && (r.isEmpty() || (r.size() == 1 && r.get(0).isVoid()));
+      }
+      // A program binding is real (zeroWidthGlobal agrees via program()).
+      if (top(va.id()) != null) {
+        return false;
+      }
+      External e = doc.externals().get(va.id().key());
+      return e != null && e.reps().isEmpty()
+          && !doc.constructors().containsKey(conKeyOfWorker(va.id()));
     }
   }
 

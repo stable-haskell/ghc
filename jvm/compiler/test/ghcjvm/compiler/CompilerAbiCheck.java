@@ -4,14 +4,21 @@ package ghcjvm.compiler;
 import ghcjvm.compiler.Admission.Verdict;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
@@ -21,6 +28,8 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.CafRegistry;
+import ghcjvm.rts.Code;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.FdWrite;
@@ -35,12 +44,22 @@ import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
 import ghcjvm.rts.TVar;
+import ghcjvm.rts.Thunk;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.classfile.ClassBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
@@ -53,6 +72,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 /**
  * W0.8 / W1.10 compiler ABI freeze checks: Spec inventory digest, PR-3 / PR-7,
@@ -104,6 +124,7 @@ public final class CompilerAbiCheck {
     sizedQuotRemDiv0();
     wideCharOffAddrEmitRun();
     sizeLimitPreCheck();
+    classSizeSharding();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
     mVarBlockingNonTailResume();
@@ -113,6 +134,12 @@ public final class CompilerAbiCheck {
     h1ExprWrite();
     failClosedZeroWidth();
     s1VoidArityProofs();
+    cs10FormalArityGate();
+    emptyAltsTailLowering();
+    emptyAltsReaderRefusal();
+    emptyAltsDispatchGuards();
+    sdrReaderIntake();
+    sdrAdmissionGate();
     return FAILURES.size();
   }
 
@@ -1216,6 +1243,777 @@ public final class CompilerAbiCheck {
     }
   }
 
+  /**
+   * S1 (Goal 0024 D6): class-size sharding. Pins the 33 B/block worst-case
+   * bound (CS1-2: derived from the shared emitter, see
+   * {@link #shardDerivedBound}), the shard-count rule, the fail-closed
+   * estimate checks, and the sharded emission shape on synthetic modules
+   * ({@code f_i = i +# 0}, one block per binding): helper counts, method
+   * sizes, infos contents via the Linker constructor signature, boundary
+   * dispatch via link+run, the CS-8 no-imports-read rule, and rebuild-twice
+   * identity.
+   */
+  private static void classSizeSharding() {
+    check("shard: SHARD_BLOCKS", ClassLimits.SHARD_BLOCKS == 1818,
+        String.valueOf(ClassLimits.SHARD_BLOCKS));
+    check("shard: RUN_SHARD_BLOCKS", ClassLimits.RUN_SHARD_BLOCKS == 2000,
+        String.valueOf(ClassLimits.RUN_SHARD_BLOCKS));
+    check("shard: INIT_BYTES_PER_BLOCK_MAX", ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 33,
+        String.valueOf(ClassLimits.INIT_BYTES_PER_BLOCK_MAX));
+    check("shard: CAF_BYTES_PER_ENTRY_MAX", ClassLimits.CAF_BYTES_PER_ENTRY_MAX == 29,
+        String.valueOf(ClassLimits.CAF_BYTES_PER_ENTRY_MAX));
+    check("shard: RUN_BYTES_PER_BLOCK_MAX", ClassLimits.RUN_BYTES_PER_BLOCK_MAX == 10,
+        String.valueOf(ClassLimits.RUN_BYTES_PER_BLOCK_MAX));
+    // CSF-2: the built helper is N fills plus the 1-byte return epilogue
+    // (59995 B, not 59994); the inequality must carry the +1.
+    check("shard: full shard fits the backstop",
+        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1 == 59995
+            && ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1
+                <= ClassLimits.SHARD_CODE_MAX,
+        "bytes=" + (ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1));
+    check("shard: SHARD_CODE_MAX under JVMS cap",
+        ClassLimits.SHARD_CODE_MAX == 60000 && ClassLimits.SHARD_CODE_MAX < ClassLimits.METHOD_CODE_MAX,
+        "max=" + ClassLimits.SHARD_CODE_MAX);
+    // CSF-3: the estimate ceiling is (65535-64)/33 = 1983, not 65535/33:
+    // requireShardEstimate refuses at entries*33+64 > 65535.
+    check("shard: worst-case ceiling",
+        (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 1983
+            && ClassLimits.SHARD_BLOCKS
+                < (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX,
+        "ceiling=" + (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+    check("shard: POOL_SAFE", ClassLimits.POOL_SAFE == 60000, String.valueOf(ClassLimits.POOL_SAFE));
+    check("shard: METHODS_SAFE", ClassLimits.METHODS_SAFE == 60000,
+        String.valueOf(ClassLimits.METHODS_SAFE));
+    int[][] initCounts = {{0, 1}, {1, 1}, {1817, 1}, {1818, 1}, {1819, 2}, {3636, 2}, {3637, 3}};
+    for (int[] c : initCounts) {
+      check("shard: init count n=" + c[0],
+          ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS) == c[1],
+          "got " + ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS));
+    }
+    int[][] runCounts = {{0, 1}, {1, 1}, {1999, 1}, {2000, 1}, {2001, 2}, {4000, 2}, {4001, 3}};
+    for (int[] c : runCounts) {
+      check("shard: run count n=" + c[0],
+          ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],
+          "got " + ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS));
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$9", 1984, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate drift refuses", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: estimate drift refuses",
+          f.owner() == null && f.getMessage().contains("<module>")
+              && f.getMessage().contains("METHOD_CODE_MAX"),
+          f.getMessage());
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$0", 1818, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate operating point passes", true, "");
+    } catch (Throwable t) {
+      check("shard: estimate operating point passes", false, t.toString());
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$0", 1983, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate ceiling passes", true, "");
+    } catch (Throwable t) {
+      check("shard: estimate ceiling passes", false, t.toString());
+    }
+    try {
+      ClassLimits.requireShardCode(null, "initInfos$0", 60001);
+      check("shard: helper backstop refuses", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: helper backstop refuses",
+          f.owner() == null && f.getMessage().contains("SHARD_CODE_MAX"), f.getMessage());
+    }
+    try {
+      ClassLimits.requireStage1Footprint(null, 60001, 10);
+      check("shard: pool trigger names Stage 2", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: pool trigger names Stage 2",
+          f.owner() == null && f.getMessage().contains("Stage 2"), f.getMessage());
+    }
+    try {
+      ClassLimits.requireStage1Footprint(null, 10, 60001);
+      check("shard: methods trigger names Stage 2", false, "no Failure");
+    } catch (Codegen.Failure f) {
+      check("shard: methods trigger names Stage 2",
+          f.owner() == null && f.getMessage().contains("Stage 2"), f.getMessage());
+    }
+    syntheticShardEmission();
+    shardFormalArity();
+    shardDerivedBound();
+    shardFillCafs();
+    shardInfosEquality();
+  }
+
+  /** Synthetic {@code f_i = i +# 0} module: one block per binding, all admitted. */
+  private static Doc shardDoc(int n) {
+    List<Bind> binds = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      Ident f = top("f" + i);
+      Binder dummy = new Binder(local("x" + i), List.of(Rep.INT), false);
+      binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
+          new Closure("reentrant", "none", List.of(), List.of(dummy),
+              new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
+              List.of(Rep.INT), false)));
+    }
+    return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
+        Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
+  }
+
+  /** Admits and compiles a synthetic module; fails checks (never throws) on refusal. */
+  private static byte[] shardCompile(String tag, Doc doc, List<Verdict> orderOut, String[] manifestOut) {
+    try {
+      Admission admission = new Admission(Map.of("M", doc));
+      Map<String, Verdict> verdicts = new LinkedHashMap<>();
+      List<Verdict> order = new ArrayList<>();
+      for (ghcjvm.compiler.Jstg.Item item : doc.bindings()) {
+        ghcjvm.compiler.Jstg.BindGroup g = (ghcjvm.compiler.Jstg.BindGroup) item;
+        for (Bind b : g.binds()) {
+          Verdict v = admission.admitBind(doc, b);
+          verdicts.put(v.id().key(), v);
+          order.add(v);
+        }
+      }
+      for (Verdict v : order) {
+        if (v.refusal() != null) {
+          check(tag + ": all admitted", false, v.id().pretty() + ": " + v.refusal());
+          return null;
+        }
+      }
+      Codegen cg = new Codegen(admission, doc, verdicts);
+      byte[] bytes = cg.compile();
+      orderOut.addAll(order);
+      manifestOut[0] = cg.manifest(order);
+      return bytes;
+    } catch (Throwable t) {
+      check(tag + ": compiles", false, t.toString());
+      return null;
+    }
+  }
+
+  /** Method name to code_length (-1 when the method has no Code attribute). */
+  private static Map<String, Integer> shardMethods(byte[] bytes) {
+    Map<String, Integer> out = new LinkedHashMap<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      String name = m.methodName().stringValue();
+      int len = -1;
+      Optional<CodeModel> code = m.code();
+      if (code.isPresent() && code.get() instanceof CodeAttribute attr) {
+        len = attr.codeLength();
+      }
+      out.put(name, len);
+    }
+    return out;
+  }
+
+  private static void syntheticShardEmission() {
+    for (int n : new int[] {0, 1, 2000, 2001, 4001}) {
+      String tag = "shard: n=" + n;
+      List<Verdict> order = new ArrayList<>();
+      String[] manifest = new String[1];
+      byte[] bytes = shardCompile(tag, shardDoc(n), order, manifest);
+      if (bytes == null) {
+        continue;
+      }
+      Map<String, Integer> methods = shardMethods(bytes);
+      long blocks = methods.keySet().stream().filter(m -> m.matches("b\\d+")).count();
+      check(tag + ": one block per binding", blocks == n, "blocks=" + blocks);
+      long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
+      long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
+      long runHelpers = methods.keySet().stream().filter(m -> m.startsWith("runRange$")).count();
+      int expectInit = n > ClassLimits.SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS) : 0;
+      int expectRun =
+          n > ClassLimits.RUN_SHARD_BLOCKS ? ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS) : 0;
+      check(tag + ": init helper count", initHelpers == expectInit, "helpers=" + initHelpers);
+      check(tag + ": run helper count", runHelpers == expectRun, "helpers=" + runHelpers);
+      check(tag + ": no CAF helpers without CAF uses", cafHelpers == 0, "helpers=" + cafHelpers);
+      boolean sizesOk = true;
+      String sizeDetail = "";
+      for (Map.Entry<String, Integer> e : methods.entrySet()) {
+        int cap = e.getKey().startsWith("initInfos$") ? ClassLimits.SHARD_CODE_MAX : ClassLimits.METHOD_CODE_MAX;
+        if (e.getValue() > cap) {
+          sizesOk = false;
+          sizeDetail = e.getKey() + "=" + e.getValue();
+        }
+      }
+      check(tag + ": every method within cap", sizesOk, sizeDetail);
+      if (n > ClassLimits.SHARD_BLOCKS) {
+        check(tag + ": sharded <init> is a dispatcher",
+            methods.get("<init>") != null && methods.get("<init>") <= 512, "<init>=" + methods.get("<init>"));
+      }
+      if (n > ClassLimits.RUN_SHARD_BLOCKS) {
+        check(tag + ": sharded run is a dispatcher",
+            methods.get("run") != null && methods.get("run") <= 512, "run=" + methods.get("run"));
+      }
+      shardInfosAndScans(tag, bytes, n);
+    }
+    // Rebuild-twice identity for sharded emission (Goal 0026 reproducibility).
+    List<Verdict> order = new ArrayList<>();
+    String[] manifest = new String[1];
+    byte[] first = shardCompile("shard: rebuild", shardDoc(2001), order, manifest);
+    order.clear();
+    byte[] second = shardCompile("shard: rebuild", shardDoc(2001), order, manifest);
+    check("shard: rebuild-twice identical",
+        first != null && second != null && Arrays.equals(first, second),
+        first == null || second == null ? "compile failed"
+            : ("len " + first.length + " vs " + second.length));
+    // Live boundary dispatch through the sharded dispatcher (link+run).
+    shardBoundaryDispatch();
+  }
+
+  /** Defines emitted module bytes under a child loader (any package; verifies). */
+  private static Class<?> shardDefine(byte[] bytes) {
+    ClassLoader parent = CompilerAbiCheck.class.getClassLoader();
+    return new ClassLoader(parent) {
+      Class<?> define() {
+        return defineClass(null, bytes, 0, bytes.length);
+      }
+    }.define();
+  }
+
+  /**
+   * Instantiates emitted bytes through the Linker constructor signature, checks
+   * every infos entry, proves no {@code <init>}/{@code run}/helper reads the
+   * {@code imports} contents (CS-8), and checks the fault parity of
+   * out-of-range labels with the single shape.
+   */
+  private static void shardInfosAndScans(String tag, byte[] bytes, int n) {
+    try {
+      Class<?> cls = shardDefine(bytes);
+      ghcjvm.rts.Code code = (ghcjvm.rts.Code) cls.getConstructor(
+          ghcjvm.rts.Info[].class, Object[].class, ghcjvm.rts.Info[].class)
+          .newInstance(new ghcjvm.rts.Info[0], new Object[0], new ghcjvm.rts.Info[0]);
+      boolean infosOk = true;
+      String infosDetail = "";
+      for (int i = 0; i < n; i++) {
+        ghcjvm.rts.Info info = code.info(i);
+        if (info == null || info.label != i || info.code != code) {
+          infosOk = false;
+          infosDetail = "info(" + i + ")";
+          break;
+        }
+      }
+      check(tag + ": infos contents complete", infosOk, infosDetail);
+      List<String> violations = new ArrayList<>();
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        String name = m.methodName().stringValue();
+        if (!name.equals("<init>") && !name.equals("run")
+            && !name.startsWith("initInfos$") && !name.startsWith("fillCafs$")
+            && !name.startsWith("runRange$")) {
+          continue;
+        }
+        Optional<CodeModel> codeModel = m.code();
+        if (codeModel.isEmpty()) {
+          continue;
+        }
+        for (CodeElement el : codeModel.get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("imports")) {
+            violations.add(name + " reads imports");
+          }
+          if (el instanceof InvokeInstruction ii
+              && ii.method().name().stringValue().equals("putIfAbsent")) {
+            violations.add(name + " registers CAFs despite no CAF uses");
+          }
+        }
+      }
+      check(tag + ": no imports read, no stray CAF registration", violations.isEmpty(),
+          String.join("; ", violations));
+      Scheduler sched = new Scheduler(1);
+      int faultLow = code.run(-1, sched.newFiber(0));
+      int faultHigh = code.run(n + 100, sched.newFiber(0));
+      check(tag + ": fault parity",
+          faultLow == Abi.FAULT && faultHigh == Abi.FAULT,
+          "run(-1)=" + faultLow + " run(n+100)=" + faultHigh);
+    } catch (Throwable t) {
+      check(tag + ": instantiate+scan", false, t.toString());
+    }
+  }
+
+  /** Boundary labels of a 3-shard module dispatch to the right block (link+run). */
+  private static void shardBoundaryDispatch() {
+    String tag = "shard: dispatch";
+    try {
+      int n = 4001;
+      List<Verdict> order = new ArrayList<>();
+      String[] manifest = new String[1];
+      byte[] bytes = shardCompile(tag, shardDoc(n), order, manifest);
+      if (bytes == null) {
+        return;
+      }
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      jarFiles.put("hs/u/M.class", bytes);
+      jarFiles.put("hs/u/M.link.json", manifest[0].getBytes(StandardCharsets.UTF_8));
+      for (int label : new int[] {0, 1999, 2000, 2001, 3999, 4000}) {
+        ghcjvm.rts.Info entry =
+            new Linker(jarFiles).link("M", "f" + label, 1, List.of("int"), List.of("int"));
+        Scheduler sched = new Scheduler(1);
+        Fiber f = sched.newFiber(0);
+        if (!f.reserve(0, 1)) {
+          check(tag + ": label " + label, false, "reserve: " + f.faultMessage());
+          continue;
+        }
+        f.pushInfo(Stop.frame(1, 0));
+        f.w[0] = 0;
+        f.next = entry;
+        int st = Dispatcher.run(f);
+        check(tag + ": label " + label + " reaches block " + label,
+            st == Abi.DONE && f.w[0] == label, "status=" + st + " w0=" + f.w[0]);
+      }
+    } catch (Throwable t) {
+      check(tag + ": boundary dispatch", false, t.toString());
+    }
+  }
+
+  /**
+   * Synthetic CAF module: {@code pairs} of ({@code c_i} updatable thunk
+   * {@code i +# 0}, {@code f_i} reentrant {@code \x s(void) -> enter c_i})
+   * plus one trailing unused thunk {@code cu}, all under {@code prefix}.
+   * Every {@code f_i} block is a FUNCTION with formal arity 2 over one lane,
+   * so the {@code Info.block} lanes-sum default (1) is observably wrong;
+   * every {@code c_i} is used (tail enter) and takes a statics slot while
+   * {@code cu} takes none.
+   */
+  private static Doc cafDoc(int pairs, String prefix) {
+    List<Bind> binds = new ArrayList<>();
+    for (int i = 0; i < pairs; i++) {
+      Ident c = top(prefix + "c" + i);
+      binds.add(new Bind(new Binder(c, List.of(Rep.INT), true),
+          new Closure("updatable", "none", List.of(), List.of(),
+              new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
+              List.of(Rep.INT), false)));
+      Ident f = top(prefix + "f" + i);
+      binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
+          new Closure("reentrant", "none", List.of(),
+              List.of(new Binder(local("x" + i), List.of(Rep.INT), false),
+                  new Binder(local("s" + i), List.of(), false)),
+              new App(c, List.of()),
+              List.of(Rep.INT), false)));
+    }
+    Ident cu = top(prefix + "cu");
+    binds.add(new Bind(new Binder(cu, List.of(Rep.INT), true),
+        new Closure("updatable", "none", List.of(), List.of(),
+            new OpE(primop("+#"), List.of(intLit(7), intLit(0)), List.of(Rep.INT), null),
+            List.of(Rep.INT), false)));
+    return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
+        Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
+  }
+
+  /** Instantiates emitted module bytes through the Linker constructor signature. */
+  private static ghcjvm.rts.Code shardInstantiate(String tag, byte[] bytes, Object[] statics) {
+    try {
+      Class<?> cls = shardDefine(bytes);
+      return (ghcjvm.rts.Code) cls.getConstructor(
+          ghcjvm.rts.Info[].class, Object[].class, ghcjvm.rts.Info[].class)
+          .newInstance(new ghcjvm.rts.Info[0], statics, new ghcjvm.rts.Info[0]);
+    } catch (Throwable t) {
+      check(tag + ": instantiate", false, t.toString());
+      return null;
+    }
+  }
+
+  /**
+   * CS1-2: the per-block bound is DERIVED from the shared emitter, not
+   * merely pinned. A probe class bloats its constant pool past 255 entries
+   * so every block constant takes {@code ldc_w}, then measures the
+   * code-length delta of one {@code emitBlockInfo} fill per kind. A future
+   * extra {@code ldc} (or any wider encoding) moves the delta and fails the
+   * suite, forcing the bound and the envelope to be re-proved together.
+   */
+  private static void shardDerivedBound() {
+    String tag = "shard: derived-bound";
+    try {
+      Codegen.BlockSpec fun =
+          new Codegen.BlockSpec(50000, Abi.FUNCTION, "derived-bound-fun", top("dbf"));
+      fun.wordArgs = 70000;
+      fun.refArgs = 80000;
+      fun.formalArity = 2;
+      fun.wordSlots = 90000;
+      fun.refSlots = 3;
+      Codegen.BlockSpec th =
+          new Codegen.BlockSpec(60000, Abi.THUNK, "derived-bound-thunk", top("dbt"));
+      th.wordArgs = 1;
+      th.refArgs = 0;
+      th.wordSlots = 4;
+      th.refSlots = 5;
+      byte[] bytes = ClassFile.of().build(ClassDesc.of("ghcjvm.compiler.ShardBoundProbe"), clb -> {
+        boundProbeMethod(clb, "q", null);
+        boundProbeMethod(clb, "pFun", fun);
+        boundProbeMethod(clb, "pThunk", th);
+      });
+      Map<String, Integer> lens = shardMethods(bytes);
+      int deltaFun = lens.get("pFun") - lens.get("q");
+      int deltaThunk = lens.get("pThunk") - lens.get("q");
+      // CS-2 arithmetic: aload (1) + 9x ldc_w (27) + aload_0 (1) +
+      // invokestatic (3) + aastore (1) = 33; non-FUNCTION fills have 8 ldc.
+      check(tag + ": FUNCTION fill measures 33 B", deltaFun == 33, "delta=" + deltaFun);
+      check(tag + ": THUNK fill measures 30 B", deltaThunk == 30, "delta=" + deltaThunk);
+      check(tag + ": INIT bound equals the derived FUNCTION bytes",
+          ClassLimits.INIT_BYTES_PER_BLOCK_MAX == deltaFun,
+          "bound=" + ClassLimits.INIT_BYTES_PER_BLOCK_MAX + " delta=" + deltaFun);
+      // CSF-2: the built helper ends with a 1-byte return (exactly the +1
+      // that broke the old 2000x30 proof); the derived inequality carries it.
+      check(tag + ": derived full shard fits the backstop",
+          (long) ClassLimits.SHARD_BLOCKS * deltaFun + 1 <= ClassLimits.SHARD_CODE_MAX,
+          "bytes=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 1));
+      check(tag + ": derived full-shard estimate fits the JVMS cap",
+          (long) ClassLimits.SHARD_BLOCKS * deltaFun + 64 <= ClassLimits.METHOD_CODE_MAX,
+          "estimate=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 64));
+    } catch (Throwable t) {
+      check(tag + ": probe", false, t.toString());
+    }
+  }
+
+  /**
+   * One bound-probe method: 300 filler constants (shared pool entries, so
+   * the filler cancels in the delta) plus, unless {@code spec} is null, the
+   * exact shard-helper sequence ({@code aload_1} array load, then the shared
+   * emitter). Never loaded; only measured.
+   */
+  private static void boundProbeMethod(ClassBuilder clb, String name, Codegen.BlockSpec spec) {
+    ClassDesc cdCode = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc cdInfoArr = ClassDesc.of("ghcjvm.rts.Info").arrayType();
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_void, cdCode, cdInfoArr);
+    clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+      for (int i = 0; i < 300; i++) {
+        cb.ldc("shard-bound-filler-" + i);
+        cb.pop();
+      }
+      if (spec != null) {
+        cb.aload(1);
+        Codegen.emitBlockInfo(cb, spec);
+      }
+      cb.return_();
+    });
+  }
+
+  /**
+   * CS1-1 (ADR 0018): sharded {@code initInfos$k} must record the explicit
+   * FUNCTION formal arity, exactly like the single shape. Compares the same
+   * logical blocks (labels 0..1: {@code c0}, {@code f0}) between a 3-block
+   * unsharded module and a module just past one shard.
+   */
+  private static void shardFormalArity() {
+    String tag = "shard: formal-arity";
+    int pairs = ClassLimits.SHARD_BLOCKS / 2 + 1;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1, ""), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, ""), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, new Object[1]);
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, new Object[pairs]);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    check(tag + ": f0 is FUNCTION",
+        unsharded.info(1).kind == Abi.FUNCTION && sharded.info(1).kind == Abi.FUNCTION,
+        "unsharded=" + unsharded.info(1).kind + " sharded=" + sharded.info(1).kind);
+    check(tag + ": unsharded void-formal function records arity 2",
+        unsharded.info(1).formalArity == 2,
+        "formal=" + unsharded.info(1).formalArity);
+    boolean ok = true;
+    String detail = "";
+    for (int i = 0; i < 2; i++) {
+      int a = unsharded.info(i).formalArity;
+      int b = sharded.info(i).formalArity;
+      if (a != b) {
+        ok = false;
+        detail = "label " + i + ": unsharded formal=" + a + " sharded formal=" + b;
+        break;
+      }
+    }
+    check(tag + ": sharded formal arity == unsharded", ok, detail);
+    check(tag + ": sharded void-formal function records arity 2",
+        sharded.info(1).formalArity == 2,
+        "formal=" + sharded.info(1).formalArity);
+  }
+
+  /**
+   * CS1-3: multi-shard {@code fillCafs$k}. A 3-shard CAF module with used
+   * CAFs in every shard must fill every used CAF's statics slot with the
+   * Thunk registered under its key (label 0 shared with the single-shape
+   * registration via {@code putIfAbsent}, the rest freshly registered),
+   * while the unused trailing CAF registers nothing.
+   */
+  private static void shardFillCafs() {
+    String tag = "shard: fill-cafs";
+    int pairs = 1900;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1, "m"), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, "m"), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    Map<String, Integer> methods = shardMethods(big);
+    long initHelpers = methods.keySet().stream().filter(m -> m.startsWith("initInfos$")).count();
+    long cafHelpers = methods.keySet().stream().filter(m -> m.startsWith("fillCafs$")).count();
+    check(tag + ": three init shards", initHelpers == 3, "helpers=" + initHelpers);
+    check(tag + ": one fillCafs helper per non-empty shard", cafHelpers == 3, "helpers=" + cafHelpers);
+    Object[] staticsSmall = new Object[1];
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, staticsSmall);
+    Object[] staticsBig = new Object[pairs];
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, staticsBig);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    Map<Integer, Thunk> byLabel = new LinkedHashMap<>();
+    boolean slotsOk = true;
+    String slotsDetail = "";
+    for (int i = 0; i < staticsBig.length; i++) {
+      Object cell = staticsBig[i];
+      if (!(cell instanceof Thunk th)) {
+        slotsOk = false;
+        slotsDetail = "slot " + i + " is " + cell;
+        break;
+      }
+      if (byLabel.put(th.info.label, th) != null) {
+        slotsOk = false;
+        slotsDetail = "duplicate label " + th.info.label;
+        break;
+      }
+    }
+    check(tag + ": every statics slot holds a distinct Thunk", slotsOk, slotsDetail);
+    boolean labelsOk = byLabel.size() == pairs;
+    String labelsDetail = "thunks=" + byLabel.size() + " pairs=" + pairs;
+    for (int i = 0; labelsOk && i < pairs; i++) {
+      if (!byLabel.containsKey(2 * i)) {
+        labelsOk = false;
+        labelsDetail = "missing thunk label " + (2 * i);
+      }
+    }
+    check(tag + ": one Thunk per used CAF label", labelsOk, labelsDetail);
+    check(tag + ": unused CAF takes no slot", !byLabel.containsKey(2 * pairs),
+        "label " + (2 * pairs) + " present");
+    boolean regOk = true;
+    String regDetail = "";
+    for (int i = 0; i < pairs; i++) {
+      Thunk th = byLabel.get(2 * i);
+      if (th == null) {
+        continue;
+      }
+      Object reg = CafRegistry.RUNTIME.get("M." + top("mc" + i).key());
+      if (reg != th) {
+        regOk = false;
+        regDetail = "mc" + i + " not registered under its key";
+        break;
+      }
+      if (i == 0) {
+        if (staticsSmall[0] != th) {
+          regOk = false;
+          regDetail = "label 0 not shared with the single-shape registration";
+          break;
+        }
+      } else if (th.info.code != sharded) {
+        regOk = false;
+        regDetail = "mc" + i + " not freshly registered here";
+        break;
+      }
+    }
+    check(tag + ": Thunks registered under their keys", regOk, regDetail);
+    check(tag + ": unused CAF registers nothing",
+        CafRegistry.RUNTIME.get("M." + top("mcu").key()) == null, "mcu registered");
+  }
+
+  /**
+   * CS1-4: sharded {@code infos} equal unsharded emission on every field
+   * (kind, name, word/ref args, formal arity, word/ref slots), plus absolute
+   * pins and an emitter value probe. The module comparison cannot see a
+   * same-shape field swap (both shapes share the emitter), so the value
+   * probe executes the emitter on fabricated specs with distinct slots.
+   * CSF-4: the cross-shape comparison also covers shard 1 via the common
+   * prefix of an unsharded 1401-block module with the sharded 1821-block
+   * module, plus an absolute FUNCTION pin at label 1819 (shard 1). (1817
+   * blocks cannot stay unsharded: the single-shape {@code <init>} would
+   * exceed the JVMS cap, so 1401 is the comparison vehicle.)
+   */
+  private static void shardInfosEquality() {
+    String tag = "shard: infos-equality";
+    int pairs = ClassLimits.SHARD_BLOCKS / 2 + 1;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1, "e"), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, "e"), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, new Object[1]);
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, new Object[pairs]);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    // Labels 0..1 are the same logical blocks in both shapes (ec0, ef0).
+    boolean eqOk = true;
+    String eqDetail = "";
+    for (int i = 0; i < 2; i++) {
+      String diff = infoDiff(unsharded.info(i), sharded.info(i));
+      if (diff != null) {
+        eqOk = false;
+        eqDetail = "label " + i + ": " + diff;
+        break;
+      }
+    }
+    check(tag + ": sharded infos equal unsharded on every field", eqOk, eqDetail);
+    ghcjvm.rts.Info c0 = unsharded.info(0);
+    check(tag + ": thunk fields absolute",
+        c0.kind == Abi.THUNK && c0.name.equals("M.ec0") && c0.wordArgs == 0 && c0.refArgs == 0
+            && c0.formalArity == 0 && c0.wordSlots == 0 && c0.refSlots == 0,
+        infoString(c0));
+    ghcjvm.rts.Info f0 = unsharded.info(1);
+    check(tag + ": function fields absolute",
+        f0.kind == Abi.FUNCTION && f0.name.equals("M.ef0") && f0.wordArgs == 1 && f0.refArgs == 0
+            && f0.formalArity == 2 && f0.wordSlots == 0 && f0.refSlots == 0,
+        infoString(f0));
+    ghcjvm.rts.Info cu = sharded.info(2 * pairs);
+    check(tag + ": sharded trailing thunk absolute",
+        cu.kind == Abi.THUNK && cu.name.equals("M.ecu") && cu.formalArity == 0,
+        infoString(cu));
+    // CSF-4: the labels 0..1 comparison above covers shard 0 only. Compare
+    // the common prefix of an unsharded 1401-block module with the sharded
+    // 1821-block module, and pin one FUNCTION living in shard 1.
+    List<Verdict> orderMid = new ArrayList<>();
+    String[] manifestMid = new String[1];
+    byte[] mid = shardCompile(tag + " mid", cafDoc(700, "e"), orderMid, manifestMid);
+    if (mid == null) {
+      return;
+    }
+    Map<String, Integer> midMethods = shardMethods(mid);
+    check(tag + ": 1401-block module keeps the single shape",
+        midMethods.keySet().stream().noneMatch(n -> n.startsWith("initInfos$")),
+        midMethods.keySet().toString());
+    Map<String, Integer> bigMethods = shardMethods(big);
+    check(tag + ": 1821-block module shards initInfos",
+        bigMethods.containsKey("initInfos$0") && bigMethods.containsKey("initInfos$1")
+            && !bigMethods.containsKey("initInfos$2"),
+        bigMethods.keySet().toString());
+    ghcjvm.rts.Code midCode = shardInstantiate(tag + " mid", mid, new Object[700]);
+    if (midCode == null) {
+      return;
+    }
+    // Labels 0..1399 are the same logical blocks (ec0..ef699) in both
+    // shapes; label 1400 diverges (trailing ecu vs ec700).
+    boolean prefixOk = true;
+    String prefixDetail = "";
+    for (int i = 0; i < 1400; i++) {
+      String diff = infoDiff(midCode.info(i), sharded.info(i));
+      if (diff != null) {
+        prefixOk = false;
+        prefixDetail = "label " + i + ": " + diff;
+        break;
+      }
+    }
+    check(tag + ": unsharded prefix equals sharded on every field", prefixOk, prefixDetail);
+    // Label 1819 is ef909, a FUNCTION in shard 1 (labels 1818..1820).
+    ghcjvm.rts.Info f909 = sharded.info(1819);
+    check(tag + ": sharded shard-1 function absolute",
+        f909.kind == Abi.FUNCTION && f909.name.equals("M.ef909") && f909.wordArgs == 1 && f909.refArgs == 0
+            && f909.formalArity == 2 && f909.wordSlots == 0 && f909.refSlots == 0,
+        infoString(f909));
+    shardEmitterValues(tag);
+  }
+
+  /** Field-by-field diff of two infos, or null when every field matches. */
+  private static String infoDiff(ghcjvm.rts.Info a, ghcjvm.rts.Info b) {
+    if (a.kind != b.kind) {
+      return "kind " + a.kind + " vs " + b.kind;
+    }
+    if (!a.name.equals(b.name)) {
+      return "name " + a.name + " vs " + b.name;
+    }
+    if (a.wordArgs != b.wordArgs) {
+      return "wordArgs " + a.wordArgs + " vs " + b.wordArgs;
+    }
+    if (a.refArgs != b.refArgs) {
+      return "refArgs " + a.refArgs + " vs " + b.refArgs;
+    }
+    if (a.formalArity != b.formalArity) {
+      return "formalArity " + a.formalArity + " vs " + b.formalArity;
+    }
+    if (a.wordSlots != b.wordSlots) {
+      return "wordSlots " + a.wordSlots + " vs " + b.wordSlots;
+    }
+    if (a.refSlots != b.refSlots) {
+      return "refSlots " + a.refSlots + " vs " + b.refSlots;
+    }
+    return null;
+  }
+
+  private static String infoString(ghcjvm.rts.Info i) {
+    return "kind=" + i.kind + " name=" + i.name + " w=" + i.wordArgs + " r=" + i.refArgs
+        + " formal=" + i.formalArity + " ws=" + i.wordSlots + " rs=" + i.refSlots;
+  }
+
+  /** Executes the shared emitter on fabricated specs and checks every Info field. */
+  private static void shardEmitterValues(String tag) {
+    try {
+      Codegen.BlockSpec fun =
+          new Codegen.BlockSpec(50001, Abi.FUNCTION, "value-fun", top("vf"));
+      fun.wordArgs = 7;
+      fun.refArgs = 8;
+      fun.formalArity = 2;
+      fun.wordSlots = 11;
+      fun.refSlots = 12;
+      Codegen.BlockSpec th =
+          new Codegen.BlockSpec(60001, Abi.THUNK, "value-thunk", top("vt"));
+      th.wordArgs = 1;
+      th.refArgs = 2;
+      th.wordSlots = 13;
+      th.refSlots = 14;
+      ClassDesc cd = ClassDesc.of("ghcjvm.compiler.ShardValueProbe");
+      ClassDesc cdCode = ClassDesc.of("ghcjvm.rts.Code");
+      ClassDesc cdInfo = ClassDesc.of("ghcjvm.rts.Info");
+      MethodTypeDesc mt = MethodTypeDesc.of(cdInfo, cdCode);
+      byte[] bytes = ClassFile.of().build(cd, clb -> {
+        valueProbeMethod(clb, "makeFun", mt, fun);
+        valueProbeMethod(clb, "makeThunk", mt, th);
+      });
+      MethodHandles.Lookup lookup = MethodHandles.lookup()
+          .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+      java.lang.invoke.MethodType sig =
+          java.lang.invoke.MethodType.methodType(ghcjvm.rts.Info.class, ghcjvm.rts.Code.class);
+      ghcjvm.rts.Info f = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeFun", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": emitter FUNCTION values",
+          f.label == 50001 && f.kind == Abi.FUNCTION && f.name.equals("value-fun")
+              && f.wordArgs == 7 && f.refArgs == 8 && f.formalArity == 2
+              && f.wordSlots == 11 && f.refSlots == 12,
+          infoString(f));
+      ghcjvm.rts.Info t = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeThunk", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": emitter THUNK values",
+          t.label == 60001 && t.kind == Abi.THUNK && t.name.equals("value-thunk")
+              && t.wordArgs == 1 && t.refArgs == 2 && t.formalArity == 3
+              && t.wordSlots == 13 && t.refSlots == 14,
+          infoString(t));
+    } catch (Throwable t) {
+      check(tag + ": emitter value probe", false, t.toString());
+    }
+  }
+
+  /** One executed probe method: fills one array slot via the shared emitter, returns it. */
+  private static void valueProbeMethod(ClassBuilder clb, String name, MethodTypeDesc mt,
+      Codegen.BlockSpec spec) {
+    ClassDesc cdInfo = ClassDesc.of("ghcjvm.rts.Info");
+    clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+      cb.ldc(spec.label + 1);
+      cb.anewarray(cdInfo);
+      cb.dup();
+      Codegen.emitBlockInfo(cb, spec);
+      cb.ldc(spec.label);
+      cb.aaload();
+      cb.areturn();
+    });
+  }
+
   /** Build a tiny class that applies {@code stub}'s emitter and invoke it. */
   private static Object emitAndRunRefIdentity(Primops.Spec stub, Object arg) throws Throwable {
     ClassDesc cd = ClassDesc.of("ghcjvm.compiler.RefLaneStub");
@@ -1260,7 +2058,7 @@ public final class CompilerAbiCheck {
     List<Binder> params = args.isEmpty()
         ? List.of(new Binder(local("dummy"), List.of(Rep.INT), false))
         : args;
-    Closure cl = new Closure("reentrant", "none", List.of(), params, body, List.of(Rep.INT));
+    Closure cl = new Closure("reentrant", "none", List.of(), params, body, List.of(Rep.INT), false);
     return new Bind(fb, cl);
   }
 
@@ -1770,6 +2568,98 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * CS1-10 (ADR 0018 section 8, R-6): every emitted FUNCTION {@link Info}
+   * carries its explicit formal arity — never the silent {@code Info.block}
+   * lanes-sum default. {@code FCallee.f2} and {@code FVoidKeep.k} each declare
+   * a void formal, so formal (2) differs from the lanes sum (1): the CS1-1
+   * defect shape (sharded {@code initInfos} via {@code Info.block}) emits 1
+   * and goes red here. Closed world over both fixture modules, so the check
+   * holds regardless of the emitter shape (sharded or not).
+   */
+  private static void cs10FormalArityGate() {
+    // name -> [formalArity, wordArgs + refArgs]; fixture facts from
+    // fixtures/failclosed/{FCallee,FVoidKeep}.jstg.json.
+    Map<String, int[]> expected = new LinkedHashMap<>();
+    expected.put("FCallee.f", new int[] {1, 1});
+    expected.put("FCallee.fi", new int[] {1, 1});
+    expected.put("FCallee.f2", new int[] {2, 1});
+    expected.put("FVoidKeep.k", new int[] {2, 1});
+    expected.put("FVoidKeep.ek", new int[] {1, 1});
+    try {
+      Map<String, byte[]> jarFiles =
+          compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "cs1-10-");
+      // Direct instantiation, not Linker.link: the artifact check must read
+      // the emitted infos even on a defect-shaped tree the linker refuses.
+      List<Code> codes = List.of(
+          loadModuleCode(jarFiles, "hs/main/FCallee.class"),
+          loadModuleCode(jarFiles, "hs/main/FVoidKeep.class"));
+      // Defect-shape control: the Info.block lanes-sum default under-counts
+      // f2/k (1, not 2), so the equality checks below discriminate.
+      Info defect = Info.block(codes.get(0), 0, Abi.FUNCTION, "FCallee.f2", 0, 1, 0, 0);
+      check("CS1-10: Info.block default under-counts the void formal (control)",
+          defect.formalArity == 1, "formal=" + defect.formalArity);
+      Map<String, Info> seen = new LinkedHashMap<>();
+      for (Code code : codes) {
+        Field infosField = code.getClass().getDeclaredField("infos");
+        infosField.setAccessible(true);
+        for (Info i : (Info[]) infosField.get(code)) {
+          if (i.kind != Abi.FUNCTION) {
+            continue;
+          }
+          check("CS1-10: FUNCTION " + i.name + " is an expected top-level block",
+              expected.containsKey(i.name) && !seen.containsKey(i.name), "name=" + i.name);
+          seen.put(i.name, i);
+        }
+      }
+      check("CS1-10: every expected FUNCTION block emitted",
+          seen.keySet().equals(expected.keySet()),
+          "seen=" + seen.keySet() + " expected=" + expected.keySet());
+      for (Map.Entry<String, int[]> e : expected.entrySet()) {
+        Info i = seen.get(e.getKey());
+        if (i == null) {
+          continue;
+        }
+        int lanes = i.wordArgs + i.refArgs;
+        check("CS1-10: " + e.getKey() + " lanes sum pins the discrimination",
+            lanes == e.getValue()[1], "lanes=" + lanes);
+        check("CS1-10: " + e.getKey() + " formal arity is explicit",
+            i.formalArity == e.getValue()[0],
+            "formal=" + i.formalArity + " expected=" + e.getValue()[0]);
+      }
+    } catch (Throwable t) {
+      check("CS1-10: formal-arity gate", false, t.toString());
+    }
+  }
+
+  /** Defines one class from raw bytes (CS1-10 artifact harvest). */
+  private static final class ByteLoader extends ClassLoader {
+    ByteLoader(ClassLoader parent) {
+      super(parent);
+    }
+
+    Class<?> define(String name, byte[] bytes) {
+      return defineClass(name, bytes, 0, bytes.length);
+    }
+  }
+
+  /**
+   * Instantiates an emitted module class straight from the jar bytes. The
+   * CS1-10 fixtures declare no CAFs, so empty link arrays suffice; the
+   * constructor still builds the full {@code infos} table under test.
+   */
+  private static Code loadModuleCode(Map<String, byte[]> jarFiles, String resource) throws Exception {
+    byte[] bytes = jarFiles.get(resource);
+    if (bytes == null) {
+      throw new IllegalStateException("missing " + resource + " in " + jarFiles.keySet());
+    }
+    String name = resource.substring(0, resource.length() - ".class".length()).replace('/', '.');
+    Class<?> cls =
+        new ByteLoader(CompilerAbiCheck.class.getClassLoader()).define(name, bytes);
+    Constructor<?> ctor = cls.getConstructor(Info[].class, Object[].class, Info[].class);
+    return (Code) ctor.newInstance(new Info[0], new Object[0], new Info[0]);
+  }
+
+  /**
    * Fail-closed codegen for zero-width globals and refused function values
    * (HELLO compile census, 2026-09-28): an oversaturated call whose surplus
    * argument is a descriptor-less zero-width token ({@code void#},
@@ -1960,6 +2850,440 @@ public final class CompilerAbiCheck {
     }
   }
 
+  /**
+   * SHOW-A1 F3: {@code case <saturated call> of <binder> { alts: [] }} lowers
+   * to the scrutinee in the case's own continuation — enter, never return, no
+   * return frame, no saved locals (GHC CoreToStg Note [Empty case
+   * alternatives]). Each lane builds the empty-alts shape and its bare-call
+   * twin directly as documents (below Reader file intake), compiles both,
+   * links (Loader.verify + defineClass, so the verifier accepts), and requires
+   * class bytes identical to the bare twin.
+   *
+   * <p>No lane runs a callee under empty alts: the committed fixtures carry
+   * genuinely diverging callees, and asserting values from a returning callee
+   * there would pin target-defined undefined behaviour (SDA-7).
+   *
+   * <p>A1-TODO(SDR) SDR-2/SDA-3: the committed {@code empty-alts} fixtures are
+   * {@code 2.2-draft} with {@code dead_end: true}. The current Reader refuses
+   * both (version gate, V6.1 key check), so these tests pin the fixture facts
+   * ({@code emptyAltsFixtureFacts}) and drive the lowering below Reader
+   * intake. The SDR slice implements the 2.2 intake + V6.4'b re-check and
+   * switches these lanes to compile the files.
+   */
+  private static void emptyAltsTailLowering() {
+    emptyAltsFixtureFacts();
+    emptyAltsPrim();
+    emptyAltsPoly();
+    emptyAltsMulti();
+  }
+
+  private static Path eaFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  /**
+   * Pin the committed 2.2 fixture facts without Reader intake (which SDR-owns
+   * the 2.2 version + {@code dead_end} key): every twin is {@code 2.2-draft},
+   * every Case twin carries an empty-alts entry, and every callee carries
+   * {@code dead_end: true} with a genuinely diverging (self-loop) body.
+   * A1-TODO(SDR) SDA-4: the SDR slice compiles these files once intake lands.
+   */
+  private static void emptyAltsFixtureFacts() {
+    String[] names = {"EACase.jstg.json", "EABare.jstg.json", "EAPolyCase.jstg.json",
+        "EAPolyBare.jstg.json", "EAMultiCase.jstg.json", "EAMultiBare.jstg.json"};
+    for (String name : names) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA fixtures: " + name + " present", false, name);
+          continue;
+        }
+        Map<String, Object> doc = Json.obj(Json.parse(Files.readAllBytes(src)), name);
+        check("EA fixtures: " + name + " is 2.2-draft",
+            "2.2-draft".equals(doc.get("version"))
+                && "jstg-2.2-draft".equals(Json.obj(doc.get("profile"), "profile").get("jstg_abi")),
+            String.valueOf(doc.get("version")));
+        boolean calleeOk = false;
+        boolean entryOk = false;
+        for (Object item : Json.arr(doc.get("bindings"), "bindings")) {
+          Map<String, Object> group = Json.obj(item, "bind");
+          for (Object b : Json.arr(group.get("binds"), "binds")) {
+            Map<String, Object> bind = Json.obj(b, "bind");
+            Map<String, Object> id =
+                Json.obj(Json.obj(bind.get("binder"), "binder").get("id"), "id");
+            Map<String, Object> rhs = Json.obj(bind.get("rhs"), "rhs");
+            Map<String, Object> body = Json.obj(rhs.get("body"), "body");
+            if ("g".equals(id.get("name")) || "h".equals(id.get("name")) || "m".equals(id.get("name"))) {
+              Map<String, Object> fun = Json.obj(body.get("fun"), "fun");
+              calleeOk = Boolean.TRUE.equals(rhs.get("dead_end"))
+                  && "app".equals(body.get("e"))
+                  && id.get("name").equals(fun.get("name"))
+                  && Boolean.TRUE.equals(group.get("rec"));
+            } else if ("entry".equals(id.get("name"))) {
+              entryOk = name.contains("Case")
+                  ? "case".equals(body.get("e"))
+                      && Json.arr(body.get("alts"), "alts").isEmpty()
+                  : "app".equals(body.get("e"));
+            }
+          }
+        }
+        check("EA fixtures: " + name + " callee dead_end + diverging", calleeOk, name);
+        check("EA fixtures: " + name + " entry shape", entryOk, name);
+      } catch (Throwable t) {
+        check("EA fixtures: " + name + " facts", false, t.toString());
+      }
+    }
+  }
+
+  private static Ident eaGlobal(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "main");
+    return new Ident(Json.render(m), "binding", "main", module, "v", name, null, -1);
+  }
+
+  private static Ident eaLocal(String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  /** A diverging callee {@code f = \x -> f x} with the given reps (mirrors the 2.2 fixtures). */
+  private static Bind eaDivergingCallee(String module, String name, List<Rep> argReps, List<Rep> resReps) {
+    Ident f = eaGlobal(module, name);
+    Ident x = eaLocal("x", 0);
+    Binder xb = new Binder(x, argReps, false);
+    Expr body = new App(f, List.of(new VarArg(x)));
+    Closure cl = new Closure("reentrant", "dont-care", List.of(), List.of(xb), body, resReps, true);
+    return new Bind(new Binder(f, List.of(Rep.LIFTED), true), cl);
+  }
+
+  /**
+   * One empty-alts document (or its bare-call twin): a diverging callee plus
+   * an entry whose body is either {@code case (f n) of b { alts: [] }} or the
+   * bare {@code f n}. Mirrors the committed 2.2 fixtures below Reader intake.
+   */
+  private static Doc eaDoc(
+      String module, String callee, List<Rep> argReps, List<Rep> resReps, AltType altType, boolean bare) {
+    Bind calleeBind = eaDivergingCallee(module, callee, argReps, resReps);
+    Ident entry = eaGlobal(module, "entry");
+    Ident n = eaLocal("n", 0);
+    Binder nb = new Binder(n, argReps, false);
+    Expr call = new App(calleeBind.binder().id(), List.of(new VarArg(n)));
+    Expr body = bare ? call
+        : new CaseE(
+            call, new Binder(eaLocal("$jvm_empty_case", 0), resReps, false), altType, List.of());
+    Closure entryCl =
+        new Closure("reentrant", "dont-care", List.of(), List.of(nb), body, resReps, false);
+    Bind entryBind = new Bind(new Binder(entry, List.of(Rep.LIFTED), true), entryCl);
+    return new Doc("main", module, List.of(),
+        List.of(new BindGroup(true, List.of(calleeBind)), new BindGroup(false, List.of(entryBind))),
+        Map.of(), Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  /**
+   * Admit + compile one programmatic document below Reader intake (no version
+   * or key checks involved): mirrors {@code Main.compileModule} admission plus
+   * the {@code compileJar} jar round-trip. Null (with a check) on any refusal
+   * or failure.
+   */
+  private static Map<String, byte[]> eaCompileDoc(Doc doc, String label) {
+    try {
+      Admission admission = new Admission(Map.of(doc.module(), doc));
+      Map<String, Verdict> verdicts = new LinkedHashMap<>();
+      List<Verdict> order = new ArrayList<>();
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            Verdict v = admission.admitBind(doc, b);
+            if (v.refusal() != null) {
+              check(label + " admitted: " + v.id().pretty(), false, v.refusal());
+              return null;
+            }
+            verdicts.put(v.id().key(), v);
+            order.add(v);
+          }
+        }
+      }
+      Codegen cg = new Codegen(admission, doc, verdicts);
+      byte[] cls = cg.compile();
+      Map<String, byte[]> entries = new LinkedHashMap<>();
+      entries.put(cg.className + ".class", cls);
+      entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
+      Path dir = Files.createTempDirectory("ea-");
+      Path jar = dir.resolve("out.jar");
+      Main.writeJar(jar, entries);
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+        java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+        while (en.hasMoreElements()) {
+          java.util.jar.JarEntry e = en.nextElement();
+          if (!e.isDirectory()) {
+            try (InputStream in = jf.getInputStream(e)) {
+              jarFiles.put(e.getName(), in.readAllBytes());
+            }
+          }
+        }
+      }
+      return jarFiles;
+    } catch (Throwable t) {
+      check(label + " compiles", false, t.toString());
+      return null;
+    }
+  }
+
+  private static void emptyAltsPrim() {
+    AltType altType = new AltType("prim", 0, null, Rep.INT);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAWord", "g", List.of(Rep.INT), List.of(Rep.INT), altType, false), "EA prim");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA prim: compiles", true, "");
+    check("EA prim: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAWord.class"), jarFiles.keySet().toString());
+    String manifest =
+        new String(jarFiles.get("hs/main/EAWord.link.json"), StandardCharsets.UTF_8);
+    check("EA prim: entry stays admitted",
+        manifest.contains("\"name\":\"entry\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+        manifest);
+    try {
+      new Linker(jarFiles).link("EAWord", "entry", 1, List.of("int"), List.of("int"));
+      check("EA prim: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA prim: link", false, t.toString());
+    }
+    // No frame, no saved locals, no fault: the case emits exactly the scrutinee.
+    // No run: the callee diverges, and a returning value here would be UB (SDA-7).
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAWord", "g", List.of(Rep.INT), List.of(Rep.INT), altType, true), "EA prim twin");
+    if (bare != null) {
+      check("EA prim: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAWord.class"), bare.get("hs/main/EAWord.class")),
+          "lengths " + jarFiles.get("hs/main/EAWord.class").length
+              + " vs " + bare.get("hs/main/EAWord.class").length);
+    }
+  }
+
+  private static void emptyAltsPoly() {
+    AltType altType = new AltType("poly", 0, null, null);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAPoly", "h", List.of(Rep.LIFTED), List.of(Rep.LIFTED), altType, false), "EA poly");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA poly: compiles", true, "");
+    check("EA poly: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAPoly.class"), jarFiles.keySet().toString());
+    try {
+      new Linker(jarFiles).link("EAPoly", "entry", 1, List.of("lifted"), List.of("lifted"));
+      check("EA poly: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA poly: link", false, t.toString());
+    }
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAPoly", "h", List.of(Rep.LIFTED), List.of(Rep.LIFTED), altType, true), "EA poly twin");
+    if (bare != null) {
+      check("EA poly: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAPoly.class"), bare.get("hs/main/EAPoly.class")),
+          "lengths " + jarFiles.get("hs/main/EAPoly.class").length
+              + " vs " + bare.get("hs/main/EAPoly.class").length);
+    }
+  }
+
+  private static void emptyAltsMulti() {
+    AltType altType = new AltType("multi", 2, null, null);
+    Map<String, byte[]> jarFiles = eaCompileDoc(
+        eaDoc("EAMulti", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT), altType, false),
+        "EA multi");
+    if (jarFiles == null) {
+      return;
+    }
+    check("EA multi: compiles", true, "");
+    check("EA multi: jar emits the module class",
+        jarFiles.containsKey("hs/main/EAMulti.class"), jarFiles.keySet().toString());
+    try {
+      new Linker(jarFiles).link("EAMulti", "entry", 1, List.of("int"), List.of("int", "int"));
+      check("EA multi: links (verifier accepts)", true, "");
+    } catch (Throwable t) {
+      check("EA multi: link", false, t.toString());
+    }
+    // No run: the callee diverges, and a returning value here would be UB (SDA-7).
+    Map<String, byte[]> bare = eaCompileDoc(
+        eaDoc("EAMulti", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT), altType, true),
+        "EA multi twin");
+    if (bare != null) {
+      check("EA multi: case class bytes equal the bare-call twin",
+          Arrays.equals(jarFiles.get("hs/main/EAMulti.class"), bare.get("hs/main/EAMulti.class")),
+          "lengths " + jarFiles.get("hs/main/EAMulti.class").length
+              + " vs " + bare.get("hs/main/EAMulti.class").length);
+    }
+  }
+
+  /**
+   * SHOW-A1 SAC-1: {@code alts: []} is refused at Reader intake on every
+   * accepted version until the SDR slice delivers the 2.2 {@code dead_end}
+   * gate. Six negatives (prim/poly/multi + an under-saturated PAP wrap +
+   * a multi arity mismatch + prim at 2.0-draft) fail first: each compiled
+   * with its entry admitted before the refusal. The bare twin and the
+   * non-empty-alts twin stay accepted, and the refusal surfaces end to end
+   * through {@code Main.compile}.
+   * A1-TODO(SDR) SDR-2/SDA-3: the SDR slice accepts 2.2 dead-end shapes
+   * and narrows these negatives to the still-refused remainder.
+   */
+  private static void emptyAltsReaderRefusal() {
+    String[] negatives = {"EARefusePrim21.jstg.json", "EARefusePoly21.jstg.json",
+        "EARefuseMulti21.jstg.json", "EARefusePap21.jstg.json",
+        "EARefuseArity21.jstg.json", "EARefusePrim20.jstg.json"};
+    for (String name : negatives) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA refuse: " + name + " present", false, name);
+          continue;
+        }
+        boolean refused = false;
+        String msg = "";
+        try {
+          Reader.read(Files.readAllBytes(src));
+        } catch (Json.Refused r) {
+          refused = true;
+          msg = r.getMessage();
+        }
+        check("EA refuse: " + name + " refused at Reader intake",
+            refused && msg.contains("alts"), msg);
+      } catch (Throwable t) {
+        check("EA refuse: " + name + " refused at Reader intake", false, t.toString());
+      }
+    }
+    // The refusal surfaces end to end: Main.compile refuses the file.
+    try {
+      Path src = eaFixture("EARefusePrim21.jstg.json");
+      if (src == null) {
+        check("EA refuse: end-to-end fixture present", false, "EARefusePrim21.jstg.json");
+      } else {
+        boolean refused = false;
+        String msg = "";
+        try {
+          Main.compile(List.of(src));
+        } catch (Json.Refused r) {
+          refused = true;
+          msg = r.getMessage();
+        }
+        check("EA refuse: Main.compile refuses the empty-alts file",
+            refused && msg.contains("alts"), msg);
+      }
+    } catch (Throwable t) {
+      check("EA refuse: Main.compile refuses the empty-alts file", false, t.toString());
+    }
+    // Positive controls: the bare twin and a non-empty case still read
+    // and the bare twin still compiles end to end.
+    for (String name : new String[] {"EARefuseBare21.jstg.json", "EARefusePrimNonEmpty21.jstg.json"}) {
+      try {
+        Path src = eaFixture(name);
+        if (src == null) {
+          check("EA refuse control: " + name + " present", false, name);
+          continue;
+        }
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        check("EA refuse control: " + name + " still accepted",
+            "EAWord".equals(doc.module()), doc.module());
+      } catch (Throwable t) {
+        check("EA refuse control: " + name + " still accepted", false, t.toString());
+      }
+    }
+    try {
+      Path src = eaFixture("EARefuseBare21.jstg.json");
+      if (src == null) {
+        check("EA refuse control: bare twin compiles", false, "missing fixture");
+      } else {
+        Map<String, byte[]> entries = Main.compile(List.of(src));
+        check("EA refuse control: bare twin still compiles",
+            entries.containsKey("hs/main/EAWord.class"), entries.keySet().toString());
+      }
+    } catch (Throwable t) {
+      check("EA refuse control: bare twin still compiles", false, t.toString());
+    }
+  }
+
+  /**
+   * SHOW-A1 SAC-7: direct unit probes for the two D5 hardening guards
+   * (multi dispatch in {@code bindAndDispatch}, {@code Scrut} in
+   * {@code valueReps}). The F3 interception in {@code expr} never presents
+   * an empty case to dispatch, so the guards are unreachable below intake
+   * and are driven directly via reflection. {@code bindAndDispatch} must
+   * refuse a multi empty-alts case with a clean {@code Failure};
+   * {@code valueReps} must answer the binder reps. Without the guards both
+   * index {@code alts} at -1 (AIOOBE).
+   */
+  private static void emptyAltsDispatchGuards() {
+    Doc doc = eaDoc("EAGuard", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT),
+        new AltType("multi", 2, null, null), false);
+    CaseE multiEmpty = null;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl
+              && cl.body() instanceof CaseE c
+              && c.alts().isEmpty()) {
+            multiEmpty = c;
+          }
+        }
+      }
+    }
+    check("EA guards: multi empty-alts shape built", multiEmpty != null, "missing");
+    if (multiEmpty == null) {
+      return;
+    }
+    Codegen cg = new Codegen(new Admission(Map.of(doc.module(), doc)), doc, Map.of());
+    try {
+      java.lang.reflect.Method dm = Codegen.class.getDeclaredMethod("bindAndDispatch",
+          CaseE.class, List.class, Codegen.Cont.class, Codegen.Method.class, boolean.class);
+      dm.setAccessible(true);
+      Codegen.Method m = cg.new Method(null, Map.of(), Map.of(), LocalFunctions.NONE);
+      try {
+        dm.invoke(cg, multiEmpty, List.of(), new Codegen.Tail(), m, false);
+        check("EA guards: bindAndDispatch refuses multi empty alts", false, "admitted");
+      } catch (java.lang.reflect.InvocationTargetException e) {
+        Throwable cause = e.getCause();
+        check("EA guards: bindAndDispatch refuses multi empty alts",
+            cause instanceof Codegen.Failure,
+            String.valueOf(cause));
+        check("EA guards: refusal names the empty case",
+            cause instanceof Codegen.Failure
+                && cause.getMessage() != null
+                && cause.getMessage().contains("empty case"),
+            String.valueOf(cause));
+      }
+    } catch (Throwable t) {
+      check("EA guards: bindAndDispatch refuses multi empty alts", false, t.toString());
+    }
+    try {
+      java.lang.reflect.Method vm =
+          Codegen.class.getDeclaredMethod("valueReps", Codegen.Cont.class);
+      vm.setAccessible(true);
+      Object reps = vm.invoke(cg, new Codegen.Scrut(multiEmpty, new Codegen.Tail()));
+      check("EA guards: valueReps answers the binder reps",
+          List.of(Rep.INT, Rep.INT).equals(reps), String.valueOf(reps));
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      check("EA guards: valueReps answers the binder reps", false,
+          String.valueOf(e.getCause()));
+    } catch (Throwable t) {
+      check("EA guards: valueReps answers the binder reps", false, t.toString());
+    }
+  }
+
   private static Fiber runIntEntry(Info entry, long n, String label) {
     Scheduler sched = new Scheduler(1);
     Fiber f = sched.newFiber(0);
@@ -2086,5 +3410,300 @@ public final class CompilerAbiCheck {
       b.append(' ');
     }
     return b.toString();
+  }
+
+  // ------------------------------------------------------------------
+  // SHOW-A1-SDR: 2.2-draft Reader intake (SDA-6 records + V6.4'c gate).
+  // ------------------------------------------------------------------
+
+  private static Path sdrFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/sdr/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/sdr/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path sdrCorpusFixture(String name) {
+    Path src = Path.of("jstg2/fixtures/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("../jstg2/fixtures/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Closure sdrTopClosure(Doc doc, String name) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (name.equals(b.binder().id().name()) && b.rhs() instanceof Closure c) {
+            return c;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private static void sdrExpectCorpusRefused(String fixture, String needle, String label) {
+    try {
+      Path src = sdrCorpusFixture(fixture);
+      if (src == null) {
+        check(label + " fixture", false, fixture);
+        return;
+      }
+      try {
+        Reader.read(Files.readAllBytes(src));
+        check(label, false, "accepted");
+      } catch (Json.Refused r) {
+        check(label, r.getMessage().contains(needle), r.getMessage());
+      }
+    } catch (Throwable t) {
+      check(label, false, t.toString());
+    }
+  }
+
+  /**
+   * SHOW-A1-SDR deliverable 2 (Reader half): 2.2-draft intake. The 2.2
+   * corpus positives parse with the dead_end flags set; 2.0/2.1 empty-alts
+   * and pre-2.2 dead_end refuse with V6.4; dead_end:false refuses with the
+   * jstg2-matching owner (V5.3 closure, V9.4 external).
+   */
+  private static void sdrReaderIntake() {
+    // (+) 2.2 prim positive: parses; pickSum carries dead_end, swapTup does not.
+    try {
+      Path src = sdrCorpusFixture("V6.4.pos.synthetic-empty-alts-prim.json");
+      if (src == null) {
+        check("SDR reader: prim fixture present", false, "missing file");
+      } else {
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        Closure pickSum = sdrTopClosure(doc, "pickSum");
+        Closure swapTup = sdrTopClosure(doc, "swapTup");
+        check("SDR reader: 2.2 prim parses with dead_end on pickSum",
+            pickSum != null && pickSum.deadEnd(), String.valueOf(pickSum));
+        check("SDR reader: 2.2 prim swapTup has no dead_end",
+            swapTup != null && !swapTup.deadEnd(), String.valueOf(swapTup));
+        boolean emptyAlts =
+            swapTup != null && swapTup.body() instanceof CaseE c && c.alts().isEmpty();
+        check("SDR reader: 2.2 prim site reads alts:[]", emptyAlts,
+            swapTup == null ? "no swapTup" : swapTup.body().toString());
+      }
+    } catch (Throwable t) {
+      check("SDR reader: 2.2 prim parses", false, t.toString());
+    }
+    // (+) 2.2 multi and two-bindings positives parse.
+    for (String fixture : List.of("V6.4.pos.synthetic-empty-alts-multi.json",
+        "V6.4.pos.synthetic-empty-alts-two-bindings.json")) {
+      try {
+        Path src = sdrCorpusFixture(fixture);
+        if (src == null) {
+          check("SDR reader: " + fixture + " present", false, "missing file");
+        } else {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: " + fixture + " parses", true, "");
+        }
+      } catch (Throwable t) {
+        check("SDR reader: " + fixture + " parses", false, t.toString());
+      }
+    }
+    // (+) 2.0 bare control (no empty alts, no dead_end) still parses.
+    try {
+      Path src = sdrCorpusFixture("pos.C5Unar-O1.json");
+      if (src == null) {
+        check("SDR reader: bare control present", false, "missing file");
+      } else {
+        Reader.read(Files.readAllBytes(src));
+        check("SDR reader: 2.0 bare control parses", true, "");
+      }
+    } catch (Throwable t) {
+      check("SDR reader: 2.0 bare control parses", false, t.toString());
+    }
+    // (-) version gate: 2.0/2.1 empty-alts and 2.1 dead_end refuse with V6.4.
+    sdrExpectCorpusRefused("V6.4.neg.empty-alternatives-2-1.json", "V6.4",
+        "SDR reader: 2.1 empty-alts refused");
+    sdrExpectCorpusRefused("V6.4.neg.empty-alternatives.json", "V6.4", "SDR reader: 2.0 empty-alts refused");
+    sdrExpectCorpusRefused(
+        "V6.4.neg.dead-end-on-2-1.json", "V6.4", "SDR reader: 2.1 dead_end refused");
+    // (+) externals dead_end:true parses into the record.
+    try {
+      Path src = sdrFixture("SDRExtDeadEnd.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRExtDeadEnd fixture present", false, "missing file");
+      } else {
+        Doc doc = Reader.read(Files.readAllBytes(src));
+        External g = null;
+        for (External e : doc.externals().values()) {
+          if ("g".equals(e.id().name())) {
+            g = e;
+          }
+        }
+        check("SDR reader: external dead_end:true parses", g != null && g.deadEnd(),
+            String.valueOf(g));
+      }
+    } catch (Throwable t) {
+      check("SDR reader: external dead_end:true parses", false, t.toString());
+    }
+    // (-) dead_end:false refuses with the jstg2-matching owner.
+    try {
+      Path src = sdrFixture("SDRExtDeadEndFalse.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRExtDeadEndFalse fixture present", false, "missing file");
+      } else {
+        try {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: external dead_end:false refused", false, "accepted");
+        } catch (Json.Refused r) {
+          check("SDR reader: external dead_end:false refused",
+              r.getMessage().contains("V9.4"), r.getMessage());
+        }
+      }
+    } catch (Throwable t) {
+      check("SDR reader: external dead_end:false refused", false, t.toString());
+    }
+    try {
+      Path src = sdrFixture("SDRClosureDeadEndFalse.jstg.json");
+      if (src == null) {
+        check("SDR reader: SDRClosureDeadEndFalse fixture present", false, "missing file");
+      } else {
+        try {
+          Reader.read(Files.readAllBytes(src));
+          check("SDR reader: closure dead_end:false refused", false, "accepted");
+        } catch (Json.Refused r) {
+          check("SDR reader: closure dead_end:false refused",
+              r.getMessage().contains("V5.3"), r.getMessage());
+        }
+      }
+    } catch (Throwable t) {
+      check("SDR reader: closure dead_end:false refused", false, t.toString());
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // SHOW-A1-SDR: Admission V6.4'b per-binding re-check (SDA-5).
+  // ------------------------------------------------------------------
+
+  /** A diverging global callee {@code name} of the given shape (self-call body). */
+  private static Bind sdrCallee(String name, int arity, List<Rep> resReps, boolean deadEnd) {
+    Ident f = top(name);
+    List<Binder> params = new ArrayList<>();
+    List<Arg> sargs = new ArrayList<>();
+    for (int i = 0; i < arity; i++) {
+      Binder p = new Binder(local(name + "_a" + i), List.of(Rep.INT), false);
+      params.add(p);
+      sargs.add(new VarArg(p.id()));
+    }
+    Closure cl = new Closure(
+        "reentrant", "none", List.of(), List.copyOf(params), new App(f, List.copyOf(sargs)), resReps, deadEnd);
+    return new Bind(new Binder(f, List.of(Rep.LIFTED), true), cl);
+  }
+
+  /** An entry whose body is {@code case (call) of b { alts: [] }}. */
+  private static Bind sdrEntry(Expr scrut, List<Rep> binderReps, AltType altType) {
+    CaseE body = new CaseE(scrut, new Binder(local("$jvm_empty_case"), binderReps, false), altType, List.of());
+    List<Binder> params =
+        List.of(new Binder(local("n0"), List.of(Rep.INT), false), new Binder(local("n1"), List.of(Rep.INT), false));
+    Closure cl = new Closure("reentrant", "none", List.of(), params, body, binderReps, false);
+    return new Bind(new Binder(top("entry"), List.of(Rep.LIFTED), true), cl);
+  }
+
+  private static Verdict sdrAdmit(Bind callee, Bind entry) {
+    Doc doc = new Doc("u", "M", List.of(), List.of(new BindGroup(false, List.of(callee, entry))), Map.of(),
+        Map.of(), Map.of(), new Interface("0", Map.of()));
+    return new Admission(Map.of("M", doc)).admitBind(doc, entry);
+  }
+
+  private static Verdict sdrAdmitCallee(Bind callee, Bind entry) {
+    Doc doc = new Doc("u", "M", List.of(), List.of(new BindGroup(false, List.of(callee, entry))), Map.of(),
+        Map.of(), Map.of(), new Interface("0", Map.of()));
+    return new Admission(Map.of("M", doc)).admitBind(doc, callee);
+  }
+
+  /**
+   * SHOW-A1-SDR deliverable 2 (Admission half): the V6.4'b per-binding
+   * re-check. The saturated dead-end shape admits (prim and multi); every
+   * other empty-alts shape refuses exactly one binding — never an
+   * {@link Admission.Inconsistent} abort.
+   */
+  private static void sdrAdmissionGate() {
+    App callG1 = new App(top("g"), List.of(new VarArg(local("n0"))));
+    // (+) saturated dead-end call, prim lane.
+    Verdict vPrim = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: prim dead-end shape admitted",
+        vPrim.refusal() == null, String.valueOf(vPrim.refusal()));
+    // (+) saturated dead-end call, multi lane (V6.4'b closes the want.isEmpty() skip).
+    Verdict vMulti = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT, Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT, Rep.INT), new AltType("multi", 2, null, null)));
+    check("SDR admit: multi dead-end shape admitted",
+        vMulti.refusal() == null, String.valueOf(vMulti.refusal()));
+    // (-) missing dead_end fact.
+    Verdict vNoFact = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), false),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: missing dead_end refused", vNoFact.refusal() != null
+        && vNoFact.refusal().contains("dead_end"), String.valueOf(vNoFact.refusal()));
+    // The refused binding does not taint its callee: the callee still admits.
+    Bind plainCallee = sdrCallee("g", 1, List.of(Rep.INT), false);
+    Verdict vCallee = sdrAdmitCallee(plainCallee,
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: refusal is per-binding (callee admitted)",
+        vCallee.refusal() == null, String.valueOf(vCallee.refusal()));
+    // (-) under-saturated scrutinee (wrapped PAP).
+    Verdict vPap = sdrAdmit(sdrCallee("g", 2, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: wrapped PAP refused",
+        vPap.refusal() != null && vPap.refusal().contains("arity"), String.valueOf(vPap.refusal()));
+    // (-) non-FUNCTION callee (thunk shape).
+    Bind thunk = new Bind(new Binder(top("g"), List.of(Rep.LIFTED), true),
+        new Closure("updatable", "none", List.of(), List.of(), new LitE(numberLit("int", "0")), null, false));
+    Verdict vThunk = sdrAdmit(thunk,
+        sdrEntry(new App(top("g"), List.of()), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: thunk callee refused", vThunk.refusal() != null
+        && vThunk.refusal().contains("not a function"), String.valueOf(vThunk.refusal()));
+    // (-) absent and non-concrete callee type_reps.
+    Verdict vAbsent = sdrAdmit(sdrCallee("g", 1, null, true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: absent type_reps refused", vAbsent.refusal() != null
+        && vAbsent.refusal().contains("concrete"), String.valueOf(vAbsent.refusal()));
+    Verdict vBoxed = sdrAdmit(sdrCallee("g", 1, List.of(Rep.BOXED), true),
+        sdrEntry(callG1, List.of(Rep.BOXED), new AltType("prim", 0, null, Rep.BOXED)));
+    check("SDR admit: boxed type_reps refused", vBoxed.refusal() != null
+        && vBoxed.refusal().contains("concrete"), String.valueOf(vBoxed.refusal()));
+    // (-) binder-vs-callee mismatch refuses per-binding (never Inconsistent).
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.DOUBLE), new AltType("prim", 0, null, Rep.DOUBLE)),
+        "binds representations", "SDR admit: prim binder mismatch refused per-binding");
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT, Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("multi", 1, null, null)),
+        "binds representations", "SDR admit: multi binder mismatch refused per-binding");
+    // (-) unresolvable callee refuses one binding (per-doc run, no defining doc).
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new App(top("ghost"), List.of(new VarArg(local("n0")))), List.of(Rep.INT),
+            new AltType("prim", 0, null, Rep.INT)),
+        "not in the program", "SDR admit: unknown callee refused per-binding");
+    // (-) non-call scrutinee and local-fun call.
+    Verdict vLit = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new LitE(numberLit("int", "0")), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: non-call scrutinee refused",
+        vLit.refusal() != null && vLit.refusal().contains("not a call"), String.valueOf(vLit.refusal()));
+    Verdict vLocal = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new App(local("h"), List.of()), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: local-fun call refused", vLocal.refusal() != null
+        && vLocal.refusal().contains("local identity"), String.valueOf(vLocal.refusal()));
+  }
+
+  /** The shape refuses with the needle and never throws Inconsistent (SDA-5). */
+  private static void sdrExpectRefusalNotInconsistent(Bind callee, Bind entry, String needle, String label) {
+    Verdict verdict = null;
+    Throwable thrown = null;
+    try {
+      verdict = sdrAdmit(callee, entry);
+    } catch (Throwable t) {
+      thrown = t;
+    }
+    check(label,
+        thrown == null && verdict != null && verdict.refusal() != null && verdict.refusal().contains(needle),
+        thrown == null ? String.valueOf(verdict == null ? null : verdict.refusal()) : thrown.toString());
   }
 }

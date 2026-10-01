@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # JSTG v2 — executable module documents
 
-- **Status:** draft for Goal 0022 (ADR 0010). Version string `2.0-draft`.
+- **Status:** draft for Goal 0022 (ADR 0010). Version string `2.2-draft`.
 - **Producer:** `frontend/` (`ghc-jvm-frontend`), from codegen-input STG of the
   pinned GHC (`ghc_rev 2c2ebfa8`).
 - **Readers:** the validator in `jstg2/` and the compiler in `jvm/compiler/`.
@@ -45,6 +45,30 @@ or non-enumeration type constructor; a `tagToEnum#` application with an
 out-of-range tag is not refused, and throws the catchable `ErrorCall`
 at runtime (target-defined; see V6.6).
 
+**Revision 3 — 2026-10-01 — empty case alternatives, version
+`2.2-draft`.** GHC CoreToStg erases an empty case (`case e of {}`),
+leaving result-rep-inconsistent STG that the exporter maps to a bare
+`app` the backend correctly refuses; the erased divergence marker was
+unrepresentable — schema `minItems: 1` plus V6.4 "`alts` is
+non-empty" — so the contract, not the check, changes. A `case`
+expression in a `2.2-draft` document may carry `"alts": []`, meaning
+"enter the scrutinee and never return" (§6 table row, V6.4); the
+producer emits this shape only through the reconstruction rule, with
+the `dead_end` dead-end fact on the callee (§10 `StgApp` row, V6.4).
+Authority: operator verdict `SHOW-A1-SDR-REV-9be549c3`
+(ACCEPT-WITH-REVISIONS, SDA-1..SDA-10) over the accepted design
+`docs/notes/JSTG-V2-EMPTY-ALTS-DRAFT.md` (@ `9de09572`) and operator
+decisions F1..F5 (`SHOW-A1-SPEC-DRAFT-ee12deb9`,
+`SHOW-A1-SPEC-REV-5aed2b7f`). The document version is `2.2-draft`; a
+reader accepts `2.2-draft`, `2.1-draft`, and pre-Revision-2
+`2.0-draft`, and enforces V6.6 on all three (V1.2). A reader and
+validator must accept the empty shape with its `dead_end` claim on
+`2.2-draft` and must still refuse every empty `alts` and every
+`dead_end` key on `2.0-draft` and `2.1-draft`, a missing `dead_end`
+claim, a misplaced `dead_end` key, and any shape that breaks the
+binder or `alt_type` rule; a forged `dead_end` claim on a returning
+callee is target-defined undefined behavior (see V6.4).
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
@@ -68,10 +92,12 @@ the value they parse to.
 **V1.2 — top-level keys.** The document is an object with exactly these keys:
 `bindings`, `constructors`, `externals`, `format`, `interface`, `module`, `opt`,
 `opt_flags`, `producer`, `profile`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
-`version` is `"2.1-draft"`; a reader also accepts pre-Revision-2
-`"2.0-draft"` (Revision 2) and refuses any other version. V6.6 is
-enforced on both versions, so a pre-Revision-2 document with a
-`tagToEnum#` site is refused for the missing field, not for the version.
+`version` is `"2.2-draft"`; a reader also accepts `"2.1-draft"` and
+pre-Revision-2 `"2.0-draft"` (Revision 3) and refuses any other version. V6.6 is
+enforced on all three versions, so a pre-Revision-2 document with a
+`tagToEnum#` site is refused for the missing field, not for the version. The
+empty-alts shape and the `dead_end` key need `2.2-draft`: a `2.0-draft` or
+`2.1-draft` document carrying either is refused under V6.4.
 
 **V1.3 — not v1.** A v2 reader refuses an input that is not a JSON object,
 including a v1 bundle, whose first line is `GHC-JVM-ADAPTER-BUNDLE-v0`. A v1
@@ -250,7 +276,7 @@ An expression `EXPR` is an object with key `e`:
 | `lit` | `lit` (`LIT`) |
 | `con` | `con` (constructor identity), `args` (array of `ARG`), `arg_reps` (array of `REPS`) |
 | `op` | `op` (`OP`), `args` (array of `ARG`), `result_reps` (`REPS`), and `result_tycon` (`TYCON`) exactly on `tagToEnum#` sites (V6.6) |
-| `case` | `scrut` (`EXPR`), `binder` (`BINDER`), `alt_type` (`ALTTYPE`), `alts` (array of `ALT`) |
+| `case` | `scrut` (`EXPR`), `binder` (`BINDER`), `alt_type` (`ALTTYPE`), `alts` (array of `ALT`; empty only from `2.2-draft`, V6.4) |
 | `let` | `rec` (boolean), `binds` (array of `{"binder": BINDER, "rhs": RHS}`), `body` (`EXPR`) |
 | `let-no-escape` | as `let` |
 | `tick` | `tick` (one of `prof`, `hpc`, `breakpoint`, `source`), `body` (`EXPR`) |
@@ -274,7 +300,9 @@ representation decides its lane.
 `CONV` is one of `ccall`, `capi`, `stdcall`, `prim`, `javascript`. `SAFETY` is
 one of `safe`, `interruptible`, `unsafe`.
 
-**V6.4 — case.** `alts` is non-empty. `ALT` is
+**V6.4 — case (Revision 3).** `alts` may be empty only in a
+`2.2-draft` document; on `2.0-draft` and `2.1-draft` `alts` is non-empty,
+and a reader refuses an empty `alts` there. `ALT` is
 `{"binders": [BINDER, …], "con": ALTCON, "rhs": EXPR}`. `ALTCON` is
 `{"c": "default"}`, `{"c": "data", "con": CONSTRUCTOR}` or
 `{"c": "lit", "lit": LIT}`. At most one alternative is `default`, and if present
@@ -283,6 +311,47 @@ it is the first. Only a `data` alternative has binders. `ALTTYPE` is one of
 `{"t": "alg", "tycon": TYCON}` and `{"rep": REP, "t": "prim"}`. Under `alg`,
 every `data` alternative names a constructor of that type constructor. Under
 `prim`, alternatives are `default` or `lit`.
+
+An empty `alts` means "enter the scrutinee and never return": the
+scrutinee is evaluated to WHNF per its reps, and control never reaches
+the case continuation. The producer MUST emit `alts: []` only through
+the reconstruction rule — a tail `StgApp` to a known saturated
+function whose emitted result reps concretely mismatch the expected
+tail reps and whose demand signature dead-ends at the call arity (§10
+`StgApp` row) — with `binder.reps` set to the scrutinee's concrete
+result reps and `alt_type` chosen by the rep rule below; it MUST emit
+the `dead_end` fact on the callee, and MUST NOT emit any other
+empty-alts shape. A reader MUST refuse `alts: []` on any document
+whose `version` is older than `2.2-draft`, and MUST NOT repair old
+documents: a bare `app` with rep mismatch is still refused exactly as
+before.
+
+The empty shape is admitted only when ALL of the following hold:
+
+- the scrutinee is an `app` whose `fun` is a non-local identity;
+- `binder.reps` is non-empty and `boxed`-free;
+- `alt_type` follows the rep rule mechanically with n = length of
+  `binder.reps`: n ≥ 2 → `{"t": "multi"}` with `arity` n; n = 1 and
+  the lane `lifted` → `{"t": "poly"}`; n = 1 and any other rep r →
+  `{"t": "prim"}` with rep r;
+- the callee carries `"dead_end": true` in this document: when `fun`
+  is a top-level binder of this document its closure carries the key,
+  and when `fun` is an external the `externals[]` entry carries the
+  key.
+
+`dead_end` is the dead-end fact: GHC's demand signature for the callee
+dead-ends at the saturated arity. The key is optional and, when
+present, always `true`; it appears ONLY on a top-level `reentrant`
+closure with non-empty `args`, or on an `externals[]` entry with `lf:
+"function"`. Like the empty shape, the key needs `2.2-draft`: a reader
+refuses a `dead_end` key anywhere on `2.0-draft` and `2.1-draft`. The
+compiler re-checks the claim per binding and refuses, fail-closed,
+unless the scrutinee is a saturated call to a resolved function
+carrying the key with present concrete result reps equal to the binder
+reps. Every finding under this rule reports rule id exactly `V6.4`.
+The claim itself is trusted producer evidence: it is checked PRESENT,
+never TRUE, and behavior when a `dead_end`-marked callee returns is
+target-defined UNDEFINED.
 
 **V6.5 — let groups.** A non-recursive `let` or `let-no-escape` has exactly one
 element in `binds`.
@@ -430,7 +499,7 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `StgRhsCon` `ConstructorNumber` | dropped: numbers info tables for IPE profiling only |
 | `StgRhsCon` ticks | `ticks`, kinds only (feature `ticks`) |
 | `StgRhsCon` type | dropped: GHC keeps it only to rewrite the right-hand side into a closure |
-| `StgApp` | `app` |
+| `StgApp` | `app`, or `case` with empty alts under the reconstruction rule (Revision 3, V6.4) |
 | `StgLit` | `lit` |
 | `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (always empty in codegen-input STG, V6.2) |
 | `StgConApp` `ConstructorNumber` | dropped: as for `StgRhsCon` |

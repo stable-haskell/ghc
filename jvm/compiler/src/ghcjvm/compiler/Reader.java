@@ -87,9 +87,13 @@ public final class Reader {
     }
     // Revision 2 (ADR 0017 D7): the producer writes Abi.JSTG_ABI; the reader
     // also accepts pre-Revision-2 2.0-draft. V6.6 is enforced on both.
+    // Revision 3 (SHOW-A1-SDR): the reader also accepts 2.2-draft, and keeps
+    // 2.1-draft explicitly so the set stays {2.0, 2.1, 2.2} when Abi.JSTG_ABI
+    // moves to jstg-2.2-draft with the exporter slice.
     String version = str(get(top, "version", "document"), "version");
     String abiVersion = ghcjvm.rts.Abi.JSTG_ABI.substring("jstg-".length());
-    if (!"2.0-draft".equals(version) && !abiVersion.equals(version)) {
+    if (!"2.0-draft".equals(version) && !"2.1-draft".equals(version) && !"2.2-draft".equals(version)
+        && !abiVersion.equals(version)) {
       throw new Refused("V1.2: unsupported version " + version);
     }
     Map<String, Object> profile = obj(get(top, "profile", "document"), "profile");
@@ -127,7 +131,7 @@ public final class Reader {
     }
     List<Item> items = new ArrayList<>();
     for (Object o : arr(get(top, "bindings", "document"), "bindings")) {
-      items.add(item(obj(o, "binding item")));
+      items.add(item(obj(o, "binding item"), version));
     }
     Map<String, Constructor> cons = new LinkedHashMap<>();
     for (Object o : arr(get(top, "constructors", "document"), "constructors")) {
@@ -152,7 +156,8 @@ public final class Reader {
       Map<String, Object> m = obj(o, "external");
       Ident id = ident(get(m, "id", "external"));
       List<Rep> reps = m.containsKey("reps") ? reps(m.get("reps")) : null;
-      externals.put(id.key(), new External(id, num(get(m, "arity", "external"), "arity"), str(get(m, "lf", "external"), "lf"), str(get(m, "details", "external"), "details"), reps));
+      boolean deadEnd = deadEnd(m, version, "V9.4", "external");
+      externals.put(id.key(), new External(id, num(get(m, "arity", "external"), "arity"), str(get(m, "lf", "external"), "lf"), str(get(m, "details", "external"), "details"), reps, deadEnd));
     }
     return new Doc(
         str(get(module, "unit", "module"), "unit"),
@@ -190,6 +195,24 @@ public final class Reader {
         throw new Refused(rule + ": " + what + ": '" + k + "' was unexpected");
       }
     }
+  }
+
+  /**
+   * SHOW-A1 SDA-6/V6.4'c: the optional {@code dead_end} key (Revision 3).
+   * True when present (schema {@code const}; the rule owner matches the jstg2
+   * shallow check), and present only on 2.2-draft documents (version gate).
+   */
+  private static boolean deadEnd(Map<String, Object> m, String version, String rule, String what) throws Refused {
+    if (!m.containsKey("dead_end")) {
+      return false;
+    }
+    if (!Boolean.TRUE.equals(m.get("dead_end"))) {
+      throw new Refused(rule + ": dead_end is true when present on " + what);
+    }
+    if (!"2.2-draft".equals(version)) {
+      throw new Refused("V6.4: dead_end is present on version " + version + "; the key needs 2.2-draft");
+    }
+    return true;
   }
 
   static Ident ident(Object o) throws Refused {
@@ -275,30 +298,30 @@ public final class Reader {
     return new Binder(ident(get(m, "id", "binder")), reps(get(m, "reps", "binder")), exported);
   }
 
-  private static Item item(Map<String, Object> m) throws Refused {
+  private static Item item(Map<String, Object> m, String version) throws Refused {
     String kind = str(get(m, "kind", "item"), "kind");
     return switch (kind) {
-      case "bind" -> new BindGroup(bool(get(m, "rec", "bind"), "rec"), binds(get(m, "binds", "bind")));
+      case "bind" -> new BindGroup(bool(get(m, "rec", "bind"), "rec"), binds(get(m, "binds", "bind"), version));
       case "string" -> new StringItem(binder(get(m, "binder", "string")), HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")));
       default -> throw new Refused("V5.1: unknown item kind " + kind);
     };
   }
 
-  private static List<Bind> binds(Object o) throws Refused {
+  private static List<Bind> binds(Object o, String version) throws Refused {
     List<Bind> out = new ArrayList<>();
     for (Object b : arr(o, "binds")) {
       Map<String, Object> m = obj(b, "bind");
-      out.add(new Bind(binder(get(m, "binder", "bind")), rhs(obj(get(m, "rhs", "bind"), "rhs"))));
+      out.add(new Bind(binder(get(m, "binder", "bind")), rhs(obj(get(m, "rhs", "bind"), "rhs"), version)));
     }
     return List.copyOf(out);
   }
 
-  private static Rhs rhs(Map<String, Object> m) throws Refused {
+  private static Rhs rhs(Map<String, Object> m, String version) throws Refused {
     String kind = str(get(m, "kind", "rhs"), "kind");
     String ccs = str(get(m, "ccs", "rhs"), "ccs");
     return switch (kind) {
       case "closure" -> {
-        allowedKeys(m, Set.of("args", "body", "ccs", "free", "kind", "type_reps", "update"), "V6.1", "closure rhs");
+        allowedKeys(m, Set.of("args", "body", "ccs", "dead_end", "free", "kind", "type_reps", "update"), "V6.1", "closure rhs");
         List<Ident> free = new ArrayList<>();
         for (Object f : arr(get(m, "free", "closure"), "free")) {
           free.add(ident(f));
@@ -307,8 +330,8 @@ public final class Reader {
         for (Object a : arr(get(m, "args", "closure"), "args")) {
           args.add(binder(a));
         }
-        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure")),
-            m.containsKey("type_reps") ? reps(m.get("type_reps")) : null);
+        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure"), version),
+            m.containsKey("type_reps") ? reps(m.get("type_reps")) : null, deadEnd(m, version, "V5.3", "closure rhs"));
       }
       case "con" -> {
         allowedKeys(m, Set.of("args", "ccs", "con", "kind", "ticks"), "V6.1", "con rhs");
@@ -376,7 +399,7 @@ public final class Reader {
     };
   }
 
-  private static Expr expr(Object o) throws Refused {
+  private static Expr expr(Object o, String version) throws Refused {
     Map<String, Object> m = obj(o, "expression");
     String e = str(get(m, "e", "expression"), "e");
     switch (e) {
@@ -450,16 +473,21 @@ public final class Reader {
               c.equals("data") ? ident(get(con, "con", "data alt")) : null,
               c.equals("lit") ? lit(get(con, "lit", "lit alt")) : null,
               List.copyOf(bs),
-              expr(get(am, "rhs", "alt"))));
+              expr(get(am, "rhs", "alt"), version)));
         }
-        return new CaseE(expr(get(m, "scrut", "case")), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
+        // SHOW-A1 V6.4'c: the empty-alts shape needs 2.2-draft.
+        // (Replaces the SAC-1 blanket refusal: 2.0/2.1 still refuse here.)
+        if (alts.isEmpty() && !"2.2-draft".equals(version)) {
+          throw new Refused("V6.4: alts is empty on version " + version + "; the empty-alts shape needs 2.2-draft");
+        }
+        return new CaseE(expr(get(m, "scrut", "case"), version), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
       }
       case "let":
       case "let-no-escape": {
         allowedKeys(m, Set.of("binds", "body", "e", "rec"), "V6.1", e);
         boolean noEscape = e.equals("let-no-escape");
         boolean rec = bool(get(m, "rec", e), "rec");
-        List<Bind> bs = binds(get(m, "binds", e));
+        List<Bind> bs = binds(get(m, "binds", e), version);
         // V6.5: a non-recursive let has exactly one bind (jstg2).
         if (!rec && bs.size() != 1) {
           throw new Refused("V6.5: a non-recursive " + e + " has exactly one element in binds, not " + bs.size());
@@ -472,7 +500,7 @@ public final class Reader {
             }
           }
         }
-        return new LetE(noEscape, rec, bs, expr(get(m, "body", e)));
+        return new LetE(noEscape, rec, bs, expr(get(m, "body", e), version));
       }
       case "tick": {
         allowedKeys(m, Set.of("body", "e", "tick"), "V6.1", "tick");
@@ -480,7 +508,7 @@ public final class Reader {
         if (!TICK_KINDS.contains(tick)) {
           throw new Refused("V6.1: unknown tick kind " + tick);
         }
-        return new TickE(tick, expr(get(m, "body", "tick")));
+        return new TickE(tick, expr(get(m, "body", "tick"), version));
       }
       default:
         throw new Refused("V6.1: unknown expression " + e);

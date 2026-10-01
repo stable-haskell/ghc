@@ -10,6 +10,8 @@ This is the governor's final header text of 2026-09-14:
   interface, module, opt, opt_flags, producer, profile, requires, tycons, version.
 - Revision 2: the producer writes version 2.1-draft; readers also accept
   pre-Revision-2 2.0-draft. V6.6 is enforced on both.
+- Revision 3: readers also accept 2.2-draft. The empty-alts shape and the
+  dead_end key are valid only on 2.2-draft (V6.4'c version gate).
 - V2.3: opt_flags are the Show names of the GeneralFlags on in the module's
   effective flags; a validator checks shape, sorting and uniqueness only.
 - V2.6: profile is exactly {jstg_abi, machine_model, profile_id, source_profile:
@@ -27,11 +29,13 @@ property when the schema does not define it, and profile() checks V2.6 itself.
 from .finding import Finding
 
 FORMAT = "jstg"
-VERSION = "2.1-draft"
+VERSION = "2.2-draft"
 # Revision 2 (TE-6/OD-2): the producer writes VERSION; readers also accept
 # pre-Revision-2 documents. V6.6 is enforced on both, so an old document
 # with a tagToEnum# site is refused for the missing field, not the version.
-ACCEPTED_VERSIONS = ("2.0-draft", "2.1-draft")
+# Revision 3 (SHOW-A1-SDR/EXPORT-A): readers also accept 2.2-draft, and the
+# exporter slice writes it (Export.hs), so VERSION is 2.2-draft here.
+ACCEPTED_VERSIONS = ("2.0-draft", "2.1-draft", "2.2-draft")
 TOP_KEYS = frozenset(
     [
         "bindings",

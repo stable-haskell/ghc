@@ -1,0 +1,12 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Admission.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Admission.java
+@@ -843,9 +843,6 @@
+       if (have == null || have.isEmpty() || have.contains(Rep.BOXED)) {
+         refuse("case with no alternatives calls " + app.fun() + ", which has no concrete result representation");
+       }
+-      if (!callee.deadEnd()) {
+-        refuse("case with no alternatives calls " + app.fun() + ", which carries no dead_end claim");
+-      }
+       if (!c.binder().reps().equals(have)) {
+         refuse("case with no alternatives binds representations " + names(c.binder().reps()) + ", and "
+             + app.fun() + " returns " + names(have));

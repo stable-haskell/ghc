@@ -1,0 +1,15 @@
+=== TREE === a4fc1f78
+=== START === 2026-10-01T02:16:26Z
+--- step 1: Main jar (census Main.jstg.json) ---
+ghc-jvm-compiler: Main: refused Main.main2: call of GHC.Internal.CString.unpackCString# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: Main: refused Main.main1: value GHC.Internal.IO.Handle.FD.stdout from unit ghc-internal is not in the program
+ghc-jvm-compiler: Main: refused Main.main4: call of GHC.Internal.TopHandler.runMainIO1 from unit ghc-internal, which is not in the program
+=== MAIN RC === 0
+-rw-r--r-- 1 angerman wheel 1494 Oct  1 11:16 /tmp/ac15-void-c5-build/main-203.jar
+--- step 2: merge combine-203.jar + main jar into program jar ---
+entries=408 collisions=[]
+-rw-r--r-- 1 angerman wheel 3400365 Oct  1 11:16 /tmp/ac15-void-c5-build/program-203.jar
+--- step 3: --link-only Main.main ---
+ghc-jvm: link refused: reachable binding Main.main1 is refused: value GHC.Internal.IO.Handle.FD.stdout from unit ghc-internal is not in the program
+=== LINK RC === 3
+=== END === 2026-10-01T02:16:33Z
