@@ -1,10 +1,9 @@
 --- a/jvm/compiler/src/ghcjvm/compiler/TouchFamily.java
 +++ b/jvm/compiler/src/ghcjvm/compiler/TouchFamily.java
-@@ -55,7 +55,4 @@
+@@ -55,6 +55,4 @@
      out.put("touch#", (cb, a, r) -> {
 -      cb.aload(a[0]);
--      cb.invokestatic(CD_THUNK, "isLinkHolder", MT_IS_LINK_HOLDER);
--      cb.pop();
+-      cb.invokestatic(CD_THUNK, "touch", MT_TOUCH);
      });
      return Map.copyOf(out);
    }

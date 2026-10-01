@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -127,6 +128,22 @@ public final class Thunk implements Blocker {
   /** True exactly for a {@link #linkHolder} holder, by synthetic info identity. */
   public static boolean isLinkHolder(Object value) {
     return value instanceof Thunk t && t.info == HOLDER_INFO;
+  }
+
+  /**
+   * TOUCH-TT-1: the {@code touch#} reachability fence (JLS 12.6.1).
+   * Keeps {@code ref} strongly reachable at least until this call
+   * executes, in program order — the specified JVM counterpart of native
+   * {@code touch#} (no code, {@code ReadWriteEffect} keeps the call
+   * ordered). Hosted here because {@code Thunk} is on the Loader RTS
+   * allowlist while generated code cannot name {@code
+   * java.lang.ref.Reference} directly; the fence itself runs inside the
+   * RTS package. A null edge is a silent no-op; the method never runs
+   * user code and never throws. Required before any finalizer / {@code
+   * mkWeak#} / ForeignPtr-finaliser work.
+   */
+  public static void touch(Object ref) {
+    Reference.reachabilityFence(ref);
   }
 
   /**

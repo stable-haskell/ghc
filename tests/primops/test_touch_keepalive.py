@@ -5,13 +5,15 @@ Compiles the committed ``touch-O0``/``touch-O1`` JSTG fixtures with the
 real compiler (``ghcjvm.compiler.Main``) and disassembles every emitted
 class with ``javap -c``. At least one method must contain the keep-alive
 sequence point, in order: an ``aload`` of the argument slot, then
-``invokestatic ghcjvm/rts/Thunk.isLinkHolder (Ljava/lang/Object;)Z``
-(the fence-helper call edge the TouchFamily emitter lowers touch# to),
-then ``pop`` discarding the boolean. The reference is therefore live on
-the operand stack and in the callee parameter at that program point, in
-order -- the JVM counterpart of native touch# (no code, ReadWriteEffect
-keeps the call ordered). The input fixture must still name ``touch#``
-or the test fails rather than passing vacuously.
+``invokestatic ghcjvm/rts/Thunk.touch (Ljava/lang/Object;)V``
+(the fence-helper call edge the TouchFamily emitter lowers touch# to;
+TOUCH-TT-1 retargeted it from the ``isLinkHolder`` predicate to the
+``reachabilityFence`` helper, which returns void, so no ``pop``
+follows). The reference is therefore live on the operand stack and in
+the callee parameter at that program point, in order -- the JVM
+counterpart of native touch# (no code, ReadWriteEffect keeps the call
+ordered). The input fixture must still name ``touch#`` or the test
+fails rather than passing vacuously.
 
 This is the behavioural kill for the single-hunk emitter mutant
 ``fixtures/mutants/touch-noop-keepalive.patch`` (the emitter body is
@@ -24,7 +26,7 @@ observe liveness, so the check-jvm runner could never report DIFFERENT
 for it and ``make ready`` would go red (NULLADDR/PLUSADDR precedent).
 
 Subsumes the retired MemCheck pins: ``touch-edge-linkage`` (the exact
-(Object)Z static target is asserted in emitted code, and
+(Object)V static target is asserted in emitted code, and
 test_touch_exec proves it resolves at run time),
 ``touch-edge-keeps-alive``/``-pressure`` (those collected before the
 edge and rooted the object via witness.get, so they passed with or
@@ -51,7 +53,7 @@ RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 
 _INSN_RE = re.compile(r"^\s*(\d+):\s+(\S+)(.*)$")
-_FENCE = "Thunk.isLinkHolder:(Ljava/lang/Object;)Z"
+_FENCE = "Thunk.touch:(Ljava/lang/Object;)V"
 
 
 def _java() -> str:
@@ -127,7 +129,12 @@ def _disassemble(level: str) -> str:
 
 
 def _edge_hits(dis: str) -> tuple[int, int]:
-    """Return (fence calls, full aload/invoke/pop triples) in disassembly."""
+    """Return (fence calls, full aload/invoke pairs) in disassembly.
+
+    The fence helper returns void (TOUCH-TT-1), so no pop follows the
+    call; the pair asserts the argument slot is loaded immediately
+    before it.
+    """
     insns: list[tuple[str, str]] = []
     for line in dis.splitlines():
         m = _INSN_RE.match(line)
@@ -136,15 +143,14 @@ def _edge_hits(dis: str) -> tuple[int, int]:
     calls = sum(
         1 for mn, rest in insns if mn == "invokestatic" and _FENCE in rest
     )
-    triples = 0
+    pairs = 0
     for i, (mn, rest) in enumerate(insns):
         if mn != "invokestatic" or _FENCE not in rest:
             continue
         prev_ok = i > 0 and insns[i - 1][0].startswith("aload")
-        next_ok = i + 1 < len(insns) and insns[i + 1][0] == "pop"
-        if prev_ok and next_ok:
-            triples += 1
-    return calls, triples
+        if prev_ok:
+            pairs += 1
+    return calls, pairs
 
 
 class TouchKeepAlive(unittest.TestCase):
@@ -154,16 +160,16 @@ class TouchKeepAlive(unittest.TestCase):
 
     def _check_level(self, level: str) -> None:
         dis = _disassemble(level)
-        calls, triples = _edge_hits(dis)
+        calls, pairs = _edge_hits(dis)
         self.assertGreaterEqual(
             calls, 1,
             f"{level}: no invokestatic to {_FENCE} in lowered code "
             f"(touch# keeps nothing alive):\n{dis[:4000]}",
         )
         self.assertGreaterEqual(
-            triples, 1,
+            pairs, 1,
             f"{level}: fence call present {calls}x but never as the "
-            f"aload/invokestatic/pop sequence point:\n{dis[:4000]}",
+            f"aload/invokestatic sequence point:\n{dis[:4000]}",
         )
 
     def test_O0_emits_keepalive_edge(self) -> None:

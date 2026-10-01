@@ -308,7 +308,7 @@
     "timesWord32#": "9eb9a6bf8ab7f4dd99fd1d054d7dde5f9f64d83a3687f64e0ed1602baf6ed3c7",
     "timesWord64#": "999ded47d3775018a165cd7704c50981b09d5af143ca81afb4f240109c6575bb",
     "timesWord8#": "8fe98ee18371bce24c91deebb54fc1ae9c7accb6fffc760f06bc409286a677c1",
-    "touch#": "6ee6971cdbbd33b328f8a61e988a13ecc947a8cee8be989cae492ea4ec729c01",
+    "touch#": "15c6383716274e43582f7371e09d40ffc3f91dfe89872524d697031add9532ff",
     "tryPutMVar#": "44df4305c07129855197b681b5d7d046f8c21a284a6d76ac2aa316895156cc40",
     "tryReadMVar#": "9c4ad11dbe3a992b4397aa1c6809560cbcd1e88f05648cf41668372b5ed49feb",
     "tryTakeMVar#": "01dfa537174b061323953d80ce1be154103689894c65e610fbb8aefbd60300df",
@@ -683,6 +683,6 @@
       }
     }
   },
-  "generated_from": "HEAD",
+  "generated_from": "b37b9f5c",
   "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
 }
