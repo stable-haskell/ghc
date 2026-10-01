@@ -133,6 +133,7 @@ public final class CompilerAbiCheck {
     cs10FormalArityGate();
     emptyAltsTailLowering();
     emptyAltsReaderRefusal();
+    emptyAltsDispatchGuards();
     return FAILURES.size();
   }
 
@@ -3207,6 +3208,73 @@ public final class CompilerAbiCheck {
       }
     } catch (Throwable t) {
       check("EA refuse control: bare twin still compiles", false, t.toString());
+    }
+  }
+
+  /**
+   * SHOW-A1 SAC-7: direct unit probes for the two D5 hardening guards
+   * (multi dispatch in {@code bindAndDispatch}, {@code Scrut} in
+   * {@code valueReps}). The F3 interception in {@code expr} never presents
+   * an empty case to dispatch, so the guards are unreachable below intake
+   * and are driven directly via reflection. {@code bindAndDispatch} must
+   * refuse a multi empty-alts case with a clean {@code Failure};
+   * {@code valueReps} must answer the binder reps. Without the guards both
+   * index {@code alts} at -1 (AIOOBE).
+   */
+  private static void emptyAltsDispatchGuards() {
+    Doc doc = eaDoc("EAGuard", "m", List.of(Rep.INT), List.of(Rep.INT, Rep.INT),
+        new AltType("multi", 2, null, null), false);
+    CaseE multiEmpty = null;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl
+              && cl.body() instanceof CaseE c
+              && c.alts().isEmpty()) {
+            multiEmpty = c;
+          }
+        }
+      }
+    }
+    check("EA guards: multi empty-alts shape built", multiEmpty != null, "missing");
+    if (multiEmpty == null) {
+      return;
+    }
+    Codegen cg = new Codegen(new Admission(Map.of(doc.module(), doc)), doc, Map.of());
+    try {
+      java.lang.reflect.Method dm = Codegen.class.getDeclaredMethod("bindAndDispatch",
+          CaseE.class, List.class, Codegen.Cont.class, Codegen.Method.class, boolean.class);
+      dm.setAccessible(true);
+      Codegen.Method m = cg.new Method(null, Map.of(), Map.of(), LocalFunctions.NONE);
+      try {
+        dm.invoke(cg, multiEmpty, List.of(), new Codegen.Tail(), m, false);
+        check("EA guards: bindAndDispatch refuses multi empty alts", false, "admitted");
+      } catch (java.lang.reflect.InvocationTargetException e) {
+        Throwable cause = e.getCause();
+        check("EA guards: bindAndDispatch refuses multi empty alts",
+            cause instanceof Codegen.Failure,
+            String.valueOf(cause));
+        check("EA guards: refusal names the empty case",
+            cause instanceof Codegen.Failure
+                && cause.getMessage() != null
+                && cause.getMessage().contains("empty case"),
+            String.valueOf(cause));
+      }
+    } catch (Throwable t) {
+      check("EA guards: bindAndDispatch refuses multi empty alts", false, t.toString());
+    }
+    try {
+      java.lang.reflect.Method vm =
+          Codegen.class.getDeclaredMethod("valueReps", Codegen.Cont.class);
+      vm.setAccessible(true);
+      Object reps = vm.invoke(cg, new Codegen.Scrut(multiEmpty, new Codegen.Tail()));
+      check("EA guards: valueReps answers the binder reps",
+          List.of(Rep.INT, Rep.INT).equals(reps), String.valueOf(reps));
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      check("EA guards: valueReps answers the binder reps", false,
+          String.valueOf(e.getCause()));
+    } catch (Throwable t) {
+      check("EA guards: valueReps answers the binder reps", false, t.toString());
     }
   }
 
