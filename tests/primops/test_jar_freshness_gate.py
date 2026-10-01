@@ -46,6 +46,9 @@ MODULES = (
     "tests/primops/test_stablename_admission.py",
     "tests/primops/test_noduplicate_admission.py",
     "tests/primops/test_datatag_admission.py",
+    "tests/primops/test_tagtoenum_admission.py",
+    "tests/primops/test_widechar_admission.py",
+    "tests/jstg_reader/test_reader_fe235.py",
 )
 
 _JAR_SRC_DIRS = ("jvm/rts/src", "jvm/compiler/src")
