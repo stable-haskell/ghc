@@ -40,6 +40,9 @@ MODULES = (
     "tests/primops/test_writeword8_admission.py",
     "tests/primops/test_touch_admission.py",
     "tests/primops/test_touch_fence.py",
+    "tests/primops/test_eqaddr_admission.py",
+    "tests/primops/test_nulladdr_admission.py",
+    "tests/primops/test_plusaddr_admission.py",
 )
 
 _JAR_SRC_DIRS = ("jvm/rts/src", "jvm/compiler/src")
