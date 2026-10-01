@@ -6,11 +6,70 @@ package ghcjvm.compiler;
  *
  * <p>Pre-check happens on the emission path before an oversized classfile is
  * handed to the verifier or linker. Failures name the owning binding when
- * known (Brief C attribution). Numeric envelope for sharding remains OPEN in
- * {@code RESOURCE-BUDGETS.md}; this class freezes the hard JVMS caps only.
+ * known (Brief C attribution). The sharding envelope below is normative in
+ * {@code docs/operations/RESOURCE-BUDGETS.md} (Goal 0024, operator D6);
+ * this class freezes the numbers the emitter enforces.
  */
 public final class ClassLimits {
   private ClassLimits() {}
+
+  /** Blocks per {@code <init>} shard ({@code initInfos$k}); envelope: 2000. */
+  public static final int SHARD_BLOCKS = 2000;
+
+  /** Blocks per {@code run} shard ({@code runRange$k}); envelope: 2000. */
+  public static final int RUN_SHARD_BLOCKS = 2000;
+
+  /**
+   * Worst-case {@code <init>} bytes per block: {@code dup}/{@code aload} (1) +
+   * 8x{@code ldc} (3 each worst case {@code ldc_w}) + {@code aload_0} (1) +
+   * {@code invokestatic} (3) + {@code aastore} (1) = 30. Covers both the
+   * single-method shape ({@code dup}) and the shard helpers ({@code aload}).
+   * Any change to the per-block sequence must update this bound (pinned by
+   * {@code CompilerAbiCheck}).
+   */
+  public static final int INIT_BYTES_PER_BLOCK_MAX = 30;
+
+  /**
+   * Worst-case per-CAF bytes: {@code aload} (1) + {@code ldc} index (3) +
+   * {@code getstatic} (3) + {@code ldc} key (3) + {@code new} (3) + {@code dup}
+   * (1) + {@code aload_0} (1) + {@code getfield} (3) + {@code ldc} label (3) +
+   * {@code aaload} (1) + {@code invokespecial} (3) + {@code invokevirtual} (3) +
+   * {@code aastore} (1) = 29.
+   */
+  public static final int CAF_BYTES_PER_ENTRY_MAX = 29;
+
+  /**
+   * Worst-case {@code run} bytes per block: tableswitch slot (4) + dispatch
+   * ({@code aload_0}, {@code aload_2}, {@code invokevirtual}, {@code ireturn} =
+   * 6) = 10.
+   */
+  public static final int RUN_BYTES_PER_BLOCK_MAX = 10;
+
+  /**
+   * Backstop for shard helpers ({@code initInfos$k}/{@code fillCafs$k}):
+   * {@code SHARD_BLOCKS} x {@code INIT_BYTES_PER_BLOCK_MAX} = 60000, under
+   * {@link #METHOD_CODE_MAX} in the worst case (provable ceiling 2184 blocks;
+   * the 2000 operating point keeps ~5.5 KiB margin).
+   */
+  public static final int SHARD_CODE_MAX = 60000;
+
+  /** Stage-2 trigger (ADR 0012 §1 shard classes): pool entries above this refuse. */
+  public static final int POOL_SAFE = 60000;
+
+  /** Stage-2 trigger (ADR 0012 §1 shard classes): methods above this refuse. */
+  public static final int METHODS_SAFE = 60000;
+
+  /**
+   * Shard count for {@code blocks} entries at {@code shardBlocks} per shard:
+   * {@code max(1, ceil(blocks / shardBlocks))}. The empty module keeps one
+   * (trivial) shard so the no-shard fast path applies.
+   */
+  public static int shardCount(int blocks, int shardBlocks) {
+    if (blocks <= 0 || shardBlocks <= 0) {
+      return 1;
+    }
+    return Math.max(1, (blocks + shardBlocks - 1) / shardBlocks);
+  }
 
   /** JVMS §4.7.3 / §4.9: {@code Code_attribute.code_length} max. */
   public static final int METHOD_CODE_MAX = 65535;
@@ -60,6 +119,58 @@ public final class ClassLimits {
       String who = ownerPretty == null ? "<module>" : ownerPretty;
       throw new Codegen.Failure(
           who + ": method count " + methodCount + " exceeds METHODS_COUNT_MAX=" + METHODS_COUNT_MAX);
+    }
+  }
+
+  /**
+   * Refuse when a shard's worst-case estimate would exceed {@link #METHOD_CODE_MAX}.
+   * The estimate is {@code entries * bytesPerEntry + 64} (64 covers the method
+   * prologue/epilogue and dispatch header with margin). Aggregate check: callers
+   * pass a {@code null} owner so the diagnostic names {@code <module>} (never an
+   * unrelated last binding) and the failure stays ownerless, i.e. not F4-retried.
+   */
+  public static void requireShardEstimate(String ownerPretty, String what, int entries, int bytesPerEntry)
+      throws Codegen.Failure {
+    long estimate = (long) entries * bytesPerEntry + 64;
+    if (estimate > METHOD_CODE_MAX) {
+      String who = ownerPretty == null ? "<module>" : ownerPretty;
+      throw new Codegen.Failure(who + ": " + what + " worst-case estimate " + estimate
+          + " bytes (" + entries + " entries at " + bytesPerEntry + " B/entry) exceeds METHOD_CODE_MAX="
+          + METHOD_CODE_MAX);
+    }
+  }
+
+  /**
+   * Refuse when a measured shard helper ({@code initInfos$k}/{@code fillCafs$k})
+   * exceeds {@link #SHARD_CODE_MAX}. Backstop behind {@link #requireMethodCode}:
+   * helpers must fit 60 KiB, not merely the JVMS cap, so emission drift fails
+   * with an attributed diagnostic instead of a bare JDK throw.
+   */
+  public static void requireShardCode(String ownerPretty, String methodName, int codeBytes)
+      throws Codegen.Failure {
+    if (codeBytes > SHARD_CODE_MAX) {
+      String who = ownerPretty == null ? "<module>" : ownerPretty;
+      throw new Codegen.Failure(who + ": shard method " + methodName + " code length " + codeBytes
+          + " exceeds SHARD_CODE_MAX=" + SHARD_CODE_MAX);
+    }
+  }
+
+  /**
+   * Refuse when the class footprint crosses the Stage-2 trigger: pool entries
+   * above {@link #POOL_SAFE} or methods above {@link #METHODS_SAFE} need
+   * inter-class shard classes under ADR 0012 §1, which S1 does not emit. The
+   * diagnostic names Stage 2 so the refusal is actionable.
+   */
+  public static void requireStage1Footprint(String ownerPretty, int poolEntries, int methodCount)
+      throws Codegen.Failure {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    if (poolEntries > POOL_SAFE) {
+      throw new Codegen.Failure(who + ": constant pool size " + poolEntries + " exceeds POOL_SAFE=" + POOL_SAFE
+          + " (Stage 2: shard classes under ADR 0012 section 1)");
+    }
+    if (methodCount > METHODS_SAFE) {
+      throw new Codegen.Failure(who + ": method count " + methodCount + " exceeds METHODS_SAFE=" + METHODS_SAFE
+          + " (Stage 2: shard classes under ADR 0012 section 1)");
     }
   }
 }

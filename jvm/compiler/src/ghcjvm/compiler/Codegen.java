@@ -39,7 +39,10 @@ import ghcjvm.rts.Json;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.CodeModel;
 import java.lang.classfile.Label;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
@@ -50,6 +53,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -100,6 +104,9 @@ final class Codegen {
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
+  static final MethodTypeDesc MT_INIT_INFOS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
+  static final MethodTypeDesc MT_FILL_CAF = MethodTypeDesc.of(CD_void, CD_OBJECT_ARR);
+  static final MethodTypeDesc MT_RUN_RANGE = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
   static final MethodTypeDesc MT_INFO_BLOCK_WITH_FORMAL =
@@ -351,6 +358,7 @@ final class Codegen {
       ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
+      assertBuiltSizes(bytes);
       return bytes;
     } catch (IllegalArgumentException | IllegalStateException e) {
       throw new Failure(className + ": class emission failed: " + e.getMessage());
@@ -394,6 +402,16 @@ final class Codegen {
     if (!failures.isEmpty()) {
       throw new RuntimeException(failures.get(0));
     }
+    // The block list is final here (the index loop above ran to a fixpoint),
+    // so the shard plan below is exact. Aggregate checks stay ownerless (null
+    // owner): a mechanical size limit refuses the module, never an unrelated
+    // binding for F4 retry.
+    try {
+      checkShardPlan();
+    } catch (Failure f) {
+      throw new RuntimeException(new Failure(className + ": " + f.getMessage()));
+    }
+    emitShardHelpers(clb);
     constructor(clb);
     run(clb);
     clb.withMethodBody("info", MethodTypeDesc.of(CD_INFO, CD_int), ClassFile.ACC_PUBLIC, cb -> {
@@ -406,6 +424,14 @@ final class Codegen {
   }
 
   private void constructor(ClassBuilder clb) {
+    if (blocks.size() > ClassLimits.SHARD_BLOCKS) {
+      constructorSharded(clb);
+    } else {
+      constructorSingle(clb);
+    }
+  }
+
+  private void constructorSingle(ClassBuilder clb) {
     MethodTypeDesc mt = MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
     clb.withMethodBody("<init>", mt, ClassFile.ACC_PUBLIC, cb -> {
       cb.aload(0);
@@ -470,7 +496,130 @@ final class Codegen {
     });
   }
 
+  /**
+   * Sharded {@code <init>}: same signature and same {@code infos} contents as
+   * {@link #constructorSingle}, but the per-block fill runs in {@code initInfos$k}
+   * helpers and the CAF registrations in {@code fillCafs$k} helpers. Final
+   * fields are still assigned exactly once here; helpers only fill arrays
+   * passed as parameters, so the final-field freeze keeps today's guarantee.
+   */
+  private void constructorSharded(ClassBuilder clb) {
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
+    int shards = ClassLimits.shardCount(blocks.size(), ClassLimits.SHARD_BLOCKS);
+    List<List<Map.Entry<String, Integer>>> cafs = cafShards();
+    clb.withMethodBody("<init>", mt, ClassFile.ACC_PUBLIC, cb -> {
+      cb.aload(0);
+      cb.invokespecial(CD_CODE, "<init>", MethodTypeDesc.of(CD_void));
+      cb.aload(0);
+      cb.aload(1);
+      cb.putfield(thisClass, "imports", CD_INFO_ARR);
+      cb.aload(0);
+      cb.aload(2);
+      cb.putfield(thisClass, "statics", CD_OBJECT_ARR);
+      cb.aload(0);
+      cb.aload(3);
+      cb.putfield(thisClass, "cons", CD_INFO_ARR);
+      cb.ldc(blocks.size());
+      cb.anewarray(CD_INFO);
+      cb.astore(4);
+      for (int k = 0; k < shards; k++) {
+        cb.aload(0);
+        cb.aload(4);
+        cb.invokevirtual(thisClass, "initInfos$" + k, MT_INIT_INFOS);
+      }
+      cb.aload(0);
+      cb.aload(4);
+      cb.putfield(thisClass, "infos", CD_INFO_ARR);
+      // CAF statics: Linker left null; register Thunk via CafRegistry.RUNTIME.
+      for (int k = 0; k < shards; k++) {
+        if (cafs.get(k).isEmpty()) {
+          continue;
+        }
+        cb.aload(0);
+        cb.aload(2); // statics parameter
+        cb.invokevirtual(thisClass, "fillCafs$" + k, MT_FILL_CAF);
+      }
+      cb.return_();
+    });
+  }
+
+  /** Fills {@code infos} entries for blocks {@code [lo, hi)} (shard helper). */
+  private void initInfosShard(ClassBuilder clb, int shard, int lo, int hi) {
+    clb.withMethodBody("initInfos$" + shard, MT_INIT_INFOS, ClassFile.ACC_PRIVATE, cb -> {
+      for (int i = lo; i < hi; i++) {
+        BlockSpec b = blocks.get(i);
+        cb.aload(1); // infos array parameter
+        cb.ldc(b.label);
+        cb.aload(0);
+        cb.ldc(b.label);
+        cb.ldc(b.kind);
+        cb.ldc(b.name);
+        cb.ldc(b.wordArgs);
+        cb.ldc(b.refArgs);
+        cb.ldc(b.wordSlots);
+        cb.ldc(b.refSlots);
+        cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
+        cb.aastore();
+      }
+      cb.return_();
+    });
+  }
+
+  /** Registers the CAF entries assigned to one shard (shard helper). */
+  private void fillCafsShard(ClassBuilder clb, int shard, List<Map.Entry<String, Integer>> entries) {
+    clb.withMethodBody("fillCafs$" + shard, MT_FILL_CAF, ClassFile.ACC_PRIVATE, cb -> {
+      for (Map.Entry<String, Integer> e : entries) {
+        Integer index = statics.get(e.getKey());
+        if (index == null) {
+          continue;
+        }
+        cb.aload(1); // statics parameter
+        cb.ldc(index);
+        cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY);
+        cb.ldc(doc.module() + "." + e.getKey());
+        cb.new_(CD_THUNK);
+        cb.dup();
+        cb.aload(0);
+        cb.getfield(thisClass, "infos", CD_INFO_ARR);
+        cb.ldc(e.getValue());
+        cb.aaload();
+        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT);
+        cb.aastore();
+      }
+      cb.return_();
+    });
+  }
+
+  /**
+   * CAF entries per {@code <init>} shard, by the shard holding the entry's block
+   * label. Only entries with a statics slot emit code; empty shards emit no
+   * helper and no call. Label order is deterministic, so the partition is.
+   */
+  private List<List<Map.Entry<String, Integer>>> cafShards() {
+    int shards = ClassLimits.shardCount(blocks.size(), ClassLimits.SHARD_BLOCKS);
+    List<List<Map.Entry<String, Integer>>> out = new ArrayList<>();
+    for (int k = 0; k < shards; k++) {
+      out.add(new ArrayList<>());
+    }
+    for (Map.Entry<String, Integer> e : cafLabels.entrySet()) {
+      if (statics.get(e.getKey()) == null) {
+        continue;
+      }
+      out.get(e.getValue() / ClassLimits.SHARD_BLOCKS).add(e);
+    }
+    return out;
+  }
+
   private void run(ClassBuilder clb) {
+    if (blocks.size() > ClassLimits.RUN_SHARD_BLOCKS) {
+      runSharded(clb);
+    } else {
+      runSingle(clb);
+    }
+  }
+
+  private void runSingle(ClassBuilder clb) {
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
       Label bad = cb.newLabel();
@@ -501,6 +650,172 @@ final class Codegen {
       cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
       cb.ireturn();
     });
+  }
+
+  /**
+   * Sharded {@code run}: same signature, but an if-chain dispatcher over
+   * {@code runRange$k} helpers (S1 micro-decision for note Q3: an if-chain over
+   * absolute ranges, no quotient switch, no base subtraction). Reaching the
+   * last shard means the label is at/above its base; its tableswitch default
+   * faults for every label outside its range, so negative, past-end, and
+   * in-shard out-of-range labels all fault exactly like the single shape.
+   */
+  private void runSharded(ClassBuilder clb) {
+    int n = blocks.size();
+    int shards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
+      for (int k = 0; k < shards - 1; k++) {
+        Label next = cb.newLabel();
+        cb.iload(1);
+        cb.ldc((k + 1) * ClassLimits.RUN_SHARD_BLOCKS);
+        cb.if_icmpge(next);
+        cb.aload(0);
+        cb.iload(1);
+        cb.aload(2);
+        cb.invokevirtual(thisClass, "runRange$" + k, MT_RUN_RANGE);
+        cb.ireturn();
+        cb.labelBinding(next);
+      }
+      cb.aload(0);
+      cb.iload(1);
+      cb.aload(2);
+      cb.invokevirtual(thisClass, "runRange$" + (shards - 1), MT_RUN_RANGE);
+      cb.ireturn();
+    });
+  }
+
+  /** Dispatches labels in one shard's range (shard helper). */
+  private void runRangeShard(ClassBuilder clb, int shard, int lo, int hi) {
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    clb.withMethodBody("runRange$" + shard, mt, ClassFile.ACC_PRIVATE, cb -> {
+      Label bad = cb.newLabel();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (int i = lo; i < hi; i++) {
+        BlockSpec b = blocks.get(i);
+        Label l = cb.newLabel();
+        targets.add(l);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
+      }
+      cb.iload(1);
+      cb.tableswitch(blocks.get(lo).label, blocks.get(hi - 1).label, bad, cases);
+      for (int j = 0; j < targets.size(); j++) {
+        cb.labelBinding(targets.get(j));
+        cb.aload(0);
+        cb.aload(2);
+        cb.invokevirtual(thisClass, "b" + blocks.get(lo + j).label, MT_BLOCK);
+        cb.ireturn();
+      }
+      cb.labelBinding(bad);
+      cb.aload(2);
+      cb.ldc("no block with this label");
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.ireturn();
+    });
+  }
+
+  /** Emits the shard helpers for the final block list (no-shard fast path: none). */
+  private void emitShardHelpers(ClassBuilder clb) {
+    int n = blocks.size();
+    if (n > ClassLimits.SHARD_BLOCKS) {
+      int shards = ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS);
+      for (int k = 0; k < shards; k++) {
+        int lo = k * ClassLimits.SHARD_BLOCKS;
+        int hi = Math.min(lo + ClassLimits.SHARD_BLOCKS, n);
+        initInfosShard(clb, k, lo, hi);
+      }
+      List<List<Map.Entry<String, Integer>>> cafs = cafShards();
+      for (int k = 0; k < shards; k++) {
+        if (!cafs.get(k).isEmpty()) {
+          fillCafsShard(clb, k, cafs.get(k));
+        }
+      }
+    }
+    if (n > ClassLimits.RUN_SHARD_BLOCKS) {
+      int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
+      for (int k = 0; k < runShards; k++) {
+        int lo = k * ClassLimits.RUN_SHARD_BLOCKS;
+        int hi = Math.min(lo + ClassLimits.RUN_SHARD_BLOCKS, n);
+        runRangeShard(clb, k, lo, hi);
+      }
+    }
+  }
+
+  /**
+   * Worst-case estimate for every shard plus the exact method count, on the
+   * final block list. Refuses (ownerless) instead of emitting over the bound.
+   */
+  private void checkShardPlan() throws Failure {
+    int n = blocks.size();
+    int helpers = 0;
+    if (n > ClassLimits.SHARD_BLOCKS) {
+      int shards = ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS);
+      for (int k = 0; k < shards; k++) {
+        int lo = k * ClassLimits.SHARD_BLOCKS;
+        int entries = Math.min(lo + ClassLimits.SHARD_BLOCKS, n) - lo;
+        ClassLimits.requireShardEstimate(null, "initInfos$" + k, entries, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      }
+      helpers += shards;
+      for (List<Map.Entry<String, Integer>> shard : cafShards()) {
+        if (shard.isEmpty()) {
+          continue;
+        }
+        ClassLimits.requireShardEstimate(null, "fillCafs", shard.size(), ClassLimits.CAF_BYTES_PER_ENTRY_MAX);
+        helpers += 1;
+      }
+    }
+    if (n > ClassLimits.RUN_SHARD_BLOCKS) {
+      int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
+      for (int k = 0; k < runShards; k++) {
+        int lo = k * ClassLimits.RUN_SHARD_BLOCKS;
+        int entries = Math.min(lo + ClassLimits.RUN_SHARD_BLOCKS, n) - lo;
+        ClassLimits.requireShardEstimate(null, "runRange$" + k, entries, ClassLimits.RUN_BYTES_PER_BLOCK_MAX);
+      }
+      helpers += runShards;
+    }
+    ClassLimits.requireMethodCount(null, n + 3 + helpers);
+  }
+
+  /**
+   * Post-build assertion (fail-closed, not a refusal): measures every emitted
+   * method's {@code code_length} and applies the JVMS cap, the 60 KiB shard
+   * backstop for {@code initInfos$k}/{@code fillCafs$k} helpers, and the
+   * Stage-2 footprint trigger. Emission drift fails here with an attributed
+   * diagnostic instead of a bare JDK throw.
+   */
+  private void assertBuiltSizes(byte[] bytes) throws Failure {
+    try {
+      int methods = 0;
+      for (MethodModel method : ClassFile.of().parse(bytes).methods()) {
+        methods++;
+        String name = method.methodName().stringValue();
+        Optional<CodeModel> code = method.code();
+        if (code.isEmpty()) {
+          continue;
+        }
+        if (!(code.get() instanceof CodeAttribute attr)) {
+          throw new Failure(className + ": <module>: cannot measure code length of " + name);
+        }
+        int length = attr.codeLength();
+        try {
+          if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
+            ClassLimits.requireShardCode(null, name, length);
+          } else {
+            ClassLimits.requireMethodCode(null, length);
+          }
+        } catch (Failure f) {
+          throw new Failure(className + ": " + f.getMessage());
+        }
+      }
+      try {
+        ClassLimits.requireStage1Footprint(null, estimatePoolEntries(bytes), methods);
+      } catch (Failure f) {
+        throw new Failure(className + ": " + f.getMessage());
+      }
+    } catch (IllegalArgumentException e) {
+      throw new Failure(className + ": <module>: built class does not parse: " + e.getMessage());
+    }
   }
 
   private BlockSpec newBlock(int kind, String name) {
