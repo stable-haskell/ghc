@@ -83,7 +83,7 @@ kind.
 | `BoundThread` | `jvm/rts/src/ghcjvm/rts/BoundThread.java:1` | fibers in bound/foreign calls are externally wakeable roots (G-12.3) |
 | `Linker` statics | `jvm/rts/src/ghcjvm/rts/Linker.java:164` | `staticValues` (`:164`), `nullary` (`:165`), `Plan.statics` (`:62`, `:140`) are static/link-time closures — true roots (§2); plus the Goal 0026 RTS root file (`jvm/rts/rts-roots.json`) |
 | `CafRegistry` | `jvm/rts/src/ghcjvm/rts/CafRegistry.java:16` | strong map while 0012 keeps CAF liveness non-SRT (target-defined); code uses `ConcurrentHashMap` + `VarHandle` (`:21-30`), see the §5 CAF delta note |
-| `AsyncHarness` | `jvm/rts/src/ghcjvm/rts/AsyncHarness.java:21` | `all` (`:30`) + `lastRaised` (`:36`) are `ADMIN_ONLY` (append-only diagnosis, `:89`) |
+| `AsyncHarness` | `jvm/rts/src/ghcjvm/rts/AsyncHarness.java:22` | `all` (`:30`) + `lastRaised` (`:36`) are `ADMIN_ONLY` (append-only diagnosis, `:89`) |
 | `SparkPool.Spark` | `jvm/rts/src/ghcjvm/rts/SparkPool.java:20` | sparks are **weak** (F-C, native parity): a spark never keeps its `thunk` (`:21`) alive |
 | `ByteArray` / `Addr` / `NativeSegment` | `jvm/rts/src/ghcjvm/rts/ByteArray.java:1` | leaf/key kinds; a weak key may be a pinned/foreign buffer (e.g. `mallocForeignPtr` over `MutableByteArray#`) |
 | `DeviceWorker` | `jvm/rts/src/ghcjvm/rts/DeviceWorker.java:1` | lane queues are foreign-thread in-flight state, traced or drained at the safe point (G-6c) |
