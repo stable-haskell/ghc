@@ -16,6 +16,18 @@ whose root contains `jvm/`; only `jvm/compiler/src/**` paths).
 - `swap-infos-slots.patch` (M2, CS1-4): in the shared `emitBlockInfo`, the
   `wordSlots`/`refSlots` loads are swapped for both `Info` overloads.
   Killed by `shard: infos-equality` (emitter value probe).
+- `shard-helper-info-block.patch` (A, CS1-1): in `initInfosShard`, the
+  shared `emitBlockInfo` call becomes the old inline `Info.block` fill,
+  so sharded FUNCTION infos carry the lanes-sum default instead of the
+  explicit formal arity. Killed by `shard: formal-arity` and `shard:
+  infos-equality` (including the CSF-4 prefix and shard-1 checks):
+  `FAIL shard: formal-arity: sharded formal arity == unsharded: label
+  1: unsharded formal=2 sharded formal=1` (+ 4 more FAIL rows), rc=1.
+- `function-branch-nop.patch` (B2, CS1-2): one `nop` in the FUNCTION
+  branch of the shared `emitBlockInfo` only, so the FUNCTION fill
+  measures 34 B while THUNK stays 30 B. Killed ONLY by the derived
+  checks: `FAIL shard: derived-bound: FUNCTION fill measures 33 B:
+  delta=34` (+ bound-equality and backstop FAILs), rc=1.
 
 ## Replay (offline, timeout-wrapped; production tree untouched)
 

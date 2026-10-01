@@ -1,0 +1,11 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -547,6 +547,8 @@
+       // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
+       // formal arity; the lanes-sum default is test-only.
+       cb.ldc(b.formalArity);
++      // MUTANT B2 (CS1-2): one extra byte in the FUNCTION fill only.
++      cb.nop();
+       cb.ldc(b.wordSlots);
+       cb.ldc(b.refSlots);
+       cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);
