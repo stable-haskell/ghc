@@ -126,6 +126,7 @@ public final class CompilerAbiCheck {
     h1ExprWrite();
     failClosedZeroWidth();
     s1VoidArityProofs();
+    cs10FormalArityGate();
     return FAILURES.size();
   }
 
@@ -2492,6 +2493,69 @@ public final class CompilerAbiCheck {
           "unknown apply passes only zero-width arguments", "S1-VK: thE link refused");
     } catch (Throwable t) {
       check("S1-VK: void-arity compiler proofs", false, t.toString());
+    }
+  }
+
+  /**
+   * CS1-10 (ADR 0018 section 8, R-6): every emitted FUNCTION {@link Info}
+   * carries its explicit formal arity — never the silent {@code Info.block}
+   * lanes-sum default. {@code FCallee.f2} and {@code FVoidKeep.k} each declare
+   * a void formal, so formal (2) differs from the lanes sum (1): the CS1-1
+   * defect shape (sharded {@code initInfos} via {@code Info.block}) emits 1
+   * and goes red here. Closed world over both fixture modules, so the check
+   * holds regardless of the emitter shape (sharded or not).
+   */
+  private static void cs10FormalArityGate() {
+    // name -> [formalArity, wordArgs + refArgs]; fixture facts from
+    // fixtures/failclosed/{FCallee,FVoidKeep}.jstg.json.
+    Map<String, int[]> expected = new LinkedHashMap<>();
+    expected.put("FCallee.f", new int[] {1, 1});
+    expected.put("FCallee.fi", new int[] {1, 1});
+    expected.put("FCallee.f2", new int[] {2, 1});
+    expected.put("FVoidKeep.k", new int[] {2, 1});
+    expected.put("FVoidKeep.ek", new int[] {1, 1});
+    try {
+      Map<String, byte[]> jarFiles =
+          compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "cs1-10-");
+      Linker linker = new Linker(jarFiles);
+      List<Info> entries = List.of(
+          linker.link("FCallee", "fi", 1, List.of("int"), List.of("int")),
+          linker.link("FVoidKeep", "ek", 1, List.of("int"), List.of("int")));
+      // Defect-shape control: the Info.block lanes-sum default under-counts
+      // f2/k (1, not 2), so the equality checks below discriminate.
+      Info defect = Info.block(entries.get(0).code, 0, Abi.FUNCTION, "FCallee.f2", 0, 1, 0, 0);
+      check("CS1-10: Info.block default under-counts the void formal (control)",
+          defect.formalArity == 1, "formal=" + defect.formalArity);
+      Map<String, Info> seen = new LinkedHashMap<>();
+      for (Info entry : entries) {
+        Field infosField = entry.code.getClass().getDeclaredField("infos");
+        infosField.setAccessible(true);
+        for (Info i : (Info[]) infosField.get(entry.code)) {
+          if (i.kind != Abi.FUNCTION) {
+            continue;
+          }
+          check("CS1-10: FUNCTION " + i.name + " is an expected top-level block",
+              expected.containsKey(i.name) && !seen.containsKey(i.name), "name=" + i.name);
+          seen.put(i.name, i);
+        }
+      }
+      check("CS1-10: every expected FUNCTION block emitted",
+          seen.keySet().equals(expected.keySet()),
+          "seen=" + seen.keySet() + " expected=" + expected.keySet());
+      for (Map.Entry<String, int[]> e : expected.entrySet()) {
+        Info i = seen.get(e.getKey());
+        if (i == null) {
+          continue;
+        }
+        int lanes = i.wordArgs + i.refArgs;
+        check("CS1-10: " + e.getKey() + " lanes sum pins the discrimination",
+            lanes == e.getValue()[1], "lanes=" + lanes);
+        check("CS1-10: " + e.getKey() + " formal arity is explicit",
+            i.formalArity == e.getValue()[0],
+            "formal=" + i.formalArity + " expected=" + e.getValue()[0]);
+      }
+    } catch (Throwable t) {
+      check("CS1-10: formal-arity gate", false, t.toString());
     }
   }
 
