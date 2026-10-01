@@ -7446,8 +7446,8 @@
     },
     {
       "path": "nix/ghc-internal-artefact.nix",
-      "bytes": 8965,
-      "sha256": "266caa9a2943ada9d3eccf668daeb2d8c97723198ad0b2046ead700bb7ec8b7a"
+      "bytes": 8967,
+      "sha256": "7023097d67d97ff9574c5140dbe73200db20e61b59e9fe0b7e47a62163265b0f"
     },
     {
       "path": "nix/ghc-jvm-frontend.nix",

@@ -64,8 +64,8 @@
 #     ./nix/ghc-internal-artefact.nix { ghcPin = ghc-src.rev; inherit ghc-src; ... };
 #
 # Budget (re-measured 2026-10-01 at batch-5b close, aarch64-darwin, nix
-# 2.35.2, two offline from-scratch builds, NX-CLOSEOUT run 3): wall builds +
-# hashing=3344.6s peak_rss_child_bytes=205225984
+# 2.35.2, two offline from-scratch builds, NX-CLOSEOUT run 3):
+# wall=3344.6s (builds + hashing) peak_rss_child_bytes=205225984
 # output_bytes=116397449 (files=269) nar=sha256-5MSi4VrHz2YWxjM5ZIwyIrEItsuRuJzKMcVMMIK4SKU=
 # store path /nix/store/q1zsnaa0gl1dc6ihl264sj9mmz35w59y-ghc-internal-artefact-0.2
 # (both builds) tree=a0794d063f6001dc08fde731c8533d4de601afe2adcfbf5451b071f749ae7585.
