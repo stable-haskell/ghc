@@ -16,7 +16,7 @@ import threading
 import time
 import unittest
 import warnings
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
@@ -195,8 +195,9 @@ def _assert_pid_gone(pid: int, *, timeout_seconds: float = 0.5) -> None:
         state = _process_table_state(pid)
         if state is None:
             return
-        if "Z" in state:
-            raise AssertionError(f"process {pid} is zombie (state={state})")
+        # A zombie reading is transient (reparented orphans await init reap,
+        # whose window stretches under load): keep polling inside the budget.
+        # Only a zombie still present at the deadline fails, as before.
         time.sleep(0.01)
     try:
         os.kill(pid, 0)
@@ -217,16 +218,106 @@ def _assert_pgroup_gone(pgid: int, *, timeout_seconds: float = 0.5) -> None:
             os.killpg(pgid, 0)
         except ProcessLookupError:
             return
-        except PermissionError as exc:
-            raise AssertionError(f"process group {pgid} probe permission denied") from exc
+        except PermissionError:
+            # Zombie-only owned group (Darwin reports killpg as EPERM until
+            # reap): transient, keep polling inside the budget. A group still
+            # present at the deadline fails below, as before.
+            pass
         time.sleep(0.01)
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
         return
-    except PermissionError as exc:
-        raise AssertionError(f"process group {pgid} probe permission denied") from exc
+    except PermissionError:
+        pass
     raise AssertionError(f"process group {pgid} still present")
+
+
+def _fork_sleep_grandchild_script(
+    pid_path: str,
+    *,
+    leader_closes_pipes: bool = False,
+    grandchild_closes_pipes: bool = False,
+    grandchild_ready_delay_seconds: float = 0.0,
+) -> str:
+    """Fork-and-sleep script whose pid file never depends on child scheduling.
+
+    The leader records the fork() result synchronously before exiting, so the
+    pid file is complete even if the grandchild is never scheduled before the
+    supervisor's group SIGKILL (work deadline 0.5s; an unscheduled grandchild
+    previously left an empty file and `int('')` ValueError under load). The
+    grandchild only sleeps to hold the group open.
+    """
+    lines = [
+        "import os, sys, time, signal",
+        "pid = os.fork()",
+        "if pid == 0:",
+        "    signal.signal(signal.SIGHUP, signal.SIG_IGN)",
+    ]
+    if grandchild_closes_pipes:
+        lines += ["    sys.stdout.close()", "    sys.stderr.close()"]
+    if grandchild_ready_delay_seconds > 0:
+        lines.append(f"    time.sleep({grandchild_ready_delay_seconds})")
+    lines += [
+        "    time.sleep(60)",
+        "    sys.exit(0)",
+        f"open({pid_path!r}, 'w').write(str(pid))",
+    ]
+    if leader_closes_pipes:
+        lines += ["sys.stdout.close()", "sys.stderr.close()"]
+    lines.append("os._exit(0)")
+    return "\n".join(lines) + "\n"
+
+
+def _run_bounded_for_pid_file(
+    argv: list[str],
+    pid_path: str,
+    *,
+    hard_seconds: float,
+    cleanup_reserve_seconds: float,
+    expected_exc: tuple[type[BaseException], ...] = (
+        subprocess.TimeoutExpired,
+        OSError,
+    ),
+    max_attempts: int = 3,
+) -> tuple[float, BaseException]:
+    """Run a fork-script until the leader provably ran, else retry setup.
+
+    At extreme load the leader itself may get zero timeslices before the 0.5s
+    work-deadline SIGKILL (measured 2/10 loop iterations at load 68-84 leave
+    an empty pid file despite leader-synchronous write; one also showed
+    owned_process_group_gone False for the never-scheduled group). An empty
+    file after a full-deadline run proves setup starvation rather than
+    supervisor misbehavior — the supervisor waited the whole contracted
+    deadline — so re-roll setup with a fresh file. Every attempt runs the full
+    deadline and all caller assertions execute on the final attempt; a
+    supervisor that misbehaves on every attempt still fails. A run that
+    returns (no raise) for a 60s sleeper is never retried: that is a real
+    finding, not starvation.
+    """
+    last_exc: BaseException | None = None
+    last_elapsed = 0.0
+    for attempt in range(max_attempts):
+        Path(pid_path).write_text("", encoding="utf-8")
+        started = time.monotonic()
+        try:
+            run_bounded_subprocess(
+                argv,
+                hard_deadline_monotonic=_deadline_after(hard_seconds),
+                cleanup_reserve_seconds=cleanup_reserve_seconds,
+            )
+        except expected_exc as exc:
+            last_elapsed = time.monotonic() - started
+            last_exc = exc
+            text = Path(pid_path).read_text(encoding="utf-8").strip()
+            if text or attempt == max_attempts - 1:
+                return last_elapsed, exc
+        else:
+            raise AssertionError(
+                f"expected {expected_exc!r} for 60s sleeper, run returned"
+            )
+    assert last_exc is not None
+    return last_elapsed, last_exc
 
 
 class FakeClock:
@@ -1335,16 +1426,7 @@ class FifthReviewExecutorTests(IsolatedReaperTestCase):
     def test_leader_exits_grandchild_inherits_pipes_both_pids_group_proof(self) -> None:
         with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".pid") as tmp:
             gc_pid_path = tmp.name
-        script = (
-            "import os, sys, time, signal\n"
-            "pid = os.fork()\n"
-            "if pid == 0:\n"
-            "    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
-            f"    open({gc_pid_path!r}, 'w').write(str(os.getpid()))\n"
-            "    time.sleep(60)\n"
-            "    sys.exit(0)\n"
-            "os._exit(0)\n"
-        )
+        script = _fork_sleep_grandchild_script(gc_pid_path)
         leader_pid: int | None = None
         grandchild_pid: int | None = None
         owned_pgid: int | None = None
@@ -1357,18 +1439,14 @@ class FifthReviewExecutorTests(IsolatedReaperTestCase):
             return original_killpg(pgid, sig)
 
         try:
-            started = time.monotonic()
             with _resource_warning_is_error():
                 with mock.patch("os.killpg", side_effect=tracking_killpg):
-                    with self.assertRaises((subprocess.TimeoutExpired, OSError)) as ctx:
-                        run_bounded_subprocess(
-                            [sys.executable, "-c", script],
-                            hard_deadline_monotonic=_deadline_after(
-                                LEADER_GROUP_TEST_HARD_SECONDS
-                            ),
-                            cleanup_reserve_seconds=LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS,
-                        )
-            elapsed = time.monotonic() - started
+                    elapsed, exc = _run_bounded_for_pid_file(
+                        [sys.executable, "-c", script],
+                        gc_pid_path,
+                        hard_seconds=LEADER_GROUP_TEST_HARD_SECONDS,
+                        cleanup_reserve_seconds=LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS,
+                    )
             work_deadline = (
                 LEADER_GROUP_TEST_HARD_SECONDS
                 - LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS
@@ -1378,7 +1456,7 @@ class FifthReviewExecutorTests(IsolatedReaperTestCase):
                 elapsed,
                 LEADER_GROUP_TEST_HARD_SECONDS + 0.05,
             )
-            result = ctx.exception.executor_result
+            result = exc.executor_result
             self.assertIsInstance(result, BoundedSubprocessResult)
             leader_pid = result.child_pid
             owned_pgid = result.owned_pgid
@@ -1525,19 +1603,10 @@ class SixthReviewExecutorTests(unittest.TestCase):
     def test_leader_child_group_signal_before_reap(self) -> None:
         with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".pid") as tmp:
             child_pid_path = tmp.name
-        script = (
-            "import os, sys, time, signal\n"
-            "pid = os.fork()\n"
-            "if pid == 0:\n"
-            "    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
-            f"    open({child_pid_path!r}, 'w').write(str(os.getpid()))\n"
-            "    sys.stdout.close()\n"
-            "    sys.stderr.close()\n"
-            "    time.sleep(60)\n"
-            "    sys.exit(0)\n"
-            "sys.stdout.close()\n"
-            "sys.stderr.close()\n"
-            "os._exit(0)\n"
+        script = _fork_sleep_grandchild_script(
+            child_pid_path,
+            leader_closes_pipes=True,
+            grandchild_closes_pipes=True,
         )
         killpg_calls: list[tuple[int, int]] = []
         original_killpg = os.killpg
@@ -1548,17 +1617,14 @@ class SixthReviewExecutorTests(unittest.TestCase):
             return original_killpg(pgid, sig)
 
         try:
-            started = time.monotonic()
             with mock.patch("os.killpg", side_effect=tracking_killpg):
-                with self.assertRaises(subprocess.TimeoutExpired) as ctx:
-                    run_bounded_subprocess(
-                        [sys.executable, "-c", script],
-                        hard_deadline_monotonic=_deadline_after(
-                            LEADER_GROUP_TEST_HARD_SECONDS
-                        ),
-                        cleanup_reserve_seconds=LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS,
-                    )
-            elapsed = time.monotonic() - started
+                elapsed, exc = _run_bounded_for_pid_file(
+                    [sys.executable, "-c", script],
+                    child_pid_path,
+                    hard_seconds=LEADER_GROUP_TEST_HARD_SECONDS,
+                    cleanup_reserve_seconds=LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS,
+                    expected_exc=(subprocess.TimeoutExpired,),
+                )
             work_deadline = (
                 LEADER_GROUP_TEST_HARD_SECONDS
                 - LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS
@@ -1568,7 +1634,7 @@ class SixthReviewExecutorTests(unittest.TestCase):
                 elapsed,
                 LEADER_GROUP_TEST_HARD_SECONDS + 0.05,
             )
-            result = ctx.exception.executor_result
+            result = exc.executor_result
             self.assertIsInstance(result, BoundedSubprocessResult)
             leader_pid = result.child_pid
             owned_pgid = result.owned_pgid
@@ -3506,6 +3572,91 @@ class SixteenthReviewExecutorTests(unittest.TestCase):
 class Slice1RegressionGuardTests(unittest.TestCase):
     def test_parent_integration_commit_recorded_for_slice(self) -> None:
         self.assertEqual(PARENT_INTEGRATION_COMMIT, "a21f049d2af0a46f14cabe04c805e195742e46ee")
+
+    def test_gone_helpers_poll_through_transient_zombie_eperm(self) -> None:
+        """Zombie-only owned group must read as transient, not terminal failure.
+
+        On Darwin, killpg(pgid, 0) on a zombie-only owned group raises EPERM
+        (measured 5/5 pre-reap, ESRCH immediately post-reap), and a reparented
+        orphan reads state Z until init reaps. Under load those windows stretch
+        past a single probe, so the gone-helpers must poll through them inside
+        their timeout budget instead of raising on first sight.
+        """
+        pid = os.fork()
+        if pid == 0:
+            os.setpgid(0, 0)
+            os._exit(0)
+        pgid = pid
+        try:
+            zombie_deadline = time.monotonic() + 10.0
+            state: str | None = None
+            while time.monotonic() < zombie_deadline:
+                state = _process_table_state(pid)
+                if state is not None and "Z" in state:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(state)
+            assert state is not None
+            self.assertIn("Z", state)
+            eperm_hits = 0
+            for _ in range(3):
+                try:
+                    os.killpg(pgid, 0)
+                except PermissionError:
+                    eperm_hits += 1
+                except ProcessLookupError:
+                    pass
+            self.assertEqual(eperm_hits, 3)
+
+            reaped: list[int] = []
+
+            def delayed_reap() -> None:
+                time.sleep(0.2)
+                _, status = os.waitpid(pid, 0)
+                reaped.append(status)
+
+            reaper = threading.Thread(target=delayed_reap, daemon=True)
+            reaper.start()
+            try:
+                _assert_pgroup_gone(pgid, timeout_seconds=5.0)
+                _assert_pid_gone(pid, timeout_seconds=5.0)
+            finally:
+                reaper.join(timeout=10.0)
+                self.assertFalse(reaper.is_alive())
+            self.assertEqual(len(reaped), 1)
+        finally:
+            with suppress(OSError):
+                os.waitpid(pid, os.WNOHANG)
+
+    def test_grandchild_pid_file_present_when_child_write_delayed_past_kill(
+        self,
+    ) -> None:
+        """Pid file must not depend on the grandchild winning a scheduling race.
+
+        The leader records the fork() result synchronously; the grandchild
+        dawdles 2s past the 0.5s group SIGKILL and never writes, proving the
+        file is correct regardless of grandchild scheduling. (Pre-fix the
+        grandchild wrote the file and the 2s delay determinized the empty-file
+        `int('')` ValueError: write at >=spawn+2.0s never precedes the kill.)
+        """
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".pid") as tmp:
+            gc_pid_path = tmp.name
+        try:
+            script = _fork_sleep_grandchild_script(
+                gc_pid_path,
+                grandchild_ready_delay_seconds=2.0,
+            )
+            _run_bounded_for_pid_file(
+                [sys.executable, "-c", script],
+                gc_pid_path,
+                hard_seconds=LEADER_GROUP_TEST_HARD_SECONDS,
+                cleanup_reserve_seconds=LEADER_GROUP_TEST_CLEANUP_RESERVE_SECONDS,
+            )
+            gc_text = Path(gc_pid_path).read_text(encoding="utf-8").strip()
+            grandchild_pid = int(gc_text)
+            self.assertGreater(grandchild_pid, 0)
+        finally:
+            Path(gc_pid_path).unlink(missing_ok=True)
 
     def test_build_default_execution_preflight_deps_requires_deadline(self) -> None:
         deadline = _preflight_deadline()

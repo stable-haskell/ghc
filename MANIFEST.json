@@ -30572,7 +30572,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json",
       "bytes": 5495,
-      "sha256": "937c3c6c25d70518e63663a680a4c18339e56080ad9a91f5ef72d2c4b0c272d8"
+      "sha256": "aa3c3c1d660993e496a60672c5be0b43aa96ef9e4af5732cc6892f7322dded21"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-pre-launch-deny.json",
@@ -30717,7 +30717,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/protected-slice1-binding.json",
       "bytes": 270,
-      "sha256": "6e9afd6731d1f2c414801502cc2b0b49e07a191737e24898297d4a530a895ffa"
+      "sha256": "cc3d78311bf9646cfad8fb3f5545b415f319004444f34692833edba7d6eee19a"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/resource-envelope-binding.json",
@@ -60692,7 +60692,7 @@
     {
       "path": "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py",
       "bytes": 19105,
-      "sha256": "f3abd985bb3c244a7129a755fae8f1d057620581dad0610eac9ad5e392198e10"
+      "sha256": "e547cd5a3ae39050e97cbf85651b37fe54fccc9f12020abf1464b08effa633ad"
     },
     {
       "path": "tests/provenance/test_d9c_attribution_pid_token_demotion.py",
@@ -60712,12 +60712,12 @@
     {
       "path": "tests/provenance/test_d9c_clearance_prep_105_75_180.py",
       "bytes": 8629,
-      "sha256": "75d1ec9c911d0fdec21bd37e5cd73ca2d2a73e42f871654deee15abb8a77eaef"
+      "sha256": "94e5431be6205218bea6adcad870eb8a2ce730cb10929a46fa50d2e9f669b6cb"
     },
     {
       "path": "tests/provenance/test_d9c_first_poll_unavailable_race_171500Z.py",
       "bytes": 11282,
-      "sha256": "eff7c1e1c613ed792770a8b5221d983bb976d61373debb8fdd401ee649c995ab"
+      "sha256": "eb269d2536d7d050049d391fb77131a2cf5b87c6a584a724f50b3edd91cfd111"
     },
     {
       "path": "tests/provenance/test_d9c_live_attribution_probe_design.py",
@@ -60767,12 +60767,12 @@
     {
       "path": "tests/provenance/test_d9c_one_shot_execution_clearance.py",
       "bytes": 32165,
-      "sha256": "f0f1573fea76368f40d5bce0b0fbc9580cda52f42032ba063009fe37cbf7ea32"
+      "sha256": "f7040e9aae9feac20fe9b11dd95b93666a8c9fc2d174336df76470b60b38715e"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py",
-      "bytes": 140314,
-      "sha256": "a311cd44d4ffbc00741779c40840403483c236ab99525eda9e45c4812389fa3e"
+      "bytes": 146329,
+      "sha256": "50f446b80454bef2b92379507ba538f39c8f074d8b4dc2d1b05ab36cecf383e9"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py",
@@ -60781,8 +60781,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 243174,
-      "sha256": "e77a34c9a04dc6448385ef1bb9fd60aeafea5b620a708e20a8c22dd2d8435272"
+      "bytes": 253059,
+      "sha256": "9cca2a5dfb6898f93adc00cee76073bde0fbd8e60c307f56f5d0a2a7ef357dd7"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",
@@ -60792,7 +60792,7 @@
     {
       "path": "tests/provenance/test_d9c_p0_slice4_daemon_tree_disappearance.py",
       "bytes": 18305,
-      "sha256": "a9a5f37c17b4150af3fc3777f15b88cace7781ae8ac3ac7106113a1937369f8f"
+      "sha256": "f6124575929283792a245078bd8fbd34faab435bf48d6b62139519b71a1d42f4"
     },
     {
       "path": "tests/provenance/test_d9c_preflight_deadline_monotonic_portability_054000Z.py",

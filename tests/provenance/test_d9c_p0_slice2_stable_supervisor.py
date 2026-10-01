@@ -142,8 +142,9 @@ def _assert_pid_gone(pid: int, *, timeout_seconds: float = 0.5) -> None:
         state = _process_table_state(pid)
         if state is None:
             return
-        if "Z" in state:
-            raise AssertionError(f"process {pid} is zombie (state={state})")
+        # A zombie reading is transient (reparented orphans await init reap,
+        # whose window stretches under load): keep polling inside the budget.
+        # Only a zombie still present at the deadline fails, as before.
         time.sleep(0.01)
     try:
         os.kill(pid, 0)
@@ -182,15 +183,18 @@ def _assert_pgroup_gone(pgid: int, *, timeout_seconds: float = 0.5) -> None:
             os.killpg(pgid, 0)
         except ProcessLookupError:
             return
-        except PermissionError as exc:
-            raise AssertionError(f"process group {pgid} probe permission denied") from exc
+        except PermissionError:
+            # Zombie-only owned group (Darwin reports killpg as EPERM until
+            # reap): transient, keep polling inside the budget. A group still
+            # present at the deadline fails below, as before.
+            pass
         time.sleep(0.01)
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
         return
-    except PermissionError as exc:
-        raise AssertionError(f"process group {pgid} probe permission denied") from exc
+    except PermissionError:
+        pass
     raise AssertionError(f"process group {pgid} still present")
 
 
@@ -324,6 +328,43 @@ def _kill_owned_child_group_for_cleanup(child: subprocess.Popen[bytes]) -> None:
         os.killpg(budget_mod.verify_owned_session(child.pid), signal.SIGKILL)
 
 
+def _retain_exact_proc_until(
+    reaper: object,
+    proc: subprocess.Popen[bytes],
+    slot: object,
+    *,
+    timeout_seconds: float = 10.0,
+    poll_seconds: float = 0.01,
+) -> int:
+    """Retry exact-proc retention through transient daemon sole-wait claims.
+
+    The autonomous reaper holds sole_wait_claimed (without wait_invoked) for
+    up to 0.25s per drain cycle on a live child (~83% duty), during which
+    retain_incomplete refuses even the exact proc (probe: 15/20 single-shot
+    refusals, always that bit). Claims always release via the bounded clamped
+    wait, so a bounded retry converges; returns attempts on success and raises
+    past the deadline. Foreign-proc refusal stays single-shot by design: exact
+    mismatch refuses claim-independently.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    attempts = 0
+    while True:
+        attempts += 1
+        if reaper.retain_incomplete(  # type: ignore[attr-defined]
+            proc,
+            owned_pgid=None,
+            slot=slot,
+            monotonic_now=time.monotonic,
+        ):
+            return attempts
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"exact-proc retain_incomplete refused for {timeout_seconds}s "
+                f"({attempts} attempts; daemon claim never released?)"
+            )
+        time.sleep(poll_seconds)
+
+
 def _run_stable(
     argv: list[str],
     tmp_path: Path,
@@ -336,6 +377,7 @@ def _run_stable(
     on_child_started=None,
     max_log_bytes: int = 1024 * 1024,
     session_identity_verifier=None,
+    settle_real_seconds: float = 0.0,
 ) -> SupervisorResult:
     stdout_path = tmp_path / "out.log"
     stderr_path = tmp_path / "err.log"
@@ -343,7 +385,21 @@ def _run_stable(
         process_cap_observer = lambda _pid: ProcessCapSample(count=1)
     t0 = 0.0 if clock is not None else time.monotonic()
     monotonic_now = clock if clock is not None else time.monotonic
-    sleeper = (lambda seconds: clock.advance(max(seconds, 0.01))) if clock is not None else None
+    if clock is None:
+        sleeper = None
+    elif settle_real_seconds > 0:
+        # Fake sleep with bounded real settle: logical deadlines still run
+        # on the fake clock, but each logical wait also yields bounded real
+        # time so kernel state (signal delivery, kqueue NOTE_EXIT, pgrp
+        # teardown, whose post-reap killpg EPERM windows measure up to
+        # ~400ms) can settle between probes. Default 0 preserves the
+        # zero-real-time behavior for deadline-logic tests.
+        def sleeper(seconds: float) -> None:
+            assert clock is not None
+            clock.advance(max(seconds, 0.01))
+            time.sleep(min(max(seconds, 0.0), settle_real_seconds))
+    else:
+        sleeper = lambda seconds: clock.advance(max(seconds, 0.01))
     launch_started = t0 if clock is not None else None
     return run_supervised_d9c_stable(
         argv,
@@ -917,9 +973,14 @@ class StableSupervisorLeaderExitIntegrationTests(unittest.TestCase):
 
 class StableSupervisorTermThenKillTests(unittest.TestCase):
     def test_term_ignored_then_kill_on_trap_sigterm_script(self) -> None:
+        # The child reports handler-ready only after installing SIG_IGN;
+        # the observer forces the work deadline only after that marker,
+        # so SIGTERM provably lands on an ignoring child (D9C-SUPERVISOR-FLAKE-FIX).
         script = (
-            "import signal, time\n"
+            "import signal, sys, time\n"
+            "from pathlib import Path\n"
             "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "Path(sys.argv[1]).write_text('handler-ready', encoding='utf-8')\n"
             "time.sleep(60)\n"
         )
         killpg_calls: list[tuple[int, int]] = []
@@ -932,17 +993,24 @@ class StableSupervisorTermThenKillTests(unittest.TestCase):
 
         clock = FakeClock(0.0)
 
-        def force_work_deadline(_pid: int) -> ProcessCapSample:
-            clock.advance(106.0)
-            return ProcessCapSample(count=1)
-
         with tempfile.TemporaryDirectory() as tmp:
+            marker_path = Path(tmp) / "handler-ready"
+
+            def force_work_deadline(_pid: int) -> ProcessCapSample:
+                _wait_for_readiness_marker(
+                    marker_path,
+                    deadline_monotonic=time.monotonic() + 15.0,
+                )
+                clock.advance(106.0)
+                return ProcessCapSample(count=1)
+
             with mock.patch("os.killpg", side_effect=tracking_killpg):
                 result = _run_stable(
-                    [sys.executable, "-c", script],
+                    [sys.executable, "-c", script, str(marker_path)],
                     Path(tmp),
                     clock=clock,
                     process_cap_observer=force_work_deadline,
+                    settle_real_seconds=0.01,
                 )
         owned_pgid = result.owned_pgid
         self.assertIsNotNone(owned_pgid)
@@ -959,7 +1027,50 @@ class StableSupervisorTermThenKillTests(unittest.TestCase):
             killpg_calls.index(kill_calls[0]),
         )
         self.assertIs(result.client_cleanup, True)
+        # -SIGKILL proves SIGTERM was ignored and SIGKILL did the killing.
+        self.assertEqual(result.exit_code, -signal.SIGKILL)
         _assert_pgroup_gone(owned_pgid)
+
+    def test_term_kill_path_requires_handler_ready_before_work_deadline(self) -> None:
+        """Regression test (D9C-SUPERVISOR-FLAKE-FIX).
+
+        Committed failing-first with a 3s-slow child and an instant
+        observer (exit was -SIGTERM: SIGTERM landed before SIG_IGN was
+        installed). Fixed form: the child reports handler-ready after
+        installing SIG_IGN and the observer forces the work deadline only
+        then, so SIGTERM is provably ignored and SIGKILL does the killing.
+        """
+        script = (
+            "import signal, sys, time\n"
+            "from pathlib import Path\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "Path(sys.argv[1]).write_text('handler-ready', encoding='utf-8')\n"
+            "time.sleep(60)\n"
+        )
+        clock = FakeClock(0.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker_path = Path(tmp) / "handler-ready"
+
+            def force_work_deadline(_pid: int) -> ProcessCapSample:
+                _wait_for_readiness_marker(
+                    marker_path,
+                    deadline_monotonic=time.monotonic() + 15.0,
+                )
+                clock.advance(106.0)
+                return ProcessCapSample(count=1)
+
+            result = _run_stable(
+                [sys.executable, "-c", script, str(marker_path)],
+                Path(tmp),
+                clock=clock,
+                process_cap_observer=force_work_deadline,
+                settle_real_seconds=0.01,
+            )
+        self.assertEqual(result.exit_code, -signal.SIGKILL)
+        self.assertIs(result.client_cleanup, True)
+        assert result.owned_pgid is not None
+        _assert_pgroup_gone(result.owned_pgid)
 
 
 class StableSupervisorExitStatusTests(unittest.TestCase):
@@ -4583,14 +4694,11 @@ class NinthAdversarialRemediationTests(unittest.TestCase):
                         monotonic_now=time.monotonic,
                     )
                 )
-                self.assertTrue(
-                    budget_mod._REAPER.retain_incomplete(
-                        proc,
-                        owned_pgid=None,
-                        slot=slot,  # type: ignore[arg-type]
-                        monotonic_now=time.monotonic,
-                    )
-                )
+                # Exact-proc retain retries through the daemon's transient
+                # sole-wait claims (single-shot loses ~83% duty standalone).
+                attempts = _retain_exact_proc_until(budget_mod._REAPER, proc, slot)
+                self.assertGreaterEqual(attempts, 1)
+                self.assertIs(getattr(slot, "proc", None), proc)
             finally:
                 with suppress(subprocess.TimeoutExpired):
                     unrelated.wait(timeout=2)
@@ -4604,6 +4712,107 @@ class NinthAdversarialRemediationTests(unittest.TestCase):
                         os.killpg(pgid, signal.SIGKILL)
                     with suppress(subprocess.TimeoutExpired):
                         proc.wait(timeout=2)
+                _cleanup_global_reaper_test_slot(slot)
+            self.assertEqual(owned_client_reaper_active_count(), 0)
+
+    def test_retain_exact_proc_absorbs_transient_daemon_claim(self) -> None:
+        """Exact-proc retain must survive a daemon-held sole-wait claim.
+
+        Failing-first: the autonomous reaper holds sole_wait_claimed (without
+        wait_invoked) for up to 0.25s per drain cycle on a live child (~83%
+        duty), during which single-shot retain_incomplete refuses even the
+        exact proc (standalone probe: 15/20 refusals, always that bit).
+        Parking the daemon in its sole-wait barrier holds the exact refusal
+        bit deterministically; the bounded retry below rides through the held
+        claim once a timer releases the daemon (0.5s hold vs 10s budget).
+        """
+        import d9c_subprocess_budget as budget_mod
+        from d9c_supervision_timeline import D9cSupervisionTimeline
+
+        timeline = D9cSupervisionTimeline.from_t0(time.monotonic())
+        original_exc = subprocess.SubprocessError("owned session verification failed")
+        slot_ref: list[object] = []
+        daemon_parked = threading.Event()
+        release_daemon = threading.Event()
+
+        def capture_reserve(*args, **kwargs):
+            slot = budget_mod.reserve_owned_client_reaper_slot(*args, **kwargs)
+            slot_ref.append(slot)
+            return slot
+
+        def daemon_sole_wait_barrier() -> None:
+            daemon_parked.set()
+            if not release_daemon.wait(timeout=30.0):
+                raise TimeoutError("daemon sole-wait barrier release timed out")
+
+        set_owned_client_daemon_sole_wait_barrier(daemon_sole_wait_barrier)
+        try:
+            with mock.patch(
+                "owned_process_group_lease.verify_owned_session",
+                side_effect=original_exc,
+            ):
+                with mock.patch(
+                    "owned_process_group_lease.reserve_owned_client_reaper_slot",
+                    side_effect=capture_reserve,
+                ):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        out_path = Path(tmp) / "out.log"
+                        err_path = Path(tmp) / "err.log"
+                        with out_path.open("wb") as out_f, err_path.open("wb") as err_f:
+                            with self.assertRaises(subprocess.SubprocessError):
+                                OwnedProcessGroupLease.launch(
+                                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                                    Path(tmp),
+                                    _stable_env(),
+                                    out_f,
+                                    err_f,
+                                    timeline=timeline,
+                                    monotonic_now=time.monotonic,
+                                    sleeper=time.sleep,
+                                    admission_deadline_monotonic=time.monotonic() + 10.0,
+                                )
+            self.assertEqual(len(slot_ref), 1)
+            slot = slot_ref[0]
+            proc = getattr(slot, "proc", None)
+            self.assertIsNotNone(proc)
+            assert proc is not None
+            self.assertTrue(
+                daemon_parked.wait(timeout=10.0),
+                "daemon never entered sole-wait barrier for the retained slot",
+            )
+            claim_deadline = time.monotonic() + 10.0
+            while time.monotonic() < claim_deadline:
+                snapshot = budget_mod.owned_client_slot_state_snapshot(slot)  # type: ignore[arg-type]
+                if snapshot.get("sole_wait_claimed") and not snapshot.get("wait_invoked"):
+                    break
+                time.sleep(0.01)
+            else:
+                self.fail("daemon never held sole-wait claim on the retained slot")
+            # The daemon stays parked until released; a timer frees it mid-retry
+            # so the helper must absorb the held claim and then succeed.
+            releaser = threading.Timer(0.5, release_daemon.set)
+            releaser.daemon = True
+            releaser.start()
+            try:
+                attempts = _retain_exact_proc_until(budget_mod._REAPER, proc, slot)
+            finally:
+                releaser.cancel()
+                releaser.join(timeout=5.0)
+            self.assertGreaterEqual(attempts, 1)
+            self.assertIs(getattr(slot, "proc", None), proc)
+        finally:
+            release_daemon.set()
+            _clear_owned_client_barriers()
+            self.assertTrue(owned_client_barrier_hooks_clear())
+            if slot_ref:
+                slot = slot_ref[0]
+                proc = getattr(slot, "proc", None)
+                if proc is not None:
+                    with suppress(ProcessLookupError, subprocess.SubprocessError):
+                        pgid = budget_mod.verify_owned_session(proc.pid)
+                        os.killpg(pgid, signal.SIGKILL)
+                    with suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=5)
                 _cleanup_global_reaper_test_slot(slot)
             self.assertEqual(owned_client_reaper_active_count(), 0)
 
