@@ -8,7 +8,9 @@ behavior-identical:
 
 - **Emitter golden:** every production ``Primops`` emitter (372) emits
   byte-identical class bytes, and every refusing emitter (12) refuses
-  with the identical message, as the committed golden.
+  with the identical message, as the committed golden. Emitters run
+  with non-identity slot arrays (TT1-2/TT2-1), so a hardcoded-slot
+  mutant emits different bytes instead of colliding with the golden.
 - **Compile golden:** every JSTG fixture (15, incl. the stable H1Bad
   refusal) plus the generated per-key corpus (21) compiles to
   byte-identical class + manifest entries.
@@ -338,13 +340,17 @@ public class SpecGenS2bProbe {
       Primops.Spec s = Primops.spec(n);
       int na = s.argSlots();
       int nr = s.resultSlots();
+      // TT1-2/TT2-1: non-identity slot arrays. Identity slots (a[0] == 0)
+      // made hardcoded-slot mutants (e.g. cb.aload(0) for cb.aload(a[0]))
+      // emit byte-identical classes, invisible to this golden.
+      final int SLOT_BASE = 5;
       int[] a = new int[na];
       for (int i = 0; i < na; i++) {
-        a[i] = i;
+        a[i] = SLOT_BASE + i;
       }
       int[] r = new int[nr];
       for (int i = 0; i < nr; i++) {
-        r[i] = na + i;
+        r[i] = SLOT_BASE + na + i;
       }
       String payload;
       try {
