@@ -29,12 +29,12 @@ property when the schema does not define it, and profile() checks V2.6 itself.
 from .finding import Finding
 
 FORMAT = "jstg"
-VERSION = "2.1-draft"
+VERSION = "2.2-draft"
 # Revision 2 (TE-6/OD-2): the producer writes VERSION; readers also accept
 # pre-Revision-2 documents. V6.6 is enforced on both, so an old document
 # with a tagToEnum# site is refused for the missing field, not the version.
-# Revision 3 (SHOW-A1-SDR): readers also accept 2.2-draft; the producer bump
-# lands with the exporter slice, so VERSION stays 2.1-draft here.
+# Revision 3 (SHOW-A1-SDR/EXPORT-A): readers also accept 2.2-draft, and the
+# exporter slice writes it (Export.hs), so VERSION is 2.2-draft here.
 ACCEPTED_VERSIONS = ("2.0-draft", "2.1-draft", "2.2-draft")
 TOP_KEYS = frozenset(
     [
