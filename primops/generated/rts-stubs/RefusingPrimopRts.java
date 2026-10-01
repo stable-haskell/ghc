@@ -210,7 +210,6 @@ public final class RefusingPrimopRts {
     s.add("readDoubleOffAddr#");
     s.add("readStablePtrOffAddr#");
     s.add("readInt8OffAddr#");
-    s.add("readWord8OffAddr#");
     s.add("readInt16OffAddr#");
     s.add("readWord16OffAddr#");
     s.add("readInt32OffAddr#");

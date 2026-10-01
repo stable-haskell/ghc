@@ -640,6 +640,12 @@ public final class Primops {
     // keep-alive call edge over the ordinary lane ABI
     // (reference, void) -> void. This file keeps the Spec shape.
     registerTouchFamily();
+    // PRIMOP-FAM-READWORD8 (AC15 census): Addr# + element index -> Word8#
+    // over the ordinary lane ABI (reference, word) -> word; Word8 width is
+    // 1 so the index is the byte offset and the emitter on ReadWord8Family
+    // (post-S2b) calls the shared ghcjvm.rts.Addr.readInt8Off 1-byte path
+    // and zero-extends. Lives under the current hand block per D13.
+    registerReadWord8OffAddrFamily();
   }
 
   /**
@@ -1299,5 +1305,28 @@ public final class Primops {
     SPECS.put("readWideCharOffAddr#", new Spec(3, 2,
         List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         need(e, "readWideCharOffAddr#")));
+  }
+
+  /**
+   * PRIMOP-FAM-READWORD8 {@code readWord8OffAddr#} ({@code Addr# -> Int# ->
+   * State# s -> (# State# s, Word8# #)}, saturated shape (3, 2)): reads the
+   * byte at element {@code index} (Word8 width is 1, so the index is the
+   * byte offset, no scaling) by delegating to the shared 1-byte native
+   * path {@link ghcjvm.rts.Addr#readInt8Off(long)} and zero-extending into
+   * the word lane. Pure straight-line lowering with no park and no control
+   * effect, so the ordinary emitter path applies (no Codegen-owned
+   * dispatch): the reference-lane operand is the {@code Addr} object, the
+   * word lane the element index, and the {@code Word8#} result rides the
+   * word lane (long slot, like {@code readWord8Array#}). Native addresses
+   * read the byte; pure and static addresses refuse inside {@code
+   * Addr.readInt8Off} (target-defined), naming the shared {@code
+   * readInt8OffAddr#} read path. Post-S2b: the emitter lives on
+   * {@link ReadWord8Family}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerReadWord8OffAddrFamily() {
+    Map<String, Emitter> e = new ReadWord8Family().emitters();
+    SPECS.put("readWord8OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD8),
+        need(e, "readWord8OffAddr#")));
   }
 }
