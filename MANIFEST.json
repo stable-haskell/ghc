@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12415,
+  "file_count": 12416,
   "files": [
     {
       "path": ".envrc",
@@ -60396,8 +60396,8 @@
     },
     {
       "path": "tests/jstg_reader/test_reader_fe235.py",
-      "bytes": 3582,
-      "sha256": "ae4f8b8a91d999c5098dede6d2c8111312ec4fee3f7c2ce9d194f31b0e54fd22"
+      "bytes": 5626,
+      "sha256": "8fbab5543b21b2a917d06985cfa433eec1f77782597e98928216f11ce500f1b9"
     },
     {
       "path": "tests/primops/__init__.py",
@@ -60746,13 +60746,13 @@
     },
     {
       "path": "tests/primops/test_datatag_admission.py",
-      "bytes": 5115,
-      "sha256": "d717c829a5cc19b0d8febcf605ee60cb2392d6b296e733ebc7268363606e0d96"
+      "bytes": 7159,
+      "sha256": "cdaecbf06033b1f4243003e7b3ed08943f6ee6a4864377b263d0eaee0dd95d31"
     },
     {
       "path": "tests/primops/test_eqaddr_admission.py",
-      "bytes": 7326,
-      "sha256": "3f84330348b95a06e788ef78eb332e4b9ce7a97db43ec7d04812f69c29631aa8"
+      "bytes": 9370,
+      "sha256": "c9d33fa2450dc3723f05927eaec25df4c35ae983424d9aef8ffb3140b67eec32"
     },
     {
       "path": "tests/primops/test_eqaddr_exec.py",
@@ -60760,9 +60760,14 @@
       "sha256": "ffaa75ad1acd94b519ccfef21228847f70c2aa00ace6d6d4cfc7c6c8389dc038"
     },
     {
+      "path": "tests/primops/test_jar_freshness_gate.py",
+      "bytes": 9994,
+      "sha256": "0533fa25d58a53e66b71a973cc78fa50f3799d11e175ffac2c763705d36ad5fc"
+    },
+    {
       "path": "tests/primops/test_noduplicate_admission.py",
-      "bytes": 5721,
-      "sha256": "f6b99e7b6856089fd39c29d35bc26732b22aa0d2e896c7efbf51ff73f41e0f2a"
+      "bytes": 7765,
+      "sha256": "610134afb3ad13e84f2716ada9e327d1aa39329ba6379ca40297537dd47d64d4"
     },
     {
       "path": "tests/primops/test_noduplicate_exec.py",
@@ -60771,8 +60776,8 @@
     },
     {
       "path": "tests/primops/test_nulladdr_admission.py",
-      "bytes": 6373,
-      "sha256": "80788a3d895494b37dacd4b5a7c4ea40d42ab4576f10a162d130bf2fcbe840ca"
+      "bytes": 8417,
+      "sha256": "57e8694a0613b317dedc0d686b87d02780f17351cebfada37a9ff0fa1800c05e"
     },
     {
       "path": "tests/primops/test_nulladdr_exec.py",
@@ -60781,8 +60786,8 @@
     },
     {
       "path": "tests/primops/test_plusaddr_admission.py",
-      "bytes": 6665,
-      "sha256": "44239f6be1a40e88e7928a46f3df64cd19f112546e6e7432791d2c7cf80f7211"
+      "bytes": 8709,
+      "sha256": "4cafdfcb880d2e0d5c0d568c2bd6f9741b68b922f482c0b15438add4f477f1ef"
     },
     {
       "path": "tests/primops/test_plusaddr_exec.py",
@@ -60796,13 +60801,13 @@
     },
     {
       "path": "tests/primops/test_readword8_admission.py",
-      "bytes": 7032,
-      "sha256": "169182f03373f60025967a9e743774d3e3945608dc571443fda52824f3e153e8"
+      "bytes": 9076,
+      "sha256": "dd9c4f645c42336dc38693f077ade4c9d779085dafa5c16860fbe4b015758ee4"
     },
     {
       "path": "tests/primops/test_readword8_emitrun.py",
-      "bytes": 3636,
-      "sha256": "aabad4f49702cf96095406f3206da1048bc682dcfae1ba741fc84291b20c56bf"
+      "bytes": 5680,
+      "sha256": "fa83d4cd113c3de498aa9ff6a67e18ca684bc0a3598bcfd61492e4b5bc3085e2"
     },
     {
       "path": "tests/primops/test_readword8_exec.py",
@@ -60836,8 +60841,8 @@
     },
     {
       "path": "tests/primops/test_stablename_admission.py",
-      "bytes": 9790,
-      "sha256": "7d4895601ec94aaf04a56d164c8e7f21323171ef057d133d84037c0244f57e13"
+      "bytes": 11834,
+      "sha256": "cde3f9f5678f9b8bcec138bd1cd180cb98cc67a456d57439cb27e95cb0789501"
     },
     {
       "path": "tests/primops/test_stablename_exec.py",
@@ -60846,8 +60851,8 @@
     },
     {
       "path": "tests/primops/test_tagtoenum_admission.py",
-      "bytes": 7080,
-      "sha256": "828b00051dbb6bfcbb6540227e26aa380cdd4b9121fbc189e760759552ca8d98"
+      "bytes": 9124,
+      "sha256": "b716cfdae073a74d26d216775597a285a75c27929a500a1b0d1967dd14be6004"
     },
     {
       "path": "tests/primops/test_tagtoenum_exec.py",
@@ -60861,8 +60866,8 @@
     },
     {
       "path": "tests/primops/test_touch_admission.py",
-      "bytes": 6201,
-      "sha256": "7feb540e67c04ded20f731d022136290cd8c1de9a572f568a1d29156fead85fb"
+      "bytes": 8245,
+      "sha256": "61cbe1a71089d23c982cd49e06f666820f22451a2a290a1684c6fa9bdad96ae9"
     },
     {
       "path": "tests/primops/test_touch_exec.py",
@@ -60871,18 +60876,18 @@
     },
     {
       "path": "tests/primops/test_touch_fence.py",
-      "bytes": 6764,
-      "sha256": "0c0f42bbe1c5538fb6735072aaf6f8fa35348f4d5c637ecdf8bebfc3c816ece2"
+      "bytes": 8808,
+      "sha256": "4005c8f706def8cecd6f809fe9db6c05667be8af078f40778faa9e0405ce5aa7"
     },
     {
       "path": "tests/primops/test_touch_keepalive.py",
-      "bytes": 11271,
-      "sha256": "99af105e694d904a87bb191c48d8fc6b49a3aba0164d2e2aad15f9cf11e4a3f0"
+      "bytes": 13315,
+      "sha256": "d80a41d8f2c95300c9ce368144bd458e845d760f28345cce37e14d5d99dbb567"
     },
     {
       "path": "tests/primops/test_widechar_admission.py",
-      "bytes": 7031,
-      "sha256": "02d0f253ed398e11d63585abdc358dbda45bf4862188420a0534c7c4507bf1fe"
+      "bytes": 9075,
+      "sha256": "2593c27140b3ef3673a329556b840b145085c71937a2c5bb91593ae8405abe15"
     },
     {
       "path": "tests/primops/test_widechar_exec.py",
@@ -60891,13 +60896,13 @@
     },
     {
       "path": "tests/primops/test_writeword8_admission.py",
-      "bytes": 7078,
-      "sha256": "0b79c44c83bd2d99f040cdbe64c61871e50d0764540e49031a190ab23ca54914"
+      "bytes": 9122,
+      "sha256": "670573d66188efd8af4aa22384f2f94ffd144f6a868e8fa0c98c0483efc36ac0"
     },
     {
       "path": "tests/primops/test_writeword8_emitrun.py",
-      "bytes": 3846,
-      "sha256": "42478b8c49d50db47e97a7c67de179e89c030bbad89c0265253be85f97e341be"
+      "bytes": 5890,
+      "sha256": "02928867f2e41286b4d0298a410552cefd59fd518bbbcf1454a388814baccdd6"
     },
     {
       "path": "tests/primops/test_writeword8_exec.py",
