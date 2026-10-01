@@ -27,10 +27,19 @@ itself is untouched. Admission and codegen still agree exactly: admit
   repro), state-fwd (forwarded token + known void call), ref (lifted
   result through the return frame), over (void PAP completed locally with
   an unboxed argument), refarg (CT-4 reference args: void PAP completed
-  locally with a lifted Box), throw (raising CAF under catch#, twice).
+  locally with a lifted Box), throw (raising CAF under catch#, twice),
+  pap (HVA-3: the CAF VALUE is a PAP with a captured Int#, called twice
+  non-tail plus a second PAP-valued CAF; 130 at both levels).
   CT-4 under-saturation is the `under` negative: a void PAP completed by
   a local void application cannot link until void-arg S2, so the refusal
   (+ native value) is the test.
+- HVA-3 pap premises: PLib.getP/getQ really evaluate to PAPs with the
+  captured literals (f 3#, g 1#) at both levels, so the void step runs
+  Pap.applyVoid on a non-empty PAP. Level split: at -O0 the getP call
+  stays inside the NOINLINE addP barrier, which entry applies twice
+  (two dynamic enters; the second sees the evaluated CAF); at -O1 GHC
+  floats the getP call to the lvl CAF and the getQ call to entry1, and
+  addP reads lvl twice.
 - VoidApplyNegatives: multi-void (two tokens), mixed void+reference, and
   under-saturated (local void completion of the PAP, the S2 gap) still
   refuse loudly. Non-vacuity: each program runs natively to the committed
@@ -72,11 +81,12 @@ CASES = {
     "over": ("OEntry.entry", ["OLib.hs", "OEntry.hs"]),
     "throw": ("TEntry.entry", ["TLib.hs", "TEntry.hs"]),
     "refarg": ("REntry.entry", ["RLib.hs", "REntry.hs"]),
+    "pap": ("PEntry.entry", ["PLib.hs", "PEntry.hs"]),
     "multi": ("V2Entry.entry", ["V2Lib.hs", "V2Entry.hs"]),
     "mixed": ("MEntry.entry", ["MLib.hs", "MEntry.hs"]),
     "under": ("UEntry.entry", ["ULib.hs", "UEntry.hs"]),
 }
-POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw")
+POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw", "pap")
 NEGATIVES = ("multi", "mixed", "under")
 
 # case -> (thunk module, thunk name) for the pinned single-void THUNK call.
@@ -87,6 +97,7 @@ SINGLE_VOID_TARGET = {
     "over": ("OLib", "getO"),
     "throw": ("TLib", "getT"),
     "refarg": ("RLib", "getR"),
+    "pap": ("PLib", "getP"),
     "under": ("ULib", "getU"),
 }
 TOKENS = ("realWorld#", "void#")
@@ -271,9 +282,40 @@ def single_void_thunk_calls(shapes: list[tuple[str, str, str, int, tuple[str, ..
             and len(names) == 1 and names[0] in TOKENS]
 
 
+def case_scrutinee(body: dict) -> dict:
+    """The scrutinee application of a case body (asserts the shape)."""
+    assert body.get("e") == "case", f"body is not a case:\n{body}"
+    scrut = body.get("scrut", {})
+    assert isinstance(scrut, dict)
+    assert scrut.get("e") == "app", f"case scrutinises no call:\n{body}"
+    return scrut
+
+
+def app_target(app: dict) -> tuple[str | None, str, int]:
+    """(module or None for a local, name, nargs) of an application node."""
+    fun = app.get("fun", {})
+    assert isinstance(fun, dict)
+    args = app.get("args", [])
+    assert isinstance(args, list)
+    mod = fun.get("module")
+    assert mod is None or isinstance(mod, str)
+    return (mod, str(fun.get("name")), len(args))
+
+
+def app_token_names(app: dict) -> list[str]:
+    """The variable names of an application's token arguments."""
+    names = []
+    for a in app.get("args", []):
+        assert isinstance(a, dict) and "var" in a, f"non-var argument:\n{a}"
+        v = a["var"]
+        assert isinstance(v, dict)
+        names.append(str(v.get("name")))
+    return names
+
+
 class VoidApplyShapePremises(unittest.TestCase):
     def test_positive_cases_export_single_void_thunk_calls(self) -> None:
-        for case in ("single", "state-fwd", "ref", "over", "refarg"):
+        for case in ("single", "state-fwd", "ref", "over", "refarg", "pap"):
             module, name = SINGLE_VOID_TARGET[case]
             for level in LEVELS:
                 with self.subTest(case=case, level=level), tempfile.TemporaryDirectory() as tmp:
@@ -341,6 +383,82 @@ class VoidApplyShapePremises(unittest.TestCase):
                 self.assertEqual(len(args), 2, f"complete arity drifted at {level}:\n{args}")
                 self.assertEqual(args[1].get("reps"), ["lifted"],
                                  f"complete takes no lifted actual at {level}:\n{args}")
+
+    def test_pap_caf_values_are_paps_with_captured_literals(self) -> None:
+        # HVA-3: getP evaluates to f 3# and getQ to g 1# -- PAPs with a
+        # captured Int# -- at both levels, so the void step runs
+        # Pap.applyVoid on a non-empty PAP. An eta-expansion would show
+        # here as a closure body instead of the local application.
+        for name, con, fun, lit in (("getP", "PBox", "f", "3"),
+                                    ("getQ", "QBox", "g", "1")):
+            for level in LEVELS:
+                with self.subTest(caf=name, level=level), tempfile.TemporaryDirectory() as tmp:
+                    docs = export_jstg(Path(tmp), "pap", level)
+                    body = entry_body(docs, "PLib", name)
+                    self.assertEqual(body.get("e"), "case", f"{name} body is not a case:\n{body}")
+                    alts = body.get("alts", [])
+                    self.assertEqual(len(alts), 1, f"{name} has no single alt:\n{body}")
+                    alt = alts[0]
+                    assert isinstance(alt, dict)
+                    connode = alt.get("con", {})
+                    assert isinstance(connode, dict)
+                    inner = connode.get("con", {})
+                    assert isinstance(inner, dict)
+                    self.assertEqual(inner.get("name"), con)
+                    rhs = alt.get("rhs", {})
+                    assert isinstance(rhs, dict)
+                    self.assertEqual(rhs.get("e"), "app",
+                                     f"{name} value is not a PAP application:\n{body}")
+                    fmod, fname, nargs = app_target(rhs)
+                    self.assertIsNone(fmod, f"{name} PAP function is not local:\n{rhs}")
+                    self.assertEqual(fname, fun)
+                    self.assertEqual(nargs, 1)
+                    args = rhs.get("args", [])
+                    assert isinstance(args, list) and len(args) == 1
+                    litnode = args[0].get("lit", {})
+                    assert isinstance(litnode, dict)
+                    self.assertEqual(litnode.get("value"), lit,
+                                     f"{name} captures no literal {lit}:\n{rhs}")
+
+    def test_pap_second_caf_call_and_barrier_applied_twice(self) -> None:
+        # HVA-3: the second PAP-valued CAF call (getQ) and the
+        # twice-applied addP barrier exist at both levels.
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                shapes = app_shapes(export_jstg(Path(tmp), "pap", level))
+                self.assertTrue(
+                    single_void_thunk_calls(shapes, "PLib", "getQ"),
+                    f"no StgApp PLib.getQ [token] at {level}:\n{shapes}")
+                barrier = [s for s in shapes
+                           if s[0] == "OTHER" and s[1] == "PEntry" and s[2] == "addP" and s[3] == 1]
+                self.assertEqual(len(barrier), 2, f"addP is not applied twice at {level}:\n{shapes}")
+
+    def test_pap_call_stays_in_addp_at_o0_and_floats_at_o1(self) -> None:
+        # At -O0 the getP call stays inside addP: two dynamic enters, the
+        # second seeing the evaluated CAF. At -O1 full laziness floats the
+        # getP call to the lvl CAF (addP scrutinises lvl) and the getQ
+        # call to entry1.
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export_jstg(Path(tmp), "pap", "-O0")
+            scrut = case_scrutinee(entry_body(docs, "PEntry", "addP"))
+            self.assertEqual(app_target(scrut), ("PLib", "getP", 1))
+            names = app_token_names(scrut)
+            self.assertEqual(len(names), 1)
+            self.assertIn(names[0], TOKENS)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export_jstg(Path(tmp), "pap", "-O1")
+            scrut = case_scrutinee(entry_body(docs, "PEntry", "lvl"))
+            self.assertEqual(app_target(scrut), ("PLib", "getP", 1))
+            names = app_token_names(scrut)
+            self.assertEqual(len(names), 1)
+            self.assertIn(names[0], TOKENS)
+            scrut = case_scrutinee(entry_body(docs, "PEntry", "addP"))
+            self.assertEqual(app_target(scrut), ("PEntry", "lvl", 0))
+            scrut = case_scrutinee(entry_body(docs, "PEntry", "entry1"))
+            self.assertEqual(app_target(scrut), ("PLib", "getQ", 1))
+            names = app_token_names(scrut)
+            self.assertEqual(len(names), 1)
+            self.assertIn(names[0], TOKENS)
 
     def test_negatives_export_the_refused_shapes(self) -> None:
         for level in LEVELS:
@@ -417,6 +535,13 @@ class VoidApplyPositiveThrow(unittest.TestCase):
         for level in LEVELS:
             with self.subTest(level=level):
                 check_positive("throw", level, self)
+
+
+class VoidApplyPositivePap(unittest.TestCase):
+    def test_jvm_agrees_with_native_and_expected_at_both_levels(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                check_positive("pap", level, self)
 
 
 class VoidApplyNegatives(unittest.TestCase):
