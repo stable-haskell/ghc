@@ -16,6 +16,10 @@ Usage:
     python3 tests/nix-artefact/two_build_gate.py [--root DIR] [--evidence PATH]
     python3 tests/nix-artefact/two_build_gate.py --self-test   # prove the gate has teeth
 
+Gate receipts (build out-links) live under BUILD_ROOT, never inside
+tests/: $BUILD_ROOT/nix-artefact-gate/ when BUILD_ROOT (or --build-root)
+is set, else a directory under the OS temp dir. tests/ stays read-only.
+
 Exit 0: outputs identical (or self-test red correctly detected).
 Exit 1: mismatch / blind comparator. Exit 2: infrastructure failure.
 """
@@ -29,6 +33,7 @@ import re
 import resource
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,6 +43,27 @@ REV_RE = re.compile(r"[0-9a-f]{40}\Z")
 DEFAULT_TIMEOUT = 1200
 
 DERIVATION = "nix/ghc-internal-artefact.nix"
+
+GATE_SUBDIR = "nix-artefact-gate"
+
+
+def resolve_build_dir(root: Path, cli_arg: str | None) -> Path:
+    """NX-3: gate receipts go under BUILD_ROOT, never inside tests/.
+
+    Precedence: --build-root flag, $BUILD_ROOT env, else the OS temp dir.
+    A dedicated GATE_SUBDIR keeps receipts from colliding with siblings.
+    Refuses any directory inside root/tests/ (fail-closed).
+    """
+    raw = cli_arg or os.environ.get("BUILD_ROOT")
+    base = Path(raw).expanduser() if raw else Path(tempfile.gettempdir())
+    build_dir = (base / GATE_SUBDIR).resolve()
+    build_dir.mkdir(parents=True, exist_ok=True)
+    tests_dir = (root / "tests").resolve()
+    if build_dir == tests_dir or tests_dir in build_dir.parents:
+        raise RuntimeError(
+            f"refusing BUILD_ROOT inside tests/: {build_dir} (root={root})"
+        )
+    return build_dir
 
 
 def build_expr(root: Path, rev: str) -> str:
@@ -153,6 +179,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Goal 0026 two-build determinism gate.")
     ap.add_argument("--root", default=None, help="repo root (default: inferred)")
     ap.add_argument("--evidence", default=None, help="write JSON evidence to PATH")
+    ap.add_argument("--build-root", default=None,
+                    help="receipt dir parent (default: $BUILD_ROOT or OS temp dir)")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     ap.add_argument("--self-test", action="store_true",
                     help="build a deliberately nondeterministic probe twice and "
@@ -160,8 +188,13 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
-    workdir = root / "tests" / "nix-artefact"
-    evidence: dict[str, object] = {"self_test": args.self_test}
+    try:
+        build_dir = resolve_build_dir(root, args.build_root)
+    except (OSError, RuntimeError) as exc:
+        print(f"INFRA-FAIL: cannot resolve gate receipt dir: {exc}")
+        return 2
+    evidence: dict[str, object] = {"self_test": args.self_test,
+                                   "build_dir": str(build_dir)}
 
     try:
         rev = read_pinned_rev(root)
@@ -171,15 +204,15 @@ def main() -> int:
     evidence["ghc_pin"] = rev
 
     if args.self_test:
-        return self_test(root, args.timeout)
+        return self_test(root, args.timeout, build_dir)
 
     expr = build_expr(root, rev)
     rss_before = maxrss_bytes()
     t0 = time.monotonic()
     try:
-        out1 = build_once(expr, workdir / "build1.out-link", args.timeout, rebuild=False)
+        out1 = build_once(expr, build_dir / "build1.out-link", args.timeout, rebuild=False)
         t1 = time.monotonic()
-        out2 = build_once(expr, workdir / "build2.out-link", args.timeout, rebuild=True)
+        out2 = build_once(expr, build_dir / "build2.out-link", args.timeout, rebuild=True)
         t2 = time.monotonic()
     except RuntimeError as exc:
         print(f"GATE-FAIL: {exc}")
@@ -232,6 +265,7 @@ def main() -> int:
     )
     failed_checks = [name for name, ok in checks if not ok]
 
+    print(f"build_dir={build_dir}")
     print(f"build1_out={out1}")
     print(f"build2_out={out2}")
     print(f"nar1={nar1}")
@@ -256,36 +290,41 @@ def main() -> int:
     return 0
 
 
-def self_test(root: Path, timeout_s: int) -> int:
-    """Red-team the comparator: a nondeterministic probe MUST mismatch."""
+def self_test(root: Path, timeout_s: int, build_dir: Path) -> int:
+    """Red-team the comparator: a nondeterministic probe MUST mismatch.
+
+    NX-3: probe receipts live in a unique tempfile dir under the gate
+    build dir (no fixed /tmp paths, never inside tests/).
+    """
     expr = selftest_expr(root)
-    try:
-        out1 = build_once(expr, Path("/tmp/nix-artefact-selftest-1.out-link"),
-                           timeout_s, rebuild=False)
-    except RuntimeError as exc:
-        print(f"SELF-TEST INFRA-FAIL on first probe build: {exc}")
-        return 2
-    try:
-        out2 = build_once(expr, Path("/tmp/nix-artefact-selftest-2.out-link"),
-                           timeout_s, rebuild=True)
-    except RuntimeError as exc:
-        # Expected shape: Nix --rebuild refuses to overwrite the
-        # input-addressed path with differing bytes.
-        if "differ" in str(exc):
-            print("SELF-TEST: RED-DETECTED (nix --rebuild reported differing output)")
-            print(f"probe_out={out1}")
-            return 0
-        print(f"SELF-TEST AMBIGUOUS (rebuild failed without a differ signal): {exc}")
-        return 2
-    tree1, _, _ = tree_hash(Path(out1))
-    tree2, _, _ = tree_hash(Path(out2))
-    if out1 == out2 and tree1 == tree2:
-        print("SELF-TEST FAILED: comparator blind, probe builds compared identical")
-        return 1
-    print("SELF-TEST: RED-DETECTED (probe hashes differ as required)")
-    print(f"probe_tree_1={tree1}")
-    print(f"probe_tree_2={tree2}")
-    return 0
+    with tempfile.TemporaryDirectory(prefix="selftest-", dir=str(build_dir)) as tmp:
+        link1 = Path(tmp) / "probe1.out-link"
+        link2 = Path(tmp) / "probe2.out-link"
+        try:
+            out1 = build_once(expr, link1, timeout_s, rebuild=False)
+        except RuntimeError as exc:
+            print(f"SELF-TEST INFRA-FAIL on first probe build: {exc}")
+            return 2
+        try:
+            out2 = build_once(expr, link2, timeout_s, rebuild=True)
+        except RuntimeError as exc:
+            # Expected shape: Nix --rebuild refuses to overwrite the
+            # input-addressed path with differing bytes.
+            if "differ" in str(exc):
+                print("SELF-TEST: RED-DETECTED (nix --rebuild reported differing output)")
+                print(f"probe_out={out1}")
+                return 0
+            print(f"SELF-TEST AMBIGUOUS (rebuild failed without a differ signal): {exc}")
+            return 2
+        tree1, _, _ = tree_hash(Path(out1))
+        tree2, _, _ = tree_hash(Path(out2))
+        if out1 == out2 and tree1 == tree2:
+            print("SELF-TEST FAILED: comparator blind, probe builds compared identical")
+            return 1
+        print("SELF-TEST: RED-DETECTED (probe hashes differ as required)")
+        print(f"probe_tree_1={tree1}")
+        print(f"probe_tree_2={tree2}")
+        return 0
 
 
 if __name__ == "__main__":

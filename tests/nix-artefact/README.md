@@ -28,14 +28,18 @@ offline and deterministically.
 ```sh
 # fast suite
 python3 -m unittest discover -s tests/nix-artefact -v
-# determinism gate (writes tests/nix-artefact/build{1,2}.out-link receipts)
+# determinism gate (receipts under $BUILD_ROOT/nix-artefact-gate/, else OS temp dir; never tests/)
 timeout 2500 python3 tests/nix-artefact/two_build_gate.py --evidence /tmp/nix-artefact-evidence.json
-# comparator red-team
+# comparator red-team (probe receipts in a tempfile dir under the gate build dir)
 timeout 1200 python3 tests/nix-artefact/two_build_gate.py --self-test
 ```
 
 `build1.out-link` / `build2.out-link` receipts hold the two store paths
-for inspection; they are untracked gate receipts, not committed.
+for inspection. They live under `$BUILD_ROOT/nix-artefact-gate/` (or
+`--build-root DIR`; default: OS temp dir + `/nix-artefact-gate/`) and are
+never written inside `tests/`; `tests/` stays a read-only artifact. The
+`--self-test` probe receipts live in a unique `tempfile` directory under
+that same build dir. Receipts are untracked and never committed.
 
 ## Governor wiring (integration-time, not this slice)
 
