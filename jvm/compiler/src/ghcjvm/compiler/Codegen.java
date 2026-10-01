@@ -450,26 +450,7 @@ final class Codegen {
       cb.anewarray(CD_INFO);
       for (BlockSpec b : blocks) {
         cb.dup();
-        cb.ldc(b.label);
-        cb.aload(0);
-        cb.ldc(b.label);
-        cb.ldc(b.kind);
-        cb.ldc(b.name);
-        cb.ldc(b.wordArgs);
-        cb.ldc(b.refArgs);
-        if (b.kind == Abi.FUNCTION) {
-          // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
-          // formal arity; the lanes-sum default is test-only.
-          cb.ldc(b.formalArity);
-          cb.ldc(b.wordSlots);
-          cb.ldc(b.refSlots);
-          cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);
-        } else {
-          cb.ldc(b.wordSlots);
-          cb.ldc(b.refSlots);
-          cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
-        }
-        cb.aastore();
+        emitBlockInfo(cb, b);
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR);
       // CAF statics: Linker left null; register Thunk via CafRegistry.RUNTIME.
@@ -543,23 +524,47 @@ final class Codegen {
     });
   }
 
+  /**
+   * Shared per-block {@code Info} fill (CS1-1): the single-shape {@code <init>}
+   * and the {@code initInfos$k} shard helpers build every entry through this
+   * one method, so the two shapes cannot diverge again. Stack on entry
+   * {@code [..., arrayRef]} (the caller pushes the array with {@code dup} or
+   * {@code aload}); on exit {@code [...]}. FUNCTION kinds use the
+   * explicit-arity overload (ADR 0018 §8, R-6); every other kind uses the
+   * lanes-sum default. Any change to this sequence must update
+   * {@link ClassLimits#INIT_BYTES_PER_BLOCK_MAX} (derived from this emitter
+   * by {@code CompilerAbiCheck}, not merely pinned).
+   */
+  static void emitBlockInfo(CodeBuilder cb, BlockSpec b) {
+    cb.ldc(b.label);
+    cb.aload(0);
+    cb.ldc(b.label);
+    cb.ldc(b.kind);
+    cb.ldc(b.name);
+    cb.ldc(b.wordArgs);
+    cb.ldc(b.refArgs);
+    if (b.kind == Abi.FUNCTION) {
+      // S1 (ADR 0018 §8, R-6): every FUNCTION Info carries its explicit
+      // formal arity; the lanes-sum default is test-only.
+      cb.ldc(b.formalArity);
+      cb.ldc(b.wordSlots);
+      cb.ldc(b.refSlots);
+      cb.invokestatic(CD_INFO, "blockWithFormal", MT_INFO_BLOCK_WITH_FORMAL);
+    } else {
+      cb.ldc(b.wordSlots);
+      cb.ldc(b.refSlots);
+      cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
+    }
+    cb.aastore();
+  }
+
   /** Fills {@code infos} entries for blocks {@code [lo, hi)} (shard helper). */
   private void initInfosShard(ClassBuilder clb, int shard, int lo, int hi) {
     clb.withMethodBody("initInfos$" + shard, MT_INIT_INFOS, ClassFile.ACC_PRIVATE, cb -> {
       for (int i = lo; i < hi; i++) {
         BlockSpec b = blocks.get(i);
         cb.aload(1); // infos array parameter
-        cb.ldc(b.label);
-        cb.aload(0);
-        cb.ldc(b.label);
-        cb.ldc(b.kind);
-        cb.ldc(b.name);
-        cb.ldc(b.wordArgs);
-        cb.ldc(b.refArgs);
-        cb.ldc(b.wordSlots);
-        cb.ldc(b.refSlots);
-        cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
-        cb.aastore();
+        emitBlockInfo(cb, b);
       }
       cb.return_();
     });

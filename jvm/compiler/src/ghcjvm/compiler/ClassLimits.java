@@ -13,21 +13,22 @@ package ghcjvm.compiler;
 public final class ClassLimits {
   private ClassLimits() {}
 
-  /** Blocks per {@code <init>} shard ({@code initInfos$k}); envelope: 2000. */
-  public static final int SHARD_BLOCKS = 2000;
+  /** Blocks per {@code <init>} shard ({@code initInfos$k}); envelope: 1818 (CS1-2 option b). */
+  public static final int SHARD_BLOCKS = 1818;
 
   /** Blocks per {@code run} shard ({@code runRange$k}); envelope: 2000. */
   public static final int RUN_SHARD_BLOCKS = 2000;
 
   /**
    * Worst-case {@code <init>} bytes per block: {@code dup}/{@code aload} (1) +
-   * 8x{@code ldc} (3 each worst case {@code ldc_w}) + {@code aload_0} (1) +
-   * {@code invokestatic} (3) + {@code aastore} (1) = 30. Covers both the
+   * 9x{@code ldc} (3 each worst case {@code ldc_w}; FUNCTION blocks carry the
+   * explicit formal arity, ADR 0018) + {@code aload_0} (1) +
+   * {@code invokestatic} (3) + {@code aastore} (1) = 33. Covers both the
    * single-method shape ({@code dup}) and the shard helpers ({@code aload}).
-   * Any change to the per-block sequence must update this bound (pinned by
-   * {@code CompilerAbiCheck}).
+   * Any change to the per-block sequence must update this bound (derived
+   * from the shared emitter by {@code CompilerAbiCheck}, CS1-2).
    */
-  public static final int INIT_BYTES_PER_BLOCK_MAX = 30;
+  public static final int INIT_BYTES_PER_BLOCK_MAX = 33;
 
   /**
    * Worst-case per-CAF bytes: {@code aload} (1) + {@code ldc} index (3) +
@@ -47,9 +48,9 @@ public final class ClassLimits {
 
   /**
    * Backstop for shard helpers ({@code initInfos$k}/{@code fillCafs$k}):
-   * {@code SHARD_BLOCKS} x {@code INIT_BYTES_PER_BLOCK_MAX} = 60000, under
-   * {@link #METHOD_CODE_MAX} in the worst case (provable ceiling 2184 blocks;
-   * the 2000 operating point keeps ~5.5 KiB margin).
+   * {@code SHARD_BLOCKS} x {@code INIT_BYTES_PER_BLOCK_MAX} = 59994, under
+   * {@link #METHOD_CODE_MAX} in the worst case (provable ceiling 1985 blocks;
+   * the 1818 operating point keeps ~5.5 KiB margin).
    */
   public static final int SHARD_CODE_MAX = 60000;
 

@@ -216,14 +216,15 @@ No implementation in this slice.
 
 ### 4.1 Split criterion
 
-- `SHARD_BLOCKS = 2000` blocks per shard (constant to live in
-  `ClassLimits`). Sufficiency is a static worst-case bound,
+- `SHARD_BLOCKS = 1818` blocks per shard (constant to live in
+  `ClassLimits`; CS1-2 option b). Sufficiency is a static worst-case bound,
   not the §1 fitted average: each per-block `<init>`
-  sequence (`Codegen.java:419-430`: `dup`, 8×`ldc`,
-  `aload_0`, `invokestatic`, `aastore`) costs at most **30
-  B/block** (`ldc` worst case `ldc_w`, 3 B), so 2000 blocks
-  cost at most 60000 B plus a small fixed prologue — under
-  65535 in the worst case (provable ceiling ≈ 2180 blocks;
+  sequence (`Codegen.java:419-430`: `dup`, 9×`ldc`,
+  `aload_0`, `invokestatic`, `aastore`) costs at most **33
+  B/block** (`ldc` worst case `ldc_w`, 3 B; the ninth `ldc`
+  is the ADR 0018 explicit formal arity), so 1818 blocks
+  cost at most 59994 B plus a small fixed prologue — under
+  65535 in the worst case (provable ceiling ≈ 1985 blocks;
   worst-case margin ≈ 5.5 KiB). The per-CAF sequence
   (`:439-451`) costs at most 29 B/CAF and therefore MUST
   live in its own `fillCafs$<k>` methods (a requirement, not
@@ -240,8 +241,8 @@ No implementation in this slice.
   Dynamic, never per-module fixed: post-shard admission
   growth (e.g. `Classes` joining combines) is absorbed
   automatically. Expected: `Classes` 4, `Ix` 2, in-combine
-  `Data.Data` 3 (from §1 estimates).
-- Modules with ≤2000 blocks keep the CURRENT single-method
+  `Data.Data` 4 (from §1 estimates).
+- Modules with ≤1818 blocks keep the CURRENT single-method
   shape byte-identically (no-shard fast path, confirmed by
   operator ruling; see the S1 byte-identical gate in §6).
   Frozen changed-module list (block counts measured at base
@@ -256,7 +257,7 @@ No implementation in this slice.
 ### 4.2 Naming
 
 - `initInfos$<k>`: private instance method, fills `infos`
-  entries for label range `[k·2000, (k+1)·2000)`.
+  entries for label range `[k·1818, (k+1)·1818)`.
 - `fillCafs$<k>`: private instance method, registers the CAF
   entries assigned to shard `k`.
 - `runRange$<k>`: private instance method, dispatches labels
@@ -285,7 +286,7 @@ No implementation in this slice.
   `estimatePoolEntries`, `Codegen.java:363-368`) and apply
   `ClassLimits.requireMethodCode` to every measured method
   `code_length` plus the existing `requirePool`. If emission
-  ever exceeds the 30 B/block bound, S1 fails with an
+  ever exceeds the 33 B/block bound, S1 fails with an
   attributed diagnostic instead of a bare JDK throw.
 
 ### 4.4 Determinism
@@ -353,8 +354,8 @@ module approaches the trigger.
   owned by Goal 0024 (operator D6: class-sharding slice of
   Goal 0024): implement
   `initInfos$`/`fillCafs$`/`runRange$` sharding in `Codegen`
-  (`constructor`/`run`), add `SHARD_BLOCKS` and
-  `RUN_SHARD_BLOCKS` (initially both 2000; envelope recorded
+  (`constructor`/`run`), add `SHARD_BLOCKS` (1818) and
+  `RUN_SHARD_BLOCKS` (2000; envelope recorded
   in `RESOURCE-BUDGETS.md`) to `ClassLimits`, add the §4.3
   post-build assertion. Gates:
   (i) all existing compiler tests pass; (ii) BYTE-IDENTICAL
@@ -365,11 +366,12 @@ module approaches the trigger.
   compared as parsed methods and pool, not just JAR bytes;
   Goal 0026 reproducibility: rebuild-twice identity check
   for the sharded modules); (iii) new unit tests — synthetic
-  0/1/1999/2000/2001/4000/6000-block modules give shard
-  counts 1/1/1/1/2/3, every `<init>`/`run` ≤ 65535 bytes,
-  `infos` contents equal to unsharded emission, boundary
-  labels (1999/2000/2001, 3999/4000/4001) dispatch to the
-  right block; (iv) acceptance — `Classes`/`Ix` per-doc rc 0
+  0/1/1817/1818/1819/3636/3637-block modules give `<init>`
+  shard counts 1/1/1/1/2/2/3, every `<init>`/`run` ≤ 65535
+  bytes, `infos` contents equal to unsharded emission,
+  boundary labels (1999/2000/2001, 3999/4000/4001) dispatch
+  to the right block (`run` ranges; `RUN_SHARD_BLOCKS` stays
+  2000); (iv) acceptance — `Classes`/`Ix` per-doc rc 0
   and 204-combine rc 0 with sizes quoted; (v) full AC15
   census re-run shows ZERO `Code length` refusals;
   (vi) post-build assertion test — forced model drift yields
@@ -384,7 +386,7 @@ module approaches the trigger.
   SPI impact, Info-table placement).
 - Deferred LOW review items (S1-slice follow-ups, not in
   this note): CS-3 (test-plan arithmetic: `K =
-  max(1,ceil(n/2000))`, counts 1/1/1/1/2/2/3, add 4001 and a
+  max(1,ceil(n/1818))`, counts 1/1/2/2/2/3/4, add 4001 and a
   CAF-heavy synthetic); CS-5 (replace §1/§3 estimates with
   review-measured block/run figures, FACT); CS-7 (aggregate
   checks pass owner `null`; pool trigger post-build or a
@@ -395,11 +397,11 @@ module approaches the trigger.
 
 ## 7. Open questions
 
-- Q1: MOOT for sufficiency — the §4.1 static bound (≤30
-  B/block worst case) proves 2000-block shards fit
+- Q1: MOOT for sufficiency — the §4.1 static bound (≤33
+  B/block worst case) proves 1818-block shards fit
   regardless of the `ldc`/`ldc_w` distribution. S1 still
   asserts shard size ≤ 60 KiB (backstop, not merely ≤ 65535)
-  and pins the bound with a unit test.
+  and derives the bound from the emitter with a unit test.
 - Q2: DECIDED by operator ruling — keep the no-shard fast
   path for modules under the limit (frozen changed-module
   list, §4.1; §6(ii) gate). Always-shard is rejected (would

@@ -4,6 +4,7 @@ package ghcjvm.compiler;
 import ghcjvm.compiler.Admission.Verdict;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
@@ -48,6 +49,7 @@ import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
@@ -1226,47 +1228,56 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * S1 (Goal 0024 D6): class-size sharding. Pins the 30 B/block worst-case
-   * bound, the shard-count rule, the fail-closed estimate checks, and the
-   * sharded emission shape on synthetic modules ({@code f_i = i +# 0}, one
-   * block per binding): helper counts, method sizes, infos contents via the
-   * Linker constructor signature, boundary dispatch via link+run, the CS-8
-   * no-imports-read rule, and rebuild-twice identity.
+   * S1 (Goal 0024 D6): class-size sharding. Pins the 33 B/block worst-case
+   * bound (CS1-2: derived from the shared emitter, see
+   * {@link #shardDerivedBound}), the shard-count rule, the fail-closed
+   * estimate checks, and the sharded emission shape on synthetic modules
+   * ({@code f_i = i +# 0}, one block per binding): helper counts, method
+   * sizes, infos contents via the Linker constructor signature, boundary
+   * dispatch via link+run, the CS-8 no-imports-read rule, and rebuild-twice
+   * identity.
    */
   private static void classSizeSharding() {
-    check("shard: SHARD_BLOCKS", ClassLimits.SHARD_BLOCKS == 2000,
+    check("shard: SHARD_BLOCKS", ClassLimits.SHARD_BLOCKS == 1818,
         String.valueOf(ClassLimits.SHARD_BLOCKS));
     check("shard: RUN_SHARD_BLOCKS", ClassLimits.RUN_SHARD_BLOCKS == 2000,
         String.valueOf(ClassLimits.RUN_SHARD_BLOCKS));
-    check("shard: INIT_BYTES_PER_BLOCK_MAX", ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 30,
+    check("shard: INIT_BYTES_PER_BLOCK_MAX", ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 33,
         String.valueOf(ClassLimits.INIT_BYTES_PER_BLOCK_MAX));
     check("shard: CAF_BYTES_PER_ENTRY_MAX", ClassLimits.CAF_BYTES_PER_ENTRY_MAX == 29,
         String.valueOf(ClassLimits.CAF_BYTES_PER_ENTRY_MAX));
     check("shard: RUN_BYTES_PER_BLOCK_MAX", ClassLimits.RUN_BYTES_PER_BLOCK_MAX == 10,
         String.valueOf(ClassLimits.RUN_BYTES_PER_BLOCK_MAX));
-    check("shard: 2000 blocks fit 60 KiB",
-        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 60000,
+    check("shard: full shard fits the backstop",
+        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 59994
+            && ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX
+                <= ClassLimits.SHARD_CODE_MAX,
         "product=" + ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
     check("shard: SHARD_CODE_MAX under JVMS cap",
         ClassLimits.SHARD_CODE_MAX == 60000 && ClassLimits.SHARD_CODE_MAX < ClassLimits.METHOD_CODE_MAX,
         "max=" + ClassLimits.SHARD_CODE_MAX);
-    // Provable ceiling 65535/30 = 2184 (the note's "~2180"); 2000 keeps margin.
+    // Provable ceiling 65535/33 = 1985 (the note's "~1985"); 1818 keeps margin.
     check("shard: worst-case ceiling",
-        ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 2184
+        ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 1985
             && ClassLimits.SHARD_BLOCKS < ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX,
         "ceiling=" + ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
     check("shard: POOL_SAFE", ClassLimits.POOL_SAFE == 60000, String.valueOf(ClassLimits.POOL_SAFE));
     check("shard: METHODS_SAFE", ClassLimits.METHODS_SAFE == 60000,
         String.valueOf(ClassLimits.METHODS_SAFE));
-    int[][] counts = {{0, 1}, {1, 1}, {1999, 1}, {2000, 1}, {2001, 2}, {4000, 2}, {4001, 3}, {6000, 3}};
-    for (int[] c : counts) {
-      check("shard: count n=" + c[0],
-          ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS) == c[1]
-              && ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],
+    int[][] initCounts = {{0, 1}, {1, 1}, {1817, 1}, {1818, 1}, {1819, 2}, {3636, 2}, {3637, 3}};
+    for (int[] c : initCounts) {
+      check("shard: init count n=" + c[0],
+          ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS) == c[1],
           "got " + ClassLimits.shardCount(c[0], ClassLimits.SHARD_BLOCKS));
     }
+    int[][] runCounts = {{0, 1}, {1, 1}, {1999, 1}, {2000, 1}, {2001, 2}, {4000, 2}, {4001, 3}};
+    for (int[] c : runCounts) {
+      check("shard: run count n=" + c[0],
+          ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS) == c[1],
+          "got " + ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS));
+    }
     try {
-      ClassLimits.requireShardEstimate(null, "initInfos$9", 2185, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      ClassLimits.requireShardEstimate(null, "initInfos$9", 1986, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
       check("shard: estimate drift refuses", false, "no Failure");
     } catch (Codegen.Failure f) {
       check("shard: estimate drift refuses",
@@ -1275,7 +1286,7 @@ public final class CompilerAbiCheck {
           f.getMessage());
     }
     try {
-      ClassLimits.requireShardEstimate(null, "initInfos$0", 2000, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      ClassLimits.requireShardEstimate(null, "initInfos$0", 1818, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
       check("shard: estimate operating point passes", true, "");
     } catch (Throwable t) {
       check("shard: estimate operating point passes", false, t.toString());
@@ -1302,6 +1313,8 @@ public final class CompilerAbiCheck {
           f.owner() == null && f.getMessage().contains("Stage 2"), f.getMessage());
     }
     syntheticShardEmission();
+    shardFormalArity();
+    shardDerivedBound();
   }
 
   /** Synthetic {@code f_i = i +# 0} module: one block per binding, all admitted. */
@@ -1399,6 +1412,8 @@ public final class CompilerAbiCheck {
       if (n > ClassLimits.SHARD_BLOCKS) {
         check(tag + ": sharded <init> is a dispatcher",
             methods.get("<init>") != null && methods.get("<init>") <= 512, "<init>=" + methods.get("<init>"));
+      }
+      if (n > ClassLimits.RUN_SHARD_BLOCKS) {
         check(tag + ": sharded run is a dispatcher",
             methods.get("run") != null && methods.get("run") <= 512, "run=" + methods.get("run"));
       }
@@ -1520,6 +1535,171 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check(tag + ": boundary dispatch", false, t.toString());
     }
+  }
+
+  /**
+   * Synthetic CAF module: {@code pairs} of ({@code c_i} updatable thunk
+   * {@code i +# 0}, {@code f_i} reentrant {@code \x s(void) -> enter c_i})
+   * plus one trailing unused thunk {@code cu}. Every {@code f_i} block is a
+   * FUNCTION with formal arity 2 over one lane, so the {@code Info.block}
+   * lanes-sum default (1) is observably wrong; every {@code c_i} is used
+   * (tail enter) and takes a statics slot while {@code cu} takes none.
+   */
+  private static Doc cafDoc(int pairs) {
+    List<Bind> binds = new ArrayList<>();
+    for (int i = 0; i < pairs; i++) {
+      Ident c = top("c" + i);
+      binds.add(new Bind(new Binder(c, List.of(Rep.INT), true),
+          new Closure("updatable", "none", List.of(), List.of(),
+              new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
+              List.of(Rep.INT))));
+      Ident f = top("f" + i);
+      binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
+          new Closure("reentrant", "none", List.of(),
+              List.of(new Binder(local("x" + i), List.of(Rep.INT), false),
+                  new Binder(local("s" + i), List.of(), false)),
+              new App(c, List.of()),
+              List.of(Rep.INT))));
+    }
+    Ident cu = top("cu");
+    binds.add(new Bind(new Binder(cu, List.of(Rep.INT), true),
+        new Closure("updatable", "none", List.of(), List.of(),
+            new OpE(primop("+#"), List.of(intLit(7), intLit(0)), List.of(Rep.INT), null),
+            List.of(Rep.INT))));
+    return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
+        Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
+  }
+
+  /** Instantiates emitted module bytes through the Linker constructor signature. */
+  private static ghcjvm.rts.Code shardInstantiate(String tag, byte[] bytes, Object[] statics) {
+    try {
+      Class<?> cls = shardDefine(bytes);
+      return (ghcjvm.rts.Code) cls.getConstructor(
+          ghcjvm.rts.Info[].class, Object[].class, ghcjvm.rts.Info[].class)
+          .newInstance(new ghcjvm.rts.Info[0], statics, new ghcjvm.rts.Info[0]);
+    } catch (Throwable t) {
+      check(tag + ": instantiate", false, t.toString());
+      return null;
+    }
+  }
+
+  /**
+   * CS1-2: the per-block bound is DERIVED from the shared emitter, not
+   * merely pinned. A probe class bloats its constant pool past 255 entries
+   * so every block constant takes {@code ldc_w}, then measures the
+   * code-length delta of one {@code emitBlockInfo} fill per kind. A future
+   * extra {@code ldc} (or any wider encoding) moves the delta and fails the
+   * suite, forcing the bound and the envelope to be re-proved together.
+   */
+  private static void shardDerivedBound() {
+    String tag = "shard: derived-bound";
+    try {
+      Codegen.BlockSpec fun =
+          new Codegen.BlockSpec(50000, Abi.FUNCTION, "derived-bound-fun", top("dbf"));
+      fun.wordArgs = 70000;
+      fun.refArgs = 80000;
+      fun.formalArity = 2;
+      fun.wordSlots = 90000;
+      fun.refSlots = 3;
+      Codegen.BlockSpec th =
+          new Codegen.BlockSpec(60000, Abi.THUNK, "derived-bound-thunk", top("dbt"));
+      th.wordArgs = 1;
+      th.refArgs = 0;
+      th.wordSlots = 4;
+      th.refSlots = 5;
+      byte[] bytes = ClassFile.of().build(ClassDesc.of("ghcjvm.compiler.ShardBoundProbe"), clb -> {
+        boundProbeMethod(clb, "q", null);
+        boundProbeMethod(clb, "pFun", fun);
+        boundProbeMethod(clb, "pThunk", th);
+      });
+      Map<String, Integer> lens = shardMethods(bytes);
+      int deltaFun = lens.get("pFun") - lens.get("q");
+      int deltaThunk = lens.get("pThunk") - lens.get("q");
+      // CS-2 arithmetic: aload (1) + 9x ldc_w (27) + aload_0 (1) +
+      // invokestatic (3) + aastore (1) = 33; non-FUNCTION fills have 8 ldc.
+      check(tag + ": FUNCTION fill measures 33 B", deltaFun == 33, "delta=" + deltaFun);
+      check(tag + ": THUNK fill measures 30 B", deltaThunk == 30, "delta=" + deltaThunk);
+      check(tag + ": INIT bound equals the derived FUNCTION bytes",
+          ClassLimits.INIT_BYTES_PER_BLOCK_MAX == deltaFun,
+          "bound=" + ClassLimits.INIT_BYTES_PER_BLOCK_MAX + " delta=" + deltaFun);
+      check(tag + ": derived full shard fits the backstop",
+          (long) ClassLimits.SHARD_BLOCKS * deltaFun <= ClassLimits.SHARD_CODE_MAX,
+          "product=" + (long) ClassLimits.SHARD_BLOCKS * deltaFun);
+      check(tag + ": derived full-shard estimate fits the JVMS cap",
+          (long) ClassLimits.SHARD_BLOCKS * deltaFun + 64 <= ClassLimits.METHOD_CODE_MAX,
+          "estimate=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 64));
+    } catch (Throwable t) {
+      check(tag + ": probe", false, t.toString());
+    }
+  }
+
+  /**
+   * One bound-probe method: 300 filler constants (shared pool entries, so
+   * the filler cancels in the delta) plus, unless {@code spec} is null, the
+   * exact shard-helper sequence ({@code aload_1} array load, then the shared
+   * emitter). Never loaded; only measured.
+   */
+  private static void boundProbeMethod(ClassBuilder clb, String name, Codegen.BlockSpec spec) {
+    ClassDesc cdCode = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc cdInfoArr = ClassDesc.of("ghcjvm.rts.Info").arrayType();
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_void, cdCode, cdInfoArr);
+    clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+      for (int i = 0; i < 300; i++) {
+        cb.ldc("shard-bound-filler-" + i);
+        cb.pop();
+      }
+      if (spec != null) {
+        cb.aload(1);
+        Codegen.emitBlockInfo(cb, spec);
+      }
+      cb.return_();
+    });
+  }
+
+  /**
+   * CS1-1 (ADR 0018): sharded {@code initInfos$k} must record the explicit
+   * FUNCTION formal arity, exactly like the single shape. Compares the same
+   * logical blocks (labels 0..1: {@code c0}, {@code f0}) between a 3-block
+   * unsharded module and a module just past one shard.
+   */
+  private static void shardFormalArity() {
+    String tag = "shard: formal-arity";
+    int pairs = ClassLimits.SHARD_BLOCKS / 2 + 1;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, new Object[1]);
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, new Object[pairs]);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    check(tag + ": f0 is FUNCTION",
+        unsharded.info(1).kind == Abi.FUNCTION && sharded.info(1).kind == Abi.FUNCTION,
+        "unsharded=" + unsharded.info(1).kind + " sharded=" + sharded.info(1).kind);
+    check(tag + ": unsharded void-formal function records arity 2",
+        unsharded.info(1).formalArity == 2,
+        "formal=" + unsharded.info(1).formalArity);
+    boolean ok = true;
+    String detail = "";
+    for (int i = 0; i < 2; i++) {
+      int a = unsharded.info(i).formalArity;
+      int b = sharded.info(i).formalArity;
+      if (a != b) {
+        ok = false;
+        detail = "label " + i + ": unsharded formal=" + a + " sharded formal=" + b;
+        break;
+      }
+    }
+    check(tag + ": sharded formal arity == unsharded", ok, detail);
+    check(tag + ": sharded void-formal function records arity 2",
+        sharded.info(1).formalArity == 2,
+        "formal=" + sharded.info(1).formalArity);
   }
 
   /** Build a tiny class that applies {@code stub}'s emitter and invoke it. */
