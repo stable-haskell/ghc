@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE MagicHash #-}
 -- | SHOW-A1 D6e golden: fires twice. Each binding tail-calls a saturated

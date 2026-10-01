@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash #-}
 -- | SHOW-A1 D6e golden: the cross-module callee. Imported by EA1Xmod.
 -- Uses its argument so the caller's site cannot float to a CAF.

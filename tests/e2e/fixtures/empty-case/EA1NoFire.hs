@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash #-}
 -- | SHOW-A1 D6e golden: never fires. One under-saturated tail call
 -- (P3), one matching-rep bottoming tail call (P4), one unsafeCoerce#
