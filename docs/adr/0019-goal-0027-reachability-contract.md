@@ -44,14 +44,21 @@ then code facts at `693ab7fb`.
 The table below names the semantic holders found by reading every
 class under `jvm/rts/src` at the base commit (79 files). It is an
 index, not the rule. The rule is mechanical: 0027's freeze step
-classifies **every reference-typed field of every class with a
-reference field in `jvm/rts/src` at the freeze commit**, and the
-classification is closed over every runtime object kind
-(REACHABILITY-AND-GC §4). Fail-closed handling: any reference field
-without a row fails the freeze build; any object kind the pass
-cannot trace (opaque lambdas, unregistered native handles) fails
-the freeze unless redesigned into a traceable form — there is no
-silent default kind.
+classifies **every reference-typed field — instance and static —
+of every RTS type, including nested, anonymous, local and record
+types and lambda/captured state, in `jvm/rts/src`, plus every
+compiler-generated `statics` array and static field emitted into
+program classes**, enumerated mechanically at 0027's first freeze
+commit with no exclusions — including static holders such as the
+`RtsExceptions` static `Con` closures and `DeviceErrno.BOUND`.
+The check is a standing gate, so a reference field added after the
+freeze without a row fails the build; and the classification is
+closed over every runtime object kind (REACHABILITY-AND-GC §4).
+Fail-closed handling: any reference field without a row fails the
+freeze build; any object kind the pass cannot trace (opaque
+lambdas, unregistered native handles) fails the freeze unless
+redesigned into a traceable form — there is no silent default
+kind.
 
 | Class | Path:line | HRP role |
 |---|---|---|
