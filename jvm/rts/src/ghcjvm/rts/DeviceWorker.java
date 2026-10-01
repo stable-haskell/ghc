@@ -147,6 +147,15 @@ public final class DeviceWorker {
         return;
       }
       queue.add(t);
+      // DV6R-1: the lane may have died between the pre-check and the add,
+      // after the death drain already ran. Re-check: if the lane is dead
+      // and our task is still queued, withdraw it and fail loudly instead
+      // of parking forever. If the removal fails, the drain already took
+      // the task and released its permit, so the wait below returns at
+      // once and the caller still fails loudly.
+      if (death != null && queue.remove(t)) {
+        throw new IllegalStateException("device worker died");
+      }
       LockSupport.unpark(worker);
       t.gate.acquireUninterruptibly();
     }
@@ -160,12 +169,14 @@ public final class DeviceWorker {
      */
     void loop() {
       while (true) {
-        Task t = queue.poll();
+        // DV6R-1: poll directly into the published slot, so a task the
+        // worker took is visible to a racing death drain at once.
+        current = queue.poll();
+        Task t = current;
         if (t == null) {
           LockSupport.park();
           continue;
         }
-        current = t;
         try {
           t.runOnWorker();
         } catch (Throwable th) {
