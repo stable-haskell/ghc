@@ -1279,7 +1279,7 @@ public final class CompilerAbiCheck {
           "got " + ClassLimits.shardCount(c[0], ClassLimits.RUN_SHARD_BLOCKS));
     }
     try {
-      ClassLimits.requireShardEstimate(null, "initInfos$9", 1986, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      ClassLimits.requireShardEstimate(null, "initInfos$9", 1984, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
       check("shard: estimate drift refuses", false, "no Failure");
     } catch (Codegen.Failure f) {
       check("shard: estimate drift refuses",
