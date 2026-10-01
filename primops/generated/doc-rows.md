@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 394. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -561,7 +561,7 @@ Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined
 | 552 | `readDoubleOffAddr#` | `Addr#, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 553 | `readStablePtrOffAddr#` | `Addr#, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 554 | `readInt8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 555 | `readWord8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 555 | `readWord8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 556 | `readInt16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 557 | `readWord16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 558 | `readInt32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
@@ -591,7 +591,7 @@ Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined
 | 582 | `writeDoubleOffAddr#` | `Addr#, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 583 | `writeStablePtrOffAddr#` | `Addr#, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 584 | `writeInt8OffAddr#` | `Addr#, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 585 | `writeWord8OffAddr#` | `Addr#, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 585 | `writeWord8OffAddr#` | `Addr#, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 586 | `writeInt16OffAddr#` | `Addr#, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 587 | `writeWord16OffAddr#` | `Addr#, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 588 | `writeInt32OffAddr#` | `Addr#, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
@@ -683,7 +683,7 @@ Rows: 765. Implemented: 391. CanFail: 112. can_fail_warning: 190. Target-defined
 | 674 | `addCFinalizerToWeak#` | `Addr#, Addr#, Int#, Addr#, Weak# b_levpoly, State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | N | Weak pointers |
 | 675 | `deRefWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Weak pointers |
 | 676 | `finalizeWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, (State# RealWorld -> (# State# RealWorld, b #) )` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 677 | `touch#` | `a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Weak pointers |
+| 677 | `touch#` | `a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 678 | `makeStablePtr#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StablePtr# a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 679 | `deRefStablePtr#` | `StablePtr# a_levpoly, State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 680 | `eqStablePtr#` | `StablePtr# a_levpoly, StablePtr# a_levpoly` | `Int#` | N | — | ReadWriteEffect | N | N | Stable pointers and names |

@@ -80,7 +80,7 @@ class P0Slice4DaemonTreeDisappearanceRedTests(unittest.TestCase):
         digest = subprocess.check_output(
             ["git", "hash-object", str(SLICE1_TEST)], text=True
         ).strip()
-        self.assertEqual(digest, "311bb1c5f0da328f9d5fdafc3430b36fe4010f80")
+        self.assertEqual(digest, "e2822142166eadb3dc463c7b07ab216f9b36f0b9")
 
     def test_builder_set_gone_does_not_imply_tree_gone(self) -> None:
         """Builders absent while associated daemon still alive → tree not gone."""

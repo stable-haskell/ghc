@@ -46,8 +46,11 @@ public final class MemCheck {
     eqAddr();
     nullAddrLiteral();
     wideCharOffAddr();
+    readWord8OffAddr();
+    writeWord8OffAddr();
     mm6CrossThread();
     stables();
+    touchKeepAlive();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -871,6 +874,159 @@ public final class MemCheck {
     check("widechar-closed-refused", closedRefused, "");
   }
 
+  /**
+   * PRIMOP-FAM-READWORD8: native 1-byte OffAddr read value semantics via
+   * the shared {@code Addr.readInt8Off} path (Word8 width is 1, so the
+   * element index is the byte offset, no scaling). Index/offset identity,
+   * base+offset composition, and the signed-byte read mirror the
+   * Word8OffAddrRead/Offset native twins; out-of-span reads fault closed;
+   * pure/static/closed stay refused. Zero-extension to the word lane is
+   * emitter-owned ({@code iand}/{@code i2l} in {@code ReadWord8Family})
+   * and pinned by the readword8 emit-run test, not here: at this level
+   * 0xFF reads back as the signed byte -1.
+   */
+  private static void readWord8OffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) i);
+      }
+      Addr base = seg.addr(0);
+      check("readword8-idx-0", base.readInt8Off(0) == (byte) 0, "");
+      check("readword8-idx-1", base.readInt8Off(1) == (byte) 1, "");
+      check("readword8-idx-2", base.readInt8Off(2) == (byte) 2, "");
+      check("readword8-idx-15", base.readInt8Off(15) == (byte) 15, "");
+      Addr plus1 = seg.addr(1);
+      check("readword8-base1-idx0", plus1.readInt8Off(0) == (byte) 1, "");
+      check("readword8-base1-idx1", plus1.readInt8Off(1) == (byte) 2, "");
+      check("readword8-offset-base", seg.addr(12).readInt8Off(0) == (byte) 12, "");
+      boolean pastEnd = false;
+      try {
+        base.readInt8Off(16);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("readword8-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.readInt8Off(-1);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("readword8-oob-negative", negative, "");
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      byte[] sign = {(byte) 0xFF, (byte) 0x80, 0x00, 0x7F, 0x41, 0x42, 0x43, 0x44};
+      for (int i = 0; i < 8; i++) {
+        seg.setByte(i, sign[i]);
+      }
+      Addr base = seg.addr(0);
+      check("readword8-signed-ff", base.readInt8Off(0) == (byte) 0xFF, "");
+      check("readword8-signed-80", base.readInt8Off(1) == (byte) 0x80, "");
+      check("readword8-signed-00", base.readInt8Off(2) == (byte) 0x00, "");
+      check("readword8-signed-7f", base.readInt8Off(3) == (byte) 0x7F, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).readInt8Off(0);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).readInt8Off(0);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.readInt8Off(0);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("readword8-closed-refused", closedRefused, "");
+  }
+
+  /**
+   * WRITEWORD8: native {@code writeWord8OffAddr#} value semantics via the
+   * shared {@code Addr.writeInt8Off} store (GHC lowers both primops to the
+   * same 8-bit write). Byte offset (no element scaling), single-byte width
+   * (neighbours untouched), and low-8-bit stores mirror the
+   * WriteWord8OffAddrWrite native twin exactly; out-of-span writes fault
+   * closed; pure/static/closed stay refused. The word-lane truncation
+   * ({@code l2i+i2b}) lives in the emitter and is pinned by the s2b
+   * class-bytes golden; here the low-8 call-boundary equivalence is pinned
+   * at the store.
+   */
+  private static void writeWord8OffAddr() {
+    try (NativeSegment seg = new NativeSegment(16)) {
+      for (int i = 0; i < 16; i++) {
+        seg.setByte(i, (byte) 0);
+      }
+      Addr base = seg.addr(0);
+      base.writeInt8Off(0, (byte) 0x41);
+      base.writeInt8Off(1, (byte) 0xFF);
+      base.writeInt8Off(2, (byte) 0x00);
+      base.writeInt8Off(3, (byte) 0x80);
+      check("writeword8-offset-0", base.readInt8Off(0) == (byte) 0x41, "");
+      check("writeword8-offset-1", (base.readInt8Off(1) & 0xFF) == 0xFF, "");
+      check("writeword8-offset-2", base.readInt8Off(2) == (byte) 0x00, "");
+      check("writeword8-offset-3", (base.readInt8Off(3) & 0xFF) == 0x80, "");
+      check("writeword8-neighbour-4", base.readInt8Off(4) == (byte) 0x00, "");
+      Addr plus8 = seg.addr(8);
+      plus8.writeInt8Off(0, (byte) 0x42);
+      check("writeword8-offset-base", base.readInt8Off(8) == (byte) 0x42, "");
+      check("writeword8-neighbour-7", base.readInt8Off(7) == (byte) 0x00, "");
+      check("writeword8-neighbour-9", base.readInt8Off(9) == (byte) 0x00, "");
+      // Low-8 call-boundary equivalence: the emitter's l2i+i2b hands the
+      // low 8 bits to this store; a wide value lands truncated.
+      base.writeInt8Off(5, (byte) 0x1AB);
+      check("writeword8-truncate-low8", (base.readInt8Off(5) & 0xFF) == 0xAB, "");
+      boolean pastEnd = false;
+      try {
+        base.writeInt8Off(16, (byte) 0x41);
+      } catch (IndexOutOfBoundsException e) {
+        pastEnd = true;
+      }
+      check("writeword8-oob-past-end", pastEnd, "");
+      boolean negative = false;
+      try {
+        base.writeInt8Off(-1, (byte) 0x41);
+      } catch (IndexOutOfBoundsException e) {
+        negative = true;
+      }
+      check("writeword8-oob-negative", negative, "");
+    }
+    boolean pureRefused = false;
+    try {
+      Addr.pure(0).writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-pure-refused", pureRefused, "");
+    boolean staticRefused = false;
+    try {
+      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-static-refused", staticRefused, "");
+    NativeSegment closed = new NativeSegment(8);
+    Addr doomed = closed.addr(0);
+    closed.close();
+    boolean closedRefused = false;
+    try {
+      doomed.writeInt8Off(0, (byte) 0x41);
+    } catch (IllegalStateException e) {
+      closedRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+    }
+    check("writeword8-closed-refused", closedRefused, "");
+  }
+
   /** AD-5 / MM-6: shared arena usable and closable from another thread. */
   private static void mm6CrossThread() {
     try (NativeSegment seg = new NativeSegment(8)) {
@@ -1005,5 +1161,46 @@ public final class MemCheck {
     public Info info(int label) {
       throw new UnsupportedOperationException("sname test code never runs");
     }
+  }
+
+  /**
+   * PRIMOP-FAM-TOUCH: the {@code touch#} callee-side contract. The emitter
+   * ({@code TouchFamily}) lowers to a keep-alive call edge on the pure,
+   * side-effect-free {@code Thunk.isLinkHolder} predicate (the reference is
+   * strongly reachable in the callee parameter at that program point, in
+   * order; the boolean is discarded). These pins cover only what the
+   * emitter assumes of the callee: the predicate never throws and never
+   * runs user code, on a null edge or on any carrier shape the
+   * rep-polymorphic reference lane can pass. Everything else moved to the
+   * behavioural keep-alive test
+   * ({@code tests/primops/test_touch_keepalive.py}), which asserts the
+   * emitted {@code aload/invokestatic/pop} sequence point at -O0/-O1 and
+   * kills the {@code touch-noop-keepalive} mutant: retired
+   * {@code touch-edge-linkage} (exact target now asserted in emitted code;
+   * resolution proven by the exec test), {@code touch-edge-keeps-alive} /
+   * {@code -pressure} (vacuous: collected before the edge and rooted the
+   * object via the witness read, passing with or without the edge), and
+   * the {@code touch-edge-*-identity} carrier pins (value preservation
+   * through the real call shape proven end to end by the exec test and
+   * the TouchBarrier/TouchChain twins).
+   */
+  private static void touchKeepAlive() {
+    // A null edge answers false without throwing (the emitter never checks).
+    boolean nullOk = false;
+    try {
+      nullOk = !Thunk.isLinkHolder(null);
+    } catch (RuntimeException e) {
+      nullOk = false;
+    }
+    check("touch-edge-null-false", nullOk, "");
+    // Every carrier shape the compiler passes on the reference lane: pure
+    // and never a holder.
+    Object box = Integer.valueOf(1000);
+    Object text = "touch";
+    Object vec = new Object[4];
+    Object blob = new byte[8];
+    boolean carriers = !Thunk.isLinkHolder(box) && !Thunk.isLinkHolder(text)
+        && !Thunk.isLinkHolder(vec) && !Thunk.isLinkHolder(blob);
+    check("touch-edge-carriers-pure", carriers, "");
   }
 }

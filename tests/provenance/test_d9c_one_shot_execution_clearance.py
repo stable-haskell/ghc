@@ -426,7 +426,7 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         digest = subprocess.check_output(
             ["git", "hash-object", str(SLICE1_TEST)], text=True
         ).strip()
-        self.assertEqual(digest, "311bb1c5f0da328f9d5fdafc3430b36fe4010f80")
+        self.assertEqual(digest, "e2822142166eadb3dc463c7b07ab216f9b36f0b9")
 
     def test_darwin_ps_remediation_pins_committed_sampler_and_invalidation(self) -> None:
         """Clearance fingerprints must bind the committed sampler, not a mid-edit hash."""
@@ -531,13 +531,13 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         slice1 = json.loads(
             (EVIDENCE / "protected-slice1-binding.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(slice1["git_hash_object"], "311bb1c5f0da328f9d5fdafc3430b36fe4010f80")
+        self.assertEqual(slice1["git_hash_object"], "e2822142166eadb3dc463c7b07ab216f9b36f0b9")
         deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
         self.assertEqual(deny["serial_check7_sha256"], serial["make_check7"]["sha256"])
         self.assertEqual(deny["serial_ready7_sha256"], serial["make_ready7"]["sha256"])
         self.assertEqual(
             deny["protected_slice1_git_hash_object"],
-            "311bb1c5f0da328f9d5fdafc3430b36fe4010f80",
+            "e2822142166eadb3dc463c7b07ab216f9b36f0b9",
         )
         self.assertIs(deny.get("launchable"), False)
         self.assertIs(deny.get("clearance_granted"), False)

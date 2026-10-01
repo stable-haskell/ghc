@@ -242,6 +242,7 @@ public final class Primops {
       case "dataToTagSmall#", "dataToTagLarge#" -> i == 0; // a_levpoly
       case "makeStableName#" -> i == 0; // a_levpoly
       case "stableNameToInt#" -> false; // concrete StableName#
+      case "touch#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -634,6 +635,24 @@ public final class Primops {
     // ghcjvm.rts.Addr.readWideCharOff. Lives under the current hand block
     // per D13.
     registerWideCharOffAddrFamily();
+    // PRIMOP-FAM-TOUCH: touch# (a -> State# -> State#) keeps the object
+    // alive across the token; the emitter in TouchFamily lowers to a
+    // keep-alive call edge over the ordinary lane ABI
+    // (reference, void) -> void. This file keeps the Spec shape.
+    registerTouchFamily();
+    // PRIMOP-FAM-READWORD8 (AC15 census): Addr# + element index -> Word8#
+    // over the ordinary lane ABI (reference, word) -> word; Word8 width is
+    // 1 so the index is the byte offset and the emitter on ReadWord8Family
+    // (post-S2b) calls the shared ghcjvm.rts.Addr.readInt8Off 1-byte path
+    // and zero-extends. Lives under the current hand block per D13.
+    registerReadWord8OffAddrFamily();
+    // WRITEWORD8 writeWord8OffAddr# (AC15 census: 9 genuine sites): Addr# +
+    // byte offset + Word8# value over the ordinary lane ABI (reference,
+    // word, word) -> void; the emitter lives on WriteWord8Family (post-S2b)
+    // and calls ghcjvm.rts.Addr.writeInt8Off (the same single-byte store;
+    // no Word8 OffAddr RTS entry point exists). Lives under the current
+    // hand block per D13.
+    registerWriteWord8OffAddrFamily();
   }
 
   /**
@@ -1206,6 +1225,23 @@ public final class Primops {
   }
 
   /**
+   * PRIMOP-FAM-TOUCH: {@code touch#} ({@code a_levpoly -> State# s ->
+   * State# s}, saturated shape (2, 1)). The object position carries
+   * representative {@link Rep#LIFTED} and is rep-polymorphic
+   * ({@link #argRepPoly}); the state positions are zero-width, so the
+   * emitter slot arrays carry only the object reference. Lowering is the
+   * ordinary emitter path ({@code TouchFamily}: a keep-alive call edge),
+   * matching native {@code touch#} (no code emitted, but {@code
+   * ReadWriteEffect} keeps the call ordered so the object stays alive
+   * across the token).
+   */
+  private static void registerTouchFamily() {
+    Map<String, Emitter> e = new TouchFamily().emitters();
+    SPECS.put("touch#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "touch#")));
+  }
+
+  /**
    * TAGTOENUM-CODE TC-3: {@code tagToEnum#} ({@code Int# -> a}, saturated
    * shape (1, 1)). The argument is the zero-indexed tag; the single result
    * carries representative {@link Rep#LIFTED} for the table's bare {@code a}
@@ -1276,5 +1312,50 @@ public final class Primops {
     SPECS.put("readWideCharOffAddr#", new Spec(3, 2,
         List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         need(e, "readWideCharOffAddr#")));
+  }
+
+  /**
+   * PRIMOP-FAM-READWORD8 {@code readWord8OffAddr#} ({@code Addr# -> Int# ->
+   * State# s -> (# State# s, Word8# #)}, saturated shape (3, 2)): reads the
+   * byte at element {@code index} (Word8 width is 1, so the index is the
+   * byte offset, no scaling) by delegating to the shared 1-byte native
+   * path {@link ghcjvm.rts.Addr#readInt8Off(long)} and zero-extending into
+   * the word lane. Pure straight-line lowering with no park and no control
+   * effect, so the ordinary emitter path applies (no Codegen-owned
+   * dispatch): the reference-lane operand is the {@code Addr} object, the
+   * word lane the element index, and the {@code Word8#} result rides the
+   * word lane (long slot, like {@code readWord8Array#}). Native addresses
+   * read the byte; pure and static addresses refuse inside {@code
+   * Addr.readInt8Off} (target-defined), naming the shared {@code
+   * readInt8OffAddr#} read path. Post-S2b: the emitter lives on
+   * {@link ReadWord8Family}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerReadWord8OffAddrFamily() {
+    Map<String, Emitter> e = new ReadWord8Family().emitters();
+    SPECS.put("readWord8OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD8),
+        need(e, "readWord8OffAddr#")));
+  }
+
+  /**
+   * WRITEWORD8 {@code writeWord8OffAddr#} ({@code Addr# -> Int# -> Word8# ->
+   * State# s -> State# s}, saturated shape (4, 1)): stores the low 8 bits of
+   * the value at {@code base+offset} (GHC byte offset, no element scaling)
+   * by delegating to {@link ghcjvm.rts.Addr#writeInt8Off(long, byte)}. Pure
+   * straight-line lowering with no park and no control effect, so the
+   * ordinary emitter path applies (no Codegen-owned dispatch): the
+   * reference-lane operand is the {@code Addr} object, the word lanes the
+   * offset and the value, and the {@code State#} result is zero-width
+   * (elided). The emitter truncates the value lane ({@code l2i+i2b},
+   * mirroring {@code ByteArrayOps.writeWord8}'s {@code (byte) v}); pure and
+   * static addresses refuse inside {@code Addr.writeInt8Off}
+   * (target-defined). Post-S2b: the emitter lives on
+   * {@link WriteWord8Family}; this file keeps the {@code Spec} shape.
+   */
+  private static void registerWriteWord8OffAddrFamily() {
+    Map<String, Emitter> e = new WriteWord8Family().emitters();
+    SPECS.put("writeWord8OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddr#")));
   }
 }

@@ -172,7 +172,10 @@ NORMATIVE_DOCS = {
     # 2026-09-18: Goal 0006 INV-RTS-004 ADR, pinned the day it lands as proposed
     # (operator acceptance flips Status and freezes litmus seeds/N, then re-pins).
     # Was 7b53aa2087a164ba (proposed).
-    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "255ecb1cf8060716",
+    # 2026-10-01: ADR 0019 event (F-B/R-9/D-5, operator-authorised): one-line
+    # pointer to the ADR 0019 §5 Weak-LIVE row + blank line. Nothing else moved.
+    # Recomputed, never copied. Was 255ecb1cf8060716.
+    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "0abc3abad391640d",
     # 2026-09-22: ADR 0014 parallel module work (operator D9), accepted at W0.1.
     # W0.1 correcting commit: parallel_with + interface_freeze_ref prose. Was d9d0e77e843c99da.
     # 2026-09-23: parallel periodic-review waiver note (operator decision). Was ea06f0a91d9c8faf.
@@ -211,6 +214,15 @@ NORMATIVE_DOCS = {
     # folded). Unpinned while status was Draft. Recomputed, never
     # copied.
     "docs/adr/0018-void-arity-counting.md": "e68086fc25c5026c",
+    # 2026-10-01: ADR 0019 accepted (OD-A event; verdicts ADR-0019-aa637a42 +
+    # ADR-0019-REV-858ff9b6, R-1..R-10 + D-1..D-7). Goal 0027 reachability
+    # contract. Pinned at acceptance with Status flipped. Recomputed, never copied.
+    "docs/adr/0019-goal-0027-reachability-contract.md": "e1b76695e2988573",
+    # 2026-10-01: ADR 0020 accepted (OF-R3 own ADR-event review; verdict
+    # ADR0015-V3-5c5b3b57 + F1..F4 fix). Amends ADR 0015: admits allowlist v3
+    # data, stages the Goal-0027-owned performGC rows (v4 join). Recomputed,
+    # never copied.
+    "docs/adr/0020-amend-0015-v3-admission.md": "a2afeab6536ae07f",
     # 2026-09-29: ADR 0017 (TAGTOENUM-ADR fix tip) pinned the day it lands
     # as a draft (TE-5/R5: the frozen set is derived from docs/adr/, so a
     # new ADR must be pinned at once). Status flips + re-pin at acceptance.
@@ -416,7 +428,11 @@ NORMATIVE_DOCS = {
     # AC section byte-identical. Was f0a71acda2b80c95 (parked ready).
     # 2026-09-22: W0.1 Depends-on line names Goal 0024 (D1/D3); AC unchanged.
     # Was b83f6252c3ba2432 (activation).
-    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b4f35652e588ab01",
+    # 2026-10-01: Goal 0027 pull-ahead edge revision (G-5/GR-11, verdicts
+    # GOAL-0027-e1011a3e + GOAL0027-REVISIONS-87c56cbb): landing-rule start +
+    # vacuity note; pre-result strengthening, no scope removed. Recomputed,
+    # never copied. Was b4f35652e588ab01.
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "0f45d0429fa0a5c6",
     # 2026-09-22: Goals 0023/0024 freeze and goal files at W0.1 activation.
     "docs/testing/GOAL-0023-FREEZE.md": "33ca81d663696d62",
     # 2026-09-22: drop leading SPDX so title-ID check matches other goals.
@@ -517,6 +533,29 @@ def check_spec_baseline_pinned(path: Path = SPEC_BASELINE_PATH) -> None:
             "(re-pin only at review tags, with the baseline revision)")
 
 
+#: ADR 0015 v3 data (F4, ADR 0020 acceptance). The allowlist JSON is not a
+#: normative Markdown document (the derivation only sees tracked ``.md``
+#: files), so it cannot ride NORMATIVE_DOCS either: pinned here as a
+#: dedicated full-sha256 assertion over the raw bytes (whole-file digest,
+#: governor's F4 mechanism choice; the rows[]-canonical alternative was
+#: considered and rejected for drift surface). Re-pinned only at review
+#: tags, in the same governor commit that revises the allowlist data.
+ALLOWLIST_V3_PATH = ROOT / "docs/adr/0015-allowlist-v3.json"
+ALLOWLIST_V3_PIN = (
+    "8036d38ba6fa7c121995c4d992bd53196b0a835ebfdc2b3f4eee0611639df425"
+)
+
+
+def check_allowlist_v3_pinned(path: Path = ALLOWLIST_V3_PATH) -> None:
+    """Fail unless the allowlist v3 bytes match the F4 review-tag pin."""
+    got = hashlib.sha256(path.read_bytes()).hexdigest()
+    if got != ALLOWLIST_V3_PIN:
+        raise AssertionError(
+            f"Allowlist v3 {path} drifted from the F4 pin: "
+            f"frozen {ALLOWLIST_V3_PIN}, now {got} "
+            "(re-pin only at review tags, with the allowlist revision)")
+
+
 class NormativeDocumentTests(unittest.TestCase):
     def test_every_normative_document_is_frozen(self) -> None:
         # AC10 round 15, MEDIUM. This was assertGreaterEqual(len(...), 5) --
@@ -559,6 +598,15 @@ class NormativeDocumentTests(unittest.TestCase):
             mutant.write_bytes(bytes(raw))
             with self.assertRaises(AssertionError):
                 check_spec_baseline_pinned(mutant)
+        check_allowlist_v3_pinned()
+        # F4 mutant: a one-byte allowlist edit must go red.
+        raw = bytearray(ALLOWLIST_V3_PATH.read_bytes())
+        raw[len(raw) // 2] ^= 0x01
+        with tempfile.TemporaryDirectory(prefix="allowlist-pin-") as td:
+            mutant = Path(td) / "0015-allowlist-v3.json"
+            mutant.write_bytes(bytes(raw))
+            with self.assertRaises(AssertionError):
+                check_allowlist_v3_pinned(mutant)
 
     def test_the_frozen_set_IS_the_derived_set(self) -> None:
         """AC10 round 16, HIGH 3 -- what makes the derivation load-bearing.

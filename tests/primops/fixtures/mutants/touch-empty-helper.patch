@@ -1,0 +1,7 @@
+--- a/jvm/rts/src/ghcjvm/rts/Thunk.java
++++ b/jvm/rts/src/ghcjvm/rts/Thunk.java
+@@ -145,3 +145,3 @@
+   public static void touch(Object ref) {
+-    Reference.reachabilityFence(ref);
++    // mutant: fence removed; the probe comparison still roots the object
+   }

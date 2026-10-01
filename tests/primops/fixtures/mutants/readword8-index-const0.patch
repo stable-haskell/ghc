@@ -1,0 +1,11 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/ReadWord8Family.java
++++ b/jvm/compiler/src/ghcjvm/compiler/ReadWord8Family.java
+@@ -56,7 +56,7 @@
+     out.put("readWord8OffAddr#", (cb, a, r) -> {
+       cb.aload(a[0]);
+       cb.checkcast(CD_ADDR);
+-      cb.lload(a[1]);
++      cb.lconst_0();
+       cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ_INT8);
+       cb.sipush(0xFF);
+       cb.iand();

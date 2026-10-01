@@ -62,6 +62,8 @@ state; successful evaluation publishes `INDIRECTION(value)`.
 | APPLY frame on Fiber | apply codegen → enter | — | plain under confinement | oversat args on explicit stack | apply unit tests |
 | Fiber fields (w,r,stacks,next,fuel,…) | carrier → same fiber | none cross-thread at 0006 | plain; §1 | single-carrier | — |
 
+The `Weak-LIVE` memory-order row lives in ADR 0019 §5, which is its authority (F-B pointer).
+
 ### 4. Explicit stack obligation (non-optional)
 
 - UPDATE and APPLY are frame kinds on `Fiber`'s explicit stack (ADR 0012 Why;

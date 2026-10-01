@@ -2,8 +2,9 @@
 package ghcjvm.rts;
 
 /**
- * Classified wait-edge descriptor (Goal 0010). Goal 0012 consumes these during
- * the HRP fixed point; this type only records cancel-safe metadata.
+ * Classified wait-edge descriptor (Goal 0010). Goal 0027 consumes these during
+ * the HRP fixed point (HRP core pulled ahead of Goal 0012); this type only
+ * records cancel-safe metadata.
  */
 public final class WaitEdge {
   public enum Kind {

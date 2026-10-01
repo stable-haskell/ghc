@@ -195,14 +195,13 @@
       "status": "blocked",
       "depends_on": [
         "0011",
-        "0023",
-        "0024"
+        "0027"
       ],
       "goal_file": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
       "prompt_file": "goal-prompts/0012-semantic-reachability-weak-finalizers-deadlock.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-09-22"
+      "updated_at": "2026-10-01"
     },
     {
       "id": "0013",
@@ -408,6 +407,23 @@
         "0025"
       ],
       "interface_freeze_ref": "pre-X0 boundary (operator directive 2026-09-30): Nix artefact shell + exception-roots share no 0025 linker-mechanics surface (no library JSTG); full 0026 (packaging, ABI-hash, prim-routing) still gated on 0025+X0 per goals/0026 header"
+    },
+    {
+      "id": "0027",
+      "slug": "haskell-reachability-pass-and-weak-firing",
+      "title": "Haskell Reachability Pass and Weak-Pointer Firing (Pulled Ahead of Goal 0011)",
+      "status": "blocked",
+      "depends_on": [
+        "0009",
+        "0020",
+        "0023",
+        "0024"
+      ],
+      "goal_file": "goals/0027-haskell-reachability-pass-and-weak-firing.md",
+      "prompt_file": "goal-prompts/0027-haskell-reachability-pass-and-weak-firing.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-10-01"
     }
   ],
   "active_goals": [

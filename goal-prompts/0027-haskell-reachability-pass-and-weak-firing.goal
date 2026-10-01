@@ -1,0 +1,12 @@
+<!-- Governor-authored pointer. No separate operator prompt was issued for
+this goal; the operator-reviewed goal file below is the brief. This
+file exists to satisfy the goal-state prompt_file requirement. -->
+# Goal 0027 (blocked) — brief pointer
+
+See `goals/0027-haskell-reachability-pass-and-weak-firing.md` (Haskell
+reachability pass + weak-pointer firing, pulled ahead of Goal 0011),
+revised per verdicts GOAL-0027-e1011a3e (G-1..G-12, OF-1..OF-5),
+GOAL0027-REVISIONS-87c56cbb (GR-1..GR-13, OF-R1..OF-R4) and
+ADR-0019-aa637a42 (F-A..F-G). Blocked on: Goals 0009/0023/0024,
+Hello weak slice 1 + note REV2, ADR 0019 acceptance, and the
+ADR 0015 v3-admission amendment (OF-R3). This pointer adds no direction.

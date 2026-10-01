@@ -4,7 +4,7 @@
 - **Mode:** RTS reachability implementation and hard gate
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0011
+- **Depends on:** Goals 0011, 0027
 - **Phase:** Phase D — semantic reachability
 - **Created:** 2026-08-20
 
@@ -20,19 +20,38 @@ this goal makes CAF liveness SRT-based, the map must turn weak or be
 cleared). Until then, program-lifetime CAF retention is a
 target-defined divergence recorded in the INV-COMP-003 profile.
 
+Narrowing revision (2026-10-01; verdict GOAL-0027-e1011a3e, operator
+OF-1..OF-5; reviewed alongside Goal 0027, not folded into it): the HRP
+core, weak registry, death detection, finalizer fibers, MVar
+blocked-indefinitely classification, `performGC` routing, and the
+D2a/D4b/D5/D6/D8 pins move to Goal 0027 (which this goal now depends
+on). This goal keeps the remainder below. Rationale: the pulled-ahead
+work has a different dependency set (no 0011 substrate); one goal
+cannot honestly carry both. This revision also resolves the INDEX vs
+0012 dependency mismatch: both now read `0011, 0027` (0023/0024 flow
+transitively through 0027).
+
 ## Objective
 
-Implement the accepted semantic reachability architecture, global safepoint tracing, Weak#/ephemeron fixed point, finalizer lifecycle, blocked-indefinitely detection for MVar/STM, stable-name cleanup, administrative-root release, logical compact serialization, and production metrics/failure handling.
+On top of Goal 0027's HRP core, implement STM blocked-indefinitely
+detection, stable-name cleanup, foreign-root integration (StablePtr roots in 0027),
+logical compact serialization, CAF-liveness SRT with the
+registry-weakening turn, multi-capability stress, FFI/bound-thread
+roots, host-GC interaction qualification, and the exact-support
+verdict. The HRP core, weak registry, death detection, finalizer
+fibers, MVar classification, `performGC` routing, and D-pins are Goal
+0027's (see the narrowing revision note above).
 
 ## Hypotheses or required outcomes
 
-- Complete generated trace descriptors for every runtime object/reference field.
-- Global capability safepoint and root enumeration including foreign/bound-thread states.
-- Ephemeron fixed-point activation/clearing and exactly-once finalizer scheduling.
-- BlockedIndefinitelyOnMVar/STM classification preserving continuations.
-- Stable-name administrative cleanup and stable-pointer root integration.
+- Generated trace descriptors extend to the 0011-substrate and remainder classes (0027 covers the frozen baseline).
+- Global capability safepoint and root enumeration extend to foreign/bound-thread states.
+- Exactly-once weak clearing and finalizer scheduling hold under multi-capability stress (single-carrier proven in 0027).
+- BlockedIndefinitelyOnSTM classification preserving continuations (MVar classification is Goal 0027's).
+- Stable-name administrative cleanup (StablePtr roots are Goal 0027's).
 - Logical compact graph copy/serialization/import preserving sharing/cycles, with physical layout classified target-defined.
-- HRP trigger/pause/retention metrics and bounded failure behavior.
+- CAF-liveness SRT with the registry-weakening turn (per the CAF scope note above).
+- Remainder HRP trigger/pause/retention metrics and bounded failure behavior.
 
 ## Pre-execution reconciliation gate
 
@@ -52,35 +71,42 @@ Do not proceed around a failed prerequisite, dirty oracle/profile input, unresol
 - No native GHC compact block/address parity.
 - No reliance on host GC timing for exact trigger.
 - No finalizer timing promise beyond the compatibility contract.
+- No HRP core, weak registry, death detection, finalizer fibers, MVar
+  classification, `performGC` routing, or D-differential pins; Goal
+  0027 (this goal consumes them).
 
 ## Protected surfaces
 
 - Goal 0001 decision criteria/artifacts and reachability oracle.
 - Trace descriptor schema and true/admin root classification are governor-owned.
 - Implementation writers cannot edit protected expected graph outcomes.
-- No feature claim before multi-capability/native-frame cases pass.
+- No feature claim before multi-capability/native-frame cases pass,
+  except single-carrier-scoped claims owned by Goal 0027 (amended
+  2026-10-01 so 0027 can update its profile row under single-carrier
+  only; remainder claims still need the full regime).
 
 The governor must add exact path allow/deny lists to every delegated task. Goal criteria, accepted ADRs, source/profile pins, protected oracle data, and final acceptance remain coordinator-owned unless this goal explicitly creates a separately reviewed change to them.
 
 ## Deliverables
 
-- [ ] Production trace descriptor generator/validator covering every runtime class.
-- [ ] Global semantic stop/root publication/timeout protocol.
-- [ ] HRP mark/fixed-point/transition implementation and bounded mark-set structures.
-- [ ] Weak/finalizer/deadlock/stable cleanup state machines.
+- [ ] Trace descriptor generator/validator extended to the 0011-substrate and remainder classes (baseline in 0027).
+- [ ] Global semantic stop/root publication extended to foreign/bound-thread states.
+- [ ] STM blocked-indefinitely classification and STM reachable-resource policy.
+- [ ] Stable-name cleanup state machines (stable-pointer roots in 0027).
 - [ ] Logical compact graph traversal/copy/serialize/import API and tests.
-- [ ] Independent bounded graph reference model and protected corpus.
-- [ ] Metrics, diagnostic bundles, trigger policy, admin-retention limits, and host-GC interaction tests.
+- [ ] CAF-liveness SRT and the registry-weakening turn.
+- [ ] Independent bounded graph reference model extension and protected corpus for the remainder.
+- [ ] Metrics, diagnostic bundles, trigger policy, stable-name/other admin-retention limits (weak registry/finalizer queue in 0027), and host-GC interaction tests.
 - [ ] Explicit compatibility verdict for exact Weak#/deadlock claims.
 
 ## Implementation sequence
 
-1. Reconcile all runtime object fields/roots/wait/native frames and fail on unclassified references.
-2. Freeze production graph model, oracle cases, triggers, and resource thresholds before implementation.
-3. Implement global safepoint/root publication and timeout/abort without tracing partial state.
-4. Implement strong tracing and ephemeron/resource fixed point against the independent model.
-5. Implement atomic weak clear/finalizer and blocked-fiber transition/requeue behavior.
-6. Integrate stable tables, foreign roots, and admin-reference release.
+1. Verify Goal 0027's HRP core, weak registry, MVar classification, and D-pins landed with their evidence; reconcile remainder object fields/roots/wait/native frames and fail on unclassified references.
+2. Freeze remainder graph model, oracle cases, triggers, and resource thresholds before implementation.
+3. Extend global safepoint/root publication to foreign/bound-thread states with timeout/abort without tracing partial state.
+4. Implement STM blocked-fiber classification/transition/requeue behavior against the independent model.
+5. Implement stable-name cleanup and admin-reference release.
+6. Implement CAF-liveness SRT with the registry-weakening turn.
 7. Implement logical compact copy/serialization/import.
 8. Run randomized graphs, multi-capability stress, representative lazy heaps, host GC variants, and adversarial review.
 9. Issue exact support/target-defined/failure verdict; do not hide deviations.
@@ -89,9 +115,9 @@ At each step, keep the tree buildable, preserve failing reproducers, and commit 
 
 ## Multi-agent decomposition
 
-- Writer A: trace descriptors/root publication/global safepoint.
-- Writer B: fixed-point/weak/finalizer/deadlock implementation after descriptors freeze.
-- Later writer slice: compact logical serialization.
+- Writer A: descriptor extension/foreign-root publication/STM classification.
+- Writer B: stable-name cleanup/CAF SRT/compact implementation after descriptors freeze.
+- Later writer slice: multi-capability stress and host-GC qualification.
 - Oracle/reviewer: independent graph model/protected outcomes and read-only concurrency/reachability review.
 - Governor owns root classification, support verdict, and thresholds.
 
@@ -99,15 +125,16 @@ Every delegated run uses a fresh context, isolated worktree/branch, non-overlapp
 
 ## Acceptance criteria
 
-- [ ] Every runtime Java reference field is classified and validated; deliberate unclassified fields fail the build/tests.
-- [ ] Global semantic stop either publishes every capability/foreign state within bound or aborts without semantic transitions.
-- [ ] Cyclic, chained, inactive-cycle, resurrection, and repeated-pass weak/finalizer cases match the selected oracle/reference model.
-- [ ] Blocked fiber self-retaining MVar and mutual MVar/STM cycles receive correct blocked-indefinitely behavior without losing catchable continuations.
-- [ ] Externally reachable resources prevent false blocked-indefinitely delivery.
-- [ ] Finalizers and weak clearing transition exactly once under concurrent/repeated passes according to the selected profile.
+- [ ] Every runtime Java reference field added after Goal 0027's freeze (0011-substrate and remainder classes) is classified and validated; deliberate unclassified fields fail the build/tests.
+- [ ] Global semantic stop publishes every capability/foreign/bound-thread state within bound or aborts without semantic transitions.
+- [ ] Cyclic, chained, inactive-cycle, resurrection, and repeated-pass weak/finalizer cases still match the selected oracle/reference model under multi-capability stress (single-carrier proven in 0027).
+- [ ] Mutual STM cycles and STM-blocked fibers receive correct blocked-indefinitely behavior without losing catchable continuations (MVar half moved verbatim to Goal 0027 per OF-1).
+- [ ] Externally reachable STM resources prevent false blocked-indefinitely delivery (MVar half moved verbatim to Goal 0027 per OF-1).
+- [ ] Finalizers and weak clearing transition exactly once under concurrent/repeated multi-capability passes according to the selected profile.
 - [ ] Stable-name cleanup preserves identity guarantees while avoiding unbounded administrative retention.
 - [ ] Logical compact copy/serialize/import preserves values, sharing, and cycles; physical O(1)-GC/address behavior is documented target-defined.
-- [ ] HRP pause, edge count, fixed-point rounds, and retention are measured; hard resource limits and timeout incidents work.
+- [ ] CAF liveness is SRT-based with the registry-weakening turn; program-lifetime CAF retention is no longer target-defined.
+- [ ] HRP pause, edge count, fixed-point rounds, and retention are measured for the remainder; hard resource limits and timeout incidents work.
 - [ ] Multi-capability, FFI-frame, bound-thread, and host-GC interaction stress passes.
 - [ ] No unresolved critical/high reachability, premature clearing, leak, false-deadlock, finalizer, or safepoint finding.
 
@@ -115,13 +142,14 @@ A criterion is not satisfied by source presence or an agent assertion. Record ex
 
 ## Test and evidence matrix
 
-- [ ] All Goal 0001 reachability cases.
-- [ ] Independent/random graph reference model.
+- [ ] All Goal 0001 reachability cases (remainder rows; HRP-core rows proven in 0027).
+- [ ] Independent/random graph reference model (remainder extension).
 - [ ] Multi-capability and native-frame roots.
-- [ ] Unclassified-field negatives.
-- [ ] Finalizer resurrection/exactly-once.
-- [ ] Blocked MVar/STM cycles and reachable-resource negatives.
+- [ ] Unclassified-field negatives (post-0027 classes).
+- [ ] Finalizer resurrection/exactly-once under multi-capability stress.
+- [ ] Blocked STM cycles and STM reachable-resource negatives (MVar rows in 0027).
 - [ ] Compact sharing/cycle serialization.
+- [ ] CAF-liveness/registry-weakening cases.
 - [ ] Pause/retention/resource stress across selected host GCs.
 
 For every discovered defect, add a failing-first regression where practical plus adjacent positive and negative/boundary coverage. Run narrow tests, then the full affected historical corpus, then `make check` and `make ready`.
@@ -148,14 +176,13 @@ After two failed implementation/diagnosis attempts on an architecture, JMM/concu
 
 Prefer the following coherent sequence; split only when needed to keep commits buildable and reviewable:
 
-1. Freeze production object/root/graph contract.
-2. Add trace descriptors/root publication.
-3. Add strong/fixed-point tracer.
-4. Add weak/finalizer transitions.
-5. Add blocked-indefinitely/stable cleanup.
-6. Add compact logical serialization.
-7. Add stress/metrics/host-GC qualification.
-8. Support verdict, review, completion record.
+1. Verify 0027 landing; freeze remainder object/root/graph contract.
+2. Extend trace descriptors/root publication (foreign/bound states).
+3. Add STM classification/stable-name cleanup.
+4. Add CAF SRT/registry-weakening turn.
+5. Add compact logical serialization.
+6. Add stress/metrics/host-GC qualification.
+7. Support verdict, review, completion record.
 
 Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. Do not push.
 
