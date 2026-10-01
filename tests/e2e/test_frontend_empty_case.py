@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+"""SHOW-A1 D6e/SA1-11 exporter goldens (SAC-4): the P1-P5 trigger fires and rests.
+
+- `EA1Fire` (-O1): two bindings each reconstruct one erased empty case
+  (per-binding ord 0, SDR-1); each scrutinee resolves to a `dead_end`
+  callee whose `type_reps` equal the binder reps (D4 binder rule); the
+  document is `2.2-draft` and the validator AND the compiler accept
+  the reconstructed shape end to end.
+- `EA1NoFire` (-O0 and -O1): no reconstruction anywhere. At -O1 the
+  pins are exact: `useCo` keeps a bare mismatched app (the SDR-11
+  unsafeCoerce# erasure; only P5 blocks), `useSame` tail-calls a
+  `dead_end` callee with matching reps (only P4 blocks), and the
+  PAP-shaped `usePap` source stays bare (GHC eta-expands PAP tails
+  away at both levels, so P3's live coverage is the corpus
+  re-export diff, where 44 PAP tails stay bare).
+- `EA1Xmod` + `EA1Lib`: the cross-module site reconstructs at -O1
+  (with `dead_end` on the `externals[]` entry, V6.4'd(iii)) and stays
+  a bare app at -O0 (interface pragmas ignored, SDR-4).
+
+Failing-first: with the `neverEmptyCase` wiring (parent A1-CODE tip)
+no `alts: []` is emitted and the producer writes `2.1-draft`, so the
+fire assertions fail. Replay with the `a1-never-reconstruct` mutant in
+`fixtures/empty-case/mutants/`.
+
+Run through `make e2e` (builds the frontend and JARs first), inside
+`nix develop`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
+
+FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
+RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
+FIXTURES = ROOT / "tests" / "e2e" / "fixtures" / "empty-case"
+TIMEOUT = 600
+
+EMPTY_BINDER = {"entity": "binding", "name": "$jvm_empty_case", "ns": "v", "ord": 0}
+
+
+def java() -> str:
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin" / "java") if home else "java"
+
+
+def export(work: Path, level: str, *modules: str) -> dict[str, dict]:
+    """Export fixture modules at fixed paths; return module -> document."""
+    src = work / "src"
+    src.mkdir(parents=True, exist_ok=True)
+    for m in modules:
+        shutil.copy(FIXTURES / f"{m}.hs", src / f"{m}.hs")
+    jstg = work / "jstg"
+    shutil.rmtree(jstg, ignore_errors=True)
+    # GHC_JVM_FRONTEND overrides the binary under test (failing-first replays).
+    frontend = Path(os.environ.get("GHC_JVM_FRONTEND", str(FRONTEND)))
+    r = procgroup.run(
+        [str(frontend), "--jstg-out", str(jstg), level, "-no-link", "-outputdir", str(work / "out"),
+         *[f"{m}.hs" for m in modules]],
+        cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
+    if r.returncode != 0:
+        raise AssertionError(f"frontend {level} {' '.join(modules)} exited {r.returncode}: {r.stderr}")
+    docs = {}
+    for m in modules:
+        p = jstg / f"{m}.jstg.json"
+        if not p.is_file():
+            raise AssertionError(f"frontend wrote no document for {m}: {sorted(jstg.iterdir())}")
+        docs[m] = json.loads(p.read_text(encoding="utf-8"))
+    return docs
+
+
+def bindings(doc: dict) -> dict[str, dict]:
+    out = {}
+    for item in doc["bindings"]:
+        for b in item.get("binds", []):
+            out.setdefault(b["binder"]["id"]["name"], b)
+    return out
+
+
+def walk(expr: object, hits: list) -> None:
+    if isinstance(expr, dict):
+        if expr.get("e") == "case" and expr.get("alts") == []:
+            hits.append(expr)
+        for v in expr.values():
+            walk(v, hits)
+    elif isinstance(expr, list):
+        for v in expr:
+            walk(v, hits)
+
+
+def empty_sites(bind: dict) -> list:
+    hits: list = []
+    walk(bind["rhs"], hits)
+    return hits
+
+
+def doc_sites(doc: dict) -> dict[str, list]:
+    return {name: empty_sites(b) for name, b in bindings(doc).items() if empty_sites(b)}
+
+
+def resolve(doc: dict, fun: dict) -> dict:
+    """Resolve an intra-document `fun` identity to its binding."""
+    for b in bindings(doc).values():
+        i = b["binder"]["id"]
+        if i.get("name") == fun.get("name") and i.get("module") == fun.get("module"):
+            return b
+    raise AssertionError(f"unresolved callee {fun}")
+
+
+class EmptyCaseGoldens(unittest.TestCase):
+    def test_fire_module_reconstructs_two_sites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export(Path(tmp), "-O1", "EA1Fire")
+        doc = docs["EA1Fire"]
+        self.assertEqual(doc["version"], "2.2-draft")
+        self.assertEqual(doc["profile"]["jstg_abi"], "jstg-2.2-draft")
+        sites = doc_sites(doc)
+        self.assertEqual(sorted(sites), ["useA", "useB"])
+        for name in ("useA", "useB"):
+            self.assertEqual(len(sites[name]), 1, f"{name} reconstructs exactly one site")
+            case = sites[name][0]
+            self.assertEqual(case["binder"]["id"], EMPTY_BINDER)
+            self.assertEqual(case["binder"]["reps"], ["word"])
+            self.assertEqual(case["alt_type"], {"t": "prim", "rep": "word"})
+            self.assertEqual(case["scrut"]["e"], "app")
+            callee = resolve(doc, case["scrut"]["fun"])
+            self.assertEqual(callee["rhs"].get("dead_end"), True)
+            self.assertEqual(callee["rhs"].get("type_reps"), ["word"])
+        self.assertEqual(bindings(doc)["bot"]["rhs"].get("dead_end"), True)
+
+    def test_fired_doc_validates_and_compiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            export(work, "-O1", "EA1Fire")
+            doc_path = work / "jstg" / "EA1Fire.jstg.json"
+            v = procgroup.run([sys.executable, "-m", "jstg2", str(doc_path)],
+                              cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(v.returncode, 0, f"validator refused the fired doc: {v.stdout}\n{v.stderr}")
+            self.assertTrue(COMPILER_JAR.is_file(), f"{COMPILER_JAR} is missing; run `make e2e`")
+            self.assertTrue(RTS_JAR.is_file(), f"{RTS_JAR} is missing; run `make e2e`")
+            c = procgroup.run(
+                [java(), "-Xmx1g", "-cp", os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)]),
+                 "ghcjvm.compiler.Main", "--jar", str(work / "program.jar"), str(doc_path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(c.returncode, 0, f"compiler refused the fired doc: {c.stdout}\n{c.stderr}")
+
+    def test_nofire_module_stays_bare(self) -> None:
+        for level in ("-O0", "-O1"):
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                docs = export(Path(tmp), level, "EA1NoFire")
+                self.assertEqual(doc_sites(docs["EA1NoFire"]), {}, f"{level} must not reconstruct")
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = export(Path(tmp), "-O1", "EA1NoFire")["EA1NoFire"]
+        binds = bindings(doc)
+        # P5 isolation: useCo keeps a bare mismatched app (helper [int]
+        # at a [word] tail) and the callee carries no dead_end, so only
+        # P5 blocks. Dropping P5 would reconstruct here.
+        co_body = binds["useCo"]["rhs"]["body"]
+        self.assertEqual(co_body["e"], "app")
+        co_callee = resolve(doc, co_body["fun"])
+        self.assertEqual(co_callee["rhs"].get("type_reps"), ["int"])
+        self.assertEqual(binds["useCo"]["rhs"].get("type_reps"), ["word"])
+        self.assertIsNone(co_callee["rhs"].get("dead_end"))
+        # P4 isolation: useSame tail-calls a dead_end callee with
+        # matching reps, so only P4 blocks.
+        same_body = binds["useSame"]["rhs"]["body"]
+        self.assertEqual(same_body["e"], "app")
+        same_callee = resolve(doc, same_body["fun"])
+        self.assertEqual(same_callee["rhs"].get("dead_end"), True)
+        self.assertEqual(same_callee["rhs"].get("type_reps"), ["word"])
+        self.assertEqual(binds["useSame"]["rhs"].get("type_reps"), ["word"])
+
+    def test_cross_module_fires_O1_not_O0(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export(Path(tmp), "-O1", "EA1Lib", "EA1Xmod")
+        sites = doc_sites(docs["EA1Xmod"])
+        self.assertEqual(sorted(sites), ["xuse"])
+        self.assertEqual(sites["xuse"][0]["binder"]["id"], EMPTY_BINDER)
+        self.assertEqual(sites["xuse"][0]["scrut"]["fun"]["module"], "EA1Lib")
+        exts = [e for e in docs["EA1Xmod"]["externals"]
+                if e["id"]["name"] == sites["xuse"][0]["scrut"]["fun"]["name"]]
+        self.assertEqual(len(exts), 1)
+        self.assertEqual(exts[0].get("dead_end"), True)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs0 = export(Path(tmp), "-O0", "EA1Lib", "EA1Xmod")
+        self.assertEqual(doc_sites(docs0["EA1Xmod"]), {}, "-O0 ignores interface pragmas (SDR-4)")
+
+    def test_fire_module_is_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            first = export(work, "-O1", "EA1Fire")["EA1Fire"]
+            second = export(work, "-O1", "EA1Fire")["EA1Fire"]
+        self.assertEqual(second, first)
+
+
+if __name__ == "__main__":
+    unittest.main()

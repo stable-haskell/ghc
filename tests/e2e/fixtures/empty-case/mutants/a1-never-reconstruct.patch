@@ -1,0 +1,11 @@
+--- a/frontend/src/GhcJvm/Frontend/Export.hs
++++ b/frontend/src/GhcJvm/Frontend/Export.hs
+@@ -699,7 +699,7 @@
+ -- (the two Stack.Decode alternative-position sites) is a follow-up; the
+ -- @rhs@ hook reaches closure bodies (3/5 corpus sites).
+ reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
+-reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
++reconstructEmptyCase = reconstructEmptyCaseWith neverEmptyCase
+
+ reconstructEmptyCaseWith :: EmptyCaseTrigger -> CgStgExpr -> Type -> J -> Ex J
+ reconstructEmptyCaseWith trigger body ty appJ = do
