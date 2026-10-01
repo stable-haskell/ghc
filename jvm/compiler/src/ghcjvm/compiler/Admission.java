@@ -542,6 +542,9 @@ public final class Admission {
           }
         }
         case CaseE c -> {
+          if (c.alts().isEmpty()) {
+            emptyAltsDeadEnd(c);
+          }
           expr(c.scrut(), env);
           reps(c.binder().reps(), "case binder");
           switch (c.altType().t()) {
@@ -805,6 +808,47 @@ public final class Admission {
       switch (a) {
         case LitArg la -> lit(la.lit());
         case VarArg va -> valueVar(va.id(), env);
+      }
+    }
+
+    /**
+     * SHOW-A1 V6.4'b (SDA-5): every empty-alts case, for every alt type
+     * including {@code multi}, needs a saturated call to a resolved FUNCTION
+     * callee that carries {@code dead_end} with present, concrete result
+     * representations equal to the binder reps. A per-binding {@link Refusal},
+     * never {@link Inconsistent}: an absent defining document refuses one
+     * binding instead of aborting the program.
+     */
+    void emptyAltsDeadEnd(CaseE c) throws Refusal {
+      if (!(c.scrut() instanceof App)) {
+        refuse("case with no alternatives over a scrutinee that is not a call");
+      }
+      App app = (App) c.scrut();
+      if (app.fun().isLocal()) {
+        refuse("case with no alternatives calls a local identity");
+      }
+      Top t = top(app.fun());
+      if (t == null) {
+        refuse("case with no alternatives calls " + app.fun() + ", which is not in the program");
+      }
+      if (t.kind() != TopKind.FUNCTION) {
+        refuse("case with no alternatives calls " + app.fun() + ", which is not a function");
+      }
+      if (app.args().size() != t.arity()) {
+        refuse("case with no alternatives calls " + app.fun() + " with " + app.args().size()
+            + " arguments, arity " + t.arity());
+      }
+      Closure callee = (Closure) t.bind().rhs();
+      List<Rep> have = callee.typeReps();
+      if (have == null || have.isEmpty() || have.contains(Rep.BOXED)) {
+        refuse("case with no alternatives calls " + app.fun() + ", which has no concrete result representation");
+      }
+      if (!callee.deadEnd()) {
+        refuse("case with no alternatives calls " + app.fun() + ", which carries no dead_end claim");
+      }
+      if (!c.binder().reps().equals(have)) {
+        refuse("case with no alternatives binds representations " + names(c.binder().reps()) + ", and "
+            + app.fun() + " returns " + names(have));
       }
     }
 

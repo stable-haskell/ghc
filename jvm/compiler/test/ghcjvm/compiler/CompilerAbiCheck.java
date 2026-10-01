@@ -5,6 +5,7 @@ import ghcjvm.compiler.Admission.Verdict;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
@@ -138,6 +139,7 @@ public final class CompilerAbiCheck {
     emptyAltsReaderRefusal();
     emptyAltsDispatchGuards();
     sdrReaderIntake();
+    sdrAdmissionGate();
     return FAILURES.size();
   }
 
@@ -3576,5 +3578,132 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check("SDR reader: closure dead_end:false refused", false, t.toString());
     }
+  }
+
+  // ------------------------------------------------------------------
+  // SHOW-A1-SDR: Admission V6.4'b per-binding re-check (SDA-5).
+  // ------------------------------------------------------------------
+
+  /** A diverging global callee {@code name} of the given shape (self-call body). */
+  private static Bind sdrCallee(String name, int arity, List<Rep> resReps, boolean deadEnd) {
+    Ident f = top(name);
+    List<Binder> params = new ArrayList<>();
+    List<Arg> sargs = new ArrayList<>();
+    for (int i = 0; i < arity; i++) {
+      Binder p = new Binder(local(name + "_a" + i), List.of(Rep.INT), false);
+      params.add(p);
+      sargs.add(new VarArg(p.id()));
+    }
+    Closure cl = new Closure(
+        "reentrant", "none", List.of(), List.copyOf(params), new App(f, List.copyOf(sargs)), resReps, deadEnd);
+    return new Bind(new Binder(f, List.of(Rep.LIFTED), true), cl);
+  }
+
+  /** An entry whose body is {@code case (call) of b { alts: [] }}. */
+  private static Bind sdrEntry(Expr scrut, List<Rep> binderReps, AltType altType) {
+    CaseE body = new CaseE(scrut, new Binder(local("$jvm_empty_case"), binderReps, false), altType, List.of());
+    List<Binder> params =
+        List.of(new Binder(local("n0"), List.of(Rep.INT), false), new Binder(local("n1"), List.of(Rep.INT), false));
+    Closure cl = new Closure("reentrant", "none", List.of(), params, body, binderReps, false);
+    return new Bind(new Binder(top("entry"), List.of(Rep.LIFTED), true), cl);
+  }
+
+  private static Verdict sdrAdmit(Bind callee, Bind entry) {
+    Doc doc = new Doc("u", "M", List.of(), List.of(new BindGroup(false, List.of(callee, entry))), Map.of(),
+        Map.of(), Map.of(), new Interface("0", Map.of()));
+    return new Admission(Map.of("M", doc)).admitBind(doc, entry);
+  }
+
+  private static Verdict sdrAdmitCallee(Bind callee, Bind entry) {
+    Doc doc = new Doc("u", "M", List.of(), List.of(new BindGroup(false, List.of(callee, entry))), Map.of(),
+        Map.of(), Map.of(), new Interface("0", Map.of()));
+    return new Admission(Map.of("M", doc)).admitBind(doc, callee);
+  }
+
+  /**
+   * SHOW-A1-SDR deliverable 2 (Admission half): the V6.4'b per-binding
+   * re-check. The saturated dead-end shape admits (prim and multi); every
+   * other empty-alts shape refuses exactly one binding — never an
+   * {@link Admission.Inconsistent} abort.
+   */
+  private static void sdrAdmissionGate() {
+    App callG1 = new App(top("g"), List.of(new VarArg(local("n0"))));
+    // (+) saturated dead-end call, prim lane.
+    Verdict vPrim = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: prim dead-end shape admitted",
+        vPrim.refusal() == null, String.valueOf(vPrim.refusal()));
+    // (+) saturated dead-end call, multi lane (V6.4'b closes the want.isEmpty() skip).
+    Verdict vMulti = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT, Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT, Rep.INT), new AltType("multi", 2, null, null)));
+    check("SDR admit: multi dead-end shape admitted",
+        vMulti.refusal() == null, String.valueOf(vMulti.refusal()));
+    // (-) missing dead_end fact.
+    Verdict vNoFact = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), false),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: missing dead_end refused", vNoFact.refusal() != null
+        && vNoFact.refusal().contains("dead_end"), String.valueOf(vNoFact.refusal()));
+    // The refused binding does not taint its callee: the callee still admits.
+    Bind plainCallee = sdrCallee("g", 1, List.of(Rep.INT), false);
+    Verdict vCallee = sdrAdmitCallee(plainCallee,
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: refusal is per-binding (callee admitted)",
+        vCallee.refusal() == null, String.valueOf(vCallee.refusal()));
+    // (-) under-saturated scrutinee (wrapped PAP).
+    Verdict vPap = sdrAdmit(sdrCallee("g", 2, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: wrapped PAP refused",
+        vPap.refusal() != null && vPap.refusal().contains("arity"), String.valueOf(vPap.refusal()));
+    // (-) non-FUNCTION callee (thunk shape).
+    Bind thunk = new Bind(new Binder(top("g"), List.of(Rep.LIFTED), true),
+        new Closure("updatable", "none", List.of(), List.of(), new LitE(numberLit("int", "0")), null, false));
+    Verdict vThunk = sdrAdmit(thunk,
+        sdrEntry(new App(top("g"), List.of()), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: thunk callee refused", vThunk.refusal() != null
+        && vThunk.refusal().contains("not a function"), String.valueOf(vThunk.refusal()));
+    // (-) absent and non-concrete callee type_reps.
+    Verdict vAbsent = sdrAdmit(sdrCallee("g", 1, null, true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: absent type_reps refused", vAbsent.refusal() != null
+        && vAbsent.refusal().contains("concrete"), String.valueOf(vAbsent.refusal()));
+    Verdict vBoxed = sdrAdmit(sdrCallee("g", 1, List.of(Rep.BOXED), true),
+        sdrEntry(callG1, List.of(Rep.BOXED), new AltType("prim", 0, null, Rep.BOXED)));
+    check("SDR admit: boxed type_reps refused", vBoxed.refusal() != null
+        && vBoxed.refusal().contains("concrete"), String.valueOf(vBoxed.refusal()));
+    // (-) binder-vs-callee mismatch refuses per-binding (never Inconsistent).
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.DOUBLE), new AltType("prim", 0, null, Rep.DOUBLE)),
+        "binds representations", "SDR admit: prim binder mismatch refused per-binding");
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT, Rep.INT), true),
+        sdrEntry(callG1, List.of(Rep.INT), new AltType("multi", 1, null, null)),
+        "binds representations", "SDR admit: multi binder mismatch refused per-binding");
+    // (-) unresolvable callee refuses one binding (per-doc run, no defining doc).
+    sdrExpectRefusalNotInconsistent(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new App(top("ghost"), List.of(new VarArg(local("n0")))), List.of(Rep.INT),
+            new AltType("prim", 0, null, Rep.INT)),
+        "not in the program", "SDR admit: unknown callee refused per-binding");
+    // (-) non-call scrutinee and local-fun call.
+    Verdict vLit = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new LitE(numberLit("int", "0")), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: non-call scrutinee refused",
+        vLit.refusal() != null && vLit.refusal().contains("not a call"), String.valueOf(vLit.refusal()));
+    Verdict vLocal = sdrAdmit(sdrCallee("g", 1, List.of(Rep.INT), true),
+        sdrEntry(new App(local("h"), List.of()), List.of(Rep.INT), new AltType("prim", 0, null, Rep.INT)));
+    check("SDR admit: local-fun call refused", vLocal.refusal() != null
+        && vLocal.refusal().contains("local identity"), String.valueOf(vLocal.refusal()));
+  }
+
+  /** The shape refuses with the needle and never throws Inconsistent (SDA-5). */
+  private static void sdrExpectRefusalNotInconsistent(Bind callee, Bind entry, String needle, String label) {
+    Verdict verdict = null;
+    Throwable thrown = null;
+    try {
+      verdict = sdrAdmit(callee, entry);
+    } catch (Throwable t) {
+      thrown = t;
+    }
+    check(label,
+        thrown == null && verdict != null && verdict.refusal() != null && verdict.refusal().contains(needle),
+        thrown == null ? String.valueOf(verdict == null ? null : verdict.refusal()) : thrown.toString());
   }
 }
