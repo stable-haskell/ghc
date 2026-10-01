@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # JSTG v2 — executable module documents
 
-- **Status:** draft for Goal 0022 (ADR 0010). Version string `2.0-draft`.
+- **Status:** draft for Goal 0022 (ADR 0010). Version string `2.2-draft`.
 - **Producer:** `frontend/` (`ghc-jvm-frontend`), from codegen-input STG of the
   pinned GHC (`ghc_rev 2c2ebfa8`).
 - **Readers:** the validator in `jstg2/` and the compiler in `jvm/compiler/`.
@@ -92,10 +92,12 @@ the value they parse to.
 **V1.2 — top-level keys.** The document is an object with exactly these keys:
 `bindings`, `constructors`, `externals`, `format`, `interface`, `module`, `opt`,
 `opt_flags`, `producer`, `profile`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
-`version` is `"2.1-draft"`; a reader also accepts pre-Revision-2
-`"2.0-draft"` (Revision 2) and refuses any other version. V6.6 is
-enforced on both versions, so a pre-Revision-2 document with a
-`tagToEnum#` site is refused for the missing field, not for the version.
+`version` is `"2.2-draft"`; a reader also accepts `"2.1-draft"` and
+pre-Revision-2 `"2.0-draft"` (Revision 3) and refuses any other version. V6.6 is
+enforced on all three versions, so a pre-Revision-2 document with a
+`tagToEnum#` site is refused for the missing field, not for the version. The
+empty-alts shape and the `dead_end` key need `2.2-draft`: a `2.0-draft` or
+`2.1-draft` document carrying either is refused under V6.4.
 
 **V1.3 — not v1.** A v2 reader refuses an input that is not a JSON object,
 including a v1 bundle, whose first line is `GHC-JVM-ADAPTER-BUNDLE-v0`. A v1
