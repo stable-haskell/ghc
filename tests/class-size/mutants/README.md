@@ -28,6 +28,17 @@ whose root contains `jvm/`; only `jvm/compiler/src/**` paths).
   measures 34 B while THUNK stays 30 B. Killed ONLY by the derived
   checks: `FAIL shard: derived-bound: FUNCTION fill measures 33 B:
   delta=34` (+ bound-equality and backstop FAILs), rc=1.
+- `shared-emitter-info-block.patch` (CS1-10 RED): the shared
+  `emitBlockInfo` routes FUNCTION blocks through `Info.block` (the
+  /tmp-only RED proof shape, now committed), so every FUNCTION info
+  carries the lanes-sum default. Killed broadly, including the gate:
+  `FAIL CS1-10: FCallee.f2 formal arity is explicit: formal=1
+  expected=2` (+ `FVoidKeep.k` and 9 more FAIL rows), rc=1.
+- `formal-arity-lanes-sum.patch` (CS1-10 wrong-value): the shared
+  `emitBlockInfo` loads `wordArgs + refArgs` in place of the explicit
+  `formalArity` (same size, wrong value). Killed broadly, including
+  the gate: `FAIL CS1-10: FCallee.f2 formal arity is explicit:
+  formal=1 expected=2` (+ `FVoidKeep.k` and 7 more FAIL rows), rc=1.
 
 ## Replay (offline, timeout-wrapped; production tree untouched)
 
