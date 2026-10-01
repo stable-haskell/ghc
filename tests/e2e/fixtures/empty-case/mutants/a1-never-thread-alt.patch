@@ -1,0 +1,12 @@
+--- a/frontend/src/GhcJvm/Frontend/Export.hs
++++ b/frontend/src/GhcJvm/Frontend/Export.hs
+@@ -865,7 +865,7 @@
+   StgCase scrut b at alts -> do
+     sj <- expr scrut
+     bj <- introLocal b
+     atj <- altType at
+-    aj <- mapM (alt mTail) alts
++    aj <- mapM (alt Nothing) alts
+     pure (obj [("e", JStr "case"), ("scrut", sj), ("binder", bj), ("alt_type", atj), ("alts", JArr aj)])
+   StgLet _ b body -> letExpr "let" rhs b body mTail
+   StgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail

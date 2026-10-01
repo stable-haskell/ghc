@@ -1,8 +1,8 @@
 --- a/frontend/src/GhcJvm/Frontend/Export.hs
 +++ b/frontend/src/GhcJvm/Frontend/Export.hs
-@@ -699,7 +699,7 @@
- -- (the two Stack.Decode alternative-position sites) is a follow-up; the
- -- @rhs@ hook reaches closure bodies (3/5 corpus sites).
+@@ -698,7 +698,7 @@
+ -- expected tail type threaded down by 'exprExp' (closure bodies, alt
+ -- rhs, let bodies; LNE closures take the ENCLOSING tail, SDR-6).
  reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
 -reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
 +reconstructEmptyCase = reconstructEmptyCaseWith neverEmptyCase
