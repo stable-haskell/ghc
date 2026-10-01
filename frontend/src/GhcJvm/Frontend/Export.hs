@@ -84,7 +84,7 @@ import GHC.Types.Name.Occurrence
 import GHC.Types.RepType (runtimeRepPrimRep_maybe, typePrimRep_maybe)
 import GHC.Types.Tickish (GenTickish (..), StgTickish)
 import GHC.Types.Unique (getKey, getUnique)
-import GHC.Types.Var.Set (dVarSetElems, isEmptyVarSet)
+import GHC.Types.Var.Set (DIdSet, dVarSetElems, isEmptyVarSet)
 import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
 
@@ -695,9 +695,9 @@ stripResultTy n t
 -- | Wrap the already-built @app@ node in the reconstructed empty-case marker
 -- when the trigger fires. @dead_end@ emission lives at the top-level bind
 -- site ('rhsTop') and on @externals[]@ ('external').
--- A1-TODO(SDR) F2 remainder: expected-reps threading to alt/let tails
--- (the two Stack.Decode alternative-position sites) is a follow-up; the
--- @rhs@ hook reaches closure bodies (3/5 corpus sites).
+-- SHOW-A1 D3/F2: the trigger is offered every tail call, with the
+-- expected tail type threaded down by 'exprExp' (closure bodies, alt
+-- rhs, let bodies; LNE closures take the ENCLOSING tail, SDR-6).
 reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
 reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
 
@@ -784,30 +784,45 @@ addFields _ j = j
 
 rhs :: CgStgRhs -> Ex J
 rhs = \case
-  StgRhsClosure fvs ccs upd args body ty -> do
-    c <- ccsJ ccs
-    free <- mapM useId (dVarSetElems fvs)
-    as <- mapM introLocal args
-    b <- expr body
-    tyReps <- closureTypeReps ty
-    -- SHOW-A1 D3: reconstruct the erased empty-case marker when the
-    -- SDR-owned trigger fires (fail-closed default: keep the bare app).
-    b' <- reconstructEmptyCase body ty b
-    pure . obj $
-      [ ("kind", JStr "closure")
-      , ("update", JStr (updName upd))
-      , ("ccs", c)
-      , ("free", JArr free)
-      , ("args", JArr as)
-      , ("body", b')
-      ]
-        ++ tyReps
+  StgRhsClosure fvs ccs upd args body ty ->
+    closureJ fvs ccs upd args body ty (Just ty)
   StgRhsCon ccs dc _conNumber ticks args _ty -> do
     c <- ccsJ ccs
     cid <- conRef dc
     as <- mapM arg args
     tickField <- if null ticks then pure [] else feature "ticks" >> pure [("ticks", JArr (map (JStr . tickName) ticks))]
     pure . obj $ [("kind", JStr "con"), ("ccs", c), ("con", cid), ("args", JArr as)] ++ tickField
+
+-- | LNE-bound RHS (SHOW-A1 D3/F2, SDR-6): the expected tail is the
+-- ENCLOSING tail, never the closure's own 'ty' (admission checks LNE
+-- bodies against the outer tail). 'Nothing' (the let sits outside any
+-- tail position) disables the trigger throughout the closure.
+rhsLne :: Maybe Type -> CgStgRhs -> Ex J
+rhsLne mTail = \case
+  StgRhsClosure fvs ccs upd args body ty ->
+    closureJ fvs ccs upd args body ty mTail
+  r -> rhs r
+
+-- | Closure RHS with the SHOW-A1 D3/F2 expected tail threaded to
+-- 'exprExp': the closure's own result type, except for
+-- let-no-escape-bound closures, where the caller passes the enclosing
+-- tail (SDR-6).
+closureJ :: DIdSet -> CostCentreStack -> UpdateFlag -> [Id] -> CgStgExpr -> Type -> Maybe Type -> Ex J
+closureJ fvs ccs upd args body ty mTail = do
+  c <- ccsJ ccs
+  free <- mapM useId (dVarSetElems fvs)
+  as <- mapM introLocal args
+  b <- exprExp mTail body
+  tyReps <- closureTypeReps ty
+  pure . obj $
+    [ ("kind", JStr "closure")
+    , ("update", JStr (updName upd))
+    , ("ccs", c)
+    , ("free", JArr free)
+    , ("args", JArr as)
+    , ("body", b)
+    ]
+      ++ tyReps
   where
     updName = \case
       ReEntrant -> "reentrant"
@@ -816,11 +831,22 @@ rhs = \case
       JumpedTo -> "jumped-to"
 
 expr :: CgStgExpr -> Ex J
-expr = \case
+expr = exprExp Nothing
+
+-- | 'expr' with the SHOW-A1 D3/F2 expected tail type: 'Just' at tail
+-- positions (closure bodies via 'rhs'/'rhsLne', alt rhs, let bodies,
+-- through ticks), 'Nothing' elsewhere (scrutinees). A tail 'StgApp'
+-- is offered to the reconstruction trigger (fail-closed default:
+-- keep the bare app).
+exprExp :: Maybe Type -> CgStgExpr -> Ex J
+exprExp mTail = \case
   StgApp f as -> do
     fj <- useId f
     aj <- mapM arg as
-    pure (obj [("e", JStr "app"), ("fun", fj), ("args", JArr aj)])
+    let appJ = obj [("e", JStr "app"), ("fun", fj), ("args", JArr aj)]
+    case mTail of
+      Nothing -> pure appJ
+      Just ty -> reconstructEmptyCase (StgApp f as) ty appJ
   StgLit l -> do
     lj <- lit l
     pure (obj [("e", JStr "lit"), ("lit", lj)])
@@ -839,30 +865,30 @@ expr = \case
     sj <- expr scrut
     bj <- introLocal b
     atj <- altType at
-    aj <- mapM alt alts
+    aj <- mapM (alt mTail) alts
     pure (obj [("e", JStr "case"), ("scrut", sj), ("binder", bj), ("alt_type", atj), ("alts", JArr aj)])
-  StgLet _ b body -> letExpr "let" b body
-  StgLetNoEscape _ b body -> letExpr "let-no-escape" b body
+  StgLet _ b body -> letExpr "let" rhs b body mTail
+  StgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail
   StgTick t body -> do
     feature "ticks"
-    bj <- expr body
+    bj <- exprExp mTail body
     pure (obj [("e", JStr "tick"), ("tick", JStr (tickName t)), ("body", bj)])
   where
-    letExpr tag b body = do
+    letExpr tag rhsB b body mTail = do
       let (isRec, ps) = groupPairs b
       binders <- mapM (introLocal . fst) ps
-      rhss <- mapM (rhs . snd) ps
-      bj <- expr body
+      rhss <- mapM (rhsB . snd) ps
+      bj <- exprExp mTail body
       pure . obj $
         [ ("e", JStr tag)
         , ("rec", JBool isRec)
         , ("binds", JArr [obj [("binder", x), ("rhs", r)] | (x, r) <- zip binders rhss])
         , ("body", bj)
         ]
-    alt (GenStgAlt con bs r) = do
+    alt mTail (GenStgAlt con bs r) = do
       cj <- altCon con
       bjs <- mapM introLocal bs
-      rj <- expr r
+      rj <- exprExp mTail r
       pure (obj [("con", cj), ("binders", JArr bjs), ("rhs", rj)])
 
 arg :: StgArg -> Ex J
