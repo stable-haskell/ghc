@@ -1263,11 +1263,13 @@ public final class CompilerAbiCheck {
     check("shard: SHARD_CODE_MAX under JVMS cap",
         ClassLimits.SHARD_CODE_MAX == 60000 && ClassLimits.SHARD_CODE_MAX < ClassLimits.METHOD_CODE_MAX,
         "max=" + ClassLimits.SHARD_CODE_MAX);
-    // Provable ceiling 65535/33 = 1985 (the note's "~1985"); 1818 keeps margin.
+    // CSF-3: the estimate ceiling is (65535-64)/33 = 1983, not 65535/33:
+    // requireShardEstimate refuses at entries*33+64 > 65535.
     check("shard: worst-case ceiling",
-        ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 1985
-            && ClassLimits.SHARD_BLOCKS < ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX,
-        "ceiling=" + ClassLimits.METHOD_CODE_MAX / ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+        (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 1983
+            && ClassLimits.SHARD_BLOCKS
+                < (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX,
+        "ceiling=" + (ClassLimits.METHOD_CODE_MAX - 64) / ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
     check("shard: POOL_SAFE", ClassLimits.POOL_SAFE == 60000, String.valueOf(ClassLimits.POOL_SAFE));
     check("shard: METHODS_SAFE", ClassLimits.METHODS_SAFE == 60000,
         String.valueOf(ClassLimits.METHODS_SAFE));
@@ -1297,6 +1299,12 @@ public final class CompilerAbiCheck {
       check("shard: estimate operating point passes", true, "");
     } catch (Throwable t) {
       check("shard: estimate operating point passes", false, t.toString());
+    }
+    try {
+      ClassLimits.requireShardEstimate(null, "initInfos$0", 1983, ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+      check("shard: estimate ceiling passes", true, "");
+    } catch (Throwable t) {
+      check("shard: estimate ceiling passes", false, t.toString());
     }
     try {
       ClassLimits.requireShardCode(null, "initInfos$0", 60001);

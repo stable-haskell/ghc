@@ -48,9 +48,9 @@ public final class ClassLimits {
 
   /**
    * Backstop for shard helpers ({@code initInfos$k}/{@code fillCafs$k}):
-   * {@code SHARD_BLOCKS} x {@code INIT_BYTES_PER_BLOCK_MAX} = 59994, under
-   * {@link #METHOD_CODE_MAX} in the worst case (provable ceiling 1985 blocks;
-   * the 1818 operating point keeps ~5.5 KiB margin).
+   * {@code SHARD_BLOCKS} x {@code INIT_BYTES_PER_BLOCK_MAX} + 1 return byte
+   * = 59995, under {@link #METHOD_CODE_MAX} in the worst case (provable
+   * estimate ceiling 1983 blocks; the 1818 operating point keeps margin).
    */
   public static final int SHARD_CODE_MAX = 60000;
 

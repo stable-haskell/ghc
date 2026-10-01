@@ -219,14 +219,17 @@ No implementation in this slice.
 - `SHARD_BLOCKS = 1818` blocks per shard (constant to live in
   `ClassLimits`; CS1-2 option b). Sufficiency is a static worst-case bound,
   not the §1 fitted average: each per-block `<init>`
-  sequence (`Codegen.java:419-430`: `dup`, 9×`ldc`,
-  `aload_0`, `invokestatic`, `aastore`) costs at most **33
+  sequence (`emitBlockInfo`, `Codegen.java:538`: array
+  ref via `dup`/`aload`, then 9×`ldc`, `aload_0`,
+  `invokestatic`, `aastore`) costs at most **33
   B/block** (`ldc` worst case `ldc_w`, 3 B; the ninth `ldc`
   is the ADR 0018 explicit formal arity), so 1818 blocks
-  cost at most 59994 B plus a small fixed prologue — under
-  65535 in the worst case (provable ceiling ≈ 1985 blocks;
-  worst-case margin ≈ 5.5 KiB). The per-CAF sequence
-  (`:439-451`) costs at most 29 B/CAF and therefore MUST
+  cost at most 59994 B of fills plus the 1-byte `return`
+  (59995 B) — under 65535 in the worst case (provable
+  estimate ceiling 1983 blocks; worst-case margin ≈ 5.4
+  KiB). The per-CAF sequence (`fillCafsShard`,
+  `Codegen.java:581-593`; same shape inline at `:462-474`)
+  costs at most 29 B/CAF and therefore MUST
   live in its own `fillCafs$<k>` methods (a requirement, not
   an option); any later change to either sequence must
   update the bound, with a unit test pinning it. Run
@@ -237,7 +240,7 @@ No implementation in this slice.
   touching `<init>` sharding or the byte-identity baseline).
 - Shard count `K = ceil(blocks / SHARD_BLOCKS)`, computed at
   emission time from the FINAL block list (after the
-  `buildClass` fixpoint loop, `Codegen.java:379-386`).
+  `buildClass` fixpoint loop, `Codegen.java:394-405`).
   Dynamic, never per-module fixed: post-shard admission
   growth (e.g. `Classes` joining combines) is absorbed
   automatically. Expected: `Classes` 4, `Ix` 2, in-combine
