@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12416,
+  "file_count": 12418,
   "files": [
     {
       "path": ".envrc",
@@ -4925,6 +4925,11 @@
       "sha256": "9c40a18ebbeed195d9ccfdfc946725b3588a1c08d585677355eec94cd0d95209"
     },
     {
+      "path": "goal-prompts/0027-haskell-reachability-pass-and-weak-firing.goal",
+      "bytes": 714,
+      "sha256": "5c791ceb33989a39239d66070f767daeb73c8cc01c817177cedb1655b1669148"
+    },
+    {
       "path": "goal-prompts/GOVERNOR-0010-THROUGH-0015.goal",
       "bytes": 2784,
       "sha256": "fdac23f67396513d4c40c4443b29d75d03ffce13da94246ad358d2a4da7d5a98"
@@ -5021,13 +5026,13 @@
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
-      "bytes": 9517,
-      "sha256": "8a9dd5c1fd491d115a3d774bc16ae4eb5dafa3c38acdf9185fa450b05a0ddd58"
+      "bytes": 11099,
+      "sha256": "9ddb11828bd342ae519ce62134a1449878df96bafd0bafe0dad3bed7e8568c2a"
     },
     {
       "path": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
-      "bytes": 11215,
-      "sha256": "df034cb03de88d4603e52908b067ed2ccf4a8bfca1ece07da44d59584bb86a52"
+      "bytes": 13574,
+      "sha256": "d8927fb0d7534a663af617905189b34a8cd5ca70db39505c566a5e97d6b5b4c0"
     },
     {
       "path": "goals/0013-primop-completeness-and-boot-libraries.md",
@@ -5100,6 +5105,11 @@
       "sha256": "7d43d53d125d54216eb9a9a61fea3a86825a895d9c7cf2684fcb6702755b8b72"
     },
     {
+      "path": "goals/0027-haskell-reachability-pass-and-weak-firing.md",
+      "bytes": 45569,
+      "sha256": "167c78eea16288b44aaf37dcf32daa04cefafb38fcddcca1c2173ebdd6dc1782"
+    },
+    {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
       "bytes": 19092,
       "sha256": "4c359e151185b7aa4bc7c2fd44dbc8ff73e61a56d52a47bada95b6985c92fef8"
@@ -5116,8 +5126,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 4031,
-      "sha256": "60b7413d0c5a13ae58ad6f3a0317340c2c9213126429c59ca8200e8a57174062"
+      "bytes": 4229,
+      "sha256": "c027a3057e8946466a7a57d7a5c6f58d3767714da8c4e0f8289e0b05e57f9745"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -58896,8 +58906,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 16120,
-      "sha256": "7fda68b3e5b4e4c879ba3dbdc684f106e8ce6982adfb18d1a472b385a6809a6a"
+      "bytes": 16679,
+      "sha256": "4d26168618f4794ea41d5ad70683a715bd8b5a75fa44ac4e44ce79dea8415954"
     },
     {
       "path": "state/review-stop-waiver.json",
