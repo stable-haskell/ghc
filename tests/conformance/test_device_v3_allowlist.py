@@ -182,3 +182,27 @@ class AllowlistV3(unittest.TestCase):
                     f"{row['test']}: {part} missing",
                 )
                 module = getattr(module, part)
+
+    def test_profile_versions_equal_abi_java_and_profiles(self) -> None:
+        abi_src = (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "Abi.java").read_text(
+            encoding="utf-8"
+        )
+
+        def _abi_const(name: str) -> str:
+            for line in abi_src.splitlines():
+                if name in line and "=" in line and '"' in line:
+                    return line.split('"')[1]
+            raise AssertionError(f"Abi.java constant {name} not found")
+
+        initial = json.loads((ROOT / "profiles" / "initial-profile.json").read_text(encoding="utf-8"))
+        for axis, const in (("jstg_abi", "JSTG_ABI"), ("rts_abi", "RTS_ABI")):
+            self.assertEqual(
+                self.doc["profile"][axis],
+                _abi_const(const),
+                f"JSON profile.{axis} vs Abi.java {const}",
+            )
+            self.assertEqual(
+                self.doc["profile"][axis],
+                initial[axis],
+                f"JSON profile.{axis} vs profiles/initial-profile.json",
+            )
