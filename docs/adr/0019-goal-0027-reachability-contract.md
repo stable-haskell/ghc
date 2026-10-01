@@ -284,7 +284,7 @@ base commit, except `Weak-LIVE` (new, decided here):
 | finalizer queue | pass → finalizer fibers | enqueue vs drain | TBD at freeze | every scheduled finalizer runs exactly once | finalizer-delivery litmus |
 | per-pass mark state | pass → pass (single-threaded or carrier-partitioned) | none across passes | confined; discarded at pass end | no mark bit leaks into the next pass | mark-hygiene plant |
 | pass cross-carrier read of `Fiber`/explicit-stack state | carriers → pass | pass vs parked mutator | safe-point HB edge (§4(iii)); no plain cross-carrier read | pass observes the last pre-safe-point write | pass-observes-write litmus. This row overrides ADR 0013's "Fiber fields … none cross-thread" assumption — the pass is the first cross-thread reader. |
-| `Weak-LIVE` word (new) | pass xor `finalizeWeak#` → `deRefWeak#`/pass | pass-vs-explicit race | **one** single-word volatile CAS claiming LIVE→DEAD, exactly once; `getAcquire` reads; exactly one winner; the loser observes DEAD and returns `Nothing`/schedules no finalizer | winner schedules/clears; loser observes | 0027 pass-vs-explicit litmus |
+| `Weak-LIVE` word (new) | pass xor `finalizeWeak#` → `deRefWeak#`/pass | pass-vs-explicit race | **one** single-word volatile CAS claiming LIVE→DEAD, exactly once; `getAcquire` reads; exactly one winner; the loser observes DEAD and returns `Nothing`/schedules no finalizer | winner schedules the finalizer; fields are cleared, if ever, only by the pass at a safe point; loser observes | 0027 pass-vs-explicit litmus |
 
 One name everywhere: the word is the `Weak-LIVE` word (§2 reads
 it too — there is no separate "last-pass bit"). No `Just null`
