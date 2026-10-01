@@ -321,24 +321,32 @@ class EmptyCaseGoldens(unittest.TestCase):
 
 
 class IntakeVersionNegatives(unittest.TestCase):
-    """SHOW-A1 SDRA-3 (SDRA-4 extends this class): 2.1 negatives refused
-    FOR the version gate.
+    """SHOW-A1 SDRA-3/SDRA-4: 2.1 negatives refused FOR the version gate.
 
-    The shipped 2.1 empty-alts negative does not isolate the V6.4'c
-    version rule: `V6.4.neg.empty-alternatives-2-1.json` has a LOCAL
-    callee, so the shape check refuses it even with the version gate
-    deleted (review mutant V-alts-version SURVIVES).
+    The shipped 2.1 negatives do not isolate the V6.4'c version rules:
+    `V6.4.neg.empty-alternatives-2-1.json` has a LOCAL callee, so the
+    shape check refuses it even with the version gate deleted
+    (review mutant V-alts-version SURVIVES), and no 2.1 doc carries
+    `dead_end` on `externals[]` (V-ext-deadend-version SURVIVES).
 
-    Provenance: `sdra3-2.1-real-dead-end.jstg.json` is the corpus 2.2
-    prim positive with `version`/`jstg_abi` set back to 2.1 and the
-    REAL `dead_end` callee kept, so the refusal is purely the version
-    (the 2.2 control validates clean). Findings: the alts version
-    gate plus the closure key gate (conjunction).
+    Provenance: both docs below are corpus 2.2-accepted documents with
+    the version fields set back to 2.1, so the refusal is purely the
+    version (each 2.2 control validates clean):
+    - `sdra3-2.1-real-dead-end.jstg.json`: the 2.2 prim positive with
+      `version`/`jstg_abi` set to 2.1 and the REAL `dead_end` callee
+      kept. Findings: the alts version gate plus the closure key
+      gate (conjunction).
+    - `sdra4-2.1-externals-dead-end.jstg.json`: the C6 positive with
+      `dead_end: true` on its (lf function) externals entry and the
+      version fields set to 2.1. The ONLY 2.2 feature is the
+      externals key, so there is exactly one finding.
 
-    Green-to-red: under V-alts-version the version message vanishes
-    (refusal persists via the key gate), so the message assertion
-    below is the pin and goes red. Executed in a scratch worktree
-    (see the SDRA-3 commit).
+    Green-to-red: under V-alts-version the SDRA-3 version message
+    vanishes (refusal persists via the key gate), so the message
+    assertion below is the pin and goes red. Under
+    V-ext-deadend-version the SDRA-4 doc validates clean, so the
+    exact-finding assertion goes red. Both transitions were executed
+    in a scratch worktree (see the SDRA-3/SDRA-4 commits).
     """
 
     def compile_refusal(self, name: str) -> tuple[int, str]:
@@ -369,6 +377,21 @@ class IntakeVersionNegatives(unittest.TestCase):
         self.assertEqual(rc, 3, f"expected intake refusal (rc 3), got rc {rc}: {err}")
         self.assertIn("V6.4", err)
         self.assertIn("the empty-alts shape needs 2.2-draft", err)
+
+    def test_sdra4_validator_refuses_for_externals_version_gate(self) -> None:
+        data = (FIXTURES / "sdra4-2.1-externals-dead-end.jstg.json").read_bytes()
+        canonical.parse(data)  # stays canonical, so it fails only for its rule
+        findings = validate(data)
+        self.assertEqual(len(findings), 1, f"expected the single externals finding: {findings}")
+        self.assertEqual(findings[0].rule, "V6.4")
+        self.assertEqual(findings[0].path, "#/externals/0/dead_end")
+        self.assertIn("the key needs 2.2-draft", findings[0].message)
+
+    def test_sdra4_compiler_refuses_at_intake(self) -> None:
+        rc, err = self.compile_refusal("sdra4-2.1-externals-dead-end.jstg.json")
+        self.assertEqual(rc, 3, f"expected intake refusal (rc 3), got rc {rc}: {err}")
+        self.assertIn("V6.4", err)
+        self.assertIn("dead_end is present on version 2.1-draft; the key needs 2.2-draft", err)
 
 
 if __name__ == "__main__":
