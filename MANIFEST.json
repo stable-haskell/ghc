@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12343,
+  "file_count": 12415,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 37587,
-      "sha256": "be0020f25c05fb7e084a6310ccca2af7316881681032dbdbba8dfb157f6533a4"
+      "bytes": 37623,
+      "sha256": "c805021c1918b7c65c6660fbfdaff1f35e4af72b1a15802736c5adc065f4dc28"
     },
     {
       "path": "README.md",
@@ -818,6 +818,96 @@
       "path": "conformance/addr/WideCharOffAddrUnaligned/transcripts/WideCharOffAddrUnaligned-O1.json",
       "bytes": 908,
       "sha256": "2e692dc71da7aa0f36bacca86506a2e2011d2bf828bebc4d4d103dbdd9eeb483"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/Main.hs",
+      "bytes": 1564,
+      "sha256": "df87143aadf241436e85cc5d2f9eabed273bcece137d73afa9f13416bfd82f29"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/TEST.toml",
+      "bytes": 189,
+      "sha256": "6bdc23680b30ef6a280579c7706da164515986085c45e88a201ec1e1334ade72"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/expected/Word8OffAddrOffset-O0.out",
+      "bytes": 14,
+      "sha256": "4edb36bc125d9fbea45c7e422ff5f98ece93c5f56255ab11e4254d3b55f792c5"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/expected/Word8OffAddrOffset-O1.out",
+      "bytes": 14,
+      "sha256": "4edb36bc125d9fbea45c7e422ff5f98ece93c5f56255ab11e4254d3b55f792c5"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/transcripts/Word8OffAddrOffset-O0.json",
+      "bytes": 896,
+      "sha256": "8da97b6f217721756796fdd11903d187d21c78685efa77b8a02b568aa9ff38d3"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrOffset/transcripts/Word8OffAddrOffset-O1.json",
+      "bytes": 896,
+      "sha256": "3a909b41fd1290924c36ba41b4742bbed8278b0f3d4252d63fd5f106a38752c5"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/Main.hs",
+      "bytes": 2066,
+      "sha256": "def8b7adcb89c5fb5d8e74d1222a811bddda421c6453218e3b791186e9c846f4"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/TEST.toml",
+      "bytes": 189,
+      "sha256": "6bdc23680b30ef6a280579c7706da164515986085c45e88a201ec1e1334ade72"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/expected/Word8OffAddrRead-O0.out",
+      "bytes": 26,
+      "sha256": "4c0fa9126ed236132b2e7350cfacba290ac5f8d7eec1bce8f789c6364be6be2e"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/expected/Word8OffAddrRead-O1.out",
+      "bytes": 26,
+      "sha256": "4c0fa9126ed236132b2e7350cfacba290ac5f8d7eec1bce8f789c6364be6be2e"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/transcripts/Word8OffAddrRead-O0.json",
+      "bytes": 890,
+      "sha256": "eeb68480ef709bbeeffeafade70925cc56ef427e95f7a6b33820a9a5f92354f0"
+    },
+    {
+      "path": "conformance/addr/Word8OffAddrRead/transcripts/Word8OffAddrRead-O1.json",
+      "bytes": 890,
+      "sha256": "5d5a2fb2c219e5df164db91561e8f97d1afe8f6b6288972857213634dabda0a1"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/Main.hs",
+      "bytes": 2058,
+      "sha256": "fc635cbf5aed32bc382ba29c0724164f722a97ab9a81a24f66a87dedcaf8cd4c"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/TEST.toml",
+      "bytes": 185,
+      "sha256": "91e046a466fa83cc27e90adf96d4fcb4e2c7d569f93e9dcaaf3306a2419f3d69"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/expected/WriteWord8OffAddrWrite-O0.out",
+      "bytes": 24,
+      "sha256": "cf82cc8b18e94ab8a3e6072e5d69a598a70db5284daa986def21421f1b1c1c31"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/expected/WriteWord8OffAddrWrite-O1.out",
+      "bytes": 24,
+      "sha256": "cf82cc8b18e94ab8a3e6072e5d69a598a70db5284daa986def21421f1b1c1c31"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/transcripts/WriteWord8OffAddrWrite-O0.json",
+      "bytes": 904,
+      "sha256": "aacc89dd6ab0c6c299eace1130a0b4758a8d73f3a8b55c266380e673cdffdc9f"
+    },
+    {
+      "path": "conformance/addr/WriteWord8OffAddrWrite/transcripts/WriteWord8OffAddrWrite-O1.json",
+      "bytes": 904,
+      "sha256": "7624a34fc6e63c1b21d99a398a00bce127829bfeb63b085c4c21905040536c85"
     },
     {
       "path": "conformance/array/ArrayCasIdentity/ArrayCasIdentity.hs",
@@ -4105,6 +4195,76 @@
       "sha256": "e6adc1bb8615c59ca52a64bbff101dad1f131288ebd704fe055b0c6030cb8bb5"
     },
     {
+      "path": "conformance/touch/TouchBarrier/Main.hs",
+      "bytes": 322,
+      "sha256": "3ae8db842b6749d30ff43cbc30fc7d8296f42345aef4f057aedd03b874627927"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/TEST.toml",
+      "bytes": 218,
+      "sha256": "f2c4d70fc0c0f7f9cef1e3d794c72b745217bcc2b10320f3a99cdc42dfd90d33"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/TouchBarrier.hs",
+      "bytes": 739,
+      "sha256": "c262b69b07eb60e484a75702ac32172d0bb789a4d520a1daacb8aa5d3bb62df2"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/expected/TouchBarrier-O0.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/expected/TouchBarrier-O1.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/transcripts/TouchBarrier-O0.json",
+      "bytes": 876,
+      "sha256": "e80cb1f4d5f2ec27dfabf30364ba938e26421e89ec263c75378d4a7deb598837"
+    },
+    {
+      "path": "conformance/touch/TouchBarrier/transcripts/TouchBarrier-O1.json",
+      "bytes": 876,
+      "sha256": "ca0be8059c866bd90aba25273da863a4ddc1359e8b2e308d50fc25063800e6a2"
+    },
+    {
+      "path": "conformance/touch/TouchChain/Main.hs",
+      "bytes": 320,
+      "sha256": "ab0f454e17c56710d3b81fb1987ef770f7e3d86c08cc01b6b3e43a1abc0785d6"
+    },
+    {
+      "path": "conformance/touch/TouchChain/TEST.toml",
+      "bytes": 216,
+      "sha256": "7345698e331bc15cd928a562f7fdb8134304085895a3d9fbf7ef3dff01c07ce8"
+    },
+    {
+      "path": "conformance/touch/TouchChain/TouchChain.hs",
+      "bytes": 752,
+      "sha256": "566e5aea266a00b707c516621c8df6871fda2fbddf5276bc95c047cc539f1ff9"
+    },
+    {
+      "path": "conformance/touch/TouchChain/expected/TouchChain-O0.out",
+      "bytes": 3,
+      "sha256": "9961d158a7e0e2f990765971a9e490af826c0743b7d603020f34cc8944319fcb"
+    },
+    {
+      "path": "conformance/touch/TouchChain/expected/TouchChain-O1.out",
+      "bytes": 3,
+      "sha256": "9961d158a7e0e2f990765971a9e490af826c0743b7d603020f34cc8944319fcb"
+    },
+    {
+      "path": "conformance/touch/TouchChain/transcripts/TouchChain-O0.json",
+      "bytes": 870,
+      "sha256": "01c0bb5b51b1a1c8916a84d1d8d80d8276a0318009c0b46734c9cb0f678fcdbc"
+    },
+    {
+      "path": "conformance/touch/TouchChain/transcripts/TouchChain-O1.json",
+      "bytes": 870,
+      "sha256": "5772897e258a067a3c51d52a50612d18960938f7939c1cd1c26f6bdf3f04c1d2"
+    },
+    {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
       "bytes": 1253,
       "sha256": "679be4ded8e26965c4e770f8f6a4875bf049e87ffc54b20ed6ab6e4b5177bdff"
@@ -6216,8 +6376,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 63630,
-      "sha256": "eeb6a76a59f88193937b5619c1143b2b763bc54b6d0bc26e977384c794449bb6"
+      "bytes": 68186,
+      "sha256": "30712bc7f2e00fc16329646ff98f368d71789116b3c195dd6279d48b153eff7c"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/ReadWord8Family.java",
+      "bytes": 2913,
+      "sha256": "3f8be4ab0671d65bc01a2712f00d1772707ce5c0043dc721cc1a400a4547c51c"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
@@ -6250,6 +6415,11 @@
       "sha256": "959a0f7087ca33578324be0eaebf4916ef2bf8f2a5d98488f7e69959eec4aa8b"
     },
     {
+      "path": "jvm/compiler/src/ghcjvm/compiler/TouchFamily.java",
+      "bytes": 2772,
+      "sha256": "40d0d9150050cd4c6de843351bc3ffa426c83b8d63adb373b4d8ded9724c0c61"
+    },
+    {
       "path": "jvm/compiler/src/ghcjvm/compiler/WideCharFamily.java",
       "bytes": 2360,
       "sha256": "2ba5eaa33960ca48532eb2d194007f2fb0242702006a7caf45e6a0a45ec8c269"
@@ -6258,6 +6428,11 @@
       "path": "jvm/compiler/src/ghcjvm/compiler/WordFamily.java",
       "bytes": 3001,
       "sha256": "b9d3ed330222e61c80a1a068088b1f1db54cc2cae354eb53c42e9c438be38df6"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/WriteWord8Family.java",
+      "bytes": 2727,
+      "sha256": "81d24ab894678f7c7ae6f7da3f925386faf0153f7493af7d4c28410001bef494"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
@@ -6766,8 +6941,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 22373,
-      "sha256": "45cd24eca708da4413080b62f5ce9c48265e241983a7f5e5aeb3e9b5bbd70b99"
+      "bytes": 23166,
+      "sha256": "110249fe119570d947f631506a6dc40ba09c7a309ef4fd7d63c82d4882c84795"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -6901,8 +7076,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/MemCheck.java",
-      "bytes": 38516,
-      "sha256": "9c74f5b2045383caffba4424872aff5d4c3d54382f4f113ea94879ceaa2cda99"
+      "bytes": 47325,
+      "sha256": "d79be51e0c5343a2f90a56c1a5cc7924652311995bf8ff86f5fdcd791df48600"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/OrderedTrace.java",
@@ -57315,6 +57490,11 @@
       "sha256": "82f200e22c1f0b1f4f742b3bc24c61dd2c7bc093a42e639fbbb3617e7aa38f13"
     },
     {
+      "path": "primops/families/readword8.json",
+      "bytes": 222,
+      "sha256": "79fa29f21786f943fde47be90bda7c8b6efbbf543baa566eb4eba71781ea368e"
+    },
+    {
       "path": "primops/families/sized.json",
       "bytes": 17409,
       "sha256": "fb2da61edd66d585cb6649b357fa0ded73b9080b2b6f2fa07952163f44fd3d2f"
@@ -57340,6 +57520,11 @@
       "sha256": "288b91ddb1f00260a9f52fd29f1060b0439b7055fbe22687ab44823cfa9853f7"
     },
     {
+      "path": "primops/families/touch.json",
+      "bytes": 202,
+      "sha256": "07a7fd604b58bb5ba1ecad923047118567292a817d53de878fdca762b85990a6"
+    },
+    {
       "path": "primops/families/widechar.json",
       "bytes": 223,
       "sha256": "a433c7d77fe4bff798cea312d0747fc2be38bca67de9ac5ca302043a3bf8082b"
@@ -57350,54 +57535,59 @@
       "sha256": "dbcc77705e3f1aed5526adc9951e4351a825ba9cb30b33ed3ffb755179339015"
     },
     {
+      "path": "primops/families/writeword8.json",
+      "bytes": 225,
+      "sha256": "aca7c789e3a2c263ebfe37fd5d7f9af96af833ad8ebe4cb84e8d4ebe42280093"
+    },
+    {
       "path": "primops/generated/SOURCE_SHA256",
       "bytes": 65,
       "sha256": "df951968265467f55494833ad1d5e2745fcaaca129419851bc3d9a8bcac3b08c"
     },
     {
       "path": "primops/generated/compiler-stubs/RefusingPrimopTable.java",
-      "bytes": 70200,
-      "sha256": "82ec5c3499a17323805010d74cfb2404945006972d73bf8dd1874fc1e69b2bae"
+      "bytes": 69643,
+      "sha256": "4ae7fa8089fe3a8ff742488d8db05df3f4b2e8e34ffb4b3436bb00b8d2b5de23"
     },
     {
       "path": "primops/generated/doc-rows.md",
       "bytes": 87236,
-      "sha256": "b5cbd307e151c7e0c2449f9fcd6efd71325607b6e4be69047f72e871644d4617"
+      "sha256": "4f47964d449d2bc59870028a383c6ca45e2c997b138ad9992dc58f1e8e425647"
     },
     {
       "path": "primops/generated/rts-stubs/RefusingPrimopRts.java",
-      "bytes": 11916,
-      "sha256": "a1e1404fc409c55d22e03a680e4abf1ea7888be0c12189f9b9f3201efaa7e314"
+      "bytes": 11830,
+      "sha256": "efe7674e603043eca19a280c801a7a83d87150d0adcb9e04fb6313a95c88de54"
     },
     {
       "path": "primops/generated/table.jsonl",
-      "bytes": 282135,
-      "sha256": "3dd601edec8d6e56c16de2cd228aa36c95ca5bc745becd3f25e562125cf8e62b"
+      "bytes": 282132,
+      "sha256": "e4520e29265d180ee130f65b6ef9cddbd4ed756e6458da2301a5af70dff3bca0"
     },
     {
       "path": "primops/generated/table.meta.json",
       "bytes": 187,
-      "sha256": "5107e8a44ee928a6e94363b1669871fbbf42399cd9005fee9f0de89166d211d2"
+      "sha256": "8d741e6b94cde3a10901145b45db75dd2199fae13ffad59af94452eb97e6b8b8"
     },
     {
       "path": "primops/generated/table.tsv",
-      "bytes": 133109,
-      "sha256": "638ae4ea51e7ed5985dace1631fbd502768a216047628f68cb06d94ff3a9ef28"
+      "bytes": 133106,
+      "sha256": "9a41d56e7ba3d9388e6a9a6f27ee2cea6334cb49d6bba1e31ec03e88dae12e49"
     },
     {
       "path": "primops/generated/test-skeletons/test_unimplemented_primop_skeletons.py",
-      "bytes": 87281,
-      "sha256": "82b29db6cf6637f1de362ac3d31653f85a19e7064255719241b750492de7e8b5"
+      "bytes": 86597,
+      "sha256": "c947fb1dd2dd800e8e743d1f316557b16063c2ec4c8ec936d669da9689ce6e24"
     },
     {
       "path": "primops/implemented-names.txt",
-      "bytes": 5425,
-      "sha256": "b9fe97938e72e16cf42ba9c3e1f4bb9feac3ee76e01f4260db8e7e9beb8be8fa"
+      "bytes": 5469,
+      "sha256": "70377ccfcca86ecf08cbc95ca03c74851070bd9b9cc135b0f2a2958f139c9b96"
     },
     {
       "path": "primops/implemented-specs.tsv",
-      "bytes": 6989,
-      "sha256": "2e4d9cdeb80a3697074a5796d881cf3e137606a90f77f9b3ab4d8f173106d33a"
+      "bytes": 7045,
+      "sha256": "8ba309ec5402c475006d1ceccd1073b2de3742f483cdbd8357855dc7a3acb7df"
     },
     {
       "path": "primops/target_defined.json",
@@ -60235,6 +60425,16 @@
       "sha256": "a1d4c618859911d5e79c76ec153afe934a65277663f044f6f1ac0f756ce226fe"
     },
     {
+      "path": "tests/primops/fixtures/ReadWord8EmitRun.java",
+      "bytes": 3445,
+      "sha256": "035ca7114e096a184e7ca3a7a7b3f995f9a50cf50e94aa593c4e115b398f878c"
+    },
+    {
+      "path": "tests/primops/fixtures/ReadWord8Exec.hs",
+      "bytes": 1047,
+      "sha256": "2013aae291236d09c80e01d64521492a4faf4a265c27740e87c6c58abcbbd6a5"
+    },
+    {
       "path": "tests/primops/fixtures/StableExec.hs",
       "bytes": 1766,
       "sha256": "2760214a633456334723b392a55bc732e2dbd7d1658f26ed6c7e88671566cdb9"
@@ -60250,9 +60450,34 @@
       "sha256": "a9f210b04f6574a6ad04c2d60061a0163256956a664d801403a1484c7c10fb94"
     },
     {
+      "path": "tests/primops/fixtures/TouchExec.hs",
+      "bytes": 1045,
+      "sha256": "15bdb730c32011dd8ff4e1811377178827f56b9913954579df807d359b80a90f"
+    },
+    {
+      "path": "tests/primops/fixtures/TouchFenceProbe.java",
+      "bytes": 3083,
+      "sha256": "3c8510f187e5447067810b227e5dabda6f5874880d182b2f4d77b0e196ae4ac7"
+    },
+    {
+      "path": "tests/primops/fixtures/TouchSlotProbe.java",
+      "bytes": 1583,
+      "sha256": "b66af8e6320c63852ff567ab0bdb227cae81ce874b26aad97b561d32eb649f01"
+    },
+    {
       "path": "tests/primops/fixtures/WideCharExec.hs",
       "bytes": 1041,
       "sha256": "c6f6ff9f72bd5c1e4885d463b8b8fbff4e2246de5552b340960ab9d4c97f21e2"
+    },
+    {
+      "path": "tests/primops/fixtures/WriteWord8EmitRun.java",
+      "bytes": 4086,
+      "sha256": "4a200c6cb83a75efaf635eb0f43a46ad9037e0e7e22877c1f16e6e418f5ec73e"
+    },
+    {
+      "path": "tests/primops/fixtures/WriteWord8Exec.hs",
+      "bytes": 1084,
+      "sha256": "7936253375a0bd7271977e4ad208b5288e3dcc12cb5c4a65584e68c5499ff678"
     },
     {
       "path": "tests/primops/fixtures/datatag-large-O0.jstg.json",
@@ -60320,6 +60545,21 @@
       "sha256": "a8b9d77d2c97342b4b57b5c65e9e1dd4e8aad637f639b43669cbd8e435413c56"
     },
     {
+      "path": "tests/primops/fixtures/mutants/readword8-drop-read-call.patch",
+      "bytes": 527,
+      "sha256": "5d7b6d3bf5c0e169d1df73cb66078ec3dd11b8763e96c67b7d4e45e8757033b0"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/readword8-index-const0.patch",
+      "bytes": 396,
+      "sha256": "436f76f9002a2a788a7dbbabab2da3cafd74b2a246f301746dca40ed81593693"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/readword8-null-receiver.patch",
+      "bytes": 483,
+      "sha256": "ef6586fe1cc77c329dea801804dc64ce537e86df33798b2d565102c0002388ea"
+    },
+    {
       "path": "tests/primops/fixtures/mutants/stablename-const-operand.patch",
       "bytes": 526,
       "sha256": "bd8d5534845d12348b775b72df816c3d64bf2db2560932b37e0abcb52ea4b69e"
@@ -60333,6 +60573,21 @@
       "path": "tests/primops/fixtures/mutants/stablename-drop-mkname-call.patch",
       "bytes": 531,
       "sha256": "486ee637ff7056b9a046dee55fe6276deb23858fb2517f3237d62a32b0296d3c"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/touch-empty-helper.patch",
+      "bytes": 261,
+      "sha256": "1cefcf76a155db0b8ae3d20d20803a562086566f493999231d9b64dd57384fa6"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/touch-noop-keepalive.patch",
+      "bytes": 288,
+      "sha256": "08cb322712d15baf955b187d420736ebc8b353641dcf71d7f513532fa8099917"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/touch-wrong-slot.patch",
+      "bytes": 274,
+      "sha256": "58c6cc7f0bbe20b3c8dabf0115b2217598a1a301f8efad544b896dada5a7fe2a"
     },
     {
       "path": "tests/primops/fixtures/mutants/widechar-drop-read-call.patch",
@@ -60353,6 +60608,31 @@
       "path": "tests/primops/fixtures/mutants/widechar-null-receiver.patch",
       "bytes": 366,
       "sha256": "1f640a81d17b4dfc335a139b6ece9621e9c4c4c2a274a29e4b3edda8b3048ff9"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/writeword8-drop-narrowing.patch",
+      "bytes": 394,
+      "sha256": "868fbc98a97edf893b477f8d570e815521cccc144b70a47aa20ecec431ebdf99"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/writeword8-drop-write-call.patch",
+      "bytes": 614,
+      "sha256": "f07086ad685668854a0fbe9dda2dc0506b6081a4e0b45954a425e59028c94345"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/writeword8-null-receiver.patch",
+      "bytes": 491,
+      "sha256": "65598b65dd4a6a048dab4c67c62a8cebcc3866b4f84c56094f7bbcfe038db7bd"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/writeword8-offset-const0.patch",
+      "bytes": 411,
+      "sha256": "944a5e058866d10924252c2484a1cfc6c700c17615eecbe174b46a25a1a0f600"
+    },
+    {
+      "path": "tests/primops/fixtures/mutants/writeword8-offset-value-swap.patch",
+      "bytes": 505,
+      "sha256": "9c7a8e960b5cb52c5cc0c72bdca16527d4b6c710633a78db4abcee724c72bc18"
     },
     {
       "path": "tests/primops/fixtures/noduplicate-O0.jstg.json",
@@ -60400,6 +60680,16 @@
       "sha256": "4247ea2246841cbfa062216f421c0d5fba3df3eb0de0a01eaf7553217c89780b"
     },
     {
+      "path": "tests/primops/fixtures/readword8-O0.jstg.json",
+      "bytes": 7941,
+      "sha256": "3735013fbf0df101eb6325cdf3464aa1a5963bfd0af0102ab9d1bf40b5294021"
+    },
+    {
+      "path": "tests/primops/fixtures/readword8-O1.jstg.json",
+      "bytes": 9815,
+      "sha256": "d0f9fb8a3bf30306d7f4b17ae1bbba3ee99626bf2db63a805d89384fb74bc2ae"
+    },
+    {
       "path": "tests/primops/fixtures/stablename-O0.jstg.json",
       "bytes": 14331,
       "sha256": "d3a6602d07c83a09e95a1da996b4351deaa06ab02bac961866eb387ad6035fa3"
@@ -60420,6 +60710,16 @@
       "sha256": "4f4f1d676a0a1ffeb9360f230cf48069e853e74cb0b80ba6b94099d08bb70d30"
     },
     {
+      "path": "tests/primops/fixtures/touch-O0.jstg.json",
+      "bytes": 8391,
+      "sha256": "5ad53f5d92f3b3f074bc5581d9e9a2372356a6045097c3d7572cfb5d53850558"
+    },
+    {
+      "path": "tests/primops/fixtures/touch-O1.jstg.json",
+      "bytes": 8800,
+      "sha256": "75893d9b51645ec554eb7a83395d2dd55ddb53b5b00087545b9a7cec4328049e"
+    },
+    {
       "path": "tests/primops/fixtures/widechar-O0.jstg.json",
       "bytes": 7573,
       "sha256": "c1762dce8644d8aa02591905b7d9f0e299ec298afa24a91ed501a5b528352c30"
@@ -60430,9 +60730,19 @@
       "sha256": "df76583fd354dada106c06b2a05dbabb4952d1ae2c8325b829d1787a0bd36436"
     },
     {
+      "path": "tests/primops/fixtures/writeword8-O0.jstg.json",
+      "bytes": 7068,
+      "sha256": "89177b75d3de884886c1db3da4e868d69f7421a97b6ebf4d21287f9db1b54dac"
+    },
+    {
+      "path": "tests/primops/fixtures/writeword8-O1.jstg.json",
+      "bytes": 7452,
+      "sha256": "994cc3bc6feae2ee5b6bfeab56832a646d6452d2237aef605ae529e90257092d"
+    },
+    {
       "path": "tests/primops/s2b_golden.json",
-      "bytes": 48017,
-      "sha256": "411201517363cfc370fda0beaf6bbfbd07680f4dabef8fd2eeeb478093a0a178"
+      "bytes": 48290,
+      "sha256": "544b4b4b055290e46818417a3a694bfac2aa416d33d01e3b0562ecb0946322be"
     },
     {
       "path": "tests/primops/test_datatag_admission.py",
@@ -60485,6 +60795,21 @@
       "sha256": "34a7d77b2ff9c875a1bcd14c994f40ef03c1a7afa3189e22c20c512f4b8cf1ef"
     },
     {
+      "path": "tests/primops/test_readword8_admission.py",
+      "bytes": 7032,
+      "sha256": "169182f03373f60025967a9e743774d3e3945608dc571443fda52824f3e153e8"
+    },
+    {
+      "path": "tests/primops/test_readword8_emitrun.py",
+      "bytes": 3636,
+      "sha256": "aabad4f49702cf96095406f3206da1048bc682dcfae1ba741fc84291b20c56bf"
+    },
+    {
+      "path": "tests/primops/test_readword8_exec.py",
+      "bytes": 6084,
+      "sha256": "8fb28dfbbee8231162d9962d7a56db0236be8c8cfafc7851cae58ac32e74d41c"
+    },
+    {
       "path": "tests/primops/test_rts_roots.py",
       "bytes": 11175,
       "sha256": "95a829fb103b0496da99aa5941d0151edbde2081c2dd66b75e8a97520559ad77"
@@ -60506,8 +60831,8 @@
     },
     {
       "path": "tests/primops/test_spec_gen_s2b.py",
-      "bytes": 33156,
-      "sha256": "928f5677a4a0d97a7cd52a72ea2c414aa24cc293efe043e7e4f4561c01c53c9f"
+      "bytes": 33574,
+      "sha256": "0c3a5f2c4a23f6cc7d49364e928ffd4331b5ed7f04b54f107cb91ab246a8ad25"
     },
     {
       "path": "tests/primops/test_stablename_admission.py",
@@ -60535,6 +60860,26 @@
       "sha256": "91aa4c35149ac81a2f68b6fc0fdc48d89a9a64d43cd02449837e692a2eb3a7f5"
     },
     {
+      "path": "tests/primops/test_touch_admission.py",
+      "bytes": 6201,
+      "sha256": "7feb540e67c04ded20f731d022136290cd8c1de9a572f568a1d29156fead85fb"
+    },
+    {
+      "path": "tests/primops/test_touch_exec.py",
+      "bytes": 4128,
+      "sha256": "c82ee4b6caa568a8e15d215e3594330de33bfeff1f78d630b17595a459d8ed00"
+    },
+    {
+      "path": "tests/primops/test_touch_fence.py",
+      "bytes": 6764,
+      "sha256": "0c0f42bbe1c5538fb6735072aaf6f8fa35348f4d5c637ecdf8bebfc3c816ece2"
+    },
+    {
+      "path": "tests/primops/test_touch_keepalive.py",
+      "bytes": 11271,
+      "sha256": "99af105e694d904a87bb191c48d8fc6b49a3aba0164d2e2aad15f9cf11e4a3f0"
+    },
+    {
       "path": "tests/primops/test_widechar_admission.py",
       "bytes": 7031,
       "sha256": "02d0f253ed398e11d63585abdc358dbda45bf4862188420a0534c7c4507bf1fe"
@@ -60543,6 +60888,21 @@
       "path": "tests/primops/test_widechar_exec.py",
       "bytes": 6087,
       "sha256": "f657c64b56bf837178f8682616ddbf214c2a8de6895dbfe8952c014a59e8744c"
+    },
+    {
+      "path": "tests/primops/test_writeword8_admission.py",
+      "bytes": 7078,
+      "sha256": "0b79c44c83bd2d99f040cdbe64c61871e50d0764540e49031a190ab23ca54914"
+    },
+    {
+      "path": "tests/primops/test_writeword8_emitrun.py",
+      "bytes": 3846,
+      "sha256": "42478b8c49d50db47e97a7c67de179e89c030bbad89c0265253be85f97e341be"
+    },
+    {
+      "path": "tests/primops/test_writeword8_exec.py",
+      "bytes": 6204,
+      "sha256": "2f18ead1cc7b00e02e41abc6390417ad39d5e3ebf7bd805318139834eb50c007"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

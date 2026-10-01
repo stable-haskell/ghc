@@ -231,7 +231,6 @@ public final class RefusingPrimopTable {
     m.put("ReadOffAddrOp_Double", new Row("ReadOffAddrOp_Double", "readDoubleOffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Double#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_StablePtr", new Row("ReadOffAddrOp_StablePtr", "readStablePtrOffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Int8", new Row("ReadOffAddrOp_Int8", "readInt8OffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Int8#"}, false, "ReadWriteEffect", false));
-    m.put("ReadOffAddrOp_Word8", new Row("ReadOffAddrOp_Word8", "readWord8OffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Word8#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Int16", new Row("ReadOffAddrOp_Int16", "readInt16OffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Int16#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Word16", new Row("ReadOffAddrOp_Word16", "readWord16OffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Word16#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Int32", new Row("ReadOffAddrOp_Int32", "readInt32OffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Int32#"}, false, "ReadWriteEffect", false));
@@ -261,7 +260,6 @@ public final class RefusingPrimopTable {
     m.put("WriteOffAddrOp_Double", new Row("WriteOffAddrOp_Double", "writeDoubleOffAddr#", new String[] {"Addr#", "Int#", "Double#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_StablePtr", new Row("WriteOffAddrOp_StablePtr", "writeStablePtrOffAddr#", new String[] {"Addr#", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Int8", new Row("WriteOffAddrOp_Int8", "writeInt8OffAddr#", new String[] {"Addr#", "Int#", "Int8#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_Word8", new Row("WriteOffAddrOp_Word8", "writeWord8OffAddr#", new String[] {"Addr#", "Int#", "Word8#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Int16", new Row("WriteOffAddrOp_Int16", "writeInt16OffAddr#", new String[] {"Addr#", "Int#", "Int16#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Word16", new Row("WriteOffAddrOp_Word16", "writeWord16OffAddr#", new String[] {"Addr#", "Int#", "Word16#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Int32", new Row("WriteOffAddrOp_Int32", "writeInt32OffAddr#", new String[] {"Addr#", "Int#", "Int32#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
@@ -326,7 +324,6 @@ public final class RefusingPrimopTable {
     m.put("AddCFinalizerToWeakOp", new Row("AddCFinalizerToWeakOp", "addCFinalizerToWeak#", new String[] {"Addr#", "Addr#", "Int#", "Addr#", "Weak# b_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "ReadWriteEffect", false));
     m.put("DeRefWeakOp", new Row("DeRefWeakOp", "deRefWeak#", new String[] {"Weak# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("FinalizeWeakOp", new Row("FinalizeWeakOp", "finalizeWeak#", new String[] {"Weak# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "(State# RealWorld -> (# State# RealWorld, b #) )"}, false, "ReadWriteEffect", false));
-    m.put("TouchOp", new Row("TouchOp", "touch#", new String[] {"a_levpoly", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("MakeStablePtrOp", new Row("MakeStablePtrOp", "makeStablePtr#", new String[] {"a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "StablePtr# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("DeRefStablePtrOp", new Row("DeRefStablePtrOp", "deRefStablePtr#", new String[] {"StablePtr# a_levpoly", "State# RealWorld"}, new String[] {"State# RealWorld", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("EqStablePtrOp", new Row("EqStablePtrOp", "eqStablePtr#", new String[] {"StablePtr# a_levpoly", "StablePtr# a_levpoly"}, new String[] {"Int#"}, false, "ReadWriteEffect", false));

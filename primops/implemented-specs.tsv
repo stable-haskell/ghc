@@ -265,6 +265,7 @@ readWord8ArrayAsWord#	3	2
 readWord8ArrayAsWord16#	3	2
 readWord8ArrayAsWord32#	3	2
 readWord8ArrayAsWord64#	3	2
+readWord8OffAddr#	3	2
 readWordArray#	3	2
 reallyUnsafePtrEquality#	2	1
 remInt#	2	1
@@ -305,6 +306,7 @@ timesWord16#	2	1
 timesWord32#	2	1
 timesWord64#	2	1
 timesWord8#	2	1
+touch#	2	1
 tryPutMVar#	3	2
 tryReadMVar#	2	3
 tryTakeMVar#	2	3
@@ -382,6 +384,7 @@ writeWord8ArrayAsWord#	4	1
 writeWord8ArrayAsWord16#	4	1
 writeWord8ArrayAsWord32#	4	1
 writeWord8ArrayAsWord64#	4	1
+writeWord8OffAddr#	4	1
 writeWordArray#	4	1
 xor#	2	1
 xor64#	2	1

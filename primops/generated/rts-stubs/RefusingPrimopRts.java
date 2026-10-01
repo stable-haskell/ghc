@@ -210,7 +210,6 @@ public final class RefusingPrimopRts {
     s.add("readDoubleOffAddr#");
     s.add("readStablePtrOffAddr#");
     s.add("readInt8OffAddr#");
-    s.add("readWord8OffAddr#");
     s.add("readInt16OffAddr#");
     s.add("readWord16OffAddr#");
     s.add("readInt32OffAddr#");
@@ -240,7 +239,6 @@ public final class RefusingPrimopRts {
     s.add("writeDoubleOffAddr#");
     s.add("writeStablePtrOffAddr#");
     s.add("writeInt8OffAddr#");
-    s.add("writeWord8OffAddr#");
     s.add("writeInt16OffAddr#");
     s.add("writeWord16OffAddr#");
     s.add("writeInt32OffAddr#");
@@ -305,7 +303,6 @@ public final class RefusingPrimopRts {
     s.add("addCFinalizerToWeak#");
     s.add("deRefWeak#");
     s.add("finalizeWeak#");
-    s.add("touch#");
     s.add("makeStablePtr#");
     s.add("deRefStablePtr#");
     s.add("eqStablePtr#");

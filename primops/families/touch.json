@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "TouchOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "touch",
+  "java_class": "TouchFamily",
+  "schema_version": 1
+}

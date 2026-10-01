@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "WriteOffAddrOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "writeword8",
+  "java_class": "WriteWord8Family",
+  "schema_version": 1
+}

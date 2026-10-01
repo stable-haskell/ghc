@@ -1,0 +1,13 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/WriteWord8Family.java
++++ b/jvm/compiler/src/ghcjvm/compiler/WriteWord8Family.java
+@@ -54,8 +54,8 @@ public final class WriteWord8Family implements PrimopFamilySpi {
+     out.put("writeWord8OffAddr#", (cb, a, r) -> {
+       cb.aload(a[0]);
+       cb.checkcast(CD_ADDR);
+-      cb.lload(a[1]);
+-      cb.lload(a[2]);
++      cb.lload(a[2]);
++      cb.lload(a[1]);
+       cb.l2i();
+       cb.i2b();
+       cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8);

@@ -208,7 +208,6 @@ UNIMPLEMENTED = [
     "readDoubleOffAddr#",
     "readStablePtrOffAddr#",
     "readInt8OffAddr#",
-    "readWord8OffAddr#",
     "readInt16OffAddr#",
     "readWord16OffAddr#",
     "readInt32OffAddr#",
@@ -238,7 +237,6 @@ UNIMPLEMENTED = [
     "writeDoubleOffAddr#",
     "writeStablePtrOffAddr#",
     "writeInt8OffAddr#",
-    "writeWord8OffAddr#",
     "writeInt16OffAddr#",
     "writeWord16OffAddr#",
     "writeInt32OffAddr#",
@@ -303,7 +301,6 @@ UNIMPLEMENTED = [
     "addCFinalizerToWeak#",
     "deRefWeak#",
     "finalizeWeak#",
-    "touch#",
     "makeStablePtr#",
     "deRefStablePtr#",
     "eqStablePtr#",
@@ -391,7 +388,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 374)
+        self.assertEqual(len(UNIMPLEMENTED), 371)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1569,12 +1566,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readWord8OffAddr_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readInt16OffAddr_(self) -> None:
         self.fail(
             'primop readInt16OffAddr# still lacks differential evidence; '
@@ -1746,12 +1737,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeInt8OffAddr_(self) -> None:
         self.fail(
             'primop writeInt8OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddr_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -2136,12 +2121,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_finalizeWeak_(self) -> None:
         self.fail(
             'primop finalizeWeak# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_touch_(self) -> None:
-        self.fail(
-            'primop touch# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
