@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12418,
+  "file_count": 12420,
   "files": [
     {
       "path": ".envrc",
@@ -4326,8 +4326,8 @@
     },
     {
       "path": "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md",
-      "bytes": 6681,
-      "sha256": "8c902465ad0715deab00a14a0752473ddbb35d55db9d20f65e685338422e5e34"
+      "bytes": 6776,
+      "sha256": "742fb8526b2a2585172fd05e70fb0f28c9407e6c0f9dc1e76f169ef5660e627e"
     },
     {
       "path": "docs/adr/0013-note-2026-09-28-w17-r3-thunk-semantics.md",
@@ -4341,8 +4341,8 @@
     },
     {
       "path": "docs/adr/0015-allowlist-v3.json",
-      "bytes": 20992,
-      "sha256": "8e52b74fb1f3d30fe37a3d489bdea6145f986e37ae0d82d0ee2093da518a056f"
+      "bytes": 26897,
+      "sha256": "8036d38ba6fa7c121995c4d992bd53196b0a835ebfdc2b3f4eee0611639df425"
     },
     {
       "path": "docs/adr/0015-hello-device-layer.md",
@@ -4363,6 +4363,16 @@
       "path": "docs/adr/0018-void-arity-counting.md",
       "bytes": 17997,
       "sha256": "6d2624ba47cade067bd09dd25ed5fc99a00acce08313aa73d31527114a6cfd1d"
+    },
+    {
+      "path": "docs/adr/0019-goal-0027-reachability-contract.md",
+      "bytes": 23717,
+      "sha256": "d1d6913108c40f52258ffeec23f285d8c8bd9cafe541435b51c8634b32b7077e"
+    },
+    {
+      "path": "docs/adr/0020-amend-0015-v3-admission.md",
+      "bytes": 18235,
+      "sha256": "ac4a73d8bcf4d3188cdf273da4e34622864feae462a986493d8dbc79797da0ab"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -6976,8 +6986,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/WaitEdge.java",
-      "bytes": 2137,
-      "sha256": "077af91bab3c25ea641883dfcb80855e708a9f90591770f394080ee6e1eff56c"
+      "bytes": 2177,
+      "sha256": "f287e0e9a1eb830e6b51908119005706ee504063b13ce65d5b1c102fc04c1374"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Waker.java",
@@ -58981,8 +58991,8 @@
     },
     {
       "path": "tests/conformance/test_device_v3_allowlist.py",
-      "bytes": 8161,
-      "sha256": "1dd6dc85fe2c5958f15f5c170c866fee74eeef56efddb7c4063bab1a9623e149"
+      "bytes": 9194,
+      "sha256": "b5f3af1c723da35ec4504201e9c39eae66dcf099220db321853ddb6cf31b92f8"
     },
     {
       "path": "tests/conformance/test_device_v3_launcher.py",
@@ -60046,8 +60056,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 37454,
-      "sha256": "03edeece9097b3d1e68325bbd6c78cc72ad114b8af8db756c4aa1f6e9d2335c0"
+      "bytes": 40143,
+      "sha256": "09384c7b258a88927da4db9278e2d4a9c0ae66d058b0c1f6484f97286a13e049"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -60066,8 +60076,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7691,
-      "sha256": "7eeb35650533ecacd9526beaf8285396158f87cb7ca125c1d90ee53d44d9fe74"
+      "bytes": 7685,
+      "sha256": "d1e8638912363178001cc29203aab16df14c263cfef37a371b99efd080a1b206"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
