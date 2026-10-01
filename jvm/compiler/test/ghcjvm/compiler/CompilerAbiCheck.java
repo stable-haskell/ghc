@@ -1318,6 +1318,7 @@ public final class CompilerAbiCheck {
     shardFormalArity();
     shardDerivedBound();
     shardFillCafs();
+    shardInfosEquality();
   }
 
   /** Synthetic {@code f_i = i +# 0} module: one block per binding, all admitted. */
@@ -1793,6 +1794,152 @@ public final class CompilerAbiCheck {
     check(tag + ": Thunks registered under their keys", regOk, regDetail);
     check(tag + ": unused CAF registers nothing",
         CafRegistry.RUNTIME.get("M." + top("mcu").key()) == null, "mcu registered");
+  }
+
+  /**
+   * CS1-4: sharded {@code infos} equal unsharded emission on every field
+   * (kind, name, word/ref args, formal arity, word/ref slots), plus absolute
+   * pins and an emitter value probe. The module comparison cannot see a
+   * same-shape field swap (both shapes share the emitter), so the value
+   * probe executes the emitter on fabricated specs with distinct slots.
+   */
+  private static void shardInfosEquality() {
+    String tag = "shard: infos-equality";
+    int pairs = ClassLimits.SHARD_BLOCKS / 2 + 1;
+    List<Verdict> orderSmall = new ArrayList<>();
+    String[] manifestSmall = new String[1];
+    byte[] small = shardCompile(tag + " small", cafDoc(1, "e"), orderSmall, manifestSmall);
+    List<Verdict> orderBig = new ArrayList<>();
+    String[] manifestBig = new String[1];
+    byte[] big = shardCompile(tag + " big", cafDoc(pairs, "e"), orderBig, manifestBig);
+    if (small == null || big == null) {
+      return;
+    }
+    ghcjvm.rts.Code unsharded = shardInstantiate(tag + " small", small, new Object[1]);
+    ghcjvm.rts.Code sharded = shardInstantiate(tag + " big", big, new Object[pairs]);
+    if (unsharded == null || sharded == null) {
+      return;
+    }
+    // Labels 0..1 are the same logical blocks in both shapes (ec0, ef0).
+    boolean eqOk = true;
+    String eqDetail = "";
+    for (int i = 0; i < 2; i++) {
+      String diff = infoDiff(unsharded.info(i), sharded.info(i));
+      if (diff != null) {
+        eqOk = false;
+        eqDetail = "label " + i + ": " + diff;
+        break;
+      }
+    }
+    check(tag + ": sharded infos equal unsharded on every field", eqOk, eqDetail);
+    ghcjvm.rts.Info c0 = unsharded.info(0);
+    check(tag + ": thunk fields absolute",
+        c0.kind == Abi.THUNK && c0.name.equals("M.ec0") && c0.wordArgs == 0 && c0.refArgs == 0
+            && c0.formalArity == 0 && c0.wordSlots == 0 && c0.refSlots == 0,
+        infoString(c0));
+    ghcjvm.rts.Info f0 = unsharded.info(1);
+    check(tag + ": function fields absolute",
+        f0.kind == Abi.FUNCTION && f0.name.equals("M.ef0") && f0.wordArgs == 1 && f0.refArgs == 0
+            && f0.formalArity == 2 && f0.wordSlots == 0 && f0.refSlots == 0,
+        infoString(f0));
+    ghcjvm.rts.Info cu = sharded.info(2 * pairs);
+    check(tag + ": sharded trailing thunk absolute",
+        cu.kind == Abi.THUNK && cu.name.equals("M.ecu") && cu.formalArity == 0,
+        infoString(cu));
+    shardEmitterValues(tag);
+  }
+
+  /** Field-by-field diff of two infos, or null when every field matches. */
+  private static String infoDiff(ghcjvm.rts.Info a, ghcjvm.rts.Info b) {
+    if (a.kind != b.kind) {
+      return "kind " + a.kind + " vs " + b.kind;
+    }
+    if (!a.name.equals(b.name)) {
+      return "name " + a.name + " vs " + b.name;
+    }
+    if (a.wordArgs != b.wordArgs) {
+      return "wordArgs " + a.wordArgs + " vs " + b.wordArgs;
+    }
+    if (a.refArgs != b.refArgs) {
+      return "refArgs " + a.refArgs + " vs " + b.refArgs;
+    }
+    if (a.formalArity != b.formalArity) {
+      return "formalArity " + a.formalArity + " vs " + b.formalArity;
+    }
+    if (a.wordSlots != b.wordSlots) {
+      return "wordSlots " + a.wordSlots + " vs " + b.wordSlots;
+    }
+    if (a.refSlots != b.refSlots) {
+      return "refSlots " + a.refSlots + " vs " + b.refSlots;
+    }
+    return null;
+  }
+
+  private static String infoString(ghcjvm.rts.Info i) {
+    return "kind=" + i.kind + " name=" + i.name + " w=" + i.wordArgs + " r=" + i.refArgs
+        + " formal=" + i.formalArity + " ws=" + i.wordSlots + " rs=" + i.refSlots;
+  }
+
+  /** Executes the shared emitter on fabricated specs and checks every Info field. */
+  private static void shardEmitterValues(String tag) {
+    try {
+      Codegen.BlockSpec fun =
+          new Codegen.BlockSpec(50001, Abi.FUNCTION, "value-fun", top("vf"));
+      fun.wordArgs = 7;
+      fun.refArgs = 8;
+      fun.formalArity = 2;
+      fun.wordSlots = 11;
+      fun.refSlots = 12;
+      Codegen.BlockSpec th =
+          new Codegen.BlockSpec(60001, Abi.THUNK, "value-thunk", top("vt"));
+      th.wordArgs = 1;
+      th.refArgs = 2;
+      th.wordSlots = 13;
+      th.refSlots = 14;
+      ClassDesc cd = ClassDesc.of("ghcjvm.compiler.ShardValueProbe");
+      ClassDesc cdCode = ClassDesc.of("ghcjvm.rts.Code");
+      ClassDesc cdInfo = ClassDesc.of("ghcjvm.rts.Info");
+      MethodTypeDesc mt = MethodTypeDesc.of(cdInfo, cdCode);
+      byte[] bytes = ClassFile.of().build(cd, clb -> {
+        valueProbeMethod(clb, "makeFun", mt, fun);
+        valueProbeMethod(clb, "makeThunk", mt, th);
+      });
+      MethodHandles.Lookup lookup = MethodHandles.lookup()
+          .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+      java.lang.invoke.MethodType sig =
+          java.lang.invoke.MethodType.methodType(ghcjvm.rts.Info.class, ghcjvm.rts.Code.class);
+      ghcjvm.rts.Info f = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeFun", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": emitter FUNCTION values",
+          f.label == 50001 && f.kind == Abi.FUNCTION && f.name.equals("value-fun")
+              && f.wordArgs == 7 && f.refArgs == 8 && f.formalArity == 2
+              && f.wordSlots == 11 && f.refSlots == 12,
+          infoString(f));
+      ghcjvm.rts.Info t = (ghcjvm.rts.Info) lookup.findStatic(lookup.lookupClass(), "makeThunk", sig)
+          .invoke((ghcjvm.rts.Code) null);
+      check(tag + ": emitter THUNK values",
+          t.label == 60001 && t.kind == Abi.THUNK && t.name.equals("value-thunk")
+              && t.wordArgs == 1 && t.refArgs == 2 && t.formalArity == 3
+              && t.wordSlots == 13 && t.refSlots == 14,
+          infoString(t));
+    } catch (Throwable t) {
+      check(tag + ": emitter value probe", false, t.toString());
+    }
+  }
+
+  /** One executed probe method: fills one array slot via the shared emitter, returns it. */
+  private static void valueProbeMethod(ClassBuilder clb, String name, MethodTypeDesc mt,
+      Codegen.BlockSpec spec) {
+    ClassDesc cdInfo = ClassDesc.of("ghcjvm.rts.Info");
+    clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+      cb.ldc(spec.label + 1);
+      cb.anewarray(cdInfo);
+      cb.dup();
+      Codegen.emitBlockInfo(cb, spec);
+      cb.ldc(spec.label);
+      cb.aaload();
+      cb.areturn();
+    });
   }
 
   /** Build a tiny class that applies {@code stub}'s emitter and invoke it. */
