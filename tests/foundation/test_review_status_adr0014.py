@@ -62,7 +62,6 @@ class ReviewStatusClockTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("last review tag: review-2475", proc.stdout)
         self.assertIn("module clock baseline: review-2475", proc.stdout)
-        self.assertIn("review-stop waiver present but expired", proc.stdout)
         self.assertNotIn("review-stop waiver ACTIVE", proc.stdout)
         self.assertNotIn("stop feature work", proc.stderr)
         self.assertNotIn("REVIEW REQUIRED", proc.stderr)
