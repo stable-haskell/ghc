@@ -1,7 +1,7 @@
 {
   "allowlist_version": 3,
   "adr": "0015-hello-device-layer",
-  "note": "ADR 0015 rows live in the ADR text (frozen pin). This file is the versioned allowlist DATA for version 3: the version-2 H1 write row carried unchanged, plus the rows hPutStr/runMainIO need. Governor follow-up: amend ADR 0015 to point at this file and move the freeze pin (see READY). No row here is admitted by any reader until that amendment lands.",
+  "note": "ADR 0015 rows live in the ADR text (frozen pin). This file is the versioned allowlist DATA for version 3: the version-2 H1 write row carried unchanged, plus the rows hPutStr/runMainIO need. Governor follow-up: amend ADR 0015 to point at this file and move the freeze pin (see READY). No row here is admitted by any reader until that amendment lands. 0019-event: the embedded profile jstg_abi/rts_abi lines were re-verified against jvm/rts/src/ghcjvm/rts/Abi.java and profiles/initial-profile.json (jstg-2.1-draft / ghc-jvm-rts-0.3-draft, both current); the live INV-COMP-003 claim stays in profiles/, and the tracked SHOW-A1 residual (re-point this copy when the 2.2 bump lands) is carried by this event. rows_owned_by_goal_0027 stages the F-D performGC row; it joins rows when Goal 0027 lands with its routing test.",
   "profile": {
     "ghc_source": "stable-ghc-9.14 rev 2c2ebfa8a18a017f023d3681efc98e6731281abd",
     "jstg_abi": "jstg-2.1-draft",
@@ -191,6 +191,29 @@
       "version_added": 3,
       "carried": false,
       "test_note": "bad-fd write then get on both sides; plus the DeviceCheck thread-locality, per-fiber scheduler-yield and dispatcher-bind checks"
+    }
+  ],
+  "rows_owned_by_goal_0027": [
+    {
+      "symbol": "performGC",
+      "convention": "ccall",
+      "safety": "unsafe",
+      "c_signature": "void performGC(void)",
+      "c_defined_in": "native RTS symbol performGC (rts/; exact header pinned by the Goal 0027 D-census)",
+      "haskell_module": "GHC.Internal.System.Mem",
+      "haskell_name": "performGC",
+      "haskell_type": "IO ()",
+      "jstg_label": null,
+      "jstg_label_status": "pending-D-census (Goal 0027): run the pinned frontend over GHC.Internal.System.Mem; no reader admits this row until the label is pinned and the row joins rows.",
+      "java": "ghcjvm.rts.Scheduler.requestGc() (seam owned by Goal 0027; pending, no implementation at the freeze commit)",
+      "java_behaviour": "Routes to the Haskell reachability pass (ADR 0019): the calling fiber suspends (bounce, BLOCK-resume; ADR 0019 G-6a) and the pass runs from the scheduler at the next completed global safe point, with every live value on the explicit stack; the pass never runs inside the call. performMajorGC shares this routing (major-vs-minor is target-defined under the HRP until Goal 0012 says otherwise).",
+      "errno_mapping": "No effect (C sets nothing; device errno preserved).",
+      "test": "tests/conformance/test_hrp_perform_gc.py::PerformGcRouting (Goal 0027; pending -- row not admitted until the test lands)",
+      "version_added": 3,
+      "carried": false,
+      "owner": "Goal 0027",
+      "admitted": false,
+      "test_note": "F-D (verdict ADR-0019-aa637a42): performGC is a ccall symbol, not a Goal 0024 primop-ABI item; routing owned by Goal 0027 per OF-4."
     }
   ]
 }
