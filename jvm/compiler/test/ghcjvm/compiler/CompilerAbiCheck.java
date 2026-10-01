@@ -23,6 +23,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
 import ghcjvm.rts.CafRegistry;
+import ghcjvm.rts.Code;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.FdWrite;
@@ -41,6 +42,7 @@ import ghcjvm.rts.Thunk;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.CodeElement;
@@ -2517,20 +2519,21 @@ public final class CompilerAbiCheck {
     try {
       Map<String, byte[]> jarFiles =
           compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "cs1-10-");
-      Linker linker = new Linker(jarFiles);
-      List<Info> entries = List.of(
-          linker.link("FCallee", "fi", 1, List.of("int"), List.of("int")),
-          linker.link("FVoidKeep", "ek", 1, List.of("int"), List.of("int")));
+      // Direct instantiation, not Linker.link: the artifact check must read
+      // the emitted infos even on a defect-shaped tree the linker refuses.
+      List<Code> codes = List.of(
+          loadModuleCode(jarFiles, "hs/main/FCallee.class"),
+          loadModuleCode(jarFiles, "hs/main/FVoidKeep.class"));
       // Defect-shape control: the Info.block lanes-sum default under-counts
       // f2/k (1, not 2), so the equality checks below discriminate.
-      Info defect = Info.block(entries.get(0).code, 0, Abi.FUNCTION, "FCallee.f2", 0, 1, 0, 0);
+      Info defect = Info.block(codes.get(0), 0, Abi.FUNCTION, "FCallee.f2", 0, 1, 0, 0);
       check("CS1-10: Info.block default under-counts the void formal (control)",
           defect.formalArity == 1, "formal=" + defect.formalArity);
       Map<String, Info> seen = new LinkedHashMap<>();
-      for (Info entry : entries) {
-        Field infosField = entry.code.getClass().getDeclaredField("infos");
+      for (Code code : codes) {
+        Field infosField = code.getClass().getDeclaredField("infos");
         infosField.setAccessible(true);
-        for (Info i : (Info[]) infosField.get(entry.code)) {
+        for (Info i : (Info[]) infosField.get(code)) {
           if (i.kind != Abi.FUNCTION) {
             continue;
           }
@@ -2557,6 +2560,34 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check("CS1-10: formal-arity gate", false, t.toString());
     }
+  }
+
+  /** Defines one class from raw bytes (CS1-10 artifact harvest). */
+  private static final class ByteLoader extends ClassLoader {
+    ByteLoader(ClassLoader parent) {
+      super(parent);
+    }
+
+    Class<?> define(String name, byte[] bytes) {
+      return defineClass(name, bytes, 0, bytes.length);
+    }
+  }
+
+  /**
+   * Instantiates an emitted module class straight from the jar bytes. The
+   * CS1-10 fixtures declare no CAFs, so empty link arrays suffice; the
+   * constructor still builds the full {@code infos} table under test.
+   */
+  private static Code loadModuleCode(Map<String, byte[]> jarFiles, String resource) throws Exception {
+    byte[] bytes = jarFiles.get(resource);
+    if (bytes == null) {
+      throw new IllegalStateException("missing " + resource + " in " + jarFiles.keySet());
+    }
+    String name = resource.substring(0, resource.length() - ".class".length()).replace('/', '.');
+    Class<?> cls =
+        new ByteLoader(CompilerAbiCheck.class.getClassLoader()).define(name, bytes);
+    Constructor<?> ctor = cls.getConstructor(Info[].class, Object[].class, Info[].class);
+    return (Code) ctor.newInstance(new Info[0], new Object[0], new Info[0]);
   }
 
   /**
