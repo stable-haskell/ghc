@@ -33,14 +33,18 @@ useAltCo m n = case m of
 
 {-# NOINLINE botS #-}
 botS :: Int# -> Char#
-botS _ = error "boom"
+botS n = if isTrue# (n ==# 0#) then error "other" else error "zero"
+
+-- | Alt scrutinee with a bound payload: the call below depends on the
+-- alt-bound @z@, so GHC cannot float it out of the alternative.
+data Box = B0 | B1 Int#
 
 -- | Alt-position P4 isolation: a dead-end callee with MATCHING reps
 -- stays a bare app.
-useAltSame :: Int# -> Int# -> Char#
-useAltSame m n = case m of
-  0# -> botS n
-  _ -> 'x'#
+useAltSame :: Box -> Int# -> Char#
+useAltSame box n = case box of
+  B0 -> 'x'#
+  B1 z -> botS (z +# n)
 
 -- | LNE position: the erased empty case sits in a join-bound closure
 -- body. @j@ captures @m@ (stays local) and is tail-called twice

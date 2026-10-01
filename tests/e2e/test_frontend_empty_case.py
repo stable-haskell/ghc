@@ -16,6 +16,13 @@
 - `EA1Xmod` + `EA1Lib`: the cross-module site reconstructs at -O1
   (with `dead_end` on the `externals[]` entry, V6.4'd(iii)) and stays
   a bare app at -O0 (interface pragmas ignored, SDR-4).
+- `EA1Alt` (-O1, EXPORT-B/F2): the trigger fires in alt position
+  (`useAlt`) and in a join-bound closure body (`useLne`), with the
+  expected tail threaded from the enclosing closure type; the
+  P5/P4 isolation negatives hold in alt position too (`useAltCo`,
+  `useAltSame`).
+- `EA1XmodAlt` + `EA1Lib`: the cross-module alt-position site (the
+  Stack.Decode shape) reconstructs at -O1 and stays bare at -O0.
 
 Failing-first: with the `neverEmptyCase` wiring (parent A1-CODE tip)
 no `alts: []` is emitted and the producer writes `2.1-draft`, so the
@@ -105,6 +112,55 @@ def empty_sites(bind: dict) -> list:
 
 def doc_sites(doc: dict) -> dict[str, list]:
     return {name: empty_sites(b) for name, b in bindings(doc).items() if empty_sites(b)}
+
+
+def sites_with_paths(bind: dict) -> list:
+    """Empty-case sites as (path, case) with the structural position.
+
+    Path steps mirror the Admission.results tail walk: `alt{i}` for
+    alternative rhs, `let-body` / `let-no-escape-bind{i}` for let tails.
+    """
+    out: list = []
+
+    def go(e: object, path: str) -> None:
+        if isinstance(e, dict):
+            if e.get("e") == "case" and e.get("alts") == []:
+                out.append((path, e))
+            k = e.get("e")
+            if k == "case":
+                go(e["scrut"], path + "/scrut")
+                for i, a in enumerate(e.get("alts", [])):
+                    go(a["rhs"], f"{path}/alt{i}")
+            elif k in ("let", "let-no-escape"):
+                for i, b in enumerate(e.get("binds", [])):
+                    go(b["rhs"].get("body", b["rhs"]), f"{path}/{k}-bind{i}")
+                go(e["body"], f"{path}/{k}-body")
+            elif k == "tick":
+                go(e["body"], path + "/tick")
+        elif isinstance(e, list):
+            for i, v in enumerate(e):
+                go(v, f"{path}[{i}]")
+
+    go(bind["rhs"].get("body", {}), "top")
+    return out
+
+
+def find_bare_calls(bind: dict, callee: str) -> list:
+    """Bare `app` nodes calling top-level `callee` anywhere in a binding."""
+    out: list = []
+
+    def go(e: object) -> None:
+        if isinstance(e, dict):
+            if e.get("e") == "app" and e.get("fun", {}).get("name") == callee:
+                out.append(e)
+            for v in e.values():
+                go(v)
+        elif isinstance(e, list):
+            for v in e:
+                go(v)
+
+    go(bind["rhs"])
+    return out
 
 
 def resolve(doc: dict, fun: dict) -> dict:
@@ -200,6 +256,64 @@ class EmptyCaseGoldens(unittest.TestCase):
             first = export(work, "-O1", "EA1Fire")["EA1Fire"]
             second = export(work, "-O1", "EA1Fire")["EA1Fire"]
         self.assertEqual(second, first)
+
+    def test_alt_lne_fire_with_positions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export(Path(tmp), "-O1", "EA1Alt")
+        doc = docs["EA1Alt"]
+        binds = bindings(doc)
+        self.assertEqual(sorted(doc_sites(doc)), ["useAlt", "useLne"])
+        # Alt position (the Stack.Decode shape): fires with the callee
+        # reps on the binder.
+        alt = sites_with_paths(binds["useAlt"])
+        self.assertEqual([p for p, _ in alt], ["top/alt1"])
+        self.assertEqual(alt[0][1]["binder"]["id"], EMPTY_BINDER)
+        self.assertEqual(alt[0][1]["binder"]["reps"], ["word"])
+        self.assertEqual(alt[0][1]["alt_type"], {"t": "prim", "rep": "word"})
+        self.assertEqual(alt[0][1]["scrut"]["fun"]["name"], "abot")
+        # LNE position: fires inside the join-bound closure body, with
+        # the ENCLOSING tail as the expected reps (SDR-6).
+        lne = sites_with_paths(binds["useLne"])
+        self.assertEqual([p for p, _ in lne], ["top/let-no-escape-bind0/alt1"])
+        self.assertEqual(lne[0][1]["binder"]["id"], EMPTY_BINDER)
+        self.assertEqual(lne[0][1]["binder"]["reps"], ["word"])
+        self.assertEqual(lne[0][1]["scrut"]["fun"]["name"], "abot")
+        # P5 isolation in alt position: useAltCo keeps one bare
+        # mismatched app (helper [int] at a [word] tail, helper not
+        # dead-end), so only P5 blocks.
+        self.assertEqual(sites_with_paths(binds["useAltCo"]), [])
+        co_calls = find_bare_calls(binds["useAltCo"], "helper")
+        self.assertEqual(len(co_calls), 1)
+        co_callee = resolve(doc, co_calls[0]["fun"])
+        self.assertEqual(co_callee["rhs"].get("type_reps"), ["int"])
+        self.assertEqual(binds["useAltCo"]["rhs"].get("type_reps"), ["word"])
+        self.assertIsNone(co_callee["rhs"].get("dead_end"))
+        # P4 isolation in alt position: useAltSame keeps one bare app
+        # to a dead-end callee with MATCHING reps, so only P4 blocks.
+        self.assertEqual(sites_with_paths(binds["useAltSame"]), [])
+        same_calls = find_bare_calls(binds["useAltSame"], "botS")
+        self.assertEqual(len(same_calls), 1)
+        same_callee = resolve(doc, same_calls[0]["fun"])
+        self.assertEqual(same_callee["rhs"].get("dead_end"), True)
+        self.assertEqual(same_callee["rhs"].get("type_reps"), ["word"])
+        self.assertEqual(binds["useAltSame"]["rhs"].get("type_reps"), ["word"])
+
+    def test_cross_module_alt_fires_O1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = export(Path(tmp), "-O1", "EA1Lib", "EA1XmodAlt")
+        sites = doc_sites(docs["EA1XmodAlt"])
+        self.assertEqual(sorted(sites), ["xuseAlt"])
+        (path, case), = sites_with_paths(bindings(docs["EA1XmodAlt"])["xuseAlt"])
+        self.assertEqual(path, "top/alt1")
+        self.assertEqual(case["binder"]["id"], EMPTY_BINDER)
+        self.assertEqual(case["scrut"]["fun"]["module"], "EA1Lib")
+        exts = [e for e in docs["EA1XmodAlt"]["externals"]
+                if e["id"]["name"] == case["scrut"]["fun"]["name"]]
+        self.assertEqual(len(exts), 1)
+        self.assertEqual(exts[0].get("dead_end"), True)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs0 = export(Path(tmp), "-O0", "EA1Lib", "EA1XmodAlt")
+        self.assertEqual(doc_sites(docs0["EA1XmodAlt"]), {}, "-O0 ignores interface pragmas (SDR-4)")
 
 
 if __name__ == "__main__":
