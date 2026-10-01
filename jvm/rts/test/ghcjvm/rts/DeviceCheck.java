@@ -3,16 +3,20 @@ package ghcjvm.rts;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,6 +68,7 @@ public final class DeviceCheck {
     writeFlagCpu();
     workerIdle();
     workerDeath();
+    workerRace();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -583,6 +588,30 @@ public final class DeviceCheck {
     }
     check("worker: dead lane workers fail callers loudly (DV6-4)",
         f.rc == 0 && shape && flood && ("Y" + report).equals(f.stderr()),
+        "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
+  }
+
+  private static void workerRace() throws Exception {
+    // The forked probe forces the DV6R-1 interleaving on a fresh lane: the
+    // worker blocks in a 1 MiB stdout write (nobody drains the pipe), then a
+    // submitter's queue.add runs strictly after the lane's death and drain
+    // (a test-side queue subclass, no production hook). The submitter must
+    // fail promptly with the named error and leave the queue empty; on the
+    // unfixed code it parks forever and the probe reports r=hung. Each
+    // attempt is bounded and the probe exits itself, so a hang fails on
+    // the report content instead of the fork timeout; the fork isolates
+    // the poisoned lane. Stdout is the pipe under test (the report cannot
+    // go there), so stdout is A's pipe-capacity flood of 'A' (asserted
+    // loosely) and the exact report goes to stderr.
+    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-race");
+    String report = "race=1 r=named a=named qempty=1\n";
+    String out = f.stdout();
+    boolean flood = !out.isEmpty();
+    for (int i = 0; flood && i < out.length(); i++) {
+      flood = out.charAt(i) == 'A';
+    }
+    check("worker: submit/death race fails loudly, never hangs (DV6R-1)",
+        f.rc == 0 && flood && report.equals(f.stderr()),
         "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
   }
 
@@ -1170,7 +1199,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|worker-race|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1183,6 +1212,7 @@ public final class DeviceCheck {
       case "write-cross-fd" -> probeWriteCrossFd();
       case "write-flag-cpu" -> probeWriteFlagCpu();
       case "worker-death" -> probeWorkerDeath();
+      case "worker-race" -> probeWorkerRace();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1581,6 +1611,118 @@ public final class DeviceCheck {
     System.err.println("lanes=" + lanes.length + " wired=" + (wired ? 1 : 0)
         + " flagged=" + (flagged ? 1 : 0) + " awoken=" + (awoken ? 1 : 0)
         + " w1=" + w1 + " w2=" + w2 + " tty=" + tty);
+    System.err.flush();
+    System.exit(0);
+  }
+
+  /**
+   * A lane queue that dies strictly before it enqueues (DV6R-1 instrument).
+   *
+   * <p>Raw because the element type is production-private; replacing the
+   * lane's queue is test-side reflection, and production carries no hook.
+   */
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private static final class DeathBeforeAdd extends ConcurrentLinkedQueue {
+    private static final long serialVersionUID = 1L;
+
+    // Never serialized; transient silences the serial lint for the Thread field.
+    private transient final Thread worker;
+    private final Throwable cause;
+
+    DeathBeforeAdd(Thread worker, Throwable cause) {
+      this.worker = worker;
+      this.cause = cause;
+    }
+
+    @Override
+    public boolean add(Object e) {
+      worker.getUncaughtExceptionHandler().uncaughtException(worker, cause);
+      return super.add(e);
+    }
+  }
+
+  /**
+   * The DV6R-1 shape: a submitter whose pre-check passes but whose add lands
+   * strictly after the lane's death and drain must fail promptly with the
+   * named error, never park forever. Runs on a fresh lane (the static lanes
+   * stay pristine): A blocks the lane's worker in a 1 MiB stdout write
+   * (nobody drains the pipe), the lane's queue is swapped for a
+   * {@link DeathBeforeAdd}, and R submits one byte. R's pre-check passes
+   * (the lane is alive), then the rigged add marks the lane dead, drains
+   * (failing A with the named error), and only then enqueues R's task. The
+   * fixed submitter re-checks death after the add, removes its own task
+   * and throws; the unfixed submitter parks forever and reports "hung".
+   * Both attempts are bounded and the probe exits itself, so a hang fails
+   * on the report content. Production carries no test hook: the probe only
+   * reflects over private lane members from the test side.
+   */
+  private static void probeWorkerRace() throws Exception {
+    Class<?> laneClass = Class.forName("ghcjvm.rts.DeviceWorker$WorkerLane");
+    Class<?> taskClass = Class.forName("ghcjvm.rts.DeviceWorker$Task");
+    java.lang.reflect.Constructor<?> laneCtor = laneClass.getDeclaredConstructor(String.class);
+    laneCtor.setAccessible(true);
+    Object lane = laneCtor.newInstance("race-probe");
+    java.lang.reflect.Constructor<?> writeCtor =
+        Class.forName("ghcjvm.rts.DeviceWorker$WriteTask").getDeclaredConstructor(FileChannel.class, byte[].class);
+    writeCtor.setAccessible(true);
+    java.lang.reflect.Method submit = laneClass.getDeclaredMethod("submitAndAwait", taskClass);
+    submit.setAccessible(true);
+    java.lang.reflect.Field errorField = taskClass.getDeclaredField("error");
+    errorField.setAccessible(true);
+    Thread worker = (Thread) field(laneClass, lane, "worker");
+    FileChannel channel = new FileOutputStream(FileDescriptor.out).getChannel();
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Object aTask = writeCtor.newInstance(channel, big);
+    AtomicReference<String> aOutcome = new AtomicReference<>("hung");
+    Thread a = new Thread(() -> {
+      try {
+        submit.invoke(lane, aTask);
+        Throwable th = (Throwable) errorField.get(aTask);
+        if (th instanceof IllegalStateException ise && "device worker died".equals(ise.getMessage())) {
+          aOutcome.set("named");
+        } else {
+          aOutcome.set("other:" + (th == null ? "returned" : th.getClass().getName()));
+        }
+      } catch (Throwable th) {
+        aOutcome.set("other:" + th.getClass().getName());
+      }
+    });
+    a.setDaemon(true);
+    a.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (field(laneClass, lane, "current") == null && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    boolean aInside = field(laneClass, lane, "current") != null;
+    java.lang.reflect.Field queueField = laneClass.getDeclaredField("queue");
+    queueField.setAccessible(true);
+    queueField.set(lane, new DeathBeforeAdd(worker, new AssertionError("dv6r-1 probe")));
+    Object rTask = writeCtor.newInstance(channel, new byte[] {'R'});
+    AtomicReference<String> rOutcome = new AtomicReference<>("hung");
+    Thread r = new Thread(() -> {
+      try {
+        submit.invoke(lane, rTask);
+        rOutcome.set("other:returned");
+      } catch (java.lang.reflect.InvocationTargetException ite) {
+        Throwable th = ite.getCause();
+        if (th instanceof IllegalStateException ise && "device worker died".equals(ise.getMessage())) {
+          rOutcome.set("named");
+        } else {
+          rOutcome.set("other:" + (th == null ? "null" : th.getClass().getName()));
+        }
+      } catch (Throwable th) {
+        rOutcome.set("other:" + th.getClass().getName());
+      }
+    });
+    r.setDaemon(true);
+    r.start();
+    r.join(3000);
+    String rRep = r.isAlive() ? "hung" : rOutcome.get();
+    a.join(3000);
+    String aRep = !aInside || a.isAlive() ? "hung" : aOutcome.get();
+    boolean qempty = ((java.util.Collection<?>) queueField.get(lane)).isEmpty();
+    System.err.println("race=1 r=" + rRep + " a=" + aRep + " qempty=" + (qempty ? 1 : 0));
     System.err.flush();
     System.exit(0);
   }
