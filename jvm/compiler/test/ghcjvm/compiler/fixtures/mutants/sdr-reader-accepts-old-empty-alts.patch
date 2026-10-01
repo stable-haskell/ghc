@@ -1,10 +1,11 @@
 --- a/jvm/compiler/src/ghcjvm/compiler/Reader.java
 +++ b/jvm/compiler/src/ghcjvm/compiler/Reader.java
-@@ -475,10 +475,6 @@
+@@ -475,11 +475,6 @@
                List.copyOf(bs),
                expr(get(am, "rhs", "alt"), version)));
          }
 -        // SHOW-A1 V6.4'c: the empty-alts shape needs 2.2-draft.
+-        // (Replaces the SAC-1 blanket refusal: 2.0/2.1 still refuse here.)
 -        if (alts.isEmpty() && !"2.2-draft".equals(version)) {
 -          throw new Refused("V6.4: alts is empty on version " + version + "; the empty-alts shape needs 2.2-draft");
 -        }
