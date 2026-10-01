@@ -34,24 +34,24 @@ class ReviewStatusClockTests(unittest.TestCase):
         # Old tree-wide-50 stop must not remain as the sole gate.
         self.assertNotIn("if n >= 50:", text)
 
-    def test_waiver_file_records_expiry_at_review_2403(self) -> None:
-        # Batch-5b SDRA-1: the verdict orders "no new ADR event" for the
-        # mechanical F3 re-point, so an ACTIVE waiver scoped to that trigger
-        # replaces the expired 0016 one (expires at the next review-* tag).
+    def test_waiver_file_records_expiry_at_review_2475(self) -> None:
+        # Batch-5b SDRA-1 waiver spent: it covered the review-2403 interval
+        # and expired when the 5b landing tag was created (renamed
+        # review-2404 -> review-2475 per the rev-count rule).
         path = ROOT / "state" / "review-stop-waiver.json"
         self.assertTrue(path.is_file())
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertTrue(data["active"])
-        self.assertIsNone(data["expired_by"])
+        self.assertFalse(data["active"])
+        self.assertEqual(data["expired_by"], "review-2475")
         self.assertEqual(data["since_review_tag"], "review-2403")
         self.assertEqual(data["decision_ref"], "jvm-ghc-gates/coord/verdicts/SHOW-A1-SDR-EXPORT-A-1de895b5.md")
         self.assertEqual(len(data["waives"]), 1)
 
     def test_live_review_status_exits_zero_after_review_tag(self) -> None:
-        """After review-2403 the numeric clocks are inside the new interval.
+        """After review-2475 the numeric clocks are inside the new interval.
 
-        Batch-5b SDRA-1 trips the accepted-ADR event trigger; the verdict
-        orders no new ADR event, so the SDRA-1 waiver is ACTIVE (soft) here.
+        The batch-5b SDRA-1 waiver is spent (expired by the landing tag),
+        so no waiver is ACTIVE here.
         """
         proc = subprocess.run(
             [sys.executable, str(SCRIPT)],
@@ -60,10 +60,10 @@ class ReviewStatusClockTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("last review tag: review-2403", proc.stdout)
-        self.assertIn("module clock baseline: review-2403", proc.stdout)
-        self.assertIn("review-stop waiver ACTIVE", proc.stdout)
-        self.assertIn("SHOW-A1-SDR-EXPORT-A-1de895b5.md", proc.stdout)
+        self.assertIn("last review tag: review-2475", proc.stdout)
+        self.assertIn("module clock baseline: review-2475", proc.stdout)
+        self.assertIn("review-stop waiver present but expired", proc.stdout)
+        self.assertNotIn("review-stop waiver ACTIVE", proc.stdout)
         self.assertNotIn("stop feature work", proc.stderr)
         self.assertNotIn("REVIEW REQUIRED", proc.stderr)
 
