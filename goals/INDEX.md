@@ -14,7 +14,7 @@
 | [0009](./0009-scheduler-capabilities-mvars-throwto.md) | complete | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
 | [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | active | 0009, 0023 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads (signing `9060cffe` void) |
 | [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | active | 0010, 0024 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
-| [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011, 0023, 0024 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |
+| [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011, 0027 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection (remainder; HRP core in 0027) |
 | [0013](./0013-primop-completeness-and-boot-libraries.md) | blocked | 0012 | Complete the Selected Primop Surface and Bootstrap GHC Boot Libraries |
 | [0014](./0014-template-haskell-interpreter-ghci.md) | blocked | 0013 | Implement Template Haskell Worker, Interpreter Services, and GHCi Profile |
 | [0015](./0015-ffi-and-native-platform-profiles.md) | blocked | 0013 | Implement Ordinary C FFI and Native Platform Profiles |
@@ -29,3 +29,4 @@
 | [0024](./0024-primop-abi-block-resume-and-families.md) | active | 0009 | Primop calling ABI, BLOCK resume, generated table, and family corpora |
 | [0025](./0025-xunit-cross-unit-linking.md) | active | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
 | [0026](./0026-xunit-build-abi-roots-prim-routing.md) | active | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
+| [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
