@@ -1253,11 +1253,13 @@ public final class CompilerAbiCheck {
         String.valueOf(ClassLimits.CAF_BYTES_PER_ENTRY_MAX));
     check("shard: RUN_BYTES_PER_BLOCK_MAX", ClassLimits.RUN_BYTES_PER_BLOCK_MAX == 10,
         String.valueOf(ClassLimits.RUN_BYTES_PER_BLOCK_MAX));
+    // CSF-2: the built helper is N fills plus the 1-byte return epilogue
+    // (59995 B, not 59994); the inequality must carry the +1.
     check("shard: full shard fits the backstop",
-        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX == 59994
-            && ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX
+        ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1 == 59995
+            && ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1
                 <= ClassLimits.SHARD_CODE_MAX,
-        "product=" + ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX);
+        "bytes=" + (ClassLimits.SHARD_BLOCKS * ClassLimits.INIT_BYTES_PER_BLOCK_MAX + 1));
     check("shard: SHARD_CODE_MAX under JVMS cap",
         ClassLimits.SHARD_CODE_MAX == 60000 && ClassLimits.SHARD_CODE_MAX < ClassLimits.METHOD_CODE_MAX,
         "max=" + ClassLimits.SHARD_CODE_MAX);
@@ -1630,9 +1632,11 @@ public final class CompilerAbiCheck {
       check(tag + ": INIT bound equals the derived FUNCTION bytes",
           ClassLimits.INIT_BYTES_PER_BLOCK_MAX == deltaFun,
           "bound=" + ClassLimits.INIT_BYTES_PER_BLOCK_MAX + " delta=" + deltaFun);
+      // CSF-2: the built helper ends with a 1-byte return (exactly the +1
+      // that broke the old 2000x30 proof); the derived inequality carries it.
       check(tag + ": derived full shard fits the backstop",
-          (long) ClassLimits.SHARD_BLOCKS * deltaFun <= ClassLimits.SHARD_CODE_MAX,
-          "product=" + (long) ClassLimits.SHARD_BLOCKS * deltaFun);
+          (long) ClassLimits.SHARD_BLOCKS * deltaFun + 1 <= ClassLimits.SHARD_CODE_MAX,
+          "bytes=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 1));
       check(tag + ": derived full-shard estimate fits the JVMS cap",
           (long) ClassLimits.SHARD_BLOCKS * deltaFun + 64 <= ClassLimits.METHOD_CODE_MAX,
           "estimate=" + ((long) ClassLimits.SHARD_BLOCKS * deltaFun + 64));
