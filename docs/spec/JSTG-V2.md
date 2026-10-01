@@ -45,6 +45,30 @@ or non-enumeration type constructor; a `tagToEnum#` application with an
 out-of-range tag is not refused, and throws the catchable `ErrorCall`
 at runtime (target-defined; see V6.6).
 
+**Revision 3 — 2026-10-01 — empty case alternatives, version
+`2.2-draft`.** GHC CoreToStg erases an empty case (`case e of {}`),
+leaving result-rep-inconsistent STG that the exporter maps to a bare
+`app` the backend correctly refuses; the erased divergence marker was
+unrepresentable — schema `minItems: 1` plus V6.4 "`alts` is
+non-empty" — so the contract, not the check, changes. A `case`
+expression in a `2.2-draft` document may carry `"alts": []`, meaning
+"enter the scrutinee and never return" (§6 table row, V6.4); the
+producer emits this shape only through the reconstruction rule, with
+the `dead_end` dead-end fact on the callee (§10 `StgApp` row, V6.4).
+Authority: operator verdict `SHOW-A1-SDR-REV-9be549c3`
+(ACCEPT-WITH-REVISIONS, SDA-1..SDA-10) over the accepted design
+`docs/notes/JSTG-V2-EMPTY-ALTS-DRAFT.md` (@ `9de09572`) and operator
+decisions F1..F5 (`SHOW-A1-SPEC-DRAFT-ee12deb9`,
+`SHOW-A1-SPEC-REV-5aed2b7f`). The document version is `2.2-draft`; a
+reader accepts `2.2-draft`, `2.1-draft`, and pre-Revision-2
+`2.0-draft`, and enforces V6.6 on all three (V1.2). A reader and
+validator must accept the empty shape with its `dead_end` claim on
+`2.2-draft` and must still refuse every empty `alts` and every
+`dead_end` key on `2.0-draft` and `2.1-draft`, a missing `dead_end`
+claim, a misplaced `dead_end` key, and any shape that breaks the
+binder or `alt_type` rule; a forged `dead_end` claim on a returning
+callee is target-defined undefined behavior (see V6.4).
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
