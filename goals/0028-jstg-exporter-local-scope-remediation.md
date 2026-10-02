@@ -57,7 +57,9 @@ targeted re-export of the three affected documents.
 - The X0 frontend panic fix and full library JSTG production (remain
   excluded prerequisite scope; this goal covers ONLY the stLocal defect).
 - Any V4.1 rule, header, profile/ABI tag, normalizer, or criterion change.
-- Bulk 207-document re-export; full gate; landing; numeric dispatch.
+- Bulk 207-document re-export; landing; numeric dispatch.
+- (Full `check`/`ready` integration is NOT excluded from completion: it
+  belongs to the governor under a later ONE lease, not to the writer.)
 
 ## Protected surfaces
 
@@ -74,11 +76,26 @@ targeted re-export of the three affected documents.
 1. Lexical save/restore fix in `Export.hs` local handling ONLY
    (ordinal allocation, accumulated globals, error paths, and
    rec/nonrec visibility preserved exactly).
-2. Committed failing-first fixtures: reproducer + adjacent valid control.
-3. Nested/sibling/rec/nonrec/case-alt/let/LNE scope guards + determinism proof.
+2. Committed failing-first fixtures: reproducer + adjacent valid control
+   (exact paths: `frontend/test/scope/` fixtures `ReproAlias.hs`,
+   `ControlSameBA.hs` + expected JSTG; writer copies from the frozen
+   `coord/probes/lane1-scope-ptrreq/` sources, verified by hash).
+3. Scope guards as unit tests at `frontend/test/scope/` (nested,
+   sibling, rec, nonrec, case-alt, let, LNE) + determinism proof
+   (repeat exports `cmp`-identical into scratch, never into the repo).
 4. Targeted re-export of exactly the three affected documents under one
-   lease; diff shows only scope-identity corrections.
+   lease into scratch; diff shows only scope-identity corrections.
 5. Completion record with exact evidence per template.
+
+Writer allowlist (frozen): `frontend/src/GhcJvm/Frontend/Export.hs`
+(local-handling hunks only), `frontend/test/scope/` (new), scratch
+re-export outputs (uncommitted). Writer MUST NOT edit: shared goals,
+`MANIFEST.json`/`SHA256SUMS` (governor maintenance only), `Makefile`,
+validator/schemas/profiles, or any oracle bytes.
+
+Protected old oracles: `/tmp/hello-link/full208/` retained capture
+(read-only); historical validator pin `565d3f42` (semantics-direct
+comparison only); original corpus bytes (hash-preserved).
 
 ## Implementation sequence
 
@@ -92,13 +109,18 @@ targeted re-export of the three affected documents.
 
 - Single writer (exporter surface is unfrozen during repair).
 - Read-only reviewers: producer-surface + JSTG-semantics + evidence.
-- No writer dispatched until this scope is approved.
+- Dispatch requires reviewed/adopted goal + frozen task manifest.
+  The final fix is independently reviewed BEFORE integration
+  (no cyclic fix-review prerequisite for dispatch itself).
 
 ## Acceptance criteria
 
 - AC1: reproducer exports with zero V4.1 findings (current validator).
 - AC2: adjacent control still zero findings (current + historical semantics).
-- AC3: all scope guards green; no finding delta outside the three docs.
+- AC3: the exact bounded scope-guard suite green, all existing
+  committed exporter tests green, and original corpus bytes preserved
+  (verified by hash); wider coverage is explicitly recorded as
+  UNQUALIFIED (no universal no-delta promise without broad re-export).
 - AC4: targeted re-export diff contains only scope-identity corrections.
 - AC5: determinism: repeat exports byte-identical.
 - AC6: neighboring gates (adapter/validator suites) green, unweakened.
@@ -118,10 +140,15 @@ targeted re-export of the three affected documents.
 
 ## Resource budget
 
-- One writer, bounded slices, commit every step.
-- Heavy work: unit suites + one 3-doc re-export lease (≤180s heavy,
-  per-export ≤45s caps as in characterization); no bulk export, no
-  full gate, no frontend rebuild.
+- One writer, bounded slices, commit every step. Writer runs narrow
+  tests only; integration full `check`/`ready` belongs to the
+  governor under a later ONE lease.
+- Serial heavy slots (never overlap heavyweight jobs; only after the
+  current full gate ends): (1) ONE bounded Nix frontend-only rebuild
+  against the existing pinned GHC — never realize or rebuild GHC
+  itself — under the Goal 0022 ≤1200s frontend-build cap (changed
+  Export.hs cannot be verified with the old binary); (2) separate
+  export lease ≤180s total, ≤45s per export. No bulk export.
 - Sandboxed execution: strict filesystem profile (read-only pinned
   inputs/system libs + fixed probes; writes only fresh TMPDIR),
   network-disabled, stripped credentials.
