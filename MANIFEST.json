@@ -59161,8 +59161,8 @@
     },
     {
       "path": "state/review-stop-waiver.json",
-      "bytes": 636,
-      "sha256": "7d0bcb23649f83673a1a23eddb00891be943f5bb40fa98f6b39407667de551eb"
+      "bytes": 646,
+      "sha256": "b15775bcdb87d840783f8ee3ae4de333319df36cbc03b7f8050344ad40f64e45"
     },
     {
       "path": "tests/bench/test_harness_smoke.py",
@@ -60721,8 +60721,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7836,
-      "sha256": "a568905a02a5a91fbace18d4fde92858b986ee7637bdbda606782be9c1eed5ac"
+      "bytes": 7722,
+      "sha256": "6209c3f93ae8ce5fc9e1b5f8d09850accc68cbb8f8cb17529caa7cb37cda8ed7"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
