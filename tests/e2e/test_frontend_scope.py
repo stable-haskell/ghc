@@ -247,13 +247,17 @@ class LiveExport(unittest.TestCase):
         self.assertEqual(undominated_uses(doc), [], "repro has undominated uses")
         outer = top_binding(doc, "eqAlias")["rhs"]
         self.assertEqual(outer.get("kind"), "closure")
-        want = {render_id(b["id"]) for b in outer["args"]}
+        want = [render_id(b["id"]) for b in outer["args"]]
         body = outer["body"]
         self.assertEqual(body.get("e"), "let", "eqAlias body is no longer the saturated-alias let")
         app = body["body"]
         self.assertEqual(app.get("e"), "app", "eqAlias let body is no longer the outer application")
-        got = {render_id(a["var"]) for a in app["args"] if "var" in a}
-        self.assertEqual(got, want, "outer application does not resolve to the outer etas")
+        # Ordered: application arguments are positional, so compare the
+        # ordered argument-id list against the ordered outer-eta list.
+        # Set equality would accept a permutation (G28-R1).
+        got = [render_id(a["var"]) for a in app["args"] if "var" in a]
+        self.assertEqual(len(got), len(app["args"]), "outer application has non-variable arguments")
+        self.assertEqual(got, want, "outer application does not resolve to the outer etas in order")
 
     def test_scope_guards_validate_clean_with_dominated_uses(self) -> None:
         for g in GUARDS:
