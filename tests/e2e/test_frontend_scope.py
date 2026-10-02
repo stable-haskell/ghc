@@ -197,6 +197,194 @@ def top_binding(doc: dict, name: str) -> dict:
     raise AssertionError(f"no top-level binding named {name}")
 
 
+LET_TAGS = ("let", "let-no-escape")
+
+
+def iter_nodes(node):
+    """Yield every dict node in an RHS/expr subtree (binders included)."""
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from iter_nodes(v)
+    elif isinstance(node, list):
+        for x in node:
+            yield from iter_nodes(x)
+
+
+def groups_in(node: dict) -> list:
+    """Every let/let-no-escape group in a subtree (innermost included)."""
+    return [n for n in iter_nodes(node) if n.get("e") in LET_TAGS]
+
+
+def referenced_ids(node) -> list:
+    """Render every referenced id (var/fun/free) in a subtree.
+
+    Only var/fun/free positions count as references, so a binder
+    declaration is never counted as a use of itself.
+    """
+    refs = []
+    for n in iter_nodes(node):
+        if "var" in n and isinstance(n["var"], dict):
+            refs.append(render_id(n["var"]))
+        if "fun" in n and isinstance(n["fun"], dict):
+            refs.append(render_id(n["fun"]))
+        for f in n.get("free", []) or []:
+            refs.append(render_id(f))
+    return refs
+
+
+def fun_refs(node) -> list:
+    """Ids applied in function position in a subtree."""
+    return [render_id(n["fun"]) for n in iter_nodes(node)
+            if "fun" in n and isinstance(n["fun"], dict)]
+
+
+def check_nested_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A closure nested in `outer` with its own parameter.
+
+    GHC freshens simplifier names, so source-level name shadowing is
+    unobservable; pin the structure instead: the nested closure's body
+    uses its own parameter, the enclosing body applies the closure and
+    still uses the outer parameter. Pinned parent form (G28-R1): a real
+    `let` binding `f` with one arg, applied twice in the body.
+    """
+    outer_params = {render_id(a["id"]) for a in rhs["args"]}
+    for g in groups_in(rhs["body"]):
+        for b in g["binds"]:
+            r = b["rhs"]
+            if r.get("kind") != "closure" or not r.get("args"):
+                continue
+            params = {render_id(a["id"]) for a in r["args"]}
+            if params & set(referenced_ids(r["body"])) \
+                    and render_id(b["binder"]["id"]) in set(referenced_ids(g["body"])) \
+                    and outer_params & set(referenced_ids(g["body"])):
+                return
+    tc.fail("nested closure form absent: no local closure with its own "
+            "parameter applied in a body that also uses the outer parameter")
+
+
+def check_sibling_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """Two sibling binders, both used in the innermost body.
+
+    Observed parent form (G28-R1): GHC splits the source group into
+    nested single `let`s (outer `b`, inner `a`), both used in the body.
+    """
+    for g1 in groups_in(rhs["body"]):
+        for g2 in groups_in(g1["body"]):
+            b1 = {render_id(b["binder"]["id"]) for b in g1["binds"]}
+            b2 = {render_id(b["binder"]["id"]) for b in g2["binds"]}
+            if b1 and b2 and b1.isdisjoint(b2):
+                refs = set(referenced_ids(g2["body"]))
+                if b1 <= refs and b2 <= refs:
+                    return
+    tc.fail("sibling form absent: no two nested binders both used in the innermost body")
+
+
+def check_rec_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A LOCAL binder referenced inside its own RHS (self-recursion).
+
+    Only groups inside `count` count: a worker floated to top level
+    does not qualify. Pinned parent form (G28-R1): local
+    let-no-escape `go` with itself free and applied in its own body.
+    """
+    for g in groups_in(rhs["body"]):
+        for b in g["binds"]:
+            if render_id(b["binder"]["id"]) in set(referenced_ids(b["rhs"])):
+                return
+    tc.fail("local rec form absent: no locally self-referential binder")
+
+
+def check_nonrec_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A two-link non-recursive chain: outer binder used in the inner
+    group, inner binder used in the final body, neither self-referential.
+    Pinned parent form (G28-R1): `let f` outside, let-no-escape `g`
+    (with `f` free) inside, `g` applied in the body.
+    """
+    for g1 in groups_in(rhs["body"]):
+        for g2 in groups_in(g1["body"]):
+            b1 = {render_id(b["binder"]["id"]) for b in g1["binds"]}
+            b2 = {render_id(b["binder"]["id"]) for b in g2["binds"]}
+            if not (b1 and b2 and b1.isdisjoint(b2)):
+                continue
+            if not (b1 <= set(referenced_ids(g2)) and b2 <= set(referenced_ids(g2["body"]))):
+                continue
+            self1 = {render_id(b["binder"]["id"]) for b in g1["binds"]
+                     if render_id(b["binder"]["id"]) in set(referenced_ids(b["rhs"]))}
+            self2 = {render_id(b["binder"]["id"]) for b in g2["binds"]
+                     if render_id(b["binder"]["id"]) in set(referenced_ids(b["rhs"]))}
+            if not self1 and not self2:
+                return
+    tc.fail("nonrec chain absent: no two-link nested chain without self-reference")
+
+
+def check_case_alt_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A multi-alternative case whose binder and alt binders are used.
+
+    Pinned parent form (G28-R1, unchanged -O1 source): `calt` scrutinizes
+    `mx` with a `wild` case binder and a `Just y` alternative whose `y`
+    is used in its RHS.
+    """
+    for n in iter_nodes(rhs["body"]):
+        if n.get("e") != "case" or len(n.get("alts", [])) < 2 or "binder" not in n:
+            continue
+        for a in n["alts"]:
+            ids = [render_id(x["id"]) for x in a.get("binders", [])]
+            if ids and set(ids) & set(referenced_ids(a["rhs"])):
+                return
+    tc.fail("case-alt form absent: no multi-alternative case with a used alt binder")
+
+
+def check_let_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A real `let`-bound closure applied in the enclosing body.
+
+    The tag is pinned exactly: let-no-escape is the LNE guard's form.
+    Pinned parent form (G28-R1): `let k` with one arg, applied twice.
+    """
+    for g in groups_in(rhs["body"]):
+        if g.get("e") != "let":
+            continue
+        for b in g["binds"]:
+            r = b["rhs"]
+            if r.get("kind") == "closure" and r.get("args") \
+                    and render_id(b["binder"]["id"]) in set(referenced_ids(g["body"])):
+                return
+    tc.fail("let form absent: no real let-bound closure applied in the body")
+
+
+def check_lne_shape(tc: unittest.TestCase, rhs: dict) -> None:
+    """A let-no-escape closure applied on (at least) two case branches.
+
+    Pinned parent form (G28-R1): let-no-escape `j` with one arg,
+    applied in both `if` branches.
+    """
+    for g in groups_in(rhs["body"]):
+        if g.get("e") != "let-no-escape":
+            continue
+        for b in g["binds"]:
+            r = b["rhs"]
+            if r.get("kind") != "closure" or not r.get("args"):
+                continue
+            bid = render_id(b["binder"]["id"])
+            used = sum(1 for n in iter_nodes(g["body"]) if n.get("e") == "case"
+                       for a in n.get("alts", []) if bid in fun_refs(a["rhs"]))
+            if used >= 2:
+                return
+    tc.fail("let-no-escape form absent: no LNE closure applied on two branches")
+
+
+#: Named STG form per guard module: top-level function under test plus
+#: the independent shape check. Each check fails when its form is absent.
+GUARD_SHAPES = {
+    "ScopeNested": ("outer", check_nested_shape),
+    "ScopeSibling": ("sib", check_sibling_shape),
+    "ScopeRec": ("count", check_rec_shape),
+    "ScopeNonrec": ("nrc", check_nonrec_shape),
+    "ScopeCaseAlt": ("calt", check_case_alt_shape),
+    "ScopeLet": ("lett", check_let_shape),
+    "ScopeLne": ("lne", check_lne_shape),
+}
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -268,6 +456,14 @@ class LiveExport(unittest.TestCase):
                                  f"{g.MODULE} trips the validator: {[str(f) for f in findings]}")
                 self.assertEqual(undominated_uses(json.loads(raw)), [],
                                  f"{g.MODULE} has undominated uses")
+
+    def test_scope_guards_contain_the_named_forms(self) -> None:
+        for g in GUARDS:
+            with self.subTest(guard=g.MODULE):
+                top, check = GUARD_SHAPES[g.MODULE]
+                rhs = top_binding(json.loads(self.docs[g.MODULE]), top)["rhs"]
+                self.assertEqual(rhs.get("kind"), "closure", f"{top} is no longer a closure")
+                check(self, rhs)
 
     def test_repeat_exports_are_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
