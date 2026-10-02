@@ -39,9 +39,11 @@ targeted re-export of the three affected documents.
 
 - H1 (required): after the repair, the reproducer exports with zero V4.1
   findings and the adjacent control still validates clean.
-- H2 (required): nested/sibling/rec/nonrec/case-alt/let scope shapes keep
-  exact current validator semantics (guards green, no finding delta
-  outside the three affected documents).
+- H2 (required, BOUNDED): the named scope-guard suite (§Deliverables 3)
+  and all existing committed exporter tests keep exact current
+  validator semantics (green, byte-identical outcomes). Wider
+  coverage is UNQUALIFIED; no claim is made outside the named
+  suite, the committed tests, and the three target documents.
 - H3 (required): re-export is deterministic (byte-identical across runs).
 
 ## Pre-execution reconciliation gate
@@ -76,22 +78,63 @@ targeted re-export of the three affected documents.
 1. Lexical save/restore fix in `Export.hs` local handling ONLY
    (ordinal allocation, accumulated globals, error paths, and
    rec/nonrec visibility preserved exactly).
-2. Committed failing-first fixtures: reproducer + adjacent valid control
-   (exact paths: `frontend/test/scope/` fixtures `ReproAlias.hs`,
-   `ControlSameBA.hs` + expected JSTG; writer copies from the frozen
-   `coord/probes/lane1-scope-ptrreq/` sources, verified by hash).
-3. Scope guards as unit tests at `frontend/test/scope/` (nested,
-   sibling, rec, nonrec, case-alt, let, LNE) + determinism proof
-   (repeat exports `cmp`-identical into scratch, never into the repo).
+2. Committed failing-first fixtures (frozen filenames, verified by
+   hash against `coord/probes/lane1-scope-ptrreq/` before use):
+   `frontend/test/scope/ReproAlias.hs`,
+   `frontend/test/scope/ControlSameBA.hs`, plus expected JSTG
+   `frontend/test/scope/expected/ReproAlias.jstg.json` and
+   `frontend/test/scope/expected/ControlSameBA.jstg.json`.
+   The parent's invalid repro JSTG is preserved alongside as
+   `frontend/test/scope/red-evidence/ReproAlias.parent.jstg.json`
+   (red evidence, asserted invalid; separate from assertions on
+   corrected output). No existing oracle file is edited.
+3. Scope guards as unit tests (frozen): `frontend/test/scope/` cases
+   `nested.py`, `sibling.py`, `rec.py`, `nonrec.py`, `case_alt.py`,
+   `let.py`, `lne.py`, driven through the discovery bridge
+   `tests/e2e/test_frontend_scope.py` (new; discovered by the normal
+   e2e gate — no Makefile edit). Frozen command:
+   `python3 -m unittest tests.e2e.test_frontend_scope -v`.
+   Determinism proof: repeat exports `cmp`-identical into scratch,
+   never into the repo.
 4. Targeted re-export of exactly the three affected documents under one
    lease into scratch; diff shows only scope-identity corrections.
 5. Completion record with exact evidence per template.
 
-Writer allowlist (frozen): `frontend/src/GhcJvm/Frontend/Export.hs`
-(local-handling hunks only), `frontend/test/scope/` (new), scratch
+Writer allowlist (frozen, exact): `frontend/src/GhcJvm/Frontend/Export.hs`
+(local-handling hunks only), `frontend/test/scope/` (new: the two
+fixtures + `expected/` + `red-evidence/` + the seven guard cases
+named above, nothing else), `tests/e2e/test_frontend_scope.py`
+(new discovery bridge, nothing else under `tests/`), scratch
 re-export outputs (uncommitted). Writer MUST NOT edit: shared goals,
-`MANIFEST.json`/`SHA256SUMS` (governor maintenance only), `Makefile`,
-validator/schemas/profiles, or any oracle bytes.
+`MANIFEST.json`/`SHA256SUMS` (governor maintenance only), `Makefile`
+(the bridge needs no gate wiring), validator/schemas/profiles, any
+existing oracle bytes, or any other file.
+
+## Target export recipe (frozen BEFORE any target export)
+
+The writer records this recipe with exact values + hashes and the
+governor verifies it BEFORE the first target export runs:
+
+- INPUTS: exact source paths of the three modules
+  (`GHC.Internal.Prim.PtrEq`, `GHC.Internal.ArrayArray`,
+  `GHC.Internal.Bignum.WordArray`) with per-file sha256.
+- FLAGS: exact export flags (expected: `-O1` + the corpus flag set;
+  recorded verbatim, byte-compared parent vs tip).
+- PACKAGEDB + DEPS: exact package DB path(s) + dependency route
+  (pinned GHC + ghc-internal sources; hashes recorded).
+- EXPECTED SET: exact output filenames
+  (`<Module>.jstg.json` × 3) + output dir (scratch only).
+- COMPARATOR: `cmp parent-doc tip-doc` + per-binding JSON diff +
+  `sha256sum` of all six files; finding-count comparison via the
+  CURRENT validator on both sides.
+- CONTEXT RULE: parent and tip exports run under IDENTICAL context
+  (same inputs/flags/packageDB/deps/toolchain except the Export.hs
+  under test). The retained old capture is an INDEPENDENT READ-ONLY
+  reference: do NOT assert a scope-only diff against it when the
+  export context differs; report context deltas explicitly instead.
+- STOP: if wider production (more modules, more flags, more deps)
+  is needed to run the three exports, STOP and report; do not
+  expand production silently.
 
 Protected old oracles: `/tmp/hello-link/full208/` retained capture
 (read-only); historical validator pin `565d3f42` (semantics-direct
@@ -159,7 +202,11 @@ comparison only); original corpus bytes (hash-preserved).
 - Reproducer does not go green with save/restore alone: stop; the
   inference (Unique equality) may be wrong — re-diagnose, do not
   guess a new identity algorithm.
-- Any finding delta outside the three documents: stop and report.
+- Any named-guard/committed-test outcome delta vs baseline (bounded
+  like AC3; wider coverage is UNQUALIFIED, not asserted): stop and
+  report with the exact failing guard/test.
+- Target export needs wider production (Finding 2 recipe): stop and
+  report; retained old capture stays independent/read-only.
 
 ## Commit plan
 
