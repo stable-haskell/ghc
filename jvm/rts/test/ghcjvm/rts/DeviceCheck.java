@@ -527,14 +527,16 @@ public final class DeviceCheck {
   // ---- idle lane workers park untimed (DV6-3) ----
 
   private static void workerIdle() throws Exception {
-    // Start the ERR lane (one byte to this JVM's stderr, unasserted)
-    // and the TTY lane (a silent probe), let both go idle, then sample
-    // every device-io-worker thread 5 times: an untimed park shows
-    // WAITING, the 1 ms idle poll shows TIMED_WAITING. Nothing else
-    // runs in this JVM at this point, so idle is exact, not sampled
-    // luck. The first touch starts all three lane workers (static
-    // init), so all three idle states are asserted here.
-    long r = DeviceWrite.write(2L, Addr.staticBytes(new byte[] {'v'}), 1L);
+    // Start the ERR lane (one newline to this JVM's stderr, unasserted;
+    // a bare content byte would glue onto a check line under 2>&1 and
+    // break ^ok counting (DV6R-5)) and the TTY lane (a silent probe),
+    // let both go idle, then sample every device-io-worker thread 5
+    // times: an untimed park shows WAITING, the 1 ms idle poll shows
+    // TIMED_WAITING. Nothing else runs in this JVM at this point, so
+    // idle is exact, not sampled luck. The first touch starts all
+    // three lane workers (static init), so all three idle states are
+    // asserted here.
+    long r = DeviceWrite.write(2L, Addr.staticBytes(new byte[] {'\n'}), 1L);
     DeviceTty.isatty(0L);
     Thread.sleep(100);
     List<Thread> workers = new ArrayList<>();
