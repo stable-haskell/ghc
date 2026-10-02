@@ -46,12 +46,14 @@ import java.util.concurrent.locks.LockSupport;
  * death flag (or on a dead thread, belt and braces). Only an
  * asynchronous VM error outside the task try block can kill a worker;
  * task failures stay on the task. A caller parked on a task is failed
- * exactly once when its lane dies, hence never hangs on a dead lane:
- * the dequeue keeps the head task in the queue, in the published
- * slot, or in both at every step (peek, publish, then poll), so a
- * racing death drain cannot miss it, and task completion is
- * exactly-once, so the drain can neither duplicate a permit nor
- * report a completed write as failed.
+ * exactly once once the death is published, so no waiter hangs after
+ * the death handler finishes: the dequeue keeps the head task in the
+ * queue, in the published slot, or in both at every step (peek,
+ * publish, then poll), so a racing death drain cannot miss it, and
+ * task completion is exactly-once, so the drain can neither duplicate
+ * a permit nor report a completed write as failed. The guarantee
+ * needs the publication itself to run to completion; a fatal error
+ * raised while publishing is not crash-proof.
  *
  * <p>This class touches no interrupt API and never even queries the
  * caller's flag: no {@code interrupt}, no {@code interrupted}, no
@@ -118,8 +120,9 @@ public final class DeviceWorker {
      * as the worker's uncaught handler when the thread dies outside its
      * task try block; fails the in-flight task plus everything still
      * queued. Each task completes exactly once with the named error
-     * and one released permit, so no waiter hangs and none is woken
-     * twice. Later callers fail at submit on {@link #death}.
+     * and one released permit, so once this handler finishes, no
+     * waiter hangs and none is woken twice. Later callers fail at
+     * submit on {@link #death}.
      */
     void workerDied(Throwable cause) {
       death = cause;
@@ -210,8 +213,8 @@ public final class DeviceWorker {
           // either already won (its error stands; this release is
           // skipped) or loses (this outcome stands; its fail is a
           // no-op). Release stays before the slot clear; the CAS, not
-          // the order, guarantees the single outcome and the single
-          // permit.
+          // the order, gives the single outcome and the single permit
+          // once the winner's publication finishes.
           if (t.done.compareAndSet(false, true)) {
             t.gate.release();
           }
