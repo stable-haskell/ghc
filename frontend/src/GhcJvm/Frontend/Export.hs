@@ -309,6 +309,16 @@ globalId entity n = case nameModule_maybe n of
 resetLocals :: Ex ()
 resetLocals = modifySt $ \s -> s {stLocal = M.empty, stLocalOrd = M.empty}
 
+-- | Run a lexically scoped emission, restoring the local map afterwards
+-- (Goal 0028). Only 'stLocal' is restored: ordinal allocation, accumulated
+-- globals, features, and errors are preserved exactly.
+withSavedLocals :: Ex a -> Ex a
+withSavedLocals m = do
+  saved <- getsSt stLocal
+  a <- m
+  modifySt $ \s -> s {stLocal = saved}
+  pure a
+
 -- | Introduce a local binder, in pre-order, and return its binder object.
 introLocal :: Id -> Ex J
 introLocal i = do
@@ -811,8 +821,10 @@ closureJ :: DIdSet -> CostCentreStack -> UpdateFlag -> [Id] -> CgStgExpr -> Type
 closureJ fvs ccs upd args body ty mTail = do
   c <- ccsJ ccs
   free <- mapM useId (dVarSetElems fvs)
-  as <- mapM introLocal args
-  b <- exprExp mTail body
+  (as, b) <- withSavedLocals $ do
+    as <- mapM introLocal args
+    b <- exprExp mTail body
+    pure (as, b)
   tyReps <- closureTypeReps ty
   pure . obj $
     [ ("kind", JStr "closure")
@@ -863,9 +875,11 @@ exprExp mTail = \case
     pure (obj ([("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)] ++ tc))
   StgCase scrut b at alts -> do
     sj <- expr scrut
-    bj <- introLocal b
     atj <- altType at
-    aj <- mapM (alt mTail) alts
+    (bj, aj) <- withSavedLocals $ do
+      bj <- introLocal b
+      aj <- mapM (alt mTail) alts
+      pure (bj, aj)
     pure (obj [("e", JStr "case"), ("scrut", sj), ("binder", bj), ("alt_type", atj), ("alts", JArr aj)])
   StgLet _ b body -> letExpr "let" rhs b body mTail
   StgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail
@@ -876,9 +890,11 @@ exprExp mTail = \case
   where
     letExpr tag rhsB b body mTail = do
       let (isRec, ps) = groupPairs b
-      binders <- mapM (introLocal . fst) ps
-      rhss <- mapM (rhsB . snd) ps
-      bj <- exprExp mTail body
+      (binders, rhss, bj) <- withSavedLocals $ do
+        binders <- mapM (introLocal . fst) ps
+        rhss <- mapM (rhsB . snd) ps
+        bj <- exprExp mTail body
+        pure (binders, rhss, bj)
       pure . obj $
         [ ("e", JStr tag)
         , ("rec", JBool isRec)
@@ -887,8 +903,10 @@ exprExp mTail = \case
         ]
     alt mTail (GenStgAlt con bs r) = do
       cj <- altCon con
-      bjs <- mapM introLocal bs
-      rj <- exprExp mTail r
+      (bjs, rj) <- withSavedLocals $ do
+        bjs <- mapM introLocal bs
+        rj <- exprExp mTail r
+        pure (bjs, rj)
       pure (obj [("con", cj), ("binders", JArr bjs), ("rhs", rj)])
 
 arg :: StgArg -> Ex J
