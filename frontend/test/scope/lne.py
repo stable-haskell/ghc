@@ -1,17 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0028 scope guard: join-point-shaped local (let-no-escape).
 
-A local function used in tail positions on both case branches: GHC
-typically floats this to a let-no-escape binding. Its parameters
-scope over its body only; the LNE binders scope over the enclosing
-body. Checked over the live frontend output (binder dominance plus
-the current validator, zero V4.1), whatever binding form GHC emits.
+G28-R1: the original source was UNQUALIFIED -- GHC -O1 inlined `j`
+into both `if` branches, so no let-no-escape group occurred. The
+adjusted source keeps the join point with NOINLINE plus
+-fno-full-laziness; `Integer` avoids worker/wrapper splitting so the
+source name survives. Its parameters scope over its body only; the
+LNE binder scopes over the enclosing body.
+
+Pinned parent form: `lne` body holds let-no-escape `j` (one arg,
+`x` free), applied in both `if` branches.
 """
 
 MODULE = "ScopeLne"
 
-SOURCE = """module ScopeLne (lne) where
+SOURCE = """{-# OPTIONS_GHC -fno-full-laziness #-}
+module ScopeLne (lne) where
 
-lne :: Int -> Bool -> Int
-lne x y = let j z = z + x in if y then j 1 else j 2
+lne :: Integer -> Bool -> Integer
+lne x y = let j :: Integer -> Integer
+              {-# NOINLINE j #-}
+              j z = z + x
+          in if y then j 1 else j 2
 """

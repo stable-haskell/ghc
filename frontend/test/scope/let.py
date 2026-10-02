@@ -1,16 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0028 scope guard: let-bound closure used in the body.
 
-A let-bound closure applied in the body: the closure's parameters
-scope over its body only and must not capture the body's uses of
-outer binders. Checked over the live frontend output (binder
-dominance plus the current validator, zero V4.1).
+G28-R1: the original source was UNQUALIFIED -- GHC -O1 floated `k`
+out of `lett` into a top-level worker, so no local let occurred. The
+adjusted source keeps the closure local with NOINLINE plus
+-fno-full-laziness; `Integer` avoids worker/wrapper splitting. The
+closure's parameters scope over its body only and must not capture
+the body's uses of outer binders.
+
+Pinned parent form: `lett` body is a real `let` binding `k` (one
+arg, `x` free), applied twice in the body.
 """
 
 MODULE = "ScopeLet"
 
-SOURCE = """module ScopeLet (lett) where
+SOURCE = """{-# OPTIONS_GHC -fno-full-laziness #-}
+module ScopeLet (lett) where
 
-lett :: Int -> Int
-lett x = let k a = a + x in k 1 + k 2
+lett :: Integer -> Integer
+lett x = let k :: Integer -> Integer
+             {-# NOINLINE k #-}
+             k a = a + x
+         in k 1 + k 2
 """

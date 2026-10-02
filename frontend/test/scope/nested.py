@@ -1,17 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0028 scope guard: nested closures with shadowed binders.
 
-An outer binder shadowed by a nested closure parameter. The inner
-parameter must not capture uses in the outer scope: every local use in
-the real export must be dominated by an in-scope binder with an
-identical id (checked by the discovery bridge over the live frontend
-output, plus the current validator with zero V4.1 findings).
+G28-R1: the original `Int` source was UNQUALIFIED -- GHC -O1 inlined
+the nested closure away entirely, so no nested form occurred. The
+adjusted source keeps the nested closure local with NOINLINE plus
+-fno-full-laziness (which blocks float-out to top level); `Integer`
+avoids worker/wrapper splitting so source names survive. The inner
+parameter shadows the outer binder in source; GHC freshens
+simplifier names, so the bridge pins the structure (nested closure
+with its own parameter, applied in a body that also uses the outer
+parameter) rather than name equality.
+
+Pinned parent form: `outer` body is a real `let` binding `f` (one
+arg), applied twice, plus a use of the outer `x`.
 """
 
 MODULE = "ScopeNested"
 
-SOURCE = """module ScopeNested (outer) where
+SOURCE = """{-# OPTIONS_GHC -fno-full-laziness #-}
+module ScopeNested (outer) where
 
-outer :: Int -> Int
-outer x = let f x = x + 1 in f x + x
+outer :: Integer -> Integer
+outer x = let f :: Integer -> Integer
+              {-# NOINLINE f #-}
+              f x = x + 1
+          in f 1 + f 2 + x
 """

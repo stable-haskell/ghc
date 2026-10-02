@@ -1,18 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0028 scope guard: recursive local binding.
 
-A self-recursive local closure: the binder must stay visible inside
-its own RHS (rec visibility preserved exactly by the save/restore
-fix) while its parameters stay scoped to the closure body. Checked
-over the live frontend output (binder dominance plus the current
-validator, zero V4.1).
+G28-R1: the original source was UNQUALIFIED -- GHC -O1 floated `go`
+to top level (worker/wrapper `$wgo`), so no LOCAL rec group occurred.
+The adjusted source keeps the recursion local with NOINLINE plus
+-fno-full-laziness; `Integer` avoids worker/wrapper splitting so the
+source name survives. The binder must stay visible inside its own RHS
+(rec visibility preserved exactly by the save/restore fix) while its
+parameters stay scoped to the closure body.
+
+Pinned parent form: `count` body holds a local let-no-escape `go`
+with itself free and applied in its own body.
 """
 
 MODULE = "ScopeRec"
 
-SOURCE = """module ScopeRec (count) where
+SOURCE = """{-# OPTIONS_GHC -fno-full-laziness #-}
+module ScopeRec (count) where
 
-count :: Int -> Int
-count n = let go i acc = if i <= 0 then acc else go (i - 1) (acc + 1)
+count :: Integer -> Integer
+count n = let go :: Integer -> Integer -> Integer
+              {-# NOINLINE go #-}
+              go i acc = if i <= 0 then acc else go (i - 1) (acc + 1)
           in go n 0
 """
