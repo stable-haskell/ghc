@@ -45,7 +45,13 @@ import java.util.concurrent.locks.LockSupport;
  * ("device worker died"), and later callers fail at submit on the
  * death flag (or on a dead thread, belt and braces). Only an
  * asynchronous VM error outside the task try block can kill a worker;
- * task failures stay on the task. Callers never hang on a dead lane.
+ * task failures stay on the task. A caller parked on a task is failed
+ * exactly once when its lane dies, hence never hangs on a dead lane:
+ * the dequeue keeps the head task in the queue, in the published
+ * slot, or in both at every step (peek, publish, then poll), so a
+ * racing death drain cannot miss it, and task completion is
+ * exactly-once, so the drain can neither duplicate a permit nor
+ * report a completed write as failed.
  *
  * <p>This class touches no interrupt API and never even queries the
  * caller's flag: no {@code interrupt}, no {@code interrupted}, no
@@ -162,8 +168,8 @@ public final class DeviceWorker {
       // after the death drain already ran. Re-check: if the lane is dead
       // and our task is still queued, withdraw it and fail loudly instead
       // of parking forever. If the removal fails, the drain already took
-      // the task and released its permit, so the wait below returns at
-      // once and the caller still fails loudly.
+      // the task and released its permit, so the wait below returns
+      // without parking and the caller still fails loudly.
       if (death != null && queue.remove(t)) {
         throw new IllegalStateException("device worker died");
       }
@@ -180,14 +186,20 @@ public final class DeviceWorker {
      */
     void loop() {
       while (true) {
-        // DV6R-1: poll directly into the published slot, so a task the
-        // worker took is visible to a racing death drain at once.
-        current = queue.poll();
-        Task t = current;
+        // FD1R-4: peek before publishing, so at every bytecode the head
+        // task sits in the queue, in `current`, or in both: a death
+        // drain racing the dequeue fails it from one place or the
+        // other, never misses it. The worker is the only consumer
+        // while alive, so the poll below removes exactly the peeked
+        // task. A task transiently in both places still completes
+        // exactly once (FD1R-5), so the double drain is harmless.
+        Task t = queue.peek();
         if (t == null) {
           LockSupport.park();
           continue;
         }
+        current = t;
+        queue.poll();
         try {
           t.runOnWorker();
         } catch (Throwable th) {
