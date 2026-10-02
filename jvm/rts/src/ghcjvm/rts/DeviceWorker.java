@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -110,8 +111,9 @@ public final class DeviceWorker {
      * Mark the lane dead and fail every outstanding caller loudly. Runs
      * as the worker's uncaught handler when the thread dies outside its
      * task try block; fails the in-flight task plus everything still
-     * queued, each with the named error and a released permit, so no
-     * waiter hangs. Later callers fail at submit on {@link #death}.
+     * queued. Each task completes exactly once with the named error
+     * and one released permit, so no waiter hangs and none is woken
+     * twice. Later callers fail at submit on {@link #death}.
      */
     void workerDied(Throwable cause) {
       death = cause;
@@ -125,10 +127,19 @@ public final class DeviceWorker {
       }
     }
 
-    /** Fail one task with the named death error and release its caller. */
+    /**
+     * Fail one task with the named death error and release its caller.
+     * Exactly-once (FD1R-5): only the CAS winner publishes the error
+     * and releases the permit. A loser — the second drain of a task
+     * visible in both the queue and the published slot, or a death
+     * racing an already-completed task — changes nothing, so a
+     * completed write never reports "device worker died".
+     */
     void failTask(Task t, Throwable cause) {
-      t.error = new IllegalStateException("device worker died", cause);
-      t.gate.release();
+      if (t.done.compareAndSet(false, true)) {
+        t.error = new IllegalStateException("device worker died", cause);
+        t.gate.release();
+      }
     }
 
     /** Enqueue a task and wait parked (never spinning) for its permit. */
@@ -182,10 +193,16 @@ public final class DeviceWorker {
         } catch (Throwable th) {
           t.error = th;
         } finally {
-          // Release before clearing: a death racing here re-fails an
-          // already-released task (a benign extra permit), while the
-          // reverse order could miss a caller and hang it.
-          t.gate.release();
+          // Exactly-once completion (FD1R-5): only the CAS winner
+          // releases the caller. A death drain racing this window
+          // either already won (its error stands; this release is
+          // skipped) or loses (this outcome stands; its fail is a
+          // no-op). Release stays before the slot clear; the CAS, not
+          // the order, guarantees the single outcome and the single
+          // permit.
+          if (t.done.compareAndSet(false, true)) {
+            t.gate.release();
+          }
           current = null;
         }
       }
@@ -198,6 +215,14 @@ public final class DeviceWorker {
     final Semaphore gate = new Semaphore(0);
     /** An unexpected worker failure (never a host errno). */
     Throwable error;
+    /**
+     * Completion latch (FD1R-5): exactly one of the worker release and
+     * a death-drain fail wins the CAS and publishes this task's
+     * outcome. Only the winner writes {@link #error} and releases
+     * {@link #gate}, so the release/acquire edge carries exactly one
+     * outcome to the caller.
+     */
+    final AtomicBoolean done = new AtomicBoolean(false);
 
     /** Runs on the worker thread; host failures are captured, not thrown. */
     abstract void runOnWorker();
