@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -69,6 +70,7 @@ public final class DeviceCheck {
     workerIdle();
     workerDeath();
     workerRace();
+    workerCas();
     tty();
     ttyFiles();
     ttyInterrupt();
@@ -613,6 +615,30 @@ public final class DeviceCheck {
       flood = out.charAt(i) == 'A';
     }
     check("worker: submit/death race fails loudly, never hangs (DV6R-1)",
+        f.rc == 0 && flood && report.equals(f.stderr()),
+        "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
+  }
+
+  private static void workerCas() throws Exception {
+    // The forked probe pins FD1R-5 directly on fresh lanes: the same
+    // pending task drained from both the published slot and the queue, a
+    // repeated fail, and a fail after a completed success. The drains
+    // must leave exactly one permit with the named death error; the
+    // completed write keeps its success with no second release (the
+    // waiter consumed the single permit, so zero remain). The pre-CAS
+    // code releases twice and rewrites the success, so each bit is 0
+    // there. Stdout is the pipe under test (the report cannot go there),
+    // so stdout is A's pipe-capacity flood of 'A' (asserted loosely) and
+    // the exact report goes to stderr. The probe exits itself; the fork
+    // isolates the poisoned lane.
+    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-cas");
+    String report = "cas=1 double=1 repeat=1 success=1\n";
+    String out = f.stdout();
+    boolean flood = !out.isEmpty();
+    for (int i = 0; flood && i < out.length(); i++) {
+      flood = out.charAt(i) == 'A';
+    }
+    check("worker: task completion is exactly once (FD1R-5)",
         f.rc == 0 && flood && report.equals(f.stderr()),
         "rc=" + f.rc + " outlen=" + out.length() + " out=" + quoted(out) + " err=" + quoted(f.stderr()));
   }
@@ -1201,7 +1227,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|worker-race|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|worker-race|worker-cas|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1215,6 +1241,7 @@ public final class DeviceCheck {
       case "write-flag-cpu" -> probeWriteFlagCpu();
       case "worker-death" -> probeWorkerDeath();
       case "worker-race" -> probeWorkerRace();
+      case "worker-cas" -> probeWorkerCas();
       case "isatty" -> probeIsatty();
       case "isatty-interrupt" -> probeIsattyInterrupt();
       case "isatty-closed" -> probeIsattyClosed();
@@ -1725,6 +1752,118 @@ public final class DeviceCheck {
     String aRep = !aInside || a.isAlive() ? "hung" : aOutcome.get();
     boolean qempty = ((java.util.Collection<?>) queueField.get(lane)).isEmpty();
     System.err.println("race=1 r=" + rRep + " a=" + aRep + " qempty=" + (qempty ? 1 : 0));
+    System.err.flush();
+    System.exit(0);
+  }
+
+  /**
+   * The FD1R-5 shape: three exactly-once scenarios on fresh lanes (the
+   * static lanes stay pristine), all through the test-only reflective
+   * seam — production carries no hook. Only members present both before
+   * and after the CAS latch are touched, so this probe also runs
+   * against the pre-CAS tree and reports 0 bits there.
+   *
+   * <p>Double drain: the worker blocks in a 1 MiB stdout write (nobody
+   * drains the pipe), so once the task is published the worker can never
+   * poll again; the same pending task is then placed in the published
+   * slot and the queue, and the lane dies through its real uncaught
+   * handler. Repeat: the fail entry runs twice on a never-submitted
+   * task. Success-then-fail: a small write completes through the worker
+   * loop, then the fail entry runs. The drains must leave exactly one
+   * permit with the named error; the completed write keeps its success
+   * with no second release. The death here is synthetic (driven through
+   * the real handler on a live worker), so this proves exactly-once
+   * publication, not cancellation of arbitrary concurrent work. The
+   * probe exits itself.
+   */
+  private static void probeWorkerCas() throws Exception {
+    Class<?> laneClass = Class.forName("ghcjvm.rts.DeviceWorker$WorkerLane");
+    Class<?> taskClass = Class.forName("ghcjvm.rts.DeviceWorker$Task");
+    java.lang.reflect.Constructor<?> laneCtor = laneClass.getDeclaredConstructor(String.class);
+    laneCtor.setAccessible(true);
+    java.lang.reflect.Constructor<?> writeCtor =
+        Class.forName("ghcjvm.rts.DeviceWorker$WriteTask").getDeclaredConstructor(FileChannel.class, byte[].class);
+    writeCtor.setAccessible(true);
+    java.lang.reflect.Method submit = laneClass.getDeclaredMethod("submitAndAwait", taskClass);
+    submit.setAccessible(true);
+    java.lang.reflect.Method fail =
+        laneClass.getDeclaredMethod("failTask", taskClass, Throwable.class);
+    fail.setAccessible(true);
+    java.lang.reflect.Field errorField = taskClass.getDeclaredField("error");
+    errorField.setAccessible(true);
+    java.lang.reflect.Field gateField = taskClass.getDeclaredField("gate");
+    gateField.setAccessible(true);
+    java.lang.reflect.Field writtenField =
+        Class.forName("ghcjvm.rts.DeviceWorker$WriteTask").getDeclaredField("written");
+    writtenField.setAccessible(true);
+    java.lang.reflect.Field currentField = laneClass.getDeclaredField("current");
+    currentField.setAccessible(true);
+
+    // Double drain: same pending task in the published slot and the queue.
+    Object laneD = laneCtor.newInstance("cas-probe-double");
+    Thread workerD = (Thread) field(laneClass, laneD, "worker");
+    FileChannel channel = new FileOutputStream(FileDescriptor.out).getChannel();
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Object aTask = writeCtor.newInstance(channel, big);
+    Thread a = new Thread(() -> {
+      try {
+        submit.invoke(laneD, aTask);
+      } catch (Throwable ignored) {
+        // A never returns: the pipe stays undrained and the probe exits.
+      }
+    });
+    a.setDaemon(true);
+    a.start();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (field(laneClass, laneD, "current") != aTask && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    boolean dbl = false;
+    if (field(laneClass, laneD, "current") == aTask) {
+      Object t = writeCtor.newInstance(channel, new byte[] {'T'});
+      Object queue = field(laneClass, laneD, "queue");
+      queue.getClass().getMethod("add", Object.class).invoke(queue, t);
+      currentField.set(laneD, t);
+      workerD.getUncaughtExceptionHandler().uncaughtException(workerD, new AssertionError("cas-probe"));
+      Semaphore gate = (Semaphore) gateField.get(t);
+      Object err = errorField.get(t);
+      dbl = gate.availablePermits() == 1
+          && err instanceof IllegalStateException ise && "device worker died".equals(ise.getMessage());
+    }
+
+    // Repeat: the fail entry twice on a never-submitted task.
+    Object laneR = laneCtor.newInstance("cas-probe-repeat");
+    Object tR = writeCtor.newInstance(channel, new byte[] {'R'});
+    Throwable cause = new AssertionError("cas-probe");
+    fail.invoke(laneR, tR, cause);
+    fail.invoke(laneR, tR, cause);
+    Semaphore gateR = (Semaphore) gateField.get(tR);
+    Object errR = errorField.get(tR);
+    boolean rep = gateR.availablePermits() == 1
+        && errR instanceof IllegalStateException iseR && "device worker died".equals(iseR.getMessage());
+
+    // Success-then-fail: a completed write keeps its outcome and releases
+    // nothing more. The waiter's acquire consumed the single permit, so
+    // zero remain; a second release (the pre-CAS fail) would leave one.
+    Object laneS = laneCtor.newInstance("cas-probe-success");
+    Path tmp = Files.createTempFile("cas-probe", ".bin");
+    boolean suc;
+    try (FileOutputStream fos = new FileOutputStream(tmp.toFile())) {
+      byte[] payload = new byte[32];
+      Arrays.fill(payload, (byte) 's');
+      Object tS = writeCtor.newInstance(fos.getChannel(), payload);
+      submit.invoke(laneS, tS);
+      fail.invoke(laneS, tS, new AssertionError("cas-probe"));
+      Semaphore gateS = (Semaphore) gateField.get(tS);
+      suc = gateS.availablePermits() == 0
+          && errorField.get(tS) == null
+          && writtenField.getInt(tS) == payload.length;
+    } finally {
+      Files.deleteIfExists(tmp);
+    }
+    System.err.println("cas=1 double=" + (dbl ? 1 : 0)
+        + " repeat=" + (rep ? 1 : 0) + " success=" + (suc ? 1 : 0));
     System.err.flush();
     System.exit(0);
   }
