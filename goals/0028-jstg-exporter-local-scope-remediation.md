@@ -1,11 +1,38 @@
 # Goal 0028 — JSTG Exporter Local-Scope Remediation Prerequisite
 
-- **Status:** draft
+- **Status:** active
+- **Adopted:** 2026-10-02 per `coord/verdicts/GOAL28-SCOPE-162AA6B1-FINAL.md`
+  (BOUNDED SCOPE ADOPTION APPROVED with LOW fixture clarification,
+  within operator Hello lane1). Code dispatch waits root mechanical
+  delta + single producer writer; target exports wait the current
+  full heavy gate.
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
 - **Depends on:** Goal 0022 (complete; exporter surface owner), Goal 0020 (pinned oracle), Lane1 SCOPE-PTRREQ characterization receipt
 - **Phase:** prerequisite remediation feeding Hello link milestone
+
+## Adoption record (frozen task clarification)
+
+- LOW fixture clarification (final-review finding, applied in force):
+  the captured parent `ReproAlias` JSTG is INVALID and must not
+  serve any GREEN expectation. Hash-preserved sources and the
+  invalid parent JSON live under `red-evidence/` as immutable RED
+  ONLY (asserted invalid; never edited, never corrected in place).
+- GREEN assertions are INDEPENDENT: correct lexical identities /
+  binder dominance plus the CURRENT validator (zero V4.1 findings).
+  They never bless regenerated output. Adjacent control expected
+  bytes stay ORIGINAL.
+- No corrected-golden self-regeneration: any corrected expected
+  file requires independent semantic review + explicit freeze
+  before it may serve an expectation. Prefer direct semantic
+  assertions over another corrected golden.
+- Dispatch terms: exactly ONE single producer writer writes
+  fixtures/tests + bounded `stLocal` repair ONLY (frozen allowlist
+  below). Frontend Nix build and target exports run only AFTER the
+  current full heavy gate ends (serial heavy slot); target recipe
+  ACTUAL values are governor-reviewed BEFORE the first export run.
+  No numeric work, no blocked-goal activation, no batch change.
 
 ## Context
 
@@ -86,8 +113,15 @@ targeted re-export of the three affected documents.
    `frontend/test/scope/expected/ControlSameBA.jstg.json`.
    The parent's invalid repro JSTG is preserved alongside as
    `frontend/test/scope/red-evidence/ReproAlias.parent.jstg.json`
-   (red evidence, asserted invalid; separate from assertions on
-   corrected output). No existing oracle file is edited.
+   (immutable RED ONLY: asserted invalid; never edited, never
+   corrected in place, never a GREEN expectation). GREEN on the
+   reproducer is proven by INDEPENDENT semantic assertions (correct
+   lexical identities / binder dominance + current validator zero
+   V4.1 findings), never by byte-matching a regenerated file; any
+   corrected expected file needs independent semantic review plus
+   explicit freeze first (prefer direct semantic assertions).
+   Adjacent control expected bytes stay ORIGINAL. No existing
+   oracle file is edited.
 3. Scope guards as unit tests (frozen): `frontend/test/scope/` cases
    `nested.py`, `sibling.py`, `rec.py`, `nonrec.py`, `case_alt.py`,
    `let.py`, `lne.py`, driven through the discovery bridge
@@ -174,7 +208,7 @@ comparison only); original corpus bytes (hash-preserved).
 | Check | Command / artifact | Pass |
 |---|---|---|
 | Failing-first red | fixtures on parent | repro trips V4.1, control clean |
-| Fix green | same on tip | both clean |
+| Fix green | same on tip + independent lexical/dominance assertions | both clean, identities correct (no regenerated-golden bless) |
 | Scope guards | new unit tests | all pass |
 | Historical agree | 565d3f42 semantics-direct | matches current on both |
 | Determinism | two exports, `cmp` | identical |

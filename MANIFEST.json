@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 12552,
+  "file_count": 12553,
   "files": [
     {
       "path": ".envrc",
@@ -5135,6 +5135,11 @@
       "sha256": "167c78eea16288b44aaf37dcf32daa04cefafb38fcddcca1c2173ebdd6dc1782"
     },
     {
+      "path": "goals/0028-jstg-exporter-local-scope-remediation.md",
+      "bytes": 13252,
+      "sha256": "c482f3912cc2aaad3fc3e524f820812d1999c746fb79f5e7215d1e61114657d9"
+    },
+    {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
       "bytes": 19092,
       "sha256": "4c359e151185b7aa4bc7c2fd44dbc8ff73e61a56d52a47bada95b6985c92fef8"
@@ -5151,8 +5156,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 4229,
-      "sha256": "c027a3057e8946466a7a57d7a5c6f58d3767714da8c4e0f8289e0b05e57f9745"
+      "bytes": 4410,
+      "sha256": "64335ce842e7946fca316b58b3919e17644b0d1290a57326a2da2ac95388a0ac"
     },
     {
       "path": "goals/TEMPLATE.md",
