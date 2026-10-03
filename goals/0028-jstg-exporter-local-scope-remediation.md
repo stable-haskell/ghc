@@ -404,6 +404,42 @@ nothing.
   fresh run-specific compiler ENTRY. No extra compiler attempt is
   authorized by any control outcome; no cap/source/criteria change.
 
+## CD-failure record and cd-control scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any cd-control run or run
+permission; proposal text alone grants nothing.
+
+- Actual build launch 1 (`hello-h1-standalone-build-20261003`, ENTRY
+  2026-10-03T09:15:22Z, exact R6 base, caps 1080s work / 120s cleanup
+  / 1200s hard / 600s quiet / process ceiling 24 / log ceiling 64
+  MiB): FAILED CLEAN at the pre-GHC `cd` recipe (0.777s, make exit
+  2, `sh: line 1: cd: .../tmp/standalone/stage: Not a directory`),
+  cleaned (`client_cleanup` true, group gone), lease released.
+  Staging recipes (mkdir/cp/printf) succeeded; the stage path is a
+  regular directory post-run. Cause UNKNOWN; GNU make error line 281
+  is not the physical cd line (root binds the recipe text instead).
+- Counts preserved, never rewritten: actual build launches 1, GHC
+  frontend compiler invocations 0. The ORIGINAL one compiler attempt
+  is consumed as a launch; zero compilation occurred. Nothing here
+  is a blanket retry grant.
+- Exactly ONE cd diagnostic control (`hello-h1-cd-control-20261003`,
+  tag `cdctl-20261003T091802Z`, bounded 25s work + 5s cleanup = 30s
+  hard, quiet 10s, process ceiling 4, log ceiling 1 MiB, retry 0,
+  no compiler/GHC/Nix/make/Python) is authorized. It runs old `cd`
+  vs candidate `cd -P` plus positive (cd TMPDIR child) and negative
+  (cd regular file) boundaries under the R6 profile rebased to the
+  control TMPDIR only. Any other outcome than TAG + VERDICT=PASS
+  with driver CLEAN => STOP, no Makefile edit, no expansion; a new
+  explicit scope decision is required.
+- Conditional ONE replacement build launch: a single
+  `frontend-standalone` launch (caps 1080/120/1200/600/24/64MiB
+  unchanged, retry 0) is authorized ONLY after the cd-control
+  reports TAG + VERDICT=PASS AND driver CLEAN + `client_cleanup`
+  true, AND the minimal `cd -P` correction is independently
+  reviewed and adopted, AND a fresh run-specific ENTRY. No further
+  launch is authorized by any outcome.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
