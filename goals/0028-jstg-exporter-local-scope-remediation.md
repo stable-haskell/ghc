@@ -552,6 +552,28 @@ run, or run permission; proposal text alone grants nothing.
   success; no test/oracle/source-pin/acceptance-criteria changes,
   no export/gate grant, in this scope.
 
+## Build3 warning-source correction scope (proposal)
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any source adoption or
+compiler run; proposal text alone grants nothing. No waiver of any
+warning flag is granted, now or by outcome.
+
+- Build3 emitted exactly 3 warnings (all pre-existing producer
+  code, first -Wall compile): W1 unused `neverEmptyCase` (624),
+  W2/W3 `mTail` shadows (891, 904). W1 helper is load-bearing for
+  the RED `a1-never-reconstruct` mutant reproducer: removal is
+  NOT proposed; original mutant bytes stay unchanged.
+- Exactly ONE warning-source adoption is authorized: export the
+  existing `neverEmptyCase` from executable-internal
+  `GhcJvm.Frontend.Export` (no .cabal/library; binary-only module;
+  documented mutant seam; silences W1 without suppression) plus
+  the two alpha renames (`mTailLet`/`mTailAlt`, params + single
+  uses). Expected Export.hs sha `2801ac81`, parent `7745`; all
+  other source/algorithm/behavior identical. Outcome determines
+  nothing else: a future reviewed compile verifies silence; any
+  new warning/failure => STOP with a new explicit scope decision.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
