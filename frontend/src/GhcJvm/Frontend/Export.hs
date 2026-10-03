@@ -15,6 +15,7 @@
 module GhcJvm.Frontend.Export
   ( ExportInput (..)
   , exportModule
+  , neverEmptyCase -- mutant seam: referenced by a1-never-reconstruct patch; export silences unused-bind without waiver
   ) where
 
 import Control.Monad (forM, when)
@@ -888,12 +889,12 @@ exprExp mTail = \case
     bj <- exprExp mTail body
     pure (obj [("e", JStr "tick"), ("tick", JStr (tickName t)), ("body", bj)])
   where
-    letExpr tag rhsB b body mTail = do
+    letExpr tag rhsB b body mTailLet = do
       let (isRec, ps) = groupPairs b
       (binders, rhss, bj) <- withSavedLocals $ do
         binders <- mapM (introLocal . fst) ps
         rhss <- mapM (rhsB . snd) ps
-        bj <- exprExp mTail body
+        bj <- exprExp mTailLet body
         pure (binders, rhss, bj)
       pure . obj $
         [ ("e", JStr tag)
@@ -901,11 +902,11 @@ exprExp mTail = \case
         , ("binds", JArr [obj [("binder", x), ("rhs", r)] | (x, r) <- zip binders rhss])
         , ("body", bj)
         ]
-    alt mTail (GenStgAlt con bs r) = do
+    alt mTailAlt (GenStgAlt con bs r) = do
       cj <- altCon con
       (bjs, rj) <- withSavedLocals $ do
         bjs <- mapM introLocal bs
-        rj <- exprExp mTail r
+        rj <- exprExp mTailAlt r
         pure (bjs, rj)
       pure (obj [("con", cj), ("binders", JArr bjs), ("rhs", rj)])
 
