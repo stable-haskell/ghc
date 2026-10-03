@@ -963,3 +963,20 @@ success unproven.
 - Prepare the smallest reviewed remaining-resource and one leased
   integration-gate scope. This record grants no build, export, capture,
   gate execution, retry, wider implementation, interface freeze or push.
+
+## Source-assembly scope: Export.hs warning hunk only (PROPOSAL, unadopted)
+
+Proposal only: no source adoption, build, export, gate, or capture
+granted. Before any source adoption, root performs a separate exact-
+delta review and adoption of this scope plus SOURCE.diff.
+ONE staged assembly on the existing W worktree only: base W 8893b3b2
+(Export.hs f4f04970) plus ONLY the approved 30af9022 Export.hs hunk
+(5+/4-, result 2801ac81; frontend_tree carrier 22bcaa60). Exact human
+author; separate source-only commit with SOURCE.diff AFTER the goal-
+only commit. I/SRC/master/frozenbatch5c untouched; Makefile standalone
+hunks stay out (inert for the Nix route). Carries prior fresh warning
+review 3f7aa99e (NO BLOCKER, two LOWs: mutant +1 offset tolerance,
+silence verified only by future reviewed compile). All old goal prefix
+and criteria retained; AC1-7, protected surfaces, oracles, and
+Goal13/27/H2 holds unchanged. No build/export/gate/capture/entry,
+retry, push, freeze, or wider implementation authorized here.
