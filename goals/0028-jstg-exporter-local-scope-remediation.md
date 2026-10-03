@@ -1046,3 +1046,23 @@ hypothesis (UNKNOWN). All S2/single-build/gate/resource/
 protected holds, criteria, consumed attempts, and blocked
 goals unchanged. Historical build4 UNKNOWN/parent UNMET
 retained.
+
+## S1-R6 named entropy correction + conditional metadata
+
+This addition authorizes ONLY after reviewed root authority and
+per-phase frozen packets with fresh ENTRY receipts: ONE
+replacement startup control (20s: 10/10) with the R6 profile
+(R5 policy + named /dev/urandom + /dev/random read literals
+only, primary-mirrored; no /dev subpath or broader grant),
+then at most ONE conditional metadata query (300s: 240/60).
+R5 control consumed FAILED_NIX_RANDOM_INITIALIZATION (Nix
+main reached; abort in randombytes_sysrandom_stir via
+sodium_misuse); conditional meta NOT attempted. Meta runs
+ONLY if carried R4-baseline/R5 failures stand and the new
+control prints version stdout with exit 0 plus fresh
+cleanup; total 320s, quiet/16proc/8MiB, CPU<=4, offline,
+ENTRY-only, no heavy gate lease, no retries. Entropy cause
+stays hypothesis; exact denied operation UNKNOWN. All
+S2/single-build/gate/resource/protected holds, criteria,
+consumed attempts, and blocked goals unchanged. Historical
+build4 UNKNOWN/parent UNMET retained.
