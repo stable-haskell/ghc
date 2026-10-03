@@ -440,6 +440,46 @@ permission; proposal text alone grants nothing.
   reviewed and adopted, AND a fresh run-specific ENTRY. No further
   launch is authorized by any outcome.
 
+## CD-control-1 record and corrected-invocation diagnostic scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any control-2 run or run
+permission; proposal text alone grants nothing.
+
+- First cd control (`hello-h1-cd-control-20261003`, tag
+  `cdctl-20261003T091802Z`, caps 25s work / 5s cleanup / 30s hard /
+  10s quiet / process ceiling 4 / log ceiling 1 MiB): NONPASS/STOP
+  before client startup (1.273s, exit 1, `/bin/sh` variant-selector
+  read EPERM + `/bin/bash` variant-exec EPERM; stdout 0B, no TAG or
+  checks, no evidence dir), cleaned (`client_cleanup` true, group
+  gone), lease released. `cd -P` UNTESTED (neither falsified nor
+  no-repro). Original build `cd` cause still UNKNOWN.
+- Counts preserved, never rewritten: actual build launches 1, GHC
+  frontend compiler invocations 0, cd-control attempts 1 (consumed,
+  retry 0).
+- Verified invocation mismatch (root read-only evidence): pinned
+  make default SHELL=sh resolves via frozen PATH first to the
+  already-allowed Nix alias
+  `/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh`
+  (canonical pinned bash); the direct `/bin/sh` probe used a
+  different binary and selector path.
+- Exactly ONE additional corrected-invocation cd diagnostic
+  (`hello-h1-cd-control2-20261003`, tag `cdctl-20261003T094533Z`,
+  same 25s work + 5s cleanup = 30s hard, quiet 10s, process ceiling
+  4, log ceiling 1 MiB, retry 0, argv[0] = verified pinned Nix sh,
+  no new permissions) is authorized. It runs the unchanged v2
+  client body (old RED + `cd -P` candidate + `cd -P` boundaries +
+  staging guards). Any other outcome than TAG + VERDICT=PASS with
+  driver CLEAN + `client_cleanup` true => STOP, no Makefile edit,
+  no expansion; a new explicit scope decision is required.
+- Precondition override, corrected-invocation route ONLY (the
+  unmet first-cd-control-PASS precondition stays unmet): the
+  conditional ONE replacement build still requires the NEW exact
+  TAG + all metric PASS + driver CLEAN + `client_cleanup` true +
+  group gone AND a reviewed/adopted minimal `cd -P` source fix AND
+  a fresh ENTRY. No further build grant, no weakened acceptance
+  criteria, no widened profile.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
