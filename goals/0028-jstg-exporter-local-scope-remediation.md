@@ -364,6 +364,46 @@ permission; proposal text alone grants nothing.
   `client_cleanup` true, AND a fresh run-specific ENTRY. No extra
   compiler attempt is authorized by any control outcome.
 
+## Profile-controls round-2 record and round-3 correction scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any round-3 run, test
+correction adoption, or run permission; proposal text alone grants
+nothing.
+
+- Control round 2 (`hello-h1-control-run2-20261003`, control3 profile +
+  pinned Python client, caps 25s work / 5s cleanup / 30s hard / 10s
+  quiet / process ceiling 4 / log ceiling 1 MiB): FAILED on
+  `socket_denied` (socket creation ALLOWED, no connection attempted;
+  tag `ctl2-20261003T070240Z` matched; source read and tmp IO PASS
+  and the 2 negative filesystem checks denied with EPERM; exit 1),
+  cleaned (`client_cleanup` true, group gone), lease released, source
+  unchanged, probe empty. Compiler attempt UNSPENT (zero frontend
+  compilation attempts). Observed: bare `socket()` creation is
+  allowed under `(deny network*)`. Bind-deny and outbound isolation
+  of the current profile are UNVALIDATED. Rationale (not proof):
+  the existing JVM bind seam (planted `ServerSocket(0)` probe fails
+  under deny-network); correction renames `socket_denied` to
+  `socket_bind_denied` probing loopback bind only, never
+  listen/connect/send.
+- Exactly ONE additional profile-controls round 3 is authorized,
+  bounded 25s work + 5s cleanup = 30s hard, quiet 10s, process
+  ceiling 4, log ceiling 1 MiB, retry 0, no compiler launch. Round 3
+  runs the corrected bind-denial client (tag `ctl3-20261003T081704Z`,
+  run `hello-h1-control-run3-20261003`) ONLY. Round-3 failure or
+  unknown result => STOP, no automatic retry, no expansion; a new
+  explicit scope decision is required. This grants no bulk
+  3-doc/full-Hello production, no gate, no tail/D9c work, no push.
+- Compiler precondition, corrected-client route ONLY (overrides the
+  earlier ONLY-after-round-2-PASS clause, which is unmet and stays
+  unmet): the ORIGINAL one compiler attempt (work 1080s, cleanup
+  reserve 120s, hard end 1200s, quiet 600s, process ceiling 24, log
+  ceiling 64 MiB, caps unchanged) may use the exact R6 build base
+  ONLY after round 3 reports exact tag `ctl3-20261003T081704Z` +
+  all 5 checks PASS AND driver CLEAN + `client_cleanup` true, AND a
+  fresh run-specific compiler ENTRY. No extra compiler attempt is
+  authorized by any control outcome; no cap/source/criteria change.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
