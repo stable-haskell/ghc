@@ -779,6 +779,33 @@ changes no resource cap, protected oracle or final acceptance criterion.
   named correctness validation only; it grants no compatibility,
   release, broad completeness, integration or push claim.
 
+## Consumed scope run and ONE replacement bootstrap run
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any replacement run or run
+permission; proposal text alone grants nothing.
+
+- Run `hello-h1-scope-suite-20261003` is CONSUMED: FAILED exit 2
+  pretestload (`No module named 'jsonschema'` under `python -I -B`;
+  zero methods, zero exports), owned group gone, lease released.
+  The test self-bootstraps the repo ROOT so `jstg2` resolves, but
+  `jsonschema` lives only in the nix store closure. Evidence kept.
+- Exactly ONE replacement run (`hello-h1-scope-suite2-20261003`,
+  retry 0) is authorized ONLY after reviewed adoption of the exact
+  v7 runner (`scope7_run.py` sha `363fbe2a`) plus the exact pinned
+  dependency manifest (`deps.json` sha `13dd252d`: jsonschema
+  4.26.0 + 6 propagated store entries, 99 package files hashed)
+  AND a fresh ENTRY. The `--load-only` check flag is FORBIDDEN in
+  the actual config. Same frozen original nine methods/two calls.
+- Binary unchanged: build4 `830f1a5c` (S1 repaired TIP, never a
+  parent) with the existing +33 historical input-only RSS
+  qualification carried (peak UNKNOWN recorded). Caps unchanged:
+  480s work, 60s cleanup, 600s hard, quiet 120s, process ceiling
+  8, log ceiling 64MiB, run-tmp disk ceiling 512MiB.
+- Failure/unknown => STOP with no further launch; a new explicit
+  scope decision is required. No wider export/closure/completion
+  grants, no compatibility/release claim in this scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
