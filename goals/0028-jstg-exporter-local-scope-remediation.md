@@ -697,6 +697,55 @@ warning-free build binary or full build evidence => no ENTRY.
   and actual caps. A heartbeat proves wrapper liveness only. Historic
   config OOM wording is unverified; allocation cause remains UNKNOWN.
 
+## Install/copy diagnostic 2 PASS record and ONE build4 scope
+
+Operative prerequisite: explicit operator approval AND separately
+committed governor goal revisions BEFORE any source adoption,
+build4 run, or run permission; proposal text alone grants nothing.
+Source scope must be adopted before the source commit; build4
+needs its own scope adoption plus a fresh ENTRY.
+
+- Corrected diagnostic 2 (`hello-h1-install-copy2-probe-20261003`,
+  pinned coreutils multicall): PASS (four 262144B positives with
+  exact bytes and mode 0755: fresh755, normalize700, overwrite600,
+  overwrite755; both missing-source cases correct: missing_fresh
+  nonzero output-absent, missing_existing nonzero KEEP bytes and
+  mode 0755 retained; 1.1413325s, driver CLEAN, `client_cleanup`
+  true, group gone), lease released. Pinned `install -m 755`
+  still failed memory-exhausted; allocation cause UNKNOWN. The
+  PASS supports ONLY the exact private-owner sequence `cp
+  --remove-destination -p STAGED DEST && coreutils
+  --coreutils-prog=chmod 755 DEST` with the same pinned tools;
+  not a large-binary or general-install proof.
+- Counts preserved, never rewritten: standalone build launches 3
+  (all consumed, retry 0); frontend compile+link 1 (build3 GREEN
+  with 3 owed warnings; warning fix adopted at `30af9022`,
+  build-unproven); successful installs 0. This record consumes
+  no build.
+- Exactly ONE one-line source adoption is authorized, separately:
+  in one isolated writer worktree
+  (`...-standalone-copyfix`, reserved third slot) on parent
+  `30af9022` (warning tip; Makefile `2b01dfe3`), replace the
+  `frontend-standalone` install recipe line with the exact
+  probe-passing `cp --remove-destination -p ... && ...
+  --coreutils-prog=chmod 755 ...` sequence (expected Makefile
+  sha `a17de3e8`; every other byte/target preserved, recurring
+  normal Make targets unchanged), committed with the exact human
+  author and independently reviewed before use. No other change.
+- Exactly ONE fourth build (`hello-h1-standalone-build4-20261003`)
+  is authorized ONLY after the reviewed/adopted exact correction
+  AND a fresh ENTRY (staged adopted Makefile via `make -f`,
+  read-only adopted sourcepath, scripts frozen impl136). Caps:
+  1080s work, 120s cleanup, 1200s hard, quiet 600s, process
+  ceiling 24, log ceiling 64MiB, compiler jobs 1, host CPU <= 4,
+  retry 0. Success requires warning-free compile+link, exact
+  linked/installed bytes mode 0755, raw logs, and cleanup-gone;
+  failure/unknown => STOP with no further launch; a new explicit
+  scope decision is required. No silent reuse of consumed builds.
+- The original nine-method scope suite remains owed after a build
+  success; no test/oracle/source-pin/acceptance-criteria changes,
+  no export/gate grant, in this scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
