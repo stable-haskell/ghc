@@ -230,6 +230,51 @@ comparison only); original corpus bytes (hash-preserved).
   inputs/system libs + fixed probes; writes only fresh TMPDIR),
   network-disabled, stripped credentials.
 
+## Bounded H1 build-admission prerequisite
+
+The approved frontend-only rebuild remains one run against exact producer
+source `9c383b5e40922c59003ff7087262a015f4e54c15`, under the existing
+1200-second total cap. The unsafe default `client_pgid_only` cleanup path
+must not be used. This prerequisite adds only governor-owned build-admission
+artifacts; it does not extend the exporter writer allowlist.
+
+- Muse owns one new, immutable, build-specific recipe packet under
+  `coord/reviews/HELLO-H1-BUILD-ADMISSION/`. The packet may contain a launcher
+  configuration, a bounded process observer, a build-only sandbox profile,
+  and their narrow regression/positive/negative/boundary checks. It may use
+  existing owned-process APIs. No accepted supervisor implementation,
+  frozen runtime, old evidence, source/oracle bytes, or manifests may be
+  changed by this prerequisite.
+- Freeze the exact API and complete changed configuration before dispatch.
+  Independently review the complete delta and affected assumptions. Carry
+  unchanged evidence by exact source/dependency/tool bindings. A default
+  D9c timeline is not suitable: bind work 1080 seconds, cleanup reserve
+  120 seconds, hard end 1200 seconds, quiet 600 seconds, process ceiling
+  24 and combined log ceiling 64 MiB. Cleanup and evidence must fit inside
+  the hard end; no extension or retry is authorized here.
+- Preserve strict filesystem and disabled-network execution. Pinned inputs
+  and required system libraries are read-only; child writes, including
+  build links and logs, stay inside the new run's fresh TMPDIR. Record and
+  validate the build-specific profile. Offline mode alone is insufficient
+  evidence of network isolation. Any required local Nix-daemon IPC must be
+  explicitly bound and reviewed, with no external-network permission.
+- Truthfully bind the client tree and this build's daemon-owned builders,
+  including resource accounting and bounded cancellation/disappearance.
+  Do not count unrelated projects as this build or signal their processes.
+  Unknown ownership or unproved isolation requires refusal before build;
+  it does not authorize host-wide intervention or a fabricated count.
+- Before the single build, refresh project ownership, active leases, host
+  capacity and cleanup evidence; freeze the final packet and grant a fresh
+  run-specific ENTRY. Nix remains offline, max-jobs 1, cores 4, no rebuild
+  and no realization of the pinned GHC. This change grants no D9c live
+  probe, additional attempt, gate retry, target export, integration or push.
+
+All acceptance criteria, protected surfaces, target-export limits, blocked
+goals and the one leased integration gate remain unchanged. If these
+bindings cannot be satisfied without general supervisor edits or weaker
+isolation, stop with the exact evidence and prepare a separate explicit
+scope decision; do not expand this prerequisite.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
