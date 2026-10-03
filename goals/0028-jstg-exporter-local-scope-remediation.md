@@ -851,6 +851,39 @@ Existing scope7 PASS (`bf17a756`) is carried by exact bindings only.
   acceptance stay OPEN with unweakened criteria. No completion
   waiver, no compatibility/release claim in this scope.
 
+## AC4 export input qualification (proposal)
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any causal/paired export
+lease; proposal text alone grants nothing.
+
+- The S1-repaired tip binary `830f1a5c` (build4, peak UNKNOWN)
+  is qualified as a correctness input ONLY for the bounded causal2
+  + parent3/tip3 export leases (extends the +33 suite exception to
+  the named AC4 data). The parent reference binary `f7f559aa`
+  (31.3s warning-free, 11/11 RSS samples, 1060339712B sampled peak
+  but 20.253734s initial gap) does NOT satisfy the adopted e15
+  immediate-from-launch sampling obligation; its resource-input
+  qualification is HELD open by explicit prerequisite verdict, and
+  this amendment grants it correctness-input-only use for the same
+  named leases WITHOUT a telemetry-only rebuild. Sampled peaks are
+  not peak proofs; no cap-absence, exact-peak, or OOM claim is made
+  for either binary, and the raw gap stays on record.
+- Context rule: the paired library leases share one absolute
+  context with EACH OTHER (only the staged binary differs); the
+  causal fixture calls follow the ORIGINAL frozen invocation
+  (FLAGS `-O1`, staged-src cwd, no library `-I`), which
+  legitimately differs. Control bytes `a8d754f2` stay exact with
+  no normalization; RED `d45ebd40`/paths/dominance preserved.
+- Full Goal28 resource qualification, incident review, and final
+  acceptance stay OPEN with unweakened criteria; a future
+  mandatory resource closure needs its own explicit reviewed scope.
+  No completion waiver, no compatibility/release claim.
+- Exports run only after the reviewed/adopted lease packet AND a
+  fresh admission per lease (causal2, parent3, tip3 serially);
+  failure/unknown/wider-context-need => STOP with no further
+  launch. No other execution grant in this scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
