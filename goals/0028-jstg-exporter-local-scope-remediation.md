@@ -480,6 +480,44 @@ permission; proposal text alone grants nothing.
   a fresh ENTRY. No further build grant, no weakened acceptance
   criteria, no widened profile.
 
+## Build2 record and metadata-only topdir probe scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any probe run or run
+permission; proposal text alone grants nothing.
+
+- Replacement build 2 (`hello-h1-standalone-build2-20261003`, exact
+  one-token `cd -P` fix via staged Makefile, caps 1080/120/1200/600/
+  24/64MiB): FAILED CLEAN (0.302s, exit 2, stdout 0B, stderr
+  `realpath: permission denied (Operation not permitted)`, attributed
+  to GHC topdir discovery (INFERENCE, unique emitter, no exec trace;
+  denied component UNTRACED); no `cd` diagnostic), cleaned
+  (`client_cleanup` true, group gone), lease released. Staging
+  succeeded; zero compiler outputs. The `cd -P` control stands valid.
+- Counts preserved, never rewritten: standalone build launches 2
+  (both consumed, retry 0); GHC spawns launch1 0 / launch2 1
+  (INFERENCE), compilations 0 (no-output evidence), topdir inits 0
+  (INFERENCE); cd-control attempts 2 (1 failed-before-body + 1 FULLPASS).
+- Pinned source identification (GHC rev `2c2ebfa8`): darwin
+  `getExecutablePath` calls `realpath(3)` on the executable path
+  (`ExecutablePath.hsc:190`, unique emitter); `-B<dir>` must be
+  JOINED (`ghc/Main.hs:135-137`) and bypasses executable lookup
+  purely (`tryFindTopDir (Just minusb)`); `--info` is pre-load
+  metadata-only (session + settings read + print, compile
+  unreachable).
+- Exactly ONE metadata-only topdir probe
+  (`hello-h1-ghc-info-probe-20261003`, argv pinned ghc +
+  `-B<oracle>/lib` joined + `--info`, 25s work + 5s cleanup = 30s
+  hard, quiet 10s, process ceiling 4, log ceiling 1 MiB, retry 0,
+  no new permissions) is authorized. PASS requires exit 0 + valid
+  nonempty `--info` settings pairs + driver CLEAN + `client_cleanup`
+  true + group gone. Failure/unknown => STOP, no source fix, no
+  expansion; a new explicit scope decision is required.
+- No additional build or source fix is granted by any probe
+  outcome. PASS only supports preparation and independent review
+  of a separate `-B` recipe correction and its own scope; that
+  correction needs its own review, goal revision, and ENTRY.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
