@@ -334,6 +334,36 @@ adopted prerequisite remain authorized and required. Ownership:
 governor (goal text), Muse (sole Make + profile + packet owner), root
 (source acceptance, freeze, admission, ENTRY).
 
+## Profile-controls round record and round-2 hypothesis scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any round-2 run or run
+permission; proposal text alone grants nothing.
+
+- Control round 1 (`hello-h1-control-run-20261003`, ENTRY 2026-10-03T06:57:24Z,
+  control2 profile + pinned Python client, caps 25s work / 5s cleanup /
+  30s hard / 10s quiet / process ceiling 4 / log ceiling 1 MiB):
+  FAILED (client exit -6 SIGABRT in dyld ignition, 0.53s, zero client
+  output), cleaned (`client_cleanup` true, group gone), lease
+  RELEASED_FAILED. Compiler attempt UNSPENT (zero frontend compilation attempts; oracle metadata queries did occur).
+  Root cause UNKNOWN; no sandbox denial logged.
+- Exactly ONE additional profile-controls round 2 is authorized, bounded
+  25s work + 5s cleanup = 30s hard, quiet 10s, process ceiling 4, log
+  ceiling 1 MiB, retry 0, no compiler launch. Round 2 tests ONLY the
+  root-inode startup hypothesis (control3 profile: control2 +
+  `(allow file-read* (literal "/"))`, root directory listing included,
+  no descendant reads). Round-2 failure or unknown result => STOP, no
+  automatic retry, no expansion; a new explicit scope decision is
+  required. This grants no bulk 3-doc/full-Hello production, no gate,
+  no tail/D9c work, no push.
+- Conditional compiler permission (bound): the ORIGINAL one compiler
+  attempt (work 1080s, cleanup reserve 120s, hard end 1200s, quiet
+  600s, process ceiling 24, log ceiling 64 MiB, caps unchanged) may use
+  the exact R6 build base (R5 + root-inode literal) ONLY after round 2
+  reports client tag + all 5 checks PASS AND driver CLEAN +
+  `client_cleanup` true, AND a fresh run-specific ENTRY. No extra
+  compiler attempt is authorized by any control outcome.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
