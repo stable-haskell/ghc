@@ -939,3 +939,27 @@ Failure/unknown => STOP/new scope; no broad capture, qualifier, or
 oracle-threshold changes. Resource peak/sampling gap/final criteria
 OPEN; no Goal 0013/0027 activation. Falsifiable env-only correction;
 success unproven.
+
+## AC4 named-library evidence (ACCEPTED 2026-10-03)
+
+- Root accepted CLASS_B for PtrEq, ArrayArray and WordArray only.
+- The serial parent/tip leases exported three documents each in the same
+  literal absolute context. Only the staged frontend binary differed.
+- Full current validation of all six raw documents reports parent V4.1
+  findings 24/2/5 and tip findings 0/0/0. The complete 31-leaf diff changes
+  only local-use `var.ord` references to unchanged, correctly scoped binders.
+- Every other raw byte and all binder/global/export/marker/shape fields
+  remain exact. No normalization, binder renumbering or oracle edit was used.
+- Undominated-use non-regression is a labeled static lexical inference;
+  no executed projector counts or universal projector soundness are claimed.
+- Evidence: `coord/verdicts/HELLO-H1-AC4-CLASS-B-ACCEPTED-ROOT-20261003.json`
+  SHA-256 `818151ec31bcec680808179bf1cba8bb33747dcab68e2c5e80ce7594aa173f64`; independent raw review
+  SHA-256 `7764a7c7467d99321aec5df5c74c2bf5b6226f88deb6c8da87e6094075ada86d`.
+- Complete comparison SHA-256
+  `ea231bb64bb263d3959beb9c5114c0fb6eb279e5dbb11f6c5662ba48525a6d4f`.
+- This closes named AC4 evidence only. Goal status stays active. Final
+  resource qualification, incident closure and integration gates remain OPEN.
+  Full Hello closure, production startup/event-manager and stdout are pending.
+- Prepare the smallest reviewed remaining-resource and one leased
+  integration-gate scope. This record grants no build, export, capture,
+  gate execution, retry, wider implementation, interface freeze or push.
