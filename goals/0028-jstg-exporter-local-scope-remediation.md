@@ -1081,3 +1081,19 @@ gate/export/capture, no blocked-goal/criteria/protected/
 resource waiver. Exact denial event stays UNKNOWN. All holds,
 consumed attempts, and blocked goals unchanged. Historical
 build4 UNKNOWN/parent UNMET retained.
+
+## S1-R8 ancestor metadata + replacement metadata
+
+This addition authorizes ONLY after reviewed root authority and
+a frozen new packet with fresh ENTRY: ONE replacement metadata
+query (300s: 240/60) with the R8 profile (R7 policy + exact
+finite proper-ancestor file-read-metadata literals only; no
+Users/angerman/Projects subpath/data/write, no other content
+grant). R6 startup PASS carried (no version rerun); R7 meta
+consumed FAILED_ANCESTOR_STATUS_PERMISSION (posix_stat
+/Users, zero store additions). STOP on any failure, no retry;
+no build/S2/gate/export/capture, no criteria/protected/
+resource/historical waiver. Ancestor need is premise from
+observed stat failure; exact causality UNKNOWN. All holds,
+consumed attempts, and blocked goals unchanged. Historical
+build4 UNKNOWN/parent UNMET retained.
