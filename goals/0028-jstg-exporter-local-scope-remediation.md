@@ -980,3 +980,24 @@ silence verified only by future reviewed compile). All old goal prefix
 and criteria retained; AC1-7, protected surfaces, oracles, and
 Goal13/27/H2 holds unchanged. No build/export/gate/capture/entry,
 retry, push, freeze, or wider implementation authorized here.
+
+## S1 zero-build metadata scope: frontend .drv binding
+
+This addition authorizes one separately bounded S1 metadata
+evaluation and query against staged source verified from W
+1b40dbeb (Export 2801ac81, frontend_tree 22bcaa60; assembly
+verdict 60576454) and the existing oracle, with IFD disabled
+and no realization, fetch, substitution, or lock mutation. It
+explicitly permits and bounds only required metadata/source
+store writes and local daemon IPC. Exact argv, env, cwd,
+profile, tool, and caps freeze in the S1 capsule before a
+fresh S1 ENTRY; no S1 run occurs before that ENTRY. Record
+the exact drv/out/input binding and owned-client cleanup.
+Refuse unexpected build/realization, unsupported isolation,
+missing inputs/metadata, cap breach, or incomplete cleanup.
+S1 is not the heavy frontend build; it creates no
+builder-ownership claim or S2 permission. All single-build
+caps, builder ownership/resource/cleanup refusal, heavy lease,
+ONE integration gate, criteria, protected bytes, consumed
+attempts, and blocked goals remain unchanged. Historical
+build4 UNKNOWN/parent UNMET retained.
