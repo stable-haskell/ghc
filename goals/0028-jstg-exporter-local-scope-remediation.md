@@ -1001,3 +1001,26 @@ caps, builder ownership/resource/cleanup refusal, heavy lease,
 ONE integration gate, criteria, protected bytes, consumed
 attempts, and blocked goals remain unchanged. Historical
 build4 UNKNOWN/parent UNMET retained.
+
+## S1-R4 map-completed bootstrap controls + conditional metadata
+
+This addition authorizes, only after root authority and per-phase
+frozen packets with fresh ENTRY receipts, TWO matched sequential
+startup controls plus at most ONE conditional replacement
+derivation-show metadata query. The original S1 attempt stays
+consumed/FAILED and sealed; sealed R2 and R3 stay unadopted.
+Controls reuse the identical pinned tool/env/cwd and already
+staged s1r3 run paths with paired profiles that differ ONLY in
+the declared bootstrap package (version 3 + installed
+dyld-support.sb import + EXACT 77 literal executable-map
+entries from LOADER-MAP.json bcf3a97e, byte-pinned at ENTRY):
+control-old expects dyld-abort-class FAILURE, control-new
+expects exit 0 SUCCESS. Meta runs ONLY if both expectations
+hold; any other combination stops with no metadata and no
+retry. Bounds: 20s + 20s + 300s = 340s total, quiet/16proc/
+8MiB, CPU<=4, offline, ENTRY-only, no heavy gate lease, no
+retries. Package-level causal observation is distinguished
+from the specific denied-operation hypothesis, which stays
+UNKNOWN. All S2/single-build/gate/resource/protected holds,
+criteria, consumed attempts, and blocked goals unchanged.
+Historical build4 UNKNOWN/parent UNMET retained.
