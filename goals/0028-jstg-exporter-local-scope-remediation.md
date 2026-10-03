@@ -275,6 +275,65 @@ bindings cannot be satisfied without general supervisor edits or weaker
 isolation, stop with the exact evidence and prepare a separate explicit
 scope decision; do not expand this prerequisite.
 
+## Bounded standalone-build alternative (ADOPTED 2026-10-03)
+
+Adoption record: root verdict HELLO-H1-STANDALONE-R2-ROOT-20261003
+(ACCEPTED-SCOPE-PROPOSAL-ONLY, R2 diff 75e5e84f); owner: Muse (sole
+Make + profile + packet owner); root owns source acceptance, freeze,
+admission, and ENTRY.
+
+One frontend compile may run WITHOUT the Nix daemon, as a bounded
+alternative to daemon-observer machinery. Exact argv (literal store
+paths, no template tokens):
+`/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O1 -Wall -package ghc -isrc -outputdir build
+-o ghc-jvm-frontend app/Main.hs`, cwd `frontend/` at exact `9c383b5e`,
+plus staging-only `src/GhcJvm/Frontend/Paths.hs` byte-exact per the
+derivation printf (oracle `/lib` baked). Staging and outputs live under
+the run TMPDIR; never compile or generate files in the checkout. Oracle
+pin unchanged.
+
+Bound caps (explicit carry-over): work 1080s, cleanup reserve 120s,
+hard end 1200s, quiet 600s, process ceiling 24, combined log ceiling
+64 MiB, one attempt, no GHC rebuild. Nix-only controls (offline,
+max-jobs 1, cores 4, no rebuild) are inapplicable on the no-Nix route:
+retain one compilation job and the host CPU budget instead, with no
+unbound parallel compiler invocation; NIX_BUILD_CORES does not enforce
+GHC jobs and is not claimed to.
+
+Nix-route clauses overridden for this selected route only (daemon-
+builder binding, Nix-IPC binding, Nix daemon controls above): the
+override grants no actual build and changes nothing else. Direct ghc
+spawns no daemon builders, so daemon attribution is moot; client-group
+lifetime proof is still required.
+
+Execution uses strict filesystem and disabled-network execution (goal
+wording; "deny-default" is this proposal's characterization): pinned
+inputs and required system libraries read-only, child writes confined
+to the run TMPDIR, no external network. The build profile MUST allow
+the controlled required compiler forks/executables (make, ghc, and the
+bare tools named by oracle lib/settings: clang, ld, ar, ranlib, otool,
+install_name_tool) -- an exec-only-make profile cannot compile -- with
+fail-closed process-ceiling counting. One lifecycle owner/anchor (owned
+process-group lease + explicit timeline, no unsafe default polling or
+killpg-to-pid fallback); no nested untracked process groups, so GNU
+timeout must not wrap the supervised chain (wall enforced once by the
+supervisor+lease); no daemon-observer framework.
+
+Stdenv deltas are unknowns until measured, honestly: the frozen 40-key
+env carries NIX_CFLAGS_COMPILE/LDFLAGS, so flag-absence is NOT proved;
+hook/fixup/SDK/normalized-src/full-PATH deltas, fileset-src vs checkout
+equivalence, and $out layout stay open. No Nix byte-identity/deriver
+claim. Same compiler/source semantics remain to be tested. Protected
+tests unchanged (existing GHC_JVM_FRONTEND override; zero test edits).
+
+Post-adoption file allowlist (governor-owned): Makefile add-only
+`frontend-standalone` target hunk ONLY; no new or edited REPOSITORY
+helper/test files. The governor-owned packet-only configuration,
+sandbox profile, bounded observer, and narrow checks under the prior
+adopted prerequisite remain authorized and required. Ownership:
+governor (goal text), Muse (sole Make + profile + packet owner), root
+(source acceptance, freeze, admission, ENTRY).
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
