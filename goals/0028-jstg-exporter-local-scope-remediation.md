@@ -518,6 +518,40 @@ permission; proposal text alone grants nothing.
   of a separate `-B` recipe correction and its own scope; that
   correction needs its own review, goal revision, and ENTRY.
 
+## Topdir probe PASS record and ONE build3 scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any source adoption, build3
+run, or run permission; proposal text alone grants nothing.
+
+- Metadata probe (`hello-h1-ghc-info-probe-20261003`, argv pinned ghc
+  + joined `-B<oracle>/lib` + `--info`): PASS (95 settings pairs,
+  LibDir `<oracle>/lib`, project version 9.14, 0.483399s, stdout
+  3705B, stderr 0B, exit 0, driver CLEAN, `client_cleanup` true,
+  group gone), lease released. Joined `-B` bypasses the startup
+  `realpath(3)` failure in this exact profile/env/driver. Limits
+  carried: no compiler workload proven; denied component untraced.
+- Counts preserved, never rewritten: standalone build launches 2
+  (both consumed, retry 0); metadata probe launches 1 (GREEN);
+  frontend compilations 0. This record consumes no build.
+- Exactly ONE one-argument source adoption is authorized: in one
+  isolated writer worktree on parent `a1ab33b0`, add the joined
+  `-B"$(STANDALONE_ORACLE)/lib"` argument to the pinned GHC recipe
+  (`cd -P` and every other byte/flag/target preserved; expected
+  Makefile sha `2b01dfe3`), committed with the exact human author
+  and independently reviewed before use. No other source change.
+- Exactly ONE third build (`hello-h1-standalone-build3-20261003`)
+  is authorized ONLY after the reviewed/adopted exact correction
+  AND a fresh ENTRY (staged adopted Makefile via `make -f`, source
+  cwd/scripts frozen impl136). Caps unchanged: 1080s work, 120s
+  cleanup, 1200s hard, quiet 600s, process ceiling 24, log ceiling
+  64MiB, compiler jobs 1, host CPU <= 4, retry 0. Failure/unknown
+  => STOP with no further launch; a new explicit scope decision
+  is required. No silent reuse of any consumed conditional build.
+- The original nine-method scope suite remains owed after a build
+  success; no test/oracle/source-pin/acceptance-criteria changes,
+  no export/gate grant, in this scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
