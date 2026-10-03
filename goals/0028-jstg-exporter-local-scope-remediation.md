@@ -746,6 +746,39 @@ needs its own scope adoption plus a fresh ENTRY.
   success; no test/oracle/source-pin/acceptance-criteria changes,
   no export/gate grant, in this scope.
 
+## Build4 resource-gap record and scope-suite input qualification
+
+This prospective qualification requires independent delta review and
+an explicit separate governor goal commit BEFORE suite ENTRY. It
+changes no resource cap, protected oracle or final acceptance criterion.
+
+- Build4 was warning-free and installed exact linked bytes: binary
+  SHA-256 `830f1a5cf992ac09a87cc66704d3f94169e93b255438e7ce8f9bee4a9d0ce63e`,
+  156435200B, regular owned0755. Driver CLEAN23.549343s, cleanup true,
+  group gone, lease released. Exact functional/evidence record:
+  `coord/verdicts/HELLO-H1-BUILD4-ACTUAL-ROOT-20261003.json`, SHA-256
+  `bdcf898bb994ab658abd797df64f16554f6a94574a81638a7c71df5eb8d5ca21`.
+- Root missed the live RSS sample window. Build4 peak RSS is UNKNOWN;
+  the first sample was after exit. No historical memory-cap absence,
+  OOM cause, resource-completion or performance claim follows. Keep
+  this incident and all raw evidence. No compiler repeat is granted.
+- Qualify ONLY this exact build4 binary as a correctness input for
+  the already scoped ONE original nine-method scope6 suite. For that
+  run ONLY, the earlier full-build-evidence prerequisite may carry
+  this explicit historical RSS gap; every other source/binary/log/
+  cleanup/staging binding and fresh admission prerequisite remains.
+  No other retained binary, run, retry, export or gate is authorized.
+- Root must start bounded owned-group RSS samples immediately with
+  the next execution, preserve timestamps/gaps/UNKNOWNs and report
+  sampled peak honestly. Existing ownership guards, 480/60/600s,
+  process8, logs64MiB, TMP512MiB and all host caps stay unchanged.
+  Stop/diagnose any observed hard-cap breach through existing owned
+  cancellation only; never control unrelated project processes.
+- Final Goal0028 resource qualification, incident closure, acceptance
+  evidence and completion remain OPEN. This exception permits the
+  named correctness validation only; it grants no compatibility,
+  release, broad completeness, integration or push claim.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
