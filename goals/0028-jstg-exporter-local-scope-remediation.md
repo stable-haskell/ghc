@@ -806,6 +806,51 @@ permission; proposal text alone grants nothing.
   scope decision is required. No wider export/closure/completion
   grants, no compatibility/release claim in this scope.
 
+## AC4 parent reference source, build, and paired exports (proposal)
+
+Operative prerequisite: explicit operator approval AND separately
+committed governor goal revisions BEFORE any reference commit,
+parent build, or paired export; proposal text alone grants nothing.
+Existing scope7 PASS (`bf17a756`) is carried by exact bindings only.
+
+- Exactly ONE reference-source adoption is authorized, separately:
+  in the existing third worktree under a NEW branch based on
+  `aeffd14c`, replace ONLY `frontend/.../Export.hs` with the exact
+  candidate bytes (sha `f77a2f72`, blob `510191c1`; S1-parent plus
+  warning-only fixes; expected tree `f4dcf832`), committed with the
+  exact human author and independently reviewed before use. Old
+  branch/commit/binary evidence preserved; no fourth worktree.
+- Exactly ONE parent reference build
+  (`hello-h1-ac4-parent-build-20261003`, retry 0) is authorized ONLY
+  after the adopted reference source AND a fresh ENTRY (staged
+  Makefile `a17de3e8`, read-only candidate tree, scripts frozen
+  impl136). Caps: 1080s work, 120s cleanup, 1200s hard, quiet 600s,
+  process ceiling 24, log ceiling 64MiB, compiler jobs 1, host CPU
+  <= 4. Immediate owned-group RSS sampling from launch (the
+  reviewed sampler is an ENTRY blocker). Success requires
+  warning-free compile+link, exact linked/installed regular owned
+  0755 bytes, raw logs, driver CLEAN, fresh group gone; the new
+  binary sha is UNKNOWN until built (no fabricated pin).
+  Failure/unknown => STOP with no further launch.
+- Paired three-module exports run as an EXPLICIT revision of the
+  one-lease wording: TWO serial leases (`parent3`, then `tip3`),
+  each <=180s with 45s per export, one heavy at a time, total
+  count 6 (6x45=270 exceeds one 180s lease; this revision, not
+  silence, resolves it). Same absolute paths/env/flags/packageDB
+  both sides; only the binary differs; parent outputs preserved
+  before owned-active scratch reset. No full208/wider production.
+- Comparator: hash six, `cmp` + per-binding JSON diff + CURRENT
+  validator counts both sides (parent measured, never imported);
+  ONLY scope-identity deltas pass, else STOP. A 2-call parent
+  causal probe (RED repro + GREEN control, frozen fixtures) runs
+  under its own bounded lease; the 9-suite is never demanded GREEN
+  on parent and no test is modified.
+- Build4 peak-UNKNOWN needs explicit governor resolution for AC4
+  data (input-only extension proposed; scope7 161MiB sample is not
+  build-peak proof). Full Goal28 resource qualification and final
+  acceptance stay OPEN with unweakened criteria. No completion
+  waiver, no compatibility/release claim in this scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
