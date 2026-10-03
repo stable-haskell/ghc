@@ -634,6 +634,69 @@ source repair, compiler run, build4, frontend run, export, or push.
   Separate review/authority/adoption/fresh admission/ENTRY required;
   PASS supports preparation of a separate repair and build scope.
 
+## Corrected scope-suite execution scope v6 (proposal)
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any scope-suite run or run
+permission; proposal text alone grants nothing. Missing accepted
+warning-free build binary or full build evidence => no ENTRY.
+
+- Exactly ONE original nine-method scope-suite run
+  (`hello-h1-scope-suite-20261003`, tag `scope6-20261003T124458Z`,
+  frozen test, EXACT 9 method IDs, exactly two exports x nine
+  modules, TIMEOUT 120s each, `-O1`/argv/cwd/text/capture
+  preserved, retry 0) is authorized. Caps unchanged: 480s work,
+  60s cleanup, 600s hard, quiet 120s with 60s wrapper-liveness
+  heartbeat, process ceiling 8, log ceiling 64MiB, run-tmp disk
+  ceiling 512MiB. Old criteria unchanged.
+- v6 seams (packet-only, module-local; unaccepted v2/v3/v4/v5
+  superseded): v5 lifecycle (private-KI fatal, spawn inside
+  protected region, retention prereqs, rewrite/unlink/accept
+  fatal, genuine-KI tee-then-reraise) PLUS retention lifetime
+  repair: the pinned TemporaryDirectory GC/atexit deleter is
+  detached at creation (pinned CPython 3.12.14 `_finalizer`
+  attribute seam, documented; unsupported seam fails closed),
+  so failed retention and pre-cleanup exporter failures
+  preserve bytes through wrapper GC and interpreter exit
+  (root RED 20261003T123631Z closed); successful MOVE
+  unchanged. Staging binds the v6 shim file by exact sha
+  (never an older version).
+- Binary stays TO-BE-BOUND to a future warning-free reviewed
+  build result; no retained binary used live. No extra compiler/
+  export/gate/3doc/full-Hello/other-family permission. Any
+  nonPASS/unknown/unclean outcome => STOP, no source fix, no
+  expansion; a new explicit scope decision is required.
+
+- This scope binds the exact packet, config, shim, original test,
+  procgroup, harness, profile, environment, driver/observer and pinned
+  lifetime seam through the following immutable contract record:
+  `/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-SCOPE6-CONTRACT-DELTA-20261003T125642Z/ROOT-SCOPE6-SCOPE-CONTRACT.json`
+  SHA-256 `2e955dfc9038abb707cd8a0f54b6f935105f5858eaef38783c53454c134ec60c`.
+- Explicit capture deviation: only this test module receives the
+  same-signature procgroup proxy; frontend subprocesses inherit the
+  outer leased process group (no new session or numeric group signal).
+  Preserve original argv/cwd/text/capture/120s timeout and sanitize
+  its child environment; reinsert only the trusted staged frontend
+  path after sanitization. Trusted pinned-procgroup bootstrap stays
+  explicit. Capture raw bytes, tee once before outcome acceptance;
+  all setup/capture/retention faults abort the suite, and the outer
+  lease reaps owned members. Genuine KeyboardInterrupt stays genuine.
+- Explicit retention deviation: only this test module receives the
+  TemporaryDirectory proxy. Same-filesystem owned-root MOVE retains
+  complete source trees, never copies through symlinks; detach the
+  exact pinned GC/atexit cleanup finalizer at creation. Preserve all
+  failed output in the run TMPDIR. Original assertions and validator,
+  fixtures, flags, expected results and method IDs stay byte-identical.
+- Explicit profile extension: R6 prefix rebasing plus ONLY three
+  process-exec literals: exact staged frontend-under-test and pinned
+  python3/python3.12 aliases named in the contract. No directory exec,
+  network, mach, sysctl, metadata or other permission is added.
+- Caller acceptance joins unchanged nine-method unittest PASS with
+  exact tag, seam engagement (two exports and two moved tempdirs),
+  four complete evidence slots, CLEAN driver/client cleanup/groupgone
+  and actual caps. A heartbeat proves wrapper liveness only. Historic
+  config OOM wording is unverified; allocation cause remains UNKNOWN.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
