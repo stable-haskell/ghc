@@ -919,3 +919,23 @@ lease; proposal text alone grants nothing.
 - **Target-defined behavior introduced:** pending
 - **Remaining uncertainty:** pending (notably: raw Unique-equality mechanism stays inference)
 - **Next permitted goal:** pending
+
+## Causal2b PATH-repair replacement lease
+
+Retains the failed causal2 record (1 frontend call, 0 docs, control
+NOTRUN, preserved a4e906d8): clang posix_spawnp permission-denied under
+PATH=/usr/bin:/bin resolving non-allowlisted host clang. Static
+diagnosis only; attempted image untraced, cause unverified.
+Authorizes ONE named replacement lease hello-h1-ac4-causal2b-20261003
+AFTER reviewed/tested PATH packet, independently reviewed goal
+adoption, and fresh admission/cleanup. Bounds: 2 calls max, 45s/call,
+180 hard, 150 work/25 cleanup, quiet 60s, 4 processes, 16MiB logs,
+retry 0. ENV-only repair: PATH := exact accepted scope7 PATH in
+causal2b/parent3/tip3; parent3/tip3 keep same shared absolute paths,
+env, calls. Static negative old-lookup plus positive pinned-lookup
+guards required before any attempt. Other SDK/NIX_CC differences
+UNKNOWN; no speculative ENV or widened process-exec grants.
+Failure/unknown => STOP/new scope; no broad capture, qualifier, or
+oracle-threshold changes. Resource peak/sampling gap/final criteria
+OPEN; no Goal 0013/0027 activation. Falsifiable env-only correction;
+success unproven.
