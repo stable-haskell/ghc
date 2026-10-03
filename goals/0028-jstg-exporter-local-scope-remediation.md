@@ -574,6 +574,35 @@ warning flag is granted, now or by outcome.
   nothing else: a future reviewed compile verifies silence; any
   new warning/failure => STOP with a new explicit scope decision.
 
+## Build3 install failure and copy-probe diagnostic scope
+
+Operative prerequisite: explicit operator approval AND a separately
+committed governor goal revision BEFORE any probe run or run
+permission; proposal text alone grants nothing.
+
+- Build3 compiled/linked the frontend (156434800B linked binary,
+  mode 0755, preserved) then FAILED at `install -m 755` with
+  `install: memory exhausted` (destination left 0B mode 0600);
+  the 3 source warnings are separately corrected and adopted.
+  Underlying install cause UNKNOWN (aligned allocation/data
+  fallback candidate noted in pinned coreutils source; no denied
+  syscall/host OOM attribution).
+- Exactly ONE 6-case tiny copy diagnostic
+  (`hello-h1-install-copy-probe-20261003`: install755,
+  preserve755, no_reflink755, normalize700, overwrite600,
+  missing_source; two identical 262144B fixtures modes 755+700
+  plus a preexisting mode-600 destination file; 25s work + 5s
+  cleanup = 30s hard, quiet 10s, process ceiling 4, log ceiling
+  1MiB, tmp ceiling 8MiB, retry 0; accepted R3 driver/observer
+  unchanged; R6 profile prefix-only, no capabilities added) is
+  authorized. Original installer/no_reflink statuses are recorded
+  honestly without assuming failure or inferring cause; candidate
+  success requires pinned-byte 0755 outputs and missing-source
+  nonzero status with absent destination. Failure/unknown => STOP.
+- No compiler/frontend/large-copy/build4/export grant of any
+  kind. This diagnostic adopts no source and authorizes no build;
+  any follow-up needs its own review, scope, and ENTRY.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
