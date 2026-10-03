@@ -603,6 +603,37 @@ permission; proposal text alone grants nothing.
   kind. This diagnostic adopts no source and authorizes no build;
   any follow-up needs its own review, scope, and ENTRY.
 
+## Corrected bounded install/copy diagnostic 2 scope
+
+Standing operator approval requires an exact reviewed scope and a
+separate governor goal commit before ENTRY. This record grants no
+source repair, compiler run, build4, frontend run, export, or push.
+
+- Diagnostic 1 consumed one attempt: driver CLEAN, 0.668473s,
+  group gone, lease RELEASED_FAILED. Fresh cp-p and mode-700
+  normalization passed. Existing mode-600 overwrite and forced
+  data copy failed with memory exhausted. The install case used
+  unsupported multicall name install and DID NOT exercise install;
+  preserve this preparation error and all failed evidence.
+- Exact pinned coreutils.c maps argv0 install to ginstall before
+  option parsing; diagnostic 2 uses the pinned install symlink.
+  cp --remove-destination -p plus pinned chmod755 is a candidate
+  for owned private destinations only. Allocation cause UNKNOWN.
+- Authorize exactly ONE new corrected seven-case diagnostic:
+  hello-h1-install-copy2-probe-20261003; install755, fresh755,
+  normalize700, overwrite600, overwrite755, missing_fresh,
+  missing_existing. Two identical 262144B fixtures modes755/700,
+  OLD destinations600/755, KEEP sentinel755 for missing_existing.
+  Caps unchanged:25s work+5s cleanup=30s hard, quiet10s,
+  process4, logs1MiB, TMP8MiB, retry0. R3 driver/observer unchanged;
+  R6 prefix-only, same child environment keys, no permissions added.
+- Record installer status honestly. All four positive candidate
+  cases require exit0, exact pinned bytes, regular owned0755 outputs.
+  Both missing-source cases require nonzero; fresh output absent,
+  existing KEEP bytes and0755 retained. Unknown/failure => STOP.
+  Separate review/authority/adoption/fresh admission/ENTRY required;
+  PASS supports preparation of a separate repair and build scope.
+
 ## Escalation and stop conditions
 
 - Any protected-surface byte change: stop, report, no silent fix.
