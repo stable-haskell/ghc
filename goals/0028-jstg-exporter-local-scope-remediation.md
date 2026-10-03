@@ -1024,3 +1024,25 @@ from the specific denied-operation hypothesis, which stays
 UNKNOWN. All S2/single-build/gate/resource/protected holds,
 criteria, consumed attempts, and blocked goals unchanged.
 Historical build4 UNKNOWN/parent UNMET retained.
+
+## S1-R5 v1-top bootstrap correction + conditional metadata
+
+This addition authorizes ONLY after root authority and per-phase
+frozen packets with fresh ENTRY receipts: ONE replacement startup
+control + at most ONE conditional metadata query. R4 controls
+consumed: old baseline -6 dyld failure qualified and carried
+(no rerun); R4 corrected profile failed native compilation
+(unbound unix-socket under version 3, exit 65); conditional
+meta NOT attempted. This scope permits ONE replacement startup
+control (20s: 10/10) with the R5 profile (version-1 top +
+installed dyld-support.sb import + 77 exact map literals;
+unix-socket rule retained bound), expected SUCCESS exit 0,
+then ONE conditional metadata query (300s: 240/60) ONLY if
+carried baseline failure stands and the replacement control
+succeeds with fresh cleanup; total 320s, quiet/16proc/8MiB,
+CPU<=4, offline, ENTRY-only, no heavy gate lease, no retries.
+Package observation stays distinguished from specific-denial
+hypothesis (UNKNOWN). All S2/single-build/gate/resource/
+protected holds, criteria, consumed attempts, and blocked
+goals unchanged. Historical build4 UNKNOWN/parent UNMET
+retained.
