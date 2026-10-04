@@ -1181,3 +1181,12 @@ repeats/retries. F1 motivated by consumed E2R denial
 of /Users/angerman. E1 never rerun; E3 held out.
 Not a waiver; no broader grant. Run only after
 review, adopted revision, frozen contract, ENTRY.
+Known-red reconciliation (operator rule e1afb09a):
+ONLY W03 env red (+ tag-fixable review red) may
+be QUALIFIED with marker evidence; markers kept;
+W03 WP after Hello. Record actual nonzero, never
+overall PASS/completion; AC6 + full check/ready
+still required; AC1-7/carry/holds unchanged.
+Amendment: retained mandatory tail may run after
+sole-known-red classification, same ONE lease,
+frozen bindings, no other failure. No ENTRY now.
