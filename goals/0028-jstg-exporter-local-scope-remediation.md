@@ -1171,3 +1171,13 @@ opening denial; no subpath/ancestor/tracing/GC change. E1
 carried by binding (no repeat); E2 consumed; E3
 held, not included. Review, authority, fresh ENTRY
 and supervised profile compilation are required.
+E2-ANCESTOR family: at most 7 prospective one-fix
+attempts (F1..F7) for exact-literal directory-read
+denials along staged ancestors, one distinct frozen
+profile each, 90 hard each, total <=630/420, fresh
+ENTRY+lease each, prior success stops family, exact
+next-literal denial activates next, else STOP, zero
+repeats/retries. F1 motivated by consumed E2R denial
+of /Users/angerman. E1 never rerun; E3 held out.
+Not a waiver; no broader grant. Run only after
+review, adopted revision, frozen contract, ENTRY.
