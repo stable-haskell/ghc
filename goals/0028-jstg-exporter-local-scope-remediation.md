@@ -1204,3 +1204,69 @@ No dependent parallel writer may use this seam before its reviewed interface fre
 Integration acceptance requires passing narrow checks and independent delta review.
 Actual compiler, Nix realization, export, full gate, production ENTRY, runtime
 readiness and landing remain separate scopes. No push. Muse remains sole integrator.
+
+## Functional-first Hello producer scope and ordering revision — 2026-10-04
+
+Operative only after independent review, root acceptance and Muse's separate
+goal/plan adoption commit. Operator priority is recorded durably in
+`docs/research/OPERATOR-DECISIONS-2026-09-22.md` (2026-10-04 addition).
+
+For this named supplemental producer scope only, the bulk-207/full-library
+non-goals at lines 86-89, Resource budget's "No bulk export" restriction,
+and target-recipe wider-production STOP at lines 169-171 no longer prohibit
+preparation of the exact Hello closure or its
+separately reviewed bounded diagnostic export. This is not general library
+completeness, the Goal 0025 X0 fix, numeric dispatch, or activation of Goals
+0013/0027. Existing AC1-AC7 and the completion definition are unchanged.
+
+Ordering is explicit: the diagnostic direct producer/Hello-closure work may
+precede Goal 0028's integration check/ready and Nix packaging qualification,
+using the accepted producer/source/AC4 evidence on its exact unchanged
+bindings. This supersedes prior post-Goal-0028-only closure ordering solely for
+these diagnostics. It grants no landing, goal completion, production runtime
+implementation or release claim. The frontend-reuse Make/helper prototype is
+not a prerequisite of a direct route that does not execute or depend on it.
+All applicable unresolved findings in the selected route still block entry.
+
+Muse owns one producer lane, its exact corpus/recipe preparation and owned
+outputs. Root owns scope acceptance, independent verdicts, interface freeze
+and run-specific ENTRY. No dependent parallel writer across an unfrozen seam.
+Preparation is read-only/source-manifest work; no exporter, validator, ABI,
+oracle, runtime, accepted ADR, shared inventory or manifest edits are granted.
+If a genuine new producer defect appears, preserve its failing input and
+prepare the smallest separately scoped repair plus regression/adjacent tests.
+
+Before any diagnostic export, freeze and independently review: exact producer
+binary bytes/source tree; pinned native oracle/tool/profile dependencies; the
+chosen Hello source and stdout expectation; complete per-file library and
+generated inputs (including generated HSC/Prim where required); package DBs,
+compiler argv and source-role inventory; expected output/module set; existing
+unchanged validators; owned physical staging/output roots; sanitized env;
+disabled network and strict filesystem profile; lifecycle owner, current
+process/lease/host admission, wall/quiet/process/CPU/RSS/disk/log caps and
+bounded cleanup. Package interfaces alone do not prove source exports. The
+retained full208 capture is an immutable reference, not its own oracle or a
+complete source manifest. Distinct Hello programs must not be conflated.
+
+The accepted standalone pinned-GHC alternative is available without repairing
+the custom Nix-client sandbox/admission path. Reuse a retained executable only
+after current exact bindings and route controls are accepted; source equality
+or a historical binary hint alone is insufficient. Historical UNKNOWN/UNMET
+resource evidence remains honestly unqualified. A new compile is not automatic:
+any source mismatch or missing compile prerequisite requires a separately
+reviewed prospective compiler attempt, never an old-attempt reset or repeat of
+unchanged accepted suites. No Nix byte-identity, deriver or packaging claim.
+
+No run, retry or cap increase is granted by adoption. The existing export
+envelope (180 seconds total, 45 seconds per export), host hard caps, one heavy
+slot and lease rules remain. A larger closure execution envelope requires an
+explicit prospectively reviewed goal budget revision before execution. Every
+actual job still needs its frozen run packet and fresh ENTRY; failure or
+cleanup uncertainty stops that job with preserved evidence and no auto-retry.
+
+Keep protected Nix artifact/deriver/oracle-reference tests unchanged as
+packaging qualification. Record their actual failures or outstanding status.
+AC6, full check/ready, required review events and the exact known-red rule
+remain owed at integration; no blanket PASS, packaging PASS or goal completion
+is conferred by a successful diagnostic. Keep Nix repair secondary unless the
+next functional milestone has a named concrete technical Nix dependency.

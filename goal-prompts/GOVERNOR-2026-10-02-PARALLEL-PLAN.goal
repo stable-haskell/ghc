@@ -197,3 +197,36 @@ worktree/bootstrap time explicitly; do not compare a warming run with a settled
 run. Use marginal event counts between samples, not cumulative counts as rates.
 Baseline and follow-up use the same event definitions. More lanes are a
 throughput hypothesis until these measurements support it.
+
+## 8. Functional-first Hello ordering — operator 2026-10-04
+
+Durable decision: `docs/research/OPERATOR-DECISIONS-2026-09-22.md`,
+2026-10-04 addition. Effective on separate reviewed goal/plan adoption.
+Prioritize full Hello closure export, production runtime startup/compiled
+Haskell event-manager behavior, then actual Hello stdout. Nix-provisioned
+pinned tools remain required; custom Nix-client admission repair and Nix
+packaging are secondary unless an exact functional dependency is named.
+
+H1 first prepares the coherent Hello source/generated-input/package-DB/argv/
+output manifest and a bounded direct producer route. The Goal 0028 supplemental
+scope explicitly permits these diagnostics before its integration/packaging
+completion; unchanged accepted producer/source/AC4 evidence carries by exact
+bindings. No old binary hint or historical UNKNOWN/UNMET resource observation
+is current qualification. No export/run/retry/cap increase without the
+separately frozen reviewed packet and fresh ENTRY. The reuse-helper/Make
+prototype does not block a direct route that does not depend on it.
+
+Muse owns H1 producer work and integration; root owns independent acceptance,
+freeze and run-specific ENTRY. H2 scheduler/event-manager and H3 device/buffer
+work proceed only within their existing contract/ordering/scope holds. Numeric
+research remains secondary and numeric implementation remains held. Goals
+0013/0027 stay blocked. Frozen batch5c is untouched; one leased integration
+gate, required reviews and all host/cap/protected-surface rules remain.
+
+Report functional milestones, their concrete blockers and existing phase
+timing. Carry accepted unchanged evidence; independently review the complete
+changed delta and affected assumptions. Do not repeat successful broad suites
+on identical inputs without a specific reason or expand general supervision/
+dashboards on this path. Preserve packaging failures and protected Nix tests
+without spoofing provenance or changing expected results. No push; Bendano
+is independent.

@@ -88,3 +88,25 @@ groundwork research. Deliverables are tracked under `docs/research/`:
 
 These are research and proposals (AGENTS.md rule 6: evidence to review, never
 authority). Act on them through the normal goal machinery.
+
+## Current operator priority and Hello restart pointer — 2026-10-04
+
+Read the 2026-10-04 addition in
+`docs/research/OPERATOR-DECISIONS-2026-09-22.md` before choosing the next task:
+get jvm-ghc working first; Nix repair is secondary unless the next observable
+functional milestone has a concrete Nix dependency. The active ordering is
+`goal-prompts/GOVERNOR-2026-10-02-PARALLEL-PLAN.goal` section 8 and Goal 0028's
+functional-first producer scope/order revision. They do not waive qualification.
+
+Next functional milestone: full Hello closure exported. Owner: Muse, H1
+producer lane / sole integrator. Blocker: coherent exact source/generated-
+input/package-DB/argv/output bindings plus a reviewed bounded direct route and
+fresh admission. Then production runtime startup/compiled Haskell event-manager
+behavior and actual Hello stdout. Keep packaging failures visible, tests and
+oracles protected, and the leased integration gate/review/resource rules.
+No push; Bendano remains independent.
+
+The current detailed dirty-source/task checkpoint is the project coordination
+handoff `../jvm-ghc-gates/coord/notes/MUSE-RESTART-HANDOFF-20261004.json`; mutable
+status there is not a substitute for this durable decision. Verify live state
+and bindings after restart; never carry dynamic admission as cached authority.

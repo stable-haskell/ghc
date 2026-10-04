@@ -48,3 +48,38 @@ Record of decisions made by the operator on 2026-09-22. Source:
   acceptance criterion beyond what is listed here, a new architectural fork, a
   stop condition, a resource hard-cap breach, or anything that would weaken a test
   or an oracle.
+
+## Operator priority — 2026-10-04
+
+The operator explicitly directed the actual main thread and requested this
+durable project note: "The goal is to get jvm-ghc to work properly first, and
+fix potential nix issues maybe later. But that's at best a secondary goal.
+The primary goal is to get jvm-ghc working!"
+
+Prioritize observable milestones in order: full Hello closure exported; the
+production runtime startup and compiled Haskell event-manager path working;
+actual Hello stdout. Muse remains the sole integrator. Bendano is independent.
+No push. Keep Nix-provisioned pinned tools. Nix client sandbox/admission repair
+and packaging are secondary unless an exact next-milestone dependency makes
+them unavoidable. A reviewed bounded direct producer route may establish
+semantic evidence before packaging qualification, under the explicit Goal 0028
+scope/order revision and a separately frozen run packet.
+
+This priority is not a waiver: goals, freezes, independent reviews, protected
+tests/oracles, resource/retry caps and leased integration gates remain. Preserve
+Nix artifact, deriver and oracle-reference tests and report their real results;
+do not spoof provenance or declare packaging PASS. Carry accepted unchanged
+evidence by exact bindings and review the complete changed delta and affected
+assumptions. Do not repeat broad successful suites on identical inputs without
+a specific change, failure, required event or unresolved concern. Avoid general
+supervisor/dashboard expansion on the Hello critical path.
+
+Next milestone owner: Muse, H1 producer lane. Current blocking dependencies:
+a coherent exact Hello source/generated-input/package-DB/argv/output manifest
+and a reviewed bounded direct-run packet with fresh admission and owned
+cleanup. The retained full208 capture has no complete production lineage; the
+old binary and historical UNKNOWN/UNMET resource evidence do not establish
+current run qualification. No concrete Nix-client-repair dependency has been
+established for this direct semantic milestone. Goal 0028 completion and
+packaging qualification remain owed. See the active parallel plan and
+`GROK_HANDOFF.md` for the durable restart pointers.
