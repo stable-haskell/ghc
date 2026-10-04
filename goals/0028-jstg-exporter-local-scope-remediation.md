@@ -1136,3 +1136,17 @@ repeat, build/S2/gate/export/capture, criteria/protected/
 resource waiver. Source cause UNKNOWN (bad_alloc catch
 only). All holds and blocked goals unchanged. Historical
 build4 UNKNOWN/parent UNMET retained.
+R12 proposed ONE non-recursive derivation-show control
+(run hello-h1-s1r12-nonrecursive-20261004, phase meta-r12),
+exact R10 argv minus sole --recursive, R10-exact
+env10/profile/stage/caps/observer/supervision retained.
+Run only after independent packet+source review, root
+authority, and fresh ENTRY. Expected stdout JSON with
+version exactly 4 and derivations holding exactly one
+key: the requested top-level .drv basename
+(StorePath hash-name.drv, not a /nix/store path);
+exit 0, zero stderr/warnings, cleanup verified.
+Success means this bound single-drv path works; it does
+NOT locate the R10 cause nor prove the recursive stage
+responsible. STOP on any failure/warning, preserve
+evidence, no retry.
