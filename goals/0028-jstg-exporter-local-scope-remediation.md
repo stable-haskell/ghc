@@ -1270,3 +1270,40 @@ AC6, full check/ready, required review events and the exact known-red rule
 remain owed at integration; no blanket PASS, packaging PASS or goal completion
 is conferred by a successful diagnostic. Keep Nix repair secondary unless the
 next functional milestone has a named concrete technical Nix dependency.
+
+## Prospective one-job time-budget override: hello-h1-library3-20261005 (ADOPTED; no execution authority)
+
+Status: ADOPTED prospective goal revision, following independent
+review and root acceptance recorded in Muse's separate goal-adoption
+commit. Adoption grants no run, retry or cap activation. The named caps
+may be used only after an exact independently reviewed frozen run
+packet and fresh dynamic ENTRY for the named job below.
+
+For ONE named diagnostic job only, `hello-h1-library3-20261005`, the
+following time envelope prospectively overrides the export-lease caps
+(L228: lease 180s total, 45s per export), the export envelope
+(L1260-L1262: 180s total / 45s per export) and the packet-level quiet
+cap (30s, bound in the library2 run packet, not in goal text):
+
+- work 900s, quiet 180s, cleanup reserve 60s, final margin 2s,
+  hard 962s (= 900 + 60 + 2), outer 1020s (= timeout 1005s +
+  kill-after 15s; outer minus hard = 58s margin). Quiet is within work.
+  No automatic retry. No completion prediction: the 228-module
+  denominator and 2/228 library2 progress lines yield no estimate;
+  this is a bounded 15-minute observation window.
+
+Original failed attempts library1 and library2 are retained unchanged;
+this override resets no attempt, result or budget history. Failure,
+cleanup-ownership doubt or resource uncertainty stops the job with
+preserved evidence and no auto-retry.
+
+Unchanged: host hard caps (CPU 4 cores max and half logical max, RSS
+stop-new 80pct / hard 88pct / swap-thrash, job tmp 512MiB, worktree
+40GiB, all-tmp 100GiB, evidence 15GiB, 8 job / 24 host processes max,
+64MiB job log), network-disabled, owned filesystem, one heavy job,
+frozen b5c, protected tests/oracles, AC1-AC7, all other goals, runtime
+implementation, packaging and unfrozen interfaces.
+
+A new exact one-job expiring warning record must be adopted before the
+job; the library2 one-job record was consumed and is not retroextended.
+No general waiver.
