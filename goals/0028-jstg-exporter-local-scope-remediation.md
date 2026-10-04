@@ -1117,3 +1117,22 @@ HOLD. STOP on any failure, no retry; no version rerun,
 build/S2/gate/export/capture, criteria/protected/resource
 waiver. All holds and blocked goals unchanged. Historical
 build4 UNKNOWN/parent UNMET retained.
+
+## S1-R11 minimal null-eval control
+
+This addition authorizes ONLY after independent review, root
+authority, and a frozen packet with fresh dynamic ENTRY: ONE
+minimal evaluator control (90s: 60/30) running pinned nix
+--store <public daemon URI> eval --expr null --json with
+R10-exact env10/profile/stage/source/loader/observer (no new
+seam, permission, or GC knob). Expected exact stdout null
+newline, exit 0, zero warnings/stderr, fresh cleanup. Same
+bad_alloc failure falsifies project-flake/recursive-graph
+necessity; success qualifies minimal evaluator startup
+only. R10 full repro preserved unconsumed-by-this-scope;
+all prior attempts consumed, R4/R6 historical only. STOP
+on warnings/cleanup-fail/any failure, no retry; no meta
+repeat, build/S2/gate/export/capture, criteria/protected/
+resource waiver. Source cause UNKNOWN (bad_alloc catch
+only). All holds and blocked goals unchanged. Historical
+build4 UNKNOWN/parent UNMET retained.
