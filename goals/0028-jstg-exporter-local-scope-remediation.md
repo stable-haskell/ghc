@@ -1163,3 +1163,11 @@ REUSE state, no overwrite. Success proves only its
 bound path; all-pass does NOT locate R10/R12 cause.
 Diagnostic-only; prefix/ACs/holds unchanged. Run only
 after review, authority, and per-control ENTRY.
+E2R repair: ONE prospective file-parse attempt
+(run hello-h1-diag-e2r-20261004), same E2 argv/caps/
+env, profile + exactly one (allow file-read-data
+(literal /Users)) rule for the observed directory
+opening denial; no subpath/ancestor/tracing/GC change. E1
+carried by binding (no repeat); E2 consumed; E3
+held, not included. Review, authority, fresh ENTRY
+and supervised profile compilation are required.
