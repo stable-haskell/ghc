@@ -1150,3 +1150,16 @@ Success means this bound single-drv path works; it does
 NOT locate the R10 cause nor prove the recursive stage
 responsible. STOP on any failure/warning, preserve
 evidence, no retry.
+DIAG envelope: ONE pre-reviewed portfolio of exactly 3
+independent controls (diag-e1 store info; diag-e2 eval
+--file staged flake --apply attrNames; diag-e3 bounded
+length(genList) eval), each own frozen identity, fresh
+dynamic ENTRY + lease, prior success required, no retry.
+Order E1->E2->E3, STOP remaining on any stderr/warning/
+failure/cleanup uncertainty. Explicit caps per control:
+wall60/cleanup30/hard90/quiet30/proc16/log1MiB, total
+wall 270. Base 1c72 env10/profile/stage/observer kept;
+REUSE state, no overwrite. Success proves only its
+bound path; all-pass does NOT locate R10/R12 cause.
+Diagnostic-only; prefix/ACs/holds unchanged. Run only
+after review, authority, and per-control ENTRY.
