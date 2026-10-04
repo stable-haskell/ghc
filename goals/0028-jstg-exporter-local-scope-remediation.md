@@ -1190,3 +1190,17 @@ still required; AC1-7/carry/holds unchanged.
 Amendment: retained mandatory tail may run after
 sole-known-red classification, same ONE lease,
 frozen bindings, no other failure. No ENTRY now.
+Frontend-reuse bounded repair scope (effective after root acceptance and Muse adoption).
+Muse owns exactly the Makefile frontend seam, NEW scripts/frontend_reuse_check.py,
+and NEW tests/e2e/test_frontend_reuse_contract.py. Starting proposal is
+SOURCE-REGENERATED.diff 2d54af8c006ca7aeb31f35af4f3269e498654c879074bed49be108a3041885ef;
+it is unaccepted technical input, not an implementation or interface freeze.
+Permitted work: fix reviewed defects in those paths and establish meaningful
+failing-first, positive, negative and boundary MOCK tests under a separate
+root-bound run packet. Use a valid baseline, one changed condition and specific
+refusal evidence; missing-helper or unrelated refusal is not regression proof.
+Existing tests, oracles, AC1-7, known-red rules, caps and other lane holds remain.
+No dependent parallel writer may use this seam before its reviewed interface freeze.
+Integration acceptance requires passing narrow checks and independent delta review.
+Actual compiler, Nix realization, export, full gate, production ENTRY, runtime
+readiness and landing remain separate scopes. No push. Muse remains sole integrator.
