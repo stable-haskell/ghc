@@ -1,0 +1,199 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Parallel plan revision — 2026-10-02
+
+Status: REVIEWABLE PREPARATION, NOT DISPATCH AUTHORITY. Operator requested
+assessment and explicit scope/ownership preparation in the actual main thread.
+Muse remains sole integration governor; Codex owns independent verdicts. No
+push. Scope revision base: master 3a3b942a. Candidate inventory: batch5c
+a2d95d8fa66fc559842c068add0a273cd480c5d7. The old non-Hello HOLD is lifted only
+for these exact candidates AFTER adoption of this goal/plan revision and the
+reviewed family contract. All other non-Hello families remain held. R2 fixes
+only stale live-state prose and test-path mechanics; no new deadline, lease,
+or dispatch authority.
+
+## 1. Protected running batch and goal chain
+
+No writes to jvm-ghc-wt-batch5c, no numeric changes in batch5c, no second heavy
+gate. No run deadline or lease authority is conferred by this revision; prior
+lease/deadline prose is expired and removed. Private tails admission, source,
+preflight and lease state is governed separately by root and preserved
+immutable while active. Preserve incomplete/failed
+outputs; diagnose new failures before a reviewed retry. Landing needs the full
+receipt verdict. Goal 0013 is blocked on 0012; Goal 0027 stays blocked. Existing
+Goal 0024 AC1–7 and the Goal 0027 GR-1 a–d obligations are unchanged.
+
+## 2. Six lane allocation, conditional on host resources
+
+| Lane | Scope and immediate action | Implementation entry |
+|---|---|---|
+| H1 | Captured JSTG scope diagnosis; historical-validator control and smallest current-producer reproducer | Verified producer defect plus regression/adjacent control and independent repair review; no blind 207-doc re-export or V4.1 weakening |
+| H2 | Concrete scheduler/event-manager contract and Goal 0010 prerequisite revision | Reviewed scope revision and frozen ABI/call ownership protocol; compiled unpatched Haskell managers, explicit RTS scheduler/state; no Java replacement manager |
+| H3 | FD1, FD2 and EXPB follow-through, sequential within this lane | Each retained independent verdict closes; FD2 additionally needs the INV-RTS-004 monitor contract decision/inventory before integration; no DeviceWrite admission by READY alone |
+| N1 | Word bit operations: 34 scalar candidate rows | Adopted Goal 0024 revision, frozen family contract, exact bounded task manifest |
+| N2 | Integer carry/wide results and sized quotient/remainder: 15 rows | Same; freeze tuple-result and overflow/domain observations before execution |
+| N3 | Float/Double, including FMA: 53 rows in small sequential slices | Same; pinned native edge policy per sub-slice before observed results |
+
+H1 read-only diagnosis and H2 contract drafting may proceed in isolated
+worktrees, within host limits, whenever no heavy-resource slot is required. H1 frontend builds/re-export and H2
+code wait for the heavy-resource slot and their respective contract gates.
+H3 review uses targeted probes; implementation never overlaps a shared file.
+Numeric research/task preparation may proceed now; N1–N3 implementation remains
+held. If capacity drops, reduce numeric activity first and keep Hello diagnosis
+and review progressing. Six is a ceiling, not a required occupancy.
+
+## 3. Verified candidate boundary
+
+`0024-numeric-candidates-2026-10-02.json` is the exact row manifest. Root verified
+765 generated rows, 762 distinct external names, 400 implemented names and 362
+missing names. There are 365 unimplemented rows: 335 scalar and 30 unexpanded
+SIMD templates. Three SIMD rows reuse implemented scalar external names; use
+all-names minus implemented-names for the missing-name count. This inventory
+does not enumerate every concrete SIMD operation. N1+N2+N3 = 102 scalar rows.
+These counts are neither support nor speedup claims.
+
+Before dispatch, recheck the candidate manifest against the accepted source
+base and pinned table. Any changed source/profile or candidate set requires an
+explicit manifest revision and review. Do not silently broaden selection.
+
+## 4. Ownership and extension contract
+
+Shared single owner: governor (or ONE explicitly leased compiler integration
+WP at a time). Protected from all lane writers: Primops.java including Spec
+and registration, Codegen.java including dispatch/ABI, Admission.java,
+EmitterSupport.java, PrimopFamilySpi.java, CodegenCtx.java, ClassEmit/ClassLimits,
+runtime Loader/feature allowlists, Makefile, scripts/spec_gen.py,
+scripts/generate_primops.py, scripts/check_primops.py, primops/generated/**,
+primops/implemented-*, primops/baseline/**, primops/PIN.json, primops/vendor/**,
+target_defined.json, shared goldens/counts, MANIFEST.json, SHA256SUMS, goals/**,
+state/**, accepted ADRs, JSTG/schema and protected oracle/normalizer paths.
+
+Candidate lane allowlists (a task may narrow, never widen them implicitly):
+
+| Owner | Family/claim/helper | Tests and added source corpus |
+|---|---|---|
+| N1 | jvm/compiler/src/ghcjvm/compiler/WordBitFamily.java; primops/families/wordbits.json; new jvm/rts/src/ghcjvm/rts/WordBitOps.java if needed | jvm/compiler/test/ghcjvm/compiler/WordBitCheck.java; tests/primops/test_wordbits_lane.py; tests/primops/fixtures/numeric-wordbits/**; conformance/numeric-wordbits/** |
+| N2 | jvm/compiler/src/ghcjvm/compiler/WideArithmeticFamily.java; primops/families/arithwide.json; new jvm/rts/src/ghcjvm/rts/WideArithmeticOps.java if needed | jvm/compiler/test/ghcjvm/compiler/WideArithmeticCheck.java; tests/primops/test_arithwide_lane.py; tests/primops/fixtures/numeric-arithwide/**; conformance/numeric-arithwide/** |
+| N3 | jvm/compiler/src/ghcjvm/compiler/FloatMathFamily.java; primops/families/floatmath.json; new jvm/rts/src/ghcjvm/rts/FloatMathOps.java if needed | jvm/compiler/test/ghcjvm/compiler/FloatMathCheck.java; tests/primops/test_floatmath_lane.py; tests/primops/fixtures/numeric-floatmath/**; conformance/numeric-floatmath/** |
+
+Do not edit existing Int/Word/Sized/Float/DoubleFamily classes. New fixture and
+corpus sources do not permit changing expected results or normalizers. Oracle
+inputs/edge policy are separately owned and frozen before the implementation
+they judge; native observations are retained. New helper files are permitted
+only when needed; no additional library, native mechanism, shared state or SPI
+change without a separately reviewed decision.
+
+The existing SPI exposes emitter maps and handler/ownership/control sets keyed
+by external names. Claims use internal names from the pinned table. Initial
+numeric claims are scalar, nonparking plain emitters with codegen_owned=false,
+control_effect=false, parks=false, only where source semantics confirm this.
+Use the existing Spec lane/arity flattening and result order. Codegen/Spec union
+and helper packaging remain governor-owned. A writer submits a declarative
+wiring request; it cannot edit shared registration to make its local slice pass.
+The governor must first provide and freeze a reviewed, buildable lane test base
+and staging/registration recipe. Before exact-tip READY, that owner serially
+applies each lane's shared wiring on its isolated staging branch: family
+instantiation/registration, generated Spec rows, matching names/spec inventory,
+helper packaging and all affected generator/bijection checks. A writer may
+return source plus a wiring request as RETURNED-STAGING; that is not READY or an
+integration verdict. `putTestSpec` accepts only `__test_*` names and cannot by
+itself establish production-name admission/Codegen execution. Adding a family
+class alone can fail SG16-6; adding claims without matching shared wiring/counts
+can fail the generator/AR-6 checks. Do not weaken them or give lane writers shared
+file ownership. If a temporary lane-local overlay is chosen for narrow tests,
+its exact construction, production-name coverage and cleanup must be reviewed
+and frozen first; no provisional inventory becomes a compatibility claim.
+Unregistered production families cannot be reported READY merely because
+standalone emitter tests pass. The governor schedules staging work serially;
+writers never merge themselves and staging never changes the running batch5c.
+Before dispatch, the shared owner must demonstrate this recipe through real
+external-name Admission, Codegen and packaged-runtime execution, with SG16-6,
+emitted-versus-live Spec equality, AR-6 and baseline preservation unchanged.
+Retain positive and negative guards for missing declarations, missing
+registration and inventory skew; record exact narrow Make targets and the
+immutable recipe/base commit in each task. Standalone probes alone cannot
+satisfy this entry gate. Status of the demonstrated staging recipe: OWED;
+independent review required before dispatch.
+If the existing contract is insufficient, STOP; freeze the smallest reviewed
+extension plus positive/negative tests before dependent parallel writers start.
+Record the immutable contract/base commit in every task and READY record.
+
+## 5. Bounded sub-slices and semantic evidence
+
+N1: counts/clz/ctz (15), byte swap/reverse (9), deposit/extract (10), separately
+reviewed. Cover zero/all-ones, top bit, width masking, sparse/dense/empty masks
+and seeded native differential cases.
+N2: signed carry/overflow (4), unsigned wide/carry/division (5), sized divmod
+(6), separately reviewed. Cover signed/unsigned extrema, wrap/carry/borrow,
+high/low/flag tuple order, zero divisor and quotient overflow only under the
+pinned source's specified domain; native undefined cases do not become invented
+JVM semantics. Malformed tuple/result-lane cases must be refused.
+Freeze source-specific cases explicitly: timesInt2# result order is
+(isHighNeeded, high, low); mulIntMayOflo# permits a conservative nonzero flag;
+quotRemWord2# requires the source's high < divisor domain for a fitting quotient.
+N3: partition the exact 53 rows into min/max (4), conversions/decode (6), FMA (8),
+exp/log (8), sqrtFloat (1), trig (6), inverse trig (6), hyperbolic (6), inverse
+hyperbolic (6), and power (2). Sequential sub-slices remain with N3's one owner.
+Each
+task names exact rows and the frozen observation policy. Cover both signs of
+zero, subnormals, infinities, NaNs, halfway/range/domain edges and FMA cases that
+distinguish one fused rounding from multiply-plus-add. Native libm/JDK agreement
+is measured, not assumed. Any tolerance/NaN policy/target-defined classification
+is a separately reviewed decision made before that slice observes results;
+otherwise retain a precise refusal and report the blocked rows.
+Min/max selection for equal or NaN operands must follow the source's stated
+unspecified behavior rather than inventing one required bit pattern. FMA tests
+pin native compilation flags and prove single-rounding behavior. These source
+edge notes guide policy preparation; they do not establish a semantics verdict.
+
+Every row needs positive, boundary, negative/invalid-JSTG, verifier, emit/run
+and native differential evidence with inputs, compiler flags, outputs, toolchain
+hashes, seed and runtime configuration. Bugs need red-on-parent regression and
+adjacent positive/boundary coverage. Never weaken oracles/tests/thresholds.
+
+## 6. Dispatch, resource and integration gates
+
+1. Governor reviews/adopts the separately committed scope/ownership revision;
+   preserve all prior criteria. Update the live coordination HOLD explicitly.
+2. Fresh independent review of the family contract/extension and clean buildable
+   test base. Apply any freeze pins/required review event before dispatch.
+3. Per task: fresh context, isolated branch/worktree/BUILD_ROOT, exact base and
+   row list, disjoint lease/allowlist, protected denylist, sanitized environment,
+   named narrow Make targets and required report schema. No recursive spawning.
+4. A sub-slice starts with a 30-minute wall budget, 10-minute no-progress soft
+   incident and 20-minute hard no-progress stop. Each test process is separately
+   timed. Larger work is subdivided or given a prospectively reviewed budget,
+   never extended after a breach. Existing host/run hard caps remain.
+5. At most one heavy build/test/full gate machine-wide. Default maximum one
+   active numeric narrow compile/differential probe while any heavy gate/lease is active; otherwise
+   only source research/drafting. Governor measures project RSS/CPU/disk/process
+   growth first and schedules overlap; no stress/fuzz/native matrix alongside
+   any active heavy gate. Stop new work at 80% physical memory; hard stop at 88% or swap
+   thrashing. Full-gate scratch/TMPDIR remains outside the tested tree.
+6. Submit exact-tip READY/BLOCKED with entry/narrow command results, source diff,
+   hashes, generated-artifact/wiring request, red/green evidence, resources,
+   uncertainties and review returns. Independent verdict precedes integration.
+7. Governor serially assembles accepted slices, regenerates shared Spec/inventory
+   and goldens, refreshes manifests, checks baseline/bijections and complete
+   generated/native artifacts; then ONE leased full gate for that integration
+   batch. Never duplicate the full battery per primop. Acceptance requires all
+   existing goal and per-slice tests, cleanup and exact evidence; no push.
+
+## 7. Throughput instrumentation before dispatch
+
+Record append-only timestamped events in the established coordination store:
+slice_started, implementation_returned, review_started, review_returned,
+gate_queued, gate_acquired, gate_finished, slice_accepted, integrated. Include
+run/slice id, exact tip, candidate and accepted external-name sets, verdict and
+return reason, wall/CPU/RSS/process/disk/log counters and lease id. Add a
+documented root Make reporting target through the shared owner before numeric
+dispatch. Status of the event store and Make target: OWED; independent review
+required before dispatch. Do not change program performance or claim agent-count speedup.
+
+Report accepted DISTINCT primops and slices per elapsed hour over a named
+window, implementation/review durations, review-return counts, and gate queue
+wait (acquired minus queued). Deduplicate superseded/returned tips. Separate
+acceptance from integration. Compare the same lifecycle stages and report new
+worktree/bootstrap time explicitly; do not compare a warming run with a settled
+run. Use marginal event counts between samples, not cumulative counts as rates.
+Baseline and follow-up use the same event definitions. More lanes are a
+throughput hypothesis until these measurements support it.

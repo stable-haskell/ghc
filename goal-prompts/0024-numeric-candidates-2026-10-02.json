@@ -1,0 +1,1935 @@
+{
+  "schema_version": 1,
+  "status": "planning candidates; no implementation or dispatch authorization",
+  "goal_id": "0024",
+  "inventory_tip": "a2d95d8fa66fc559842c068add0a273cd480c5d7",
+  "source_sha256": {
+    "primops/PIN.json": "b26b23a19ba00f859be1b3e57e4d5bd4195976396ebf0d9271572d80c0d6dd71",
+    "primops/vendor/primops.txt.pp": "8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a",
+    "primops/generated/table.jsonl": "d7d3dcc6a2aa6762fc2d3b97751af95299cc6029267ecb559cddb844d6640ec1",
+    "primops/implemented-names.txt": "27f62d32bd4b3b44370b6bb8671185de714df4343c8cf5ff472dab19caadd09a",
+    "scripts/generate_primops.py": "03fe9105a87bb5fa68f617a62ebff65de4d78a470f4c5a010000057b063b34f0"
+  },
+  "counts": {
+    "generated_rows": 765,
+    "distinct_external_names": 762,
+    "implemented_names": 400,
+    "missing_names": 362,
+    "unimplemented_rows": 365,
+    "unimplemented_scalar_rows": 335,
+    "unexpanded_simd_rows": 30,
+    "numeric_candidate_scalar_rows": 102
+  },
+  "lanes": {
+    "wordbits": [
+      {
+        "index": 220,
+        "internal_name": "PopCnt8Op",
+        "name": "popCnt8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 221,
+        "internal_name": "PopCnt16Op",
+        "name": "popCnt16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 222,
+        "internal_name": "PopCnt32Op",
+        "name": "popCnt32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 223,
+        "internal_name": "PopCnt64Op",
+        "name": "popCnt64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word#"
+      },
+      {
+        "index": 224,
+        "internal_name": "PopCntOp",
+        "name": "popCnt#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 225,
+        "internal_name": "Pdep8Op",
+        "name": "pdep8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 226,
+        "internal_name": "Pdep16Op",
+        "name": "pdep16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 227,
+        "internal_name": "Pdep32Op",
+        "name": "pdep32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 228,
+        "internal_name": "Pdep64Op",
+        "name": "pdep64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#",
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word64#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word64# -> Word64#"
+      },
+      {
+        "index": 229,
+        "internal_name": "PdepOp",
+        "name": "pdep#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 230,
+        "internal_name": "Pext8Op",
+        "name": "pext8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 231,
+        "internal_name": "Pext16Op",
+        "name": "pext16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 232,
+        "internal_name": "Pext32Op",
+        "name": "pext32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 233,
+        "internal_name": "Pext64Op",
+        "name": "pext64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#",
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word64#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word64# -> Word64#"
+      },
+      {
+        "index": 234,
+        "internal_name": "PextOp",
+        "name": "pext#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word#"
+      },
+      {
+        "index": 235,
+        "internal_name": "Clz8Op",
+        "name": "clz8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 236,
+        "internal_name": "Clz16Op",
+        "name": "clz16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 237,
+        "internal_name": "Clz32Op",
+        "name": "clz32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 238,
+        "internal_name": "Clz64Op",
+        "name": "clz64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word#"
+      },
+      {
+        "index": 239,
+        "internal_name": "ClzOp",
+        "name": "clz#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 240,
+        "internal_name": "Ctz8Op",
+        "name": "ctz8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 241,
+        "internal_name": "Ctz16Op",
+        "name": "ctz16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 242,
+        "internal_name": "Ctz32Op",
+        "name": "ctz32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 243,
+        "internal_name": "Ctz64Op",
+        "name": "ctz64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word#"
+      },
+      {
+        "index": 244,
+        "internal_name": "CtzOp",
+        "name": "ctz#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 245,
+        "internal_name": "BSwap16Op",
+        "name": "byteSwap16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 246,
+        "internal_name": "BSwap32Op",
+        "name": "byteSwap32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 247,
+        "internal_name": "BSwap64Op",
+        "name": "byteSwap64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word64#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word64#"
+      },
+      {
+        "index": 248,
+        "internal_name": "BSwapOp",
+        "name": "byteSwap#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 249,
+        "internal_name": "BRev8Op",
+        "name": "bitReverse8#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 250,
+        "internal_name": "BRev16Op",
+        "name": "bitReverse16#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 251,
+        "internal_name": "BRev32Op",
+        "name": "bitReverse32#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      },
+      {
+        "index": 252,
+        "internal_name": "BRev64Op",
+        "name": "bitReverse64#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word64#"
+        ],
+        "result_reps": [
+          "Word64#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word64# -> Word64#"
+      },
+      {
+        "index": 253,
+        "internal_name": "BRevOp",
+        "name": "bitReverse#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word#"
+      }
+    ],
+    "arithwide": [
+      {
+        "index": 16,
+        "internal_name": "Int8QuotRemOp",
+        "name": "quotRemInt8#",
+        "section": "Int8#",
+        "operand_reps": [
+          "Int8#",
+          "Int8#"
+        ],
+        "result_reps": [
+          "Int8#",
+          "Int8#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int8# -> Int8# -> (# Int8#, Int8# #)"
+      },
+      {
+        "index": 34,
+        "internal_name": "Word8QuotRemOp",
+        "name": "quotRemWord8#",
+        "section": "Word8#",
+        "operand_reps": [
+          "Word8#",
+          "Word8#"
+        ],
+        "result_reps": [
+          "Word8#",
+          "Word8#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word8# -> Word8# -> (# Word8#, Word8# #)"
+      },
+      {
+        "index": 56,
+        "internal_name": "Int16QuotRemOp",
+        "name": "quotRemInt16#",
+        "section": "Int16#",
+        "operand_reps": [
+          "Int16#",
+          "Int16#"
+        ],
+        "result_reps": [
+          "Int16#",
+          "Int16#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int16# -> Int16# -> (# Int16#, Int16# #)"
+      },
+      {
+        "index": 74,
+        "internal_name": "Word16QuotRemOp",
+        "name": "quotRemWord16#",
+        "section": "Word16#",
+        "operand_reps": [
+          "Word16#",
+          "Word16#"
+        ],
+        "result_reps": [
+          "Word16#",
+          "Word16#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word16# -> Word16# -> (# Word16#, Word16# #)"
+      },
+      {
+        "index": 96,
+        "internal_name": "Int32QuotRemOp",
+        "name": "quotRemInt32#",
+        "section": "Int32#",
+        "operand_reps": [
+          "Int32#",
+          "Int32#"
+        ],
+        "result_reps": [
+          "Int32#",
+          "Int32#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int32# -> Int32# -> (# Int32#, Int32# #)"
+      },
+      {
+        "index": 114,
+        "internal_name": "Word32QuotRemOp",
+        "name": "quotRemWord32#",
+        "section": "Word32#",
+        "operand_reps": [
+          "Word32#",
+          "Word32#"
+        ],
+        "result_reps": [
+          "Word32#",
+          "Word32#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word32# -> Word32# -> (# Word32#, Word32# #)"
+      },
+      {
+        "index": 169,
+        "internal_name": "IntMul2Op",
+        "name": "timesInt2#",
+        "section": "Int#",
+        "operand_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "result_reps": [
+          "Int#",
+          "Int#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int# -> Int# -> (# Int#, Int#, Int# #)"
+      },
+      {
+        "index": 170,
+        "internal_name": "IntMulMayOfloOp",
+        "name": "mulIntMayOflo#",
+        "section": "Int#",
+        "operand_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "result_reps": [
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int# -> Int# -> Int#"
+      },
+      {
+        "index": 179,
+        "internal_name": "IntAddCOp",
+        "name": "addIntC#",
+        "section": "Int#",
+        "operand_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "result_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int# -> Int# -> (# Int#, Int# #)"
+      },
+      {
+        "index": 180,
+        "internal_name": "IntSubCOp",
+        "name": "subIntC#",
+        "section": "Int#",
+        "operand_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "result_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Int# -> Int# -> (# Int#, Int# #)"
+      },
+      {
+        "index": 197,
+        "internal_name": "WordAddCOp",
+        "name": "addWordC#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> (# Word#, Int# #)"
+      },
+      {
+        "index": 198,
+        "internal_name": "WordSubCOp",
+        "name": "subWordC#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> (# Word#, Int# #)"
+      },
+      {
+        "index": 199,
+        "internal_name": "WordAdd2Op",
+        "name": "plusWord2#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> (# Word#, Word# #)"
+      },
+      {
+        "index": 202,
+        "internal_name": "WordMul2Op",
+        "name": "timesWord2#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> (# Word#, Word# #)"
+      },
+      {
+        "index": 206,
+        "internal_name": "WordQuotRem2Op",
+        "name": "quotRemWord2#",
+        "section": "Word#",
+        "operand_reps": [
+          "Word#",
+          "Word#",
+          "Word#"
+        ],
+        "result_reps": [
+          "Word#",
+          "Word#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Word# -> Word# -> Word# -> (# Word#, Word# #)"
+      }
+    ],
+    "floatmath": [
+      {
+        "index": 266,
+        "internal_name": "DoubleMinOp",
+        "name": "minDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double#"
+      },
+      {
+        "index": 267,
+        "internal_name": "DoubleMaxOp",
+        "name": "maxDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double#"
+      },
+      {
+        "index": 275,
+        "internal_name": "DoubleToFloatOp",
+        "name": "double2Float#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Float#"
+      },
+      {
+        "index": 276,
+        "internal_name": "DoubleExpOp",
+        "name": "expDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 277,
+        "internal_name": "DoubleExpM1Op",
+        "name": "expm1Double#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 278,
+        "internal_name": "DoubleLogOp",
+        "name": "logDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 279,
+        "internal_name": "DoubleLog1POp",
+        "name": "log1pDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 281,
+        "internal_name": "DoubleSinOp",
+        "name": "sinDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 282,
+        "internal_name": "DoubleCosOp",
+        "name": "cosDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 283,
+        "internal_name": "DoubleTanOp",
+        "name": "tanDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 284,
+        "internal_name": "DoubleAsinOp",
+        "name": "asinDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 285,
+        "internal_name": "DoubleAcosOp",
+        "name": "acosDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 286,
+        "internal_name": "DoubleAtanOp",
+        "name": "atanDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 287,
+        "internal_name": "DoubleSinhOp",
+        "name": "sinhDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 288,
+        "internal_name": "DoubleCoshOp",
+        "name": "coshDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 289,
+        "internal_name": "DoubleTanhOp",
+        "name": "tanhDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 290,
+        "internal_name": "DoubleAsinhOp",
+        "name": "asinhDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 291,
+        "internal_name": "DoubleAcoshOp",
+        "name": "acoshDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 292,
+        "internal_name": "DoubleAtanhOp",
+        "name": "atanhDouble#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double#"
+      },
+      {
+        "index": 293,
+        "internal_name": "DoublePowerOp",
+        "name": "**##",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double#"
+      },
+      {
+        "index": 294,
+        "internal_name": "DoubleDecode_2IntOp",
+        "name": "decodeDouble_2Int#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Int#",
+          "Word#",
+          "Word#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> (# Int#, Word#, Word#, Int# #)"
+      },
+      {
+        "index": 295,
+        "internal_name": "DoubleDecode_Int64Op",
+        "name": "decodeDouble_Int64#",
+        "section": "Double#",
+        "operand_reps": [
+          "Double#"
+        ],
+        "result_reps": [
+          "Int64#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> (# Int64#, Int# #)"
+      },
+      {
+        "index": 304,
+        "internal_name": "FloatMinOp",
+        "name": "minFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float#"
+      },
+      {
+        "index": 305,
+        "internal_name": "FloatMaxOp",
+        "name": "maxFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float#"
+      },
+      {
+        "index": 312,
+        "internal_name": "FloatToIntOp",
+        "name": "float2Int#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Int#"
+      },
+      {
+        "index": 313,
+        "internal_name": "FloatExpOp",
+        "name": "expFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 314,
+        "internal_name": "FloatExpM1Op",
+        "name": "expm1Float#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 315,
+        "internal_name": "FloatLogOp",
+        "name": "logFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 316,
+        "internal_name": "FloatLog1POp",
+        "name": "log1pFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 317,
+        "internal_name": "FloatSqrtOp",
+        "name": "sqrtFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 318,
+        "internal_name": "FloatSinOp",
+        "name": "sinFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 319,
+        "internal_name": "FloatCosOp",
+        "name": "cosFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 320,
+        "internal_name": "FloatTanOp",
+        "name": "tanFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 321,
+        "internal_name": "FloatAsinOp",
+        "name": "asinFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 322,
+        "internal_name": "FloatAcosOp",
+        "name": "acosFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "CanFail",
+        "can_fail": true,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 323,
+        "internal_name": "FloatAtanOp",
+        "name": "atanFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 324,
+        "internal_name": "FloatSinhOp",
+        "name": "sinhFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 325,
+        "internal_name": "FloatCoshOp",
+        "name": "coshFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 326,
+        "internal_name": "FloatTanhOp",
+        "name": "tanhFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 327,
+        "internal_name": "FloatAsinhOp",
+        "name": "asinhFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 328,
+        "internal_name": "FloatAcoshOp",
+        "name": "acoshFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 329,
+        "internal_name": "FloatAtanhOp",
+        "name": "atanhFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float#"
+      },
+      {
+        "index": 330,
+        "internal_name": "FloatPowerOp",
+        "name": "powerFloat#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float#"
+      },
+      {
+        "index": 331,
+        "internal_name": "FloatToDoubleOp",
+        "name": "float2Double#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Double#"
+      },
+      {
+        "index": 332,
+        "internal_name": "FloatDecode_IntOp",
+        "name": "decodeFloat_Int#",
+        "section": "Float#",
+        "operand_reps": [
+          "Float#"
+        ],
+        "result_reps": [
+          "Int#",
+          "Int#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> (# Int#, Int# #)"
+      },
+      {
+        "index": 335,
+        "internal_name": "FloatFMAdd",
+        "name": "fmaddFloat#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Float#",
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float# -> Float#"
+      },
+      {
+        "index": 336,
+        "internal_name": "FloatFMSub",
+        "name": "fmsubFloat#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Float#",
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float# -> Float#"
+      },
+      {
+        "index": 337,
+        "internal_name": "FloatFNMAdd",
+        "name": "fnmaddFloat#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Float#",
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float# -> Float#"
+      },
+      {
+        "index": 338,
+        "internal_name": "FloatFNMSub",
+        "name": "fnmsubFloat#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Float#",
+          "Float#",
+          "Float#"
+        ],
+        "result_reps": [
+          "Float#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Float# -> Float# -> Float# -> Float#"
+      },
+      {
+        "index": 339,
+        "internal_name": "DoubleFMAdd",
+        "name": "fmaddDouble#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Double#",
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double# -> Double#"
+      },
+      {
+        "index": 340,
+        "internal_name": "DoubleFMSub",
+        "name": "fmsubDouble#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Double#",
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double# -> Double#"
+      },
+      {
+        "index": 341,
+        "internal_name": "DoubleFNMAdd",
+        "name": "fnmaddDouble#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Double#",
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double# -> Double#"
+      },
+      {
+        "index": 342,
+        "internal_name": "DoubleFNMSub",
+        "name": "fnmsubDouble#",
+        "section": "Fused multiply-add operations",
+        "operand_reps": [
+          "Double#",
+          "Double#",
+          "Double#"
+        ],
+        "result_reps": [
+          "Double#"
+        ],
+        "effect_class": "NoEffect",
+        "can_fail": false,
+        "can_fail_warning": "",
+        "target_defined": false,
+        "vector": "[]",
+        "type_sig": "Double# -> Double# -> Double# -> Double#"
+      }
+    ]
+  }
+}

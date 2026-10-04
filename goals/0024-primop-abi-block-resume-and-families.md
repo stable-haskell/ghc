@@ -9,6 +9,7 @@
 - **Activated:** 2026-09-22 (operator D3)
 - **Evidence owed from:** Goals 0006 (AC4), 0007, 0008, 0009 (record "evidence owed to Goal 0024")
 - **Freeze:** `docs/testing/GOAL-0024-FREEZE.md`
+- **Scope revision:** 2026-10-02 bounded numeric preparation; implementation dispatch is gated below
 
 ## Context
 
@@ -25,6 +26,15 @@ generated primop table (W0.5), then land exception, concurrency, STM, and memory
 primop families each with a differential corpus and structural-shape census.
 Include D5 `target_defined` rows and D6 class/method/pool limits in the compiler
 slice.
+
+The operator requested preparation of three additional scalar numeric lanes on
+2026-10-02. This separately reviewed revision names their exact candidate rows
+in `goal-prompts/0024-numeric-candidates-2026-10-02.json` and their ownership and
+dispatch conditions in `goal-prompts/GOVERNOR-2026-10-02-PARALLEL-PLAN.goal`.
+It does not activate Goal 0013 or claim primop completeness. Until the governor
+adopts this revision and the reviewed lane contract, only numeric research and
+task preparation may proceed. Immutable tested trees and the active GHC-JVM
+lease remain unchanged.
 
 ## Hypotheses or required outcomes
 
@@ -47,6 +57,8 @@ slice.
 ## Non-goals
 
 - Primop completeness beyond the named families (remains Goal 0013).
+- Numeric operations outside the exact 102 scalar candidates, SIMD expansion,
+  and a compatibility or speedup claim from candidate/agent counts.
 - Boot libraries (Goal 0013).
 - Lock granularity tuning (Goal 0018).
 - Full V3 JSTG contract beyond what W0.9 already landed.
@@ -75,6 +87,26 @@ File-disjoint WPs under ADR 0014. Single owners of `Spec`, Codegen ABI core,
 and Admission primop rules live in W0.8 / Goal 0024 compiler slices. No WP
 edits frozen oracle expected outputs (INV-TEST-001).
 
+### Bounded numeric scope revision (2026-10-02)
+
+The added candidate families are Word bit operations (34 rows), integer
+carry/wide-result arithmetic and sized quotient/remainder (15), and Float/Double
+operations including FMA (53). The JSON manifest pins the inventory tip,
+source hashes, internal names, external names and representations. These are
+planning counts. A row is admitted only after its unchanged source contract,
+lane ABI, executable positive/negative and native differential evidence pass
+independent exact-tip review. A difficult or target-defined result needs a
+separate reviewed decision; it must not be silently accepted or normalized.
+
+Use the existing frozen PrimopFamilySpi and Spec/Codegen lane contract where
+sufficient. No new shared extension seam may be used until its owner, behavior,
+tests and immutable freeze reference are independently reviewed and committed.
+The governor owns shared Spec/registration, Codegen/Admission ABI wiring,
+generated inventories/counts, manifests, goal state and integration. Numeric
+writers own only their distinct family classes, claims, helpers and tests.
+The plan defines the exact ownership and lane sub-slices. Existing Goal 0024
+criteria 1–7 remain unchanged. Goal 0013 and Goal 0027 remain blocked.
+
 ## Acceptance criteria
 
 1. `Spec` and admission agree with the generated table for every implemented row.
@@ -88,6 +120,22 @@ edits frozen oracle expected outputs (INV-TEST-001).
    carry differential corpora.
 6. D5 rows and D6 limits are enforced and tested.
 7. No CRITICAL/HIGH from the Goal 0024 adversarial completion review remains open.
+8. The numeric scope/ownership revision and lane contract are accepted before
+   non-Hello implementation dispatch; any new extension seam is frozen first.
+9. Every accepted numeric row has table/Spec/claim/emitter agreement, verifier
+   and emit/run coverage, and native differential positive and boundary cases;
+   malformed arity/result/representation inputs are refused. Preserve existing
+   baseline rows, corpora, expected outputs and thresholds.
+10. FP sub-slices freeze their observation/edge policy before results: signed
+    zero, subnormals, infinities, NaNs, rounding, domain/range and fused results.
+    Native divergence is a finding. No tolerance, NaN normalization or target
+    classification is introduced merely to make an observed failure pass.
+11. Numeric slices integrate only after independent exact-tip verdicts, narrow
+    gates and one leased full integration gate; immutable tested trees and the
+    active GHC-JVM lease receive no numeric changes or competing heavy job.
+12. Record accepted distinct primops/slices per elapsed hour, review returns,
+    review duration and gate waiting time with timestamped events. Agent count
+    and candidate count do not establish throughput or compatibility.
 
 ## Test and evidence matrix
 
@@ -97,6 +145,10 @@ failing-first for RC-2 and each MM/CC id owned here.
 ## Resource budget
 
 Per wave-plan machine budgets; one heavy gate at a time.
+ADR 0014 permits up to six file-disjoint writers, not six heavy jobs. Numeric
+preparation may overlap batch5c only within host limits. Stop new work at 80%
+project memory use and obey the existing hard caps. Record resources and use
+bounded, independently timed sub-slices; this revision raises no host/run cap.
 
 ## Escalation and stop conditions
 
