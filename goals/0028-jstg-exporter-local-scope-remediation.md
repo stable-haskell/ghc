@@ -1097,3 +1097,23 @@ resource/historical waiver. Ancestor need is premise from
 observed stat failure; exact causality UNKNOWN. All holds,
 consumed attempts, and blocked goals unchanged. Historical
 build4 UNKNOWN/parent UNMET retained.
+
+## S1-R10 private state + explicit store URI + metadata
+
+This addition authorizes ONLY after independent delta review,
+root authority, and a frozen 10-key packet with fresh dynamic
+ENTRY: ONE replacement metadata query (300s: 240/60) with
+the UNCHANGED R8 profile plus child env R8-exact-8 +
+NIX_PATH empty + NIX_STATE_DIR owned TMP client state, and
+argv --store unix:///nix/var/nix/daemon-socket/socket
+(public endpoint unchanged; no state/config/channel/global
+grant, no pure/restrict). R8 meta consumed channel-status
+failure (zero store additions). Old exact env, matched
+baseline, and current startup carry are HISTORICAL ONLY;
+this query itself validates compilation/startup/endpoint.
+R9-empty-alone contradiction preserved (cd5a1e88); source
+side effects/unknown causality clear; contradiction =>
+HOLD. STOP on any failure, no retry; no version rerun,
+build/S2/gate/export/capture, criteria/protected/resource
+waiver. All holds and blocked goals unchanged. Historical
+build4 UNKNOWN/parent UNMET retained.
