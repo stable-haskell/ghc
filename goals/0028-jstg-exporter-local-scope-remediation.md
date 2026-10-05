@@ -1307,3 +1307,76 @@ implementation, packaging and unfrozen interfaces.
 A new exact one-job expiring warning record must be adopted before the
 job; the library2 one-job record was consumed and is not retroextended.
 No general waiver.
+
+## Prospective two-case Classes scope: hello-h1-classes-hook-on1/off1-20261005
+
+This record is a prospective scope/budget proposal. It becomes an
+adopted scope only through an independent exact-delta verdict, a
+separate goal commit and governor binding; the cache preparation
+itself grants no run, retry, cap activation or execution authority.
+Each named case additionally needs its own exact frozen run packet
+with fresh dynamic ENTRY/lease/cleanup and its own exact expiring
+one-job warning record (library3 record consumed).
+
+Two sequential Classes-only diagnostics, NOT a full library retry:
+(1) hello-h1-classes-hook-on1-20261005, (2)
+hello-h1-classes-hook-off1-20261005. Both reuse the SAME accepted
+pinned binary/tools/source/native flags and exact generated-Prim,
+macro, include, package and API inputs as library3 config
+8fc1d3b9a8ae125396c61bc502fa9f29c8a9d5a972f9b903b5e3b7b15d6669a4
+(ENTRY b0e3ffab4a0ce321ff1c9423df5cfa3197abd0dd2168a5512eb2621281e3dbaa);
+changed ONLY: target seeds to single Classes.hs (78107B
+9f07eab1df0c2c9892ba5b8e35236e45868f738cb6a755234a7c49e70fb150cd),
+fresh separate owned output prefixes, control flags.
+
+Control verified from SOURCE (frontend/app/Main.hs
+95c2988fe09d133f3cb175de2755af9e9e0551db9d3981b8af94a6e2d99745de:80-81,
+111-113,129-131): hook-on keeps --jstg-out <owned-jstg>; hook-off
+passes --jstg-no-hook AND OMITS --jstg-out (a present outDir forces
+installHook; an absent outDir installs none). The library3 stack
+diagnostic rootcause REMAINS UNKNOWN; no -K/relink/source fix is
+proposed from the 33608 observation; binary link flags and stack
+cause unproven.
+
+Per-case budget (prospective override of the Goal28 L228 and
+L1260-1262 envelopes: 45s per-export and 180s total): work 180s,
+quiet 60s, cleanup reserve 60s, final margin 2s, hard 242s
+(= 180 + 60 + 2), outer 300s (= timeout 285s + kill-after 15s).
+Aggregate across the TWO named cases only: work 360s, hard 484s,
+outer 600s maximum. The old packet quiet 30s was a run-packet
+quiet cap, not a goal work default. The consumed library3
+900s override is untouched and stays consumed. All other caps
+unchanged (8 processes, 64MiB log, 512MiB tmp, CPU 4 max and
+half-logical max, host 70 soft / 80 stop-new / 88 hard +
+sustained-thrash, 40GiB single / 100GiB active / 15GiB
+evidence, one heavy, network-disabled, owned FS).
+
+Expected-negative criterion (new, not-yet-run; NOT a semantic
+PASS). Hook-on qualifies by: compiling Classes, a native RTS
+stack-overflow diagnostic, and 0 JSTG. It must NOT demand the
+exact original [13 of 228] banner, the exact 33608 size, or the
+same stop_reason: the smaller graph renumbers progress, sizes
+vary, and a worker hang may differ when Classes is last. Actual
+graph counts, current size and raw stderr are recorded
+separately; all original exact failure bytes stay preserved with
+no reclassification or expectation weakening.
+
+Sequencing. Hook-off is permitted ONLY after hook-on reproduces
+the named expected negative with all allowed diagnostics plus
+exact verified cleanup. If hook-on does NOT reproduce, the
+sequence HOLDS: no hook-off, no conclusion, and the original
+5-seed graph remains the owed comparator. If hook-off was
+permitted and run and both cases fail, that branch is classified
+with no exporter attribution. No automatic retry, no fallback
+third run. Native/stderr/stdout kept exact.
+
+Preserved: failed library3 (209.163s no-output, 24 GHC files,
+0 JSTG, cleanup confirmed, lease released, receipt
+6555bfe6ef5c460e3b1aa4fe29a14dbfd8bbccc5406e3c4a34ebc4da84e9b341),
+counts/runtimes/gaps; the expired stack-diagnosis task left NO
+report (partial messages are not authority). Diagnostic only, not
+a bug fix: adjacent positive/native and boundary evidence remain
+owed before any actual fix. Backend hold acknowledged: future IO
+link-only needs --link-only --io; source-present slice names are
+not accepted verdicts. H2/FD2 policies, freeze, Goal13,
+packaging, completion and push remain held.
