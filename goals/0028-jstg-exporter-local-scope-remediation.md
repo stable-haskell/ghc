@@ -1380,3 +1380,55 @@ owed before any actual fix. Backend hold acknowledged: future IO
 link-only needs --link-only --io; source-present slice names are
 not accepted verdicts. H2/FD2 policies, freeze, Goal13,
 packaging, completion and push remain held.
+
+## Prospective measured replacement pair: hello-h1-classes-on2/off2-20261006
+
+This record is a prospective scope/budget proposal. It becomes an
+adopted scope only through an independent exact-delta verdict, a
+separate goal commit and governor binding; the cache preparation
+itself grants no run, retry, cap activation or execution authority.
+
+Status of the first pair. Hook-on1 (hello-h1-classes-hook-on1)
+reproduced the native stack diagnostic ([6 of 6] Classes, overflow
+33608, 0 JSTG, natural rc1, 11.15s) with verified cleanup and lease
+release, but mandatory attributed runtime RSS/CPU observation is
+absent; the interpretation review holds OFF1 sequencing. OFF1 was
+never attempted and remains permanently ineligible from on1. All
+three full-library failures, the on1 record and gaps are preserved
+with no reclassification, waiver, or expectation weakening.
+
+New measured replacement comparison. Future
+hello-h1-classes-on2-20261006 and hello-h1-classes-off2-20261006
+form a NEW comparison after observation repair is tested, reviewed
+and frozen; this is not a silent retry or waiver. On2 is named as
+ONE prospective infrastructure retry for the missing measurement
+defect, within the RESOURCE-BUDGETS hard cap of 1 infrastructure
+retry per slice; no further on retry, no third fallback. Off2 is
+permitted ONLY on a qualified on2 expected negative plus exact
+verified cleanup; OFF1 stays blocked.
+
+Same inputs, same per-case budget. Same pinned binary, source,
+native flags, Classes seed, CPP, generated Prim, API, package and
+inputs as the first pair; only owned prefixes, control flag and
+reviewed per-case observer telemetry change. Per case: work 180s,
+quiet 60s, cleanup reserve 60s, final margin 2s, hard 242s,
+outer 300s. New-pair totals: work 360s, hard 484s, outer 600s.
+Across actually eligible on1+on2+off2: work 540s, hard 726s,
+outer 900s. OFF1 never ran: no budget reset, no retroactive
+caps. Expected-negative/success diagnostics unchanged; no
+test/oracle/compat classification weakened.
+
+Mandatory observation. Attributed runtime compiler RSS+CPU and
+host resource observations via the existing frozen observer
+callback seam, not late manual sampling: at least valid
+compiler-phase samples plus a marginal CPU interval. Missing,
+error, identity uncertainty or cap breach holds the case. No
+exact-peak or cap-absence claim from sampling gaps.
+
+Gates per live child. Pure observer +/-/boundary tests and a
+failing case before live use; exact schema, ownership, byte
+bindings, budgets and source-equivalence; source and control
+independent review; interface freeze; then per-case packet and
+current admission. A new exact expiring warning record per case;
+no reuse of old records. Cause stays UNKNOWN; no -K/relink/fix,
+full closure, runtime, stdout, packaging, completion or push.
