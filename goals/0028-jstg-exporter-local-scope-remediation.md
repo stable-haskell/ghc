@@ -1590,3 +1590,64 @@ ONLY this endpoint/time/network scope; certificates
 verified against the pinned bundle above.
 
 Bindings: historical goal 85003B fd3512b1c97db45dc67bd95591497f849a653abc3dfcc79f7038028049f892fe at W 303c2d7bda18d481db0686504ca18859e8957b88 per TASK input; corrected applied goal length/hash bound separately in this packet REPORT. After: closure/defines audit, then version/review/freeze/test chain. ON2 unconsumed; full closure primary.
+
+
+## 2026-10-06 UTC: explicit Q0 source-budget revision (scope only)
+
+This separately committed scope revision adopts the independently reviewed
+operational component budgets below. It explicitly replaces the original root
+prospective caller/executor preparation task's 110-line constraint as specified
+by the frozen revision. Historical tasks, freezes and failed evidence remain
+unchanged. Planning estimates are not proofs of minimum source size.
+
+Frozen revision:
+`/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-Q0-COMPONENT-BUDGET-FROZEN-20261006/FROZEN-REVISION.json`
+(7134 bytes; SHA-256
+`8c175cd895867ad580bcfdd74056f4420602b09ee302f96b65aaac650cd92d22`).
+Independent complete delta review:
+`/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-Q0-COMPONENT-BUDGET-REVISION-REVIEW-20261006/REPORT.json`
+(7128 bytes; SHA-256
+`b07d79374d34c4c6742c833a603b24772ce955957c80c5f20c724dbcdcb85d41`).
+The exact reviewed counting clarification is incorporated in that frozen revision.
+
+| New source component | Maximum code lines | Maximum raw source bytes |
+| --- | ---: | ---: |
+| Worker | 160 | 12000 |
+| Canonical transport | 240 | 16000 |
+| Controller/executor wiring | 200 | 16000 |
+| All new implementation, jointly | 600 | 44000 |
+
+Count physical nonblank, noncomment lines. Raw source bytes include all comments,
+blank lines and headers. Count every new import, constant, CLI, wrapper and helper.
+Declare exactly one component owner for each new source unit or helper, including
+shared helpers. Aggregate each owner's source across files against that component's
+line and byte limits; count every physical source once in the joint totals. No
+unowned new code, hidden helper, semicolon packing or collapsed compound statements
+may evade these limits. Moving code does not change its component or joint charge.
+
+Only the already accepted PURE consumer (6476 bytes, 151 lines; SHA-256
+`e5b1ad2f6d263c6f46274f7b5bd3610ce3cac7cfb01f24c611e0bf4796432893`)
+and the exact existing immutable OPL/budget/timeline/supervisor/stdlib dependencies
+are excluded from the new-code totals. They remain part of the full source and
+runtime qualification closure. No new helper is excluded. New source-data code
+reused in Q0 must have a component owner and count toward these totals.
+
+Muse remains sole project integrator and goal writer. Separate task-owned,
+file-disjoint injected prototypes require their frozen interfaces, bounded tasks,
+failing-first tests and independent source review. This scope revision and root's
+binding of the actual resulting goal/commit precede project/native implementation.
+Measured complete joint source fit and independent complete source review remain
+required; the numbers above certify neither implementation fit nor qualification.
+
+AC1-7, protected tests, native oracles, thresholds and accepted ADRs remain intact.
+Worker/parent/caller wire semantics, 82-second work, 10-second cleanup, 2-second
+evidence margin, 94-second hard cap, 99-second outer cap, process/RSS/retry caps
+and required review events remain unchanged. Actual FD0, argv/environment, imports,
+clock, ledger, PID/wait ownership, physical IO, containment, profile, cleanup and
+fresh dynamic admission remain HOLD until their exact evidence qualifies them.
+This amendment grants no native probe, ENTRY, lease, integration gate, retry,
+clearance or push.
+
+The functional priority remains jvm-ghc and Hello. The independent source-data
+lane continues without being displaced by Q0 preparation. Frozen batch5c and the
+single heavy integration-gate policy remain intact. Bendano remains independent.
