@@ -1432,3 +1432,63 @@ independent review; interface freeze; then per-case packet and
 current admission. A new exact expiring warning record per case;
 no reuse of old records. Cause stays UNKNOWN; no -K/relink/fix,
 full closure, runtime, stdout, packaging, completion or push.
+
+## Prospective F2 + Q0 bounded native-fixture scope, CORRECTED v2 (proposal; review/adoption/freeze owed)
+
+This record CORRECTS the parent correction1 packet (preserved
+byte-unchanged; sealed applied 82985B is actual). It becomes
+effective solely through independent review, a separate goal
+commit and governor binding; the cache preparation grants no
+probe, code, freeze or execution authority. All budgets, caps,
+checks and holds unchanged. Current W tip (40 hex):
+75c73345e537988481fa7765ebf9d40528b80fcb.
+
+Complete immutable authority refs (generated from pinned input
+objects; zero abbreviation):
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/goals/0028-jstg-exporter-local-scope-remediation.md 79925B 1e324a5b6b8ec76120bc302be911c9bc08154e86b29b07a0d04eef2dbed8a5db
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/.cache/muse-h1-f2-owned-characterization-correction-prep-20261006/goal-scope-proposal.diff 2487B fb01fed0669dc5e1a2b4e02dee3d202bced5e4b840349f94c98112acd5ca8898
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/.cache/muse-h1-f2-owned-characterization-correction-prep-20261006/CONTRACT-PROPOSAL.json 8197B 9252f598e4f7873ce6c5cf21e77cb84e2cdd81181b26e4a4dadfa2f2e86aa755
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F2-CORRECTED-SCOPE-DELTA-REVIEW-20261006/REPORT.json 6447B b59e5e1d497faa5ef76811c8a24b78ebfbc263fec5e962a6db3287db0c4bbea6
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F3-MINIMAL-QUALIFICATION-CONTRACT-PREP-20261006/QUALIFICATION-CONTRACT-PROPOSAL.json 9532B f9ebe1eac88d02b97ccd8d8bfecd18061c4ca4d6a3e88e2dcfc5b4d773f75422
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F3-MINIMAL-QUALIFICATION-CONTRACT-PREP-20261006/REPORT.json 5737B d46a31093b940cf5089d9fe3e36e3d18e804049fd8cf760b67fcdfc63a6e1cc7
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/verdicts/HELLO-H1-F2-PURE-LOCAL-API-FREEZE-ROOT-20261006.json 2297B 61f082d32a62366d6d58ec5407c46edae919cd74235614e51d1924a6407f07e8
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/.cache/muse-h1-f2-q0-bounded-goal-scope-prep-20261006/goal-scope-proposal.diff 2552B c7c79e6b0a373199c56f372cd887616e5391d97d9f0dad047e832bf65720d834
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/.cache/muse-h1-f2-q0-bounded-goal-scope-prep-20261006/REPORT.json 1944B 64df4c4ea16a42f793607e51a181c928f278b81b1e7dbeb88f6deedf0eeac55f
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F3-MINIMAL-QUALIFICATION-CONTRACT-PREP-20261006/SOURCE-SEAM-BINDINGS.json 9975B f906d161e3b9f09bb7be48dfc352f041391a2bf0386d95e139078d195c8109df
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F3-MINIMAL-QUALIFICATION-CONTRACT-PREP-20261006/PRIMITIVE-CLOSURE-REPORT.json 4536B 996a07938e5cf67d1d1da0b2abe8a328f9dc999007224c023b7f27fea085069f
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F2-PURE-LOGICAL-CONTRACT-FROZEN-20261006/FROZEN-CONTRACT.json 24442B 08f91041720e40eefb5434840d573a70230b19cb4c663b96fed69372150d6d28
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-F2-PURE-LOCAL-API-FROZEN-20261006/FROZEN-API.json 10476B 43187f974dd2760e6b589ad3cfc7d674f58ef78bad8e65b812767fa1af915ff6
+
+The Goal28 file binding above is the historical 79925-byte pre-adoption source at W commit 75c73345e537988481fa7765ebf9d40528b80fcb, not the current goal bytes after this appendix is adopted. The governor must bind the resulting goal bytes and commit separately.
+
+F2 corrected appendix/contract above are UNADOPTED references,
+not included or adopted native authority. Root PURE logical
+and API freezes are separate and PURE-only. Native framing,
+profile, source and qualification freeze still owed. Legacy
+NDJSON/argv-order/64KiB ambiguities are NOT inherited as
+frozen from PURE HT/LF rules.
+
+Q0 corrected: the allowed immediate-exit fork child REFUTES
+enforcement; EPERM records ONE sampled refusal only; EAGAIN,
+ambiguous or missing evidence is UNKNOWN/HOLD, never
+universal proof. Ledger unchanged: at most 4 admission plus
+1 Q0 worker plus at most 1 fail-branch child; 66.25 work,
+94 hard, 99 outer; fixture 12 plus 1 separate; no cap raise
+or ON2 authority.
+
+Primitive closure static facts: group-gone is killpg(pgid,0)
+with no PS/new child; reaper is a THREAD; require hooks
+clear before launch; NO registration-before-every-check
+claim; caller must clip cleanup min(globalcap, entry+10)
+including early launch failure and pipe close, because the
+unchanged timeline alone permits 15s early cleanup.
+
+Root owns prospective freezes: caller, worker, profile,
+selected OPL primitive closure, timeline, cleanup, wire,
+source freezes and test expectations. Prospective physical
+truth is scoped to 2 owned cases; fixture all-other rows
+stay S/HOLD until qualified. Native v2/v4 provider and
+notice holds stay OPEN. Actual caller, predicates, PID
+preservation, admission timer, helper ledger and native
+qualification remain HOLD. Full Hello closure stays the
+primary functional milestone; producer work is not displaced.
