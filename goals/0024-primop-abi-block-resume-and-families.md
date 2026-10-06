@@ -163,3 +163,54 @@ Per Wave 1 WP list in `goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal`.
 
 - **Outcome:** pending
 - **Next permitted goal:** Goal 0010/0011 completion reviews, then Goal 0012
+
+## Prospective H2 wake/exit + FD2 contract scope (CORRECTED proposal; review/adoption/freeze owed)
+
+NOW (this cache preparation): read-only proposal work ONLY. It
+grants no decisions, modes, tests, gates, adoption or freeze,
+and confers no implementation or execution authority. FUTURE
+(if separately adopted): the named H2/FD2 contract scope,
+effective only after complete-delta review, a Muse separate
+scope/rationale adoption commit and root binding, permits
+drafting/selecting reviewed D1-D3 contract wording including
+terminal lifecycle authority and FD2 modes/HB/SPI. Required
+INV-RTS-004/ADR0019 admission remains. Independent contract
+review and governor freeze are permitted only after H1+FD1
+qualified. Plans specify failing-first evidence; runs, gates
+and implementation need separate bounded root scope. No
+Goal13/27 activation, waiver, or original criteria edit.
+Original Goal24 criteria 1-12 are unchanged and are NOT
+satisfied by contract text alone.
+
+Binding references (immutable, carried in goal text): decision
+review /Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H2-FD2-MINIMAL-DECISIONS-REVIEW-20261006/REPORT.json
+7476B 6b349ece49e532bb7b0e07680ba4bcff57eba216bede84cdf08e543c911bd076;
+UNADOPTED candidate /Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H2-PRECISION-DELTA-PREP-20261004T050800Z/CONTRACT-CANDIDATE.json
+6634B 2f19473cb01e941501f1d55a05312275575a9d21936ee80eb14841d4f354740a
+(not frozen; authoritative only after future decision/adoption).
+D1/D2/D3 summaries below are NONAUTHORITATIVE pointers; full
+constraints resolve through these files, not abbreviations.
+
+D1 terminal lifecycle authority (OPEN): designated RTS owner,
+deathReceipt, immutable original request/sender-generation/
+owner receipts with routing; winning PENDING->RELEASED only;
+RAISED/REVOKED preserved; sender release != writer ACK; no
+fabricated discard ticket; saved-resume roots through use;
+OS death != returning notice/teardown/M07 proof. D2 FD2
+actors/HB/SPI (OPEN): one R/E/N/P/S/L table; WE2 retained;
+no native Scheduler/control access; no current-capId routing.
+D3 closure conjunction (OPEN): sole original owner survives
+migration/forward/replacement; unavailable lawful drain
+forbids retirement; free-once conjunction; DISPOSED needs
+terminal authority. Four lifecycles preserved distinctly:
+park/claim/publish/consume; registration OPEN/SEALED; ingress
+OPEN/DRAIN_ONLY/CLOSED; request PENDING/RAISED/REVOKED/
+RELEASED. CR01/CR02 READY guard, owner-only consume/admit/
+dispose, publisher result/output/errno limits, errno/native
+HB/FFM/SPI/modes OPEN, roots classified through actual use.
+
+Observable future milestones: production scheduler/runtime
+startup and event-manager path, then actual Hello stdout.
+Full-closure producer (Goal28) stays primary; H1+FD1 ordering,
+Bound05/H3/A-B-C-D/native/normal-fast-fault/Error/inbox/ADR/
+FD2 holds, caps, criteria, oracles and ADRs all preserved.
