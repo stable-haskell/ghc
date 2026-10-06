@@ -1492,3 +1492,101 @@ notice holds stay OPEN. Actual caller, predicates, PID
 preservation, admission timer, helper ledger and native
 qualification remain HOLD. Full Hello closure stays the
 primary functional milestone; producer work is not displaced.
+
+## Corrected direct source-data scope (proposal; review/adoption/freeze owed)
+
+This record proposes ONE direct-endpoint source fetch plus
+read-only inspection for lsof 4.99.7 declared source, with
+all eight fresh-review leaves applied. Effective solely
+through independent exact corrected-delta review, a
+separate goal commit and governor binding with fresh
+dynamic controls; this preparation grants no fetch, build,
+install, provider, or execution authority. Parent FOD and
+direct1 packets preserved; this route avoids store
+realization and daemon use entirely. AC1-7, provenance/
+oracles, v2 recipe, F2/F3/source/provider/caller/ON2
+holds unchanged. Nix stays secondary.
+
+Exact endpoint (observed clue only, NOT fetched source):
+https://codeload.github.com/lsof-org/lsof/tar.gz/refs/tags/4.99.7
+No redirects (-L absent), no retry, no fallback, no
+substituter. Gate: curl rc 0 AND supervisor-captured
+stderr exactly "200\n" before any validation/tree write;
+any other status/error/truncation HOLDS the route.
+
+Pinned tools (byte pins stand; direct-dylib presence
+only, 15/15 curl and 11/11 nix; transitive closure, TLS,
+source/version correspondence UNPROVEN; nix --version
+timed out rc-15 at wall10s, cause unknown):
+curl /nix/store/32wkd6lav7cia9c73xyxxmiwra7shxgv-curl-8.21.0-bin/bin/curl 239360B 0315dab8907f256ee2a07e0114ac3bb54b0e2383dd312b73c127ef5788e5c15b
+argv: /nix/store/32wkd6lav7cia9c73xyxxmiwra7shxgv-curl-8.21.0-bin/bin/curl --disable --fail --silent --show-error --proto =https --proxy "" --noproxy * --connect-timeout 10 --max-time 300 --retry 0 --max-filesize 67108864 --output - --write-out "%{stderr}%{http_code}\n" --cacert /nix/store/0j9spvmm5wn8xs040905w76v9ivpyx9n-nss-cacert-3.126/etc/ssl/certs/ca-bundle.crt https://codeload.github.com/lsof-org/lsof/tar.gz/refs/tags/4.99.7
+Before execution, implement/test/freeze exclusive binary archive.part capture, enforcing 64MiB BEFORE each archive write and separately bounded stderr. The pinned supervisor passes binary file outputs and polls combined size after writes; it has no exclusive bounded pipe collector. Required capture remains HOLD.
+TLS trust input (pinned immutable store bundle; verify
+certificates; credential-free env/config; mutable
+/etc/ssl paths NOT selected):
+/nix/store/0j9spvmm5wn8xs040905w76v9ivpyx9n-nss-cacert-3.126/etc/ssl/certs/ca-bundle.crt 472033B 3ba2000fe3d55cb6c41323fabbb105743e2c9422151eea213311538b07b23f5a
+Proposed argv must name --cacert followed by this pinned bundle, with empty inherited env/no config credentials and certificate verification enabled. Recorded five-bundle selection is carried evidence. Effective selected-curl trust/backend/TLS/dependency correspondence remains UNPROVEN and execution HOLD.
+nix /nix/store/28fscv6y1gf1fdfafmjfin7c68k478g6-nix-2.34.8+1/bin/nix 3761024B 7a86b8a1c498f1eca6edc06a2df68da32e90a8ba9063ad70c6842829c98ecd25
+argv: /nix/store/28fscv6y1gf1fdfafmjfin7c68k478g6-nix-2.34.8+1/bin/nix --offline --extra-experimental-features nix-command hash path --mode nar --algo sha256 --format sri <owned-tree>
+env: empty inherited; NIX_CONF_DIR and
+NIX_USER_CONF_FILES nonexistent; NIX_CONFIG only
+"experimental-features = nix-command" and "substituters ="
+(accept-flake-config removed: warns without flakes);
+NIX_REMOTE=local. Stream local NAR only; profile denies
+network, daemon socket and store writes. Flags confirmed
+by local help (stdout 2017B d835f74d49e5fd8374afeb014ef343287de3562f6134894c1faa4d12ee26db23);
+actual hashing unexecuted.
+python /nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3 33440B d5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44
+pinned stdlib extraction only; downloaded source NEVER executes.
+
+NAR gate (base64 SRI of the unchanged drv HEX digest):
+require rc 0 and exactly
+sha256-o95osjMQvpOVx2b0lCXVp61x2GHQV+HW1iaamVhevng=
+plus LF. Mismatch or unpack-normalization difference
+HOLDS; the binding is never weakened. NAR-to-commit and
+NAR-to-binary correspondence UNPROVEN.
+
+Archive limits BEFORE any tree write: prevalidate the
+complete bounded member map plus gzip EOF/CRC first. Tar
+stream <=320MiB incl headers/padding; regular total
+<=256MiB; per-file <=64MiB; members <=20000; name
+<=4096B; extension <=64KiB each and 1MiB total, all
+BEFORE allocation. Reject absolute/empty/dot/dotdot
+components, duplicate or destination case/Unicode
+aliases, ancestor conflicts, ALL links, sparse/special
+members, multiple roots, trailing payload. Strip one
+top-level dir. data_filter alone is insufficient.
+Permissions: files 0700 iff original mode &0100 else
+0600, dirs 0700; after hash, chmod files 0500/0400 and
+dirs 0500 to preserve NAR executable semantics.
+Refusal/mismatch HOLDS.
+
+Before stdlib GNU/PAX processing, bounded raw512-byte header checks must cap declared/padded extension lengths, cumulative bytes/counts and types before allocation. Exhaust bounded gzip decoding through CRC/ISIZE/actual EOF; verify tar end/padding and reject forbidden trailing payload. Freeze/test before execution. Data validation/NAR hashing may read fetched bytes; semantic lsof inspection remains HOLD until HTTP/archive/NAR gates pass.
+
+Byte budget (tmp 512MiB unchanged): compressed <=64MiB;
+regular expansion <=256MiB; peak tmp <=448MiB incl actual
+allocation/metadata/copies/logs/evidence; 64MiB cleanup
+reserve. Rename on same filesystem; no tree copy, no NAR
+file. Pre-write allocation accounting MUST be implemented, tested and frozen before execution; unknown or headroom failure HOLDS.
+
+ONE data job, no retry: source-data work 420s (fetch
+300/quiet60; extract 60; hash 60/quiet30), cleanup
+60+margin2, hard 482, outer 540 (=525+kill15). Fresh
+exclusive owned outputs plus machine lease; host resource
+admission; existing owned-child APIs plus a narrow data-job capture/cancellation seam still HOLD. Before execution freeze/test one cleanup policy, the required bounded process observer, phase progress, common work/hard deadlines and all-entry group/session/pipe cleanup; scripts/agent_supervisor.py alone does not supply these guarantees. Amend ONLY
+this endpoint/time/network scope. Unchanged 8 job and 24
+host processes, CPU/RSS/disk, log 64MiB, tmp 512MiB,
+one-heavy caps.
+
+No qualification cycle: this data job's fresh ownership,
+lease, resources and cleanup are independent of the
+unqualified H1 provider they help establish; H1
+qualification is NOT a prerequisite. Nonexecuting source
+data plus pinned tools only: not a generated program,
+not a provider replacement. Sandbox profile requirement
+(named only, no general repair): hash profile denies
+network/daemon-socket/store-write; curl profile allows
+ONLY this endpoint/time/network scope; certificates
+verified against the pinned bundle above.
+
+Bindings: historical goal 85003B fd3512b1c97db45dc67bd95591497f849a653abc3dfcc79f7038028049f892fe at W 303c2d7bda18d481db0686504ca18859e8957b88 per TASK input; corrected applied goal length/hash bound separately in this packet REPORT. After: closure/defines audit, then version/review/freeze/test chain. ON2 unconsumed; full closure primary.
