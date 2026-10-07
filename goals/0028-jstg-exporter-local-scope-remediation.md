@@ -1766,3 +1766,30 @@ integration/goal/shared manifests. Implementation limited to the
 above injected fake stage is authorized only after independent
 review PASS, Muse adoption, and Root recorded freeze;
 native/ENTRY/run/launch remain held.
+
+## ON2 fake test source budget correction
+
+This section supersedes SOLELY the fake test-file byte cell tests
+<=600 lines/22000B with tests <=600 lines/30000B. Line count,
+source 450/18000, runtime/resource/retry caps, protected expected
+results, coverage categories, reviews, native holds, and ownership
+are UNCHANGED. Required order: independent budget-delta PASS, then
+separate Muse goal-only adoption, then Root freeze, then dependent
+execution. CONTRACT-R5-TEST-BUDGET 8890
+00fef8caeb8403ae40f9c741f4383db5d3ef7ced3fa74ed9299d2a2c9985199d
+changes ONLY that literal against frozen R4 8890
+cca58226e73bb7f16a2966085fab14a97f05ccfb35b6e7c22bcd027fef0dda53.
+Rationale: the bounded structural task was unable to produce a
+compliant comprehensive candidate. Original adjacent candidate
+26907B/537 charged lines
+e756ace1c7207f915db4db25c4cf296ba6ead06461377579eaf31dfdaf5dd868
+exact; intermediate factoring 25499B/518 lines; latest 25034B/514
+charged lines explicitly writer-reported, never persisted. No
+minimum/impossibility claim. No expanded tests executed; all 26
+schema rows and 3 RED assertions preserved; methods neither packed
+nor deleted to game the cap. Original terminal Task fixed clocks
+16:46:58/17:31:58/17:36:58/17:41:58Z, STOP, report, and deviations
+preserved; no clock reset. A subsequent completion Task MUST be
+explicitly separate under newly adopted scope, never a revive or
+reset of the old Task. No tests under 30000B until review, adoption,
+and freeze complete.
