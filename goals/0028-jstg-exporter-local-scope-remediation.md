@@ -1735,3 +1735,34 @@ ledger/retry/oracle/acceptance caps are unchanged. The new writer
 carries the accepted UNCHANGED RED versions/evidence instead of
 rerunning feature absence; all RED assertions are preserved.
 Scope remains private injected writer only; no native authority.
+
+## ON2 pure-fake observer implementation scope
+
+Scope: PURE FAKE three-file implementation ONLY for the named ON2
+retry: on2_resource_observer.py, on2_resource_driver.py,
+test_on2_resource_observer.py. Binds CONTRACT-R4 8890
+cca58226e73bb7f16a2966085fab14a97f05ccfb35b6e7c22bcd027fef0dda53
+(R3 8744/7f26707a preserved; R4 corrects logical_cpus bound and
+startup acquisition/age semantics; other fields identical)
+and INPUT-CONTRACT-R3 9620
+8b5a1d7e5db800aa7fda8f7e7011ba9bf432d25b3649e36500a309b302f70ac9.
+Config mode MUST be literal fake with native_qualified literal
+false at construction; reject native before providers/start. No
+native reader, constructor, start, or live authority; summary live
+qualified is always false in this stage. All new helpers/CLI count
+within observer+driver <=450 NONBLANK NONCOMMENT physical source
+lines/18000B; tests <=600 lines/22000B; no packing/copies. Gates:
+behavioral parent RED (RSS/CPU/disk assertions must fail the old
+observer, not import absence), positive/boundary/role/sticky/churn
+coverage, independent source AND control review, freeze, then
+native qualification/pins/profile/cleanup/packet/admission/warning
+(still HELD) and fresh ENTRY before any ON2 use. Prospective
+semantics preserved: job caps owned RSS 2GiB, tmp 512MiB, run
+640MiB, telemetry 16MiB, free disk 40GiB; project 70/80/88 rules;
+NEW strict host.used 88 STOP and positive/rollback swap-delta STOP
+(sample guards, not thrashing proof). One isolated nonrecursive
+writer; Root owns review/freeze/run authority; Muse owns
+integration/goal/shared manifests. Implementation limited to the
+above injected fake stage is authorized only after independent
+review PASS, Muse adoption, and Root recorded freeze;
+native/ENTRY/run/launch remain held.
