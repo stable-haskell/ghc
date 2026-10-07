@@ -1651,3 +1651,52 @@ clearance or push.
 The functional priority remains jvm-ghc and Hello. The independent source-data
 lane continues without being displaced by Q0 preparation. Frozen batch5c and the
 single heavy integration-gate policy remain intact. Bendano remains independent.
+
+## Native handoff allowance with conditional-B binding (committed only by explicit adoption)
+
+This section takes effect ONLY through this linear order: the corrected
+independent review passes; Root seals the private interface freeze (native
+HOLD); Muse performs a SEPARATE committed adoption binding the exact
+frozen pins below; Root binds the resulting actual goal bytes/commit;
+only then MAY Root authorize a bounded writer under it. The adoption
+commit does not bind its own later Root binding, and the allowance is
+not conditioned on an already-authorized writer. Until adoption the
+160/240/200-line and 600-line joint rows above remain operative. It
+authorizes no writer, native run/qualification, ENTRY, lease, gate,
+retry, clearance or push by itself.
+
+Adopted seam: conditional-B trusted executor metadata. The controller holds
+one fresh owned regular metadata inode; the trusted executor derives one
+record from actually held Popen.pid/pre-worker IDs and emits it before any
+decoding; the controller binds the prewait lease tuple and reads the same
+held inode after settle, constructing a local immutable binding. Worker
+writes via descriptor, pathname, alias or mmap stay denied (modes/D-only
+insufficient); same envelope never validates its own expected IDs.
+
+Source-only operational ceilings: worker 160/12000 and transport 240/16000
+unchanged; controller/executor wiring 400/24000; all new implementation
+jointly 800/52000. Counting, one-wiring-owner, no-packing and no-exclusion
+rules above apply unchanged. Allowance only: not a measured minimum, fit
+proof, or impossibility claim. Runtime/process/time/RSS/disk/ledger/retry,
+oracle and acceptance criteria caps are unchanged.
+
+Corrected interface: FOUR-CORRECTIONS/CORRECTED-API.json (16673 bytes;
+3a7ffebaa91f5b924c716a94b5676d514220ebab11e9bc313bc401aeb9e69972),
+CORRECTED-DELTA.json (6321 bytes;
+c6633d06668da17d2e602a22def7d302344c12b33529e67ba8d9b43f9053682b),
+FOUR-CORRECTIONS.json (7864 bytes;
+f3bf55fb442975a49c30ece83a599c5c706901e096a4a9dad93dbfacda25b90c),
+review 10945 c800320212ff4643d245789381d77717aa11f35b498ff61861adadb7d8ad8146
+(C1-C4 must-fix; Q1/Q2 HOLD), delta-review TASK 8956
+1b424b4679032a937d6c7adb9a228a99c33599464fe5fa6b1f5897edc8bdbf1a.
+Worker 9 args / 5 keys, parent 23 keys, PURE order and all frozen
+priorities/caps stay unchanged. The final adoption record MANDATORILY
+names FULL paths/bytes/SHA256 of
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-Q0-NATIVE-HANDOFF-PRIVATE-FROZEN-20261006/FROZEN-CONTRACT.json
+(6037 bytes;
+3981b35c30daa2d8c9c57a548caec924c2d8519e13a72d742e357d4eb2e69c6b)
+AND
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/tasks/ROOT-H1-Q0-NATIVE-HANDOFF-FOUR-CORRECTIONS-DELTA-REVIEW-20261006/REPORT.json
+(5445 bytes;
+6096f46e2709bad498f9894d7a13957c2f96d4ce4180123a95fa0bafb1dfc2d6).
+Historical 10945 found C1-C4; 5445 resolves C1-C4; Q1/Q2 remain HOLD.
