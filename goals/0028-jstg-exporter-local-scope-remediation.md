@@ -1793,3 +1793,26 @@ preserved; no clock reset. A subsequent completion Task MUST be
 explicitly separate under newly adopted scope, never a revive or
 reset of the old Task. No tests under 30000B until review, adoption,
 and freeze complete.
+
+## ON2 fake test source budget R6 correction
+
+This section supersedes SOLELY the fake test-file budget tests
+<=600 lines/30000B with tests <=760 lines/40000B. Source 450/18000,
+runtime/resource/retry caps, protected expected results, coverage
+categories, reviews, native holds, and ownership are UNCHANGED.
+Required order: independent budget-delta PASS, then separate Muse
+goal-only adoption, then Root freeze, then dependent execution.
+CONTRACT-R6 8890
+1dba7a5d04339cca2f1c465c30cbed82664b6e42e01907b7628d531cdc5ddc4d
+changes ONLY that literal against frozen R5 8890
+00fef8caeb8403ae40f9c741f4383db5d3ef7ced3fa74ed9299d2a2c9985199d.
+Rationale (measured, not minimum/infeasibility): one complete
+unexecuted candidate measured 701 lines/36816B
+d821bb8a19338497fe128fdf6ec5514b142d734c916ffa6226caf55eb0164fe9;
+baseline 591/29933 unchanged; no source write/import/test/commit.
+Partial prototype fragments are unexecuted and carry a known wrong
+HOLD assertion; not preservation/GREEN evidence. Original terminal
+clocks/STOP/deviations preserved. New task MUST correct static
+prototype expectations against the frozen contract and review
+complete factoring/tests before acceptance. No tests under the new
+budget until review, adoption, and freeze complete.
