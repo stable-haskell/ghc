@@ -1700,3 +1700,38 @@ AND
 (5445 bytes;
 6096f46e2709bad498f9894d7a13957c2f96d4ce4180123a95fa0bafb1dfc2d6).
 Historical 10945 found C1-C4; 5445 resolves C1-C4; Q1/Q2 remain HOLD.
+
+## Native source-ceiling amendment B1 (committed only by explicit adoption + Root binding)
+
+This section, once adopted and Root-bound, explicitly supersedes ONLY
+the four budget cells in the adopted native handoff allowance above:
+controller/executor wiring 400/24000 becomes 800/44000; all-new-
+implementation joint 800/52000 becomes 1200/72000. Worker 160/12000
+and transport 240/16000 are unchanged.
+
+Reason: the first bounded injected writer measured a SOURCE allowance
+shortfall and sealed a bounded STOP with no production source
+written or executed. STOP evidence: REPORT 5950
+4d7b66d7ce10bcdc4fd1bf0674938da3fb0d4c3695df00dd48bf778cd1c45a13;
+CHECKS 31334
+a41f0d5ea1d93ec245569d546c89f265f962070e38e12b63315a21c549a11275;
+RED 18249
+d3e5c62782deeb948e8d936ccfc78ba168366177b7ed02fadd0a2fa14b90f9fd;
+DELTA 7767
+fda7daf62a1cc86dad5677f69e3a7708f9bad21a48772caaf46264befa3e70b0;
+ACT 486
+3d0868586a0957474ce8fd70c221c0697ad4faa2d5f7c31bea6c8f7e1e994c48;
+provisional unwritten candidate 434 lines/21345B
+09af71d4e04f51f4c8e77852e5b028f2f123b1a74f78cd85326b5efeded14f2d;
+joint 809/37120 with current worker 154/5519 + transport 203/9121.
+This is a bounded operational allowance, NOT a measured minimum,
+fit proof, or impossibility claim. Counting, one-wiring-owner,
+no-packing and no-exclusion rules apply unchanged; every new
+source byte/line is counted once under the one wiring owner.
+
+The corrected independent review, Root private freeze 6037, final
+5445, linear ordering, and ALL runtime/process/time/RSS/disk/
+ledger/retry/oracle/acceptance caps are unchanged. The new writer
+carries the accepted UNCHANGED RED versions/evidence instead of
+rerunning feature absence; all RED assertions are preserved.
+Scope remains private injected writer only; no native authority.
