@@ -276,3 +276,19 @@ achieved, no Hello/event-manager/stdout observed. Criteria 1-12,
 protected oracles, H2+FD2 order, boot-libraries exclusion unchanged. No
 writer/source/test/build/ENTRY: awaits Root adopted-bytes verification +
 exact-interface freeze.
+
+## Recovery exception E-STARTUP-001 (PROPOSED; review/adoption/freeze owed)
+
+One-time infrastructure-budget exception for slice 0024-startup-writer
+ONLY: +ONE bounded attempt (attempt sequence W1/W2/extra3). Cause: W1
+and W2 both died provider-side with zero source verdicts (terminals
+1274B 9d05f5cd + 2351B f87f0b07); reproducer preserved (12309B
+c69938bb) and RED-proven by coordinator recovery (transcript 1106B
+d788ef54). No further retries under this or any exception. UNCHANGED:
+frozen source scope/interfaces (R4+R4D+R4E+R4F), acceptance incl.
+criterion 13, protected tests/oracles, tool pins, resource caps, gates,
+freeze. Seeded with the RED-proven reproducer. Dispatchable ONLY on
+explicit Root authorization AFTER independent review + adoption +
+freeze-numbering of this exception. Budget pointer (not a substitute
+for this revision): docs/operations/RESOURCE-BUDGETS.md 3543B 408f0d07
+line 14 (Infrastructure retry per slice = 1, exhausted for this slice).
