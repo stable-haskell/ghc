@@ -214,3 +214,65 @@ startup and event-manager path, then actual Hello stdout.
 Full-closure producer (Goal28) stays primary; H1+FD1 ordering,
 Bound05/H3/A-B-C-D/native/normal-fast-fault/Error/inbox/ADR/
 FD2 holds, caps, criteria, oracles and ADRs all preserved.
+
+## Synthetic single-capability --io bootstrap scope R4 (PROPOSED; review/adoption/freeze owed)
+
+R4 corrects R3 (preserved): read-only proposal ONLY; no decisions, modes,
+tests, gates, adoption, freeze, implementation or execution. FUTURE (if
+adopted after delta review, Muse adoption commit, root binding + freeze):
+ONE single-capability `--io` bootstrap writer slice after task-specific
+ownership/resources/outputs/review/seam-freeze.
+
+Additive scope ONLY: configured-root seam + dispatch-status map (D1/D4),
+CLI + IO Stop(0,1), snapshot outcome (D2), self-binding loop + precedence
+(D3/D5), StartupCheck + bare-FAULT regression (D6). D1: package-visible
+`Fiber newRoot(...)` (cap/fuel/stack/checking/entry; cap!=0, fuel<=0,
+stack<=0, null rejected BEFORE id/registry/queue/trace/map mutation) and
+`int rootDispatchStatus(Fiber root)` (private identity map, initial
+CONTINUE, foreign/non-root rejected; runOne records raw root st BEFORE
+drains, Exception arm FAULT); factories/step/Error behavior unchanged.
+D2: snapshot (status/state/fault/uncaught) BEFORE shutdown; clean DONE
+only with raw DONE => 0 empty stdout; USER => 1; raw FAULT/root fault
+=> 4 with fallback bare-FAULT diagnostic; idle/BLOCK/guard-breach => 4;
+never infer from null metadata/idle/DONE-state/exitStatus. D3: Main
+Scheduler(1); NO pre-bind/step/runUntilIdle/pump; guarded `while
+(stepCapability(0))`, 100000 successful-step cap, breach => 4; bound
+drains/shutdown/snapshot; outer-finally unbind (no-throw); bind
+conflict => 4, never drains another owner. D4: CLI parse/arity/link-only
+order kept; positive CLI fuel/stack validation => 2 before startup;
+internal startup faults => 4. D5: ONE table -- primary 1/4 survives all
+cleanup failures; cleanup-only failure turns 0 into 4 + diagnostic; SOE
+message kept. D6: linked entry reads existing scheduler/yield fields,
+yields once, resumes owned (parent fails behaviorally); matrix clean/
+message-fault/bare-FAULT/USER/Error/BLOCK + atomicity + CLI/link-only/
+legacy + acquired-binding/dual-failure; SelfCheck/DeviceCheck kept.
+Criterion 13 (sole new; 1-12 unchanged, none met by prep): synthetic IO
+entry shows registered cap0 ownership + config, yields once owned,
+completes rc 0, empty stdout, raw DONE; paths map per D2; link-only
+idles; cleanup per D3/D5; tests fail-without/pass-with. Boot-libraries
+exclusion exact; H2/FD2 order kept, no held authority selected. Actual
+Hello/event-manager/BLOCK pump/timer/NIO/buffering/library JSTG held.
+No numerics. Functional Hello first. Order: review, adoption, freeze,
+one bounded implementation.
+
+## Adoption record — synthetic bootstrap scope (ADOPTED 2026-10-08, goal-only)
+
+Muse goal-only adoption. Adopts EXACTLY the R4 proposed scope as applied
+above (goal patch 2931B 1853b790, freeze patch 1410B aa73dc15) under the
+effective composite contract: R4 contract 7682B 27ceee4c; R4D delta 2946B
+8d20e5f0 (D3 replacement, D6 jar); R4E applicable clauses 4682B 8968df35
+(E1 guarded snapshots, E2 legal jar surface, E4 remainder, E5; E3
+superseded); R4F F1-F7 4876B b98fea02 (CAF Fiber bridge + host
+observation; final D3). Root verdicts: scope 3727B 65e9129b
+(goal-adoption ONLY) + CAF source 1506B 94098f60 + R4F scope 3943B
+7c1d335a. Contract paths: .cache/muse-goal0024-r4-20261007/,
+.cache/muse-goal0024-r4d-20261007/, .cache/muse-goal0024-r4e-20261007/,
+.cache/muse-goal0024-r4f-20261007/ (this worktree). R4F supersedes all
+earlier literal D6 direct-entry-field-read wording and earlier
+loop/cleanup shapes; the bridge + E1/F7 final D3 govern. Criterion 13
+UNCHANGED: requires the ACTUAL Main-run owned fiber/YIELD/DONE. "Proven"
+in R4F is FUTURE acceptance: no parent-red/green ran, criterion 13 NOT
+achieved, no Hello/event-manager/stdout observed. Criteria 1-12,
+protected oracles, H2+FD2 order, boot-libraries exclusion unchanged. No
+writer/source/test/build/ENTRY: awaits Root adopted-bytes verification +
+exact-interface freeze.
