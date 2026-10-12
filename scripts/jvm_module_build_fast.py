@@ -23,6 +23,58 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 import build_root_guard  # noqa: E402
 
+# Pinned Bouncy Castle provider (Goal 0024 MD5 bridge). Same artifact as
+# nix/bcprov-1.83.nix (fetchurl pin + sha); materialized at BUILD_ROOT/deps.
+BCPROV_JAR_NAME = "bcprov-jdk18on-1.83.jar"
+BCPROV_SHA256_HEX = "82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc776e8a227a45d8daaafb"
+BCPROV_NIX_ATTR = "bcprov-jdk18on-1-83"
+
+
+def bcprov_jar(root: Path) -> Path:
+    """Verified provider jar, materializing the declared artifact if needed.
+
+    Uses BUILD_ROOT/deps when the pinned bytes are already there; otherwise
+    tries one offline ``nix build .#bcprov-jdk18on-1-83`` (realised store
+    only, never a network fetch) and copies the verified bytes into deps.
+    Fails loud with placement instructions; never silently builds RTS
+    without the provider FingerprintMd5 imports.
+    """
+    import hashlib
+
+    dest = root / "deps" / BCPROV_JAR_NAME
+    if dest.is_file():
+        digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+        if digest == BCPROV_SHA256_HEX:
+            return dest
+        raise SystemExit(
+            f"{dest} exists but sha256 {digest} != pinned {BCPROV_SHA256_HEX}; "
+            "remove it or restore the pinned artifact"
+        )
+    link = root / "nix-results" / BCPROV_NIX_ATTR
+    try:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        subprocess.run(
+            ["nix", "build", f".#{BCPROV_NIX_ATTR}", "--offline",
+             "--max-jobs", "0", "-o", str(link)],
+            cwd=str(ROOT), check=True,
+        )
+        digest = hashlib.sha256(link.resolve().read_bytes()).hexdigest()
+        if digest != BCPROV_SHA256_HEX:
+            raise SystemExit(
+                f"nix-built {BCPROV_NIX_ATTR} sha256 {digest} != pinned "
+                f"{BCPROV_SHA256_HEX}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(link.resolve(), dest)
+        return dest
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError) as exc:
+        raise SystemExit(
+            f"pinned {BCPROV_JAR_NAME} missing under {root / 'deps'} and "
+            f"offline nix materialization failed ({exc}); place the pinned "
+            f"artifact (sha256 {BCPROV_SHA256_HEX}, see nix/bcprov-1.83.nix) "
+            f"at {dest}") from exc
+
 
 def build_root() -> Path:
     """Absolute BUILD_ROOT (relative values resolve against the repo root)."""
@@ -146,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             name="rts",
             src=ROOT / "jvm" / "rts" / "src",
             out_rel="jvm/rts",
+            classpath=[bcprov_jar(build_root())],
             jar_name="ghc-jvm-rts.jar",
         )
     elif args.module == "compiler":
@@ -167,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
             name="rts-test",
             src=ROOT / "jvm" / "rts" / "test",
             out_rel="jvm/rts-test",
-            classpath=[rts],
+            classpath=[rts, bcprov_jar(build_root())],
         )
     else:
         rts = build_root() / "jvm" / "rts"

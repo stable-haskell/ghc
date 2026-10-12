@@ -6,6 +6,7 @@
 { lib
 , stdenvNoCC
 , jdk
+, bcprov
 }:
 
 let
@@ -64,6 +65,7 @@ rec {
     pname = "ghc-jvm-rts";
     srcRoot = ../jvm/rts;
     srcFileset = ../jvm/rts/src;
+    classpathDirs = [ "${bcprov}" ];
   };
 
   ghc-jvm-compiler = mkJavaModule {
@@ -77,7 +79,7 @@ rec {
     pname = "ghc-jvm-rts-test";
     srcRoot = ../jvm/rts;
     srcFileset = ../jvm/rts/test;
-    classpathDirs = [ "${ghc-jvm-rts}/classes" ];
+    classpathDirs = [ "${ghc-jvm-rts}/classes" "${bcprov}" ];
   };
 
   # W0.8: CompilerAbiCheck and siblings under jvm/compiler/test. Wired here so

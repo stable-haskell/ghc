@@ -44,9 +44,11 @@
             inherit cabal-src;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
+          bcprovJdk18on183 = pkgs.callPackage ./nix/bcprov-1.83.nix { };
           jvmModules = import ./nix/jvm-modules.nix {
             inherit (pkgs) lib stdenvNoCC;
             jdk = pkgs.temurin-bin-25;
+            bcprov = bcprovJdk18on183;
           };
         in
         {
@@ -56,6 +58,7 @@
           hackage-security-src = hackage-security-src;
           hpc-bin-src = hpc-bin-src;
           jdk = pkgs.temurin-bin-25;
+          bcprov-jdk18on-1-83 = bcprovJdk18on183;
           ghc-jvm-rts = jvmModules.ghc-jvm-rts;
           ghc-jvm-compiler = jvmModules.ghc-jvm-compiler;
           ghc-jvm-rts-test = jvmModules.ghc-jvm-rts-test;
