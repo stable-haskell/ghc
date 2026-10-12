@@ -294,6 +294,32 @@ public final class Addr {
   }
 
   /**
+   * Native {@code writeWideCharOffAddr#}: store the low 32 bits at
+   * {@code token + index*4}, using the same little-endian unaligned layout
+   * as {@link #readWideCharOff(long)}. This is a mutable-memory operation;
+   * pure and static addresses remain refused. Checked offset arithmetic
+   * and the owner's full-span check happen before any memory is changed.
+   */
+  public void writeWideCharOff(long index, long value) {
+    refuseIfStatic("writeWideCharOffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(token, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    ((NativeSegment) owner).setInt(at, (int) value);
+  }
+
+  /**
    * Static {@code indexCharOffAddr#} at {@code this + offset} (H2a). The
    * stored bytes are the literal payload exactly; the NUL terminator is a
    * read rule, so the read at one past the end yields {@code '\0'} while the
