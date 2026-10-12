@@ -640,3 +640,21 @@ production claim. Retained PREP budget notes: MD5
 look-ahead 136>120s, native PREP 18s breach; both PREP
 only, root refreshed qualification in the new 600
 lease. UNCHANGED: criteria, oracles. No push/heavy gate.
+
+## Scope revision 2026-10-12 (OPAQUE fixture-retention ownership; no criteria change)
+
+Fixture retention ONLY (no semantic/interface change).
+Isolated input owner writes TWO NEW PATHS ONLY:
+tests/primops/fixtures/OpaqueRefVoid.hs (exact original
+UNMARKED source 952B sha b6c116da...) +
+tests/primops/fixtures/OpaqueRefVoidNativeMain.hs
+(original unmarked NativeMain importing OpaqueRefVoid;
+188B root figure). Producer: -O1 -fno-full-laziness +
+source OPAQUE -> JSTG 15054B ca3bdd45...; native/JVM107
+differential already accepted (root qualified logs
+/tmp/known-ref-void-root-unmarked*). OWNER: input owner
+copy+commit after this freeze; NO reruns, NO old-fixture/
+oracle/Makefile edits. Muse retains shared integration/
+registration/metadata. Exact bytes/sha verified at
+dispatch/integration. UNCHANGED: criteria, oracles. No
+push/heavy gate.
