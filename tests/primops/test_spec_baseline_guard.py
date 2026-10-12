@@ -291,6 +291,18 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["WORD"]},
         )
 
+    def test_mutablecontents_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed mutableByteArrayContents# row
+        carries the independently pinned declaration 1|1|UNLIFTED|ADDR.
+        Baseline arms above keep every old row exact; this pins only the
+        new name."""
+        self.assertIn("mutableByteArrayContents#", self.live)
+        self.assertEqual(
+            self.live["mutableByteArrayContents#"],
+            {"arity": 1, "results": 1, "arg_reps": ["UNLIFTED"],
+             "result_reps": ["ADDR"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)
