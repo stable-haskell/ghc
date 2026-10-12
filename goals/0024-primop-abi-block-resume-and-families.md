@@ -523,3 +523,40 @@ new framework) plus shared integration; Hello retry only after
 trace commit, focused checks, and fresh admission, with no cap
 increase or heap change. UNCHANGED: criteria, oracles. No
 push/heavy gate.
+
+## Scope revision 2026-10-12 (Admission lookup index ownership; no criteria change)
+
+ACCEPT index direction (97s read-only semantic review of
+Admission.top114-142 linear scan); measured cause still open.
+OWNER: one isolated writer, 600s budget (commands 180s, heap
+1g). THREE PATHS ONLY:
+jvm/compiler/src/ghcjvm/compiler/Admission.java (modify) +
+jvm/compiler/src/ghcjvm/compiler/Main.java (ONE line: line 168
+new Admission(program) becomes the frozen-factory call, no
+other Main change) + NEW
+jvm/compiler/test/ghcjvm/compiler/TopLookupCheck.java.
+Contract: program-entry module key first, then explicit
+doc.unit match; exact Ident.key string; first occurrence
+across BindGroup binds AND StringItems in source order via
+putIfAbsent; original doc/bind retained; lookup-time
+classification (THUNK/FUNCTION/STATIC_CON/OTHER/ADDR) and
+null misses unchanged; no eager RHS classification or
+shadowed-invalid inspection. API boundary: public
+Admission(Map) keeps the dynamic scan (mutable-list callers
+see live results); package-private forFrozenProgram(Map) (or
+constructor flag) builds the index once for the
+Reader-frozen production path ONLY. Tests compare original
+scan vs index: Top kinds/arity, duplicate Bind/String
+precedence, local/missing/wrong-unit/distinct-Ident-equal-key,
+program-entry key != Doc.module, outer mutation (old API
+stays dynamic). Hypothesis-aware acceptance: a timeout alone
+does NOT falsify lookup improvement; compare constructor +
+Types binding + remaining phase/total spans, and report a
+censored run truthfully. Functional Hello still owed.
+Existing 48 off/on equality carries until a meaningful
+focused rerun on the new artifact; iff targeted PASS, ONE
+subsequent 205-doc/280s/1g measured validation with the
+existing Main tracer. No claimed speedup until remeasured.
+UNCHANGED: criteria, oracles. No MainSchema/Spec/Codegen/
+oracle/broad-gate edits, no review packet, no budget
+increase, no bare retry. No push/heavy gate.
