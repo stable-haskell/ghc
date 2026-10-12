@@ -677,6 +677,13 @@ public final class Primops {
     // ReadWriteEffect preserved; the ordinary emitter is NOT a pure
     // write. Lives under the current hand block per D13.
     registerWriteWideCharOffAddrFamily();
+    // IMMUTABLECONTENTS byteArrayContents# (Goal 0024 alloca-path
+    // bridge): ByteArray# -> Addr# over the ordinary lane ABI
+    // (reference) -> reference; the emitter on ByteArrayContentsFamily
+    // calls ghcjvm.rts.ByteArrayOps.byteArrayContents. Frozen + pinned
+    // is required before canonical materialization in the RTS. Lives
+    // under the current hand block per D13.
+    registerByteArrayContentsFamily();
   }
 
   /**
@@ -1434,5 +1441,22 @@ public final class Primops {
     SPECS.put("writeWideCharOffAddr#", new Spec(4, 1,
         List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
         need(e, "writeWideCharOffAddr#")));
+  }
+
+  /**
+   * IMMUTABLECONTENTS {@code byteArrayContents#} ({@code ByteArray# ->
+   * Addr#}, saturated shape (1, 1)): exposes a frozen pinned array's
+   * canonical storage as a native {@code Addr#} by delegating to {@link
+   * ghcjvm.rts.ByteArrayOps#byteArrayContents(Object)}. Pure
+   * straight-line lowering with no park and no control effect, so the
+   * ordinary emitter path applies (no Codegen-owned dispatch). Frozen
+   * payload mutation stays refused; existing addresses retain their
+   * original storage after replacement/unpin.
+   */
+  private static void registerByteArrayContentsFamily() {
+    Map<String, Emitter> e = new ByteArrayContentsFamily().emitters();
+    SPECS.put("byteArrayContents#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
+        need(e, "byteArrayContents#")));
   }
 }

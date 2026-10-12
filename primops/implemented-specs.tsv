@@ -24,6 +24,7 @@ andWord16#	2	1
 andWord32#	2	1
 andWord8#	2	1
 atomically#	2	2
+byteArrayContents#	1	1
 casArray#	5	3
 casMutVar#	4	3
 casSmallArray#	5	3

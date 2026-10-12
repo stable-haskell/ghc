@@ -151,7 +151,6 @@ public final class RefusingPrimopTable {
     m.put("CopySmallArrayOp", new Row("CopySmallArrayOp", "copySmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "SmallMutableArray# s a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("CloneSmallArrayOp", new Row("CloneSmallArrayOp", "cloneSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#"}, new String[] {"SmallArray# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ThawSmallArrayOp", new Row("ThawSmallArrayOp", "thawSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "SmallMutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("ByteArrayContents_Char", new Row("ByteArrayContents_Char", "byteArrayContents#", new String[] {"ByteArray#"}, new String[] {"Addr#"}, false, "NoEffect", false));
     m.put("IndexByteArrayOp_Addr", new Row("IndexByteArrayOp_Addr", "indexAddrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_StablePtr", new Row("IndexByteArrayOp_StablePtr", "indexStablePtrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_Word8AsAddr", new Row("IndexByteArrayOp_Word8AsAddr", "indexWord8ArrayAsAddr#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));

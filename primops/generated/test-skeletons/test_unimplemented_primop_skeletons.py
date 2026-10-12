@@ -128,7 +128,6 @@ UNIMPLEMENTED = [
     "copySmallArray#",
     "cloneSmallArray#",
     "thawSmallArray#",
-    "byteArrayContents#",
     "indexAddrArray#",
     "indexStablePtrArray#",
     "indexWord8ArrayAsAddr#",
@@ -385,7 +384,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 368)
+        self.assertEqual(len(UNIMPLEMENTED), 367)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1080,12 +1079,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_thawSmallArray_(self) -> None:
         self.fail(
             'primop thawSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_byteArrayContents_(self) -> None:
-        self.fail(
-            'primop byteArrayContents# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
