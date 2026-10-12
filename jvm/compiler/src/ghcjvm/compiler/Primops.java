@@ -661,6 +661,14 @@ public final class Primops {
     // Pure and native addresses remain refused there. Lives under the
     // current hand block per D13.
     registerIndexCharOffAddrFamily();
+    // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
+    // Text pinned-buffer path): MutableByteArray# -> Addr# over the
+    // ordinary lane ABI (reference) -> reference; the emitter on
+    // MutableByteArrayContentsFamily calls
+    // ghcjvm.rts.ByteArrayOps.mutableByteArrayContents. Mutable +
+    // declared-pinned checks precede pin mutation in the RTS. Lives
+    // under the current hand block per D13.
+    registerMutableByteArrayContentsFamily();
   }
 
   /**
@@ -1382,5 +1390,23 @@ public final class Primops {
     SPECS.put("indexCharOffAddr#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD),
         need(e, "indexCharOffAddr#")));
+  }
+
+  /**
+   * MUTABLECONTENTS {@code mutableByteArrayContents#} ({@code
+   * MutableByteArray# s -> Addr#}, saturated shape (1, 1)): exposes the
+   * pinned array's storage as a native {@code Addr#} by delegating to
+   * {@link ghcjvm.rts.ByteArrayOps#mutableByteArrayContents(Object)}.
+   * Pure straight-line lowering with no park and no control effect, so
+   * the ordinary emitter path applies (no Codegen-owned dispatch). The
+   * RTS refuses unpinned, frozen, and invalid-type operands before any
+   * pin mutation; existing addresses retain their original storage
+   * after replacement/unpin.
+   */
+  private static void registerMutableByteArrayContentsFamily() {
+    Map<String, Emitter> e = new MutableByteArrayContentsFamily().emitters();
+    SPECS.put("mutableByteArrayContents#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
+        need(e, "mutableByteArrayContents#")));
   }
 }

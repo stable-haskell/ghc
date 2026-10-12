@@ -162,6 +162,7 @@ maskAsyncExceptions#
 maskUninterruptible#
 minusFloat#
 minusWord#
+mutableByteArrayContents#
 narrow16Int#
 narrow16Word#
 narrow32Int#

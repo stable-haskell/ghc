@@ -381,7 +381,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 380	ByteArrayIsWeaklyPinnedOp	isByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false		NoEffect	false	true	[]	ByteArray# -> Int#
 381	MutableByteArrayIsWeaklyPinnedOp	isMutableByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> Int#
 382	ByteArrayContents_Char	byteArrayContents#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Addr#"]	false		NoEffect	false	false	[]	ByteArray# -> Addr#
-383	MutableByteArrayContents_Char	mutableByteArrayContents#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Addr#"]	false		NoEffect	false	false	[]	MutableByteArray# s -> Addr#
+383	MutableByteArrayContents_Char	mutableByteArrayContents#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Addr#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> Addr#
 384	ShrinkMutableByteArrayOp_Char	shrinkMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
 385	ResizeMutableByteArrayOp_Char	resizeMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s,MutableByteArray# s #)
 386	UnsafeFreezeByteArrayOp	unsafeFreezeByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","State# s"]	["State# s","ByteArray#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> State# s -> (# State# s, ByteArray# #)

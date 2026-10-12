@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 395. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 396. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -389,7 +389,7 @@ Rows: 765. Implemented: 395. CanFail: 112. can_fail_warning: 190. Target-defined
 | 380 | `isByteArrayWeaklyPinned#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
 | 381 | `isMutableByteArrayWeaklyPinned#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
 | 382 | `byteArrayContents#` | `ByteArray#` | `Addr#` | N | — | NoEffect | N | N | Byte Arrays |
-| 383 | `mutableByteArrayContents#` | `MutableByteArray# s` | `Addr#` | N | — | NoEffect | N | N | Byte Arrays |
+| 383 | `mutableByteArrayContents#` | `MutableByteArray# s` | `Addr#` | N | — | NoEffect | N | Y | Byte Arrays |
 | 384 | `shrinkMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | Y | Y | Byte Arrays |
 | 385 | `resizeMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | Y | Byte Arrays |
 | 386 | `unsafeFreezeByteArray#` | `MutableByteArray# s, State# s` | `State# s, ByteArray#` | N | — | NoEffect | N | Y | Byte Arrays |

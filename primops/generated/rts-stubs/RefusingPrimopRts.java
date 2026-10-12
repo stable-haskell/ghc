@@ -131,7 +131,6 @@ public final class RefusingPrimopRts {
     s.add("cloneSmallArray#");
     s.add("thawSmallArray#");
     s.add("byteArrayContents#");
-    s.add("mutableByteArrayContents#");
     s.add("indexAddrArray#");
     s.add("indexStablePtrArray#");
     s.add("indexWord8ArrayAsAddr#");
