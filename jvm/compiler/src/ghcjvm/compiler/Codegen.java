@@ -1987,7 +1987,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 14 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 15 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -2000,6 +2000,7 @@ final class Codegen {
         new ExceptionFamily(),
         new FloatFamily(),
         new IntFamily(),
+        new KeepAliveFamily(),
         new MutVarFamily(),
         new MVarFamily(),
         new SizedFamily(),

@@ -515,6 +515,9 @@ public final class Admission {
             }
             case "primcall" -> needFeature("prim-call", "primcall operation " + op.op().name());
             case "primop" -> {
+              if ("keepAlive#".equals(op.op().name())) {
+                keepAliveShape(op, env);
+              }
               if (!Primops.supported(op.op().name())) {
                 refuse("primop " + op.op().name() + " is not supported");
               }
@@ -769,6 +772,105 @@ public final class Admission {
           yield List.of(Rep.LIFTED);
         }
       };
+    }
+
+    /**
+     * Goal 0024 keepAlive# narrow admission: the full formal shape, checked
+     * row-locally without a general {@link #argReps} rewrite. Runs before
+     * the supported() gate, so malformed shapes refuse with shape
+     * diagnostics while the row is still unregistered; once registered, the
+     * generic Spec path re-checks consistently (this guard admits only
+     * shapes the Spec path admits). Kept is LIFTED or UNLIFTED; State#
+     * accepts the empty and singleton-VOID encodings; action and the single
+     * result are LIFTED. Other primops never reach this method.
+     */
+    void keepAliveShape(OpE op, Map<String, Local> env) throws Refusal {
+      if (op.args().size() != 3) {
+        refuse("primop keepAlive# with " + op.args().size() + " arguments, arity 3");
+      }
+      reps(op.resultReps(), "result");
+      if (op.resultReps().size() != 1) {
+        refuse("primop keepAlive# with " + op.resultReps().size() + " results, expected 1 non-void");
+      }
+      Rep result = op.resultReps().get(0);
+      if (result.kind() != Rep.Kind.LIFTED) {
+        refuse("primop keepAlive# result 0 expects LIFTED, got " + result.name());
+      }
+      for (int i = 0; i < op.args().size(); i++) {
+        Arg a = op.args().get(i);
+        arg(a, env);
+        keepAliveLane(i, a);
+      }
+    }
+
+    /**
+     * Authoritative representations for one keepAlive# operand: a literal's
+     * type, a local binder's reps, an External entry's reps, or the defining
+     * Top binding's binder reps (ADDR for a static string). Null when no
+     * source knows the shape. An External entry that contradicts the defining
+     * Top binding is an inconsistent program, refused like a stale
+     * caller/callee pair — never defaulted to LIFTED.
+     */
+    List<Rep> keepAliveReps(Arg a) {
+      if (a instanceof LitArg) {
+        return argReps(a);
+      }
+      VarArg va = (VarArg) a;
+      if (va.id().isLocal()) {
+        return localReps.get(va.id().key());
+      }
+      External e = doc.externals().get(va.id().key());
+      Top t = top(va.id());
+      List<Rep> topReps = null;
+      if (t != null) {
+        topReps = t.kind() == TopKind.ADDR ? List.of(Rep.ADDR) : t.bind().binder().reps();
+      }
+      if (e != null && topReps != null && !argumentRepsAgree(e.reps(), topReps)) {
+        throw new Inconsistent(binding + ": keepAlive# operand " + va.id()
+            + " has external representations " + names(e.reps())
+            + ", and the defining binding has " + names(topReps));
+      }
+      if (e != null) {
+        return e.reps();
+      }
+      return topReps;
+    }
+
+    /**
+     * One keepAlive# operand against its goal-fixed lane. Unknown shapes
+     * refuse (no silent LIFTED default); the State# position accepts empty
+     * and singleton-VOID only.
+     */
+    void keepAliveLane(int i, Arg a) throws Refusal {
+      List<Rep> have = keepAliveReps(a);
+      if (have == null) {
+        refuse("primop keepAlive# argument " + i + " has unknown representation");
+      }
+      if (i == 1) {
+        if (!have.isEmpty() && !(have.size() == 1 && have.get(0).isVoid())) {
+          refuse("primop keepAlive# argument 1 expects void (State#), got " + repNames(have));
+        }
+        return;
+      }
+      if (have.isEmpty()) {
+        refuse("primop keepAlive# argument " + i + " is zero-width");
+      }
+      for (Rep r : have) {
+        if (!Objects.equals(r, have.get(0))) {
+          refuse("primop keepAlive# argument " + i + " mixes representations");
+        }
+      }
+      if (i == 0) {
+        Rep.Kind kind = have.get(0).kind();
+        if (have.size() != 1 || (kind != Rep.Kind.LIFTED && kind != Rep.Kind.UNLIFTED)) {
+          refuse("primop keepAlive# argument 0 expects a lifted or unlifted value, got "
+              + repNames(have));
+        }
+        return;
+      }
+      if (have.size() != 1 || have.get(0).kind() != Rep.Kind.LIFTED) {
+        refuse("primop keepAlive# argument 2 expects LIFTED, got " + repNames(have));
+      }
     }
 
     /**

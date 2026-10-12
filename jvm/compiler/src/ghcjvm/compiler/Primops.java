@@ -243,6 +243,7 @@ public final class Primops {
       case "makeStableName#" -> i == 0; // a_levpoly
       case "stableNameToInt#" -> false; // concrete StableName#
       case "touch#" -> i == 0; // a_levpoly
+      case "keepAlive#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -268,6 +269,7 @@ public final class Primops {
       case "catchRetry#" -> i == 1;
       case "readTVar#", "readTVarIO#" -> i == 1;
       case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
+      case "keepAlive#" -> i == 0; // b_reppoly (representative LIFTED; Admission narrows to LIFTED)
       default -> false;
     };
   }
@@ -278,7 +280,7 @@ public final class Primops {
    */
   public static boolean isControlEffect(String name) {
     return switch (name) {
-      case "raise#", "raiseIO#", "catch#",
+      case "raise#", "raiseIO#", "catch#", "keepAlive#",
           "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
           "atomically#", "retry#", "catchRetry#" -> true;
       default -> false;
@@ -684,6 +686,11 @@ public final class Primops {
     // is required before canonical materialization in the RTS. Lives
     // under the current hand block per D13.
     registerByteArrayContentsFamily();
+    // KEEPALIVE keepAlive# (Goal 0024 alloca-path barrier): kept ref +
+    // State# + action over (reference, void, reference) -> reference; the
+    // handler on KeepAliveFamily is Codegen-owned (the ordinary emitter
+    // throws). Lives under the current hand block per D13.
+    registerKeepAliveFamily();
   }
 
   /**
@@ -1458,5 +1465,20 @@ public final class Primops {
     SPECS.put("byteArrayContents#", new Spec(1, 1,
         List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
         need(e, "byteArrayContents#")));
+  }
+
+  /**
+   * KEEPALIVE keepAlive# (Goal 0024 alloca-path barrier): kept object,
+   * State# token, and action over (reference, void, reference) with one
+   * lifted result. The kept lane is levity-polymorphic ({@link #argRepPoly});
+   * the representative here is LIFTED. Lowering is Codegen-owned via
+   * KeepAliveFamily (the action runs under the keeper frame), so the Spec
+   * emitter throws.
+   */
+  private static void registerKeepAliveFamily() {
+    Map<String, Emitter> e = new KeepAliveFamily().emitters();
+    SPECS.put("keepAlive#", new Spec(3, 1,
+        List.of(Rep.LIFTED, Rep.VOID, Rep.LIFTED), List.of(Rep.LIFTED),
+        need(e, "keepAlive#")));
   }
 }
