@@ -2,15 +2,18 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Long;
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
 
 import java.lang.classfile.CodeBuilder;
+import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * The {@code word} family (SPEC-GEN S2b, R2): {@code Word#} arithmetic, shifts
- * and comparisons plus {@code word2Int#}. Emitters moved from
+ * and comparisons, bit counts/reversal, plus {@code word2Int#}. Emitters moved from
  * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/word.json}.
  */
@@ -26,6 +29,8 @@ public final class WordFamily implements PrimopFamilySpi {
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+  private static final MethodTypeDesc J_I = MethodTypeDesc.of(CD_int, CD_long);
+  private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
@@ -62,9 +67,42 @@ public final class WordFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_Long, "remainderUnsigned", EmitterSupport.JJ_J);
       cb.lstore(r[1]);
     });
+    // The pinned machine model gives Word# exactly 64 bits. GHC's narrow
+    // population counts ignore higher input bits but still return Word#.
+    out.put("popCnt8#", bitCount("bitCount", 8));
+    out.put("popCnt16#", bitCount("bitCount", 16));
+    out.put("popCnt32#", bitCount("bitCount", 32));
+    out.put("popCnt#", bitCount("bitCount", 64));
+    out.put("clz#", bitCount("numberOfLeadingZeros", 64));
+    out.put("ctz#", bitCount("numberOfTrailingZeros", 64));
+    out.put("byteSwap16#", byteSwap(16));
+    out.put("byteSwap32#", byteSwap(32));
+    out.put("byteSwap#", byteSwap(64));
+    out.put("bitReverse#", EmitterSupport.unary(
+        cb -> cb.invokestatic(CD_Long, "reverse", J_J)));
     // Conversions claimed by this family (old conversions section).
     out.put("word2Int#", EmitterSupport.unary(cb -> {}));
     return Map.copyOf(out);
+  }
+
+  private static Primops.Emitter bitCount(String method, int bits) {
+    return EmitterSupport.unary(cb -> {
+      EmitterSupport.narrow(cb, bits, false);
+      cb.invokestatic(CD_Long, method, J_I);
+      cb.i2l();
+    });
+  }
+
+  private static Primops.Emitter byteSwap(int bits) {
+    return EmitterSupport.unary(cb -> {
+      cb.invokestatic(CD_Long, "reverseBytes", J_J);
+      if (bits < 64) {
+        // GHC defines only the low result bits. Logical shifting discards
+        // reversed high input bytes and chooses zero for undefined upper bits.
+        cb.bipush(64 - bits);
+        cb.lushr();
+      }
+    });
   }
 
   @Override

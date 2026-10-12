@@ -1,5 +1,55 @@
 {
   "claims": {
+    "BRevOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "BSwap16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "BSwap32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "BSwapOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ClzOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CtzOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PopCnt16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PopCnt32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PopCnt8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PopCntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "WordAddOp": {
       "codegen_owned": false,
       "control_effect": false,
