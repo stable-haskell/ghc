@@ -440,6 +440,11 @@ public final class Primops {
       binarySpec(e, "quot" + type + "#", t);
       binarySpec(e, "rem" + type + "#", t);
     }
+    // Goal 0024 BASE L5: narrow simultaneous quotRem (8/16-bit only, mirrors the family).
+    if (bits == 8 || bits == 16) {
+      SPECS.put("quotRem" + type + "#", new Spec(2, 2,
+          List.of(t, t), List.of(t, t), need(e, "quotRem" + type + "#")));
+    }
     if (bits == 64) {
       String prefix = signed ? "uncheckedIShift" : "uncheckedShift";
       shiftSpec(e, prefix + "L64#", t);
@@ -510,6 +515,9 @@ public final class Primops {
     compareSpec(intEmitters, ">#", Rep.INT);
     compareSpec(intEmitters, ">=#", Rep.INT);
     SPECS.put("quotRemInt#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "quotRemInt#")));
+    // Goal 0024 BASE L5: SIGNED OVERFLOW as a second INT result.
+    SPECS.put("addIntC#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "addIntC#")));
+    SPECS.put("subIntC#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "subIntC#")));
 
     // Word#
     binarySpec(wordEmitters, "plusWord#", Rep.WORD);
@@ -529,6 +537,17 @@ public final class Primops {
     compareSpec(wordEmitters, "leWord#", Rep.WORD);
     compareSpec(wordEmitters, "gtWord#", Rep.WORD);
     compareSpec(wordEmitters, "geWord#", Rep.WORD);
+    // Goal 0024 BASE L4: Word bit operations, all WORD->WORD unary.
+    unarySpec(wordEmitters, "popCnt8#", Rep.WORD);
+    unarySpec(wordEmitters, "popCnt16#", Rep.WORD);
+    unarySpec(wordEmitters, "popCnt32#", Rep.WORD);
+    unarySpec(wordEmitters, "popCnt#", Rep.WORD);
+    unarySpec(wordEmitters, "clz#", Rep.WORD);
+    unarySpec(wordEmitters, "ctz#", Rep.WORD);
+    unarySpec(wordEmitters, "byteSwap16#", Rep.WORD);
+    unarySpec(wordEmitters, "byteSwap32#", Rep.WORD);
+    unarySpec(wordEmitters, "byteSwap#", Rep.WORD);
+    unarySpec(wordEmitters, "bitReverse#", Rep.WORD);
     SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
 
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
@@ -551,6 +570,11 @@ public final class Primops {
     doubleBinarySpec(doubleEmitters, "-##");
     doubleBinarySpec(doubleEmitters, "*##");
     doubleBinarySpec(doubleEmitters, "/##");
+    // Goal 0024 BASE L6: fused ternary add/subtract.
+    SPECS.put("fmaddDouble#", new Spec(3, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fmaddDouble#")));
+    SPECS.put("fmsubDouble#", new Spec(3, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fmsubDouble#")));
     compareSpec(doubleEmitters, "==##", Rep.DOUBLE);
     compareSpec(doubleEmitters, "/=##", Rep.DOUBLE);
     compareSpec(doubleEmitters, "<##", Rep.DOUBLE);
@@ -572,6 +596,11 @@ public final class Primops {
     floatBinarySpec(floatEmitters, "minusFloat#");
     floatBinarySpec(floatEmitters, "timesFloat#");
     floatBinarySpec(floatEmitters, "divideFloat#");
+    // Goal 0024 BASE L6: fused ternary add/subtract.
+    SPECS.put("fmaddFloat#", new Spec(3, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fmaddFloat#")));
+    SPECS.put("fmsubFloat#", new Spec(3, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fmsubFloat#")));
     compareSpec(floatEmitters, "eqFloat#", Rep.FLOAT);
     compareSpec(floatEmitters, "neFloat#", Rep.FLOAT);
     compareSpec(floatEmitters, "ltFloat#", Rep.FLOAT);
