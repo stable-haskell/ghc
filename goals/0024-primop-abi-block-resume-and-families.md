@@ -478,3 +478,23 @@ registration, inventory/counts, test scope, root classification +
 integration. Author localSpec tests labelled partial; liveSpec +
 checkedLoader qualification at approved integration. UNCHANGED:
 criteria, oracles. No push/heavy gate.
+
+## Scope revision 2026-10-12 (underflow dependency repair ownership; no criteria change)
+
+ACCEPTED bounded dependency (independent review MODIFY->ACCEPT): ONE
+private read-only effectiveReceiver Info lookup in Fiber for canonical
+Underflow, consumed by liveExtentViolation AND resumeSnap savedNext
+when next is underflow; EXACT receiver refArgs; UnderflowFrame
+identity/static metadata, stack slot guard, and highwater update
+preserved; no capacity-wide counts, no clearing results/skip
+checking, no new public ABI/field framework, no broad stack audit.
+OWNER: separate isolated writer /root/driver_io_build_fix owns
+Fiber.java + NEW UnderflowResultCheck.java (not Muse implementation).
+Required cases: original segmented keeper RED->GREEN (keeper 90 held
+until GREEN), parent RED, no-spill/word/ref/mixed/multi-segment
+results, stale r0 zero-ref / stale r1 one-ref / stale current /
+saved stack slot negatives, real spill threshold boundaries, lookup
+no-mutation/canonical identity, async underflow UPDATE resume once.
+Muse retains ALL shared Spec/Primops/Codegen/Admission
+guards/tests + integration; repair overlaps strict Admission+wiring.
+UNCHANGED: criteria, oracles, assertions. No push/heavy gate.
