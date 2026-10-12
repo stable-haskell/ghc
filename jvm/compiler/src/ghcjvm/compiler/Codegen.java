@@ -1732,6 +1732,29 @@ final class Codegen {
 
   /** Only the admitted top-level LIFTED -> REF -> VOID residual shape opts in. */
   private void pushKnownOversatFrames(Closure callee, List<Arg> surplus, Method m) throws Failure {
+    if (List.of(Rep.LIFTED).equals(callee.typeReps()) && surplus.size() == 1
+        && zeroWidthArg(surplus.get(0), m)) {
+      // ka5 shape (errorCallWithCallStackException): a known call returning
+      // lifted with a single surplus VOID (stg_ap_v "apply now": enter the
+      // returned value). No payload frame exists (the void has no runtime
+      // value); push only the void-enter marker. Formal arity was already
+      // sliced by the caller; same reserve/fault protocol as S4 below.
+      CodeBuilder cb = m.cb;
+      cb.aload(1);
+      cb.ldc(0);
+      cb.ldc(1);
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label ok = cb.newLabel();
+      cb.ifne(ok);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+      cb.ireturn();
+      cb.labelBinding(ok);
+      cb.aload(1);
+      cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+      return;
+    }
     if (List.of(Rep.LIFTED).equals(callee.typeReps()) && surplus.size() == 2
         && !zeroWidthArg(surplus.get(0), m) && zeroWidthArg(surplus.get(1), m)) {
       Val ref = argVal(surplus.get(0), m);

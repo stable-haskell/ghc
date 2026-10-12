@@ -518,8 +518,8 @@
     },
     "failclosed/ZUser.jstg.json": {
       "entries": {
-        "hs/main/ZUser.class": "dca85c83e2d5088c3b1d00d9ccd6abc2606fa2a9457a286c6086d9a23aee66f1",
-        "hs/main/ZUser.link.json": "6e55dae9274a73af495d587033ce100b53e98e5abdeec25d5fad25c674d02f17"
+        "hs/main/ZUser.class": "a551afba680d5782f86630bf6d97c3e7042c826142a728be6f077154025adb85",
+        "hs/main/ZUser.link.json": "3c017c0555748e297d488826185b042de89dba6a68a02b374a1eb7d0e278d63c"
       }
     },
     "h0-string-addr/H0Pass.jstg.json": {

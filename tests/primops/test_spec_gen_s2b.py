@@ -747,6 +747,11 @@ class SpecGenS2bTests(unittest.TestCase):
         check_emitters(self.golden["emitters"], old_live)
 
     def test_fixture_compiles_match_golden(self) -> None:
+        # Reviewed oracle change (mechanical): the Goal-0024 single-void
+        # surplus admission migrates failclosed/ZUser g refused->function,
+        # so its class/link rows pin the newly lowered bytes. All other
+        # fixture rows keep their S2b bytes; the migration itself is
+        # evidenced by KnownOversatVoidCheck (66) + CompilerAbiCheck FC-5.
         check_compiles(self.golden["fixtures"], self.live_fixtures)
 
     def test_generated_corpus_compiles_match_golden(self) -> None:
