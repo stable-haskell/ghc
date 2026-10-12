@@ -598,3 +598,29 @@ Gates: writer source/node tests PASS + minimal
 differential (typed Alloc/Stack vs pinned native oracle)
 BEFORE acceptance; then ONE full 205 validation.
 UNCHANGED: criteria, oracles. No push/heavy gate.
+
+## Clarification 2026-10-12 (S4 minimal-differential rationale; no criteria change)
+
+S4 source 1902f1c8 ACCEPTED (41 node PASS, 246s review;
+exact Codegen 60e14934 / test ebbd845): the 4-doc
+candidate clears the Frozen.invoke#0 guard, but the
+normal link then refuses the copied old Alloc module
+(no JVM107). Traced cause: retained
+Stack.withFrozenCallStack1 -> Err.errorWithoutStackTrace
+-> Exception/Typeable -> Fingerprint -> Alloc — the
+original withFrozen fixture inherits unrelated closure
+holds even when the caller is fixed. Preserve the
+original failure and native107 unchanged. RATIONALE: the
+minimal differential MAY use an actual producer-generated
+typed known-top function with the same exact
+immediate/residual shape (NEW minimal typed polymorphic
+OPAQUE pick -> REF -> VOID, effect count/result 107, no
+callstack/error imports; separate input owner). The
+retained Alloc/Stack shape remains a REQUIRED independent
+source binding, and the original withFrozen native/JVM
+closure remains UNQUALIFIED until its dependencies clear.
+NO original test/source/oracle weakening, NO full-Hello
+criterion change or bypass: integrate ONLY after the new
+actual native/JVM differential is accepted. Existing
+source/runtime review carries exact bindings. UNCHANGED:
+criteria, oracles. No push/heavy gate.
