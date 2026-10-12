@@ -1708,7 +1708,7 @@ final class Codegen {
       infoLoad(returnLabel).accept(cb);
       cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     }
-    pushApplyFrames(surplus, m);
+    pushKnownOversatFrames(callee, surplus, m);
     writeArgs(vals, m);
     setNext(target, m);
     m.cb.ldc(Abi.CONTINUE);
@@ -1726,6 +1726,34 @@ final class Codegen {
     localCall(f, fn, formal, new Tail(), m);
   }
 
+  /** Only the admitted top-level LIFTED -> REF -> VOID residual shape opts in. */
+  private void pushKnownOversatFrames(Closure callee, List<Arg> surplus, Method m) throws Failure {
+    if (List.of(Rep.LIFTED).equals(callee.typeReps()) && surplus.size() == 2
+        && !zeroWidthArg(surplus.get(0), m) && zeroWidthArg(surplus.get(1), m)) {
+      Val ref = argVal(surplus.get(0), m);
+      if (ref.ref()) {
+        // Rightmost first: REF executes before the pending VOID step.
+        CodeBuilder cb = m.cb;
+        cb.aload(1);
+        cb.ldc(0);
+        cb.ldc(1);
+        cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+        Label ok = cb.newLabel();
+        cb.ifne(ok);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+        cb.ireturn();
+        cb.labelBinding(ok);
+        cb.aload(1);
+        cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+        cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+        pushApplyFrame(ref, m);
+        return;
+      }
+    }
+    pushApplyFrames(surplus, m);
+  }
+
   /** Push APPLY frames for surplus args, rightmost first. */
   private void pushApplyFrames(List<Arg> surplus, Method m) throws Failure {
     for (int i = surplus.size() - 1; i >= 0; i--) {
@@ -1737,35 +1765,40 @@ final class Codegen {
             "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)"));
       }
       Val v = argVal(surplus.get(i), m);
-      CodeBuilder cb = m.cb;
-      cb.aload(1);
-      if (v.ref()) {
-        cb.ldc(0);
-        cb.ldc(2);
-      } else {
-        cb.ldc(1);
-        cb.ldc(1);
-      }
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-      Label ok = cb.newLabel();
-      cb.ifne(ok);
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-      cb.ireturn();
-      cb.labelBinding(ok);
-      cb.aload(1);
-      load(v, cb);
-      if (v.ref()) {
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-        cb.aload(1);
-        cb.invokestatic(CD_APPLY_FRAME, "ref", MethodTypeDesc.of(CD_INFO));
-      } else {
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
-        cb.aload(1);
-        cb.invokestatic(CD_APPLY_FRAME, "word", MethodTypeDesc.of(CD_INFO));
-      }
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+      pushApplyFrame(v, m);
     }
+  }
+
+  /** One existing payload-bearing APPLY frame, shared with the narrow opt-in. */
+  private void pushApplyFrame(Val v, Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    if (v.ref()) {
+      cb.ldc(0);
+      cb.ldc(2);
+    } else {
+      cb.ldc(1);
+      cb.ldc(1);
+    }
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    cb.aload(1);
+    load(v, cb);
+    if (v.ref()) {
+      cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      cb.aload(1);
+      cb.invokestatic(CD_APPLY_FRAME, "ref", MethodTypeDesc.of(CD_INFO));
+    } else {
+      cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      cb.aload(1);
+      cb.invokestatic(CD_APPLY_FRAME, "word", MethodTypeDesc.of(CD_INFO));
+    }
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
   /**
