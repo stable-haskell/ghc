@@ -560,3 +560,41 @@ existing Main tracer. No claimed speedup until remeasured.
 UNCHANGED: criteria, oracles. No MainSchema/Spec/Codegen/
 oracle/broad-gate edits, no review packet, no budget
 increase, no bare retry. No push/heavy gate.
+
+## Scope revision 2026-10-12 (known-oversat VOID residual ownership; no criteria change)
+
+Offender confirmed by two independent readers: known
+withFrozenCallStack arity-2 LIFTED; Alloc call 4 args
+[lvl,ioError1,sat4,VOID] with residual [sat4,VOID] on the
+invalid-alignment error branch; no evidence Hello executes
+that branch. ADR0018 ACCEPTED already defines the
+ApplyFrame.voidFrame zeroPayload/refArgs1 marker + logical
+arity (§6: formal-kind vector optional UNSPECIFIED,
+shape-mismatch negative dropped, returned DATA named fault
+target-defined); the guard's ADR-pending text is a legacy
+hold. No new ABI/vector/ADR/kind-bitmap. FROZEN S4
+candidate (delta review MODIFY, narrower): KNOWN
+TOP-LEVEL oversaturation + callee.typeReps EXACT [LIFTED]
++ EXACT residual [one REF, one VOID]; opt-in only from
+oversatCall (Codegen.java:1654), push VOID first then
+REF. Generic Apply/local oversat/single VOID/all other
+shapes unchanged; generic unknown guards and
+nonlifted-surplus invalid negatives kept; no blanket guard
+removal. Existing ApplyFrame.voidFrame marker +
+reserve/pushInfo order/failures/unwind unchanged (no RTS
+edit). Protected negatives preserved: ZUser.f/FCallee.f
+single VOID (LIFTED, not word),
+ZUser/FCallerV.g/FCallerR.h/FAct.entry + scalar/unknown
+refusals (CompilerAbiCheck + failclosed fixtures
+untouched). OWNER: one isolated writer owns TWO PATHS
+ONLY: jvm/compiler/src/ghcjvm/compiler/Codegen.java +
+NEW jvm/compiler/test/ghcjvm/compiler/
+KnownOversatVoidCheck.java (no Ctx/RTS/Spec/oracle/
+old-fixture edits). Separate disjoint owner: native input
+preparation (reproducer/differential fixtures only;
+pu/gu/mv shapes per notes/evidence/void-arg/ as
+applicable). Muse retains integration + next Hello link.
+Gates: writer source/node tests PASS + minimal
+differential (typed Alloc/Stack vs pinned native oracle)
+BEFORE acceptance; then ONE full 205 validation.
+UNCHANGED: criteria, oracles. No push/heavy gate.
