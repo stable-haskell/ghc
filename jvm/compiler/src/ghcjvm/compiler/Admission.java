@@ -53,7 +53,8 @@ import java.util.Set;
  * ({@link LocalFunctions}), constructor allocation, case on literals,
  * constructors and unboxed tuples, and the primops in {@link Primops}.
  * Refused: re-entrant top-level closures with empty args, calls
- * into other units, primitive calls, ticks, profiling cost
+ * whose defining identity is absent from the program, primitive calls, ticks,
+ * profiling cost
  * centres, string literals used as case alternatives, and representations other than
  * words, lifted, unboxed tuples, and {@code addr}. Top-level and expression-level
  * string literals are static {@code Addr#} byte regions (H0 / H1): the document's
@@ -88,7 +89,7 @@ public final class Admission {
     return Json.render(id);
   }
 
-  /** The program: module name to document, all in one unit. */
+  /** The program: globally distinct module name to document; identities keep their units. */
   private final Map<String, Doc> program;
 
   public Admission(Map<String, Doc> program) {
@@ -355,7 +356,7 @@ public final class Admission {
       }
       TyConEntry mine = c.tycon() == null ? null : doc.tycons().get(c.tycon().key());
       TyConEntry theirs = own.tycon() == null ? null : owner.tycons().get(own.tycon().key());
-      if (!Objects.equals(mine, theirs)) {
+      if (!Objects.equals(c.tycon(), own.tycon()) || !Objects.equals(mine, theirs)) {
         throw new Inconsistent(binding + ": constructor " + id + " belongs to " + c.tycon() + ", whose constructors are "
             + (mine == null ? "not listed" : mine.constructors()) + " in this document and "
             + (theirs == null ? "not listed" : theirs.constructors()) + " in module " + id.module());
@@ -420,7 +421,8 @@ public final class Admission {
         // VALUE, CON_VALUE, THUNK, FUN_VALUE: OK
         return;
       }
-      if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
+      Doc owner = program.get(id.module());
+      if (owner == null || !owner.unit().equals(id.unit())) {
         if (externalValue(id)) {
           return;
         }
@@ -437,6 +439,13 @@ public final class Admission {
         }
         refuse("program binding " + id + " not found");
       }
+      External worker = doc.externals().get(id.key());
+      if (worker != null && worker.details().equals("con-worker")) {
+        Constructor c = doc.constructors().get(conKeyOfWorker(id));
+        if (c != null) {
+          con(c.id());
+        }
+      }
       refs.add(id.key());
       switch (t.kind()) {
         case STATIC_CON, THUNK, FUNCTION, ADDR -> {}
@@ -451,8 +460,18 @@ public final class Admission {
      * constructor worker names its constructor. Returns false when no external
      * entry handles the identity.
      */
-    boolean externalValue(Ident id) {
+    boolean externalValue(Ident id) throws Refusal {
       External e = doc.externals().get(id.key());
+      if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
+        Constructor c = doc.constructors().get(conKeyOfWorker(id));
+        if (c != null) {
+          // Descriptor-only workers remain valid without a defining module.
+          // When the exact owner is supplied, con also checks its agreement,
+          // including unboxed tuples that carry no linkable heap value.
+          con(c.id());
+          return true;
+        }
+      }
       if (e != null && e.reps().isEmpty()) {
         // Zero-width token (e.g. realWorld#); not a linkable value.
         return true;
@@ -940,11 +959,14 @@ public final class Admission {
         }
         return;
       }
-      if (!f.unit().equals(doc.unit()) || !program.containsKey(f.module())) {
-        if (n == 0) {
-          valueVar(f, env);
-          return;
-        }
+      if (n == 0) {
+        // Global zero-argument apps are value uses, including constructor
+        // workers whose caller descriptor must agree with a supplied owner.
+        valueVar(f, env);
+        return;
+      }
+      Doc owner = program.get(f.module());
+      if (owner == null || !owner.unit().equals(f.unit())) {
         refuse("call of " + f + " from unit " + f.unit() + ", which is not in the program");
       }
       Top t = top(f);
@@ -954,24 +976,17 @@ public final class Admission {
       refs.add(f.key());
       switch (t.kind()) {
         case FUNCTION -> {
-          if (n == 0) {
-            // Function used as a value: codegen emits a PAP.
-            return;
-          }
-          if (n >= t.arity()) {
-            List<Binder> params = ((Closure) t.bind().rhs()).args();
-            for (int i = 0; i < t.arity(); i++) {
-              List<Rep> want = params.get(i).reps();
-              List<Rep> have = argReps(app.args().get(i));
-              if (!want.isEmpty() && have != null && !have.equals(want)) {
-                throw new Inconsistent(binding + ": call of " + f + " passes representations " + names(have)
-                    + ", and the binding takes " + names(want));
-              }
+          List<Binder> params = ((Closure) t.bind().rhs()).args();
+          // Every supplied prefix is checked, including undersaturated calls
+          // that build a PAP. Surplus arguments retain their APPLY path.
+          for (int i = 0; i < Math.min(n, t.arity()); i++) {
+            List<Rep> want = params.get(i).reps();
+            List<Rep> have = argReps(app.args().get(i));
+            if (have != null && !argumentRepsAgree(want, have)) {
+              throw new Inconsistent(binding + ": call of " + f + " passes representations " + names(have)
+                  + ", and the binding takes " + names(want));
             }
-            // n > arity: surplus APPLY frames; n == arity: plain known call.
-            return;
           }
-          // n < arity: under-saturated PAP.
         }
         case STATIC_CON -> {
           if (n > 0) {
@@ -1077,6 +1092,13 @@ public final class Admission {
    */
   private static boolean concrete(List<Rep> reps) {
     return reps != null && !reps.isEmpty() && !reps.contains(Rep.BOXED);
+  }
+
+  /** Empty and singleton VOID are the two supported zero-width encodings. */
+  private static boolean argumentRepsAgree(List<Rep> want, List<Rep> have) {
+    boolean wantVoid = want.isEmpty() || want.equals(List.of(Rep.VOID));
+    boolean haveVoid = have.isEmpty() || have.equals(List.of(Rep.VOID));
+    return wantVoid ? haveVoid : want.equals(have);
   }
 
   private static List<String> fieldNames(Constructor c) {

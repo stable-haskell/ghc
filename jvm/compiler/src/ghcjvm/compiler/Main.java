@@ -30,7 +30,8 @@ import java.util.zip.ZipOutputStream;
  * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
- * <p>All documents form one program in one unit. Every binding gets an
+ * <p>All documents form one program, with distinct module names across units.
+ * Every binding gets an
  * admission verdict; refused bindings emit no code and are recorded in the
  * module's link manifest, and the linker refuses the program only if one is
  * reachable (ADR 0012 section 8). The JAR holds one class and one
@@ -93,7 +94,6 @@ public final class Main {
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
-    String unit = null;
     for (Path p : paths) {
       Doc d;
       try {
@@ -104,11 +104,6 @@ public final class Main {
         // The reader recurses on expression depth (review AC13, F5): name the input.
         throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
-      if (unit == null) {
-        unit = d.unit();
-      } else if (!unit.equals(d.unit())) {
-        throw new Json.Refused(p.getFileName() + ": unit " + d.unit() + " differs from " + unit);
-      }
       if (program.put(d.module(), d) != null) {
         throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
       }
@@ -117,7 +112,15 @@ public final class Main {
     Map<String, byte[]> entries = new TreeMap<>();
     for (Doc d : program.values()) {
       try {
-        entries.putAll(compileModule(admission, d));
+        Map<String, byte[]> emitted = compileModule(admission, d);
+        // Raw unit/module spellings can share a class path even when their
+        // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
+        for (String name : emitted.keySet()) {
+          if (entries.containsKey(name)) {
+            throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
+          }
+        }
+        entries.putAll(emitted);
       } catch (StackOverflowError e) {
         // Admission and code generation recurse on expression depth: name the module.
         throw new Json.Refused(d.module() + ": " + TOO_DEEP);
@@ -128,8 +131,10 @@ public final class Main {
   }
 
   /**
-   * Every import a document records (spec V2.7) names the version of the module
-   * that the input documents hold. A document compiled against another version
+   * Every home-unit import a document records (spec V2.7) names the version of
+   * the module that the input documents hold. These names do not qualify a
+   * foreign unit, so a supplied document in another unit is not that import.
+   * A document compiled against another version
    * is refused, naming the module and both hashes (Goal 0005 review round A2,
    * finding 3). It runs after admission, so a mismatch that admission can name
    * more precisely keeps that diagnostic.
@@ -138,7 +143,7 @@ public final class Main {
     for (Doc d : program.values()) {
       for (Map.Entry<String, String> imp : new TreeMap<>(d.iface().imports()).entrySet()) {
         Doc dep = program.get(imp.getKey());
-        if (dep != null && !dep.iface().hash().equals(imp.getValue())) {
+        if (dep != null && dep.unit().equals(d.unit()) && !dep.iface().hash().equals(imp.getValue())) {
           throw new Admission.Inconsistent(d.module() + ": compiled against another version of module " + imp.getKey()
               + " (its document records interface " + imp.getValue() + ", and " + imp.getKey() + "'s document has "
               + dep.iface().hash() + ")");
