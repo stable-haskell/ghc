@@ -14,7 +14,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 13	Int8MulOp	timesInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
 14	Int8QuotOp	quotInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true		CanFail	true	true	[]	Int8# -> Int8# -> Int8#
 15	Int8RemOp	remInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true		CanFail	true	true	[]	Int8# -> Int8# -> Int8#
-16	Int8QuotRemOp	quotRemInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#","Int8#"]	true		CanFail	false	false	[]	Int8# -> Int8# -> (# Int8#, Int8# #)
+16	Int8QuotRemOp	quotRemInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#","Int8#"]	true		CanFail	false	true	[]	Int8# -> Int8# -> (# Int8#, Int8# #)
 17	Int8SllOp	uncheckedShiftLInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false		NoEffect	true	true	[]	Int8# -> Int# -> Int8#
 18	Int8SraOp	uncheckedShiftRAInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int# -> Int8#
 19	Int8SrlOp	uncheckedShiftRLInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int# -> Int8#
@@ -32,7 +32,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 31	Word8MulOp	timesWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 32	Word8QuotOp	quotWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	true	true	[]	Word8# -> Word8# -> Word8#
 33	Word8RemOp	remWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	true	true	[]	Word8# -> Word8# -> Word8#
-34	Word8QuotRemOp	quotRemWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#","Word8#"]	true		CanFail	false	false	[]	Word8# -> Word8# -> (# Word8#, Word8# #)
+34	Word8QuotRemOp	quotRemWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#","Word8#"]	true		CanFail	false	true	[]	Word8# -> Word8# -> (# Word8#, Word8# #)
 35	Word8AndOp	andWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 36	Word8OrOp	orWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 37	Word8XorOp	xorWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
@@ -54,7 +54,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 53	Int16MulOp	timesInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
 54	Int16QuotOp	quotInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	true	true	[]	Int16# -> Int16# -> Int16#
 55	Int16RemOp	remInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	true	true	[]	Int16# -> Int16# -> Int16#
-56	Int16QuotRemOp	quotRemInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#","Int16#"]	true		CanFail	false	false	[]	Int16# -> Int16# -> (# Int16#, Int16# #)
+56	Int16QuotRemOp	quotRemInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#","Int16#"]	true		CanFail	false	true	[]	Int16# -> Int16# -> (# Int16#, Int16# #)
 57	Int16SllOp	uncheckedShiftLInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int# -> Int16#
 58	Int16SraOp	uncheckedShiftRAInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int# -> Int16#
 59	Int16SrlOp	uncheckedShiftRLInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int# -> Int16#
@@ -72,7 +72,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 71	Word16MulOp	timesWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 72	Word16QuotOp	quotWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	true	true	[]	Word16# -> Word16# -> Word16#
 73	Word16RemOp	remWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	true	true	[]	Word16# -> Word16# -> Word16#
-74	Word16QuotRemOp	quotRemWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#","Word16#"]	true		CanFail	false	false	[]	Word16# -> Word16# -> (# Word16#, Word16# #)
+74	Word16QuotRemOp	quotRemWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#","Word16#"]	true		CanFail	false	true	[]	Word16# -> Word16# -> (# Word16#, Word16# #)
 75	Word16AndOp	andWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 76	Word16OrOp	orWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 77	Word16XorOp	xorWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
@@ -94,7 +94,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 93	Int32MulOp	timesInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
 94	Int32QuotOp	quotInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	true	true	[]	Int32# -> Int32# -> Int32#
 95	Int32RemOp	remInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	true	true	[]	Int32# -> Int32# -> Int32#
-96	Int32QuotRemOp	quotRemInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#","Int32#"]	true		CanFail	false	false	[]	Int32# -> Int32# -> (# Int32#, Int32# #)
+96	Int32QuotRemOp	quotRemInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#","Int32#"]	true		CanFail	false	true	[]	Int32# -> Int32# -> (# Int32#, Int32# #)
 97	Int32SllOp	uncheckedShiftLInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int# -> Int32#
 98	Int32SraOp	uncheckedShiftRAInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int# -> Int32#
 99	Int32SrlOp	uncheckedShiftRLInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int# -> Int32#
@@ -112,7 +112,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 111	Word32MulOp	timesWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 112	Word32QuotOp	quotWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	true	true	[]	Word32# -> Word32# -> Word32#
 113	Word32RemOp	remWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	true	true	[]	Word32# -> Word32# -> Word32#
-114	Word32QuotRemOp	quotRemWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#","Word32#"]	true		CanFail	false	false	[]	Word32# -> Word32# -> (# Word32#, Word32# #)
+114	Word32QuotRemOp	quotRemWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#","Word32#"]	true		CanFail	false	true	[]	Word32# -> Word32# -> (# Word32#, Word32# #)
 115	Word32AndOp	andWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 116	Word32OrOp	orWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 117	Word32XorOp	xorWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
@@ -167,7 +167,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 166	IntAddOp	+#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 167	IntSubOp	-#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 168	IntMulOp	*#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
-169	IntMul2Op	timesInt2#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#","Int#"]	false		NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int#, Int# #)
+169	IntMul2Op	timesInt2#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#","Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> (# Int#, Int#, Int# #)
 170	IntMulMayOfloOp	mulIntMayOflo#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	false	[]	Int# -> Int# -> Int#
 171	IntQuotOp	quotInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true		CanFail	true	true	[]	Int# -> Int# -> Int#
 172	IntRemOp	remInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true		CanFail	true	true	[]	Int# -> Int# -> Int#
@@ -177,8 +177,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 176	IntXorOp	xorI#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 177	IntNotOp	notI#	GenPrimOp	Int#	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
 178	IntNegOp	negateInt#	GenPrimOp	Int#	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
-179	IntAddCOp	addIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false		NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int# #)
-180	IntSubCOp	subIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false		NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int# #)
+179	IntAddCOp	addIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> (# Int#, Int# #)
+180	IntSubCOp	subIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> (# Int#, Int# #)
 181	IntGtOp	>#	Compare	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 182	IntGeOp	>=#	Compare	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 183	IntEqOp	==#	Compare	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
@@ -218,11 +218,11 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 217	WordNeOp	neWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Int#
 218	WordLtOp	ltWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Int#
 219	WordLeOp	leWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Int#
-220	PopCnt8Op	popCnt8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-221	PopCnt16Op	popCnt16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-222	PopCnt32Op	popCnt32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+220	PopCnt8Op	popCnt8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+221	PopCnt16Op	popCnt16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+222	PopCnt32Op	popCnt32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 223	PopCnt64Op	popCnt64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
-224	PopCntOp	popCnt#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+224	PopCntOp	popCnt#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 225	Pdep8Op	pdep8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 226	Pdep16Op	pdep16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 227	Pdep32Op	pdep32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
@@ -233,25 +233,25 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 232	Pext32Op	pext32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 233	Pext64Op	pext64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
 234	PextOp	pext#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
-235	Clz8Op	clz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-236	Clz16Op	clz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-237	Clz32Op	clz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+235	Clz8Op	clz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+236	Clz16Op	clz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+237	Clz32Op	clz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 238	Clz64Op	clz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
-239	ClzOp	clz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-240	Ctz8Op	ctz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-241	Ctz16Op	ctz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-242	Ctz32Op	ctz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+239	ClzOp	clz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+240	Ctz8Op	ctz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+241	Ctz16Op	ctz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+242	Ctz32Op	ctz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 243	Ctz64Op	ctz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
-244	CtzOp	ctz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-245	BSwap16Op	byteSwap16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-246	BSwap32Op	byteSwap32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+244	CtzOp	ctz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+245	BSwap16Op	byteSwap16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+246	BSwap32Op	byteSwap32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 247	BSwap64Op	byteSwap64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64#
-248	BSwapOp	byteSwap#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-249	BRev8Op	bitReverse8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-250	BRev16Op	bitReverse16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
-251	BRev32Op	bitReverse32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+248	BSwapOp	byteSwap#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+249	BRev8Op	bitReverse8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+250	BRev16Op	bitReverse16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
+251	BRev32Op	bitReverse32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 252	BRev64Op	bitReverse64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64#
-253	BRevOp	bitReverse#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word#
+253	BRevOp	bitReverse#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 254	Narrow8IntOp	narrow8Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
 255	Narrow16IntOp	narrow16Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
 256	Narrow32IntOp	narrow32Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
@@ -333,14 +333,14 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 332	FloatDecode_IntOp	decodeFloat_Int#	GenPrimOp	Float#	["Float#"]	["Int#","Int#"]	false		NoEffect	false	false	[]	Float# -> (# Int#, Int# #)
 333	CastFloatToWord32Op	castFloatToWord32#	GenPrimOp	Float#	["Float#"]	["Word32#"]	false		NoEffect	false	true	[]	Float# -> Word32#
 334	CastWord32ToFloatOp	castWord32ToFloat#	GenPrimOp	Float#	["Word32#"]	["Float#"]	false		NoEffect	false	true	[]	Word32# -> Float#
-335	FloatFMAdd	fmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
-336	FloatFMSub	fmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
-337	FloatFNMAdd	fnmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
-338	FloatFNMSub	fnmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
-339	DoubleFMAdd	fmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
-340	DoubleFMSub	fmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
-341	DoubleFNMAdd	fnmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
-342	DoubleFNMSub	fnmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
+335	FloatFMAdd	fmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float# -> Float#
+336	FloatFMSub	fmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float# -> Float#
+337	FloatFNMAdd	fnmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float# -> Float#
+338	FloatFNMSub	fnmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float# -> Float#
+339	DoubleFMAdd	fmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double# -> Double#
+340	DoubleFMSub	fmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double# -> Double#
+341	DoubleFNMAdd	fnmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double# -> Double#
+342	DoubleFNMSub	fnmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double# -> Double#
 343	NewArrayOp	newArray#	GenPrimOp	Arrays	["Int#","a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false		ReadWriteEffect	true	true	[]	Int# -> a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
 344	ReadArrayOp	readArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
 345	WriteArrayOp	writeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s

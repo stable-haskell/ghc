@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 435. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -22,7 +22,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 13 | `timesInt8#` | `Int8#, Int8#` | `Int8#` | N | — | NoEffect | N | Y | Int8# |
 | 14 | `quotInt8#` | `Int8#, Int8#` | `Int8#` | Y | — | CanFail | Y | Y | Int8# |
 | 15 | `remInt8#` | `Int8#, Int8#` | `Int8#` | Y | — | CanFail | Y | Y | Int8# |
-| 16 | `quotRemInt8#` | `Int8#, Int8#` | `Int8#, Int8#` | Y | — | CanFail | N | N | Int8# |
+| 16 | `quotRemInt8#` | `Int8#, Int8#` | `Int8#, Int8#` | Y | — | CanFail | N | Y | Int8# |
 | 17 | `uncheckedShiftLInt8#` | `Int8#, Int#` | `Int8#` | N | — | NoEffect | Y | Y | Int8# |
 | 18 | `uncheckedShiftRAInt8#` | `Int8#, Int#` | `Int8#` | N | — | NoEffect | N | Y | Int8# |
 | 19 | `uncheckedShiftRLInt8#` | `Int8#, Int#` | `Int8#` | N | — | NoEffect | N | Y | Int8# |
@@ -40,7 +40,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 31 | `timesWord8#` | `Word8#, Word8#` | `Word8#` | N | — | NoEffect | N | Y | Word8# |
 | 32 | `quotWord8#` | `Word8#, Word8#` | `Word8#` | Y | — | CanFail | Y | Y | Word8# |
 | 33 | `remWord8#` | `Word8#, Word8#` | `Word8#` | Y | — | CanFail | Y | Y | Word8# |
-| 34 | `quotRemWord8#` | `Word8#, Word8#` | `Word8#, Word8#` | Y | — | CanFail | N | N | Word8# |
+| 34 | `quotRemWord8#` | `Word8#, Word8#` | `Word8#, Word8#` | Y | — | CanFail | N | Y | Word8# |
 | 35 | `andWord8#` | `Word8#, Word8#` | `Word8#` | N | — | NoEffect | N | Y | Word8# |
 | 36 | `orWord8#` | `Word8#, Word8#` | `Word8#` | N | — | NoEffect | N | Y | Word8# |
 | 37 | `xorWord8#` | `Word8#, Word8#` | `Word8#` | N | — | NoEffect | N | Y | Word8# |
@@ -62,7 +62,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 53 | `timesInt16#` | `Int16#, Int16#` | `Int16#` | N | — | NoEffect | N | Y | Int16# |
 | 54 | `quotInt16#` | `Int16#, Int16#` | `Int16#` | Y | — | CanFail | Y | Y | Int16# |
 | 55 | `remInt16#` | `Int16#, Int16#` | `Int16#` | Y | — | CanFail | Y | Y | Int16# |
-| 56 | `quotRemInt16#` | `Int16#, Int16#` | `Int16#, Int16#` | Y | — | CanFail | N | N | Int16# |
+| 56 | `quotRemInt16#` | `Int16#, Int16#` | `Int16#, Int16#` | Y | — | CanFail | N | Y | Int16# |
 | 57 | `uncheckedShiftLInt16#` | `Int16#, Int#` | `Int16#` | N | — | NoEffect | N | Y | Int16# |
 | 58 | `uncheckedShiftRAInt16#` | `Int16#, Int#` | `Int16#` | N | — | NoEffect | N | Y | Int16# |
 | 59 | `uncheckedShiftRLInt16#` | `Int16#, Int#` | `Int16#` | N | — | NoEffect | N | Y | Int16# |
@@ -80,7 +80,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 71 | `timesWord16#` | `Word16#, Word16#` | `Word16#` | N | — | NoEffect | N | Y | Word16# |
 | 72 | `quotWord16#` | `Word16#, Word16#` | `Word16#` | Y | — | CanFail | Y | Y | Word16# |
 | 73 | `remWord16#` | `Word16#, Word16#` | `Word16#` | Y | — | CanFail | Y | Y | Word16# |
-| 74 | `quotRemWord16#` | `Word16#, Word16#` | `Word16#, Word16#` | Y | — | CanFail | N | N | Word16# |
+| 74 | `quotRemWord16#` | `Word16#, Word16#` | `Word16#, Word16#` | Y | — | CanFail | N | Y | Word16# |
 | 75 | `andWord16#` | `Word16#, Word16#` | `Word16#` | N | — | NoEffect | N | Y | Word16# |
 | 76 | `orWord16#` | `Word16#, Word16#` | `Word16#` | N | — | NoEffect | N | Y | Word16# |
 | 77 | `xorWord16#` | `Word16#, Word16#` | `Word16#` | N | — | NoEffect | N | Y | Word16# |
@@ -102,7 +102,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 93 | `timesInt32#` | `Int32#, Int32#` | `Int32#` | N | — | NoEffect | N | Y | Int32# |
 | 94 | `quotInt32#` | `Int32#, Int32#` | `Int32#` | Y | — | CanFail | Y | Y | Int32# |
 | 95 | `remInt32#` | `Int32#, Int32#` | `Int32#` | Y | — | CanFail | Y | Y | Int32# |
-| 96 | `quotRemInt32#` | `Int32#, Int32#` | `Int32#, Int32#` | Y | — | CanFail | N | N | Int32# |
+| 96 | `quotRemInt32#` | `Int32#, Int32#` | `Int32#, Int32#` | Y | — | CanFail | N | Y | Int32# |
 | 97 | `uncheckedShiftLInt32#` | `Int32#, Int#` | `Int32#` | N | — | NoEffect | N | Y | Int32# |
 | 98 | `uncheckedShiftRAInt32#` | `Int32#, Int#` | `Int32#` | N | — | NoEffect | N | Y | Int32# |
 | 99 | `uncheckedShiftRLInt32#` | `Int32#, Int#` | `Int32#` | N | — | NoEffect | N | Y | Int32# |
@@ -120,7 +120,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 111 | `timesWord32#` | `Word32#, Word32#` | `Word32#` | N | — | NoEffect | N | Y | Word32# |
 | 112 | `quotWord32#` | `Word32#, Word32#` | `Word32#` | Y | — | CanFail | Y | Y | Word32# |
 | 113 | `remWord32#` | `Word32#, Word32#` | `Word32#` | Y | — | CanFail | Y | Y | Word32# |
-| 114 | `quotRemWord32#` | `Word32#, Word32#` | `Word32#, Word32#` | Y | — | CanFail | N | N | Word32# |
+| 114 | `quotRemWord32#` | `Word32#, Word32#` | `Word32#, Word32#` | Y | — | CanFail | N | Y | Word32# |
 | 115 | `andWord32#` | `Word32#, Word32#` | `Word32#` | N | — | NoEffect | N | Y | Word32# |
 | 116 | `orWord32#` | `Word32#, Word32#` | `Word32#` | N | — | NoEffect | N | Y | Word32# |
 | 117 | `xorWord32#` | `Word32#, Word32#` | `Word32#` | N | — | NoEffect | N | Y | Word32# |
@@ -175,7 +175,7 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 166 | `+#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 167 | `-#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 168 | `*#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
-| 169 | `timesInt2#` | `Int#, Int#` | `Int#, Int#, Int#` | N | — | NoEffect | N | N | Int# |
+| 169 | `timesInt2#` | `Int#, Int#` | `Int#, Int#, Int#` | N | — | NoEffect | N | Y | Int# |
 | 170 | `mulIntMayOflo#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | N | Int# |
 | 171 | `quotInt#` | `Int#, Int#` | `Int#` | Y | — | CanFail | Y | Y | Int# |
 | 172 | `remInt#` | `Int#, Int#` | `Int#` | Y | — | CanFail | Y | Y | Int# |
@@ -185,8 +185,8 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 176 | `xorI#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 177 | `notI#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 178 | `negateInt#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
-| 179 | `addIntC#` | `Int#, Int#` | `Int#, Int#` | N | — | NoEffect | N | N | Int# |
-| 180 | `subIntC#` | `Int#, Int#` | `Int#, Int#` | N | — | NoEffect | N | N | Int# |
+| 179 | `addIntC#` | `Int#, Int#` | `Int#, Int#` | N | — | NoEffect | N | Y | Int# |
+| 180 | `subIntC#` | `Int#, Int#` | `Int#, Int#` | N | — | NoEffect | N | Y | Int# |
 | 181 | `>#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 182 | `>=#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 183 | `==#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
@@ -226,11 +226,11 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 217 | `neWord#` | `Word#, Word#` | `Int#` | N | — | NoEffect | N | Y | Word# |
 | 218 | `ltWord#` | `Word#, Word#` | `Int#` | N | — | NoEffect | N | Y | Word# |
 | 219 | `leWord#` | `Word#, Word#` | `Int#` | N | — | NoEffect | N | Y | Word# |
-| 220 | `popCnt8#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 221 | `popCnt16#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 222 | `popCnt32#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 220 | `popCnt8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 221 | `popCnt16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 222 | `popCnt32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 223 | `popCnt64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 224 | `popCnt#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 224 | `popCnt#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 225 | `pdep8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 226 | `pdep16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 227 | `pdep32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
@@ -241,25 +241,25 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 232 | `pext32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 233 | `pext64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
 | 234 | `pext#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 235 | `clz8#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 236 | `clz16#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 237 | `clz32#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 235 | `clz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 236 | `clz16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 237 | `clz32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 238 | `clz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 239 | `clz#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 240 | `ctz8#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 241 | `ctz16#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 242 | `ctz32#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 239 | `clz#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 240 | `ctz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 241 | `ctz16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 242 | `ctz32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 243 | `ctz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 244 | `ctz#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 245 | `byteSwap16#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 246 | `byteSwap32#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 244 | `ctz#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 245 | `byteSwap16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 246 | `byteSwap32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 247 | `byteSwap64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
-| 248 | `byteSwap#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 249 | `bitReverse8#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 250 | `bitReverse16#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 251 | `bitReverse32#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 248 | `byteSwap#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 249 | `bitReverse8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 250 | `bitReverse16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 251 | `bitReverse32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 252 | `bitReverse64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
-| 253 | `bitReverse#` | `Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 253 | `bitReverse#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 254 | `narrow8Int#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Narrowings |
 | 255 | `narrow16Int#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Narrowings |
 | 256 | `narrow32Int#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Narrowings |
@@ -341,14 +341,14 @@ Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined
 | 332 | `decodeFloat_Int#` | `Float#` | `Int#, Int#` | N | — | NoEffect | N | N | Float# |
 | 333 | `castFloatToWord32#` | `Float#` | `Word32#` | N | — | NoEffect | N | Y | Float# |
 | 334 | `castWord32ToFloat#` | `Word32#` | `Float#` | N | — | NoEffect | N | Y | Float# |
-| 335 | `fmaddFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 336 | `fmsubFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 337 | `fnmaddFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 338 | `fnmsubFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 339 | `fmaddDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 340 | `fmsubDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 341 | `fnmaddDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Fused multiply-add operations |
-| 342 | `fnmsubDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Fused multiply-add operations |
+| 335 | `fmaddFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 336 | `fmsubFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 337 | `fnmaddFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 338 | `fnmsubFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 339 | `fmaddDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 340 | `fmsubDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 341 | `fnmaddDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
+| 342 | `fnmsubDouble#` | `Double#, Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Fused multiply-add operations |
 | 343 | `newArray#` | `Int#, a_levpoly, State# s` | `State# s, MutableArray# s a_levpoly` | N | — | ReadWriteEffect | Y | Y | Arrays |
 | 344 | `readArray#` | `MutableArray# s a_levpoly, Int#, State# s` | `State# s, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | Y | Y | Arrays |
 | 345 | `writeArray#` | `MutableArray# s a_levpoly, Int#, a_levpoly, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | Y | Y | Arrays |

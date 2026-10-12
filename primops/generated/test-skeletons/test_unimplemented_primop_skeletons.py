@@ -12,26 +12,13 @@ from __future__ import annotations
 import unittest
 
 UNIMPLEMENTED = [
-    "quotRemInt8#",
-    "quotRemWord8#",
-    "quotRemInt16#",
-    "quotRemWord16#",
-    "quotRemInt32#",
-    "quotRemWord32#",
-    "timesInt2#",
     "mulIntMayOflo#",
-    "addIntC#",
-    "subIntC#",
     "addWordC#",
     "subWordC#",
     "plusWord2#",
     "timesWord2#",
     "quotRemWord2#",
-    "popCnt8#",
-    "popCnt16#",
-    "popCnt32#",
     "popCnt64#",
-    "popCnt#",
     "pdep8#",
     "pdep16#",
     "pdep32#",
@@ -42,25 +29,10 @@ UNIMPLEMENTED = [
     "pext32#",
     "pext64#",
     "pext#",
-    "clz8#",
-    "clz16#",
-    "clz32#",
     "clz64#",
-    "clz#",
-    "ctz8#",
-    "ctz16#",
-    "ctz32#",
     "ctz64#",
-    "ctz#",
-    "byteSwap16#",
-    "byteSwap32#",
     "byteSwap64#",
-    "byteSwap#",
-    "bitReverse8#",
-    "bitReverse16#",
-    "bitReverse32#",
     "bitReverse64#",
-    "bitReverse#",
     "minDouble#",
     "maxDouble#",
     "double2Float#",
@@ -106,14 +78,6 @@ UNIMPLEMENTED = [
     "powerFloat#",
     "float2Double#",
     "decodeFloat_Int#",
-    "fmaddFloat#",
-    "fmsubFloat#",
-    "fnmaddFloat#",
-    "fnmsubFloat#",
-    "fmaddDouble#",
-    "fmsubDouble#",
-    "fnmaddDouble#",
-    "fnmsubDouble#",
     "sizeofArray#",
     "sizeofMutableArray#",
     "unsafeThawArray#",
@@ -383,65 +347,11 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 366)
-
-    def test_unimplemented_quotRemInt8_(self) -> None:
-        self.fail(
-            'primop quotRemInt8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_quotRemWord8_(self) -> None:
-        self.fail(
-            'primop quotRemWord8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_quotRemInt16_(self) -> None:
-        self.fail(
-            'primop quotRemInt16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_quotRemWord16_(self) -> None:
-        self.fail(
-            'primop quotRemWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_quotRemInt32_(self) -> None:
-        self.fail(
-            'primop quotRemInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_quotRemWord32_(self) -> None:
-        self.fail(
-            'primop quotRemWord32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_timesInt2_(self) -> None:
-        self.fail(
-            'primop timesInt2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
+        self.assertEqual(len(UNIMPLEMENTED), 330)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
             'primop mulIntMayOflo# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_addIntC_(self) -> None:
-        self.fail(
-            'primop addIntC# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_subIntC_(self) -> None:
-        self.fail(
-            'primop subIntC# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -475,33 +385,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_popCnt8_(self) -> None:
-        self.fail(
-            'primop popCnt8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_popCnt16_(self) -> None:
-        self.fail(
-            'primop popCnt16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_popCnt32_(self) -> None:
-        self.fail(
-            'primop popCnt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_popCnt64_(self) -> None:
         self.fail(
             'primop popCnt64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_popCnt_(self) -> None:
-        self.fail(
-            'primop popCnt# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -565,51 +451,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_clz8_(self) -> None:
-        self.fail(
-            'primop clz8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_clz16_(self) -> None:
-        self.fail(
-            'primop clz16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_clz32_(self) -> None:
-        self.fail(
-            'primop clz32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_clz64_(self) -> None:
         self.fail(
             'primop clz64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_clz_(self) -> None:
-        self.fail(
-            'primop clz# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_ctz8_(self) -> None:
-        self.fail(
-            'primop ctz8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_ctz16_(self) -> None:
-        self.fail(
-            'primop ctz16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_ctz32_(self) -> None:
-        self.fail(
-            'primop ctz32# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -619,63 +463,15 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_ctz_(self) -> None:
-        self.fail(
-            'primop ctz# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_byteSwap16_(self) -> None:
-        self.fail(
-            'primop byteSwap16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_byteSwap32_(self) -> None:
-        self.fail(
-            'primop byteSwap32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_byteSwap64_(self) -> None:
         self.fail(
             'primop byteSwap64# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_byteSwap_(self) -> None:
-        self.fail(
-            'primop byteSwap# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_bitReverse8_(self) -> None:
-        self.fail(
-            'primop bitReverse8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_bitReverse16_(self) -> None:
-        self.fail(
-            'primop bitReverse16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_bitReverse32_(self) -> None:
-        self.fail(
-            'primop bitReverse32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_bitReverse64_(self) -> None:
         self.fail(
             'primop bitReverse64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_bitReverse_(self) -> None:
-        self.fail(
-            'primop bitReverse# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -946,54 +742,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_decodeFloat_Int_(self) -> None:
         self.fail(
             'primop decodeFloat_Int# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fmaddFloat_(self) -> None:
-        self.fail(
-            'primop fmaddFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fmsubFloat_(self) -> None:
-        self.fail(
-            'primop fmsubFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fnmaddFloat_(self) -> None:
-        self.fail(
-            'primop fnmaddFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fnmsubFloat_(self) -> None:
-        self.fail(
-            'primop fnmsubFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fmaddDouble_(self) -> None:
-        self.fail(
-            'primop fmaddDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fmsubDouble_(self) -> None:
-        self.fail(
-            'primop fmsubDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fnmaddDouble_(self) -> None:
-        self.fail(
-            'primop fnmaddDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fnmsubDouble_(self) -> None:
-        self.fail(
-            'primop fnmsubDouble# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
