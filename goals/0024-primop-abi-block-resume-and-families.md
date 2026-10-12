@@ -814,3 +814,29 @@ TIMING LEDGER (criterion-12 clocks; tallies update as
 slices land): T0 2026-10-12T11:56:54Z concurrent ack.
 No agent-count speedup inference. UNCHANGED: criteria,
 oracles. No push/heavy gate.
+
+## BASE shared Spec requests + slot protocol (2026-10-12; no criteria change)
+
+Shared Spec request queue (20 new ops, all plain
+emitters / control false / parks false; lanes own
+family claims, coordinator wires Spec/registration
+serially as READY tips arrive):
+- Word 10: popCnt8#/16#/32#/popCnt#/clz#/ctz#/
+byteSwap16#/32#/byteSwap#/bitReverse#, all WORD->WORD
+unary (pending verified Spec at request time).
+- Integer 6: addIntC#/subIntC# INT,INT->INT,INT;
+quotRemInt8#/Word8#/Int16#/Word16# sameNarrow,Narrow->
+sameNarrow,Narrow.
+- Float 4: fmaddFloat#/fmsubFloat# (FLOATx3->FLOAT),
+fmaddDouble#/fmsubDouble# (DOUBLEx3->DOUBLE).
+NATIVE FMA COMPARISON CONTRACT (fixed before execution):
+exact finite/zeros/subnormal/inf bits; NaN only
+result!=itself, no invented payload guarantee. Pin
+semantics verified source (root-provided).
+SHARED SLOT PROTOCOL: Word native GHC+FE capture leased
+11:59:01Z-12:05:01Z (root closes early on cleanup); no
+overlapping heavy MD5native/Hello/fullmodule from this
+side. Narrow direct-Java jobs 512m max 2 slots.
+Integrator heavy jobs (MD5 oracle capture, full 205)
+run ONLY by explicit permit with prior acknowledgment.
+UNCHANGED: criteria, oracles. No push/heavy gate.
