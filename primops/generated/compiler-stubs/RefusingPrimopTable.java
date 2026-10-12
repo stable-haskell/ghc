@@ -250,7 +250,6 @@ public final class RefusingPrimopTable {
     m.put("ReadOffAddrOp_Word8AsInt64", new Row("ReadOffAddrOp_Word8AsInt64", "readWord8OffAddrAsInt64#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Int64#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Word8AsWord64", new Row("ReadOffAddrOp_Word8AsWord64", "readWord8OffAddrAsWord64#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Word64#"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Char", new Row("WriteOffAddrOp_Char", "writeCharOffAddr#", new String[] {"Addr#", "Int#", "Char#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_WideChar", new Row("WriteOffAddrOp_WideChar", "writeWideCharOffAddr#", new String[] {"Addr#", "Int#", "Char#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Int", new Row("WriteOffAddrOp_Int", "writeIntOffAddr#", new String[] {"Addr#", "Int#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Word", new Row("WriteOffAddrOp_Word", "writeWordOffAddr#", new String[] {"Addr#", "Int#", "Word#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Addr", new Row("WriteOffAddrOp_Addr", "writeAddrOffAddr#", new String[] {"Addr#", "Int#", "Addr#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));

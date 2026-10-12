@@ -370,6 +370,7 @@ writeMutVar#
 writeSmallArray#
 writeTVar#
 writeWideCharArray#
+writeWideCharOffAddr#
 writeWord16Array#
 writeWord32Array#
 writeWord64Array#

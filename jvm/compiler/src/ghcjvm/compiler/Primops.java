@@ -669,6 +669,14 @@ public final class Primops {
     // declared-pinned checks precede pin mutation in the RTS. Lives
     // under the current hand block per D13.
     registerMutableByteArrayContentsFamily();
+    // WIDEWRITE writeWideCharOffAddr# (Goal 0024 neighbor in
+    // Text.$wwriteBlocks): Addr# + element index + Char# value over the
+    // ordinary lane ABI (reference, word, word, void) -> void; the
+    // emitter on WriteWideCharFamily calls
+    // ghcjvm.rts.Addr.writeWideCharOff (index*4, low32 store). Source
+    // ReadWriteEffect preserved; the ordinary emitter is NOT a pure
+    // write. Lives under the current hand block per D13.
+    registerWriteWideCharOffAddrFamily();
   }
 
   /**
@@ -1408,5 +1416,23 @@ public final class Primops {
     SPECS.put("mutableByteArrayContents#", new Spec(1, 1,
         List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
         need(e, "mutableByteArrayContents#")));
+  }
+
+  /**
+   * WIDEWRITE {@code writeWideCharOffAddr#} ({@code Addr# -> Int# ->
+   * Char# -> State# s -> State# s}, saturated shape (4, 1)): stores the
+   * low 32 bits at element {@code index} (index*4 byte offset, no
+   * scaling beyond the width) by delegating to {@link
+   * ghcjvm.rts.Addr#writeWideCharOff(long, long)}. Pure straight-line
+   * lowering with no park and no control effect, so the ordinary
+   * emitter path applies (no Codegen-owned dispatch). The source
+   * ReadWriteEffect is preserved: the ordinary emitter is NOT a pure
+   * write.
+   */
+  private static void registerWriteWideCharOffAddrFamily() {
+    Map<String, Emitter> e = new WriteWideCharFamily().emitters();
+    SPECS.put("writeWideCharOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWideCharOffAddr#")));
   }
 }
