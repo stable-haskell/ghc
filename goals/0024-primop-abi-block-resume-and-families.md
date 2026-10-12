@@ -382,3 +382,23 @@ MutableByteArrayContentsFamily+claim+emitter test); Muse retains
 shared Primops/generated registration, test scope, integration, next
 Hello. Inputs d298e476 already integrated (f3910135). UNCHANGED:
 criteria, oracles. No push/heavy gate.
+
+## Build note 2026-10-12 (writeWideChar neighbor scope; delta ACCEPT, no new packet)
+
+Short independent wide-write delta review ACCEPT: no new
+ordering/lifetime seam. Prospective neighboring-family BUILD
+scope/freeze (no criteria changes): NativeSegment.setInt(long
+byteOffset,int bits):(JI)V uses requireOpen + existing
+INT_LE_UNALIGNED FFM bounded/plain store;
+Addr.writeWideCharOff(long index,long value):(JJ)V mirrors read
+native/open owner guards, exact index*4/exact token addition, stores
+low32, no Unicode validation; PURE/STATIC refusals unchanged,
+negative index allowed if effective span valid. Spec
+4|1|ADDR,INT,WORD,VOID|VOID, 3 physical args/0 results, all claim
+flags false. Preserve source ReadWriteEffect; ordinary emitter is NOT
+a pure write. Ownership: content-runtime owner may add setter only
+after this commit (same NativeSegment file/cap); third isolated
+wide-writer owns Addr.java + newWriteWideCharFamily + claim + focused
+tests; Muse registration. Actual neighbor in Text.$wwriteBlocks, NOT
+an observed link blocker or compatibility claim. Enables a useful
+third lane while contents authors work; no heavy/full gate.
