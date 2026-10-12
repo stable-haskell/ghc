@@ -132,6 +132,7 @@ public final class CompilerAbiCheck {
     h0StringAddr();
     h0PassAddr();
     h1ExprWrite();
+    md5Foreign();
     failClosedZeroWidth();
     s1VoidArityProofs();
     cs10FormalArityGate();
@@ -2514,6 +2515,48 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * MD5 foreign allowlist v4 (Goal 0024): the three {@code __hsbase} {@code
+   * ccall unsafe} ops admit and lower to {@code FingerprintMd5}; any other
+   * conv/safety/target/function/arity/result/label/lane refuses. Link-only:
+   * the emitted calls are not run here (they need BC plus live segments);
+   * ka5 runs them.
+   */
+  private static void md5Foreign() {
+    try {
+      Map<String, byte[]> jarFiles = compileJar(md5Fixture("Md5ForeignOk.jstg.json"), "md5-ok-");
+      String manifest = new String(jarFiles.get("hs/main/Md5ForeignOk.link.json"), StandardCharsets.UTF_8);
+      check("MD5: ok manifest has no foreign refusal", !manifest.contains("foreign operation"), manifest);
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check("MD5: generated code names FingerprintMd5", text.contains("ghcjvm/rts/FingerprintMd5"), "");
+      check("MD5: init descriptor emitted", text.contains("(Lghcjvm/rts/Addr;)V"), "");
+      check("MD5: update descriptor emitted", text.contains("(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;I)V"), "");
+      check("MD5: finish descriptor emitted", text.contains("(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)V"), "");
+      // No ClassFile.verify(byte[]) here: the module class self-references
+      // (thisClass field access), which only resolves on the defining
+      // loader. link() below loads through Loader (verify + defineClass),
+      // which is the real gate ka5 uses; a mistyped call dies there.
+      Info entry = new Linker(jarFiles).link("Md5ForeignOk", "entry", 1, List.of("int"), List.of("int"));
+      check("MD5: ok links", entry != null, "");
+    } catch (Throwable t) {
+      check("MD5: allowlisted calls", false, t.toString());
+    }
+    refuseLink("Md5ForeignCapi.jstg.json", "Md5ForeignCapi", "foreign operation __hsbase_MD5Init", "MD5: capi conv");
+    refuseLink("Md5ForeignSafe.jstg.json", "Md5ForeignSafe", "foreign operation __hsbase_MD5Update", "MD5: safe");
+    refuseLink("Md5ForeignArity.jstg.json", "Md5ForeignArity", "foreign operation __hsbase_MD5Final", "MD5: arity");
+    refuseLink("Md5ForeignBogus.jstg.json", "Md5ForeignBogus", "foreign operation __hsbase_MD5Bogus", "MD5: label");
+    refuseLink("Md5ForeignLenRep.jstg.json", "Md5ForeignLenRep", "foreign operation __hsbase_MD5Update", "MD5: len rep");
+    refuseLink("Md5ForeignDynamic.jstg.json", "Md5ForeignDynamic", "foreign operation <dynamic>", "MD5: dynamic target");
+    refuseLink("Md5ForeignNonFunction.jstg.json", "Md5ForeignNonFunction", "foreign operation __hsbase_MD5Init", "MD5: non-function");
+    refuseLink("Md5ForeignResult.jstg.json", "Md5ForeignResult", "foreign operation __hsbase_MD5Init", "MD5: non-void result");
+  }
+
+  /**
    * S1 void-arity compiler proofs (ADR 0018 §5): the {@code ek} admitted
    * control (known saturated call with a trailing void actual — the native
    * -O0 shape per VD-4b — runs 7) and the kept end-to-end refusals for
@@ -2823,7 +2866,7 @@ public final class CompilerAbiCheck {
 
   private static void refuseLink(String fixture, String module, String needle, String label) {
     try {
-      Path src = h1Fixture(fixture);
+      Path src = anyFixture(fixture);
       if (src == null) {
         check(label + " fixture", false, fixture);
         return;
@@ -3319,6 +3362,20 @@ public final class CompilerAbiCheck {
     }
     Path alt = Path.of("test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
     return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path md5Fixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/md5-foreign/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/md5-foreign/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path anyFixture(String name) {
+    Path p = h1Fixture(name);
+    return p != null ? p : md5Fixture(name);
   }
 
   private static Path h0Fixture(String name) {

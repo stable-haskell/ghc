@@ -69,10 +69,21 @@ import java.util.Set;
  */
 public final class Admission {
   /**
-   * ADR 0015 allowlist version 2. The only foreign op this compiler admits.
-   * Any other label, {@code ccall}, or {@code capi safe} stays a refusal.
+   * ADR 0015 allowlist version 4: {@link #H1_WRITE_LABEL} plus the three MD5
+   * rows below. Any other label, conv, safety, arity, result, or lane stays
+   * a refusal.
    */
   static final String H1_WRITE_LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite";
+
+  /**
+   * ADR 0015 v4 MD5 Fingerprint rows: exact {@code ccall unsafe static}
+   * function shapes only (Init 2 args, Update 4, Final 3, all void; address
+   * lanes plus one int32 length). Native behavior proven by the root 1231-row
+   * differential PASS; this admits the compiled path, nothing else.
+   */
+  static final String MD5_INIT_LABEL = "__hsbase_MD5Init";
+  static final String MD5_UPDATE_LABEL = "__hsbase_MD5Update";
+  static final String MD5_FINAL_LABEL = "__hsbase_MD5Final";
 
   /**
    * Identity of the static {@code Addr#} for one expression-level string.
@@ -545,9 +556,9 @@ public final class Admission {
         case OpE op -> {
           switch (op.op().k()) {
             case "foreign" -> {
-              // One row. ffi stays out of Features.SUPPORTED, so every other
-              // foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op)) {
+              // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
+              // every other foreign op still dies in needFeature (ADR 0015).
+              if (h1Write(op) || md5Foreign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -785,6 +796,35 @@ public final class Admission {
       if (!List.of(Rep.INT).equals(fd) || !List.of(Rep.ADDR).equals(addr) || !List.of(Rep.WORD).equals(count)) {
         return false;
       }
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** ADR 0015 v4 MD5 row: exact ccall-unsafe-static void shapes, lanes checked. */
+    boolean md5Foreign(OpE op) {
+      Op o = op.op();
+      if (!MD5_INIT_LABEL.equals(o.name())
+          && !MD5_UPDATE_LABEL.equals(o.name())
+          && !MD5_FINAL_LABEL.equals(o.name())) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      int argc = MD5_INIT_LABEL.equals(o.name()) ? 2 : MD5_UPDATE_LABEL.equals(o.name()) ? 4 : 3;
+      if (op.args().size() != argc) {
+        return false;
+      }
+      for (int i = 0; i < argc - 1; i++) {
+        List<Rep> want = (i == 2) ? List.of(Rep.INT32) : List.of(Rep.ADDR);
+        if (!want.equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      List<Rep> token = argReps(op.args().get(argc - 1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

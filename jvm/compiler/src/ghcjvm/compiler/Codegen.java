@@ -99,6 +99,10 @@ final class Codegen {
   static final MethodTypeDesc MT_FD_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  static final ClassDesc CD_MD5 = ClassDesc.of("ghcjvm.rts.FingerprintMd5");
+  static final MethodTypeDesc MT_MD5_INIT = MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
+  static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
@@ -891,7 +895,7 @@ final class Codegen {
       case ConE c -> conApp(c, k, m);
       case OpE op -> {
         if ("foreign".equals(op.op().k())) {
-          emitH1Write(op, k, m);
+          emitForeign(op, k, m);
         } else {
           primop(op, k, m);
         }
@@ -3378,6 +3382,77 @@ final class Codegen {
     m.cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
     m.cb.astore(l.slot());
     return new Val(l, null);
+  }
+
+  /**
+   * ADR 0015 v4 foreign dispatch. Admission has already refused every
+   * non-allowlisted foreign op; the per-label guards below stay as backstops.
+   */
+  private void emitForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (Admission.H1_WRITE_LABEL.equals(label)) {
+      emitH1Write(op, k, m);
+    } else if (Admission.MD5_INIT_LABEL.equals(label)
+        || Admission.MD5_UPDATE_LABEL.equals(label)
+        || Admission.MD5_FINAL_LABEL.equals(label)) {
+      emitMd5(op, k, m);
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+  }
+
+  /** The three MD5 rows: checked lanes into FingerprintMd5, void deliver. */
+  private void emitMd5(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    int argc;
+    if (Admission.MD5_INIT_LABEL.equals(label)) {
+      method = "init";
+      argc = 2;
+    } else if (Admission.MD5_UPDATE_LABEL.equals(label)) {
+      method = "update";
+      argc = 4;
+    } else if (Admission.MD5_FINAL_LABEL.equals(label)) {
+      method = "finish";
+      argc = 3;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != argc
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(argc - 1);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure("MD5 state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    for (int i = 0; i < argc - 1; i++) {
+      Val v = argVal(op.args().get(i), m);
+      if (i == 2) {
+        if (v.ref()) {
+          throw new Failure("MD5 length lane");
+        }
+        load(v, cb);
+        cb.l2i();
+      } else {
+        if (!v.ref()) {
+          throw new Failure("MD5 address lane");
+        }
+        load(v, cb);
+        // Ref lanes are Object (Fiber refs/statics); the callee takes Addr.
+        cb.checkcast(CD_ADDR);
+      }
+    }
+    MethodTypeDesc mt =
+        "update".equals(method) ? MT_MD5_UPDATE : "init".equals(method) ? MT_MD5_INIT : MT_MD5_FINISH;
+    cb.invokestatic(CD_MD5, method, mt);
+    deliver(List.of(), k, m);
   }
 
   /**
