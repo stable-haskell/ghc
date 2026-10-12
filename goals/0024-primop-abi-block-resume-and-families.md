@@ -684,3 +684,52 @@ the next Hello link. NOT ADOPTED: no implementation/
 download/dependency activation until delta verdict +
 pin; no opaqueCtx waiver; no general FFI/SDK repair.
 UNCHANGED: criteria, oracles. No push/heavy gate.
+
+## Scope revision 2026-10-12 (MD5 provider bridge ADOPTED with aliases; no criteria change)
+
+Independent fresh review ACCEPTS source feasibility; the
+freeze HOLD is lifted by the alias requirements below.
+Stateless each-call raw 88B ctx import/export; no
+handles/attachments/globalMap. Init writes first 24
+only; Update publishes TOTAL count BEFORE input reads,
+mirrors native C copy/block boundaries/stale buffer,
+exports chaining after EACH completed block BEFORE later
+alias reads; Final writes 16 then zeros 88. REQUIRED
+alias regressions: Init; Update(ctx,ctx+16,8) hashes NEW
+count; alloc 152/ctx@64/input@0/len 88 later 24B tail
+sees NEW chain/count; Final(ctx+16,ctx) output zeros;
+Final(ctx+80,ctx) first 8 zeros, last 8 digest survives.
+No blanket alias ban / whole-input snapshot. Checked
+spans/live owners/bounded temps/plain accesses;
+same-context concurrent mutation is C-undefined (no
+invented atomicity); separate ctx independent; errno
+unchanged. Admit ONLY 3 pinned ccall unsafe static
+function exact reps; Transform refused. FROZEN helper
+API: void init(Addr), void update(Addr,Addr,int signed
+CInt), void finish(Addr output,Addr ctx). OWNER: one
+isolated writer owns TWO NEW PATHS ONLY:
+jvm/rts/src/ghcjvm/rts/FingerprintMd5.java +
+jvm/rts/test/ghcjvm/rts/FingerprintMd5Check.java
+(existing Addr/NativeSegment API, no mutable carrier
+change). COORDINATOR-ONLY: versioned 3 MD5 symbol rows,
+Admission/Codegen/allowlist, Loader entry, declared BC
+dependency + pin, driver classpath+hash+sandbox-readable,
+license record. PIN (root-verified official sidecars
+repo.maven.apache.org AND repo1): BC 1.83 artifact
+SHA256 82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc77
+6e8a227a45d8daaafb, 8492458B; source commit
+d4cc9614fc849e840ffdc7941f4a2941131d0c9c; MIT
+2000-2023 retained. Declaration path: NEW
+nix/bcprov-1.83.nix reusing the fetchurl idiom; upstream
+JAR intact beside RTS, no shading. Fast module RTS
+classpath + launcher/conformance/bundle/replay/sandbox
+must include the pinned jar; no Nix provenance claim on
+the direct artifact. All MD5 algorithm/padding/
+compression exclusively BC API. Coordinator workplan
+preserves user Makefile MM + ITA byte-identical (named
+paths only, pre/post verified, no commit-all). No
+opaqueCtx waiver; no general FFI/SDK repair; no C-context
+weakening. No duplicate full 205 until approved batch.
+Milestone: MD5 rows compile/native differential, then
+next Hello link. UNCHANGED: criteria, oracles. No
+push/heavy gate.
