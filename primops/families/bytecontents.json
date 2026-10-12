@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ByteArrayContents_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bytecontents",
+  "java_class": "ByteArrayContentsFamily",
+  "schema_version": 1
+}
