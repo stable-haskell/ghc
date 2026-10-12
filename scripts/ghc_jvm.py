@@ -76,6 +76,11 @@ def _build_root() -> Path:
 FRONTEND = _build_root() / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = _build_root() / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = _build_root() / "jvm" / "ghc-jvm-rts.jar"
+# Pinned Bouncy Castle provider for the MD5 Fingerprint bridge (Goal 0024).
+# A missing -cp entry is ignored by java and a missing readable entry is a
+# dead sandbox literal, so this stays unconditional: programs that never
+# touch MD5 behave identically with the jar absent.
+BCPROV_JAR = _build_root() / "deps" / "bcprov-jdk18on-1.83.jar"
 TIMEOUT = 1800
 TIMED_OUT = 6
 OUTPUT_CAPPED = 7
@@ -174,13 +179,14 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     if v.returncode != 0:
         return 3
     tmp = out / "program.jar.building"
-    classpath = os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)])
+    classpath = os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR), str(BCPROV_JAR)])
     c = noted_step(args, "compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp),
                                       *docs], ROOT)
     if c.returncode != 0:
         return 4
     entry_args = ["--io", str(tmp), args.entry] if getattr(args, "io", False) else [str(tmp), args.entry, "0"]
-    link = noted_step(args, "link", [java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", "--link-only",
+    link = noted_step(args, "link", [java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_JAR), str(BCPROV_JAR)]),
+                                     "ghcjvm.rts.Main", "--link-only",
                                      *entry_args], ROOT)
     if link.returncode != 0:
         return 5
@@ -237,7 +243,7 @@ def run(rest: list[str]) -> int:
     # The JVM runs in its own work directory, so a relative JAR path is resolved here.
     launcher = [str(Path(a).resolve()) if a.endswith(".jar") else a for a in launcher]
     try:
-        record = launch([RTS_JAR], "ghcjvm.rts.Main", jvm_opts, launcher, [Path(a) for a in launcher if a.endswith(".jar")])
+        record = launch([RTS_JAR, BCPROV_JAR], "ghcjvm.rts.Main", jvm_opts, launcher, [Path(a) for a in launcher if a.endswith(".jar")])
     except sandbox().UnsafePath as e:
         print(f"ghc_jvm: {e}", file=sys.stderr)
         return 2
@@ -278,6 +284,7 @@ def tool_hashes() -> dict[str, str]:
             validator.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
     return {"frontend": sha256(FRONTEND.resolve().read_bytes()), "validator": validator.hexdigest(),
             "compiler.jar": sha256(COMPILER_JAR.read_bytes()), "rts.jar": sha256(RTS_JAR.read_bytes()),
+            "bcprov.jar": sha256(BCPROV_JAR.read_bytes()) if BCPROV_JAR.exists() else "absent",
             "java": str(java_path())}
 
 
@@ -308,14 +315,14 @@ def reproduce(work: Path, invocation: dict, modules: list[Path]) -> dict:
         return result
     jar = out / "program.jar"
     launcher = [str(jar), invocation["entry"], invocation["args"]]
-    steps.append({"step": "launch", "argv": placeholders(launch_argv([RTS_JAR], "ghcjvm.rts.Main", [], launcher), out),
-                  "readable": placeholders([str(RTS_JAR), str(jar)], out)})
-    record = launch([RTS_JAR], "ghcjvm.rts.Main", [], launcher, [jar])
+    steps.append({"step": "launch", "argv": placeholders(launch_argv([RTS_JAR, BCPROV_JAR], "ghcjvm.rts.Main", [], launcher), out),
+                  "readable": placeholders([str(RTS_JAR), str(BCPROV_JAR), str(jar)], out)})
+    record = launch([RTS_JAR, BCPROV_JAR], "ghcjvm.rts.Main", [], launcher, [jar])
     result["status"].update(run=record.status, ended=record.ended)
     result["stdout"], result["stderr"] = record.stdout, record.stderr
     result["hashes"]["program.jar"] = sha256(jar.read_bytes())
     exe = java_path()
-    result["profile"] = placeholders(sandbox().profile(Path("{work}"), exe, [RTS_JAR.resolve(), jar], exe.parent.parent), out)
+    result["profile"] = placeholders(sandbox().profile(Path("{work}"), exe, [RTS_JAR.resolve(), BCPROV_JAR.resolve(), jar], exe.parent.parent), out)
     return result
 
 
