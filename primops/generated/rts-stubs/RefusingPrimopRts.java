@@ -172,7 +172,6 @@ public final class RefusingPrimopRts {
     s.add("neAddr#");
     s.add("ltAddr#");
     s.add("leAddr#");
-    s.add("indexCharOffAddr#");
     s.add("indexWideCharOffAddr#");
     s.add("indexIntOffAddr#");
     s.add("indexWordOffAddr#");

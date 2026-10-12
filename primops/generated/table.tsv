@@ -514,7 +514,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 513	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
 515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-516	IndexOffAddrOp_Char	indexCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Char#
+516	IndexOffAddrOp_Char	indexCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
 517	IndexOffAddrOp_WideChar	indexWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Char#
 518	IndexOffAddrOp_Int	indexIntOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Int#
 519	IndexOffAddrOp_Word	indexWordOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Word#

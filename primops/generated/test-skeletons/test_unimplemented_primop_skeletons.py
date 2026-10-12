@@ -170,7 +170,6 @@ UNIMPLEMENTED = [
     "neAddr#",
     "ltAddr#",
     "leAddr#",
-    "indexCharOffAddr#",
     "indexWideCharOffAddr#",
     "indexIntOffAddr#",
     "indexWordOffAddr#",
@@ -388,7 +387,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 371)
+        self.assertEqual(len(UNIMPLEMENTED), 370)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1335,12 +1334,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_leAddr_(self) -> None:
         self.fail(
             'primop leAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexCharOffAddr_(self) -> None:
-        self.fail(
-            'primop indexCharOffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

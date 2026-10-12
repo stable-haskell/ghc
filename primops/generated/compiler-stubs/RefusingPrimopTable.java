@@ -193,7 +193,6 @@ public final class RefusingPrimopTable {
     m.put("AddrNeOp", new Row("AddrNeOp", "neAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrLtOp", new Row("AddrLtOp", "ltAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrLeOp", new Row("AddrLeOp", "leAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("IndexOffAddrOp_Char", new Row("IndexOffAddrOp_Char", "indexCharOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Char#"}, true, "CanFail", false));
     m.put("IndexOffAddrOp_WideChar", new Row("IndexOffAddrOp_WideChar", "indexWideCharOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Char#"}, true, "CanFail", false));
     m.put("IndexOffAddrOp_Int", new Row("IndexOffAddrOp_Int", "indexIntOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Int#"}, true, "CanFail", false));
     m.put("IndexOffAddrOp_Word", new Row("IndexOffAddrOp_Word", "indexWordOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Word#"}, true, "CanFail", false));

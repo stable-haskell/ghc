@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 394. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 395. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -522,7 +522,7 @@ Rows: 765. Implemented: 394. CanFail: 112. can_fail_warning: 190. Target-defined
 | 513 | `neAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 514 | `ltAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 515 | `leAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
-| 516 | `indexCharOffAddr#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | N | Addr# |
+| 516 | `indexCharOffAddr#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | Y | Addr# |
 | 517 | `indexWideCharOffAddr#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | N | Addr# |
 | 518 | `indexIntOffAddr#` | `Addr#, Int#` | `Int#` | Y | — | CanFail | N | N | Addr# |
 | 519 | `indexWordOffAddr#` | `Addr#, Int#` | `Word#` | Y | — | CanFail | N | N | Addr# |

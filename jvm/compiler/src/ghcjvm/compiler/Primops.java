@@ -653,6 +653,14 @@ public final class Primops {
     // no Word8 OffAddr RTS entry point exists). Lives under the current
     // hand block per D13.
     registerWriteWord8OffAddrFamily();
+    // INDEXCHAR indexCharOffAddr# (Goal 0024 named memory family for real
+    // CString): Addr# + byte offset -> Char# over the ordinary lane ABI
+    // (reference, word) -> word; Char width is 1 so the index is the byte
+    // offset and the emitter on IndexCharFamily calls
+    // ghcjvm.rts.Addr.readCharOff and widens into the Char# word lane.
+    // Pure and native addresses remain refused there. Lives under the
+    // current hand block per D13.
+    registerIndexCharOffAddrFamily();
   }
 
   /**
@@ -1357,5 +1365,22 @@ public final class Primops {
     SPECS.put("writeWord8OffAddr#", new Spec(4, 1,
         List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID),
         need(e, "writeWord8OffAddr#")));
+  }
+
+  /**
+   * INDEXCHAR {@code indexCharOffAddr#} ({@code Addr# -> Int# -> Char#},
+   * saturated shape (2, 1)): reads the byte at element {@code index} (Char
+   * width is 1, so the index is the byte offset, no scaling) by delegating
+   * to {@link ghcjvm.rts.Addr#readCharOff(long)} and widening into the
+   * {@code Char#} word lane. Pure straight-line lowering with no park and
+   * no control effect, so the ordinary emitter path applies (no
+   * Codegen-owned dispatch). Static literals only; pure and native
+   * addresses remain refused in {@code Addr}.
+   */
+  private static void registerIndexCharOffAddrFamily() {
+    Map<String, Emitter> e = new IndexCharFamily().emitters();
+    SPECS.put("indexCharOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD),
+        need(e, "indexCharOffAddr#")));
   }
 }
