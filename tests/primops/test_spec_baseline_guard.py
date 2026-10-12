@@ -303,6 +303,19 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["ADDR"]},
         )
 
+    def test_writewidechar_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed writeWideCharOffAddr# row
+        carries the independently pinned declaration
+        4|1|ADDR,INT,WORD,VOID|VOID. Baseline arms above keep every old
+        row exact; this pins only the new name."""
+        self.assertIn("writeWideCharOffAddr#", self.live)
+        self.assertEqual(
+            self.live["writeWideCharOffAddr#"],
+            {"arity": 4, "results": 1,
+             "arg_reps": ["ADDR", "INT", "WORD", "VOID"],
+             "result_reps": ["VOID"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)
