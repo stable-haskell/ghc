@@ -113,8 +113,7 @@ public final class Main {
 
   private static int usage(String message) {
     System.err.println("ghc-jvm-compiler: " + message);
-    System.err.println("usage: ghcjvm.compiler.Main [--trace-phases] --jar OUT.jar DOC.jstg.json...");
-    System.err.println("  --trace-phases: diagnostic-only JSON stderr; durations inclusive, heap is Runtime-only (not RSS).");
+    System.err.println("usage: ghcjvm.compiler.Main --jar OUT.jar DOC.jstg.json...");
     return 2;
   }
 
