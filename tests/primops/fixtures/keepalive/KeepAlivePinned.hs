@@ -15,6 +15,10 @@ roundTrip addr s0 =
             I# (word2Int# (word8ToWord# lo)
                 +# (256# *# word2Int# (word8ToWord# hi)))
 
+{-# NOINLINE keepWithAddr #-}
+keepWithAddr :: ByteArray# -> Addr# -> State# RealWorld -> Int
+keepWithAddr kept addr s = keepAlive# kept s (roundTrip addr)
+
 {-# NOINLINE entry #-}
 entry :: Int# -> Int#
 entry n =
@@ -22,5 +26,5 @@ entry n =
     case newPinnedByteArray# 2# s0 of
       (# s1, mutable #) -> case unsafeFreezeByteArray# mutable s1 of
         (# s2, kept #) -> case byteArrayContents# kept of
-          addr -> keepAlive# kept s2 (roundTrip addr)) of
+          addr -> keepWithAddr kept addr s2) of
     I# result -> result +# n
