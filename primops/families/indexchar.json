@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "IndexOffAddrOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "indexchar",
+  "java_class": "IndexCharFamily",
+  "schema_version": 1
+}
