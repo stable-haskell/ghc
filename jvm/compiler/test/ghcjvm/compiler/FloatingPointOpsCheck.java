@@ -2,6 +2,12 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.*;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
@@ -10,9 +16,13 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarFile;
 
 /**
  * Goal 0024 FMA slice: real family emitters, verifier, relocated physical
@@ -187,7 +197,48 @@ public final class FloatingPointOpsCheck {
     System.out.println("floating-fma registered/admission checks passed");
   }
 
+  /** Execute the actual frontend/compiler fixture without deriving an oracle from Java. */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            check("duplicate program entry " + entry.getName(),
+                files.putIfAbsent(entry.getName(), input.readAllBytes()) == null);
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("FloatingFmaSlice", "entry", 1, List.of("int"), List.of("int"));
+    List<String> expected = Files.readAllLines(nativeOutput);
+    check("native corpus contains all 52 fixed observations", expected.size() == 52);
+    for (int index = 0; index < 52; index++) {
+      String line = expected.get(index);
+      check("native observation index " + index, line.startsWith(index + " "));
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      check("reserve STOP frame", fiber.reserve(0, 1));
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = index;
+      fiber.next = entry;
+      check("compiled Haskell execution " + index, Dispatcher.run(fiber) == Abi.DONE);
+      check("compiled Haskell fault clear " + index, fiber.faultMessage() == null);
+      // Exact output comparison preserves the previously fixed observation
+      // policy, including signed-zero bits and the fixture's NaN predicates.
+      String actual = index + " " + fiber.w[0];
+      check("native/JVM mismatch: expected=" + line + " actual=" + actual, line.equals(actual));
+      System.out.println(actual);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args[0];
     Map<String, Primops.Emitter> emitters = emitters();
     if (mode.equals("registered")) {
