@@ -40,6 +40,8 @@ public final class DoubleFamily implements PrimopFamilySpi {
     out.put("/##", EmitterSupport.doubleBinary(CodeBuilder::ddiv));
     out.put("fmaddDouble#", fusedMultiplyAdd(false));
     out.put("fmsubDouble#", fusedMultiplyAdd(true));
+    out.put("fnmaddDouble#", negativeFusedMultiplyAdd(false));
+    out.put("fnmsubDouble#", negativeFusedMultiplyAdd(true));
     out.put("==##", EmitterSupport.doubleCompare(false, CodeBuilder::ifeq));
     out.put("/=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifne));
     out.put("<##", EmitterSupport.doubleCompare(true, CodeBuilder::iflt));
@@ -83,6 +85,25 @@ public final class DoubleFamily implements PrimopFamilySpi {
         cb.lload(slot);
         cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       }
+      if (subtract) {
+        cb.dneg();
+      }
+      cb.invokestatic(EmitterSupport.CD_MATH, "fma", DDD_D);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    };
+  }
+
+  /** Match GHC's scalar FNMAdd/FNMSub fallback by negating operands before fma. */
+  private static Primops.Emitter negativeFusedMultiplyAdd(boolean subtract) {
+    return (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.dneg();
+      cb.lload(a[1]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.lload(a[2]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       if (subtract) {
         cb.dneg();
       }

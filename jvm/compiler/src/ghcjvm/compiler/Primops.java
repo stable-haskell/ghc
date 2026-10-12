@@ -584,6 +584,11 @@ public final class Primops {
         List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fmaddDouble#")));
     SPECS.put("fmsubDouble#", new Spec(3, 1,
         List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fmsubDouble#")));
+    // Goal 0024 BASE S2: negated fused ternary (mirrors DoubleFamily).
+    SPECS.put("fnmaddDouble#", new Spec(3, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fnmaddDouble#")));
+    SPECS.put("fnmsubDouble#", new Spec(3, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(doubleEmitters, "fnmsubDouble#")));
     compareSpec(doubleEmitters, "==##", Rep.DOUBLE);
     compareSpec(doubleEmitters, "/=##", Rep.DOUBLE);
     compareSpec(doubleEmitters, "<##", Rep.DOUBLE);
@@ -610,6 +615,11 @@ public final class Primops {
         List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fmaddFloat#")));
     SPECS.put("fmsubFloat#", new Spec(3, 1,
         List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fmsubFloat#")));
+    // Goal 0024 BASE S2: negated fused ternary (mirrors FloatFamily).
+    SPECS.put("fnmaddFloat#", new Spec(3, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fnmaddFloat#")));
+    SPECS.put("fnmsubFloat#", new Spec(3, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "fnmsubFloat#")));
     compareSpec(floatEmitters, "eqFloat#", Rep.FLOAT);
     compareSpec(floatEmitters, "neFloat#", Rep.FLOAT);
     compareSpec(floatEmitters, "ltFloat#", Rep.FLOAT);

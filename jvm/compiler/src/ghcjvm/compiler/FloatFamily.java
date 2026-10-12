@@ -39,6 +39,8 @@ public final class FloatFamily implements PrimopFamilySpi {
     out.put("divideFloat#", EmitterSupport.floatBinary(CodeBuilder::fdiv));
     out.put("fmaddFloat#", fusedMultiplyAdd(false));
     out.put("fmsubFloat#", fusedMultiplyAdd(true));
+    out.put("fnmaddFloat#", negativeFusedMultiplyAdd(false));
+    out.put("fnmsubFloat#", negativeFusedMultiplyAdd(true));
     out.put("eqFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifeq));
     out.put("neFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifne));
     out.put("ltFloat#", EmitterSupport.floatCompare(true, CodeBuilder::iflt));
@@ -63,6 +65,21 @@ public final class FloatFamily implements PrimopFamilySpi {
   private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {
     return (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
+      EmitterSupport.loadFloat(cb, a[1]);
+      EmitterSupport.loadFloat(cb, a[2]);
+      if (subtract) {
+        cb.fneg();
+      }
+      cb.invokestatic(EmitterSupport.CD_MATH, "fma", FFF_F);
+      EmitterSupport.storeFloat(cb, r[0]);
+    };
+  }
+
+  /** Match GHC's scalar FNMAdd/FNMSub fallback by negating operands before fma. */
+  private static Primops.Emitter negativeFusedMultiplyAdd(boolean subtract) {
+    return (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      cb.fneg();
       EmitterSupport.loadFloat(cb, a[1]);
       EmitterSupport.loadFloat(cb, a[2]);
       if (subtract) {
