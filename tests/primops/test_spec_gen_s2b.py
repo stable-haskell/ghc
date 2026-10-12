@@ -299,6 +299,67 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-C: keepAlive tail / non-tail docs (coverage-only, never golden).
+# ---------------------------------------------------------------------------
+
+def _coverage_skeleton(root: Path) -> dict:
+    return json.loads(
+        (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
+         / "fixtures" / "mvar-block-cont" / "BcTake.jstg.json").read_text(
+             encoding="utf-8"))
+
+
+def generate_keepalive_coverage(outdir: Path) -> list[str]:
+    """Write the two keepAlive coverage docs (tail + non-tail) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. Shapes reuse the corpus-B builders.
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    mod = "S2bKeepAliveT"
+    d = _gen_base_doc(mod, skeleton)
+    op = _gen_op("keepAlive#", ["kept", None, "act"],
+                 {"kept": 0, "act": 1}, ["lifted"])
+    d["bindings"] = [_gen_entry(mod, [("kept", "lifted"), ("act", "lifted")],
+                                op, ["lifted"])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    mod = "S2bKeepAliveNT"
+    text = json.dumps(skeleton, sort_keys=True, separators=(",", ":"))
+    text = text.replace("BcTake", mod)
+    text = text.replace("426354616b65", mod.encode().hex())
+    d = json.loads(text)
+    entry = None
+    for b in d["bindings"]:
+        for bind in b.get("binds", []):
+            if bind["binder"]["id"].get("name") == "entry":
+                entry = bind
+    assert entry is not None, mod
+    base_ord = len(entry["rhs"]["args"])
+    ords: dict[str, int] = {}
+    for n, (an, ar) in zip(range(base_ord, base_ord + 2),
+                           [("kept", "lifted"), ("act", "lifted")]):
+        entry["rhs"]["args"].append(
+            {"id": {"entity": "binding", "name": an, "ns": "v", "ord": n},
+             "reps": [ar]})
+        ords[an] = n
+    op = _find_op(entry["rhs"], "takeMVar#")
+    assert op is not None, mod
+    op["op"]["name"] = "keepAlive#"
+    op["args"] = [_void_var() if a is None else
+                  {"var": {"entity": "binding", "name": a, "ns": "v",
+                           "ord": ords[a]}}
+                  for a in ["kept", None, "act"]]
+    assert op["result_reps"] == ["lifted"], (mod, op["result_reps"])
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Live probe (in-package: Main.compile + Primops + registries).
 # ---------------------------------------------------------------------------
 
@@ -673,13 +734,14 @@ class SpecGenS2bTests(unittest.TestCase):
     def test_emitters_match_golden(self) -> None:
         # Additive scope (move-only golden: s2b_golden.json keeps its 394
         # rows byte-exact): live must equal the old names plus exactly the
-        # four registered post-freeze names. Old-row hashes keep the
+        # five registered post-freeze names. Old-row hashes keep the
         # exact check below; new-emitter behavior is evidenced separately
         # by their emitrun tests, never by regenerating this golden.
         self.assertEqual(set(self.live_emitters),
                          set(self.golden["emitters"])
                          | {"indexCharOffAddr#", "mutableByteArrayContents#",
-                            "writeWideCharOffAddr#", "byteArrayContents#"})
+                            "writeWideCharOffAddr#", "byteArrayContents#",
+                            "keepAlive#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -705,6 +767,9 @@ class SpecGenS2bTests(unittest.TestCase):
             shutil.copyfile(src, dest)
         for name in self.generated:
             shutil.copyfile(self.corpus_dir / name, both / name)
+        self.assertEqual(
+            generate_keepalive_coverage(both),
+            ["S2bKeepAliveNT.jstg.json", "S2bKeepAliveT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")
