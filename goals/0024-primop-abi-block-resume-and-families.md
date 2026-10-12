@@ -316,3 +316,15 @@ OBLIGATIONS: independent exact-tip source/control review, full matrix
 GREEN, ONE leased integration gate. First milestone: actual-Main
 owned-root YIELD+DONE GREEN. Executable ONLY after independent review +
 goal-only adoption + Root freeze-numbering of this disposition.
+
+## Build note 2026-10-12 (E002 SR1-SR4; no new packet)
+
+E003 retained proposed/unadopted per operator BUILD instruction; HOLD
+lifted for BUILD (not a review-status/production claim). SR1: guard
+breach iff 100000 successes executed with runq non-idle (never executes
+step 100001). SR2: normal snapshot gated on ownedBySelf; mismatch skips
+snapshot/drain/shutdown. SR3: Main helpers private; D5 rows tested via
+reflection, no new package API. SR4 (adversarial review 01a12ddc):
+retry-captured USER/primary survives snapshot-failure-ever; failure-ever
+turns clean 0 into 4 only; unsaved never inferred clean. Matrix 81/81
+GREEN (pinned javac/java, -Xmx2g). Next: actual compiled Haskell Hello.
