@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 
 /**
  * One Haskell thread's machine state (ADR 0012 section 2).
@@ -327,12 +328,14 @@ public final class Fiber implements Stack {
     return (Info) rs[rsp - 1];
   }
 
-  /** Resume snap for async packaging: current {@link #next} plus live registers. */
+  /** Resume snap for async packaging: {@link #next}'s effective receiver and live registers. */
   ApStack.FrameSnap resumeSnap() {
+    // Async unwind removes segment links; resume at their actual receiver.
+    Info receiver = effectiveReceiverInfo(next);
     long[] words = w.clone();
     Object[] refs = new Object[r.length + 1];
     System.arraycopy(r, 0, refs, 0, r.length);
-    refs[r.length] = next;
+    refs[r.length] = receiver;
     return new ApStack.FrameSnap(AsyncResume.frame(), words, refs);
   }
 
@@ -616,9 +619,48 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Resolve only the canonical segment-transfer descriptor. Its receiver is
+   * the saved segment's top frame, possibly behind further empty segments.
+   * This lookup changes no runtime storage, register, pointer, or descriptor.
+   * Malformed links are internal stack corruption, not a permissive extent.
+   */
+  private Info effectiveReceiverInfo(Info entry) {
+    if (entry != UnderflowFrame.frame()) {
+      return entry;
+    }
+    Object[] walkRefs = rs;
+    int walkRsp = rsp;
+    IdentityHashMap<SavedSegment, Boolean> seen = new IdentityHashMap<>();
+    while (entry == UnderflowFrame.frame()) {
+      if (walkRefs == null || walkRsp != 2 || walkRefs.length < 2 || walkRefs[1] != entry
+          || !(walkRefs[0] instanceof SavedSegment saved)) {
+        throw new IllegalStateException("underflow receiver: malformed segment link");
+      }
+      if (seen.put(saved, Boolean.TRUE) != null) {
+        throw new IllegalStateException("underflow receiver: cyclic segment chain");
+      }
+      if (saved.rs == null || saved.ws == null || saved.rsp <= 0
+          || saved.rsp > saved.rs.length || saved.wsp < 0 || saved.wsp > saved.ws.length
+          || saved.rhw < saved.rsp || saved.rhw > saved.rs.length
+          || !(saved.rs[saved.rsp - 1] instanceof Info receiver)
+          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > r.length
+          || receiver.wordArgs < 0 || receiver.wordArgs > w.length
+          || receiver.refSlots < 0 || receiver.refSlots >= saved.rsp
+          || receiver.wordSlots < 0 || receiver.wordSlots > saved.wsp) {
+        throw new IllegalStateException("underflow receiver: malformed saved top");
+      }
+      entry = receiver;
+      walkRefs = saved.rs;
+      walkRsp = saved.rsp;
+    }
+    return entry;
+  }
+
+  /**
    * The live-extent rule at a safe point, for the Info about to run: no
    * reference register at or above its reference arguments, and no reference
    * slot above the stack pointer, holds a value. Returns null when it holds.
+   * Canonical UNDERFLOW uses the eventual receiver's exact reference extent.
    *
    * <p>The stack scan stops at {@code rhw}, above which every slot is null, and
    * a passing check lowers {@code rhw} to the stack pointer. A check so costs
@@ -627,7 +669,8 @@ public final class Fiber implements Stack {
    * (Goal 0005, finding F7).
    */
   String liveExtentViolation(Info i) {
-    for (int k = i.refArgs; k < r.length; k++) {
+    Info receiver = effectiveReceiverInfo(i);
+    for (int k = receiver.refArgs; k < r.length; k++) {
       if (r[k] != null) {
         return "reference register " + k + " is stale before " + i.name;
       }
