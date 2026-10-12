@@ -130,7 +130,9 @@ java -cp .build/jvm/ghc-jvm-compiler.jar:.build/jvm/ghc-jvm-rts.jar \
 
 `build` runs it; a negative case whose mutation alters a document runs it
 directly. All documents form one program; a refused binding is recorded in its
-module's link manifest.
+module's link manifest. `--trace-phases` adds diagnostic-only JSON stderr
+records (begin/end per phase); durations are inclusive and heap figures
+are Runtime-only (not RSS).
 
 | Status | Meaning |
 |---|---|
