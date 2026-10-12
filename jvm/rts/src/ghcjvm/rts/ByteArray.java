@@ -50,14 +50,30 @@ public final class ByteArray {
     }
   }
 
-  /** Shared pin slot so freeze cannot fork pin ownership (MM-13). */
+  /**
+   * Shared pin slot so freeze cannot fork pin ownership (MM-13). Lifecycle
+   * transitions and contents-owner installation hold this slot's monitor;
+   * ordinary payload accesses retain their existing ordering contract.
+   */
   private static final class Pin {
     boolean pinned;
     ByteBuffer nativeView;
+    /**
+     * Storage-only leaf reference (ADR 0019), not a guest ByteArray/closure
+     * edge. The owner belongs to this exact nativeView allocation, never a
+     * duplicate returned by pin(). Replacing/dropping the view clears it.
+     */
+    NativeSegment nativeOwner;
 
     Pin(boolean pinned) {
       this.pinned = pinned;
       this.nativeView = null;
+    }
+
+    /** Requires this Pin's monitor. Old owners remain usable through Addr. */
+    void installNativeView(ByteBuffer view) {
+      nativeView = view;
+      nativeOwner = null;
     }
   }
 
@@ -255,6 +271,12 @@ public final class ByteArray {
    * the dropped tail through capacity.
    */
   public void shrink(int newLogical) {
+    synchronized (pin) {
+      shrinkLocked(newLogical);
+    }
+  }
+
+  private void shrinkLocked(int newLogical) {
     mutate();
     if (newLogical < 0 || newLogical > logical.value) {
       throw new IndexOutOfBoundsException(
@@ -275,6 +297,12 @@ public final class ByteArray {
    * shrink of logical size may reuse this object.
    */
   public ByteArray resize(int newLogical) {
+    synchronized (pin) {
+      return resizeLocked(newLogical);
+    }
+  }
+
+  private ByteArray resizeLocked(int newLogical) {
     mutate();
     if (newLogical < 0) {
       throw new IndexOutOfBoundsException("resize " + newLogical);
@@ -381,6 +409,12 @@ public final class ByteArray {
    * alias, returns a NATIVE-ordered duplicate of the shared view.
    */
   public ByteBuffer pin() {
+    synchronized (pin) {
+      return pinLocked();
+    }
+  }
+
+  private ByteBuffer pinLocked() {
     if (pin.pinned && pin.nativeView != null) {
       return pin.nativeView.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
     }
@@ -399,17 +433,46 @@ public final class ByteArray {
       direct.put(payload, 0, logical.value);
     }
     direct.flip();
-    pin.nativeView = direct;
+    pin.installNativeView(direct);
     pin.pinned = true;
     return direct.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
   }
 
-  public void migrateFromPin() {
-    mutate(); // MM-4: refuse frozen
-    if (!pin.pinned || pin.nativeView == null) {
-      throw new IllegalStateException("not pinned");
+  /**
+   * Mutable, declared-pinned contents only. Refuse before pinLocked can
+   * allocate or change shared state. Materialization and canonical owner
+   * installation use the shared Pin monitor, including across mutable aliases.
+   * The span is the actual direct allocation's capacity, not heap capacity or
+   * logical length. Shrink/limit changes retain that allocation and owner.
+   *
+   * <p>An Addr retains storage only, without a backreference to this ByteArray
+   * or Pin (ADR 0019 leaf/key kinds). Replacement/unpin leave old addresses
+   * attached to their old storage, not retargeted or closed. Reads/writes of
+   * that detached storage are target-defined safety behavior, not GHC lifetime
+   * compatibility after resize/unpin. Payload races and alignment are unchanged.
+   */
+  Addr mutableContents() {
+    synchronized (pin) {
+      mutate();
+      if (!pin.pinned) {
+        throw new IllegalStateException("REFUSED: mutableByteArrayContents# on unpinned ByteArray");
+      }
+      pinLocked();
+      if (pin.nativeOwner == null) {
+        pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
+      }
+      return pin.nativeOwner.addr(0);
     }
-    copyNativeViewToPayload();
+  }
+
+  public void migrateFromPin() {
+    synchronized (pin) {
+      mutate(); // MM-4: refuse frozen
+      if (!pin.pinned || pin.nativeView == null) {
+        throw new IllegalStateException("not pinned");
+      }
+      copyNativeViewToPayload();
+    }
   }
 
   /**
@@ -417,12 +480,16 @@ public final class ByteArray {
    * (TB-2 / MM-5: no lost writes while pinned).
    */
   public void unpin() {
-    mutate(); // MM-4: refuse frozen
-    if (pin.pinned && pin.nativeView != null) {
-      copyNativeViewToPayload();
+    synchronized (pin) {
+      mutate(); // MM-4: refuse frozen
+      if (pin.pinned && pin.nativeView != null) {
+        copyNativeViewToPayload();
+      }
+      pin.pinned = false;
+      // Do not close the borrowed owner: existing Addr values retain the exact
+      // old buffer, while this wrapper returns to its copied-back heap payload.
+      pin.installNativeView(null);
     }
-    pin.pinned = false;
-    pin.nativeView = null;
   }
 
   private void copyNativeViewToPayload() {
@@ -435,7 +502,7 @@ public final class ByteArray {
   /**
    * Ensure the pinned native view can address {@code [0, need)} for absolute
    * R/W and {@link #pin()} limit. Reallocates and copies when capacity is
-   * too small (shrink → pin → in-place grow).
+   * too small (shrink → pin → in-place grow). Requires the Pin monitor.
    */
   private void ensureNativeViewCapacity(int need) {
     ByteBuffer cur = pin.nativeView;
@@ -449,7 +516,7 @@ public final class ByteArray {
       grown.put(i, cur.get(i));
     }
     grown.clear().limit(need);
-    pin.nativeView = grown;
+    pin.installNativeView(grown);
   }
 
   private boolean usePinView() {

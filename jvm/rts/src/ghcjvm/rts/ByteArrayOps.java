@@ -33,6 +33,11 @@ public final class ByteArrayOps {
     return asBA(ba).isWeaklyPinned() ? 1L : 0L;
   }
 
+  /** Mutable pinned storage only; no silent pinning or frozen snapshot. */
+  public static Addr mutableByteArrayContents(Object ba) {
+    return asBA(ba).mutableContents();
+  }
+
   public static void shrink(Object ba, long n) {
     asBA(ba).shrink(checkSize(n));
   }

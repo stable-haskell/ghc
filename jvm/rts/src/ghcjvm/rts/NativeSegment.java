@@ -4,14 +4,19 @@ package ghcjvm.rts;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Native segment owner scope via JDK FFM (Goal 0011 / ADR 0005). No Unsafe.
+ * Native storage through JDK FFM (Goal 0011 / ADR 0005). Allocated segments
+ * own their arena; ByteArray's borrowed direct-buffer views retain storage
+ * through an automatic FFM scope and cannot be explicitly closed. No Unsafe.
+ * Arena/segment references are storage-only leaf edges (ADR 0019), with no
+ * ByteArray, Pin or guest-closure backreference.
  */
 public final class NativeSegment implements AutoCloseable {
-  private final Arena arena;
+  private final Arena arena; // null for borrowed direct-buffer storage
   private final MemorySegment segment;
   /** CAS close: concurrent closers must not double-close the arena (MM-6). */
   private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -21,6 +26,26 @@ public final class NativeSegment implements AutoCloseable {
     // (W1.14 / MM-6). Confined arenas throw WrongThreadException off-creator.
     this.arena = Arena.ofShared();
     this.segment = arena.allocate(bytes);
+  }
+
+  private NativeSegment(MemorySegment borrowed) {
+    this.arena = null;
+    this.segment = borrowed;
+  }
+
+  /**
+   * Trusted package-private bridge for ByteArray's allocateDirect storage
+   * only; not an adapter for externally scoped/mapped buffers. A duplicate
+   * normalized to the full direct capacity fixes the span independently of
+   * logical length and later buffer-position/limit changes. ofBuffer aliases
+   * the bytes without copying, and its automatic scope keeps the buffer/storage
+   * reachable while this segment or its slices remain reachable.
+   */
+  static NativeSegment borrowPinnedBuffer(ByteBuffer buffer) {
+    if (!buffer.isDirect() || buffer.isReadOnly()) {
+      throw new IllegalArgumentException("borrowed pinned storage must be a writable direct buffer");
+    }
+    return new NativeSegment(MemorySegment.ofBuffer(buffer.duplicate().clear()));
   }
 
   public MemorySegment segment() {
@@ -49,7 +74,7 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   /**
-   * 32-bit loads use the ByteArray native order (little-endian) with no
+   * 32-bit accesses use the ByteArray native order (little-endian) with no
    * alignment requirement, matching the host loads GHC emits for
    * {@code readWideCharOffAddr#} on LE platforms (pinned-oracle
    * differential, HELLO-WIDECHAR).
@@ -65,6 +90,12 @@ public final class NativeSegment implements AutoCloseable {
   public int getInt(long offset) {
     requireOpen();
     return segment.get(INT_LE_UNALIGNED, offset);
+  }
+
+  /** Plain 32-bit LE store at an unaligned byte offset; FFM checks the span. */
+  public void setInt(long offset, int bits) {
+    requireOpen();
+    segment.set(INT_LE_UNALIGNED, offset, bits);
   }
 
   public Addr addr(long offset) {
@@ -84,6 +115,11 @@ public final class NativeSegment implements AutoCloseable {
 
   @Override
   public void close() {
+    // Refuse before CAS: a failed borrowed close must not revoke existing Addr
+    // values or pretend that the automatic FFM scope has been closed.
+    if (arena == null) {
+      throw new IllegalStateException("REFUSED: borrowed pinned storage cannot be closed");
+    }
     if (closed.compareAndSet(false, true)) {
       arena.close();
     }
