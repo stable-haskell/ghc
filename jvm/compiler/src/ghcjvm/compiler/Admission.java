@@ -91,9 +91,40 @@ public final class Admission {
 
   /** The program: globally distinct module name to document; identities keep their units. */
   private final Map<String, Doc> program;
+  /** Null for the public mutable-list API; otherwise first occurrences only. */
+  private final Map<String, Map<String, Object>> topIndex;
 
   public Admission(Map<String, Doc> program) {
+    this(program, false);
+  }
+
+  /** Production only: Reader has frozen the document and binding-group lists. */
+  static Admission forFrozenProgram(Map<String, Doc> program) {
+    return new Admission(program, true);
+  }
+
+  private Admission(Map<String, Doc> program, boolean frozen) {
     this.program = Map.copyOf(program);
+    if (!frozen) {
+      topIndex = null;
+      return;
+    }
+    Map<String, Map<String, Object>> index = new HashMap<>();
+    for (Map.Entry<String, Doc> entry : this.program.entrySet()) {
+      Map<String, Object> bindings = new HashMap<>();
+      for (Item item : entry.getValue().bindings()) {
+        if (item instanceof BindGroup group) {
+          for (Bind bind : group.binds()) {
+            bindings.putIfAbsent(bind.binder().id().key(), bind);
+          }
+        } else if (item instanceof StringItem string) {
+          bindings.putIfAbsent(string.binder().id().key(), string);
+        }
+      }
+      // Use the supplied program key, which need not equal Doc.module().
+      index.put(entry.getKey(), bindings);
+    }
+    topIndex = index;
   }
 
   /** A binding's verdict. {@code refusal} is null when admitted. */
@@ -119,20 +150,18 @@ public final class Admission {
     if (d == null || !d.unit().equals(id.unit())) {
       return null;
     }
+    if (topIndex != null) {
+      Object first = topIndex.get(id.module()).get(id.key());
+      if (first instanceof Bind bind) {
+        return classify(d, bind);
+      }
+      return first instanceof StringItem ? new Top(TopKind.ADDR, 0, d, null) : null;
+    }
     for (Item item : d.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           if (b.binder().id().key().equals(id.key())) {
-            if (b.rhs() instanceof Closure c && isThunkShape(c)) {
-              return new Top(TopKind.THUNK, 0, d, b);
-            }
-            if (b.rhs() instanceof Closure c && c.update().equals("reentrant") && !c.args().isEmpty()) {
-              return new Top(TopKind.FUNCTION, c.args().size(), d, b);
-            }
-            if (b.rhs() instanceof ConRhs) {
-              return new Top(TopKind.STATIC_CON, 0, d, b);
-            }
-            return new Top(TopKind.OTHER, 0, d, b);
+            return classify(d, b);
           }
         }
       } else if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
@@ -140,6 +169,20 @@ public final class Admission {
       }
     }
     return null;
+  }
+
+  /** Preserve lookup-time classification, including malformed-RHS behavior. */
+  private static Top classify(Doc doc, Bind bind) {
+    if (bind.rhs() instanceof Closure closure && isThunkShape(closure)) {
+      return new Top(TopKind.THUNK, 0, doc, bind);
+    }
+    if (bind.rhs() instanceof Closure closure && closure.update().equals("reentrant") && !closure.args().isEmpty()) {
+      return new Top(TopKind.FUNCTION, closure.args().size(), doc, bind);
+    }
+    if (bind.rhs() instanceof ConRhs) {
+      return new Top(TopKind.STATIC_CON, 0, doc, bind);
+    }
+    return new Top(TopKind.OTHER, 0, doc, bind);
   }
 
   public Verdict admit(Doc doc, Item item) {

@@ -165,7 +165,7 @@ public final class Main {
     Admission admission;
     Phase admitting = trace == null ? null : trace.begin("admission", "program", 0);
     try {
-      admission = new Admission(program);
+      admission = Admission.forFrozenProgram(program);
     } finally {
       end(admitting);
     }
