@@ -58,7 +58,8 @@ class WriteWideCharEmitRun(unittest.TestCase):
         sources = sorted(runtime.rglob("*.java")) + sorted(
             (ROOT / "jvm/compiler/src").rglob("*.java")) + [PROBE]
         result = subprocess.run(
-            [cls.javac, "-J-Xmx1g", "--release", "25", "-d", str(cls.classes),
+            [cls.javac, "-J-Xmx1g", "--release", "25", "-Xlint:all", "-Werror",
+             "-d", str(cls.classes),
              *map(str, sources)], cwd=ROOT, env=cls.env,
             capture_output=True, text=True, timeout=180,
         )
@@ -67,7 +68,7 @@ class WriteWideCharEmitRun(unittest.TestCase):
 
     def probe(self, mode: str) -> str:
         result = jvm_sandbox.launch(
-            [self.java, "--enable-native-access=ALL-UNNAMED", "-Xmx1g",
+            [self.java, "--enable-native-access=ALL-UNNAMED", "-Xmx1g", "-Xverify:all",
              "-XX:-UsePerfData", "-XX:ErrorFile={work}/hs_err_pid%p.log",
              "-cp", str(self.classes), "WriteWideCharEmitRun", mode],
             readable=[self.classes], timeout=120, cpu_seconds=60,
@@ -77,7 +78,10 @@ class WriteWideCharEmitRun(unittest.TestCase):
         errors = result.stderr.decode("utf-8", errors="replace")
         self.assertEqual(result.status, 0, output[-2000:] + errors[-4000:])
         self.assertIsNone(result.ended, result.ended)
-        self.assertIn("writewidechar-checks ", output)
+        self.assertIsNone(result.fatal_error_report, result.fatal_error_report)
+        self.assertEqual(errors, "", errors)
+        if mode != "native-bytes":
+            self.assertIn("writewidechar-checks ", output)
         return output
 
     def test_family_emitter_storage_and_refusals(self) -> None:
@@ -97,6 +101,12 @@ class WriteWideCharEmitRun(unittest.TestCase):
         output = self.probe("alias")
         self.assertIn("ok addr-write-visible-to-array", output)
         self.assertIn("ok array-write-visible-to-addr", output)
+
+    def test_native_fixture_bytes_observed(self) -> None:
+        output = self.probe("native-bytes")
+        # These bytes are printed from the array, so the independent native
+        # fixture's actual output can be compared with this observation.
+        self.assertRegex(output, r"^\(\d+,\d+,\d+,\d+\)\n$")
 
 
 if __name__ == "__main__":

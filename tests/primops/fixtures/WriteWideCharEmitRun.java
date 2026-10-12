@@ -170,11 +170,28 @@ public final class WriteWideCharEmitRun {
     check("alias-element-neighbors", ByteArrayOps.indexWideChar(array, 1) == 128578);
   }
 
+  private static void nativeBytes() throws Throwable {
+    ByteArray array = ByteArrayOps.newPinnedByteArray(16);
+    Addr addr = (Addr) ByteArrayOps.class.getMethod("mutableByteArrayContents", Object.class)
+        .invoke(null, array);
+    Primops.Spec spec = new Primops.Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        new WriteWideCharFamily().emitters().get("writeWideCharOffAddr#"));
+    emittedWrite(spec).invokeExact((Object) addr, 1L, 128578L);
+    System.out.println("(" + ByteArrayOps.indexChar(array, 4) + ","
+        + ByteArrayOps.indexChar(array, 5) + "," + ByteArrayOps.indexChar(array, 6)
+        + "," + ByteArrayOps.indexChar(array, 7) + ")");
+  }
+
   public static void main(String[] args) throws Throwable {
     // This fails on the source parent with NoSuchMethodException, before
     // any native allocation or emitter execution.
     Addr.class.getMethod("writeWideCharOff", long.class, long.class);
     String mode = args.length == 0 ? "registered" : args[0];
+    if (mode.equals("native-bytes")) {
+      nativeBytes();
+      return;
+    }
     Primops.Spec spec = mode.equals("registered")
         ? Primops.spec("writeWideCharOffAddr#") : familySpec();
     shape(spec);
