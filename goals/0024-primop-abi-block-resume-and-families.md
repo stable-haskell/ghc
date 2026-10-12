@@ -660,3 +660,27 @@ oracle/Makefile edits. Muse retains shared integration/
 registration/metadata. Exact bytes/sha verified at
 dispatch/integration. UNCHANGED: criteria, oracles. No
 push/heavy gate.
+
+## Scope 2026-10-12 (MD5 provider bridge; PROPOSED, adoption after delta verdict + pin)
+
+Provider research FEASIBLE (172s<300): BC 1.83 public
+encoded-state API can reconstruct each call from the raw
+88B C ctx and serialize back, no handles/globalMap. All
+MD5 algorithm/padding/compression stays established BC;
+adapter only ABI encoding + memcpy buffer preservation +
+count serialization. Official MD5Digest/GeneralDigest/
+CryptoServicePurpose source + MIT license verified by
+reader. BC encoding is version-specific: explicit pin to
+tag commit
+d4cc9614fc849e840ffdc7941f4a2941131d0c9c
+REQUIRED; raw C ctx/stale buffer/copy fork/full zeroing
+semantics cannot drop. PROSPECTIVE OWNERSHIP: one
+isolated writer owns ONE NEW RTS adapter file + ONE NEW
+test file (exact paths frozen at adoption);
+COORDINATOR-ONLY: versioned 3 MD5 symbol rows, foreign-op
+allowlist, Loader entry, declared BC dependency + pin,
+driver wiring. Milestone: MD5/Fingerprint port allowing
+the next Hello link. NOT ADOPTED: no implementation/
+download/dependency activation until delta verdict +
+pin; no opaqueCtx waiver; no general FFI/SDK repair.
+UNCHANGED: criteria, oracles. No push/heavy gate.
