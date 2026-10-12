@@ -548,6 +548,13 @@ public final class Primops {
     unarySpec(wordEmitters, "byteSwap32#", Rep.WORD);
     unarySpec(wordEmitters, "byteSwap#", Rep.WORD);
     unarySpec(wordEmitters, "bitReverse#", Rep.WORD);
+    // Goal 0024 BASE S2: narrow zero counts, WORD->WORD unary (mirrors WordFamily).
+    unarySpec(wordEmitters, "clz8#", Rep.WORD);
+    unarySpec(wordEmitters, "clz16#", Rep.WORD);
+    unarySpec(wordEmitters, "clz32#", Rep.WORD);
+    unarySpec(wordEmitters, "ctz8#", Rep.WORD);
+    unarySpec(wordEmitters, "ctz16#", Rep.WORD);
+    unarySpec(wordEmitters, "ctz32#", Rep.WORD);
     SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
 
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not

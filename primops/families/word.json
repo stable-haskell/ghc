@@ -20,7 +20,37 @@
       "control_effect": false,
       "parks": false
     },
+    "Clz16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Clz32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Clz8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "ClzOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Ctz16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Ctz32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Ctz8Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

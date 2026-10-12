@@ -80,6 +80,12 @@ public final class WordFamily implements PrimopFamilySpi {
     out.put("byteSwap#", byteSwap(64));
     out.put("bitReverse#", EmitterSupport.unary(
         cb -> cb.invokestatic(CD_Long, "reverse", J_J)));
+    out.put("clz8#", narrowZeroCount(true, 8));
+    out.put("clz16#", narrowZeroCount(true, 16));
+    out.put("clz32#", narrowZeroCount(true, 32));
+    out.put("ctz8#", narrowZeroCount(false, 8));
+    out.put("ctz16#", narrowZeroCount(false, 16));
+    out.put("ctz32#", narrowZeroCount(false, 32));
     // Conversions claimed by this family (old conversions section).
     out.put("word2Int#", EmitterSupport.unary(cb -> {}));
     return Map.copyOf(out);
@@ -102,6 +108,25 @@ public final class WordFamily implements PrimopFamilySpi {
         cb.bipush(64 - bits);
         cb.lushr();
       }
+    });
+  }
+
+  private static Primops.Emitter narrowZeroCount(boolean leading, int bits) {
+    return EmitterSupport.unary(cb -> {
+      EmitterSupport.narrow(cb, bits, false);
+      if (!leading) {
+        // The sentinel makes a zero low-width input count exactly its width.
+        cb.ldc(1L << bits);
+        cb.lor();
+      }
+      cb.invokestatic(CD_Long,
+          leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", J_I);
+      if (leading) {
+        // Discard the leading zeros introduced above the input width by masking.
+        cb.bipush(64 - bits);
+        cb.isub();
+      }
+      cb.i2l();
     });
   }
 
