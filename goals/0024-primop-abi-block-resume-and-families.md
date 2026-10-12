@@ -733,3 +733,84 @@ weakening. No duplicate full 205 until approved batch.
 Milestone: MD5 rows compile/native differential, then
 next Hello link. UNCHANGED: criteria, oracles. No
 push/heavy gate.
+
+## Concurrent BASE implementation (operator-authorized 2026-10-12; no criteria change)
+
+Operator explicitly authorizes sustained parallel BASE
+implementation in BUILD, executed by coordinator Muse as
+sole integrator. Six queues with genuine dependencies:
+(1) foreign/devices/buffers: MD5 rows first (adopted
+eac21a92), then HelloIO as each next link names its
+blocker. (2) application/exceptions/stack VOID/cloning:
+source-independent of (1); shares integration + heavy
+slot. (3) production scheduler/event manager: BLOCKED on
+slice-scope freeze (none exists); feeds actual-stdout
+qualification. (4) Word bits, (5) Integer carry/wide/
+sized quot-rem, (6) Float/Double/FMA small slices:
+source-independent lanes on frozen PrimopFamilySpi (no
+new seam); depend on coordinator serial Spec/
+registration wiring; validation via focused + pinned-
+Haskell native/JVM differential (heavy slot shared).
+LIFTS historical non-Hello numeric holds for this
+concurrent implementation ONLY; does NOT activate Goal
+0013 or mark compatibility/completion. Pins/invariants/
+protected oracles/resource limits remain.
+BUILD operating rules: no routine new goals/packets/
+review clocks/named routing/per-commit full gates.
+Authors fix their slices; focused regression + actual
+compiled pinned-Haskell native/JVM differential per
+slice; integrate continuously; broader relevant checks
+once per assembled warranted batch; after 2 same-blocker
+failures STOP and diagnose. Preserve passed bound
+evidence. ONE heavy compile/test at a time; heavy GHC/
+FE/Java jobs need coordinated permit — acknowledge slot
+use BEFORE starting; MD5 critical native proof may take
+priority; Word holds a conditional <=180s native+FE
+capture grant iff no MD5 oracle running. Narrow checks
+within host caps. Max 6 actual writers including
+integrator-if-editing; reduce under contention. User
+Makefile MM + frontend ITA preserved byte-identical
+(named paths, pre/post verified, no commit-all). No push.
+ACTIVE OWNERSHIP (coordinator Muse: sole integrator +
+shared Spec/registration/Codegen ABI/dispatch/metadata/
+counts/manifests; serializes those edits):
+- MD5 helper: Muse-dispatched isolated writer, NEW
+jvm/rts/src/ghcjvm/rts/FingerprintMd5.java + NEW
+jvm/rts/test/ghcjvm/rts/FingerprintMd5Check.java only
+(identity/WT announced at dispatch). Coordinator wires 3
+rows + classpaths + Nix dep + driver.
+- L4 Word: /root/base_word_bit_writer (WT
+jvm-ghc-wt-0024-base-word-bits, kept through fixes):
+WordFamily.java, primops/families/word.json, NEW
+WordBitOps.java if needed, WordBitOpsCheck.java,
+WordBitSlice*.hs fixtures only. Selected 10 small rows:
+popCnt8#/16#/32#/popCnt#/clz#/ctz#/byteSwap16#/32#/
+byteSwap#/bitReverse# (all 1WORD->1WORD pending
+verified Spec).
+- L5 Integer: /root/base_integer_writer (WT
+jvm-ghc-wt-0024-base-integer-wide): IntFamily.java +
+SizedFamily.java, int.json + sized.json, NEW
+IntegerArithmetic.java + IntegerArithmeticCheck.java +
+IntegerArithmeticSlice*.hs only. Selecting small
+carry/quotRem slice.
+- L6 Float: /root/base_float_writer (WT
+jvm-ghc-wt-0024-base-float-fma): FloatFamily.java +
+DoubleFamily.java, float.json + double.json, NEW
+FloatingPointOps.java + FloatingPointOpsCheck.java +
+FloatingFmaSlice*.hs only. Selecting small FMA slice.
+Lane rules: no shared Spec/Codegen/registration/
+EmitterSupport edits; no oracle expected modifications;
+report exact rows/reps for coordinator serial wiring;
+new wide helper/family needs first-report. Integrator
+does NOT duplicate lanes 4-6.
+NEXT RUNNABLES: MD5 helper slice -> coordinator 3-row +
+classpath wiring -> MD5 rows compile/native differential
+-> next Hello link; numerics -> coordinator wiring ->
+focused + differential per lane; scheduler slice
+scoping; native MD5 oracle capture once (libiconv -L +
+sandbox read allow; heavy slot by permit). No duplicate
+full 205 until approved batch.
+TIMING LEDGER (criterion-12 clocks; tallies update as
+slices land): T0 2026-10-12T11:56:54Z concurrent ack.
+No agent-count speedup inference. UNCHANGED: criteria,
+oracles. No push/heavy gate.
