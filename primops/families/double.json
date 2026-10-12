@@ -25,6 +25,16 @@
       "control_effect": false,
       "parks": false
     },
+    "DoubleFMAdd": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleFMSub": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "DoubleFabsOp": {
       "codegen_owned": false,
       "control_effect": false,

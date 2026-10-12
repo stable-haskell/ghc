@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import static java.lang.constant.ConstantDescs.CD_float;
+
 import java.lang.classfile.CodeBuilder;
+import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +27,8 @@ public final class FloatFamily implements PrimopFamilySpi {
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+  private static final MethodTypeDesc FFF_F =
+      MethodTypeDesc.of(CD_float, CD_float, CD_float, CD_float);
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
@@ -32,6 +37,8 @@ public final class FloatFamily implements PrimopFamilySpi {
     out.put("minusFloat#", EmitterSupport.floatBinary(CodeBuilder::fsub));
     out.put("timesFloat#", EmitterSupport.floatBinary(CodeBuilder::fmul));
     out.put("divideFloat#", EmitterSupport.floatBinary(CodeBuilder::fdiv));
+    out.put("fmaddFloat#", fusedMultiplyAdd(false));
+    out.put("fmsubFloat#", fusedMultiplyAdd(true));
     out.put("eqFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifeq));
     out.put("neFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifne));
     out.put("ltFloat#", EmitterSupport.floatCompare(true, CodeBuilder::iflt));
@@ -50,6 +57,20 @@ public final class FloatFamily implements PrimopFamilySpi {
     out.put("castFloatToWord32#", EmitterSupport.unary(cb -> {}));
     out.put("castWord32ToFloat#", EmitterSupport.unary(cb -> {}));
     return Map.copyOf(out);
+  }
+
+  /** Math.fma rounds once; negating z for fmsub adds no rounding step. */
+  private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {
+    return (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      EmitterSupport.loadFloat(cb, a[1]);
+      EmitterSupport.loadFloat(cb, a[2]);
+      if (subtract) {
+        cb.fneg();
+      }
+      cb.invokestatic(EmitterSupport.CD_MATH, "fma", FFF_F);
+      EmitterSupport.storeFloat(cb, r[0]);
+    };
   }
 
   @Override

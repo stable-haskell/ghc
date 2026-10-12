@@ -2,8 +2,10 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Double;
+import static java.lang.constant.ConstantDescs.CD_double;
 
 import java.lang.classfile.CodeBuilder;
+import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +28,8 @@ public final class DoubleFamily implements PrimopFamilySpi {
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+  private static final MethodTypeDesc DDD_D =
+      MethodTypeDesc.of(CD_double, CD_double, CD_double, CD_double);
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
@@ -34,6 +38,8 @@ public final class DoubleFamily implements PrimopFamilySpi {
     out.put("-##", EmitterSupport.doubleBinary(CodeBuilder::dsub));
     out.put("*##", EmitterSupport.doubleBinary(CodeBuilder::dmul));
     out.put("/##", EmitterSupport.doubleBinary(CodeBuilder::ddiv));
+    out.put("fmaddDouble#", fusedMultiplyAdd(false));
+    out.put("fmsubDouble#", fusedMultiplyAdd(true));
     out.put("==##", EmitterSupport.doubleCompare(false, CodeBuilder::ifeq));
     out.put("/=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifne));
     out.put("<##", EmitterSupport.doubleCompare(true, CodeBuilder::iflt));
@@ -68,6 +74,22 @@ public final class DoubleFamily implements PrimopFamilySpi {
     out.put("castDoubleToWord64#", EmitterSupport.unary(cb -> {}));
     out.put("castWord64ToDouble#", EmitterSupport.unary(cb -> {}));
     return Map.copyOf(out);
+  }
+
+  /** The pinned GHC scalar fallback likewise implements fmsub as fma(x,y,-z). */
+  private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {
+    return (cb, a, r) -> {
+      for (int slot : a) {
+        cb.lload(slot);
+        cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      }
+      if (subtract) {
+        cb.dneg();
+      }
+      cb.invokestatic(EmitterSupport.CD_MATH, "fma", DDD_D);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    };
   }
 
   @Override

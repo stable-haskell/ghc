@@ -25,6 +25,16 @@
       "control_effect": false,
       "parks": false
     },
+    "FloatFMAdd": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatFMSub": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "FloatFabsOp": {
       "codegen_owned": false,
       "control_effect": false,
