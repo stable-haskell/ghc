@@ -624,3 +624,19 @@ criterion change or bypass: integrate ONLY after the new
 actual native/JVM differential is accepted. Existing
 source/runtime review carries exact bindings. UNCHANGED:
 criteria, oracles. No push/heavy gate.
+
+## Evidence 2026-10-12 (keepalive4 S4 validation; no criteria change)
+
+Integrated 1902f1c8 as 5d20e424 (temp-index, 2 paths,
+blobs 60e14934/ebbd845 exact, Makefile+ITA byte-identical).
+keepalive4 (compiler ab573a01 + RTS 464df192, same 205/280s/1g):
+compile exit 0 wall 19.8s jar 4815324B fp
+21e23350; link exit 3 wall 1.6s. FIRST refusal now:
+Fingerprint.$wfingerprintData / foreign operation
+__hsbase_MD5Init (verbatim in outcome); the
+$wallocaBytesAligned refusal is GONE. Pre/post hashes
+equal; argv 213 args fp 03645dcd. No stdout/root-wrapper/
+production claim. Retained PREP budget notes: MD5
+look-ahead 136>120s, native PREP 18s breach; both PREP
+only, root refreshed qualification in the new 600
+lease. UNCHANGED: criteria, oracles. No push/heavy gate.
