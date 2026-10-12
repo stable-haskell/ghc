@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.rts.Json;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,7 +28,7 @@ import java.util.zip.ZipOutputStream;
  * The JSTG v2 to classfile compiler (ADR 0011).
  *
  * <pre>
- * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main --jar OUT.jar DOC.jstg.json...
+ * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
  * <p>All documents form one program, with distinct module names across units.
@@ -54,11 +55,31 @@ public final class Main {
   }
 
   static int run(String[] argv) {
+    Trace trace = null;
+    for (int i = 0; i < argv.length; i++) {
+      if (argv[i].equals("--jar") && i + 1 < argv.length) {
+        i++; // An output filename is not an option.
+      } else if (argv[i].equals("--trace-phases")) {
+        trace = new Trace(System.err);
+        break;
+      }
+    }
+    Phase total = trace == null ? null : trace.begin("total", "program", 0);
+    try {
+      return run(argv, trace);
+    } finally {
+      end(total);
+    }
+  }
+
+  private static int run(String[] argv, Trace trace) {
     Path jar = null;
     List<Path> docs = new ArrayList<>();
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--jar") && i + 1 < argv.length) {
         jar = Path.of(argv[++i]);
+      } else if (argv[i].equals("--trace-phases")) {
+        // Diagnostic only; never affects the program or emitted entries.
       } else if (argv[i].startsWith("--")) {
         return usage("unknown option " + argv[i]);
       } else {
@@ -69,8 +90,13 @@ public final class Main {
       return usage("--jar and at least one document are required");
     }
     try {
-      Map<String, byte[]> out = compile(docs);
-      writeJar(jar, out);
+      Map<String, byte[]> out = compile(docs, trace);
+      Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
+      try {
+        writeJar(jar, out);
+      } finally {
+        end(writing);
+      }
       return 0;
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
       System.err.println("ghc-jvm-compiler: " + e.getMessage());
@@ -93,11 +119,39 @@ public final class Main {
 
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
+    return compile(paths, null);
+  }
+
+  private static Map<String, byte[]> compile(List<Path> paths, Trace trace)
+      throws IOException, Json.Refused, Codegen.Failure {
+    Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
+    try {
+      return compileProgram(paths, trace);
+    } finally {
+      end(compiling);
+    }
+  }
+
+  private static Map<String, byte[]> compileProgram(List<Path> paths, Trace trace)
+      throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
     for (Path p : paths) {
       Doc d;
+      String input = trace == null ? null : identity(p);
       try {
-        d = Reader.read(Files.readAllBytes(p));
+        byte[] bytes;
+        Phase reading = trace == null ? null : trace.begin("read", input, 0);
+        try {
+          bytes = Files.readAllBytes(p);
+        } finally {
+          end(reading);
+        }
+        Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
+        try {
+          d = Reader.read(bytes);
+        } finally {
+          end(parsing);
+        }
       } catch (Json.Refused e) {
         throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
       } catch (StackOverflowError e) {
@@ -108,25 +162,44 @@ public final class Main {
         throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
       }
     }
-    Admission admission = new Admission(program);
+    Admission admission;
+    Phase admitting = trace == null ? null : trace.begin("admission", "program", 0);
+    try {
+      admission = new Admission(program);
+    } finally {
+      end(admitting);
+    }
     Map<String, byte[]> entries = new TreeMap<>();
     for (Doc d : program.values()) {
+      Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
       try {
-        Map<String, byte[]> emitted = compileModule(admission, d);
+        Map<String, byte[]> emitted = compileModule(admission, d, trace);
         // Raw unit/module spellings can share a class path even when their
         // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
-        for (String name : emitted.keySet()) {
-          if (entries.containsKey(name)) {
-            throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
+        Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
+        try {
+          for (String name : emitted.keySet()) {
+            if (entries.containsKey(name)) {
+              throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
+            }
           }
+          entries.putAll(emitted);
+        } finally {
+          end(merging);
         }
-        entries.putAll(emitted);
       } catch (StackOverflowError e) {
         // Admission and code generation recurse on expression depth: name the module.
         throw new Json.Refused(d.module() + ": " + TOO_DEEP);
+      } finally {
+        end(module);
       }
     }
-    agree(program);
+    Phase agreement = trace == null ? null : trace.begin("agree", "program", 0);
+    try {
+      agree(program);
+    } finally {
+      end(agreement);
+    }
     return entries;
   }
 
@@ -156,25 +229,30 @@ public final class Main {
   static final String TOO_DEEP = "a document nests too deeply to compile";
 
   /** Admit and emit one module: its class and its link manifest. */
-  private static Map<String, byte[]> compileModule(Admission admission, Doc d) throws Codegen.Failure {
+  private static Map<String, byte[]> compileModule(Admission admission, Doc d, Trace trace) throws Codegen.Failure {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
     List<Verdict> order = new ArrayList<>();
-    for (Item item : d.bindings()) {
-      switch (item) {
-        case BindGroup g -> {
-          for (Bind b : g.binds()) {
-            Verdict v = admission.admitBind(d, b);
+    Phase bindings = trace == null ? null : trace.begin("binding-admission", identity(d), 0);
+    try {
+      for (Item item : d.bindings()) {
+        switch (item) {
+          case BindGroup g -> {
+            for (Bind b : g.binds()) {
+              Verdict v = admission.admitBind(d, b);
+              verdicts.put(v.id().key(), v);
+              order.add(v);
+            }
+          }
+          case StringItem s -> {
+            Verdict v = admission.admit(d, s);
             verdicts.put(v.id().key(), v);
             order.add(v);
           }
         }
-        case StringItem s -> {
-          Verdict v = admission.admit(d, s);
-          verdicts.put(v.id().key(), v);
-          order.add(v);
-        }
       }
+    } finally {
+      end(bindings);
     }
     for (Verdict v : order) {
       if (v.refusal() != null) {
@@ -186,10 +264,22 @@ public final class Main {
     // refuses one more binding, so this ends.
     Codegen cg;
     byte[] cls;
+    int attempt = 0;
     while (true) {
-      cg = new Codegen(admission, d, verdicts);
+      attempt++;
+      Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
-        cls = cg.compile();
+        cg = new Codegen(admission, d, verdicts);
+      } finally {
+        end(constructing);
+      }
+      try {
+        Phase generating = trace == null ? null : trace.begin("codegen-compile", identity(d), attempt);
+        try {
+          cls = cg.compile();
+        } finally {
+          end(generating);
+        }
         break;
       } catch (Codegen.Failure f) {
         Verdict v = f.owner() == null ? null : verdicts.get(f.owner().key());
@@ -203,8 +293,81 @@ public final class Main {
       }
     }
     entries.put(cg.className + ".class", cls);
-    entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
+    Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
+    try {
+      entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
+    } finally {
+      end(manifest);
+    }
     return entries;
+  }
+
+  private static String identity(Doc doc) {
+    return doc.unit() + ":" + doc.module();
+  }
+
+  private static String identity(Path path) {
+    Path name = path.getFileName();
+    return name == null ? "<root>" : name.toString();
+  }
+
+  private static void end(Phase phase) {
+    if (phase != null) {
+      phase.end();
+    }
+  }
+
+  /** Per-invocation diagnostics. All durations are inclusive and non-additive. */
+  private static final class Trace {
+    private final PrintStream sink;
+    private final Runtime heap = Runtime.getRuntime();
+    private final long started = System.nanoTime();
+
+    Trace(PrintStream sink) {
+      this.sink = sink;
+    }
+
+    Phase begin(String name, String identity, int attempt) {
+      Phase phase = new Phase(this, name, identity, attempt, System.nanoTime());
+      record(phase, "begin", phase.started);
+      return phase;
+    }
+
+    void record(Phase phase, String event, long now) {
+      long committed = heap.totalMemory();
+      long used = committed - heap.freeMemory();
+      sink.println("{\"attempt\":" + phase.attempt
+          + ",\"compiler_phase\":" + Json.render(event)
+          + ",\"duration_kind\":\"inclusive_nonadditive\""
+          + ",\"duration_ns\":" + (event.equals("end") ? now - phase.started : 0)
+          + ",\"elapsed_ns\":" + (now - started)
+          + ",\"heap_committed_bytes\":" + committed
+          + ",\"heap_max_bytes\":" + heap.maxMemory()
+          + ",\"heap_used_bytes\":" + used
+          + ",\"identity\":" + Json.render(phase.identity)
+          + ",\"phase\":" + Json.render(phase.name) + "}");
+      sink.flush();
+    }
+  }
+
+  private static final class Phase {
+    private final Trace trace;
+    private final String name;
+    private final String identity;
+    private final int attempt;
+    private final long started;
+
+    Phase(Trace trace, String name, String identity, int attempt, long started) {
+      this.trace = trace;
+      this.name = name;
+      this.identity = identity;
+      this.attempt = attempt;
+      this.started = started;
+    }
+
+    void end() {
+      trace.record(this, "end", System.nanoTime());
+    }
   }
 
   /** A JAR whose bytes depend only on its entries: sorted, fixed times, no manifest. */
