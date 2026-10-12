@@ -36,8 +36,9 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # arity-mismatch replacement negative adds the +1.
 # VSF-4 union: + 20 S1 void checks (SelfCheck.voidApply). The b00df1b8
 # verdict's 293 was measured against master pre-X-cycle; +1 here.
+# keepAlive loader: + 3 (KeepAlive positive + Linker/Loader negatives).
 # Measured, not carried.
-EXPECTED_CHECKS = 294
+EXPECTED_CHECKS = 297
 
 
 def java() -> str:
@@ -57,6 +58,9 @@ class RuntimeSelfCheck(unittest.TestCase):
         for needed in ("stale reference register is detected", "stale stack slot is detected",
                        "outside the allowlist is rejected", "<clinit> is rejected",
                        "outside the runtime allowlist is rejected",
+                       "KeepAlive is on the runtime allowlist",
+                       "Linker outside the runtime allowlist is rejected",
+                       "Loader outside the runtime allowlist is rejected",
                        "every link check finishes before any class is instantiated",
                        "unknown representation is refused",
                        "deep module import chain does not overflow",
