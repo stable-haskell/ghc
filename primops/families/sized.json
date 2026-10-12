@@ -140,6 +140,11 @@
       "control_effect": false,
       "parks": false
     },
+    "Int32QuotRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Int32RemOp": {
       "codegen_owned": false,
       "control_effect": false,
@@ -556,6 +561,11 @@
       "parks": false
     },
     "Word32QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32QuotRemOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

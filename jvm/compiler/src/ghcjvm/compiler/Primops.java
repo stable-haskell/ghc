@@ -440,8 +440,8 @@ public final class Primops {
       binarySpec(e, "quot" + type + "#", t);
       binarySpec(e, "rem" + type + "#", t);
     }
-    // Goal 0024 BASE L5: narrow simultaneous quotRem (8/16-bit only, mirrors the family).
-    if (bits == 8 || bits == 16) {
+    // Goal 0024 BASE L5+S2: narrow simultaneous quotRem (8/16/32-bit, mirrors the family).
+    if (bits < 64) {
       SPECS.put("quotRem" + type + "#", new Spec(2, 2,
           List.of(t, t), List.of(t, t), need(e, "quotRem" + type + "#")));
     }
@@ -518,6 +518,8 @@ public final class Primops {
     // Goal 0024 BASE L5: SIGNED OVERFLOW as a second INT result.
     SPECS.put("addIntC#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "addIntC#")));
     SPECS.put("subIntC#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "subIntC#")));
+    // Goal 0024 BASE S2: wide multiply returns (isHighNeeded, high, low), all INT.
+    SPECS.put("timesInt2#", new Spec(2, 3, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT, Rep.INT), need(intEmitters, "timesInt2#")));
 
     // Word#
     binarySpec(wordEmitters, "plusWord#", Rep.WORD);

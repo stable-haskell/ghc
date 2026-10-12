@@ -45,6 +45,11 @@
       "control_effect": false,
       "parks": false
     },
+    "IntMul2Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "IntMulOp": {
       "codegen_owned": false,
       "control_effect": false,

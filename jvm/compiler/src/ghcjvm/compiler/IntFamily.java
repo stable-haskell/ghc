@@ -37,6 +37,32 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("*#", EmitterSupport.binary(CodeBuilder::lmul));
     out.put("addIntC#", signedOverflow(false));
     out.put("subIntC#", signedOverflow(true));
+    out.put("timesInt2#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.invokestatic(EmitterSupport.CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
+      cb.lstore(r[1]);
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lmul();
+      cb.lstore(r[2]);
+      // GHC returns (isHighNeeded, high, low), with signed high and low.
+      // The high word is redundant exactly when it sign-extends the low word.
+      var redundant = cb.newLabel();
+      var done = cb.newLabel();
+      cb.lload(r[1]);
+      cb.lload(r[2]);
+      cb.bipush(63);
+      cb.lshr();
+      cb.lcmp();
+      cb.ifeq(redundant);
+      cb.lconst_1();
+      cb.goto_(done);
+      cb.labelBinding(redundant);
+      cb.lconst_0();
+      cb.labelBinding(done);
+      cb.lstore(r[0]);
+    });
     out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
     out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
     out.put("andI#", EmitterSupport.binary(CodeBuilder::land));
