@@ -840,3 +840,48 @@ side. Narrow direct-Java jobs 512m max 2 slots.
 Integrator heavy jobs (MD5 oracle capture, full 205)
 run ONLY by explicit permit with prior acknowledgment.
 UNCHANGED: criteria, oracles. No push/heavy gate.
+
+## Evidence 2026-10-12 (ka5 MD5 clear + S3/first continuations; no criteria change)
+
+TIMING (root figures, existing T0): T0 11:56:54Z -> first-batch
+qualification 22:17:57Z = 37263s; 3 slices/20 primops = 0.290
+slices/hr / 1.932 primops/hr over THAT window incl capacity gap +
+integration wait (not project-wide, no speedup claim). S2 quals ALL
+PASS (Word144 0570b54c, Int28x2 891c63cc, Float64 0c83bf78;
+snapshot compiler98292ecc/RTS464df192/Test4c5091db): six actual
+slices / 33 numeric primops, source-pin/profile-bound only.
+MD5 native 1231 PASS carries (expect 34bb8465; exec 22:36:47Z
+within cap, admin close 22:38:41Z late 36s, no revive).
+ka5 (HEAD 750a8603 jars, same 205 docs, lease state/leases/ka5.json,
+OUTROOT /tmp/ka5-hello-md5): compile exit 0 wall 18.3s jar
+4854266B (compiler c213e8d6, rts 74809838, cleanup proven);
+link --io exit 3 wall 1.8s. MD5 REFUSAL GONE: Fingerprint
+manifest 25 bindings (5 addr/12 function/1 caf/7 static), ZERO
+refused (was $wfingerprintData/MD5Init at ka4). FIRST refusal
+now: GHC.Internal.Exception.errorCallWithCallStackException /
+zero-width argument in unknown/surplus application not lowered
+(void arity, ADR pending). Run skipped (link gate red).
+Wiring stack (temp-index, delta-verified): 0aaf7a23 S1-20,
+681d6f7e/fcfa3643/8355a98a S2-13, d02174ed MD5 helper+BC cp,
+673a853b v4 3-symbol Admission/Codegen/Loader + 9 fixtures
+(CompilerAbiCheck 1343/1343; checkcast mutation-proven at
+Loader verify), 164431c3 S3 word-brev + 3 Specs, d08574da
+regen 435 (names/specs/tables, check_primops PASS), d51fd551
+ADR 0021 + v4 table (exact md5.h:6-14/Fingerprint.hs:111-116
+bindings; v3 bytes frozen), 750a8603 BC in fast/nix compile
+(RTS jar carries FingerprintMd5). S3 program leg: FE->compile
+->link->run reproduces native corpus byte-equal (72 lines
+943c980b; jsonschema validator unavailable offline, Reader
+exactKeys still enforced). Wave-2: file handoff primary
+(synthesis bodies unreadable 2/2 waves, lane work recovered
+via /tmp + retained WTs): sched-io e0526d0f (synthetic label
+MODIFIED per root verdict; repair lane done, report on disk),
+scout arity verdicts + stack note, critic 4 P1s -> event
+writer. Live writers (5+me, ceiling): word DONE (integrated),
+int-carry READY (2304 cases, native dac79d6a, pending my
+3 Specs + regen 438 + --haskell run), float-conv, sched-repair
+(green, pending report read + Main-attach serialization),
+event-repair. NEXT: void-arity app slice (Arr.fill unknown-
+single-VOID, root-authorized, frozen ABI) when capacity frees;
+BEFORE it: int-carry integration + pending report reads.
+UNCHANGED: criteria, oracles. No push.
