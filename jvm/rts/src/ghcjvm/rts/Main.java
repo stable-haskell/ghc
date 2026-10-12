@@ -145,6 +145,9 @@ public final class Main {
     if (linkOnly) {
       return hsExit(Abi.EXIT_OK);
     }
+    if (io) {
+      return hsExit(runIo(jar, entryInfo, fuel, stackLimit, checking, stats));
+    }
     Fiber f;
     try {
       f = new Fiber(fuel, stackLimit, checking);
@@ -182,6 +185,185 @@ public final class Main {
       System.out.println(f.w[0]);
     }
     return hsExit(Abi.EXIT_OK);
+  }
+
+  /** Mutable outcome of one --io bootstrap attempt (Goal 0024 D2/D5). */
+  private static final class IoOutcome {
+    boolean owned;
+    Throwable loopCause;
+    boolean guardBreach;
+    boolean saved;
+    boolean snapshotFailed;
+    String snapshotDiag;
+    int lastReturned;
+    FiberState state;
+    String fault;
+    boolean uncaught;
+    Object payload;
+    final java.util.List<String> cleanupDiags = new java.util.ArrayList<>();
+  }
+
+  /**
+   * Synthetic single-capability --io bootstrap (Goal 0024 D2/D3-final/D4/
+   * D5). Builds Scheduler(1), spawns the configured root, runs the guarded
+   * self-binding stepCapability(0) loop (100000-step cap), snapshots the
+   * outcome BEFORE cleanup, then drains/shuts down under the owned carrier
+   * only. No pre-bind, step(), runUntilIdle, or pump. Outer-finally always
+   * unbinds; bind conflicts never drain another owner.
+   */
+  private static int runIo(
+      String jar, Info entryInfo, long fuel, int stackLimit, boolean checking, boolean stats) {
+    Scheduler s;
+    try {
+      s = new Scheduler(1);
+    } catch (RuntimeException e) {
+      System.err.println("ghc-jvm: fault: " + e);
+      return Abi.EXIT_FAULT;
+    }
+    Fiber f;
+    try {
+      f = s.newRoot(0, fuel, stackLimit, checking, entryInfo);
+    } catch (IllegalArgumentException e) {
+      return usage(e.getMessage());
+    }
+    IoOutcome o = new IoOutcome();
+    try {
+      try {
+        int steps = 0;
+        try {
+          boolean more = false;
+          while (steps < 100000 && (more = s.stepCapability(0))) {
+            steps++;
+          }
+          if (steps >= 100000 && more && !s.caps.get(0).runq.isEmpty()) {
+            // 100000 successes executed with work still pending: breach without
+            // executing step 100001 (SR1; frozen cap is exactly 100000).
+            o.guardBreach = true;
+          }
+        } catch (Throwable t) {
+          o.loopCause = t;
+        }
+        if (ownedBySelf(s)) {
+          try {
+            takeSnapshot(s, f, o);
+            o.saved = true;
+          } catch (Throwable t) {
+            o.snapshotFailed = true;
+            o.snapshotDiag = "snapshot failed: " + t;
+          }
+        }
+      } finally {
+        boolean owned = ownedBySelf(s);
+        o.owned = owned;
+        if (owned) {
+          if (!o.saved) {
+            try {
+              takeSnapshot(s, f, o);
+              o.saved = true;
+            } catch (Throwable t) {
+              o.snapshotFailed = true;
+              o.snapshotDiag = "snapshot failed: " + t;
+            }
+          }
+          try {
+            s.drainOwnerInbox(s.caps.get(0));
+          } catch (Throwable t) {
+            o.cleanupDiags.add("drain failed: " + t);
+          }
+          try {
+            s.shutdown();
+          } catch (Throwable t) {
+            o.cleanupDiags.add("shutdown failed: " + t);
+          }
+        }
+      }
+      return mapIoOutcome(jar, f, o, stats);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** D2 snapshot: raw status + state + fault + uncaught evidence, pre-cleanup. */
+  private static void takeSnapshot(Scheduler s, Fiber f, IoOutcome o) {
+    o.lastReturned = s.rootDispatchStatus(f);
+    o.state = f.state;
+    o.fault = f.faultMessage();
+    o.uncaught = TopHandler.isUncaughtHaskell(f);
+    o.payload = f.raised == null ? null : f.raised.payload();
+  }
+
+  /**
+   * Map the snapshot to a process status (Goal 0024 D2/D5). Loop/guard cause
+   * wins; snapshot failure counts cleanup-phase; a retry-captured primary
+   * survives snapshot-failure-ever (SR4) while failure-ever still turns a
+   * clean 0 into 4. Unsaved-at-mapping is never inferred clean.
+   */
+  private static int mapIoOutcome(String jar, Fiber f, IoOutcome o, boolean stats) {
+    if (stats) {
+      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+    }
+    int exit;
+    if (!o.owned) {
+      System.err.println("ghc-jvm: fault: bind conflict on cap0");
+      exit = Abi.EXIT_FAULT;
+    } else if (o.loopCause != null) {
+      exit = mapLoopCause(o.loopCause);
+    } else if (o.guardBreach) {
+      System.err.println("ghc-jvm: fault: step guard breach: over 100000 successful steps");
+      exit = Abi.EXIT_FAULT;
+    } else if (!o.saved) {
+      System.err.println(
+          "ghc-jvm: fault: " + (o.snapshotDiag == null ? "snapshot unsaved" : o.snapshotDiag));
+      exit = Abi.EXIT_FAULT;
+    } else if (o.lastReturned == Abi.DONE
+        && o.state == FiberState.DONE
+        && o.fault == null
+        && !o.uncaught) {
+      exit = Abi.EXIT_OK;
+    } else if (o.uncaught) {
+      System.err.print(TopHandler.report(jarBase(jar), o.payload));
+      exit = Abi.EXIT_UNCAUGHT;
+    } else if (o.fault != null) {
+      System.err.println("ghc-jvm: fault: " + o.fault);
+      exit = Abi.EXIT_FAULT;
+    } else if (o.lastReturned == Abi.FAULT) {
+      System.err.println("ghc-jvm: fault: bare FAULT");
+      exit = Abi.EXIT_FAULT;
+    } else {
+      System.err.println(
+          "ghc-jvm: fault: root idle nonterminal: status=" + o.lastReturned + " state=" + o.state);
+      exit = Abi.EXIT_FAULT;
+    }
+    if (o.snapshotFailed && o.snapshotDiag != null) {
+      o.cleanupDiags.add(o.snapshotDiag);
+    }
+    if (exit == Abi.EXIT_OK && (o.snapshotFailed || !o.cleanupDiags.isEmpty())) {
+      System.err.println("ghc-jvm: fault: startup clean but cleanup failed");
+      exit = Abi.EXIT_FAULT;
+    }
+    for (String d : o.cleanupDiags) {
+      System.err.println("ghc-jvm: cleanup: " + d);
+    }
+    return exit;
+  }
+
+  /** F7 ownership check via existing fields only; shared normal/finally guardrail. */
+  private static boolean ownedBySelf(Scheduler s) {
+    return s.caps.get(0).carrier == Thread.currentThread();
+  }
+
+  /** D3/D5 loop-cause mapping: bind conflict, host Error (SOE kept), or seam fault. */
+  private static int mapLoopCause(Throwable t) {
+    if (t instanceof IllegalStateException) {
+      System.err.println("ghc-jvm: fault: bind conflict on cap0");
+      return Abi.EXIT_FAULT;
+    }
+    if (t instanceof StackOverflowError) {
+      System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
+      return Abi.EXIT_FAULT;
+    }
+    System.err.println("ghc-jvm: fault: " + t);
+    return Abi.EXIT_FAULT;
   }
 
   /**

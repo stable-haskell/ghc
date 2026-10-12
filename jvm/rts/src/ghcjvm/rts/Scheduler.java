@@ -3,7 +3,9 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -45,6 +47,12 @@ public final class Scheduler implements Waker {
   public final SparkPool sparks;
   /** All fibers ever spawned (shutdown outcomes; O2-6). */
   private final List<Fiber> registry = new ArrayList<>();
+  /**
+   * Per-root raw dispatch status (Goal 0024 D1). Identity-keyed (==, never
+   * equals); each root enters with {@link Abi#CONTINUE} at publication.
+   * Guarded by {@link RtsLock#LOCK}. Non-root fibers are never recorded.
+   */
+  private final Map<Fiber, Integer> rootStatus = new IdentityHashMap<>();
   /** Optional timer completion ingress (interface map §2 / M1). */
   private TimerService timers;
   /** Optional NIO completion ingress (interface map §2 / M1). */
@@ -115,6 +123,68 @@ public final class Scheduler implements Waker {
       trace.add("spawn " + f.id + " cap=" + cap);
     }
     return f;
+  }
+
+  /**
+   * Spawn a configured startup root on capability 0 (Goal 0024 D1).
+   * Validates BEFORE id assignment and before ANY registry/queue/trace/
+   * status-map mutation: {@code cap != 0}, {@code fuel <= 0}, {@code
+   * stackLimit <= 0}, or null {@code entry} throw {@link
+   * IllegalArgumentException} with no observable mutation. Otherwise
+   * configures fuel/stack/checking, {@code Stop.frame(0, 1)}, entry, cap-0
+   * ownership, and yield-to-scheduler, then publishes atomically (registry,
+   * run queue, trace, status {@link Abi#CONTINUE}) under {@link
+   * RtsLock#LOCK}.
+   */
+  Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry) {
+    if (cap != 0) {
+      throw new IllegalArgumentException("newRoot: single-capability scope requires cap 0");
+    }
+    if (fuel <= 0 || stackLimit <= 0) {
+      throw new IllegalArgumentException("fuel and stack limit must be positive");
+    }
+    if (entry == null) {
+      throw new IllegalArgumentException("newRoot entry");
+    }
+    Fiber f = new Fiber(fuel, stackLimit, checking);
+    f.id = nextId++;
+    f.capId = cap;
+    f.yieldToScheduler = true;
+    f.asyncHarness = caps.get(cap).async;
+    f.scheduler = this;
+    f.state = FiberState.RUNNING;
+    f.pushInfo(Stop.frame(0, 1));
+    f.next = entry;
+    synchronized (RtsLock.LOCK) {
+      registry.add(f);
+      enqueueLocked(f);
+      trace.add("spawn " + f.id + " cap=" + cap);
+      rootStatus.put(f, Abi.CONTINUE);
+    }
+    return f;
+  }
+
+  /**
+   * Raw last dispatch status of a startup root (Goal 0024 D1). Foreign or
+   * non-root fibers (absent from the map) throw IllegalArgumentException.
+   */
+  int rootDispatchStatus(Fiber root) {
+    synchronized (RtsLock.LOCK) {
+      Integer st = rootStatus.get(root);
+      if (st == null) {
+        throw new IllegalArgumentException("rootDispatchStatus: foreign or non-root fiber");
+      }
+      return st;
+    }
+  }
+
+  /** Record the raw status of a root dispatch; non-roots are never recorded. */
+  private void recordRootStatus(Fiber f, int st) {
+    synchronized (RtsLock.LOCK) {
+      if (rootStatus.containsKey(f)) {
+        rootStatus.put(f, st);
+      }
+    }
   }
 
   /**
@@ -558,6 +628,9 @@ public final class Scheduler implements Waker {
    * {@link Abi#EXIT_FAULT} (exit 4), waiters acked via base {@link #ackThrowers}.
    * {@link Error} is not caught (MF-6). The process is not aborted so sibling
    * fibers on the same capability can still run.
+   *
+   * <p>Goal 0024 D1: the raw status of a startup root is recorded BEFORE any
+   * drain (FAULT in the Exception arm); Error propagates unrecorded.
    */
   void runOne(Capability c, Fiber f) {
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
@@ -569,6 +642,7 @@ public final class Scheduler implements Waker {
       System.err.println("ghc-jvm: fault: " + msg);
       f.fault(msg);
       exitStatus = Abi.EXIT_FAULT;
+      recordRootStatus(f, Abi.FAULT);
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
         trace.add("fault " + f.id);
@@ -578,6 +652,8 @@ public final class Scheduler implements Waker {
       drainOwnerInbox(c);
       return;
     }
+    // Goal 0024 D1: record the raw root status BEFORE any drain.
+    recordRootStatus(f, st);
     // Named drain: after a BLOCK return completes (and before next dispatch).
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {
