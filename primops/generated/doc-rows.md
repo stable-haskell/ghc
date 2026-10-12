@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 398. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 399. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -705,7 +705,7 @@ Rows: 765. Implemented: 398. CanFail: 112. can_fail_warning: 190. Target-defined
 | 696 | `spark#` | `a, State# s` | `State# s, a` | N | — | ReadWriteEffect | N | N | Parallelism |
 | 697 | `getSpark#` | `State# s` | `State# s, Int#, a` | N | — | ReadWriteEffect | N | N | Parallelism |
 | 698 | `numSparks#` | `State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | N | Parallelism |
-| 699 | `keepAlive#` | `a_levpoly, State# s, (State# s -> b_reppoly)` | `b_reppoly` | N | — | ReadWriteEffect | N | N | Controlling object lifetime |
+| 699 | `keepAlive#` | `a_levpoly, State# s, (State# s -> b_reppoly)` | `b_reppoly` | N | — | ReadWriteEffect | N | Y | Controlling object lifetime |
 | 700 | `dataToTagSmall#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |
 | 701 | `dataToTagLarge#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |
 | 702 | `tagToEnum#` | `Int#` | `a` | Y | — | CanFail | N | Y | Tag to enum stuff |

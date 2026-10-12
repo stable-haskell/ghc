@@ -317,7 +317,6 @@ public final class RefusingPrimopRts {
     s.add("spark#");
     s.add("getSpark#");
     s.add("numSparks#");
-    s.add("keepAlive#");
     s.add("addrToAny#");
     s.add("anyToAddr#");
     s.add("mkApUpd0#");
