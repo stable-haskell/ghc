@@ -194,6 +194,14 @@ public final class SelfCheck {
     check("loader: Apply is on the runtime allowlist", apply == null, String.valueOf(apply));
     String applyFrame = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.ApplyFrame")));
     check("loader: ApplyFrame is on the runtime allowlist", applyFrame == null, String.valueOf(applyFrame));
+    String keepAlive = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.KeepAlive")));
+    check("loader: KeepAlive is on the runtime allowlist", keepAlive == null, String.valueOf(keepAlive));
+    String linker = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Linker")));
+    check("loader: Linker outside the runtime allowlist is rejected",
+        linker != null && linker.contains("ghcjvm/rts/Linker"), String.valueOf(linker));
+    String loader = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Loader")));
+    check("loader: Loader outside the runtime allowlist is rejected",
+        loader != null && loader.contains("ghcjvm/rts/Loader"), String.valueOf(loader));
     boolean framesOk = true;
     StringBuilder bad = new StringBuilder();
     for (String cn : new String[] {

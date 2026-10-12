@@ -45,6 +45,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Pap",
       "ghcjvm/rts/Apply",
       "ghcjvm/rts/ApplyFrame",
+      "ghcjvm/rts/KeepAlive",
       "ghcjvm/rts/CafRegistry",
       "ghcjvm/rts/HsException",
       "ghcjvm/rts/HsArray",
