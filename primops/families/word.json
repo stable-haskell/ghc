@@ -1,5 +1,20 @@
 {
   "claims": {
+    "BRev16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "BRev32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "BRev8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "BRevOp": {
       "codegen_owned": false,
       "control_effect": false,

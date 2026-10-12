@@ -80,6 +80,9 @@ public final class WordFamily implements PrimopFamilySpi {
     out.put("byteSwap#", byteSwap(64));
     out.put("bitReverse#", EmitterSupport.unary(
         cb -> cb.invokestatic(CD_Long, "reverse", J_J)));
+    out.put("bitReverse8#", bitReverse(8));
+    out.put("bitReverse16#", bitReverse(16));
+    out.put("bitReverse32#", bitReverse(32));
     out.put("clz8#", narrowZeroCount(true, 8));
     out.put("clz16#", narrowZeroCount(true, 16));
     out.put("clz32#", narrowZeroCount(true, 32));
@@ -108,6 +111,16 @@ public final class WordFamily implements PrimopFamilySpi {
         cb.bipush(64 - bits);
         cb.lushr();
       }
+    });
+  }
+
+  private static Primops.Emitter bitReverse(int bits) {
+    return EmitterSupport.unary(cb -> {
+      cb.invokestatic(CD_Long, "reverse", J_J);
+      // GHC defines only the low result bits. The logical shift discards the
+      // reversed high input bits and chooses zero for undefined upper bits.
+      cb.bipush(64 - bits);
+      cb.lushr();
     });
   }
 
