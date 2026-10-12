@@ -11,10 +11,12 @@ External/Top sources.
 Negative (adjacent): wrong arity, wrong result count, a word result,
 a word kept via a local and via agreeing External/Top sources, an
 ADDR kept via a null-addr literal and via a static string Top, an
-UNLIFTED action, a word state, a zero-width kept, a zero-width
-action, mixed kept lanes, and an External entry contradicting the
-defining Top binding (exit 3 inconsistency, never a silent LIFTED
-default). Nothing is silently miscompiled.
+UNLIFTED action via a local and via a global declaration, a word
+state, a zero-width kept, a zero-width action, mixed kept lanes,
+and an External entry contradicting the defining Top binding
+(exit 3 inconsistency, never a silent LIFTED default). Nothing is
+silently miscompiled. Requires freshly prepared jars; the suite
+never builds (prepare with Make outside the run).
 
 Failing-first: before the Admission guard, every shape refuses with
 ``primop keepAlive# is not supported``.
@@ -27,11 +29,15 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import agent_env  # noqa: E402
+import procgroup  # noqa: E402
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
@@ -81,26 +87,17 @@ def _jars_fresh() -> bool:
     return current is not None and recorded[0] == current
 
 
-def _ensure_jars() -> None:
-    if _jars_fresh():
-        return
-    r = subprocess.run(
-        ["make", "--no-print-directory", "jvm"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    if r.returncode != 0:
-        raise AssertionError(f"make jvm failed:\n{r.stderr[-4000:]}\n{r.stdout[-2000:]}")
-    digest = _jar_inputs_digest()
-    if digest is None:
-        return
-    stamp = ROOT / ".build" / "jvm" / ".jar-inputs.sha256"
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    tmp = stamp.with_name(".jar-inputs.sha256.tmp")
-    tmp.write_text(digest + "\n", encoding="utf-8")
-    os.replace(tmp, stamp)
+def _require_jars() -> None:
+    """Fail unless both jars exist and match the recorded input digest.
+
+    Narrow checks never build: prepare jars with normal Make outside
+    the test run (and refresh the stamp then), so a stale tree fails
+    loudly here instead of starting an implicit 600s build.
+    """
+    if not _jars_fresh():
+        raise AssertionError(
+            "stale or missing jars; rebuild with Make outside checks "
+            "(jvm-fast) and refresh .build/jvm/.jar-inputs.sha256 first")
 
 
 def _load(name: str) -> dict:
@@ -183,15 +180,15 @@ def _base_doc() -> dict:
     return doc
 
 
-def _add_witness_int(doc: dict) -> dict:
-    """A top-level Int-valued static constructor (Top binder reps [int])."""
+def _add_witness(doc: dict, name: str, reps: list[str]) -> dict:
+    """A top-level static constructor with caller-chosen binder reps."""
     barrier = _barrier_binding(doc)
     con = copy.deepcopy(barrier["rhs"]["body"]["binds"][0]["rhs"]["con"])
-    ident = {"entity": "binding", "module": "TouchExec", "name": "witInt",
+    ident = {"entity": "binding", "module": "TouchExec", "name": name,
              "ns": "v", "ord": 0, "unit": "main"}
     rec = doc["bindings"][2].get("rec", False)
     doc["bindings"].append({"binds": [{
-        "binder": {"exported": False, "id": copy.deepcopy(ident), "reps": ["int"]},
+        "binder": {"exported": False, "id": copy.deepcopy(ident), "reps": list(reps)},
         "rhs": {"args": [{"lit": {"l": "number", "type": "int", "value": "3"}}],
                 "ccs": "dont-care", "con": con, "kind": "con"},
     }], "kind": "bind", "rec": rec})
@@ -211,7 +208,7 @@ def _run(doc: dict) -> subprocess.CompletedProcess[str]:
         # Compact separators: the Java reader rejects insignificant whitespace.
         path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
         out = Path(td) / "out.jar"
-        return subprocess.run(
+        return procgroup.run(
             [_java(), "-Xmx1g", "-cp",
              os.pathsep.join((str(COMPILER_JAR), str(RTS_JAR))),
              "ghcjvm.compiler.Main", "--jar", str(out), str(path)],
@@ -219,6 +216,7 @@ def _run(doc: dict) -> subprocess.CompletedProcess[str]:
             capture_output=True,
             text=True,
             timeout=300,
+            env=agent_env.sanitize_env(),
         )
 
 
@@ -232,7 +230,7 @@ def _assert_admitted(test: unittest.TestCase, doc: dict) -> None:
 class KeepAliveAdmission(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        _ensure_jars()
+        _require_jars()
 
     def test_O0_row_admitted(self) -> None:
         _assert_admitted(self, _base_doc())
@@ -291,7 +289,7 @@ class KeepAliveAdmission(unittest.TestCase):
 
     def test_kept_word_external_refused(self) -> None:
         doc = _base_doc()
-        ident = _add_witness_int(doc)
+        ident = _add_witness(doc, "witInt", ["int"])
         _add_external(doc, ident, ["int"])
         _case(_barrier_binding(doc))["scrut"]["args"][0] = {"var": copy.deepcopy(ident)}
         proc = _run(doc)
@@ -320,6 +318,18 @@ class KeepAliveAdmission(unittest.TestCase):
         doc = _base_doc()
         scrut = _case(_barrier_binding(doc))["scrut"]
         scrut["args"][2] = copy.deepcopy(scrut["args"][0])
+        proc = _run(doc)
+        self.assertIn(
+            "primop keepAlive# argument 2 expects LIFTED, got [UNLIFTED]",
+            proc.stderr)
+
+    def test_action_unlifted_global_refused(self) -> None:
+        # Same refusal when the action arrives via a globally
+        # declared identity (agreeing External/Top reps).
+        doc = _base_doc()
+        ident = _add_witness(doc, "witU", ["unlifted"])
+        _add_external(doc, ident, ["unlifted"])
+        _case(_barrier_binding(doc))["scrut"]["args"][2] = {"var": copy.deepcopy(ident)}
         proc = _run(doc)
         self.assertIn(
             "primop keepAlive# argument 2 expects LIFTED, got [UNLIFTED]",
