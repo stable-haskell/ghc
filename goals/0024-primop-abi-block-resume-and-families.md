@@ -353,3 +353,32 @@ shared Primops/Codegen/registration. Budget: task <=1200s, commands
 No full-Hello gate or fresh driver build as writer prereq.
 DefaultMain.main success claims NO root-wrapper/TopHandler
 qualification; full closure/event path still owed.
+
+## Build note 2026-10-12 (mutableByteArrayContents bridge; decision ACCEPT, no new packet)
+
+Bounded adversarial decision review COMPLETE in 401s: ACCEPT corrected
+contents bridge, no unresolved consequential finding (4 RTS paths read
+efaf7fa3..bddce7a7 unchanged + ADR5/19/Goal11/JDK/pinned declaration;
+no builds). FROZEN external helper:
+ByteArrayOps.mutableByteArrayContents(Object):Addr, JVM descriptor
+(Ljava/lang/Object;)Lghcjvm/rts/Addr;; Spec 1|1|UNLIFTED|ADDR (no
+State), no park/control. Exact runtime contract: mutable +
+declared-pinned checks before pin mutation; serialized
+materialization/cache install/replacement/unpin invalidation on shared
+Pin; cache identity is the actual direct allocation (not
+duplicates/equals); full nativeView.capacity() span; logical
+shrink/limit retains owner; borrowed package-private trusted
+ByteArray.allocateDirect-only FFM view, no guest backref; borrowed
+close refuses before CAS, owning close unchanged; old Addr retains
+exact old storage/span after replacement/unpin (explicit
+target-defined divergence); payload races/unqualified alignment
+unchanged. Required checks: alias+repeat/shared-mutable-alias;
+invalid-type/frozen/unpinned-no-mutation; zero-length/bounds;
+shrink/replacement/unpin/borrowed-close; bounded two-reader
+first-extract; structural storage-only fields + owning close.
+Ownership: TWO isolated disjoint writers after freeze (runtime:
+ByteArray/ByteArrayOps/NativeSegment+ContentsCheck; compiler:
+MutableByteArrayContentsFamily+claim+emitter test); Muse retains
+shared Primops/generated registration, test scope, integration, next
+Hello. Inputs d298e476 already integrated (f3910135). UNCHANGED:
+criteria, oracles. No push/heavy gate.
