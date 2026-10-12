@@ -671,7 +671,16 @@ class SpecGenS2bTests(unittest.TestCase):
         self.assertEqual(self.generated, EXPECTED_GENERATED)
 
     def test_emitters_match_golden(self) -> None:
-        check_emitters(self.golden["emitters"], self.live_emitters)
+        # Additive indexchar scope (move-only golden: s2b_golden.json keeps
+        # its 394 rows byte-exact): live must equal the old names plus
+        # exactly indexCharOffAddr#. Old-row hashes keep the exact check
+        # below; the new emitter's behavior is evidenced separately by
+        # test_indexchar_emitrun.py, never by regenerating this golden.
+        self.assertEqual(set(self.live_emitters),
+                         set(self.golden["emitters"]) | {"indexCharOffAddr#"})
+        old_live = {n: v for n, v in self.live_emitters.items()
+                    if n in self.golden["emitters"]}
+        check_emitters(self.golden["emitters"], old_live)
 
     def test_fixture_compiles_match_golden(self) -> None:
         check_compiles(self.golden["fixtures"], self.live_fixtures)

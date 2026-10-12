@@ -280,6 +280,17 @@ class SpecBaselineGuardTests(unittest.TestCase):
         self.assertEqual(len(self.baseline), 385)
         check_baseline(self.baseline, self.live, self.emitted_names)
 
+    def test_indexchar_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed indexCharOffAddr# row carries
+        the independently pinned declaration 2|1|ADDR,INT|WORD. Baseline
+        arms above keep every old row exact; this pins only the new name."""
+        self.assertIn("indexCharOffAddr#", self.live)
+        self.assertEqual(
+            self.live["indexCharOffAddr#"],
+            {"arity": 2, "results": 1, "arg_reps": ["ADDR", "INT"],
+             "result_reps": ["WORD"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)
