@@ -328,3 +328,28 @@ reflection, no new package API. SR4 (adversarial review 01a12ddc):
 retry-captured USER/primary survives snapshot-failure-ever; failure-ever
 turns clean 0 into 4 only; unsaved never inferred clean. Matrix 81/81
 GREEN (pinned javac/java, -Xmx2g). Next: actual compiled Haskell Hello.
+
+## Build note 2026-10-12 (mixed-unit compiler seam; decision ACCEPT, no new packet)
+
+Fresh adversarial decision review COMPLETE: MODIFY->ACCEPT (Root read
+Main/Admission/RTSLinker/rootspec guards). Bounded compiler-ONLY seam;
+Linker needs no edit for honest inputs given distinct modules + entry
+refusal. FROZEN seam: (a) disjoint module names across units +
+emitted-JAR entry uniqueness (Main.entries.putAll refuses a duplicate
+entry pre-merge; namespaces unchanged, no migration); (b) full
+canonical keys resolved by the supplied defining unit (dep.unit==d.unit
+same-unit iface guard); (c) constructor coherence incl. worker-as-value
+owner agreement (ADR0012 descriptor-only/zero-width preserved); (d)
+known-call prefix check min(actual,formal) reps, void-preserving, valid
+under/oversaturation kept; (e) existing SCC/root controls unchanged.
+Intended-correct mixed-unit linkage is the new behavior; the
+unsupplied-foreign negative is UNCHANGED (test_xstatics 334-349).
+UNCHANGED: criteria, oracles, root identity (synthesized Main.main
+roots main/unit main), RTS. Ownership: ONE isolated writer
+(Main.java+Admission.java+MixedUnitCheck + committed 2-doc failing-first
+fixture) after freeze; Muse keeps producer/export + sole integration +
+shared Primops/Codegen/registration. Budget: task <=1200s, commands
+<=300s, Java heap <=2g, no heavy gate, E002 spent lease never revived.
+No full-Hello gate or fresh driver build as writer prereq.
+DefaultMain.main success claims NO root-wrapper/TopHandler
+qualification; full closure/event path still owed.
