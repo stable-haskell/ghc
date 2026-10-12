@@ -498,3 +498,28 @@ no-mutation/canonical identity, async underflow UPDATE resume once.
 Muse retains ALL shared Spec/Primops/Codegen/Admission
 guards/tests + integration; repair overlaps strict Admission+wiring.
 UNCHANGED: criteria, oracles, assertions. No push/heavy gate.
+
+## Scope revision 2026-10-12 (compiler phase tracing ownership; no criteria change)
+
+Next step after keepalive1 compile timeout (exit 6, link not
+reached): default-off phase instrumentation before any measured
+retry (not optimisation). OWNER: one isolated
+/root/driver_io_build_fix owns
+jvm/compiler/src/ghcjvm/compiler/Main.java + NEW
+jvm/compiler/test/ghcjvm/compiler/CompilerPhasesCheck.java.
+Existing compile(List<Path>)/writeJar API preserved; CLI adds
+optional --trace-phases; private per-run tracer; flushed JSON
+stderr begin/end records with elapsed plus narrow Runtime heap
+used/committed/max (not RSS). Bounds: Files.readAllBytes/
+Reader.read per doc, Admission constructor plus per-module
+binding admission, each Codegen constructor/compile attempt
+with attempt counter, manifest/entry merge/agree/writeJar/
+total; outer records non-additive. Default OFF: status and
+output jar byte-exact; ON: same jar/status; errors close the
+trace correctly. No Codegen edits and no performance fix yet.
+Writer bounds: source 1200s, commands 180s, heap 1g. Muse
+retains the streamed attempt launcher (owned /tmp tooling, no
+new framework) plus shared integration; Hello retry only after
+trace commit, focused checks, and fresh admission, with no cap
+increase or heap change. UNCHANGED: criteria, oracles. No
+push/heavy gate.
