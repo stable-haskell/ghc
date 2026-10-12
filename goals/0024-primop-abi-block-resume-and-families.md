@@ -292,3 +292,27 @@ explicit Root authorization AFTER independent review + adoption +
 freeze-numbering of this exception. Budget pointer (not a substitute
 for this revision): docs/operations/RESOURCE-BUDGETS.md 3543B 408f0d07
 line 14 (Infrastructure retry per slice = 1, exhausted for this slice).
+
+## Recovery disposition E-STARTUP-002 (PROPOSED; review/adoption/freeze owed)
+
+Sole-owner direct implementation by Muse (integrator) for the REMAINING
+frozen slice 0024-startup work ONLY: Main.java + Scheduler.java +
+StartupCheck.java from the exact retained seed (12309B c69938bb) and the
+accepted behavioral parent RED (transcript 1106B d788ef54, RECORD 2300B
+3b2b1144), carried unchanged. Cause: extra3 spent with zero source verdict
+(worker terminal on coordinator hold-ack 2026-10-08T10:28:54Z; branch at
+508 zero commits, zero runs); W1/W2 provider-terminal before it. No new
+source-writer dispatch and no renamed-slice retry under this disposition.
+ONE admitted direct attempt: <=2h soft / 4h hard wall, each command <=600s
+wall / 300s silence, heap<=2g explicit, owned outputs only, sandboxed, no
+network, cleanup owned temp outputs, no heavy gate until approved
+integration. E-STARTUP-001 record text is PRESERVED unchanged as history,
+but E-STARTUP-002 expressly SUPERSEDES its "No further retries under this
+or any exception" prohibition SOLELY for this ONE admitted Muse-direct
+attempt; no additional retries under any reading. UNCHANGED: frozen source
+scope/interfaces (R4+R4D+R4E+R4F, freeze 8e5954a3), acceptance criteria
+1-13, protected tests/oracles, tool pins, resource caps. REMAINING
+OBLIGATIONS: independent exact-tip source/control review, full matrix
+GREEN, ONE leased integration gate. First milestone: actual-Main
+owned-root YIELD+DONE GREEN. Executable ONLY after independent review +
+goal-only adoption + Root freeze-numbering of this disposition.
