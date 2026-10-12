@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "MutableByteArrayContents_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "mutablecontents",
+  "java_class": "MutableByteArrayContentsFamily",
+  "schema_version": 1
+}
