@@ -38,6 +38,11 @@ public final class ByteArrayOps {
     return asBA(ba).mutableContents();
   }
 
+  /** Frozen pinned storage only; retains the writable canonical Addr view. */
+  public static Addr byteArrayContents(Object ba) {
+    return asBA(ba).immutableContents();
+  }
+
   public static void shrink(Object ba, long n) {
     asBA(ba).shrink(checkSize(n));
   }

@@ -406,7 +406,8 @@ public final class ByteArray {
    * <p>On a frozen unpinned alias, returns an ephemeral native snapshot and
    * does <strong>not</strong> set shared {@code isPinned()} (TA-2 /
    * {@code byteArrayContents#} does not pin). On a frozen already-pinned
-   * alias, returns a NATIVE-ordered duplicate of the shared view.
+   * alias, materializes the shared canonical storage if needed and returns a
+   * NATIVE-ordered duplicate of that view, including when freeze came first.
    */
   public ByteBuffer pin() {
     synchronized (pin) {
@@ -415,10 +416,7 @@ public final class ByteArray {
   }
 
   private ByteBuffer pinLocked() {
-    if (pin.pinned && pin.nativeView != null) {
-      return pin.nativeView.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
-    }
-    if (frozen) {
+    if (frozen && !pin.pinned) {
       // Ephemeral contents# snapshot; shared Pin state unchanged.
       ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
       if (logical.value > 0) {
@@ -427,19 +425,26 @@ public final class ByteArray {
       ephemeral.flip();
       return ephemeral;
     }
-    mutate();
+    materializeNativeViewLocked();
+    pin.pinned = true;
+    return pin.nativeView.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
+  }
+
+  /** Representation change only; requires the shared Pin monitor. */
+  private void materializeNativeViewLocked() {
+    if (pin.nativeView != null) {
+      return;
+    }
     ByteBuffer direct = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
     if (logical.value > 0) {
       direct.put(payload, 0, logical.value);
     }
     direct.flip();
     pin.installNativeView(direct);
-    pin.pinned = true;
-    return direct.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
   }
 
   /**
-   * Mutable, declared-pinned contents only. Refuse before pinLocked can
+   * Mutable, declared-pinned contents only. Refuse before materialization can
    * allocate or change shared state. Materialization and canonical owner
    * installation use the shared Pin monitor, including across mutable aliases.
    * The span is the actual direct allocation's capacity, not heap capacity or
@@ -457,12 +462,35 @@ public final class ByteArray {
       if (!pin.pinned) {
         throw new IllegalStateException("REFUSED: mutableByteArrayContents# on unpinned ByteArray");
       }
-      pinLocked();
-      if (pin.nativeOwner == null) {
-        pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
-      }
-      return pin.nativeOwner.addr(0);
+      return contentsAddressLocked();
     }
+  }
+
+  /**
+   * Frozen, declared-pinned contents only. Freezing before materialization
+   * still shares the same canonical storage with mutable/thawed aliases. This
+   * representation change never calls mutate(); ordinary frozen guest writes
+   * remain refused. Addr is writable, as required by pinned alloca's action.
+   */
+  Addr immutableContents() {
+    synchronized (pin) {
+      if (!frozen) {
+        throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
+      }
+      if (!pin.pinned) {
+        throw new IllegalStateException("REFUSED: byteArrayContents# on unpinned ByteArray");
+      }
+      return contentsAddressLocked();
+    }
+  }
+
+  /** Validated contents path only; requires the shared Pin monitor. */
+  private Addr contentsAddressLocked() {
+    materializeNativeViewLocked();
+    if (pin.nativeOwner == null) {
+      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
+    }
+    return pin.nativeOwner.addr(0);
   }
 
   public void migrateFromPin() {
