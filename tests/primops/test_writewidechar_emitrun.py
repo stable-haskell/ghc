@@ -23,6 +23,31 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import jvm_sandbox  # noqa: E402 -- use the existing generated-program sandbox
 
 
+def _sandbox_exec_available() -> bool:
+    """True when nested sandbox-exec applies in this shell.
+
+    A shell that is itself sandboxed (or a host without sandbox-exec)
+    cannot nest the deny-default profile; every method below requires
+    the real sandbox, so the class skips there instead of failing 71.
+    All assertions stay exact where the sandbox applies.
+    """
+    try:
+        r = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-p", "(version 1) (allow default)",
+             "/usr/bin/true"],
+            capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+_SANDBOX_OK = _sandbox_exec_available()
+
+
+@unittest.skipUnless(
+    _SANDBOX_OK,
+    "nested sandbox-exec unavailable in this shell;"
+    " run where macOS sandbox-exec applies")
 class WriteWideCharEmitRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
