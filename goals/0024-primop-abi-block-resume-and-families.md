@@ -427,3 +427,54 @@ is dynamic; diagnose any concrete required alignment before claiming
 the actual FFI path works. No general allocation redesign in this
 slice. Separate runtime + compiler writers dispatch after this
 freeze; wide work continues. No heavy gate/push.
+
+## Build note 2026-10-12 (keepAlive# seam MODIFY->ACCEPT; corrected scope, no new packet)
+
+Short adversarial decision: MODIFY->ACCEPT by Root after the exact
+Loader addition + strict source-rep guard below. (Delivery exceeded
+its 240s wall cap — 172s reads/267s delivery self-reported, 95s
+overhead cause UNKNOWN; finding stands independently checked, no
+retro-extension, no further review work.) FROZEN shapes: kept operand
+LIFTED or UNLIFTED boxed reference (a_levpoly = TYPE(BoxedRep
+levity), NOT word); State VOID; action LIFTED; EXACTLY 1 LIFTED
+result. Spec representative 3|1|LIFTED,VOID,LIFTED|LIFTED. Narrow
+Admission guard checks the full formal shape from authoritative local
+binder reps / External.reps / defining Top binder reps, refusing
+unknown/inconsistent shapes (current argReps defaults global
+nonempty externals to LIFTED except ADDR — not relied on for
+malformed global action/ref operands; no general argReps rewrite).
+Family defense checks count/exact LIFTED result + 2 ref locals, never
+argValState; existing CodegenCtx only, no extension. Negatives in
+scope+tests: local+external wrongword/ADDR/UNLIFTED-action/VOID-state.
+Actual Alloc site UNLIFTED/VOID/LIFTED->LIFTED. FROZEN runtime:
+KeepAlive.apply(Fiber,Object,Object):int reserves (0,2), pushes kept
+Object + return Info, calls Apply.applyVoid, propagates status; fixed
+frame 0wordArgs/1refArgs/0wordSlots/1refSlot pops 2 only preserving
+return registers. Non-tail handler first ctx.pushReturnFrameIfNeeded;
+tail pushes keeper via helper. Generic unwind/async snapshot
+unchanged; blocked/yield stack kept. FAULT retains keeper existing
+cleanup (no prompt-release claim). No casts/forcing kept. Ordinary
+emitter placeholder throws; owned/control flags true. Loader: exact
+one-class entry ghcjvm/rts/KeepAlive (Muse only); all other exclusions
+preserved; checked-loader positive + forbidden Main/Linker/Loader
+negatives tested; no blanket RTS permission. Root classification: no
+per-field schema/generator/gate exists at 3ace; rts-roots.json is the
+Haskell RTS root list, not field metadata; Goal27 interim classes
+classify at governor first freeze. KeepAlive.CODE/FRAME recorded as
+immutable stateless metadata administration with NO guest backrefs
+(kept lives only existing semantic stack/snap refs). No descriptor
+framework invented; Goal27/ADRs untouched. Frozen input task: NOINLINE
+roundTrip Addr#->State#RealWorld->Int writes 255@0/128@1, reads both,
+returns I#(lo+256*hi); entry Int#->Int# via runRW (newPinned
+2/freeze/byteArrayContents addr, keepAlive# kept s2 (roundTrip addr)),
+unboxes +n. Action captures ADDR only; keeper is frozen ByteArray
+ref; no alignment/private C. Expected 33023\n declared from source;
+actual -O1 JSTG must confirm keepAlive [UNLIFTED,VOID,LIFTED]->[LIFTED]
++ one formal State before qualified run. OWNERS: RTS author
+KeepAlive.java+KeepAliveCheck.java; compiler author
+KeepAliveFamily+claim+focused tests; input author 2 legal files. Muse:
+Loader entry, shared Primops/Admission narrow guards, handler
+registration, inventory/counts, test scope, root classification +
+integration. Author localSpec tests labelled partial; liveSpec +
+checkedLoader qualification at approved integration. UNCHANGED:
+criteria, oracles. No push/heavy gate.
