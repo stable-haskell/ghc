@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """ghc_jvm: the Goal 0022 driver (ADR 0010-0012).
 
-  ghc_jvm.py build --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS]
+  ghc_jvm.py build [--io] --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS]
                    [--initial-unique N] [--unique-increment N] MODULE.hs...
   ghc_jvm.py run [LAUNCHER-OPTIONS] PROGRAM.jar Module.name N [--jvm OPTION]...
+  ghc_jvm.py run [LAUNCHER-OPTIONS] --io PROGRAM.jar Module.main [--jvm OPTION]...
   ghc_jvm.py bundle --bundle DIR --entry Module.name [-O0|-O1] --args=N --expected FILE MODULE.hs...
   ghc_jvm.py replay DIR
 
@@ -18,9 +19,11 @@ Each step has a wall-clock limit (`--timeout`, default 1800 seconds); a step
 that exceeds it is killed with its whole process group. `--initial-unique` and
 `--unique-increment` pass `-dinitial-unique` and `-dunique-increment` to the
 frontend, for the determinism builds (Goal 0005 freeze §10).
+The default entry takes and returns one `Int#`; `build --io` selects the
+launcher's existing `IO ()` entry contract instead.
 
 `run` starts the launcher on a built program. LAUNCHER-OPTIONS are passed
-through (`--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
+through (`--io`, `--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
 `--jvm OPTION` adds a JVM option such as `-Xss256k`.
 
 Exit status of `build`: 0 success; 1 frontend failed; 2 usage; 3 the
@@ -176,8 +179,9 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
                                       *docs], ROOT)
     if c.returncode != 0:
         return 4
-    link = noted_step(args, "link", [java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", "--link-only", str(tmp),
-                                     args.entry, "0"], ROOT)
+    entry_args = ["--io", str(tmp), args.entry] if getattr(args, "io", False) else [str(tmp), args.entry, "0"]
+    link = noted_step(args, "link", [java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", "--link-only",
+                                     *entry_args], ROOT)
     if link.returncode != 0:
         return 5
     tmp.rename(jar)
@@ -413,6 +417,7 @@ def main() -> int:
     parser.add_argument("command", choices=["build"])
     parser.add_argument("--out", required=True)
     parser.add_argument("--entry", required=True)
+    parser.add_argument("--io", action="store_true", help="link an IO () entry instead of an Int# -> Int# entry")
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")

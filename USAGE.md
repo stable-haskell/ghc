@@ -20,14 +20,19 @@ python3 scripts/ghc_jvm.py build --out OUT --entry Module.entry -O1 [--initial-u
     Module.hs [Other.hs ...]
 python3 scripts/ghc_jvm.py run [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] \
     [--jvm -Xss256k] OUT/program.jar Module.entry N
+python3 scripts/ghc_jvm.py build --io --out OUT --entry Module.main Module.hs [Other.hs ...]
+python3 scripts/ghc_jvm.py run --io OUT/program.jar Module.main
 python3 scripts/ghc_jvm.py bundle --bundle DIR --entry Module.entry -O1 --args=N --expected FILE Module.hs...
 python3 scripts/ghc_jvm.py replay DIR
 ```
 
 `build` runs the frontend, the validator, the compiler and a link check, and
-leaves `OUT/program.jar` only when all four succeed. The program's `entry` must
-take one `Int#` and return one, which the link check enforces; `run` prints the
-result in decimal. `--initial-unique` and `--unique-increment` pass
+leaves `OUT/program.jar` only when all four succeed. By default, the program's
+`entry` must take one `Int#` and return one, which the link check enforces;
+`run` prints the result in decimal. Use `--io` at both build and run to select
+an `IO ()` entry through the existing target-defined IO bootstrap. The run
+takes no integer argument and does not print the return value. `--out` remains
+an output directory in either mode. `--initial-unique` and `--unique-increment` pass
 `-dinitial-unique` and `-dunique-increment` to the frontend, for the Goal 0005
 determinism builds.
 
