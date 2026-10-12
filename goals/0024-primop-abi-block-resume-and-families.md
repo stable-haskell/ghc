@@ -402,3 +402,28 @@ wide-writer owns Addr.java + newWriteWideCharFamily + claim + focused
 tests; Muse registration. Actual neighbor in Text.$wwriteBlocks, NOT
 an observed link blocker or compatibility claim. Enables a useful
 third lane while contents authors work; no heavy/full gate.
+
+## Build note 2026-10-12 (immutable byteArrayContents freeze; delta ACCEPT, no new packet)
+
+Independent decision delta ACCEPT (verified exact 2c78b916 objects +
+pinned alloca source: allocate aligned pinned array -> unsafeFreeze
+-> byteArrayContents -> writable action under keepAlive). FROZEN:
+ByteArrayOps.byteArrayContents(Object):Addr, JVM descriptor
+(Ljava/lang/Object;)Lghcjvm/rts/Addr;; Spec 1|1|UNLIFTED|ADDR, no
+State/control/park. Require frozen + pinned before any
+allocation/cache change; under the existing Pin monitor, materialize
+and reuse canonical writable storage (refactor private
+materialization as needed). Public pin(): frozen+pinned before
+physical materialization becomes canonical; frozen+unpinned remains
+the exact snapshot/no-shared-mutation behavior. UNCHANGED: frozen
+payload mutation refusals, borrowed close, storage-only refs, owner
+identity, detached-old-storage rules. Required checks:
+freeze-before/after materialization, both aliases, concurrent
+mutable/frozen first extraction, invalid mutable/unpinned refusal,
+zero length, unchanged snapshot/lifecycle guards. ALIGNMENT LIMIT
+(recorded, not granted): newAlignedPinnedByteArray discards requested
+alignment as advisory while GHC requires it; actual alloca alignment
+is dynamic; diagnose any concrete required alignment before claiming
+the actual FFI path works. No general allocation redesign in this
+slice. Separate runtime + compiler writers dispatch after this
+freeze; wide work continues. No heavy gate/push.
