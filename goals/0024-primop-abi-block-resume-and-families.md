@@ -649,7 +649,9 @@ tests/primops/fixtures/OpaqueRefVoid.hs (exact original
 UNMARKED source 952B sha b6c116da...) +
 tests/primops/fixtures/OpaqueRefVoidNativeMain.hs
 (original unmarked NativeMain importing OpaqueRefVoid;
-188B root figure). Producer: -O1 -fno-full-laziness +
+182B sha 5b0b4f01aeb8df7a8673c479b2a7bb5619d7836
+f488b8c208e366c13bcd98c56; corrects root clerical 188B,
+original byte copy unchanged). Producer: -O1 -fno-full-laziness +
 source OPAQUE -> JSTG 15054B ca3bdd45...; native/JVM107
 differential already accepted (root qualified logs
 /tmp/known-ref-void-root-unmarked*). OWNER: input owner
