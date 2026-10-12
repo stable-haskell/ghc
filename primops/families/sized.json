@@ -50,6 +50,11 @@
       "control_effect": false,
       "parks": false
     },
+    "Int16QuotRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Int16RemOp": {
       "codegen_owned": false,
       "control_effect": false,
@@ -305,6 +310,11 @@
       "control_effect": false,
       "parks": false
     },
+    "Int8QuotRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Int8RemOp": {
       "codegen_owned": false,
       "control_effect": false,
@@ -446,6 +456,11 @@
       "parks": false
     },
     "Word16QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16QuotRemOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -731,6 +746,11 @@
       "parks": false
     },
     "Word8QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8QuotRemOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

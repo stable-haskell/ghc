@@ -5,6 +5,11 @@
       "control_effect": false,
       "parks": false
     },
+    "IntAddCOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "IntAddOp": {
       "codegen_owned": false,
       "control_effect": false,
@@ -91,6 +96,11 @@
       "parks": false
     },
     "IntSrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntSubCOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

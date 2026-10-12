@@ -67,6 +67,22 @@ public final class SizedFamily implements PrimopFamilySpi {
       out.put("quot" + type + "#", EmitterSupport.binary(CodeBuilder::ldiv));
       out.put("rem" + type + "#", EmitterSupport.binary(CodeBuilder::lrem));
     }
+    if (bits == 8 || bits == 16) {
+      out.put("quotRem" + type + "#", (cb, a, r) -> {
+        // Operands already have the ABI's canonical sign/zero extension.
+        // Narrow each result separately, including signed MIN / -1.
+        cb.lload(a[0]);
+        cb.lload(a[1]);
+        cb.ldiv();
+        EmitterSupport.narrow(cb, bits, signed);
+        cb.lstore(r[0]);
+        cb.lload(a[0]);
+        cb.lload(a[1]);
+        cb.lrem();
+        EmitterSupport.narrow(cb, bits, signed);
+        cb.lstore(r[1]);
+      });
+    }
     if (bits == 64) {
       String prefix = signed ? "uncheckedIShift" : "uncheckedShift";
       out.put(prefix + "L64#", EmitterSupport.shift(CodeBuilder::lshl));

@@ -35,6 +35,8 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("+#", EmitterSupport.binary(CodeBuilder::ladd));
     out.put("-#", EmitterSupport.binary(CodeBuilder::lsub));
     out.put("*#", EmitterSupport.binary(CodeBuilder::lmul));
+    out.put("addIntC#", signedOverflow(false));
+    out.put("subIntC#", signedOverflow(true));
     out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
     out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
     out.put("andI#", EmitterSupport.binary(CodeBuilder::land));
@@ -90,6 +92,38 @@ public final class IntFamily implements PrimopFamilySpi {
       EmitterSupport.storeFloat(cb, r[0]);
     });
     return Map.copyOf(out);
+  }
+
+  /**
+   * GHC's Int{Add,Sub}COp returns the truncated result then signed overflow.
+   * This is the generic pinned-GHC formula, with an unsigned shift producing
+   * exactly 0 or 1; an unsigned carry/borrow test would give different answers.
+   */
+  private static Primops.Emitter signedOverflow(boolean subtract) {
+    return (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      if (subtract) {
+        cb.lsub();
+      } else {
+        cb.ladd();
+      }
+      cb.lstore(r[0]);
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lxor();
+      if (!subtract) {
+        cb.ldc(-1L);
+        cb.lxor();
+      }
+      cb.lload(a[0]);
+      cb.lload(r[0]);
+      cb.lxor();
+      cb.land();
+      cb.bipush(63);
+      cb.lushr();
+      cb.lstore(r[1]);
+    };
   }
 
   @Override
