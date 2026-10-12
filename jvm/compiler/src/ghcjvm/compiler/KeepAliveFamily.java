@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_int;
+
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Codegen-owned keepAlive# lowering; Admission owns the full formal shape. */
+public final class KeepAliveFamily implements PrimopFamilySpi {
+  private static final ClassDesc CD_KEEP_ALIVE = ClassDesc.of("ghcjvm.rts.KeepAlive");
+  private static final MethodTypeDesc MT_APPLY =
+      MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER, CD_Object, CD_Object);
+  private static final Map<String, Handler> HANDLERS =
+      Map.of("keepAlive#", KeepAliveFamily::emitKeepAlive);
+  private static final Map<String, Primops.Emitter> EMITTERS = Map.of("keepAlive#",
+      (cb, a, r) -> {
+        throw new IllegalStateException("keepAlive# must be emitted by Codegen");
+      });
+
+  @Override
+  public String id() {
+    return "keepalive";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of("keepAlive#");
+  }
+
+  private static void emitKeepAlive(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    if (op.args().size() != 3 || !op.resultReps().equals(List.of(Rep.LIFTED))) {
+      throw new Codegen.Failure("keepAlive# expects three arguments and one lifted result");
+    }
+    // State# is a formal zero-width argument. It must never become a JVM value.
+    // Exact kept/action/State# representations are checked by Admission.
+    Codegen.Val kept = ctx.argVal(op.args().get(0), m);
+    Codegen.Val action = ctx.argVal(op.args().get(2), m);
+    if (!kept.ref() || kept.local() == null || !action.ref() || action.local() == null) {
+      throw new Codegen.Failure("keepAlive# expects reference-lane kept and action locals");
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty("keepAlive#"), 256);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    m.cb.aload(1);
+    m.cb.aload(kept.local().slot());
+    m.cb.aload(action.local().slot());
+    m.cb.invokestatic(CD_KEEP_ALIVE, "apply", MT_APPLY);
+    m.cb.ireturn();
+  }
+}

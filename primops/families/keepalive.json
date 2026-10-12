@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "KeepAliveOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    }
+  },
+  "family": "keepalive",
+  "java_class": "KeepAliveFamily",
+  "schema_version": 1
+}
