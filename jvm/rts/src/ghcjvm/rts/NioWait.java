@@ -78,10 +78,45 @@ public final class NioWait implements AutoCloseable {
 
   public NioWait(List<String> trace) throws IOException {
     this.trace = trace;
-    this.selector = Selector.open();
-    this.pipe = Pipe.open();
-    this.pipe.source().configureBlocking(false);
-    this.pipe.sink().configureBlocking(false);
+    // Construction ownership: each acquired channel is closed on any later
+    // construction failure before publication. A failed constructor returns
+    // no object, so Main/Scheduler shutdown cannot clean it; the published
+    // flags keep the closes failure-only (never double-closing close()).
+    Selector sel = Selector.open();
+    boolean published = false;
+    try {
+      Pipe p = Pipe.open();
+      boolean pipeConfigured = false;
+      try {
+        p.source().configureBlocking(false);
+        p.sink().configureBlocking(false);
+        this.pipe = p;
+        pipeConfigured = true;
+      } finally {
+        if (!pipeConfigured) {
+          closeQuietly(p.sink());
+          closeQuietly(p.source());
+        }
+      }
+      this.selector = sel;
+      published = true;
+    } finally {
+      if (!published) {
+        closeQuietly(sel);
+      }
+    }
+  }
+
+  /** Best-effort close for construction-rollback only; primary failure propagates. */
+  private static void closeQuietly(java.io.Closeable c) {
+    if (c == null) {
+      return;
+    }
+    try {
+      c.close();
+    } catch (java.io.IOException ignored) {
+      // Rollback only; the construction failure is the reported outcome.
+    }
   }
 
   /**
