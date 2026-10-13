@@ -75,6 +75,16 @@
       "control_effect": false,
       "parks": false
     },
+    "PdepOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PextOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "PopCnt16Op": {
       "codegen_owned": false,
       "control_effect": false,
