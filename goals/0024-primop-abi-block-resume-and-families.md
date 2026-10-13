@@ -2007,3 +2007,48 @@ the observation/edge policy frozen BEFORE any result change; no tolerance
 or NaN normalization may be introduced to pass. Decision owed to the
 operator/governor, not taken here.
 UNCHANGED: criteria, oracles. No push.
+
+## Max-concurrency refill 2026-10-13 (slots 6/6 FULL; no criteria change)
+
+Capacity: ka5-self (integrator + Hello stack-observability diagnosis) +
+luna-av (arrayview impl, Root-run) + C1 (FP exact-vs-policy partition) + C2
+(prefetch contract) + C3 (bytearray/Addr MM contract) + C4 (raise-trio
+routing contract). Heavy owner: NONE active (ka5 holds the token; next
+heavy = ka5 same205 link/run attempt once diagnosis yields a seam).
+Host mem note (Root): 37% free (-Q memory_pressure; capacity, not rate).
+
+RESERVED (Root/Luna; ACKED by ka5 — ka5 writers stay off): remaining six
+object-array views cloneArray#/cloneSmallArray#, thawArray#/thawSmallArray#,
+unsafeThawArray#/unsafeThawSmallArray#. Paths: ArrayFamily.java,
+primops/families/array.json, NEW ArrayViewCheck, NEW fixtures/arrayview/*
+(+ focused NEW runner if needed). Helpers VERIFIED present in RTS jar via
+javap: HsArray.unsafeThaw(), freezeSlice(int,int), cloneSlice(int,int),
+length(). No new SPI/runtime/JMM: immutable clone = freezeSlice, copying
+thaw = cloneSlice, unsafe thaw = same-object API. Luna delivers buildable
+local commit + exact tests/wiring request; no Primops/Codegen/Admission/
+Loader/ABI/generated/counts/goals/manifests/oracle edits. Fixed parent jars
+for Luna narrow javac/tests: /tmp/w3-parent-jars (compiler a0857de4...,
+compiler-test a26c5620..., rts 5feb952a...; SHA256SUMS recorded there).
+Current HEAD at snapshot: 49c862b5.
+
+ka5-owned contract/diagnosis writers (bounded; read-mostly; OUTROOT-only NEW
+files; no tree writes incl no Spec/ABI/table/goal/oracle edits; no GHC/
+native/heavy; narrow javac probes allowed only against /tmp/w3-parent-jars):
+each delivers per-op verdicts (implementable-as-is with exact seam vs
+policy/materially-blocked with exact freeze owed), precedent file:line
+citations, emitter sketch for any implementable subset, exact Spec shapes,
+and the freeze question in governor-answerable form. Queued next: C5
+trace-event contract.
+- C1 /tmp/ka5-c1-fp: partition missing Float 20 + Double 21 into bit-exact/
+  total (decodes/encodes/bitcasts/comparisons — unlocks implementable
+  slice incl Hello-survey decodeDouble_Int64#/decodeFloat_Int#) vs
+  precision-policy-needing. No FP implementation in C1.
+- C2 /tmp/ka5-c2-prefetch: 16 prefetch ops — native hint semantics, no-op
+  lowering proposal + precedent, freeze owed or directly implementable.
+- C3 /tmp/ka5-c3-mm: G0011 input — native-memory ownership/lifetime/copy
+  contract for copy-ToAddr/setAddrRange/index-Addr-StablePtr + OffAddr
+  read/write rows (Hello top-8); per-op verdicts + helper inventory.
+- C4 /tmp/ka5-c4-raise: raiseUnderflow#/raiseOverflow#/raiseDivZero# routing
+  to existing fault-carrier/control-effect machinery; exact carrier/effect
+  + Spec shape; freeze owed if any.
+UNCHANGED: criteria, oracles. No push.
