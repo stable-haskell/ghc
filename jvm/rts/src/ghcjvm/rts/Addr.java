@@ -399,6 +399,32 @@ public final class Addr {
     ((NativeSegment) owner).setLong(byteAddress(offset), value);
   }
 
+  /**
+   * Native {@code setAddrRange#}: fill {@code [this, this+len)} with the low
+   * 8 bits of {@code byteValue} (C memset unsigned-char conversion; F-N1-narrow).
+   * NATIVE-only; pure/static refused. Fail-closed bounds (F-B1): negative
+   * length refuses; the base must be in-span-or-end-exact even for zero length;
+   * token arithmetic is overflow-checked; overruns refuse before any write.
+   * No keepAlive fence (F-L1). Byte fill is endian-free (F-E1 vacuous).
+   */
+  public void setRange(long len, long byteValue) {
+    refuseIfStatic("setAddrRange#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    if (len < 0) {
+      throw new IndexOutOfBoundsException("setAddrRange# negative length: " + len);
+    }
+    NativeSegment seg = (NativeSegment) owner;
+    long size = seg.byteSize();
+    if (token < 0 || token > size) {
+      throw new IndexOutOfBoundsException("setAddrRange# base out of span: " + token);
+    }
+    if (len > size - token) {
+      throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
+    }
+    seg.fill(token, len, (byte) byteValue);
+  }
+
   private long elementAddress(long index, long width) {
     long scaled;
     try {

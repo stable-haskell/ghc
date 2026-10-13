@@ -68,6 +68,20 @@ public final class NativeSegment implements AutoCloseable {
     segment.set(ValueLayout.JAVA_BYTE, offset, v);
   }
 
+  /**
+   * Fill {@code [offset, offset+len)} with {@code v} ({@code setAddrRange#}
+   * range fill). Bounds refuse before any write ({@link IndexOutOfBoundsException});
+   * the FFM slice fill is additionally span-checked. Byte fill is endian-free.
+   */
+  public void fill(long offset, long len, byte v) {
+    requireOpen();
+    long size = segment.byteSize();
+    if (offset < 0 || len < 0 || offset > size || len > size - offset) {
+      throw new IndexOutOfBoundsException("fill " + offset + "+" + len + " over " + size);
+    }
+    segment.asSlice(offset, len).fill(v);
+  }
+
   public byte getByte(long offset) {
     requireOpen();
     return segment.get(ValueLayout.JAVA_BYTE, offset);

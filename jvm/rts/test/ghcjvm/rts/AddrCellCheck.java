@@ -83,6 +83,41 @@ public final class AddrCellCheck {
         () -> Addr.pure(0).readInt64OffAt(0));
     expect("static address refused", IllegalStateException.class,
         () -> Addr.staticBytes(new byte[16]).writeInt16Off(0, 1));
+
+    // setAddrRange# range fill (F-N1-narrow): low-8-bit fill, fail-closed bounds.
+    try (NativeSegment fill = new NativeSegment(16)) {
+      Addr fillBase = fill.addr(0);
+      fillBase.setRange(16, 0xAB);
+      bytes(fill.segment(), 0, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB,
+          0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB);
+      fill.addr(4).setRange(4, 0x11);
+      bytes(fill.segment(), 0, 0xAB, 0xAB, 0xAB, 0xAB, 0x11, 0x11, 0x11, 0x11,
+          0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB);
+      fillBase.setRange(1, 0x1AB);
+      bytes(fill.segment(), 0, 0xAB);
+      eq("low 8 bits kept", fill.getByte(0) & 0xff, 0xAB);
+      fill.addr(16).setRange(0, 0xFF);
+      eq("zero-len end-exact no-op", fill.getByte(15) & 0xff, 0xAB);
+      expect("negative length refused", IndexOutOfBoundsException.class,
+          () -> fillBase.setRange(-1, 0));
+      expect("overrun refused", IndexOutOfBoundsException.class, () -> fillBase.setRange(17, 0));
+      expect("tail overrun refused", IndexOutOfBoundsException.class,
+          () -> fill.addr(15).setRange(2, 0));
+      expect("past-end base refused", IndexOutOfBoundsException.class,
+          () -> fill.addr(17).setRange(0, 0));
+      fillBase.setRange(16, 0xCC);
+      byte[] before = snapshot(fill.segment());
+      expect("partial overrun refused", IndexOutOfBoundsException.class,
+          () -> fill.addr(8).setRange(9, 0xDD));
+      bytesEqual("failed fill preserves bytes", before, snapshot(fill.segment()));
+      expect("pure setRange refused", IllegalStateException.class, () -> Addr.pure(7).setRange(1, 0));
+      expect("static setRange refused", IllegalStateException.class,
+          () -> Addr.staticBytes(new byte[] {1}).setRange(1, 0));
+    }
+    NativeSegment closedFill = new NativeSegment(8);
+    Addr closedFillAddr = closedFill.addr(0);
+    closedFill.close();
+    expect("closed setRange refused", IllegalStateException.class, () -> closedFillAddr.setRange(1, 0));
     System.out.println("ok AddrCellCheck");
   }
 
