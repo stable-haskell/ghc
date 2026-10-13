@@ -1,7 +1,7 @@
 {
   "allowlist_version": 5,
   "adr": "0015-hello-device-layer",
-  "note": "ADR 0015 rows live in the ADR text (frozen pin). This file is the versioned allowlist DATA for version 3: the version-2 H1 write row carried unchanged, plus the rows hPutStr/runMainIO need. Governor follow-up: amend ADR 0015 to point at this file and move the freeze pin (see READY). No row here is admitted by any reader until that amendment lands. ADR 0020 event (OF-R3 v3-admission amendment, separate from the ADR 0019 event): the embedded profile jstg_abi/rts_abi lines were re-verified against jvm/rts/src/ghcjvm/rts/Abi.java and profiles/initial-profile.json at cfa569b8 (jstg-2.1-draft / ghc-jvm-rts-0.3-draft, both current, no value change); the live INV-COMP-003 claim stays in profiles/, and the tracked SHOW-A1 residual is closed: re-pointed to jstg-2.2-draft in the batch-5b landing per verdict SHOW-A1-SDR-EXPORT-A-1de895b5 (SDRA-1; the later F3 decision wins). rows_owned_by_goal_0027 stages the three F-D Mem GC rows (performMajorGC, performBlockingMajorGC, and performGC bound by performMinorGC; Goal-0027-owned, pending, not admitted by any reader); they join rows as allowlist version 4 when Goal 0027 lands with their pinned labels and routing test. Version 4 (ADR 0021, Goal 0024 MD5 Fingerprint bridge): the 9 version-3 rows carried unchanged plus 3 MD5 rows (version_added 4, exact ccall unsafe static void shapes lowering to ghcjvm.rts.FingerprintMd5). The version-3 pointer promising the Goal-0027 GC rows as version 4 is superseded: GC rows stay pending in rows_owned_by_goal_0027 (admission=false) and join as version 5 when Goal 0027 lands with pinned labels. Freeze pin moves to this file on ADR 0021 acceptance; no row here is admitted by any reader until that amendment lands. Version 5 (Goal 0024 no-libdw disabled profile, operator BUILD steering 2026-10-13 + Root LIBDW-DISABLED-PROFILE review): the 12 version-4 rows carried unchanged plus 6 libdw rows (version_added 5) implementing the explicitly feature-disabled semantics of the pinned oracle (reviewer-verified ghc --info libdw=NO, USE_LIBDW=0; disabled C bodies at Libdw.c 64-136 and LibdwPool.c 25-66; JSTG doc b597ae5c184f3415a5c74c92bdefb39cf0bd70ca71050b3288236802ffcf56d85 with the unit-qualified ghc-internal labels): 4 exact ccall unsafe static is_function call rows lowering to ghcjvm.rts.LibdwDisabled (poolTake NULL, poolClear no-op, getBacktrace NULL, lookupLocation C-int 1) and 2 function-label literal rows (&libdwPoolRelease, &backtraceFree) lowering to narrowly-recognized non-NULL token addresses. Enabled and unknown profiles are out of profile and stay refused; data labels, unknown labels, dynamic targets, and non-ccall/non-unsafe shapes stay refused. The version-4 pointer promising the Goal-0027 GC rows as version 5 is superseded: GC rows stay pending in rows_owned_by_goal_0027 (admission=false) and join as version 6 when Goal 0027 lands with pinned labels. Public ExecutionStack unavailable result preserved (Nothing/ no-op); no invented stack trace, no elfutils, no native RTS load. Recorded in goals/0024-primop-abi-block-resume-and-families.md per the operator steering; a formal ADR 0015 amendment acceptance is owed to the governor/operator. No row here is admitted by any reader until the coordinator wiring + ka10 strict-link evidence land in this goal.",
+  "note": "ADR 0015 rows live in the ADR text (frozen pin). This file is the versioned allowlist DATA for version 3: the version-2 H1 write row carried unchanged, plus the rows hPutStr/runMainIO need. Governor follow-up: amend ADR 0015 to point at this file and move the freeze pin (see READY). No row here is admitted by any reader until that amendment lands. ADR 0020 event (OF-R3 v3-admission amendment, separate from the ADR 0019 event): the embedded profile jstg_abi/rts_abi lines were re-verified against jvm/rts/src/ghcjvm/rts/Abi.java and profiles/initial-profile.json at cfa569b8 (jstg-2.1-draft / ghc-jvm-rts-0.3-draft, both current, no value change); the live INV-COMP-003 claim stays in profiles/, and the tracked SHOW-A1 residual is closed: re-pointed to jstg-2.2-draft in the batch-5b landing per verdict SHOW-A1-SDR-EXPORT-A-1de895b5 (SDRA-1; the later F3 decision wins). rows_owned_by_goal_0027 stages the three F-D Mem GC rows (performMajorGC, performBlockingMajorGC, and performGC bound by performMinorGC; Goal-0027-owned, pending, not admitted by any reader); they join rows as allowlist version 4 when Goal 0027 lands with their pinned labels and routing test. Version 4 (ADR 0021, Goal 0024 MD5 Fingerprint bridge): the 9 version-3 rows carried unchanged plus 3 MD5 rows (version_added 4, exact ccall unsafe static void shapes lowering to ghcjvm.rts.FingerprintMd5). The version-3 pointer promising the Goal-0027 GC rows as version 4 is superseded: GC rows stay pending in rows_owned_by_goal_0027 (admission=false) and join as version 5 when Goal 0027 lands with pinned labels. Freeze pin moves to this file on ADR 0021 acceptance; no row here is admitted by any reader until that amendment lands. Version 5 (Goal 0024 no-libdw disabled profile, operator BUILD steering 2026-10-13 + Root LIBDW-DISABLED-PROFILE review): the 12 version-4 rows carried unchanged plus 6 libdw rows (version_added 5) implementing the explicitly feature-disabled semantics of the pinned oracle (reviewer-verified ghc --info libdw=NO, USE_LIBDW=0; disabled C bodies at Libdw.c 428-443 and LibdwPool.c 57-65; JSTG doc b597ae5c184f3415a5c74c92bdefb39cf0bd70ca71050b3288236802ffcf56d85 with the unit-qualified ghc-internal labels): 4 exact ccall unsafe static is_function call rows lowering to ghcjvm.rts.LibdwDisabled (poolTake NULL, poolClear no-op, getBacktrace NULL, lookupLocation C-int 1) and 2 function-label literal rows (&libdwPoolRelease, &backtraceFree) lowering to narrowly-recognized non-NULL token addresses. Enabled and unknown profiles are out of profile and stay refused; data labels, unknown labels, dynamic targets, and non-ccall/non-unsafe shapes stay refused. The version-4 pointer promising the Goal-0027 GC rows as version 5 is superseded: GC rows stay pending in rows_owned_by_goal_0027 (admission=false) and join as version 6 when Goal 0027 lands with pinned labels. Public ExecutionStack unavailable result preserved (Nothing/ no-op); no invented stack trace, no elfutils, no native RTS load. Recorded in goals/0024-primop-abi-block-resume-and-families.md per the operator steering; a formal ADR 0015 amendment acceptance is owed to the governor/operator. No row here is admitted by any reader until the coordinator wiring + ka10 strict-link evidence land in this goal.",
   "profile": {
     "ghc_source": "stable-ghc-9.14 rev 2c2ebfa8a18a017f023d3681efc98e6731281abd",
     "jstg_abi": "jstg-2.2-draft",
@@ -16,7 +16,7 @@
     ],
     "libdw": {
       "capability": "fixed disabled target (USE_LIBDW=0): the six rows below exactly; no libdw-enabled target profile exists or is supported; unknown named profiles are refused at Reader intake (V2.6)",
-      "oracle_evidence": "ghc --info libdw=NO; USE_LIBDW=0; DB-selected archive disabled bodies Libdw.c:64-136, LibdwPool.c:25-66; native O0/O1 8f27133a (Root sandbox 9afdc263); helper Root review PASS 98772169",
+      "oracle_evidence": "ghc --info libdw=NO; USE_LIBDW=0; DB-selected archive disabled bodies Libdw.c:428-443, LibdwPool.c:57-65; native O0/O1 8f27133a (Root sandbox 9afdc263); helper Root review PASS 98772169",
       "non_goals": "no generic dynamic calls; no data-label admission; no invented backtraces; no elfutils; no native RTS load"
     }
   },
@@ -25,7 +25,7 @@
     "oracle": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O1 -threaded",
     "errno_note": "EBADF=9, ENOTTY=25, EINTR=4, EPIPE=32, ENOSPC=28 agree on Linux and Darwin; EAGAIN is 11 on Linux, 35 on Darwin; locale row re-measure per profile",
     "md5_oracle": "root 1231-row/88-case native capture 2026-10-12T22:01:33Z, expect sha 34bb8465, replay PASS 22:36:47Z; bridge via pinned BC 1.83 (sha 82cf3a2a)",
-    "libdw_oracle": "libdw native O0/O1 8f27133aab6fb0a99fa062ab36fcebe93a8e3a77b9a56ac0a47e480e8b350f2f (8 lines incl (4,0), stderr empty; Root sandbox qualification 9afdc263); helper LibdwDisabledCheck 31 green incl multi-fiber + canary + errno probes (Root review PASS 98772169); ka9 strict-link refusal carried as reproducer"
+    "libdw_oracle": "libdw native O0/O1 8f27133a38c91805695ec181f78987664aa8a51b4377442daa08ef27e0812ad1 (74B/4 lines each, stderr empty: collectNothing=3, sessionNothing=3, actionEntries=0, LIBDW-DISABLED-SLICE-OK; Root sandbox qualification 9afdc263); helper LibdwDisabledCheck 31 green incl multi-fiber + canary + errno probes (Root review PASS 98772169); ka9 strict-link refusal carried as reproducer"
   },
   "rows": [
     {
@@ -261,7 +261,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "LibdwSession *libdwPoolTake(void) (LibdwPool.h:12)",
-      "c_defined_in": "rts/include/rts/LibdwPool.h:12, disabled body in rts/rts/LibdwPool.c:25-66 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/LibdwPool.h:12, disabled body in rts/rts/LibdwPool.c:57-65 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "libdw_pool_take",
       "haskell_type": "IO (Ptr Session) (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:196-197)",
@@ -280,7 +280,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "void libdwPoolClear(void) (LibdwPool.h:19)",
-      "c_defined_in": "rts/include/rts/LibdwPool.h:19, disabled body in rts/rts/LibdwPool.c:25-66 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/LibdwPool.h:19, disabled body in rts/rts/LibdwPool.c:57-65 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "libdw_pool_clear",
       "haskell_type": "IO () (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:202-203)",
@@ -299,7 +299,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "Backtrace *libdwGetBacktrace(LibdwSession *session) (Libdw.h:90)",
-      "c_defined_in": "rts/include/rts/Libdw.h:90, disabled body in rts/rts/Libdw.c:64-136 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/Libdw.h:90, disabled body in rts/rts/Libdw.c:428-443 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "libdw_get_backtrace",
       "haskell_type": "Ptr Session -> IO (Ptr StackTrace) (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:208-209)",
@@ -318,7 +318,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "int libdwLookupLocation(LibdwSession *session, Location *loc, StgPtr pc) (Libdw.h:94)",
-      "c_defined_in": "rts/include/rts/Libdw.h:94, disabled body in rts/rts/Libdw.c:64-136 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/Libdw.h:94, disabled body in rts/rts/Libdw.c:428-443 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "libdw_lookup_location",
       "haskell_type": "Ptr Session -> Ptr Location -> Addr -> IO CInt (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:205-206)",
@@ -337,7 +337,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "void libdwPoolRelease(LibdwSession *sess) (LibdwPool.h:15)",
-      "c_defined_in": "rts/include/rts/LibdwPool.h:15, disabled body in rts/rts/LibdwPool.c:25-66 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/LibdwPool.h:15, disabled body in rts/rts/LibdwPool.c:57-65 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "libdw_pool_release",
       "haskell_type": "FunPtr (Ptr Session -> IO ()) (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:199-200)",
@@ -356,7 +356,7 @@
       "convention": "ccall",
       "safety": "unsafe",
       "c_signature": "void backtraceFree(Backtrace *bt) (Libdw.h:86)",
-      "c_defined_in": "rts/include/rts/Libdw.h:86, disabled body in rts/rts/Libdw.c:64-136 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
+      "c_defined_in": "rts/include/rts/Libdw.h:86, disabled body in rts/rts/Libdw.c:428-443 (pinned GHC source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, stable-ghc-9.14)",
       "haskell_module": "GHC.Internal.ExecutionStack.Internal",
       "haskell_name": "backtrace_free",
       "haskell_type": "FunPtr (Ptr StackTrace -> IO ()) (libraries/ghc-internal/src/GHC/Internal/ExecutionStack/Internal.hsc:211-212)",
