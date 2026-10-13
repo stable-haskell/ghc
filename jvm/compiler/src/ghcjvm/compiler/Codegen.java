@@ -2835,7 +2835,25 @@ final class Codegen {
       outer = materialize(s, m, c);
     }
     String t = c.altType().t();
-    if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()) {
+    // Unlifted/addr BINDERS are ref-lane but never thunks: entering them
+    // faults (ENTER of non-closure). An explicit LIFTED/BOXED binder stays
+    // authoritative (enter preserved); only a void/empty binder falls back
+    // to the scrutinee op's own result rep (primop results are strict
+    // values needing no forcing). Inconsistent lifted-binder/unlifted-op
+    // metadata keeps today's enter (faults loud); Admission does not yet
+    // cross-check binder-vs-result consistency. Regression: Luna arrayview
+    // cloneArray# (pure, single UNLIFTED result) under GHC PolyAlt.
+    boolean noEnter = false;
+    List<Rep> breps = c.binder().reps();
+    if (breps.size() == 1 && (breps.get(0) == Rep.UNLIFTED || breps.get(0) == Rep.ADDR)) {
+      noEnter = true;
+    } else if (isVoidFormal(c.binder()) && c.scrut() instanceof OpE op
+        && op.resultReps().size() == 1
+        && (op.resultReps().get(0) == Rep.UNLIFTED || op.resultReps().get(0) == Rep.ADDR)) {
+      noEnter = true;
+    }
+    if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()
+        && !noEnter) {
       enterThenCase(vals.get(0), c, outer, m);
       return;
     }
