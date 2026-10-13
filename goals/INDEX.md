@@ -30,3 +30,5 @@
 | [0025](./0025-xunit-cross-unit-linking.md) | active | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
 | [0026](./0026-xunit-build-abi-roots-prim-routing.md) | active | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
 | [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
+| [0029](./0029-minimal-jdk-haskell-backend.md) | blocked | Executable Java backend; pinned JSTG/RTS ABI and corpus | Move compiler logic to Haskell and retain a minimal Class-File API reference backend |
+| [0030](./0030-no-jdk-classfile-writer.md) | blocked | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native Haskell-source-to-JRE-application compilation without any JDK/JVM dependency |
