@@ -17,6 +17,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.NativeSegment;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -185,24 +186,42 @@ public final class BulkFillCheck {
   }
 
   /**
-   * Linkage probe against the not-yet-integrated entry: defining and
-   * invoking the verified stub must fail method resolution with a {@code
-   * NoSuchMethodError} naming {@code setRange} (and nothing else). This
-   * proves the stub reaches exactly the frozen entry point; behavioral
-   * fill legs are owed once the coordinator integrates the RTS method.
+   * Behavioral probe through the integrated RTS entry (the
+   * not-yet-integrated NoSuchMethod premise retired at integration):
+   * the verified stub fills a NATIVE segment range, honors low-8-bit
+   * and zero-len rules, and refuses negative/overrun/pure shapes.
    */
   private static void linkageProbe(String tag, byte[] bytes) throws Throwable {
     MethodHandles.Lookup lookup = MethodHandles.lookup().defineHiddenClass(
         bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
     MethodHandle mh = lookup.findStatic(lookup.lookupClass(), "fill",
         MethodType.methodType(void.class, Object.class, long.class, long.class));
-    try {
-      mh.invokeExact((Object) Addr.pure(0), 8L, 0x41L);
-      throw new AssertionError(tag + "-entry-resolved");
-    } catch (NoSuchMethodError e) {
-      String msg = e.getMessage() == null ? "" : e.getMessage();
-      check(tag + "-names-frozen-entry", msg.contains("setRange"));
+    try (NativeSegment seg = new NativeSegment(16)) {
+      mh.invokeExact((Object) seg.addr(0), 16L, 0x41L);
+      boolean all = true;
+      for (int i = 0; i < 16; i++) {
+        all &= seg.getByte(i) == (byte) 0x41;
+      }
+      check(tag + "-fills-range", all);
+      mh.invokeExact((Object) seg.addr(4), 4L, 0x1ABL);
+      check(tag + "-low8", seg.getByte(4) == (byte) 0xAB && seg.getByte(3) == (byte) 0x41);
+      mh.invokeExact((Object) seg.addr(16), 0L, 0xFFL);
+      check(tag + "-zero-len-noop", seg.getByte(15) == (byte) 0x41);
+      expectFill(tag + "-neg-len", mh, seg.addr(0), -1L, 0L, IndexOutOfBoundsException.class);
+      expectFill(tag + "-overrun", mh, seg.addr(0), 17L, 0L, IndexOutOfBoundsException.class);
+      expectFill(tag + "-pure-refused", mh, Addr.pure(0), 8L, 0x41L, IllegalStateException.class);
     }
+  }
+
+  private static void expectFill(String name, MethodHandle mh, Object dst, long len, long value,
+      Class<? extends Throwable> type) throws Throwable {
+    try {
+      mh.invokeExact(dst, len, value);
+    } catch (Throwable t) {
+      check(name, type.isInstance(t));
+      return;
+    }
+    throw new AssertionError(name + ": admitted");
   }
 
   private static void familyMode() throws Throwable {

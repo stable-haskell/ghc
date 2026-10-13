@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 532. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 533. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -497,7 +497,7 @@ Rows: 765. Implemented: 532. CanFail: 112. can_fail_warning: 190. Target-defined
 | 488 | `copyAddrToAddr#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 489 | `copyAddrToAddrNonOverlapping#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 490 | `setByteArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 491 | `setAddrRange#` | `Addr#, Int#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 491 | `setAddrRange#` | `Addr#, Int#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 493 | `atomicWriteIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 494 | `casIntArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |

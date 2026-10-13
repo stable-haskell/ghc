@@ -397,6 +397,7 @@ remWord64#
 remWord8#
 resizeMutableByteArray#
 retry#
+setAddrRange#
 setByteArray#
 shrinkMutableByteArray#
 shrinkSmallMutableArray#

@@ -795,6 +795,9 @@ public final class Primops {
     // emitters on PrefetchFamily; ReadWriteEffect ordering is
     // structural. Lives under the current hand block per D13.
     registerPrefetchFamily();
+    // BULK setAddrRange# (Goal 0024 B1, F-N1-narrow): NATIVE-only range
+    // fill over Addr.setRange(JJ)V; fail-closed bounds, no fence.
+    registerBulkFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1906,5 +1909,13 @@ public final class Primops {
         List.of(Rep.UNLIFTED, Rep.VOID),
         List.of(Rep.VOID, Rep.INT, Rep.LIFTED),
         need(e, "finalizeWeak#")));
+  }
+
+  // Goal 0024 B1 (F-N1-narrow): setAddrRange# bulk fill over Addr.
+  private static void registerBulkFamily() {
+    Map<String, Emitter> e = new BulkFamily().emitters();
+    SPECS.put("setAddrRange#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "setAddrRange#")));
   }
 }

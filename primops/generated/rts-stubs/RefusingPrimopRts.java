@@ -69,7 +69,6 @@ public final class RefusingPrimopRts {
     s.add("copyAddrToByteArray#");
     s.add("copyAddrToAddr#");
     s.add("copyAddrToAddrNonOverlapping#");
-    s.add("setAddrRange#");
     s.add("atomicReadIntArray#");
     s.add("atomicWriteIntArray#");
     s.add("casIntArray#");
