@@ -1646,4 +1646,14 @@ ApStack accessors, caller f.next/stack/result publication,
 WeakHandler + 5 Specs, handshake running-fiber/TRACE, BLOCK
 pass entry + trigger drain, finalizer scheduling, hard-cap
 mapping, threshold tests, batch/handler roots, Hello link.
+Accessors landed (067ed424): 7 U-* methods + WeakAccessorsCheck
+16/16; adjacent WeakCheck 198, SelfCheck, StmCheck 224,
+BlackholeHello 14, RtsIface, AsyncCheck 110 all green. B files
+untouched (Root re-review undisturbed). C-phase2 (heavy) +
+word-g4prep (light) launched and running.
+Next actual milestone: Haskell weak live/dead-key + cycle + one
+action + repeat-finalize through Main --io (owner: coordinator;
+blocker: WeakHandler + 5 Specs + snapshot builder + BLOCK entry,
+then batch/handler roots); unchanged-205 Hello link/stdout follows
+the same chain (owner: coordinator; blocker: weak family link).
 UNCHANGED: criteria, oracles. No push.
