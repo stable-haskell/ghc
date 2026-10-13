@@ -2464,3 +2464,52 @@ primcalls, (c) differential-conformance criteria for backtrace output;
 other backend families. Evidence retained: /tmp/atomic-hello-own/
 compile.log, link.err.log, program.jar.building (+ extracted pjb/).
 UNCHANGED: criteria, oracles. No push.
+
+## P2b FPDECODE integrated 2026-10-13 (3 ops, 521->524; 8974106e+7b649f32+fd6d590e)
+
+Author bytes 9cb89016 (branch agent/grok/0024-fpdecode) verified
+byte-identical on all 8 paths (direct cherry-pick blocked by
+pre-existing staged tree state; checkout+commit instead, trailered).
+Result order verified against pinned primops.txt.pp:1273-1278
+(sign, man_high, man_low, exp); FLOAT/DOUBLE long-slot lanes match
+emitter lload use (EmitterSupport.loadFloat precedent).
+Coordinator wiring: 3 Specs (decodeDouble_2Int# (1,4,[DOUBLE],
+[INT,WORD,WORD,INT]); decodeDouble_Int64# (1,2,[DOUBLE],[INT64,INT]);
+decodeFloat_Int# (1,2,[FLOAT],[INT,INT])) + implemented-names/specs.
+tsv + regen (524 rows).
+GATES: check_primops PASS (524 exact, byte-identical regen); s2b 9/9
+via additive set extension (golden byte-exact; a mistaken --regen was
+immediately reverted, doctrine additive-only); A1 30/30;
+FpDecodeCheck family 278/278 + registered GREEN post-wiring.
+DIFFERENTIAL (heavy token held): native O0=66986912 O1=2e493761
+differ ONLY at indices 0/4 with stale-stack garbage (481040551416 vs
+4311650864; 481040565953 vs 481040564425) — FPEXACT-001 native-defect
+claim empirically confirmed, no tolerance invented. JVM O0==O1
+e151b2aa 160/160 zero failures; JVM/native exact 158/160 + reviewed
+pins 0->1, 4->-1; 3/3 survival both levels. OUTROOTs
+/tmp/fpdecode-diff-own + /tmp/fpdecode-jvm-own (+ run_all.sh).
+REG CASE (same batch): reg_cases/fpdecode.json accepted (double,
+float) with undef [0,4]; FpDecodeCheck --haskell mode (in-process
+link+run, pins asserted, exit 0 both levels, O0==O1); --list 19/19;
+narrow direct=pass (compiler-test jar rebuilt; heavy skips, no second
+heavy job). jstg2-validate + sandbox-exec owed environmentally
+(suite-wide). No push.
+
+## C7/D-STACK2 validated; atomics bound; JMM review + P8 queued 2026-10-13
+
+C7 CONTRACT.md (416 lines, /tmp/ka5-c7-excroots/) read complete.
+Verdict DESIGN/FREEZE OWED, NOT implementable on frozen interfaces;
+implementation belongs to Goal 0026 AC4; freeze F0-F6 owed; designs
+(A) conditional-recommended, (B) blocked, (C) rejected. No 0024
+writer. D-STACK2 DESIGN-2.md (242 lines, /tmp/ka5-dstack/) read
+complete: S0c + S1-S7 + gates G1/G2/G3 + Q-DSTACK-1..8 all
+governor-answerable; writers NOT ready until governor answers.
+Atomics prep rebound to Root-recomputed 3f10d1c4 (7686B, verified);
+required fresh JMM adversarial review dispatched (RO) and DELIVERED
+(/tmp/ka5-atomics-jmm/REPORT.md) — validation next, no decision yet.
+Stale managed terminal (GHC-48099 probe, zero live state) stopped
+per Root reconcile order. P8 catchSTM# DELIVERED (cbab993e, 13 new
+owned files, branch agent/grok/0024-catchstm) — queued for
+integration after P5/LunaArray/helpers/P7/P6/Luna16. Writers 0/6
+active (P8 terminal, JMM RO terminal); integration continues
+serially, one heavy at a time. No push.
