@@ -2547,3 +2547,28 @@ native + 4 febuild + 4 diff, undef null); both Checks gain --haskell
 modes (explicit throws, exit 0 all 4 jars); FAMILIES +ccs; --list
 20/20; narrow pass, heavy skips. jstg2-validate + sandbox-exec owed
 environmentally (suite-wide). No push.
+
+## JMM adversarial review VALIDATED 2026-10-13 (no writer; decision owed)
+
+REPORT.md (238 lines, /tmp/ka5-atomics-jmm/) read complete. Input
+integrity verified by reviewer (3f10d1c4 MATCH, 6 file hashes match,
+Temurin 25 pin confirmed, 13 atomics absent from emitters/claims).
+Verdicts: B1 NEEDS-DECISION (SC row writable for word/32/64 + 4 exact
+questions: SC-vs-acqrel, atomic-vs-plain RACY classification, narrow
+deferral, seed/N); B2 BLOCKED (split heap/direct + racy selector +
+non-atomic transitions; BA-L6 fails by construction; attacks
+A2.1-A2.5); B3 BLOCKED (bounds TOCTOU + realloc + mixed-width spec
+gap + unproven alignment; B3-Q1/Q2/Q3); B4 BLOCKED (no short VH
+CAS/RMW either rep, no pinned byte VH path; escapes E1 emulate/E2
+FFM/E3 bounded-unsupported each need proof+ADR); helper API
+NEEDS-DECISION (7 freeze questions). Prep's heap-led "possible
+subset" REJECTED as framed (B2/B3 block even that; heap-only+pinned-
+refusal needs likely-fatal bounded-unsupported ADR). Minimal litmus
+BA-L1/L2/L3/L5/L6/L7/L8/L9 + BA-S1/S2/S3/S4 delivered with harness
+discipline (hand-rolled, frozen seed, N>=1000, failing plants).
+Cheapest honest scope: B1 row + B2 redesign/UB-confinement + B3
+classifications first; narrow refused behind B4.
+RULING: no atomics writer dispatched. B2/B3/B4 need design decisions
+governor/ADR scope; B1 needs its 4 questions answered. Forwarded to
+Root as the decision input; INV-RTS-004 review obligation satisfied,
+decision explicitly NOT taken here. No push.
