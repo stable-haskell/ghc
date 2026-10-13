@@ -2572,3 +2572,59 @@ RULING: no atomics writer dispatched. B2/B3/B4 need design decisions
 governor/ADR scope; B1 needs its 4 questions answered. Forwarded to
 Root as the decision input; INV-RTS-004 review obligation satisfied,
 decision explicitly NOT taken here. No push.
+
+## F-N1-narrow RULED + Bulk/setAddrRange# contract frozen 2026-10-13
+
+Small technical ruling (no ceremony; F-B1/F-E1/F-L1 already ruled):
+setAddrRange# (T492, Hello 6) needs only the entry shape. RULED:
+`public void Addr.setRange(long len, long byteValue)` (instance; dst
+is the receiver, offset inside per C3 bulk note). NATIVE-only
+(PURE/STATIC refuse, Addr.java:247-260 precedent); len<0 ->
+IndexOutOfBounds (F-B1); token+len overflow-checked; base must be
+in-span-or-end-exact even for len==0 (fail-closed, setRange mirror);
+fill byte = low 8 bits (C unsigned-char conversion); FFM span faults
+surface as IndexOutOfBounds (Addr.java:281-293 precedent); no
+keepAlive fence (F-L1). Method descriptor frozen:
+`ghcjvm/rts/Addr.setRange(JJ)V` (Addr Loader-allowlisted; no Loader
+change). Spec (coordinator): setAddrRange# (4,1,[ADDR,INT,INT,VOID],
+[VOID]); no poly; no control effect; parks false. Claim:
+SetAddrRangeOp {false,false,false} in NEW bulk.json. Emitter (NEW
+BulkFamily): aload+lload+lload+invokevirtual. Copy-row F-N1-broad +
+F-O1/F-O2 + cross-owner rule stay owed (bulk6 prep incoming; not
+duplicated here). RTS method implemented inline by coordinator with
+the F-N2 batch (Addr.java collision otherwise); compiler slice is a
+disjoint NEW-files-only writer (BulkFamily/bulk.json/BulkFillCheck/
+fixtures/bulk/; family exec stubs mirror P6/P7 precedent for the
+not-yet-integrated RTS entry; registered mode is the failing-first
+red). No push.
+
+## Q4-YES explicit recommendation + minmax4 transfer manifest 2026-10-13
+
+Q4 is unanswered (correction 0cd0e21a: the conditional Governor YES
+was a QUESTION). RECOMMENDATION (explicit, technical): YES — adopt
+P1-P5 + JVM facet as the minmax target contract. Grounds: (1) vendor
+explicitly unspecified for equal/NaN operands (txt.pp:1133-1148,
+1315-1330); (2) native backends already disagree with each other
+(x86-MINSD 2nd-operand vs ARM-FMIN -0/+0; ARM non-NaN vs JVM NaN) —
+no single native behavior exists to match; (3) JVM Math.min/max is
+IEEE 754-2019 minimum/maximum, a conformant selection; (4) P1/P4/P5
+retain exact raw-bit comparisons (no tolerance); P2 predicate-only
+is vendor-licensed observation, not laundering; P3 JVM-facet exact
+in family mode, observation-only in Haskell mode; (5) no native
+claim waived (all native observations + x86/ARM differences
+retained). Precedent: FPEXACT-001 narrow target pin. Recording YES
+(or an alternative explicit rule) is the governor's one-word
+signature; selection policy stays unfrozen for dispatch until then
+(genuine hold, preserved).
+TRANSFER (prepped, launches on YES): source is the active 7-op
+author WT `.muse/worktrees/subagent-v2-01a112d4-...-01a13301-ef0b-7712-b896-349e4a08fdc4`
+@60b1346b (verified HEAD + hashes 20c24b9c/c1e07dba; no staged
+diff): MinMaxDecodeFamily.java + MinMaxDecodeCheck.java (4 min/max
++ 3 decodes) + fixtures/minmax-decode/ + FpExactSlice.hs
+(e7a8a841, matches /tmp oracle) + NativeMain. SPLIT RULE (P2b
+already owns the 3 decodes in Double/FloatFamily): transfer ONLY
+the min/max-4 emitters + claims + checks + fixtures; decode rows
+stay P2b-owned (no duplicate claims/specs). Writer owns the
+mechanical split + NEW-file placement; numeric author stays owner
+through acceptance fixes; coordinator owns Spec/registration/
+counts/differential. No push.
