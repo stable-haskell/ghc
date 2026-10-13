@@ -151,6 +151,9 @@ final class Codegen {
   static final MethodTypeDesc MT_APPLY_REF =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
   static final MethodTypeDesc MT_APPLY_VOID = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
+  static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
+  static final MethodTypeDesc MT_QUEUE2_VOID_APPLY =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_int);
   static final MethodTypeDesc MT_APPLY_FRAME_VOID = MethodTypeDesc.of(CD_INFO);
   static final MethodTypeDesc MT_CAF_PUT =
       MethodTypeDesc.of(CD_Object, CD_String, CD_Object);
@@ -1858,6 +1861,23 @@ final class Codegen {
       }
     }
     if (passing.isEmpty()) {
+      // Q2 (S2 flips th; ka10 $fMonadIO1/$wrunFinalizerBatch): exact unknown
+      // single-VOID — one zero-width actual against a function-valued ref
+      // local — lowers through Queue2VoidApply.applyVoids with voids=1
+      // (exact-one-VOID contract; the helper faults on anything else before
+      // any mutation). Return frame first (tail no-op), then the helper
+      // call; the status propagates. Two-or-more all-void actuals, and a
+      // non-ref target, keep the owned refusal.
+      if (args.size() == 1 && target.ref()) {
+        pushReturnFrameIfNeeded(k, m);
+        CodeBuilder cb = m.cb;
+        cb.aload(1);
+        load(target, cb);
+        cb.ldc(1);
+        cb.invokestatic(CD_QUEUE2_VOID_APPLY, "applyVoids", MT_QUEUE2_VOID_APPLY);
+        cb.ireturn();
+        return;
+      }
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
     }
     if (passing.size() != args.size()) {

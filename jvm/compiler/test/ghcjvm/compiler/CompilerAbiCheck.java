@@ -2683,16 +2683,18 @@ public final class CompilerAbiCheck {
    * S1 void-arity compiler proofs (ADR 0018 §5): the {@code ek} admitted
    * control (known saturated call with a trailing void actual — the native
    * -O0 shape per VD-4b — runs 7) and the kept end-to-end refusals for
-   * {@code th}/{@code thb} (unknown all-void apply, the {@code runThunk}
-   * body shape) and {@code pu}/{@code gu}/{@code mv} (unknown mixed void
-   * apply, the {@code fident}-completion shape). Fixture
+   * {@code pu}/{@code gu}/{@code mv} (unknown mixed void apply, the
+   * {@code fident}-completion shape). Fixture
    * {@code fixtures/failclosed/FVoidKeep.jstg.json} plus
    * {@code FCallee.jstg.json} for the unknown {@code f}; the lane
    * stand-ins ({@code k}, {@code p}) pin the refusal site, not the
-   * probe's payload. S2 flips {@code th}/{@code thb}; the single-void
-   * surplus migration flips {@code pu}/{@code gu} (known call, one
-   * zero-width surplus) and keeps {@code mv} (word plus void surplus)
-   * and {@code th} (all-void unknown apply) refused.
+   * probe's payload. S2 (Goal 0024 queue2) flips {@code th} (unknown
+   * exact single-void apply, the {@code runThunk} body shape) to
+   * admitted through {@code Queue2VoidApply}; the single-void surplus
+   * migration flips {@code pu}/{@code gu} (known call, one zero-width
+   * surplus) and keeps {@code mv} (word plus void surplus) refused.
+   * Multi all-void unknown apply keeps the owned refusal (Queue2VoidCheck
+   * {@code entryTwo} pins it).
    */
   private static void s1VoidArityProofs() {
     try {
@@ -2724,13 +2726,14 @@ public final class CompilerAbiCheck {
       checkLinkRefused(jarFiles, "FVoidKeep", "mvE", 1,
           List.of("int"), List.of("int"),
           "is not lowered (void arity, ADR pending)", "S1-VK: mvE link refused");
-      check("S1-VK: thE keeps the all-void unknown-apply refusal",
-          manifest.contains("\"name\":\"thE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
-              && manifest.contains("unknown apply passes only zero-width arguments"),
+      check("S1-VK: no all-void unknown-apply refusal remains for thE",
+          !manifest.contains("\"name\":\"thE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\""),
           manifest);
-      checkLinkRefused(jarFiles, "FVoidKeep", "thE", 1,
-          List.of("lifted"), List.of("lifted"),
-          "unknown apply passes only zero-width arguments", "S1-VK: thE link refused");
+      check("S1-VK: thE migrates to admitted (S2 unknown single-void)",
+          manifest.contains("\"name\":\"thE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+          manifest);
+      Info thLink = new Linker(jarFiles).link("FVoidKeep", "thE", 1, List.of("lifted"), List.of("lifted"));
+      check("S1-VK: thE links", thLink != null, "");
     } catch (Throwable t) {
       check("S1-VK: void-arity compiler proofs", false, t.toString());
     }
@@ -2756,6 +2759,7 @@ public final class CompilerAbiCheck {
     expected.put("FVoidKeep.ek", new int[] {1, 1});
     expected.put("FVoidKeep.puE", new int[] {1, 1});
     expected.put("FVoidKeep.guE", new int[] {1, 1});
+    expected.put("FVoidKeep.thE", new int[] {1, 1});
     try {
       Map<String, byte[]> jarFiles =
           compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "cs1-10-");

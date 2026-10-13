@@ -809,6 +809,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # through the dedicated foreign/label path (Admission.libdwDisabled
         # + Codegen.emitLibdw/loadLibdwLabel + CompilerAbiCheck libdw rows),
         # never through this golden. Exact explicit allowlist.
+        # F1 profile-ID accounting: the five Reader profile-boundary
+        # fixtures (each/both/wrong-type), refused at Reader intake
+        # before any call/label admission (Reader SUPPORTED_PROFILE +
+        # CompilerAbiCheck refuseProfile rows), never through this
+        # golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -850,7 +855,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "libdw-disabled/LibdwOk.jstg.json",
             "libdw-disabled/LibdwResult.jstg.json",
             "libdw-disabled/LibdwSafe.jstg.json",
-            "libdw-disabled/LibdwUnknownLabel.jstg.json"})
+            "libdw-disabled/LibdwUnknownLabel.jstg.json",
+            "libdw-disabled/LibdwProfileId.jstg.json",
+            "libdw-disabled/LibdwSourceProfile.jstg.json",
+            "libdw-disabled/LibdwProfilesBoth.jstg.json",
+            "libdw-disabled/LibdwProfileIdType.jstg.json",
+            "libdw-disabled/LibdwSourceProfileType.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

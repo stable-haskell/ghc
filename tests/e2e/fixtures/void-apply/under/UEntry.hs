@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
--- HELLO-VOID-APPLY under negative fixture entry: entry n = 44 + n (native).
--- The void PAP flows through the NOINLINE finish barrier; the JVM backend
--- refuses the local void completion inside finish (S2 scope).
+-- HELLO-VOID-APPLY under fixture entry: entry n = 44 + n (native).
+-- The void PAP flows through the NOINLINE finish barrier; void-arg S2
+-- (Goal 0024 queue2) admits the local void completion inside finish.
 {-# LANGUAGE MagicHash, NoImplicitPrelude #-}
 module UEntry (entry) where
 import GHC.Exts

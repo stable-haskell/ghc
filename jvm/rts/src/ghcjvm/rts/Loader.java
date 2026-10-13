@@ -85,7 +85,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StableTable",
       "ghcjvm/rts/StackClone",
       "ghcjvm/rts/StackClone$Snapshot",
-      "ghcjvm/rts/StackClone$CloneFailedException");
+      "ghcjvm/rts/StackClone$CloneFailedException",
+      "ghcjvm/rts/Queue2VoidApply");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

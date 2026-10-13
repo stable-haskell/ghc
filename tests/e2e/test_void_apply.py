@@ -8,13 +8,15 @@ only (``StgApp thunk [token]``, exactly one zero-width actual) in
 ``Admission.thunkCallArgs`` and lowers it through ``Apply.applyVoid`` (ADR
 0018, batch-4 S1) on the top-level-THUNK codegen path.
 
-Scoping (deliberate, not incidental): the lowering lives on the THUNK-target
-branch only. A LOCAL unknown applied to a single void (``thE``: ``th void#``)
-keeps refusing with ``unknown apply passes only zero-width arguments`` --
-S1-VK pins that refusal and void-arg S2 owns the flip, so ``genericApply``
-itself is untouched. Admission and codegen still agree exactly: admit
-(single zero-width actual of a top-level THUNK) iff the THUNK branch lowers
-(``zeroWidthArg`` on that same actual).
+Scoping (deliberate, not incidental): the CT-1 lowering lives on the
+THUNK-target branch. Void-arg S2 (Goal 0024 queue2) additionally admits
+a LOCAL unknown applied to exactly one void (``thE``: ``th void#``) in
+``genericApply`` through ``Queue2VoidApply`` (exact-one-VOID contract);
+S1-VK pins the admission and Queue2VoidCheck pins execution plus the
+kept multi-void refusal. Admission and codegen still agree exactly on
+the THUNK branch: admit (single zero-width actual of a top-level
+THUNK) iff the THUNK branch lowers (``zeroWidthArg`` on that same
+actual); unknown applies stay admission-open with fail-closed codegen.
 
 - VoidApplyShapePremises: the repros are non-vacuous -- the exported JSTG
   really holds the pinned call sites at both levels, so a GREEN cannot come
@@ -29,10 +31,14 @@ itself is untouched. Admission and codegen still agree exactly: admit
   an unboxed argument), refarg (CT-4 reference args: void PAP completed
   locally with a lifted Box), throw (raising CAF under catch#, twice),
   pap (HVA-3: the CAF VALUE is a PAP with a captured Int#, called twice
-  non-tail plus a second PAP-valued CAF; 130 at both levels).
-  CT-4 under-saturation is the `under` negative: a void PAP completed by
-  a local void application cannot link until void-arg S2, so the refusal
-  (+ native value) is the test.
+  non-tail plus a second PAP-valued CAF; 130 at both levels),
+  under (CT-4 under-saturation: a void PAP completed by a local void
+  application inside the NOINLINE finish barrier; S2 admits it).
+- VoidApplyNegatives: multi-void (two tokens) and mixed void+reference
+  still refuse loudly. Non-vacuity: each program runs natively to the
+  committed NATIVE bytes, so the backend refuses a well-typed program
+  with a definite value, and the refusal (not a silent miscompile or a
+  crash) is asserted.
 - HVA-3 pap premises: PLib.getP/getQ really evaluate to PAPs with the
   captured literals (f 3#, g 1#) at both levels, so the void step runs
   Pap.applyVoid on a non-empty PAP. Level split: at -O0 the getP call
@@ -40,11 +46,6 @@ itself is untouched. Admission and codegen still agree exactly: admit
   (two dynamic enters; the second sees the evaluated CAF); at -O1 GHC
   floats the getP call to the lvl CAF and the getQ call to entry1, and
   addP reads lvl twice.
-- VoidApplyNegatives: multi-void (two tokens), mixed void+reference, and
-  under-saturated (local void completion of the PAP, the S2 gap) still
-  refuse loudly. Non-vacuity: each program runs natively to the committed
-  NATIVE bytes, so the backend refuses a well-typed program with a definite
-  value, and the refusal (not a silent miscompile or a crash) is asserted.
 
 Residual (CT-4, recorded, not implemented): a CAF black-holed by another
 fiber while a void call is in flight stays open -- the path is the same
@@ -86,8 +87,8 @@ CASES = {
     "mixed": ("MEntry.entry", ["MLib.hs", "MEntry.hs"]),
     "under": ("UEntry.entry", ["ULib.hs", "UEntry.hs"]),
 }
-POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw", "pap")
-NEGATIVES = ("multi", "mixed", "under")
+POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw", "pap", "under")
+NEGATIVES = ("multi", "mixed")
 
 # case -> (thunk module, thunk name) for the pinned single-void THUNK call.
 SINGLE_VOID_TARGET = {
@@ -474,7 +475,10 @@ class VoidApplyShapePremises(unittest.TestCase):
                          if s[0] == "THUNK" and s[1] == "MLib" and s[2] == "getM"
                          and s[3] == 2 and s[4][0] in TOKENS and s[4][1].startswith("L:")]
                 self.assertTrue(mixed, f"no StgApp getM [token, ref] at {level}:\n{shapes}")
-                shapes = app_shapes(export_jstg(work, "under", level))
+    def test_under_exports_top_call_and_local_void_completion(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                shapes = app_shapes(export_jstg(Path(tmp), "under", level))
                 top = single_void_thunk_calls(shapes, "ULib", "getU")
                 self.assertTrue(top, f"no StgApp ULib.getU [token] at {level}:\n{shapes}")
                 local = [s for s in shapes
@@ -544,6 +548,13 @@ class VoidApplyPositivePap(unittest.TestCase):
                 check_positive("pap", level, self)
 
 
+class VoidApplyPositiveUnder(unittest.TestCase):
+    def test_jvm_agrees_with_native_and_expected_at_both_levels(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                check_positive("under", level, self)
+
+
 class VoidApplyNegatives(unittest.TestCase):
     def test_multi_and_mixed_void_shapes_refuse_loudly(self) -> None:
         for case in ("multi", "mixed"):
@@ -554,18 +565,6 @@ class VoidApplyNegatives(unittest.TestCase):
                     out = (b.stdout or "") + (b.stderr or "")
                     self.assertIn("call of thunk", out, f"refusal names no thunk call:\n{out}")
                     self.assertIn("zero-width", out, f"refusal names no void shape:\n{out}")
-
-    def test_under_saturated_local_completion_refuses_loudly(self) -> None:
-        for level in LEVELS:
-            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
-                b = jvm_build(Path(tmp), "under", level)
-                self.assertNotEqual(b.returncode, 0, "under linked; must refuse")
-                out = (b.stdout or "") + (b.stderr or "")
-                # Base refuses the top-level call in admission ("call of
-                # thunk"); the tip lowers it and refuses the local void
-                # completion in codegen ("unknown apply ..."). Both name
-                # the zero-width shape; the S2 flip owns the latter.
-                self.assertIn("zero-width", out, f"refusal names no void shape:\n{out}")
 
     def test_negative_programs_run_natively_to_the_committed_values(self) -> None:
         for case in NEGATIVES:

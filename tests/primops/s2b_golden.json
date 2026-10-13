@@ -506,8 +506,8 @@
     },
     "failclosed/FVoidKeep.jstg.json": {
       "entries": {
-        "hs/main/FVoidKeep.class": "4d04522b259964e6470715577c55c4d47f6697a66d19d26d6caa0b64b68137b5",
-        "hs/main/FVoidKeep.link.json": "fee3981b1f0634199be222efa7244efd7bc066c4917e002e134100e53cf2e540"
+        "hs/main/FVoidKeep.class": "40d49ad8042b41368ee5a2a66a5653052f6fb95715f748307a3117b9f907bd76",
+        "hs/main/FVoidKeep.link.json": "8115cbae69d383dd06e662933aeebb5e475604fbf3d1fc2006a17e2ded079d11"
       }
     },
     "failclosed/ZPrim.jstg.json": {

@@ -8,7 +8,9 @@ import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.Pap;
+import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Queue2VoidApply;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
@@ -20,16 +22,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Queue2-VOID focused check (Goal 0024, Lane A).
+ * Queue2-VOID focused check (Goal 0024, Lane A + S2 wiring).
  *
- * <p>Part 1 is failing-first: the sole-VOID unknown-apply shape (a local
- * function value applied to only zero-width actuals, the {@code $fMonadIO1} /
- * {@code $wrunFinalizerBatch} shape) reaches {@code Codegen.genericApply} and
- * is refused verbatim with {@code unknown apply passes only zero-width
- * arguments}. Each refusal asserts its own manifest row (Q2-R1). Part 2
- * exercises the new RTS helper {@link Queue2VoidApply} directly through the
- * dispatcher under the exact-one-VOID contract (Q2-R2): single-void success
- * over PAP, bare function, thunk, and formal-0 targets, plus invalid-count,
+ * <p>Part 1 is the S2 admission truth: the exact single-VOID unknown-apply
+ * shape (a local function value applied to one zero-width actual, the
+ * {@code $fMonadIO1} / {@code $wrunFinalizerBatch} shape) lowers through
+ * {@code Codegen.genericApply} into {@link Queue2VoidApply}; each verdict
+ * asserts its own manifest row (Q2-R1). Single-void entries admit, link,
+ * and execute end to end (tail local-void, tail global-void, and non-tail
+ * global-void legs); two-void entries keep the verbatim
+ * {@code unknown apply passes only zero-width arguments} refusal (Q2-R2
+ * contract). Part 2 exercises the RTS helper directly through the
+ * dispatcher under the exact-one-VOID contract: single-void success over
+ * PAP, bare function, thunk, and formal-0 targets, plus invalid-count,
  * fault, and no-partial-stack boundaries.
  */
 public final class Queue2VoidCheck {
@@ -41,8 +46,8 @@ public final class Queue2VoidCheck {
 
   public static void main(String[] args) throws Exception {
     Path work = Files.createTempDirectory("queue2-void-");
-    failingFirstInline(work);
-    failingFirstFixture();
+    admissionInline(work);
+    admissionFixture();
     helperSingle();
     helperMulti();
     helperThunk();
@@ -52,16 +57,18 @@ public final class Queue2VoidCheck {
     System.out.println("Queue2VoidCheck: " + checks + " checks passed");
   }
 
-  // ------------------------------------------------------- failing-first red
+  // ------------------------------------------------------- S2 admission truth
 
-  private static void failingFirstInline(Path work) throws Exception {
+  private static void admissionInline(Path work) throws Exception {
     Map<String, byte[]> local = Main.compile(List.of(writeDoc(work, inlineDoc("Q2Inline", 1))));
-    assertRefused(local, "Q2Inline", "entry", "inline local single-void unknown apply");
+    assertAdmitted(local, "Q2Inline", "entry", "inline local single-void unknown apply");
+    Info link = new Linker(local).link("Q2Inline", "entry", 2, List.of("lifted"), List.of("lifted"));
+    check("inline local single-void unknown apply links", link != null, "");
     Map<String, byte[]> two = Main.compile(List.of(writeDoc(work, inlineDoc("Q2Inline2", 2))));
     assertRefused(two, "Q2Inline2", "entry", "inline local two-void unknown apply");
   }
 
-  private static void failingFirstFixture() throws Exception {
+  private static void admissionFixture() throws Exception {
     Path src = Path.of("tests/primops/fixtures/queue2/QVoidSoleApp.jstg.json");
     if (!Files.isRegularFile(src)) {
       Path alt = Path.of("../tests/primops/fixtures/queue2/QVoidSoleApp.jstg.json");
@@ -76,12 +83,90 @@ public final class Queue2VoidCheck {
     Path copy = work.resolve(src.getFileName());
     Files.copy(src, copy);
     Map<String, byte[]> files = Main.compile(List.of(copy));
-    assertRefused(files, "QVoidSole", "entryLocal", "fixture local single-void unknown apply");
-    assertRefused(files, "QVoidSole", "entryGlobal", "fixture global single-void unknown apply (thE shape)");
+    // Tail, local void actual, bare-function target through the compiled path.
+    assertAdmitted(files, "QVoidSole", "entryLocal", "fixture local single-void unknown apply");
+    Info localLink = new Linker(files).link("QVoidSole", "entryLocal", 2, List.of("lifted"), List.of("lifted"));
+    check("fixture local single-void unknown apply links", localLink != null, "");
+    List<String> orderLocal = new ArrayList<>();
+    V1 vLocal = new V1(orderLocal);
+    Fiber fLocal = runLiftedEntry(localLink, vLocal.self, "fixture local single-void runs");
+    check("fixture local single-void returns the void result",
+        fLocal.r[0] == V1.SENTINEL, String.valueOf(fLocal.r[0]));
+    check("fixture local single-void runs the target once",
+        vLocal.calls == 1 && orderLocal.equals(List.of("v1")), "calls=" + vLocal.calls);
+    // Tail, global void# actual, PAP target through the compiled path.
+    assertAdmitted(files, "QVoidSole", "entryGlobal", "fixture global single-void unknown apply (thE shape)");
+    Info globalLink = new Linker(files).link("QVoidSole", "entryGlobal", 1, List.of("lifted"), List.of("lifted"));
+    check("fixture global single-void unknown apply links", globalLink != null, "");
+    List<String> orderGlobal = new ArrayList<>();
+    V1 vGlobal = new V1(orderGlobal);
+    Fiber fGlobal = runLiftedEntry(globalLink, Pap.ofFunction(vGlobal.self), "fixture global single-void runs");
+    check("fixture global single-void returns the void result",
+        fGlobal.r[0] == V1.SENTINEL, String.valueOf(fGlobal.r[0]));
+    check("fixture global single-void runs the target once",
+        vGlobal.calls == 1 && orderGlobal.equals(List.of("v1")), "calls=" + vGlobal.calls);
+    // Non-tail: return frame below the helper, literal continuation after.
+    assertAdmitted(files, "QVoidSole", "entryNonTail", "fixture non-tail single-void unknown apply");
+    Info ntLink = new Linker(files).link("QVoidSole", "entryNonTail", 1, List.of("lifted"), List.of("int"));
+    check("fixture non-tail single-void unknown apply links", ntLink != null, "");
+    List<String> orderNt = new ArrayList<>();
+    VCon vNt = new VCon(orderNt);
+    Fiber fNt = runLiftedEntry(ntLink, vNt.self, "fixture non-tail single-void runs");
+    check("fixture non-tail single-void resumes to 7", fNt.w[0] == 7, "w0=" + fNt.w[0]);
+    check("fixture non-tail single-void runs the target once",
+        vNt.calls == 1 && orderNt.equals(List.of("vcon")), "calls=" + vNt.calls);
+    // Two voids keep the owned refusal, at compile and at link.
     assertRefused(files, "QVoidSole", "entryTwo", "fixture local two-void unknown apply");
+    boolean refused = false;
+    String msg = "";
+    try {
+      new Linker(files).link("QVoidSole", "entryTwo", 1, List.of("lifted"), List.of("lifted"));
+    } catch (Linker.Refused r) {
+      refused = true;
+      msg = r.getMessage();
+    }
+    check("fixture local two-void unknown apply refuses the link",
+        refused && msg.contains(REFUSAL), msg);
+  }
+
+  private static void assertAdmitted(
+      Map<String, Object> row, String what, String binding) {
+    check(what + " admits " + binding,
+        "function".equals(row.get("kind")), Json.render(row));
+  }
+
+  private static void assertAdmitted(
+      Map<String, byte[]> files, String expectedModule, String binding, String what) throws Exception {
+    Map<String, Object> row = selectUnique(files, expectedModule, binding, what);
+    assertAdmitted(row, what, binding);
+  }
+
+  private static Fiber runLiftedEntry(Info entry, Object fn, String what) {
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check(what + " reserve", false, f.faultMessage());
+      return f;
+    }
+    f.pushInfo(Stop.frame(0, 1));
+    f.r[0] = fn;
+    f.next = entry;
+    int status = Dispatcher.run(f);
+    check(what + " DONE", status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
+    return f;
   }
 
   private static void assertRefused(
+      Map<String, byte[]> files, String expectedModule, String binding, String what) throws Exception {
+    Map<String, Object> row = selectUnique(files, expectedModule, binding, what);
+    check(what + " refuses " + binding,
+        "refused".equals(row.get("kind")), Json.render(row));
+    Object refusal = row.get("refusal");
+    check(what + " refusal is verbatim",
+        refusal instanceof String s && s.contains(REFUSAL), String.valueOf(refusal));
+  }
+
+  private static Map<String, Object> selectUnique(
       Map<String, byte[]> files, String expectedModule, String binding, String what) throws Exception {
     List<Map<String, Object>> matches = new ArrayList<>();
     List<String> rows = new ArrayList<>();
@@ -105,12 +190,7 @@ public final class Queue2VoidCheck {
     }
     check(what + " selects unique " + expectedModule + "." + binding,
         matches.size() == 1, "matches=" + matches.size() + " rows=" + rows);
-    Map<String, Object> row = matches.get(0);
-    check(what + " refuses " + binding,
-        "refused".equals(row.get("kind")), Json.render(row));
-    Object refusal = row.get("refusal");
-    check(what + " refusal is verbatim",
-        refusal instanceof String s && s.contains(REFUSAL), String.valueOf(refusal));
+    return matches.get(0);
   }
 
   private static Path writeDoc(Path work, Map<String, Object> doc) throws Exception {
@@ -429,6 +509,29 @@ public final class Queue2VoidCheck {
       calls++;
       order.add("v2");
       f.r[0] = SENTINEL;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class VCon extends Code {
+    private final List<String> order;
+    int calls;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "q2vcon", 0, 0, 1, 0, 0);
+
+    VCon(List<String> order) {
+      this.order = order;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      calls++;
+      order.add("vcon");
+      f.r[0] = con42();
       return Abi.RETURN;
     }
 
