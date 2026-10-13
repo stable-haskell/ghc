@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "WordAdd2Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordAddCOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordSubCOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "wordarithmetic",
+  "java_class": "WordArithmeticFamily",
+  "schema_version": 1
+}

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Long;
+
+import java.lang.classfile.CodeBuilder;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code wordarithmetic} family (Goal 0024 BASE continuation): unsigned
+ * {@code Word#} addition/subtraction with carry out, plus the two-word sum.
+ *
+ * <p>Pinned semantics ({@code primops/vendor/primops.txt.pp}): {@code addWordC#}
+ * and {@code subWordC#} return the truncated result first and the carry flag
+ * second; {@code plusWord2#} returns the high part (carry) first and the low
+ * part second. The carry is UNSIGNED: 1 iff the addition wrapped
+ * ({@code low < a} unsigned), and the borrow is 1 iff {@code a < b} unsigned.
+ * A signed-overflow test gives different answers (e.g. {@code (maxBound, 1)}
+ * carries without signed overflow; {@code (2^63 - 1, 1)} overflows signed
+ * without carry) and must not be substituted.
+ *
+ * <p>Claims: {@code primops/families/wordarithmetic.json}. Result slots must
+ * be distinct from argument slots, as with the sibling multi-result emitters
+ * ({@link IntFamily}).
+ */
+public final class WordArithmeticFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "wordarithmetic";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // addWordC#: (# low sum, carry #).
+    out.put("addWordC#", carryOp(false, 0, 1));
+    // subWordC#: (# low difference, borrow #).
+    out.put("subWordC#", carryOp(true, 0, 1));
+    // plusWord2#: (# high carry, low sum #); the wide add reverses result order.
+    out.put("plusWord2#", carryOp(false, 1, 0));
+    return Map.copyOf(out);
+  }
+
+  /**
+   * Unsigned add/sub with carry out. {@code low} and {@code carry} are indices
+   * into the emitter's result slots, so the wide add reuses this shape with
+   * the high carry stored first. The flag is exactly 0 or 1.
+   */
+  private static Primops.Emitter carryOp(boolean subtract, int low, int carry) {
+    return (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      if (subtract) {
+        cb.lsub();
+      } else {
+        cb.ladd();
+      }
+      cb.lstore(r[low]);
+      var one = cb.newLabel();
+      var done = cb.newLabel();
+      if (subtract) {
+        // Borrow iff a < b unsigned.
+        cb.lload(a[0]);
+        cb.lload(a[1]);
+      } else {
+        // Carry iff the truncated sum wrapped below its addend.
+        cb.lload(r[low]);
+        cb.lload(a[0]);
+      }
+      cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+      cb.iflt(one);
+      cb.lconst_0();
+      cb.goto_(done);
+      cb.labelBinding(one);
+      cb.lconst_1();
+      cb.labelBinding(done);
+      cb.lstore(r[carry]);
+    };
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}
