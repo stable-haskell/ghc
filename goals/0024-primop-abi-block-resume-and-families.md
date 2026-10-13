@@ -2706,3 +2706,37 @@ mode (native tuple parsed as oracle, reprinted byte-exact) is the
 durable ENTER-fault regression; FAMILIES +array; --list 21/21;
 narrow pass, heavy skips. jstg2-validate + sandbox-exec owed
 environmentally. No push.
+
+## D-STACK first-slice ADOPTED 2026-10-13 (report 6270377b; parallel walker/images)
+
+Root/Luna decision review (9988B, hash verified, read complete)
+ADOPTED as the working freeze. ADOPT corrections 1-6 (kind-only
+mapping fails: exact Info identities; APPLY=RET_SMALL with real arg
+bitmap, RET_FUN GC-only; MASK info-only; PROFILE!=ANN + no
+fabricated STM/Profile fields; pool via pinned-ByteArray bridge, no
+global strong snapshot map; Snapshot/Cursor tracer classification
+owed before weak/reachability claims) and Q1-Q8 resolutions (frozen
+(structAddr,structAddr+16) registry keyed by second; N=58 packed
+small + large floor(n/64)+1 span; RET_BCO/RET_FUN checked faults
+under tested never-emit; empty-registry tri-state; structured
+source/provenance + std UTF-8+NUL CString; F-A2 separate;
+lookupIPE real registry; whereFrom# off-path). REJECT: DESIGN/2
+sequential S1-S7; fabricated native fields; blanket emptyIPE from
+tick absence; G2 raw-frame parity (criterion stays display-output
+backtrace; differences reported, never normalized).
+FROZEN shared layout/carrier API (12 entries, exact descriptors +
+cursor/layout semantics per report §API; in-chunk advance keeps
+token; terminal/bottom rules; wrong-lane/offset faults; Stack-size
+honestly labeled virtual chunk words). OWNERSHIP: Root/Luna
+RESERVED walker+layout+smallbitmap (NEW StackDecodeCursor/Layout/
+Walk/SmallBitmap + NEW Checks; entries getStackFields,
+getStackClosure, getWord, getUnderflowFrameNextChunk,
+advanceStackFrameLocation, getSmallBitmap) in isolated Root/Luna
+WT. Coordinator dispatched the disjoint images writer (NEW
+StackDecodeBitmapPool/Itbl + NEW Checks; entries getInfoTableAddrs,
+getStackInfoTableAddr, getLargeBitmap; HSC size72/prov8/descriptor
+prov+8/CString 0/16/24/32/40/48/56; pool rule per correction 5).
+Coordinator keeps: StackDecode facade, Snapshot/tracer integration
+(correction 6, before any weak/reachability claim),
+Admission/Codegen/Loader, Spec/table/regen, Make, goal/ADR. IPE
+producer/materializer + F-A2 stay disjoint later owners. No push.
