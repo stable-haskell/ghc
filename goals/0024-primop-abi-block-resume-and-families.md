@@ -1028,4 +1028,14 @@ stderr capture, app-void accuracy). Small-first green: --list
 Runnable now: make regsuite-list/narrow/family/case/heavy (wired +
 tested in worktree; history commit follows pre-existing MM hunk
 landing, preserved exactly).
+Contract reviews landed: STACKCLONE-CONTRACT (0bc928b7: [VOID]->
+[UNLIFTED] cold clone, pinned Cmm/C sources, decoder explicitly
+out) -> stackclone-slice/60 dispatched (NEW StackClone RTS helper
++ probes 1-5 check + fixtures; Admission/Codegen/Fiber wiring
+stays coordinator-owned; dashboard paths excluded). DOUBLECONV
+PASS (29 exact + 4 NaN + 5 UNDEF; CLI exact-mode fix requested
+from author, no recapture; Root closes schema/sandbox after fix).
+Dashboard data/UI = Root's 2 isolated writers (paths
+scripts/project_dashboard/** + tests/dashboard/** reserved, no
+heavy). Writers: 59 + 60 + Muse + Root2 = 5 of 6; no heavy job.
 UNCHANGED: criteria, oracles. No push.
