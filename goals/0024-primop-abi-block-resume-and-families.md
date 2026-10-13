@@ -2356,6 +2356,28 @@ d743fcef 33/33 (closed unary entry, manual pipeline); 16/16 survival
 both levels. OUTROOTs /tmp/prefetch-diff-own + /tmp/prefetch-jvm-own.
 Owed environmentally: jstg2-validate + sandbox-exec (R-precedent).
 
+## P4 RAISE integrated 2026-10-13 (3 ops, 518->521; 9985cadc)
+
+Author commit a43a2567 (17 files) hash-verified against Root prep
+bindings (ExceptionFamily 1b38f0e3, RtsExceptions 8d65a760, TopHandler
+7d416929). Prep docs read (correction first; hashes verified).
+Corrections applied: RaiseFloat ScopedTypeVariables pragma; RtsExceptions
+3x + RaiseHeldCatch fault-claim narrowed (no unconditional fault;
+tag-1 may select; typed elimination HELD XU-D5); fixture + entry
+(# #) -> void# spelling (former never parsed). Coordinator wiring:
+3 Specs(1,1,[VOID],[LIFTED]) + isControlEffect + resultRepPoly arms;
+counts 521/521; regen; s2b sets; spec_gen (# #)->VOID lane fix (trio
+are the only unit-arg rows; zero effect on 518 existing rows).
+GATES: check_primops PASS, s2b 9/9, A1 30/30, RaiseCheck 29/29.
+DIFFERENTIAL (heavy held): 10-arm caught corpus native O0==O1
+0e933df9; JVM O0==O1==native 10/10; uncaught exit=1 + identical
+type-line/Show text (only progname prefix differs: jar name vs
+argv[0], launcher artifact); 3/3 survival both levels. STAGED
+SUBSET (no overclaim): catch#/seq/uncaught pinned; typed catch/
+fromException NOT claimed (C7 owns design; AC4 not accepted).
+OUTROOTs /tmp/raise-diff-own + /tmp/raise-jvm-own. Owed
+environmentally: jstg2-validate + sandbox-exec.
+
 ## Hello stack-observability diagnosis 2026-10-13 (BUILD-frozen; no criteria change)
 
 EXACT PATH (16 bindings, BFS over program.jar.building manifest refs from
