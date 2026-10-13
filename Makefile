@@ -15,7 +15,7 @@ export BUILD_ROOT
   array-mutation-check \
   rts-wait-litmus check-rts-conc w1.1-r3-evidence \
   w1.1-r3-mutation-check \
-  rts-test-build rts-test-build-fast rts-contents-check jstg-build jstg-test \
+  rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
   check-rts check-compiler check-jstg check-frontend check-infra check-records \
@@ -222,9 +222,6 @@ check-jstg: gate-jstg ## Alias
 check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
 check-compiler: compiler-build compiler-test ## Compiler module gate
-
-rts-contents-check: rts-test-build ## Run ContentsCheck pinned-contents bridge harness (Goal 0024)
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ContentsCheck
 
 ready: spikes-build-check check-report conformance-mutation-check class-size-mutation-check sdr-mutation-check manifest-fresh-check review-status resources ## Scaffold + spike gates + mutants (no-fail-fast report; CM builds jars)
 	@echo "ready: scaffold gates and spike gates passed"

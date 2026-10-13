@@ -69,6 +69,17 @@ public final class Reader {
 
   private static final Set<String> PROFILE_KEYS = Set.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
 
+  /**
+   * F1 (Goal 0024): the fixed supported target/source profile pair. Both
+   * {@code profile_id} and {@code source_profile} must equal this; unknown
+   * names refuse under V2.6 before any call/label admission. Source of truth
+   * is {@code profiles/initial-profile.json}; the producer emits these IDs
+   * from {@code frontend/src/GhcJvm/Frontend/Export.hs}. A future enabled
+   * target variant needs a distinguishable versioned profile and admission
+   * contract, not a silent second value here.
+   */
+  private static final String SUPPORTED_PROFILE = "stable-ghc-9.14";
+
   private static final Set<String> TICK_KINDS = Set.of("prof", "hpc", "breakpoint", "source");
   private static final Set<String> CONV = Set.of("ccall", "capi", "stdcall", "prim", "javascript");
   private static final Set<String> SAFETY = Set.of("safe", "interruptible", "unsafe");
@@ -101,6 +112,13 @@ public final class Reader {
     if (!("jstg-" + version).equals(get(profile, "jstg_abi", "profile"))
         || !"jvm64".equals(get(profile, "machine_model", "profile"))
         || num(get(profile, "word_bits", "profile"), "word_bits") != 64) {
+      throw new Refused("V2.6: this compiler was not built for profile " + Json.render(profile));
+    }
+    // F1: the identifiers are values, not decoration. Wrong JSON types refuse
+    // with the typed str diagnostic; unknown names refuse under V2.6.
+    String profileId = str(get(profile, "profile_id", "profile"), "profile_id");
+    String sourceProfile = str(get(profile, "source_profile", "profile"), "source_profile");
+    if (!SUPPORTED_PROFILE.equals(profileId) || !SUPPORTED_PROFILE.equals(sourceProfile)) {
       throw new Refused("V2.6: this compiler was not built for profile " + Json.render(profile));
     }
     Map<String, Object> module = obj(get(top, "module", "document"), "module");

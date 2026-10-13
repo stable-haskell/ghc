@@ -20,6 +20,10 @@
     "registry_reset_in_tests": {
       "kind": "lifecycle",
       "behavior": "a registry reset between links in tests"
+    },
+    "libdw_disabled": {
+      "kind": "feature",
+      "behavior": "Fixed disabled target (Goal 0024, ADR 0015 v5): this pure JVM target implements no libdw capability. The six v5 rows lower to ghcjvm.rts.LibdwDisabled (NULL take/backtrace, no-op clear, C-int 1 lookup, two non-NULL token addresses); no libdw-enabled target profile exists or is supported, and unknown named profiles are refused at Reader intake (V2.6). The separately built native producer's libdw YES/NO setting is not this target's setting."
     }
   },
   "rts_abi": "ghc-jvm-rts-0.3-draft",

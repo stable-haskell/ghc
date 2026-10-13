@@ -2609,6 +2609,36 @@ public final class CompilerAbiCheck {
     refuseLink("LibdwResult.jstg.json", "LibdwResult", "foreign operation libdwPoolTake", "libdw: non-addr result");
     refuseLink("LibdwDataLabel.jstg.json", "LibdwDataLabel", "literal label is not supported", "libdw: data label");
     refuseLink("LibdwUnknownLabel.jstg.json", "LibdwUnknownLabel", "literal label is not supported", "libdw: unknown label");
+    // F1 (Root LIBDW-SHARED-DELTA review): unknown profile identifiers stay
+    // refused at Reader intake, before call/label admission. Mutate each ID,
+    // both, and the JSON type of each; the LibdwOk positive above is retained.
+    refuseProfile("LibdwProfileId.jstg.json", "V2.6", "libdw: profile_id");
+    refuseProfile("LibdwSourceProfile.jstg.json", "V2.6", "libdw: source_profile");
+    refuseProfile("LibdwProfilesBoth.jstg.json", "V2.6", "libdw: profiles both");
+    refuseProfile("LibdwProfileIdType.jstg.json", "profile_id: expected a string", "libdw: profile_id type");
+    refuseProfile("LibdwSourceProfileType.jstg.json", "source_profile: expected a string", "libdw: source_profile type");
+  }
+
+  /** F1: the fixture must refuse at {@link Reader} intake with the needle in the message. */
+  private static void refuseProfile(String fixture, String needle, String label) {
+    try {
+      Path src = anyFixture(fixture);
+      if (src == null) {
+        check(label + " fixture", false, fixture);
+        return;
+      }
+      boolean refused = false;
+      String msg = "";
+      try {
+        Reader.read(Files.readAllBytes(src));
+      } catch (Json.Refused r) {
+        refused = true;
+        msg = r.getMessage();
+      }
+      check(label + " refuses at Reader intake", refused && msg.contains(needle), msg);
+    } catch (Throwable t) {
+      check(label, false, t.toString());
+    }
   }
 
   /**

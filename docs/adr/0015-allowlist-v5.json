@@ -15,7 +15,7 @@
       "isatty on a std fd closed before exec (DV4-1): target-defined, the JVM reuses the freed descriptor at startup (observed: lib/modules, a regular file), so isatty answers 0 with ENOTTY where raw C answers 0 with EBADF; write on the closed fd answers -1/EBADF like C, pinned by the stderr-closed-before-exec test and the evidence quotes"
     ],
     "libdw": {
-      "capability": "disabled-only (USE_LIBDW=0): the six rows below exactly; enabled/unknown profiles out of profile, refused",
+      "capability": "fixed disabled target (USE_LIBDW=0): the six rows below exactly; no libdw-enabled target profile exists or is supported; unknown named profiles are refused at Reader intake (V2.6)",
       "oracle_evidence": "ghc --info libdw=NO; USE_LIBDW=0; DB-selected archive disabled bodies Libdw.c:64-136, LibdwPool.c:25-66; native O0/O1 8f27133a (Root sandbox 9afdc263); helper Root review PASS 98772169",
       "non_goals": "no generic dynamic calls; no data-label admission; no invented backtraces; no elfutils; no native RTS load"
     }
