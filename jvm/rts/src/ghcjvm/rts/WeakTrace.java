@@ -1,0 +1,932 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+
+/**
+ * Haskell semantic-reachability pass with weak-pointer deaths.
+ *
+ * <p>Fixed-point port of the two spike passes: the key-conditioned
+ * value-plus-finalizer iteration with deferred clear
+ * ({@code SemanticPass}: a weak's value and finalizer are traced only while
+ * its key is marked, and clearing runs only against the final mark set), and
+ * the joint wait/weak iteration ({@code DeadlockPass}: wait edges and weak
+ * activation iterate together until neither marks anything new). There is no
+ * defect framework and no permanent all-object registry: the pass walks from
+ * the frozen {@link RootSnapshot} over identity visitors under a per-pass
+ * resource {@link Budget} (edge, queue, object, and wall bounds frozen from
+ * the snapshot and the JVM heap, each checked before the transition it
+ * guards). Fixed-point rounds are reported as an observation, never refused
+ * (ADR 0019 §3).
+ *
+ * <p>Entry is allowed only at a dispatcher {@link Abi#BLOCK} boundary with a
+ * resume point: {@link #runPass} requires a {@link FiberState#BLOCKED} fiber
+ * whose {@code next} is a resume descriptor (RC-2) and refuses anything else
+ * loudly. The coordinator wires the call and supplies a snapshot whose fibers
+ * all sit at semantic safe points.
+ *
+ * <p>Reachability rules:
+ * <ul>
+ *   <li>Typed semantic roots: fiber live registers and live stack slots,
+ *       resume copies, delivery exceptions, stable-pointer referents, CAF
+ *       cells, statics, RTS roots, inbox delivery exceptions, inbox
+ *       target/sender fibers, in-flight handoff slots, S-6 ThreadId-kept
+ *       fibers, and the native table. Payload edges are typed per closure
+ *       ({@code Con} shapes, {@code Pap} refs, {@code MutVar}/{@code HsArray}/
+ *       {@code TVar} contents, {@code MVar} full value, {@code FrameSnap}
+ *       refs, {@code HsException} payloads, raise closures, stable-pointer
+ *       referents, native {@code Addr} backing). Valid absent edges (nullable
+ *       cells/slots, {@code STM_RETRY} with a null payload) are skipped; a
+ *       null in a required reference position aborts explicitly (M3).
+ *   <li>{@code INDIRECTION} thunks are followed, never entered: the published
+ *       payload is traced strongly. Unevaluated and blackholed thunks carry
+ *       environments this pass cannot read (U-THUNK-ENV), so they abort the
+ *       pass instead of guessing. Weak-key liveness is canonical through
+ *       settled chains: a settled-thunk key is live when any payload along
+ *       its chain is marked.
+ *   <li>{@code Weak} wrappers are leaves in the value trace (their fields are
+ *       never strong edges) and death candidates in the weak iteration. The
+ *       canonical {@link Weak#DUMMY} sentinel is a recognized leaf: a valid
+ *       dead-deref pass never aborts on it.
+ *   <li>Leaves are exact shapes with field validation (H6-field): {@code
+ *       Info}/{@code Code} validate captures (any unclassified guest capture
+ *       aborts before deaths), JDK value types and exact no-ref shapes stay
+ *       leaves, and administrative captures ({@code Fiber}, {@code WaitEdge},
+ *       {@code Message}, scheduler/capability bookkeeping, stable names, and
+ *       siblings) abort explicitly instead of silently dropping edges.
+ *       {@code ADMIN_ONLY} storage is never traced and never confers liveness.
+ *       Sparks are weak: recorded in the snapshot, never marked.
+ *   <li>Anything else fails closed: unknown or unsupported values abort the
+ *       pass with zero deaths and no clears.
+ * </ul>
+ *
+ * <p>Deaths are claimed with the single-winner {@code LIVE -> DEAD} CAS after
+ * the fixed point completes (deferred clear). Each death freezes its triple
+ * and C backing into an immutable {@link Death} delivery root before the
+ * registry release, clears the holder fields at this safe point, and runs its
+ * C finalizers synchronously newest-first; the coordinator schedules each
+ * death's Haskell action on an RTS fiber. An abort or a budget breach
+ * performs zero deaths and clears nothing.
+ */
+public final class WeakTrace {
+  /**
+   * Per-pass resource budget, frozen before the first transition. Every bound
+   * is checked <em>before</em> the transition it guards: the wall deadline
+   * before every root, dequeue, edge, and round; the edge and queue bounds
+   * before every enqueue; the object bound before every mark. A breach aborts
+   * the pass with zero deaths.
+   *
+   * <p>Provenance (owner interim; ADR 0019 reserves the authoritative freeze
+   * for the native capture under Goal 0027): {@link #deriveBudget} measures
+   * this pass's own root slots plus registry candidates as the floor and
+   * scales the headroom from {@link Runtime#maxMemory} (the test envelope is
+   * {@code -Xmx1g}), so no fixed spike count survives here.
+   */
+  public static final class Budget {
+    /** Distinct marked objects allowed. */
+    public final long maxObjects;
+    /**
+     * Edge-enqueue attempts allowed. Duplicate edges count: they cost trace
+     * time even when they skip the queue.
+     */
+    public final long maxEdges;
+    /** Queued-but-unprocessed references allowed. */
+    public final int maxQueue;
+    /** {@link System#nanoTime} deadline for the pass. */
+    public final long deadlineNanos;
+
+    public Budget(long maxObjects, long maxEdges, int maxQueue, long deadlineNanos) {
+      if (maxObjects < 0 || maxEdges < 0 || maxQueue < 0) {
+        throw new IllegalArgumentException("negative pass budget");
+      }
+      this.maxObjects = maxObjects;
+      this.maxEdges = maxEdges;
+      this.maxQueue = maxQueue;
+      this.deadlineNanos = deadlineNanos;
+    }
+  }
+
+  /** Mutable per-pass ledger against a frozen {@link Budget}. */
+  private static final class Ledger {
+    private final Budget budget;
+    private long edges;
+
+    Ledger(Budget budget) {
+      this.budget = budget;
+    }
+
+    void beforeRoot() {
+      checkWall();
+    }
+
+    void beforeRound() {
+      checkWall();
+    }
+
+    void beforeDequeue() {
+      checkWall();
+    }
+
+    void beforeMark(int markedSize) {
+      checkWall();
+      if ((long) markedSize >= budget.maxObjects) {
+        throw new UnsupportedRootException("mark budget " + budget.maxObjects + " exceeded");
+      }
+    }
+
+    void beforeEdge(int queueSize) {
+      checkWall();
+      if (edges >= budget.maxEdges) {
+        throw new UnsupportedRootException("edge budget " + budget.maxEdges + " exceeded");
+      }
+      if ((long) queueSize >= (long) budget.maxQueue) {
+        throw new UnsupportedRootException("queue budget " + budget.maxQueue + " exceeded");
+      }
+      edges++;
+    }
+
+    private void checkWall() {
+      if (System.nanoTime() - budget.deadlineNanos >= 0) {
+        throw new UnsupportedRootException("wall budget exceeded");
+      }
+    }
+  }
+
+  private WeakTrace() {}
+
+  /** Internal fail-closed signal; {@link #runPass} converts it to an abort. */
+  static final class UnsupportedRootException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    UnsupportedRootException(String detail) {
+      super(detail);
+    }
+  }
+
+  /**
+   * One claimed death: the wrapper plus its frozen triple and C backing for
+   * scheduling. Immutable delivery roots, transferred before registry release:
+   * the coordinator schedules {@link #action} on an RTS fiber and the C list
+   * (with its {@code Addr} owners) stays reachable through this record until
+   * delivery completes.
+   */
+  public static final class Death {
+    public final Weak weak;
+    public final Object key;
+    public final Object value;
+    /** Haskell finalizer action, or {@code null} when there is none. */
+    public final Object action;
+    /** Newest-first C finalizers frozen at claim (immutable, possibly empty). */
+    public final List<Weak.CFinalizer> cFinalizers;
+
+    Death(
+        Weak weak,
+        Object key,
+        Object value,
+        Object action,
+        List<Weak.CFinalizer> cFinalizers) {
+      this.weak = weak;
+      this.key = key;
+      this.value = value;
+      this.action = action;
+      this.cFinalizers = cFinalizers == null ? List.of() : List.copyOf(cFinalizers);
+    }
+  }
+
+  /** Pass outcome. Aborted passes have zero deaths and cleared nothing. */
+  public static final class PassResult {
+    public final boolean aborted;
+    /** Abort reason, or {@code null} when the pass completed. */
+    public final String abortReason;
+    public final int rounds;
+    public final int markedCount;
+    public final int deaths;
+    /** Immutable claimed deaths (empty when aborted). */
+    public final List<Death> deathRecords;
+
+    PassResult(
+        boolean aborted,
+        String abortReason,
+        int rounds,
+        int markedCount,
+        int deaths,
+        List<Death> deathRecords) {
+      this.aborted = aborted;
+      this.abortReason = abortReason;
+      this.rounds = rounds;
+      this.markedCount = markedCount;
+      this.deaths = deaths;
+      this.deathRecords = deathRecords == null ? List.of() : List.copyOf(deathRecords);
+    }
+  }
+
+  /**
+   * Run one pass over a frozen snapshot. Entry discipline: {@code parked}
+   * must be {@link FiberState#BLOCKED} with a resume descriptor in
+   * {@code next} (RC-2). Anything else is refused loudly and no pass runs.
+   * The pass runs under a budget frozen from the snapshot, the registry, and
+   * the JVM heap (see {@link #deriveBudget}); fixed-point rounds are observed
+   * in {@link PassResult#rounds}, never refused.
+   */
+  public static PassResult runPass(Fiber parked, RootSnapshot snap) {
+    gate(parked, snap);
+    List<Weak> weaks = Weak.snapshotRegistry();
+    return drive(weaks, snap, deriveBudget(snap, weaks.size(), System.nanoTime()));
+  }
+
+  /** Test seam: run one pass under an explicit budget. */
+  static PassResult runPass(Fiber parked, RootSnapshot snap, Budget budget) {
+    gate(parked, snap);
+    if (budget == null) {
+      throw new NullPointerException("WeakTrace.runPass budget");
+    }
+    return drive(Weak.snapshotRegistry(), snap, budget);
+  }
+
+  private static void gate(Fiber parked, RootSnapshot snap) {
+    if (parked == null || snap == null) {
+      throw new NullPointerException("WeakTrace.runPass");
+    }
+    if (parked.state != FiberState.BLOCKED) {
+      throw new IllegalStateException(
+          "REFUSED: WeakTrace entry requires a BLOCKED fiber"
+              + " (pass entry ONLY at Dispatcher BLOCK/ResumePoint)");
+    }
+    if (!Dispatcher.hasResumeNext(parked.next)) {
+      throw new IllegalStateException(
+          "REFUSED: WeakTrace entry requires a ResumePoint in f.next (RC-2)");
+    }
+  }
+
+  /**
+   * Freeze this pass's budget from measured resources. The floor counts this
+   * pass's own root slots plus registry candidates, so a pass that cannot
+   * even hold its roots is refused loudly; the headroom scales from the JVM
+   * heap ({@code heap/4096} objects, {@code heap/512} edges: roughly 4 KiB of
+   * auxiliary mark state per budgeted object, capping pass overhead near
+   * {@code heap/64} with a mean fanout allowance of 8). The queue never needs
+   * more than the object budget, and the wall allowance is 10 microseconds
+   * per budgeted object above a one-second floor, far inside the 120-second
+   * JVM envelope. Interim owner numbers; Goal 0027 freezes the authoritative
+   * values from the native capture.
+   */
+  static Budget deriveBudget(RootSnapshot snap, int candidates, long startNanos) {
+    long floor = countRoots(snap, candidates);
+    long heap = Math.min(Runtime.getRuntime().maxMemory(), 1L << 40);
+    if (heap <= 0) {
+      heap = 1L << 30;
+    }
+    long maxObjects = floor + heap / 4096;
+    long maxEdges = floor + heap / 512;
+    int maxQueue = (int) Math.min(maxObjects, (long) Integer.MAX_VALUE - 8);
+    long wallNanos = Math.max(1_000_000_000L, maxObjects * 10_000L);
+    long deadline = startNanos + wallNanos;
+    if (deadline < startNanos) {
+      deadline = Long.MAX_VALUE;
+    }
+    return new Budget(maxObjects, maxEdges, maxQueue, deadline);
+  }
+
+  /** Count this pass's root slots plus registry-candidate grazes. */
+  static long countRoots(RootSnapshot snap, int candidates) {
+    long n = 0;
+    for (RootSnapshot.FiberRoots fr : snap.fibers()) {
+      n += (long) fr.rRegs.length + fr.totalLiveRefs;
+      if (fr.resume != null) {
+        n += fr.resume.refs.length;
+      }
+      n += 2;
+      n += fr.pendingAsyncExceptions.size();
+      n += fr.stmWatches.size();
+      n += 2;
+    }
+    n += snap.stablePtrs().size();
+    n += snap.cafs().size();
+    n += snap.statics().size();
+    n += snap.rtsRoots().size();
+    n += snap.inboxExceptions().size();
+    n += snap.inboxLiveFibers().size();
+    n += snap.handoffs().size();
+    n += snap.threadIdLiveFibers().size();
+    n += snap.nativeFrames().size();
+    n += snap.waits().size();
+    n += 4L * candidates;
+    return n;
+  }
+
+  private static PassResult drive(List<Weak> weaks, RootSnapshot snap, Budget budget) {
+    IdentityHashMap<Object, Boolean> marked = new IdentityHashMap<>();
+    Ledger ledger = new Ledger(budget);
+    boolean[] fiberLive = new boolean[snap.fibers().size()];
+    try {
+      traceRoots(snap, marked, fiberLive, ledger);
+      int rounds = 0;
+      boolean changed = true;
+      while (changed) {
+        rounds++;
+        ledger.beforeRound();
+        changed = false;
+        for (RootSnapshot.Wait w : snap.waits()) {
+          if (w.waiter < 0 || w.waiter >= fiberLive.length) {
+            return abort(weaks, "wait edge with an unknown waiter index");
+          }
+          if (fiberLive[w.waiter]) {
+            continue;
+          }
+          if (snap.fibers().get(w.waiter).state == FiberState.DONE) {
+            continue;
+          }
+          if (w.fiberTarget >= 0) {
+            if (w.fiberTarget >= fiberLive.length) {
+              return abort(weaks, "wait edge with an unknown fiber target index");
+            }
+            if (fiberLive[w.fiberTarget]) {
+              markFiber(snap, w.waiter, marked, fiberLive, ledger);
+              changed = true;
+            }
+            continue;
+          }
+          if (marked.containsKey(w.resource)) {
+            markFiber(snap, w.waiter, marked, fiberLive, ledger);
+            changed = true;
+          }
+        }
+        changed |= activateWeaksAgainst(weaks, marked, ledger);
+      }
+      ArrayList<Weak> deaths = new ArrayList<>();
+      for (Weak w : weaks) {
+        if (w.stateAcquire() != Weak.LIVE) {
+          continue;
+        }
+        if (!isKeyLive(w.key(), marked)) {
+          deaths.add(w);
+        }
+      }
+      // M3: pre-sized outputs (publishing grows nothing) plus the atomic
+      // pre-staged claim (every allocation before the winning CAS, so
+      // allocation failure leaves LIVE and never orphans claimed work).
+      ArrayList<Weak> claimed = new ArrayList<>(deaths.size());
+      ArrayList<Death> records = new ArrayList<>(deaths.size());
+      for (Weak w : deaths) {
+        Death d = Weak.claimPassDeath(w);
+        if (d == null) {
+          continue;
+        }
+        claimed.add(w);
+        records.add(d);
+      }
+      // Delivery roots (Death records with triple + C backing) are transferred
+      // above, before this registry release. Sweep, then run the C finalizers
+      // newest-first through the narrow dispatchers.
+      Weak.sweepDead(claimed);
+      for (Death d : records) {
+        Weak.runCFinalizers(d.cFinalizers);
+      }
+      int liveSize = Weak.snapshotRegistry().size();
+      Weak.notePass(false, liveSize);
+      return new PassResult(
+          false, null, rounds, marked.size(), claimed.size(), records);
+    } catch (UnsupportedRootException e) {
+      return abort(weaks, e.getMessage());
+    }
+  }
+
+  private static PassResult abort(List<Weak> weaks, String reason) {
+    Weak.notePass(true, weaks.size());
+    return new PassResult(true, reason, 0, 0, 0, List.of());
+  }
+
+  /**
+   * Canonical weak-key liveness: a settled ({@code INDIRECTION}) thunk key is
+   * the same Haskell value as its payload, so the key is live when the key
+   * itself or any payload along the settled chain is marked. A key whose only
+   * payload root is marked therefore keeps the weak (and activates its
+   * value/finalizer); an unmarked chain dies. Cycles and null payloads stop
+   * the chase and fall back to the marked-set test.
+   */
+  static boolean isKeyLive(Object key, IdentityHashMap<Object, Boolean> marked) {
+    Object cur = key;
+    IdentityHashMap<Object, Boolean> seen = null;
+    while (true) {
+      if (marked.containsKey(cur)) {
+        return true;
+      }
+      if (!(cur instanceof Thunk t) || t.stateAcquire() != Thunk.INDIRECTION) {
+        return false;
+      }
+      Object payload;
+      try {
+        payload = t.payload();
+      } catch (RuntimeException e) {
+        return false;
+      }
+      if (payload == null || payload == cur) {
+        return false;
+      }
+      if (seen == null) {
+        seen = new IdentityHashMap<>();
+        seen.put(cur, Boolean.TRUE);
+      }
+      if (seen.put(payload, Boolean.TRUE) != null) {
+        return marked.containsKey(payload);
+      }
+      cur = payload;
+    }
+  }
+
+  private static void traceRoots(
+      RootSnapshot snap,
+      IdentityHashMap<Object, Boolean> marked,
+      boolean[] fiberLive,
+      Ledger ledger) {
+    for (StableTable.StablePtr sp : snap.stablePtrs()) {
+      if (sp == null) {
+        throw new UnsupportedRootException("null StablePtr entry");
+      }
+      if (sp.referent == null) {
+        throw new UnsupportedRootException("StablePtr with a null referent");
+      }
+      traceStrong(sp.referent, marked, ledger);
+    }
+    for (Object o : snap.cafs()) {
+      traceStrong(o, marked, ledger);
+    }
+    for (Object o : snap.statics()) {
+      traceStrong(o, marked, ledger);
+    }
+    for (Object o : snap.rtsRoots()) {
+      traceStrong(o, marked, ledger);
+    }
+    for (HsException e : snap.inboxExceptions()) {
+      traceStrong(e, marked, ledger);
+    }
+    for (Object o : snap.nativeFrames()) {
+      traceStrong(o, marked, ledger);
+    }
+    for (int i = 0; i < snap.fibers().size(); i++) {
+      RootSnapshot.FiberRoots fr = snap.fibers().get(i);
+      if (fr.park == RootSnapshot.ParkClass.STRONG
+          || fr.park == RootSnapshot.ParkClass.ALWAYS_LIVE) {
+        markFiber(snap, i, marked, fiberLive, ledger);
+      }
+    }
+    // In-flight inbox roots (ADR 0019 §2): targets/senders and S-6
+    // ThreadId-kept fibers are live; handoff slots are strong roots even
+    // outside the live prefix or when the target is not otherwise live.
+    // DONE fibers still contribute nothing.
+    for (int at : snap.inboxLiveFibers()) {
+      markInboxFiber(snap, at, marked, fiberLive, "inbox", ledger);
+    }
+    for (int at : snap.threadIdLiveFibers()) {
+      markInboxFiber(snap, at, marked, fiberLive, "threadId", ledger);
+    }
+    for (RootSnapshot.Handoff h : snap.handoffs()) {
+      if (h.fiber < 0 || h.fiber >= snap.fibers().size()) {
+        throw new UnsupportedRootException("handoff with an unknown fiber index");
+      }
+      Object[] lane = snap.fibers().get(h.fiber).rRegs;
+      if (h.slot < 0 || h.slot >= lane.length) {
+        throw new UnsupportedRootException("handoff slot outside the frozen lane");
+      }
+      traceStrong(lane[h.slot], marked, ledger);
+    }
+  }
+
+  private static void markInboxFiber(
+      RootSnapshot snap,
+      int at,
+      IdentityHashMap<Object, Boolean> marked,
+      boolean[] fiberLive,
+      String what,
+      Ledger ledger) {
+    if (at < 0 || at >= fiberLive.length) {
+      throw new UnsupportedRootException(what + " root with an unknown fiber index");
+    }
+    if (snap.fibers().get(at).state == FiberState.DONE) {
+      return;
+    }
+    markFiber(snap, at, marked, fiberLive, ledger);
+  }
+
+  /**
+   * Trace one fiber's strong roots: the live register prefix, every live
+   * stack slot, the resume copy, and the delivery exceptions. Wait resources,
+   * tokens, and STM side queues are edge sources, never roots. A live
+   * transaction or harness resume defeats stack accounting and aborts.
+   */
+  private static void markFiber(
+      RootSnapshot snap,
+      int i,
+      IdentityHashMap<Object, Boolean> marked,
+      boolean[] fiberLive,
+      Ledger ledger) {
+    RootSnapshot.FiberRoots fr = snap.fibers().get(i);
+    if (fiberLive[i]) {
+      return;
+    }
+    if (fr.currentTxn != null) {
+      throw new UnsupportedRootException("live STM transaction log (U-STM-TXN)");
+    }
+    if (fr.stmResumeBody != null || fr.stmResumeTrace != null) {
+      throw new UnsupportedRootException("harness STM resume state");
+    }
+    fiberLive[i] = true;
+    for (int r = 0; r < fr.liveRefArgs && r < fr.rRegs.length; r++) {
+      traceStrong(fr.rRegs[r], marked, ledger);
+    }
+    for (Object[] seg : fr.refSegments) {
+      for (Object slot : seg) {
+        traceStrong(slot, marked, ledger);
+      }
+    }
+    if (fr.resume != null) {
+      for (Object slot : fr.resume.refs) {
+        traceStrong(slot, marked, ledger);
+      }
+    }
+    traceStrong(fr.raised, marked, ledger);
+    traceStrong(fr.deferredAsyncException, marked, ledger);
+    for (HsException e : fr.pendingAsyncExceptions) {
+      traceStrong(e, marked, ledger);
+    }
+  }
+
+  /**
+   * One round of key-conditioned weak activation (spike {@code A-09}): a
+   * live weak whose canonical key is live has its value and finalizer traced.
+   * Returns whether anything new was marked.
+   */
+  private static boolean activateWeaksAgainst(
+      List<Weak> weaks, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    boolean changed = false;
+    for (Weak w : weaks) {
+      if (w.stateAcquire() != Weak.LIVE) {
+        continue;
+      }
+      if (!isKeyLive(w.key(), marked)) {
+        continue;
+      }
+      int before = marked.size();
+      traceStrong(w.value(), marked, ledger);
+      if (w.action() != null) {
+        traceStrong(w.action(), marked, ledger);
+      }
+      changed |= marked.size() > before;
+    }
+    return changed;
+  }
+
+  /**
+   * Iterative identity trace over typed edges. {@code null}, the canonical
+   * {@link Weak#DUMMY} sentinel, validated {@code Info}/{@code Code} leaves,
+   * JDK value leaves, and exact no-ref shapes are leaves. Administrative
+   * captures and anything without a typed rule abort. Required nulls abort
+   * explicitly (M3); valid absent edges are skipped.
+   */
+  private static void traceStrong(
+      Object start, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    if (start == null) {
+      return;
+    }
+    ledger.beforeRoot();
+    ArrayDeque<Object> work = new ArrayDeque<>();
+    offer(work, start, marked, ledger);
+    while (!work.isEmpty()) {
+      ledger.beforeDequeue();
+      Object o = work.removeFirst();
+      if (marked.containsKey(o)) {
+        continue;
+      }
+      ledger.beforeMark(marked.size());
+      marked.put(o, Boolean.TRUE);
+      pushEdges(o, work, marked, ledger);
+    }
+  }
+
+  /**
+   * Guarded enqueue: the wall, edge, and queue budgets are checked
+   * <em>before</em> the reference enters the queue, so no fanout is ever
+   * enqueued ahead of its limit. {@code null} is a leaf and never enters;
+   * an already-marked object accounts the edge but skips the queue (its own
+   * edges were pushed when it was marked, so nothing is lost).
+   */
+  private static void offer(
+      ArrayDeque<Object> work,
+      Object o,
+      IdentityHashMap<Object, Boolean> marked,
+      Ledger ledger) {
+    if (o == null) {
+      return;
+    }
+    ledger.beforeEdge(work.size());
+    if (marked.containsKey(o)) {
+      return;
+    }
+    work.add(o);
+  }
+
+  private static void pushEdges(
+      Object o, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    if (o == Weak.DUMMY) {
+      return;
+    }
+    if (o instanceof Info info) {
+      validateInfoLeaf(info);
+      return;
+    }
+    if (o instanceof Code code) {
+      validateCodeLeaf(code);
+      return;
+    }
+    if (o instanceof String
+        || o instanceof Boolean
+        || o instanceof Byte
+        || o instanceof Short
+        || o instanceof Integer
+        || o instanceof Long
+        || o instanceof Float
+        || o instanceof Double
+        || o instanceof Character
+        || o instanceof Class
+        || o instanceof Enum) {
+      return;
+    }
+    if (o instanceof Weak || o instanceof ByteArray || o instanceof NativeSegment) {
+      return;
+    }
+    if (o instanceof Fiber
+        || o instanceof WaitEdge
+        || o instanceof Message
+        || o instanceof Capability
+        || o instanceof Scheduler
+        || o instanceof SparkPool
+        || o instanceof SparkPool.Spark
+        || o instanceof AsyncHarness
+        || o instanceof TimerService
+        || o instanceof TimerService.Handle
+        || o instanceof NioWait
+        || o instanceof NioWait.Registration
+        || o instanceof BoundThread
+        || o instanceof StableTable
+        || o instanceof StableTable.StableName
+        || o instanceof CafRegistry
+        || o instanceof RtsLock
+        || o instanceof Thread) {
+      throw new UnsupportedRootException(
+          "unclassified administrative capture " + o.getClass().getName());
+    }
+    if (o instanceof Addr a) {
+      if (a.profile == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg) {
+        offer(work, seg, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof Con.C0 || o instanceof Con.W1 || o instanceof Con.W2) {
+      return;
+    }
+    if (o instanceof Con.R1 c) {
+      if (c.r0 == null) {
+        throw new UnsupportedRootException("Con.R1 with a null reference field");
+      }
+      offer(work, c.r0, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R2 c) {
+      if (c.r0 == null || c.r1 == null) {
+        throw new UnsupportedRootException("Con.R2 with a null reference field");
+      }
+      offer(work, c.r0, marked, ledger);
+      offer(work, c.r1, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W1R1 c) {
+      if (c.r0 == null) {
+        throw new UnsupportedRootException("Con.W1R1 with a null reference field");
+      }
+      offer(work, c.r0, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.ConN c) {
+      pushConN(c, work, marked, ledger);
+      return;
+    }
+    if (o instanceof Con) {
+      throw new UnsupportedRootException("constructor of unknown shape");
+    }
+    if (o instanceof Pap p) {
+      for (Object ref : p.refs) {
+        if (ref == null) {
+          throw new UnsupportedRootException("Pap with a null captured reference");
+        }
+        offer(work, ref, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof Thunk t) {
+      if (t.stateAcquire() == Thunk.INDIRECTION) {
+        Object payload = t.payload();
+        if (payload == null) {
+          throw new UnsupportedRootException("INDIRECTION thunk with a null payload");
+        }
+        offer(work, payload, marked, ledger);
+        return;
+      }
+      throw new UnsupportedRootException("unevaluated or blackholed thunk (U-THUNK-ENV)");
+    }
+    if (o instanceof Thunk.RaiseClosure rc) {
+      HsException ex = rc.exception();
+      if (ex == null) {
+        throw new UnsupportedRootException("raise closure with a null exception");
+      }
+      offer(work, ex, marked, ledger);
+      return;
+    }
+    if (o instanceof MutVar mv) {
+      Object v = mv.read();
+      if (v != null) {
+        offer(work, v, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof HsArray ha) {
+      int n = ha.length();
+      for (int i = 0; i < n; i++) {
+        Object e = ha.read(i);
+        if (e != null) {
+          offer(work, e, marked, ledger);
+        }
+      }
+      return;
+    }
+    if (o instanceof TVar tv) {
+      Object v = tv.readRaw();
+      if (v != null) {
+        offer(work, v, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof MVar mv) {
+      pushMVar(mv, work, marked, ledger);
+      return;
+    }
+    if (o instanceof ApStack.FrameSnap snap) {
+      for (Object ref : snap.refs) {
+        if (ref != null) {
+          offer(work, ref, marked, ledger);
+        }
+      }
+      return;
+    }
+    if (o instanceof ApStack) {
+      throw new UnsupportedRootException("suspended ApStack without a frame accessor (U-APSTACK)");
+    }
+    if (o instanceof HsException e) {
+      Object p = e.payload();
+      if (p == null) {
+        if (HsException.STM_RETRY.equals(e.tag())) {
+          return;
+        }
+        throw new UnsupportedRootException(
+            "HsException(" + e.tag() + ") with a null payload");
+      }
+      offer(work, p, marked, ledger);
+      return;
+    }
+    if (o instanceof StableTable.StablePtr sp) {
+      if (sp.referent == null) {
+        throw new UnsupportedRootException("StablePtr with a null referent");
+      }
+      offer(work, sp.referent, marked, ledger);
+      return;
+    }
+    throw new UnsupportedRootException("unclassified value " + o.getClass().getName());
+  }
+
+  /**
+   * H6-field: {@code Info} is final with an exact known shape. Only {@code
+   * code} can capture (nullable for constructors); the name is a {@code
+   * String} leaf, the rest are primitives or a {@code byte[]} leaf. A
+   * capturing code aborts before deaths.
+   */
+  private static void validateInfoLeaf(Info info) {
+    if (info.code != null) {
+      validateCodeLeaf(info.code);
+    }
+  }
+
+  /**
+   * H6-field: fail closed on unclassified captures in a {@code Code} leaf. A
+   * subclass instance that holds a live guest reference would silently drop
+   * that edge as a bare leaf; instead, any non-null reference field that is
+   * not a safe leaf value aborts before deaths. Primitive and static fields
+   * carry no edge. Unreadable fields abort (fail closed).
+   */
+  private static void validateCodeLeaf(Code c) {
+    Class<?> klass = c.getClass();
+    while (klass != null && klass != Object.class) {
+      for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+        if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+          continue;
+        }
+        if (field.getType().isPrimitive()) {
+          continue;
+        }
+        Object v;
+        try {
+          field.setAccessible(true);
+          v = field.get(c);
+        } catch (RuntimeException | IllegalAccessException e) {
+          throw new UnsupportedRootException("unreadable Code capture "
+              + klass.getName() + "." + field.getName());
+        }
+        if (v == null || isSafeLeafValue(v)) {
+          continue;
+        }
+        if (v instanceof Object[] arr) {
+          boolean captured = false;
+          for (Object e : arr) {
+            if (e != null && !isSafeLeafValue(e)) {
+              captured = true;
+              break;
+            }
+          }
+          if (!captured) {
+            continue;
+          }
+        }
+        throw new UnsupportedRootException("unclassified Code capture "
+            + klass.getName() + "." + field.getName()
+            + " (" + v.getClass().getName() + ")");
+      }
+      klass = klass.getSuperclass();
+    }
+  }
+
+  /** JDK value leaves and primitive arrays: no guest edge by construction. */
+  private static boolean isSafeLeafValue(Object v) {
+    if (v instanceof String
+        || v instanceof Boolean
+        || v instanceof Byte
+        || v instanceof Short
+        || v instanceof Integer
+        || v instanceof Long
+        || v instanceof Float
+        || v instanceof Double
+        || v instanceof Character
+        || v instanceof Class
+        || v instanceof Enum) {
+      return true;
+    }
+    Class<?> vc = v.getClass();
+    return vc.isArray() && vc.getComponentType().isPrimitive();
+  }
+
+  /**
+   * {@code ConN} references in field order: the descriptor's representation
+   * vector decides how many reference slots exist. A descriptor that
+   * disagrees with storage aborts rather than reading out of bounds. A null
+   * in a required reference slot aborts explicitly (M3).
+   */
+  private static void pushConN(
+      Con.ConN c, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    int refs = 0;
+    int fields = c.info.fieldCount();
+    for (int i = 0; i < fields; i++) {
+      if (!Abi.isWord(c.info.fieldRep(i))) {
+        refs++;
+      }
+    }
+    try {
+      for (int i = 0; i < refs; i++) {
+        Object ref = c.r(i);
+        if (ref == null) {
+          throw new UnsupportedRootException("ConN with a null reference field " + i);
+        }
+        offer(work, ref, marked, ledger);
+      }
+    } catch (IndexOutOfBoundsException e) {
+      throw new UnsupportedRootException("ConN descriptor disagrees with storage");
+    }
+  }
+
+  /**
+   * The full value through the non-consuming typed read on a scratch fiber
+   * (interim; U-MVAR-PEEK asks for a dedicated peek that also skips the
+   * harness trace append). Empty contributes nothing. A full MVar holding a
+   * null value is a valid absent edge and is skipped (M3).
+   */
+  private static void pushMVar(
+      MVar mv, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    Fiber scratch = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    scratch.pushInfo(Stop.frame(0, 1));
+    if (mv.tryRead(scratch) != Abi.CONTINUE || scratch.w[0] != 1) {
+      return;
+    }
+    if (scratch.r[0] != null) {
+      offer(work, scratch.r[0], marked, ledger);
+    }
+  }
+}

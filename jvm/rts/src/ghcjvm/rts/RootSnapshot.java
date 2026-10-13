@@ -1,0 +1,753 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+
+/**
+ * Frozen semantic-root layout for the reachability pass ({@link WeakTrace}).
+ *
+ * <p>The snapshot is a fully-copied, immutable bundle of typed roots. Every
+ * live fiber array is copied at capture; no live register array, stack lane,
+ * or {@link Fiber} reference is retained. Coordinator-supplied lists (stable
+ * pointers, CAFs, statics, RTS roots, inbox, native frames, sparks) are
+ * defensively copied. Publication is by a single fully-built object; nothing
+ * in the snapshot aliases mutable runtime storage.
+ *
+ * <p>Immutability-use contract (H6-field): all lists are immutable {@code
+ * List.copyOf} views; all arrays ({@code FiberRoots.rRegs}, per-segment
+ * copies, {@code FrameSnap} refs/words) are private frozen copies exposed as
+ * {@code public final} fields for zero-copy reads. Holders (coordinator,
+ * pass, tests) must never mutate any reachable array, list, or element: the
+ * pass only reads, and a holder that writes through a snapshot array corrupts
+ * liveness with undefined results. The snapshot never mutates itself after
+ * {@link Builder#build} returns; safe publication rides the final fields.
+ *
+ * <p>Fiber coverage per fiber: the copied {@code r[]} lane with its live
+ * prefix length (from the captured {@code next}'s reference arity), the
+ * copied live reference slots of every segment (bottom-first; structural
+ * {@code SavedSegment} links are traversed at capture and nulled in the
+ * copies), the retained {@code next} descriptor (immutable administration),
+ * the defensive async-resume copy, the raised exception, the deferred async
+ * exception, the pending-async count, the copied STM watch list, the
+ * {@code blockedOn}/{@code waitToken} references (wait-edge sources, never
+ * strong roots), and the captured run state.
+ *
+ * <p>Structural failures block the snapshot: malformed or cyclic segment
+ * links, slot/segment cap breaches, and unclassifiable {@code BLOCKED} parks
+ * throw {@link SnapshotFailedException} instead of building a partial
+ * bundle. Value-type classification happens in the pass, which aborts with
+ * zero deaths on anything unsupported.
+ *
+ * <p>Park classification for {@code BLOCKED} fibers (fail-closed):
+ * <ul>
+ *   <li>timer/nio parks (a strictly paired {@code TIMER}/{@code NIO} edge and
+ *       {@code TimerService.Handle}/{@code NioWait.Registration} blocker) are
+ *       always-live: time and external input progress regardless of
+ *       reachability.
+ *   <li>a {@link WaitEdge} token of class {@code RESOURCE_TO_WAITER} whose
+ *       waiter is the fiber contributes a conditional wait edge
+ *       (resource&nbsp;&rarr;&nbsp;waiter) for the joint fixed point; STM
+ *       watches contribute one edge per watched {@code TVar}.
+ *   <li>anything else (missing token, foreign waiter, {@code ADMIN_ONLY}
+ *       token, unpaired blocker) blocks the snapshot.
+ * </ul>
+ * {@code RUNNING} and {@code READY} fibers are strong roots; {@code DONE}
+ * fibers contribute nothing.
+ *
+ * <p>Inbox (ADR 0019 §2): until the owner applies a message its target,
+ * sender, exception, and payload are live. Targets/senders resolve to indices
+ * the pass marks live; handoff slots resolve to in-flight roots on the frozen
+ * lane. Tokens stay administrative. Uncaptured inbox fibers block the snapshot.
+ *
+ * <p>Known interim gaps (requested shared accessors; never added from here):
+ * <ul>
+ *   <li>U-FIBER-PENDING: the pending-async queue has no read accessor, so the
+ *       snapshot records the count plus the deferred request and the
+ *       coordinator supplies pending exceptions explicitly. Until that
+ *       accessor exists the coordinator must supply the complete list, and
+ *       capture fails closed when the queue depth exceeds the supplied list
+ *       instead of silently under-rooting the missing requests.
+ *   <li>U-STABLE-ENUM / U-CAF-ENUM: neither {@link StableTable} nor
+ *       {@link CafRegistry} enumerates its entries, so the coordinator
+ *       supplies those roots explicitly.
+ *   <li>U-THREADID: no {@code ThreadId} RTS type exists, so S-6 handle tracing
+ *       is not automatic; the coordinator supplies kept fibers via
+ *       {@link Builder#threadIdKeeps} until that type and its edge land.
+ * </ul>
+ */
+public final class RootSnapshot {
+  /** Structural capture failure. The pass must not run on a partial bundle. */
+  public static final class SnapshotFailedException extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    SnapshotFailedException(String detail) {
+      super(detail);
+    }
+  }
+
+  /** Hard cap on captured segments; traversal always terminates. */
+  static final int MAX_SEGMENTS = 1 << 20;
+  /** Default cap on copied reference slots across all fibers. */
+  static final int DEFAULT_MAX_SLOTS = 1 << 24;
+
+  /** How a fiber's roots enter the pass. */
+  public enum ParkClass {
+    /** {@code RUNNING}/{@code READY}: stacks are strong roots. */
+    STRONG,
+    /** {@code BLOCKED} on a timer/nio park: stacks are strong roots. */
+    ALWAYS_LIVE,
+    /** {@code BLOCKED} behind conditional wait edges. */
+    CONDITIONAL,
+    /** {@code DONE}: contributes nothing. */
+    DONE
+  }
+
+  /** Frozen per-fiber roots. All arrays and lists are private copies. */
+  public static final class FiberRoots {
+    public final int fiberId;
+    public final FiberState state;
+    public final ParkClass park;
+    /** Copy of the {@code r[]} lane (capacity length). */
+    public final Object[] rRegs;
+    /** Live prefix of {@link #rRegs} (captured {@code next} arity). */
+    public final int liveRefArgs;
+    /** Copied live reference slots per segment, bottom-first. */
+    public final List<Object[]> refSegments;
+    public final int totalLiveRefs;
+    /** Captured entry descriptor (immutable administration). */
+    public final Info next;
+    /** Defensive async-resume copy (register clone plus receiver). */
+    public final ApStack.FrameSnap resume;
+    public final HsException raised;
+    public final HsException deferredAsyncException;
+    /** Pending-async depth; contents need U-FIBER-PENDING or explicit supply. */
+    public final int pendingAsyncCount;
+    /** Coordinator-supplied pending exceptions for this fiber. */
+    public final List<HsException> pendingAsyncExceptions;
+    /** Copied STM watch list ({@code TVar} references are edge sources). */
+    public final List<StmTxn.StmWatch> stmWatches;
+    /** Live transaction or {@code null}; non-null aborts the pass. */
+    public final Object currentTxn;
+    /** Harness resume body; non-null aborts the pass. */
+    public final Object stmResumeBody;
+    /** Harness resume trace presence; non-null aborts the pass. */
+    public final Object stmResumeTrace;
+    /** Wait resource reference (edge source, never a strong root). */
+    public final Object blockedOn;
+    /** Park token reference (edge source, never a strong root). */
+    public final Object waitToken;
+
+    FiberRoots(
+        int fiberId,
+        FiberState state,
+        ParkClass park,
+        Object[] rRegs,
+        int liveRefArgs,
+        List<Object[]> refSegments,
+        int totalLiveRefs,
+        Info next,
+        ApStack.FrameSnap resume,
+        HsException raised,
+        HsException deferredAsyncException,
+        int pendingAsyncCount,
+        List<HsException> pendingAsyncExceptions,
+        List<StmTxn.StmWatch> stmWatches,
+        Object currentTxn,
+        Object stmResumeBody,
+        Object stmResumeTrace,
+        Object blockedOn,
+        Object waitToken) {
+      this.fiberId = fiberId;
+      this.state = state;
+      this.park = park;
+      this.rRegs = rRegs;
+      this.liveRefArgs = liveRefArgs;
+      this.refSegments = refSegments;
+      this.totalLiveRefs = totalLiveRefs;
+      this.next = next;
+      this.resume = resume;
+      this.raised = raised;
+      this.deferredAsyncException = deferredAsyncException;
+      this.pendingAsyncCount = pendingAsyncCount;
+      this.pendingAsyncExceptions = pendingAsyncExceptions;
+      this.stmWatches = stmWatches;
+      this.currentTxn = currentTxn;
+      this.stmResumeBody = stmResumeBody;
+      this.stmResumeTrace = stmResumeTrace;
+      this.blockedOn = blockedOn;
+      this.waitToken = waitToken;
+    }
+  }
+
+  /**
+   * One conditional wait edge for the joint fixed point: when
+   * {@link #resource} is marked, the waiter fiber's roots are traced. Fiber
+   * resources (a {@code throwTo} target) fire on the target fiber's liveness
+   * instead of the mark set; their snapshot index is resolved at capture in
+   * {@link #fiberTarget} ({@code -1} for object resources).
+   */
+  public static final class Wait {
+    public final Object resource;
+    public final int waiter;
+    public final int fiberTarget;
+
+    Wait(Object resource, int waiter, int fiberTarget) {
+      this.resource = resource;
+      this.waiter = waiter;
+      this.fiberTarget = fiberTarget;
+    }
+  }
+
+  /**
+   * One in-flight handoff slot (ADR 0019 §2): {@code fiber}'s frozen
+   * {@code rRegs[slot]} holds a foreign-written value until the owner applies
+   * the {@code MessageHandOffComplete}. Traced as a strong root even when the
+   * slot sits outside the fiber's live register prefix. Indices resolved at
+   * capture; a slot outside the frozen lane blocks the snapshot.
+   */
+  public static final class Handoff {
+    public final int fiber;
+    public final int slot;
+
+    Handoff(int fiber, int slot) {
+      this.fiber = fiber;
+      this.slot = slot;
+    }
+  }
+
+  private final List<FiberRoots> fibers;
+  private final List<Wait> waits;
+  private final List<StableTable.StablePtr> stablePtrs;
+  private final List<Object> cafs;
+  private final List<Object> statics;
+  private final List<Object> rtsRoots;
+  private final List<HsException> inboxExceptions;
+  /** Snapshot indices kept live by inbox target/sender edges (ADR 0019 §2). */
+  private final List<Integer> inboxLiveFibers;
+  /** In-flight handoff slots traced as strong roots (ADR 0019 §2). */
+  private final List<Handoff> handoffs;
+  /** Snapshot indices kept by reachable ThreadIds (S-6 interim supply). */
+  private final List<Integer> threadIdLiveFibers;
+  private final List<Object> nativeFrames;
+  /**
+   * Recorded sparks ({@code SparkPool.Spark.thunk} payloads). Stored for
+   * audit and explicitly never traced: sparks are weak (native parity).
+   */
+  private final List<Object> sparks;
+
+  private RootSnapshot(
+      List<FiberRoots> fibers,
+      List<Wait> waits,
+      List<StableTable.StablePtr> stablePtrs,
+      List<Object> cafs,
+      List<Object> statics,
+      List<Object> rtsRoots,
+      List<HsException> inboxExceptions,
+      List<Integer> inboxLiveFibers,
+      List<Handoff> handoffs,
+      List<Integer> threadIdLiveFibers,
+      List<Object> nativeFrames,
+      List<Object> sparks) {
+    this.fibers = fibers;
+    this.waits = waits;
+    this.stablePtrs = stablePtrs;
+    this.cafs = cafs;
+    this.statics = statics;
+    this.rtsRoots = rtsRoots;
+    this.inboxExceptions = inboxExceptions;
+    this.inboxLiveFibers = inboxLiveFibers;
+    this.handoffs = handoffs;
+    this.threadIdLiveFibers = threadIdLiveFibers;
+    this.nativeFrames = nativeFrames;
+    this.sparks = sparks;
+  }
+
+  /** Frozen per-fiber roots, in capture order. */
+  public List<FiberRoots> fibers() {
+    return fibers;
+  }
+
+  /** Conditional wait edges for the joint fixed point. */
+  List<Wait> waits() {
+    return waits;
+  }
+
+  List<StableTable.StablePtr> stablePtrs() {
+    return stablePtrs;
+  }
+
+  List<Object> cafs() {
+    return cafs;
+  }
+
+  List<Object> statics() {
+    return statics;
+  }
+
+  List<Object> rtsRoots() {
+    return rtsRoots;
+  }
+
+  List<HsException> inboxExceptions() {
+    return inboxExceptions;
+  }
+
+  /** Snapshot indices kept live by inbox target/sender edges. */
+  List<Integer> inboxLiveFibers() {
+    return inboxLiveFibers;
+  }
+
+  /** In-flight handoff slots traced as strong roots. */
+  List<Handoff> handoffs() {
+    return handoffs;
+  }
+
+  /** Snapshot indices kept by reachable ThreadIds (S-6 interim supply). */
+  List<Integer> threadIdLiveFibers() {
+    return threadIdLiveFibers;
+  }
+
+  List<Object> nativeFrames() {
+    return nativeFrames;
+  }
+
+  /** Recorded spark payloads, never traced (sparks are weak). */
+  public List<Object> sparks() {
+    return sparks;
+  }
+
+  /** Builder: fibers are captured, coordinator lists are copied. */
+  public static final class Builder {
+    private final ArrayList<Fiber> fibers = new ArrayList<>();
+    private final IdentityHashMap<Fiber, List<HsException>> pending = new IdentityHashMap<>();
+    private final ArrayList<StableTable.StablePtr> stablePtrs = new ArrayList<>();
+    private final ArrayList<Object> cafs = new ArrayList<>();
+    private final ArrayList<Object> statics = new ArrayList<>();
+    private final ArrayList<Object> rtsRoots = new ArrayList<>();
+    private final ArrayList<Message> inbox = new ArrayList<>();
+    private final ArrayList<Fiber> threadIdKeeps = new ArrayList<>();
+    private final ArrayList<Object> nativeFrames = new ArrayList<>();
+    private final ArrayList<Object> sparks = new ArrayList<>();
+    private int maxSlots = DEFAULT_MAX_SLOTS;
+
+    /** Capture this fiber. Every fiber runs at a semantic safe point. */
+    public Builder addFiber(Fiber f) {
+      if (f == null) {
+        throw new IllegalArgumentException("snapshot fiber");
+      }
+      fibers.add(f);
+      return this;
+    }
+
+    /**
+     * Pending-async exceptions for a fiber (U-FIBER-PENDING interim supply).
+     * The queue itself is unreadable, so the coordinator states its contents.
+     * Capture compares the live queue depth against this list and fails when
+     * the supply is short; an absent or incomplete supply never silently
+     * under-roots.
+     */
+    public Builder pendingExceptions(Fiber f, List<HsException> exns) {
+      if (f == null || exns == null) {
+        throw new IllegalArgumentException("pending exceptions");
+      }
+      pending.put(f, new ArrayList<>(exns));
+      return this;
+    }
+
+    public Builder stablePtrs(List<StableTable.StablePtr> sps) {
+      stablePtrs.addAll(requireList(sps));
+      return this;
+    }
+
+    public Builder cafs(List<Object> cells) {
+      cafs.addAll(requireList(cells));
+      return this;
+    }
+
+    public Builder statics(List<Object> s) {
+      statics.addAll(requireList(s));
+      return this;
+    }
+
+    public Builder rtsRoots(List<Object> r) {
+      rtsRoots.addAll(requireList(r));
+      return this;
+    }
+
+    /**
+     * Capability-inbox copy (taken under {@link RtsLock#LOCK} by the
+     * coordinator). Until the owner applies a message its target, sender,
+     * exception, and payload are live (ADR 0019 §2): delivery exceptions
+     * become strong roots, target/sender fibers are resolved to snapshot
+     * indices and marked live by the pass, and a handoff slot becomes an
+     * in-flight root. A target/sender that was not captured, or a
+     * non-{@code Integer} handoff slot, blocks the snapshot.
+     */
+    public Builder inbox(List<Message> msgs) {
+      inbox.addAll(requireList(msgs));
+      return this;
+    }
+
+    /**
+     * Fibers kept by reachable {@code ThreadId}s (S-6 interim supply). No
+     * {@code ThreadId} RTS type exists yet, so automatic handle tracing is
+     * coordinator-owned future work; until then the coordinator states which
+     * captured fibers a reachable handle keeps. Resolved to indices at build;
+     * an uncaptured fiber blocks the snapshot. The pass marks them live
+     * (DONE fibers still contribute nothing).
+     */
+    public Builder threadIdKeeps(List<Fiber> kept) {
+      threadIdKeeps.addAll(requireList(kept));
+      return this;
+    }
+
+    /** Native-frame table entries; traced as strong roots. */
+    public Builder nativeFrames(List<Object> n) {
+      nativeFrames.addAll(requireList(n));
+      return this;
+    }
+
+    /** Spark payloads; recorded and explicitly never traced. */
+    public Builder sparks(List<Object> s) {
+      sparks.addAll(requireList(s));
+      return this;
+    }
+
+    /** Override the copied-slot bound (default {@link #DEFAULT_MAX_SLOTS}). */
+    public Builder maxSlots(int max) {
+      if (max < 0) {
+        throw new IllegalArgumentException("maxSlots " + max);
+      }
+      maxSlots = max;
+      return this;
+    }
+
+    private static <T> List<T> requireList(List<T> l) {
+      if (l == null) {
+        throw new IllegalArgumentException("snapshot list");
+      }
+      return l;
+    }
+
+    /** Capture every fiber and freeze the bundle. */
+    public RootSnapshot build() throws SnapshotFailedException {
+      try {
+        return capture();
+      } catch (OutOfMemoryError oom) {
+        throw new SnapshotFailedException("heap exhausted during capture");
+      }
+    }
+
+    private RootSnapshot capture() throws SnapshotFailedException {
+      ArrayList<FiberRoots> frozen = new ArrayList<>(fibers.size());
+      ArrayList<Wait> waits = new ArrayList<>();
+      IdentityHashMap<Fiber, Integer> index = new IdentityHashMap<>();
+      for (int i = 0; i < fibers.size(); i++) {
+        Fiber f = fibers.get(i);
+        if (index.put(f, i) != null) {
+          throw new SnapshotFailedException("fiber captured twice (id " + f.id + ")");
+        }
+      }
+      long copied = 0;
+      for (int i = 0; i < fibers.size(); i++) {
+        Fiber f = fibers.get(i);
+        FiberRoots roots = captureFiber(f, i, index, waits);
+        copied += (long) roots.totalLiveRefs + roots.rRegs.length;
+        if (copied > maxSlots) {
+          throw new SnapshotFailedException("slot budget " + maxSlots + " exceeded");
+        }
+        frozen.add(roots);
+      }
+      ArrayList<HsException> inboxExns = new ArrayList<>();
+      ArrayList<Integer> inboxLive = new ArrayList<>();
+      ArrayList<Handoff> handoffs = new ArrayList<>();
+      for (Message m : inbox) {
+        messageRoots(m, index, frozen, inboxExns, inboxLive, handoffs);
+      }
+      ArrayList<Integer> threadIdLive = new ArrayList<>(threadIdKeeps.size());
+      for (Fiber f : threadIdKeeps) {
+        Integer at = f == null ? null : index.get(f);
+        if (at == null) {
+          throw new SnapshotFailedException("threadId-kept fiber was not captured");
+        }
+        threadIdLive.add(at);
+      }
+      return new RootSnapshot(
+          List.copyOf(frozen),
+          List.copyOf(waits),
+          List.copyOf(stablePtrs),
+          copyObjects(cafs, "caf"),
+          copyObjects(statics, "static"),
+          copyObjects(rtsRoots, "rts root"),
+          List.copyOf(inboxExns),
+          List.copyOf(inboxLive),
+          List.copyOf(handoffs),
+          List.copyOf(threadIdLive),
+          copyObjects(nativeFrames, "native frame"),
+          copyObjects(sparks, "spark"));
+    }
+
+    private static List<Object> copyObjects(List<Object> in, String what)
+        throws SnapshotFailedException {
+      for (Object o : in) {
+        if (o == null) {
+          throw new SnapshotFailedException("null " + what + " root");
+        }
+      }
+      return List.copyOf(in);
+    }
+
+    /**
+     * In-flight message roots (ADR 0019 §2): delivery exceptions are strong
+     * roots; target and sender fibers resolve to snapshot indices the pass
+     * marks live; a handoff slot resolves to an in-flight root on the
+     * target's frozen lane. Tokens stay administrative. An uncaptured
+     * target/sender, a slot outside the frozen lane, or a non-{@code Integer}
+     * handoff slot blocks the snapshot. No live {@link Fiber} reference is
+     * retained: only indices, exceptions, and frozen slot values leave here.
+     */
+    private static void messageRoots(
+        Message m,
+        IdentityHashMap<Fiber, Integer> index,
+        List<FiberRoots> frozen,
+        List<HsException> exns,
+        List<Integer> liveFibers,
+        List<Handoff> handoffs)
+        throws SnapshotFailedException {
+      if (m == null) {
+        throw new SnapshotFailedException("null inbox message");
+      }
+      switch (m) {
+        case MessageThrowTo th -> {
+          exns.add(th.exception());
+          liveFibers.add(requireFiber(th.target(), "throwTo target", index));
+          liveFibers.add(requireFiber(th.sender(), "throwTo sender", index));
+        }
+        case MessageBlockedIndefinitely bi -> {
+          exns.add(bi.exception());
+          liveFibers.add(requireFiber(bi.target(), "blocked-indefinitely target", index));
+        }
+        case MessageHandOffComplete ho -> {
+          int at = requireFiber(ho.target(), "handoff target", index);
+          liveFibers.add(at);
+          Object slot = ho.payloadSlot();
+          if (slot == null) {
+            break;
+          }
+          if (!(slot instanceof Integer boxed)) {
+            throw new SnapshotFailedException("unclassified handoff slot "
+                + slot.getClass().getName());
+          }
+          int lane = frozen.get(at).rRegs.length;
+          if (boxed < 0 || boxed >= lane) {
+            throw new SnapshotFailedException(
+                "handoff slot " + boxed + " outside frozen lane " + lane);
+          }
+          handoffs.add(new Handoff(at, boxed));
+        }
+        case MessageWakeup wu -> liveFibers.add(requireFiber(wu.target(), "wakeup target", index));
+        case MessageBlackHoleWake bh ->
+            liveFibers.add(requireFiber(bh.target(), "black-hole target", index));
+        case MessageShutdown sd ->
+            liveFibers.add(requireFiber(sd.target(), "shutdown target", index));
+      }
+    }
+
+    private static int requireFiber(Fiber f, String what, IdentityHashMap<Fiber, Integer> index)
+        throws SnapshotFailedException {
+      Integer at = f == null ? null : index.get(f);
+      if (at == null) {
+        throw new SnapshotFailedException("inbox " + what + " was not captured");
+      }
+      return at;
+    }
+
+    private FiberRoots captureFiber(
+        Fiber f, int self, IdentityHashMap<Fiber, Integer> index, List<Wait> waits)
+        throws SnapshotFailedException {
+      Object[] rCopy = f.r.clone();
+      int liveRefArgs = f.next == null ? 0 : Math.min(Math.max(f.next.refArgs, 0), rCopy.length);
+      List<Object[]> segments = captureSegments(f);
+      int total = 0;
+      for (Object[] seg : segments) {
+        total += seg.length;
+      }
+      ApStack.FrameSnap resume;
+      try {
+        resume = f.resumeSnap();
+      } catch (IllegalStateException e) {
+        throw new SnapshotFailedException("fiber " + f.id + " resume: " + e.getMessage());
+      }
+      HsException deferredEx = f.deferredAsync == null ? null : f.deferredAsync.exception;
+      List<HsException> pend = pending.getOrDefault(f, List.of());
+      int depth = f.pendingAsyncCount();
+      if (depth > pend.size()) {
+        throw new SnapshotFailedException("fiber " + f.id + " pending-async under-supply"
+            + " (queue depth " + depth + ", supplied " + pend.size() + "; U-FIBER-PENDING)");
+      }
+      List<StmTxn.StmWatch> watches =
+          f.stmWatchTokens == null ? List.of() : List.copyOf(f.stmWatchTokens);
+      ParkClass park = classify(f, self, index, waits, watches);
+      return new FiberRoots(
+          f.id,
+          f.state,
+          park,
+          rCopy,
+          liveRefArgs,
+          List.copyOf(segments),
+          total,
+          f.next,
+          resume,
+          f.raised,
+          deferredEx,
+          depth,
+          List.copyOf(pend),
+          watches,
+          f.currentTxn,
+          f.stmResumeBody,
+          f.stmResumeTrace,
+          f.blockedOn,
+          f.waitToken);
+    }
+
+    /**
+     * Copy every live reference slot across every segment. Structural links
+     * are traversed, never retained: link slots are nulled in the copies.
+     */
+    private static List<Object[]> captureSegments(Fiber f) throws SnapshotFailedException {
+      Fiber.StackView tip = f.exportForClone();
+      ArrayList<Object[]> tipFirst = new ArrayList<>();
+      IdentityHashMap<Object, Boolean> seenArrays = new IdentityHashMap<>();
+      IdentityHashMap<Fiber.SavedSegment, Boolean> seenLinks = new IdentityHashMap<>();
+      Object[] refs = tip.rs;
+      int rsp = tip.rsp;
+      long copied = 0;
+      while (true) {
+        if (tipFirst.size() >= MAX_SEGMENTS) {
+          throw new SnapshotFailedException("fiber " + f.id + " segment cap");
+        }
+        if (refs == null) {
+          throw new SnapshotFailedException("fiber " + f.id + " null reference lane");
+        }
+        if (rsp < 0 || rsp > refs.length) {
+          throw new SnapshotFailedException("fiber " + f.id + " corrupt extent rsp=" + rsp);
+        }
+        if (seenArrays.put(refs, Boolean.TRUE) != null) {
+          throw new SnapshotFailedException("fiber " + f.id + " cyclic segment chain");
+        }
+        copied += rsp;
+        if (copied > DEFAULT_MAX_SLOTS) {
+          throw new SnapshotFailedException("fiber " + f.id + " slot budget");
+        }
+        Object[] copy = new Object[rsp];
+        System.arraycopy(refs, 0, copy, 0, rsp);
+        for (int i = 0; i < copy.length; i++) {
+          if (copy[i] instanceof Fiber.SavedSegment) {
+            copy[i] = null;
+          }
+        }
+        tipFirst.add(copy);
+        if (rsp >= 2
+            && refs[1] == UnderflowFrame.frame()
+            && refs[0] instanceof Fiber.SavedSegment prev) {
+          if (seenLinks.put(prev, Boolean.TRUE) != null) {
+            throw new SnapshotFailedException("fiber " + f.id + " revisited SavedSegment");
+          }
+          if (prev.rs == null) {
+            throw new SnapshotFailedException("fiber " + f.id + " saved null lane");
+          }
+          refs = prev.rs;
+          rsp = prev.rsp;
+          continue;
+        }
+        break;
+      }
+      ArrayList<Object[]> bottomFirst = new ArrayList<>(tipFirst.size());
+      for (int i = tipFirst.size() - 1; i >= 0; i--) {
+        bottomFirst.add(tipFirst.get(i));
+      }
+      return bottomFirst;
+    }
+
+    /**
+     * Classify a fiber's park and record its wait edges. {@code DONE} fibers
+     * contribute nothing; anything unclassifiable blocks the snapshot.
+     */
+    private static ParkClass classify(
+        Fiber f,
+        int self,
+        IdentityHashMap<Fiber, Integer> index,
+        List<Wait> waits,
+        List<StmTxn.StmWatch> watches)
+        throws SnapshotFailedException {
+      if (f.state == FiberState.DONE) {
+        return ParkClass.DONE;
+      }
+      if (f.state == FiberState.RUNNING || f.state == FiberState.READY) {
+        return ParkClass.STRONG;
+      }
+      if (f.state != FiberState.BLOCKED) {
+        throw new SnapshotFailedException("fiber " + f.id + " unknown state " + f.state);
+      }
+      boolean timerPark = f.blockedOn instanceof TimerService.Handle;
+      boolean nioPark = f.blockedOn instanceof NioWait.Registration;
+      WaitEdge.Kind tokenKind =
+          f.waitToken instanceof WaitEdge e ? e.kind : null;
+      if (timerPark || nioPark) {
+        WaitEdge.Kind want = timerPark ? WaitEdge.Kind.TIMER : WaitEdge.Kind.NIO;
+        if (tokenKind != want) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " unpaired ingress park (blockedOn/waitToken disagree)");
+        }
+        return ParkClass.ALWAYS_LIVE;
+      }
+      if (tokenKind == WaitEdge.Kind.TIMER || tokenKind == WaitEdge.Kind.NIO) {
+        throw new SnapshotFailedException(
+            "fiber " + f.id + " unpaired ingress token (blockedOn/waitToken disagree)");
+      }
+      boolean edged = false;
+      if (f.waitToken instanceof WaitEdge e) {
+        if (e.edgeClass != WaitEdge.EdgeClass.RESOURCE_TO_WAITER) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " administrative park token cannot gate liveness");
+        }
+        if (e.waiter != f) {
+          throw new SnapshotFailedException("fiber " + f.id + " foreign park token");
+        }
+        if (e.resource == null) {
+          throw new SnapshotFailedException("fiber " + f.id + " wait without a resource");
+        }
+        int fiberTarget = -1;
+        if (e.resource instanceof Fiber target) {
+          Integer resolved = index.get(target);
+          if (resolved == null) {
+            throw new SnapshotFailedException(
+                "fiber " + f.id + " waits on an uncaptured fiber (id " + target.id + ")");
+          }
+          fiberTarget = resolved;
+        }
+        waits.add(new Wait(e.resource, self, fiberTarget));
+        edged = true;
+      }
+      for (StmTxn.StmWatch w : watches) {
+        if (w == null || w.tvar == null) {
+          throw new SnapshotFailedException("fiber " + f.id + " malformed STM watch");
+        }
+        waits.add(new Wait(w.tvar, self, -1));
+        edged = true;
+      }
+      if (!edged) {
+        throw new SnapshotFailedException(
+            "fiber " + f.id + " BLOCKED without a classified wait (blockedOn="
+                + describe(f.blockedOn) + ")");
+      }
+      return ParkClass.CONDITIONAL;
+    }
+
+    private static String describe(Object o) {
+      return o == null ? "null" : o.getClass().getName();
+    }
+  }
+}
