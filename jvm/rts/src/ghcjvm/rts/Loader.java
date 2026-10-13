@@ -73,7 +73,10 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/FingerprintMd5",
       "ghcjvm/rts/RtsExceptions",
       "ghcjvm/rts/Addr",
-      "ghcjvm/rts/StableTable");
+      "ghcjvm/rts/StableTable",
+      "ghcjvm/rts/StackClone",
+      "ghcjvm/rts/StackClone$Snapshot",
+      "ghcjvm/rts/StackClone$CloneFailedException");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

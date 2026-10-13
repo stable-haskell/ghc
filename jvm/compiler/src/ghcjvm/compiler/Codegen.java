@@ -105,6 +105,10 @@ final class Codegen {
   static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
+  static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
+  static final ClassDesc CD_SNAPSHOT = ClassDesc.of("ghcjvm.rts.StackClone$Snapshot");
+  static final ClassDesc CD_CLONE_FAILED = ClassDesc.of("ghcjvm.rts.StackClone$CloneFailedException");
+  static final MethodTypeDesc MT_STACKCLONE_SNAPSHOT = MethodTypeDesc.of(CD_SNAPSHOT, CD_FIBER);
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
@@ -896,6 +900,8 @@ final class Codegen {
       case OpE op -> {
         if ("foreign".equals(op.op().k())) {
           emitForeign(op, k, m);
+        } else if ("primcall".equals(op.op().k())) {
+          emitCloneStack(op, k, m);
         } else {
           primop(op, k, m);
         }
@@ -3445,6 +3451,65 @@ final class Codegen {
     m.cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
     m.cb.astore(l.slot());
     return new Val(l, null);
+  }
+
+  /**
+   * ka7 stack-clone seam: spill the continuation, bounce through a capture
+   * block, deliver the managed snapshot. The capture runs at a materialized
+   * safe point: the pushed return frame plus outer explicit frames are what
+   * the snapshot sees. Java-local compiled flow above stays uncloned by
+   * construction (probe 4's cheat). Tail calls spill nothing (no pending
+   * continuation at this level) and deliver through the caller frame.
+   * Clone failure faults clean with the failure reason.
+   */
+  private void emitCloneStack(OpE op, Cont k, Method m) throws Failure {
+    if (!Admission.CLONE_STACK_LABEL.equals(op.op().name())
+        || !Admission.CLONE_STACK_UNIT.equals(op.op().unit())
+        || op.args().size() != 1
+        || !List.of(Rep.UNLIFTED).equals(op.resultReps())
+        || !zeroWidthArg(op.args().get(0), m)) {
+      throw new Failure("primcall operation " + op.op().name() + " reached code generation");
+    }
+    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 96);
+    pushReturnFrameIfNeeded(k, m);
+    BlockSpec cap = newBlock(Abi.FUNCTION, "<clone stack>");
+    cap.wordArgs = 0;
+    cap.refArgs = 0;
+    cap.formalArity = 0;
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    cap.body = cb -> guarded(() -> {
+      Method rm = new Method(cb, joins, fns, known);
+      Local snap = rm.alloc(true);
+      Local exc = rm.alloc(true);
+      Label start = cb.newLabel();
+      Label end = cb.newLabel();
+      Label handler = cb.newLabel();
+      cb.labelBinding(start);
+      cb.aload(1);
+      cb.invokestatic(CD_STACKCLONE, "snapshot", MT_STACKCLONE_SNAPSHOT);
+      cb.astore(snap.slot());
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.ldc(0);
+      cb.aload(snap.slot());
+      cb.aastore();
+      cb.labelBinding(end);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      cb.labelBinding(handler);
+      cb.astore(exc.slot());
+      cb.aload(1);
+      cb.aload(exc.slot());
+      cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.ireturn();
+      cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
+    });
+    setNext(infoLoad(cap.label), m);
+    m.cb.ldc(Abi.CONTINUE);
+    m.cb.ireturn();
   }
 
   /**

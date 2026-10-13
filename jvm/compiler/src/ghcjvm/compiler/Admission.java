@@ -86,6 +86,16 @@ public final class Admission {
   static final String MD5_FINAL_LABEL = "__hsbase_MD5Final";
 
   /**
+   * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
+   * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
+   * Any other label, unit, arity, or lane stays a refusal; in particular a
+   * same-label site from another unit (e.g. a home-module {@code foreign
+   * import prim}) is not admitted by this arm.
+   */
+  static final String CLONE_STACK_LABEL = "stg_cloneMyStackzh";
+  static final String CLONE_STACK_UNIT = "ghc-internal";
+
+  /**
    * Identity of the static {@code Addr#} for one expression-level string.
    * The same bytes in one module share one address. The hex is the document
    * payload (GHC modified UTF-8), not a re-encoding and not a NUL-terminated copy.
@@ -567,7 +577,19 @@ public final class Admission {
                 needFeature("ffi", "foreign operation " + op.op().name());
               }
             }
-            case "primcall" -> needFeature("prim-call", "primcall operation " + op.op().name());
+            case "primcall" -> {
+              // ka7 stack-clone seam: exact bind only. prim-call stays out
+              // of Features.SUPPORTED, so every other primcall still dies
+              // in needFeature.
+              if (cloneMyStack(op)) {
+                for (Arg a : op.args()) {
+                  arg(a, env);
+                }
+                reps(op.resultReps(), "result");
+              } else {
+                needFeature("prim-call", "primcall operation " + op.op().name());
+              }
+            }
             case "primop" -> {
               if ("keepAlive#".equals(op.op().name())) {
                 keepAliveShape(op, env);
@@ -826,6 +848,19 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(argc - 1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** ka7 stack-clone seam: exact label/unit, one VOID State# actual, one UNLIFTED result. */
+    boolean cloneMyStack(OpE op) {
+      Op o = op.op();
+      if (!CLONE_STACK_LABEL.equals(o.name()) || !CLONE_STACK_UNIT.equals(o.unit())) {
+        return false;
+      }
+      if (op.args().size() != 1 || !List.of(Rep.UNLIFTED).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> state = argReps(op.args().get(0));
+      return state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
     }
 
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */

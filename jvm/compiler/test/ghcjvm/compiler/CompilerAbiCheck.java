@@ -133,6 +133,7 @@ public final class CompilerAbiCheck {
     h0PassAddr();
     h1ExprWrite();
     md5Foreign();
+    cloneStackSeam();
     failClosedZeroWidth();
     s1VoidArityProofs();
     cs10FormalArityGate();
@@ -2557,6 +2558,44 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * ka7 stack-clone seam proofs: the exact primcall bind {@code
+   * (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED])} admits,
+   * lowers through the spill-and-bounce capture block, and links; every
+   * other label, unit, arity, result, or state lane stays refused. The
+   * {@code main}-unit shape pins the author's finding: a home-module
+   * {@code foreign import prim} of the same label is not admitted.
+   * Fixtures mirror the real Backtrace {@code MkSolo#} case wrapper.
+   */
+  private static void cloneStackSeam() {
+    try {
+      Map<String, byte[]> jarFiles = compileJar(cloneFixture("CloneOk.jstg.json"), "clone-ok-");
+      String manifest = new String(jarFiles.get("hs/main/CloneOk.link.json"), StandardCharsets.UTF_8);
+      check("CLONE: ok manifest has no primcall refusal", !manifest.contains("primcall operation"), manifest);
+      check("CLONE: entry admits to function",
+          manifest.contains("\"name\":\"entry\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""), manifest);
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check("CLONE: generated code names StackClone", text.contains("ghcjvm/rts/StackClone"), "");
+      check("CLONE: snapshot descriptor emitted",
+          text.contains("(Lghcjvm/rts/Fiber;)Lghcjvm/rts/StackClone$Snapshot;"), "");
+      Info entry = new Linker(jarFiles).link("CloneOk", "entry", 1, List.of("int"), List.of("int"));
+      check("CLONE: ok links", entry != null, "");
+    } catch (Throwable t) {
+      check("CLONE: exact bind admits", false, t.toString());
+    }
+    refuseLink("CloneBadLabel.jstg.json", "CloneBadLabel", "primcall operation stg_sendCloneStackMessagezh", "CLONE: label");
+    refuseLink("CloneBadUnit.jstg.json", "CloneBadUnit", "primcall operation stg_cloneMyStackzh", "CLONE: unit");
+    refuseLink("CloneBadArity.jstg.json", "CloneBadArity", "primcall operation stg_cloneMyStackzh", "CLONE: arity");
+    refuseLink("CloneBadResult.jstg.json", "CloneBadResult", "primcall operation stg_cloneMyStackzh", "CLONE: result");
+    refuseLink("CloneBadState.jstg.json", "CloneBadState", "primcall operation stg_cloneMyStackzh", "CLONE: state");
+  }
+
+  /**
    * S1 void-arity compiler proofs (ADR 0018 §5): the {@code ek} admitted
    * control (known saturated call with a trailing void actual — the native
    * -O0 shape per VD-4b — runs 7) and the kept end-to-end refusals for
@@ -3380,7 +3419,20 @@ public final class CompilerAbiCheck {
 
   private static Path anyFixture(String name) {
     Path p = h1Fixture(name);
-    return p != null ? p : md5Fixture(name);
+    if (p != null) {
+      return p;
+    }
+    p = md5Fixture(name);
+    return p != null ? p : cloneFixture(name);
+  }
+
+  private static Path cloneFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/clone/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/clone/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path h0Fixture(String name) {

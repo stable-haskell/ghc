@@ -47,6 +47,39 @@ public final class Fiber implements Stack {
   private int committedW;
   private int committedR;
 
+  /**
+   * Read-only view of live explicit-stack storage for {@link StackClone}.
+   * The arrays are the live lanes, not copies: the reader must copy what it
+   * keeps, never mutate through this view, and never retain the view or the
+   * arrays past the capture call.
+   */
+  static final class StackView {
+    final long[] ws;
+    final Object[] rs;
+    final int wsp;
+    final int rsp;
+    final int committedW;
+    final int committedR;
+
+    StackView(long[] ws, Object[] rs, int wsp, int rsp, int committedW, int committedR) {
+      this.ws = ws;
+      this.rs = rs;
+      this.wsp = wsp;
+      this.rsp = rsp;
+      this.committedW = committedW;
+      this.committedR = committedR;
+    }
+  }
+
+  /**
+   * Exports a read-only view of the live explicit stack for cold cloning.
+   * Call only with the executing fiber at a materialized safe point; see
+   * {@link StackClone} for the capture discipline.
+   */
+  StackView exportForClone() {
+    return new StackView(ws, rs, wsp, rsp, committedW, committedR);
+  }
+
   /** The Info to run next. */
   public Info next;
 

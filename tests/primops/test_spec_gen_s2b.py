@@ -790,6 +790,12 @@ class SpecGenS2bTests(unittest.TestCase):
         # this golden. The original bound fixture set compares unchanged
         # above; the new set is an exact explicit allowlist, not a
         # dynamic ignore — any tenth new doc still fails.
+        # ka7 stack-clone seam accounting: the scan also sees exactly the
+        # six clone-fixture docs, admitted through the dedicated primcall
+        # seam (Admission.cloneMyStack + Codegen.emitCloneStack +
+        # CompilerAbiCheck CLONE rows + StackCloneCheck), never through
+        # this golden. Exact explicit allowlist — any seventh new doc
+        # still fails.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -800,7 +806,13 @@ class SpecGenS2bTests(unittest.TestCase):
             "md5-foreign/Md5ForeignNonFunction.jstg.json",
             "md5-foreign/Md5ForeignOk.jstg.json",
             "md5-foreign/Md5ForeignResult.jstg.json",
-            "md5-foreign/Md5ForeignSafe.jstg.json"})
+            "md5-foreign/Md5ForeignSafe.jstg.json",
+            "clone/CloneBadArity.jstg.json",
+            "clone/CloneBadLabel.jstg.json",
+            "clone/CloneBadResult.jstg.json",
+            "clone/CloneBadState.jstg.json",
+            "clone/CloneBadUnit.jstg.json",
+            "clone/CloneOk.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

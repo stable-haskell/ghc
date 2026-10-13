@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+
+/**
+ * Owner-local, non-destructive, cold clone of the live explicit fiber stack.
+ *
+ * <p>Seam: {@code primcall stg_cloneMyStackzh} (unit {@code ghc-internal}),
+ * ABI {@code [VOID State# actual] -> [UNLIFTED managed reference]}. Pinned
+ * semantics: {@code CloneStack.cmm:3-12} (current-thread TSO read) plus
+ * {@code CloneStack.c:29-69} (copy every chunk, adjust the cloned pointer,
+ * clear dirty state, rewire underflow links to cloned chunks; never deep-copy
+ * referenced closures) plus {@code CloneStack.hs:30-85} (GC-managed
+ * cold/offline snapshot, shared payload identities, never resumes).
+ *
+ * <p>Capture discipline (INV-STACK-003): the caller must spill the clone
+ * call's continuation and every live continuation value onto the explicit
+ * stack first, or bounce through a fully materialized capture block, and call
+ * {@link #snapshot} only at a semantic safe point. This method reads explicit
+ * fiber storage only; state held uniquely in Java locals is out of scope by
+ * construction and is never fabricated into the clone.
+ *
+ * <p>The snapshot copies every live word/reference slot and frame descriptor
+ * across every segment in order (APPLY/VOID, UPDATE, catch/mask, profiling
+ * labels, terminal frames), copies structural segment links rewired to the
+ * cloned chunks, and excludes stale capacity (only the live extent is
+ * copied). Snapshot storage is private, final, and immutable after
+ * publication. Payload edges are strong references (semantic roots while the
+ * snapshot is live); payload object identities are shared, never deep-copied,
+ * frozen, or resumed. The snapshot never retains the live Fiber, scheduler,
+ * carrier, registers, or mutable live segment arrays.
+ *
+ * <p>Failure is clean: corrupt extents, malformed/cyclic segment links, and
+ * allocation failure raise {@link CloneFailedException} without mutating the
+ * owner and without fabricating an empty successful result.
+ *
+ * <p>Out of scope: the 13-primop decode chain, Backtrace rendering,
+ * other-thread {@code stg_sendCloneStackMessagezh}, arbitrary primcalls,
+ * foreign-call routing, and Addr# reinterpretation.
+ */
+public final class StackClone {
+  private StackClone() {}
+
+  /** Exact primitive label bound by Admission (coordinator wiring). */
+  public static final String PRIM_LABEL = "stg_cloneMyStackzh";
+  /** Exact primitive unit bound by Admission (coordinator wiring). */
+  public static final String PRIM_UNIT = "ghc-internal";
+  /** The single physical result representation: one UNLIFTED managed reference. */
+  public static final String RESULT_REP_UNLIFTED = "unlifted";
+
+  /** Hard cap on cloned segments; traversal always terminates. */
+  static final int MAX_SEGMENTS = 1 << 20;
+
+  /** Why a clone (or primcall bind) failed. */
+  public enum FailReason {
+    WRONG_LABEL,
+    WRONG_UNIT,
+    BAD_STATE_ACTUAL,
+    BAD_RESULT_REPS,
+    CORRUPT_EXTENT,
+    MALFORMED_LINK,
+    CYCLIC_LINK,
+    ALLOC_FAILED,
+  }
+
+  /** Clean clone/bind failure. The owner stack is never mutated on this path. */
+  public static final class CloneFailedException extends Exception {
+    private static final long serialVersionUID = 1L;
+    private final FailReason reason;
+
+    public CloneFailedException(FailReason reason, String detail) {
+      super(reason + (detail == null ? "" : ": " + detail));
+      this.reason = reason;
+    }
+
+    public FailReason reason() {
+      return reason;
+    }
+  }
+
+  /**
+   * Validates the exact primcall bind for coordinator Admission wiring:
+   * label {@code stg_cloneMyStackzh}, unit {@code ghc-internal}, exactly one
+   * zero-width VOID State# actual, exactly one UNLIFTED managed-reference
+   * result. Anything else fails closed.
+   *
+   * @param label primitive label from the op
+   * @param unit primitive unit from the op
+   * @param stateActualIsVoid true when the single actual is zero-width VOID State#
+   * @param resultReps physical result representations in order
+   */
+  public static void checkPrimcall(
+      String label, String unit, boolean stateActualIsVoid, List<String> resultReps)
+      throws CloneFailedException {
+    if (!PRIM_LABEL.equals(label)) {
+      throw new CloneFailedException(FailReason.WRONG_LABEL, String.valueOf(label));
+    }
+    if (!PRIM_UNIT.equals(unit)) {
+      throw new CloneFailedException(FailReason.WRONG_UNIT, String.valueOf(unit));
+    }
+    if (!stateActualIsVoid) {
+      throw new CloneFailedException(FailReason.BAD_STATE_ACTUAL, "State# actual must be zero-width VOID");
+    }
+    if (resultReps == null
+        || resultReps.size() != 1
+        || !RESULT_REP_UNLIFTED.equals(resultReps.get(0))) {
+      throw new CloneFailedException(
+          FailReason.BAD_RESULT_REPS, "expected exactly [unlifted], got " + resultReps);
+    }
+  }
+
+  /** One cloned segment, bottom-up structural copy of the live extent only. */
+  public static final class Segment {
+    private final long[] words;
+    private final Object[] refs;
+    /**
+     * Rewired underflow target: the cloned child segment when slot 0 of
+     * {@link #refs} is a structural link, else null. The live SavedSegment is
+     * never retained; the link slot holds this cloned segment instead.
+     */
+    private final Segment child;
+
+    private Segment(long[] words, Object[] refs, Segment child) {
+      this.words = words;
+      this.refs = refs;
+      this.child = child;
+    }
+
+    /** Live word slots of this segment, bottom-first. Defensive copy. */
+    public long[] words() {
+      return words.clone();
+    }
+
+    /**
+     * Live reference slots of this segment, bottom-first. Defensive copy.
+     * When this segment was spilled, slot 0 is the rewired cloned child
+     * segment (never the live SavedSegment).
+     */
+    public Object[] refs() {
+      return refs.clone();
+    }
+
+    /** Cloned child segment for a spilled segment, else null. */
+    public Segment child() {
+      return child;
+    }
+
+    int wordCount() {
+      return words.length;
+    }
+
+    int refCount() {
+      return refs.length;
+    }
+  }
+
+  /** One decoded frame over cloned storage. Cold: no enter/restore API. */
+  public static final class Frame {
+    private final Info info;
+    private final long[] words;
+    private final Object[] refs;
+    private final int segmentIndex;
+    private final Segment linkTarget;
+
+    private Frame(Info info, long[] words, Object[] refs, int segmentIndex, Segment linkTarget) {
+      this.info = info;
+      this.words = words;
+      this.refs = refs;
+      this.segmentIndex = segmentIndex;
+      this.linkTarget = linkTarget;
+    }
+
+    /** Frame descriptor (immutable, shared admin reference). */
+    public Info info() {
+      return info;
+    }
+
+    /** Copied word payload, bottom-first. Defensive copy. */
+    public long[] words() {
+      return words.clone();
+    }
+
+    /**
+     * Copied reference payload, bottom-first, original identities shared.
+     * Defensive copy of the array; elements are shared. Empty for an
+     * underflow link frame (its only slot is structural; see
+     * {@link #linkTarget()}).
+     */
+    public Object[] refs() {
+      return refs.clone();
+    }
+
+    /** Index into {@link Snapshot#segment(int)}, bottom-first. */
+    public int segmentIndex() {
+      return segmentIndex;
+    }
+
+    /** True for the UNDERFLOW segment-link frame. */
+    public boolean isUnderflowLink() {
+      return linkTarget != null;
+    }
+
+    /** Rewired cloned child segment for an underflow link frame, else null. */
+    public Segment linkTarget() {
+      return linkTarget;
+    }
+  }
+
+  /**
+   * Immutable cold snapshot of one explicit stack. No resume, restore, or
+   * enter operation exists by design (offline clone, never resumes).
+   */
+  public static final class Snapshot {
+    private final Segment[] segments;
+    private final Frame[] frames;
+    private final int totalWords;
+    private final int totalRefs;
+
+    private Snapshot(Segment[] segments, Frame[] frames, int totalWords, int totalRefs) {
+      this.segments = segments;
+      this.frames = frames;
+      this.totalWords = totalWords;
+      this.totalRefs = totalRefs;
+    }
+
+    /** Cloned segments, bottom-first. */
+    public int segmentCount() {
+      return segments.length;
+    }
+
+    /** Cloned segment {@code i}, bottom-first. */
+    public Segment segment(int i) {
+      return segments[i];
+    }
+
+    /** Decoded frames, bottom-first (underflow links included in order). */
+    public List<Frame> framesBottomFirst() {
+      return List.of(frames);
+    }
+
+    /** Decoded frames, top-first (underflow links included in order). */
+    public List<Frame> framesTopFirst() {
+      ArrayList<Frame> out = new ArrayList<>(frames.length);
+      for (int i = frames.length - 1; i >= 0; i--) {
+        out.add(frames[i]);
+      }
+      return List.copyOf(out);
+    }
+
+    /** Total live word slots cloned (payload only, no capacity). */
+    public int totalWords() {
+      return totalWords;
+    }
+
+    /** Total live reference slots cloned (payload plus Info slots, no capacity). */
+    public int totalRefs() {
+      return totalRefs;
+    }
+  }
+
+  /**
+   * Clones the owner's live explicit stack. Read-only on the owner.
+   *
+   * @param owner live fiber captured at a materialized safe point
+   * @return immutable cold snapshot
+   */
+  public static Snapshot snapshot(Fiber owner) throws CloneFailedException {
+    return snapshot(owner, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Bounded clone. At most {@code maxSlots} live slots (words plus refs, Info
+   * slots included) are copied; exceeding the budget fails clean with
+   * {@link FailReason#ALLOC_FAILED} and never mutates the owner.
+   */
+  public static Snapshot snapshot(Fiber owner, int maxSlots) throws CloneFailedException {
+    if (owner == null) {
+      throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null owner");
+    }
+    if (maxSlots < 0) {
+      throw new CloneFailedException(FailReason.ALLOC_FAILED, "negative budget");
+    }
+    FiberView tip = FiberView.read(owner);
+    tip.checkExtents();
+
+    // Walk tip-first, mirroring cloneStack: copy every chunk, then rewire
+    // underflow links to the cloned chunks.
+    ArrayList<RawSegment> raw = new ArrayList<>();
+    IdentityHashMap<Object, Boolean> seenArrays = new IdentityHashMap<>();
+    IdentityHashMap<Fiber.SavedSegment, Boolean> seenLinks = new IdentityHashMap<>();
+    long[] words = tip.ws;
+    Object[] refs = tip.rs;
+    int wsp = tip.wsp;
+    int rsp = tip.rsp;
+    long copied = 0;
+    int sumW = 0;
+    int sumR = 0;
+    while (true) {
+      if (raw.size() >= MAX_SEGMENTS) {
+        throw new CloneFailedException(FailReason.ALLOC_FAILED, "segment cap");
+      }
+      if (words == null || refs == null) {
+        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null lanes");
+      }
+      if (wsp < 0 || wsp > words.length || rsp < 0 || rsp > refs.length) {
+        throw new CloneFailedException(
+            FailReason.CORRUPT_EXTENT, "wsp=" + wsp + "/" + words.length + " rsp=" + rsp + "/" + refs.length);
+      }
+      if (seenArrays.put(refs, Boolean.TRUE) != null || seenArrays.put(words, Boolean.TRUE) != null) {
+        throw new CloneFailedException(FailReason.CYCLIC_LINK, "segment arrays revisited");
+      }
+      copied += (long) wsp + rsp;
+      if (copied > maxSlots) {
+        throw new CloneFailedException(FailReason.ALLOC_FAILED, "slot budget " + maxSlots);
+      }
+      sumW += wsp;
+      sumR += rsp;
+      List<RawFrame> frames;
+      try {
+        frames = walkFrames(words, refs, wsp, rsp);
+      } catch (OutOfMemoryError oom) {
+        throw new CloneFailedException(FailReason.ALLOC_FAILED, "frame walk");
+      }
+      RawSegment seg = new RawSegment(words, refs, wsp, rsp, frames);
+      raw.add(seg);
+      // Base link has the canonical spill layout: slot 0 SavedSegment, slot 1 UNDERFLOW.
+      if (rsp >= 2 && refs[rsp - 1] instanceof Info && baseIsUnderflow(refs, rsp)) {
+        Object slot = refs[0];
+        if (!(slot instanceof Fiber.SavedSegment prev)) {
+          throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow without SavedSegment");
+        }
+        if (seenLinks.put(prev, Boolean.TRUE) != null) {
+          throw new CloneFailedException(FailReason.CYCLIC_LINK, "SavedSegment revisited");
+        }
+        if (prev.ws == null || prev.rs == null) {
+          throw new CloneFailedException(FailReason.MALFORMED_LINK, "saved null lanes");
+        }
+        words = prev.ws;
+        refs = prev.rs;
+        wsp = prev.wsp;
+        rsp = prev.rsp;
+        continue;
+      }
+      break;
+    }
+    if (sumW != tip.committedW + tip.wsp || sumR != tip.committedR + tip.rsp) {
+      throw new CloneFailedException(
+          FailReason.CORRUPT_EXTENT,
+          "segment sum w=" + sumW + "/r=" + sumR + " vs owner "
+              + (tip.committedW + tip.wsp) + "/" + (tip.committedR + tip.rsp));
+    }
+
+    // Publish bottom-first with underflow links rewired to cloned chunks.
+    // Only the live extent is copied; stale capacity above the pointers is
+    // excluded so it cannot become a semantic root.
+    try {
+      Segment[] segments = new Segment[raw.size()];
+      ArrayList<Frame> framesBottom = new ArrayList<>();
+      Segment child = null;
+      // Raw list is tip-first; publish bottom-first (raw index size-1 is the bottom).
+      for (int r = raw.size() - 1, s = 0; r >= 0; r--, s++) {
+        RawSegment seg = raw.get(r);
+        long[] wCopy = new long[seg.wsp];
+        System.arraycopy(seg.words, 0, wCopy, 0, seg.wsp);
+        Object[] rCopy = new Object[seg.rsp];
+        System.arraycopy(seg.refs, 0, rCopy, 0, seg.rsp);
+        Segment built;
+        if (seg.hasBaseLink) {
+          if (child == null) {
+            throw new CloneFailedException(FailReason.MALFORMED_LINK, "link without cloned child");
+          }
+          rCopy[0] = child;
+          built = new Segment(wCopy, rCopy, child);
+        } else {
+          built = new Segment(wCopy, rCopy, null);
+        }
+        segments[s] = built;
+        // Raw frames were walked top-first; publish bottom-first.
+        for (int i = seg.frames.size() - 1; i >= 0; i--) {
+          RawFrame rf = seg.frames.get(i);
+          long[] fw = new long[rf.words.length];
+          System.arraycopy(rf.words, 0, fw, 0, rf.words.length);
+          Object[] fr;
+          Segment target = null;
+          if (rf.info == UnderflowFrame.frame()) {
+            fr = new Object[0];
+            target = child;
+          } else {
+            fr = new Object[rf.refs.length];
+            System.arraycopy(rf.refs, 0, fr, 0, rf.refs.length);
+          }
+          framesBottom.add(new Frame(rf.info, fw, fr, s, target));
+        }
+        child = built;
+      }
+      return new Snapshot(segments, framesBottom.toArray(new Frame[0]), sumW, sumR);
+    } catch (OutOfMemoryError oom) {
+      throw new CloneFailedException(FailReason.ALLOC_FAILED, "snapshot publish");
+    }
+  }
+
+  private static boolean baseIsUnderflow(Object[] refs, int rsp) {
+    return rsp >= 2 && refs[1] == UnderflowFrame.frame() && refs[0] instanceof Fiber.SavedSegment;
+  }
+
+  /** One walked frame over live storage (copies happen at publish). */
+  private static final class RawFrame {
+    final Info info;
+    final long[] words;
+    final Object[] refs;
+
+    RawFrame(Info info, long[] words, Object[] refs) {
+      this.info = info;
+      this.words = words;
+      this.refs = refs;
+    }
+  }
+
+  private static final class RawSegment {
+    final long[] words;
+    final Object[] refs;
+    final int wsp;
+    final int rsp;
+    final List<RawFrame> frames;
+    final boolean hasBaseLink;
+
+    RawSegment(long[] words, Object[] refs, int wsp, int rsp, List<RawFrame> frames) {
+      this.words = words;
+      this.refs = refs;
+      this.wsp = wsp;
+      this.rsp = rsp;
+      this.frames = frames;
+      this.hasBaseLink = baseIsUnderflow(refs, rsp);
+    }
+  }
+
+  /**
+   * Validates and decodes one segment's frames top-first. Stale slots above
+   * the pointers are never read. Any malformed shape fails clean; the stack
+   * summary's permissive stop is not a clone ABI.
+   */
+  private static List<RawFrame> walkFrames(long[] words, Object[] refs, int wsp, int rsp)
+      throws CloneFailedException {
+    ArrayList<RawFrame> out = new ArrayList<>();
+    int w = wsp;
+    int r = rsp;
+    while (r > 0) {
+      Object top = refs[r - 1];
+      if (!(top instanceof Info info) || info.code == null) {
+        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "non-Info frame top at " + (r - 1));
+      }
+      if (info.wordSlots < 0 || info.refSlots < 0) {
+        throw new CloneFailedException(
+            FailReason.CORRUPT_EXTENT, "negative extents " + info.name);
+      }
+      r--;
+      if (r < info.refSlots || w < info.wordSlots) {
+        throw new CloneFailedException(
+            FailReason.CORRUPT_EXTENT,
+            "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots
+                + "r, has " + w + "w/" + r + "r");
+      }
+      long[] fw = new long[info.wordSlots];
+      System.arraycopy(words, w - info.wordSlots, fw, 0, info.wordSlots);
+      Object[] fr = new Object[info.refSlots];
+      System.arraycopy(refs, r - info.refSlots, fr, 0, info.refSlots);
+      boolean underflow = info == UnderflowFrame.frame();
+      if (underflow) {
+        if (r - info.refSlots != 0) {
+          throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow mid-segment");
+        }
+        if (!(fr[0] instanceof Fiber.SavedSegment)) {
+          throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow slot is not a link");
+        }
+      }
+      out.add(new RawFrame(info, fw, fr));
+      r -= info.refSlots;
+      w -= info.wordSlots;
+    }
+    if (w != 0) {
+      throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+    }
+    return out;
+  }
+
+  /**
+   * Read-only view of the owner's stack fields, via
+   * {@link Fiber#exportForClone()}. No reflection, no writes; SavedSegment
+   * fields are package-visible and read directly.
+   */
+  private static final class FiberView {
+    final long[] ws;
+    final Object[] rs;
+    final int wsp;
+    final int rsp;
+    final int committedW;
+    final int committedR;
+
+    private FiberView(long[] ws, Object[] rs, int wsp, int rsp, int committedW, int committedR) {
+      this.ws = ws;
+      this.rs = rs;
+      this.wsp = wsp;
+      this.rsp = rsp;
+      this.committedW = committedW;
+      this.committedR = committedR;
+    }
+
+    static FiberView read(Fiber owner) {
+      Fiber.StackView v = owner.exportForClone();
+      return new FiberView(v.ws, v.rs, v.wsp, v.rsp, v.committedW, v.committedR);
+    }
+
+    void checkExtents() throws CloneFailedException {
+      if (ws == null || rs == null) {
+        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null owner lanes");
+      }
+      if (wsp < 0 || wsp > ws.length || rsp < 0 || rsp > rs.length) {
+        throw new CloneFailedException(
+            FailReason.CORRUPT_EXTENT, "owner wsp=" + wsp + "/" + ws.length + " rsp=" + rsp + "/" + rs.length);
+      }
+      if (committedW < 0 || committedR < 0) {
+        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "negative committed extent");
+      }
+    }
+  }
+}
