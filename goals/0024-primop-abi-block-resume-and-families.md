@@ -1656,4 +1656,8 @@ action + repeat-finalize through Main --io (owner: coordinator;
 blocker: WeakHandler + 5 Specs + snapshot builder + BLOCK entry,
 then batch/handler roots); unchanged-205 Hello link/stdout follows
 the same chain (owner: coordinator; blocker: weak family link).
+Word g4prep collected + integrated (71e42e22): 3 root shims
+(b168ba9f/1314a122/e95115c9, root n = n) so blocked program builds
+link while slices compile alongside; slice retention is a gated
+phase-2 run question. C-phase2 (heavy) running.
 UNCHANGED: criteria, oracles. No push.
