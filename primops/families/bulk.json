@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "SetAddrRangeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bulk",
+  "java_class": "BulkFamily",
+  "schema_version": 1
+}

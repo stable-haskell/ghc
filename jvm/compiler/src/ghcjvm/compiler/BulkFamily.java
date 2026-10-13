@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_void;
+
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code bulk} family (Goal 0024 B1, F-N1-narrow): bulk native-memory
+ * fills over {@code ghcjvm.rts.Addr}.
+ *
+ * <p>ONE row now: {@code setAddrRange#} (T491, {@code SetAddrRangeOp}, pinned
+ * {@code primops/vendor/primops.txt.pp}:2240-2253): {@code Addr# -> Int# ->
+ * Int# -> State# RealWorld -> State# RealWorld}, Spec {@code (4,1,
+ * [ADDR,INT,INT,VOID],[VOID])}, no poly, no control effect, parks false.
+ * The emitter loads the destination reference plus the length and byte
+ * words and invokes the frozen NATIVE-only entry {@code
+ * ghcjvm/rts/Addr.setRange(JJ)V} (dst is the receiver; len&lt;0 refuses
+ * with {@code IndexOutOfBoundsException}; token+len overflow-checked;
+ * base must be in-span-or-end-exact even for len==0; fill byte is the
+ * low 8 bits; FFM span faults surface as {@code IndexOutOfBoundsException};
+ * no keepAlive fence). The RTS entry is coordinator-owned (lands with the
+ * F-N2 batch); this slice owns the compiler side only.
+ *
+ * <p>The receiver {@code checkcast} is the verifier-required narrowing:
+ * Codegen passes ADDR-lane values as {@code Object} locals (the "Ref lanes
+ * are Object" precedent, same as every {@code OffAddrFamily} emitter), so
+ * the {@code invokevirtual} needs the {@code Addr} cast. Claims: {@code
+ * primops/families/bulk.json}. {@code Primops} keeps the Spec shape
+ * (coordinator wires at READY).
+ *
+ * <p>Family shape anticipates six future bulk rows (copy/fill siblings
+ * under the owed F-N1-broad/F-O1/F-O2 contract); no future row is named,
+ * claimed, or emitted here.
+ */
+public final class BulkFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "bulk";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  private static final MethodTypeDesc MT_SET_RANGE =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // setAddrRange#: Addr# -> Int# -> Int# -> State# RealWorld -> State# RealWorld
+    // (4, 1); dst is the Addr receiver, len and byte ride the long lanes.
+    out.put("setAddrRange#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.lload(a[2]);
+      cb.invokevirtual(CD_ADDR, "setRange", MT_SET_RANGE);
+    });
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}
