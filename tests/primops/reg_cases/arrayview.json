@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "evidence": "Luna arrayview 526->532 (wiring 50ce7bf7): 6 clone/thaw Specs; ArrayViewCheck 32 family + 32 registered GREEN; entry corpus 6 arms JVM O0==O1 0a7675f2 == native tuple (2,2,4,2,2,4) debbf19c; 6/6 survival both levels. Durable regression for the Codegen pure-unlifted-case ENTER fault (bindAndDispatch no-enter guard; arms 0/3 faulted exit 4 pre-fix; TL9 Q14/Q18 enter-path positives green). OUTROOTs /tmp/av-diff-own + /tmp/av-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "array"
+  ],
+  "id": "arrayview",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.ArrayViewCheck",
+      "expect_stdout_has": "PASS cases=32",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.ArrayViewCheck",
+      "expect_stdout_has": "PASS cases=32",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "ArrayViewNativeMain.hs",
+      "name": "native-arrayview",
+      "sources": [
+        "{fixtures}/arrayview/ArrayViewEntry.hs",
+        "{fixtures}/arrayview/ArrayViewNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "ArrayViewExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/arrayview/ArrayViewEntry.hs",
+        "{fixtures}/arrayview/ArrayViewExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "ArrayViewExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/arrayview/ArrayViewEntry.hs",
+        "{fixtures}/arrayview/ArrayViewExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.ArrayViewCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-arrayview",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.ArrayViewCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-arrayview",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "Array clone/thaw views + pure-unlifted-case ENTER regression"
+}

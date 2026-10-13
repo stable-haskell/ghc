@@ -13,8 +13,14 @@ import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.MutVar;
 import ghcjvm.rts.HsArray;
+import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
@@ -22,9 +28,13 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.jar.JarFile;
 
 /** Focused classfile and runtime checks for array clone/thaw view primops. */
 public final class ArrayViewCheck {
@@ -191,12 +201,64 @@ public final class ArrayViewCheck {
     return checks;
   }
 
+  /**
+   * Execute the actual frontend/compiler fixture (reg_suite haskell-diff).
+   * Runs the 6 closed-entry arms in-process, compares each against the
+   * native tuple parsed from the native output file (native is the oracle;
+   * Java only parses the format), and reprints the tuple line byte-exact.
+   * This is the durable regression for the pure-unlifted-case ENTER fault
+   * (Codegen bindAndDispatch no-enter guard): arms 0/3 faulted pre-fix.
+   */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            require(files.putIfAbsent(entry.getName(), input.readAllBytes()) == null,
+                "duplicate program entry " + entry.getName());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("ArrayViewExec", "entry", 1, List.of("int"), List.of("int"));
+    List<String> expected = Files.readAllLines(nativeOutput);
+    require(expected.size() == 1, "native corpus has " + expected.size() + " lines, expected 1");
+    String tuple = expected.get(0).trim();
+    require(tuple.startsWith("arrayView ("), "native line shape: " + tuple);
+    String[] parts = tuple.substring("arrayView (".length(), tuple.length() - 1).split(",");
+    require(parts.length == 6, "native tuple has " + parts.length + " values, expected 6");
+    long[] want = new long[6];
+    for (int i = 0; i < 6; i++) {
+      want[i] = Long.parseLong(parts[i].trim());
+    }
+    for (int index = 0; index < 6; index++) {
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      require(fiber.reserve(0, 1), "cannot reserve STOP frame");
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = index;
+      fiber.next = entry;
+      require(Dispatcher.run(fiber) == Abi.DONE, "compiled Haskell execution " + index);
+      require(fiber.faultMessage() == null, "compiled Haskell fault " + index);
+      require(fiber.w[0] == want[index],
+          "native/JVM mismatch at " + index + ": expected=" + want[index] + " actual=" + fiber.w[0]);
+    }
+    System.out.println(tuple);
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     boolean registered;
     if (args.length == 0) registered = false;
     else if (args.length == 1 && args[0].equals("--registered")) registered = true;
     else {
-      System.err.println("usage: ArrayViewCheck [--registered]");
+      System.err.println("usage: ArrayViewCheck [--registered] | --haskell <program.jar> <native.out>");
       System.exit(2);
       return;
     }
