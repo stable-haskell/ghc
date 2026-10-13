@@ -1633,4 +1633,8 @@ proving throw->handler->completion + main survival; fully
 synchronous/deterministic (runFinalizerBatch exact signature is a
 phase-2 compile watch item). Predictions explicitly unpinned.
 Staged; phase-2 runs gated on heavy-permit release.
+B-fix r2a collected: 4 files (a8f96e6e/e9d8b66b/8469a94b/
+c59a4001), WeakCheck 124 -> 146 cases, Libdw 31/31, KeepAlive
+90/90, FAIL only in red log, scope clean. r2b (M1/M2/M3/H6-field
+final) spawned from r2a pins.
 UNCHANGED: criteria, oracles. No push.
