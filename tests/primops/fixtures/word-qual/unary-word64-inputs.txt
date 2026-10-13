@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# word-qual bound unary inputs: Word64 lanes (word-lane, UNSIGNED decimals).
+# Bit-identical to INPUTS in Word64BitOpsCheck.java and to `inputs` in Word64SliceNativeMain.hs.
+# Serves 5 ops: popCnt64#, clz64#, ctz64#, byteSwap64#, bitReverse64#.
+# Format mirrors the check corpus lines (unsigned decimals, native `Word` show).
+# Bound: 26 values. Fixed at base 98baa195; see README.md rationale.
+0
+1
+2
+3
+127
+128
+255
+256
+32767
+32768
+65535
+65536
+2147483647
+2147483648
+4294967295
+4294967296
+9223372036854775807
+9223372036854775808
+18446744073709551615
+42
+81985529216486895
+18364758544493064720
+9223372036854775809
+6148914691236517205
+12297829382473034410
+9223372036854775808

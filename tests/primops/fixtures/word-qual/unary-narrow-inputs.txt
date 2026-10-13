@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# word-qual bound unary inputs: narrow clz/ctz + narrow bit-reverse (int-lane, SIGNED decimals).
+# Bit-identical (mod 2^64) to INPUTS in WordBitNarrowCheck.java and WordBitReverseCheck.java
+# (the two lists are equal at base 98baa195) and to `inputs` in
+# WordBitNarrowSliceNativeMain.hs / WordBitReverseSliceNativeMain.hs.
+# Serves 9 ops: clz8#/16#/32#, ctz8#/16#/32#, bitReverse8#/16#/32#.
+# Bound: 24 values. Fixed at base 98baa195; see README.md rationale.
+0
+1
+2
+3
+127
+128
+255
+256
+32767
+32768
+65535
+65536
+2147483647
+2147483648
+4294967295
+4294967296
+9223372036854775807
+-9223372036854775808
+-1
+-2
+-256
+-65536
+81985529216486895
+-81985529216486896

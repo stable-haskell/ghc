@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# word-qual bound unary inputs: WordBitOpsCheck family (int-lane, SIGNED decimals).
+# Bit-identical (mod 2^64) to INPUTS in jvm/compiler/test/ghcjvm/compiler/WordBitOpsCheck.java
+# and to `inputs` in tests/primops/fixtures/WordBitSliceNativeMain.hs.
+# Serves 10 ops: popCnt8#/16#/32#, popCnt#, clz#, ctz#, byteSwap16#/32#, byteSwap#, bitReverse#.
+# Format mirrors the check corpus lines `ENTRY INPUT OUTPUT` (signed `%d`-style).
+# Bound: 20 values. Fixed at base 98baa195; see README.md rationale.
+0
+1
+2
+127
+128
+255
+256
+32768
+65535
+65536
+2147483648
+4294967295
+4294967296
+9223372036854775807
+-9223372036854775808
+-1
+-2
+-256
+81985529216486895
+-81985529216486896
