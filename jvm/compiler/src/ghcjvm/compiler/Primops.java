@@ -936,6 +936,13 @@ public final class Primops {
     SPECS.put("copySmallArray#", new Spec(6, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
         List.of(Rep.VOID), need(e, "copySmallArray#")));
+
+    // W2-SHRINK: SmallMutableArray# logical shrink over the shared HsArray
+    // carrier (ShrinkSmallMutableArrayOp_Char; newSize <= oldSize, grow and
+    // negative refuse). Same 3|1 state-only shape as shrinkMutableByteArray#.
+    SPECS.put("shrinkSmallMutableArray#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID), need(e, "shrinkSmallMutableArray#")));
   }
 
   private static final java.util.Set<String> BYTEARRAY_FAMILY = java.util.Set.of(

@@ -58,7 +58,6 @@ public final class RefusingPrimopRts {
     s.add("unsafeThawArray#");
     s.add("cloneArray#");
     s.add("thawArray#");
-    s.add("shrinkSmallMutableArray#");
     s.add("unsafeThawSmallArray#");
     s.add("cloneSmallArray#");
     s.add("thawSmallArray#");

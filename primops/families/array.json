@@ -85,6 +85,11 @@
       "control_effect": false,
       "parks": false
     },
+    "ShrinkSmallMutableArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "SizeofArrayOp": {
       "codegen_owned": false,
       "control_effect": false,

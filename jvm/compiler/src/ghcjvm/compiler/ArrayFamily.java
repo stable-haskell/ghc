@@ -46,6 +46,8 @@ public final class ArrayFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
   private static final MethodTypeDesc MT_ARRAY_LENGTH =
       MethodTypeDesc.of(CD_int);
+  private static final MethodTypeDesc MT_ARRAY_SHRINK =
+      MethodTypeDesc.of(CD_void, CD_int);
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
@@ -209,6 +211,21 @@ public final class ArrayFamily implements PrimopFamilySpi {
     out.put("sizeofSmallArray#", sizeofArr);
     out.put("sizeofSmallMutableArray#", sizeofArr);
     out.put("getSizeofSmallMutableArray#", sizeofArr);
+
+    // shrinkSmallMutableArray# (W2-SHRINK): SmallMutableArray# -> Int# ->
+    // State# -> State# (3|1, state-only). Direct HsArray.shrink reuse:
+    // logical length moves down only and refuses grow/negative with
+    // IndexOutOfBoundsException (R-11), matching the pinned
+    // ShrinkSmallMutableArrayOp_Char "newSize <= oldSize" requirement.
+    // Shape precedent: shrinkMutableByteArray# in ByteArrayFamily
+    // (checkcast carrier + exact-int lane + void result).
+    Primops.Emitter shrinkSmall = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      EmitterSupport.emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "shrink", MT_ARRAY_SHRINK);
+    };
+    out.put("shrinkSmallMutableArray#", shrinkSmall);
     return Map.copyOf(out);
   }
 

@@ -10,15 +10,12 @@ pass vacuously if GHC ever drops a call.
 Native/JVM value equivalence on the covered shapes: the pinned oracle GHC
 (9.14 rev 2c2ebfa8) compiles ``ArraySizeSliceNativeMain.hs`` at -O0 and -O1
 to byte-identical output (sha256 daac2c73f69f5e0a, 42 lines); the entry
-arms reproduce all non-shrink case values (53/53 verified), and the JVM
-matches the native arms exactly at both levels (sha256 6fe64b53db1fd20b).
+arms reproduce all case values (59/59 verified), and the JVM matches the
+native arms exactly at both levels (sha256 a71eae3446f6b372).
 
-Bounds: the shrunkSmall arm block is absent on the JVM because
-shrinkSmallMutableArray# is not implemented (missing Small Arrays row,
-needs its own Goal0011 MM review); the native corpus keeps all 42 lines
-unchanged and the shrink arm stays explicitly pending. A --io Main cannot
-link yet either (Show/putStrLn need ghc-internal units outside the
-program; startup-hello scope), hence the entry-style corpus.
+Bounds: A --io Main cannot link yet (Show/putStrLn need ghc-internal
+units outside the program; startup-hello scope), hence the entry-style
+corpus.
 """
 
 from __future__ import annotations
@@ -47,7 +44,7 @@ FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 ENTRY = "ArraySizeEntry.entry"
 NAMES = ("sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#",
          "sizeofSmallMutableArray#", "getSizeofSmallMutableArray#",
-         "copyArray#", "copySmallArray#")
+         "copyArray#", "copySmallArray#", "shrinkSmallMutableArray#")
 WANT = (
     "0\n", "1\n", "2\n", "3\n", "7\n", "100\n", "0\n", "1\n",
     "2\n", "3\n", "7\n", "100\n", "0\n", "1\n", "2\n", "3\n",
@@ -56,6 +53,7 @@ WANT = (
     "10\n", "0\n", "0\n", "10\n", "10\n", "0\n", "0\n", "0\n",
     "10\n", "10\n", "10\n", "7\n", "7\n", "7\n", "10\n", "10\n",
     "10\n", "0\n", "10\n", "10\n", "0\n",
+    "0\n", "0\n", "1\n", "2\n", "6\n", "99\n",
 )
 
 
@@ -120,7 +118,7 @@ def _build_and_run(level: str) -> tuple[tuple[int, str, str], ...]:
                     f"{name} eliminated from {level} JSTG; test would be vacuous"
                 )
         jar = out / "program.jar"
-        return tuple(_launch(jar, str(i)) for i in range(53))
+        return tuple(_launch(jar, str(i)) for i in range(59))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

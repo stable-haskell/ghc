@@ -34,7 +34,10 @@ import java.util.Map;
  * executed against the {@link HsArray} logical length; plus {@code
  * copyArray#} / {@code copySmallArray#} (each {@code 6|1
  * [UNLIFTED,INT,UNLIFTED,INT,INT,VOID]->[VOID]}), each emitted,
- * classfile-verified, and executed against {@link HsArray#copyTo}.
+ * classfile-verified, and executed against {@link HsArray#copyTo}; plus
+ * {@code shrinkSmallMutableArray#} ({@code 3|1
+ * [UNLIFTED,INT,VOID]->[VOID]}), emitted, classfile-verified, and executed
+ * against {@link HsArray#shrink} with shrink-then-length legs.
  *
  * <p>Pinned semantics ({@code primops/vendor/primops.txt.pp}: {@code
  * SizeofArrayOp}, {@code SizeofMutableArrayOp}, {@code SizeofSmallArrayOp},
@@ -55,13 +58,22 @@ import java.util.Map;
  * HsArray.copyTo}, which already documents {@code copyArray#} and supplies
  * memmove overlap semantics). No new helper, SPI, lanes, or ordering.
  *
+ * <p>Pinned shrink semantics ({@code ShrinkSmallMutableArrayOp_Char}):
+ * shrink to the new size; the new size must be less than or equal to the
+ * current size as reported by {@code getSizeofSmallMutableArray#} (can
+ * fail on the {@code newSize <= oldSize} requirement). {@link
+ * HsArray#shrink} is the direct carrier: logical length moves down only,
+ * grow/negative refuse with {@code IndexOutOfBoundsException} (R-11), and
+ * the dropped tail is nulled through capacity.
+ *
  * <p>Modes (exact; anything else prints usage to stderr and exits 2):
  * direct family-emitter emit/verify/run (default); {@code --registered}
- * proves the five size plus two copy registered Spec shapes and admission
- * (positive plus wrong arity, wrong result count, and wrong representation
- * refusals) and runs the suites through the registered emitters. {@code
- * --registered} fails until the coordinator wires the Spec rows
- * (failing-first red: admission refuses the unknown names).
+ * proves the five size plus two copy plus one shrink registered Spec
+ * shapes and admission (positive plus wrong arity, wrong result count,
+ * and wrong representation refusals) and runs the suites through the
+ * registered emitters. {@code --registered} fails until the coordinator
+ * wires the Spec rows (failing-first red: admission refuses the unknown
+ * names).
  */
 public final class ArraySizeCheck {
   private ArraySizeCheck() {}
@@ -90,6 +102,12 @@ public final class ArraySizeCheck {
           List.of(Rep.VOID)),
       new SizeOp("copySmallArray#", 6, 1,
           List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+          List.of(Rep.VOID)));
+
+  /** Small-array shrink (W2-SHRINK): 3|1 state-only, HsArray carrier. */
+  private static final List<SizeOp> SHRINK_OPS = List.of(
+      new SizeOp("shrinkSmallMutableArray#", 3, 1,
+          List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
           List.of(Rep.VOID)));
 
   /** 0/1/n lengths: empty, singleton, small, and block sizes. */
@@ -398,6 +416,129 @@ public final class ArraySizeCheck {
     return count;
   }
 
+  /** Emit one small-array shrink, verify the class, then invoke it through the JVM. */
+  private static MethodHandle emitShrink(
+      String name, Primops.Emitter emitter, boolean shifted) throws Throwable {
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler.ArrayShrinkStub");
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ConstantDescs.CD_void, ConstantDescs.CD_Object, ConstantDescs.CD_long);
+    byte[] bytes = ClassFile.of().build(cd, clb -> clb.withMethodBody(
+        "op", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+          if (!shifted) {
+            // arr@0, n@1 (long takes two slots).
+            emitter.emit(cb, new int[] {0, 1}, new int[] {});
+          } else {
+            // Shifted layout catches hardcoded emitter slots.
+            cb.aload(0);
+            cb.astore(4);
+            cb.lload(1);
+            cb.lstore(5);
+            emitter.emit(cb, new int[] {4, 5}, new int[] {});
+          }
+          cb.return_();
+        }));
+    require(ClassFile.of().verify(bytes).isEmpty(), "verification failed: " + name);
+    MethodHandles.Lookup lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
+    return lookup.findStatic(lookup.lookupClass(), "op",
+        MethodType.methodType(void.class, Object.class, long.class));
+  }
+
+  private static int checkShrink(
+      MethodHandle shrink, String tag, int start, int newLen) throws Throwable {
+    HsArray arr = distinct(start, "s");
+    int cap = arr.capacity();
+    List<Object> before = snapshot(arr);
+    shrink.invokeExact((Object) arr, (long) newLen);
+    require(arr.length() == newLen,
+        tag + " length want " + newLen + " got " + arr.length());
+    require(arr.capacity() == cap,
+        tag + " capacity moved " + cap + " -> " + arr.capacity());
+    for (int i = 0; i < newLen; i++) {
+      require(arr.read(i).equals(before.get(i)), tag + " clobbered kept[" + i + "]");
+    }
+    return 1;
+  }
+
+  private static int checkShrinkRefuses(MethodHandle shrink, String tag,
+      Object arr, long newLen, int keepLen, Class<? extends Throwable> want)
+      throws Throwable {
+    try {
+      shrink.invokeExact(arr, newLen);
+    } catch (Throwable t) {
+      Throwable c = t;
+      while (c.getCause() != null && c.getCause() != c) {
+        c = c.getCause();
+      }
+      require(want.isInstance(t) || want.isInstance(c),
+          tag + " want " + want.getSimpleName() + " got " + t);
+      if (arr instanceof HsArray kept) {
+        require(kept.length() == keepLen,
+            tag + " moved length " + keepLen + " -> " + kept.length());
+      }
+      return 1;
+    }
+    require(false, tag + " admitted invalid shrink");
+    return 0;
+  }
+
+  private static int shrinkSuite(SizeOp op, boolean integrated) throws Throwable {
+    int count = 0;
+    for (boolean shifted : new boolean[] {false, true}) {
+      MethodHandle shrink = emitShrink(op.name(), emitterOf(op.name(), integrated), shifted);
+      String tag = op.name() + (shifted ? "[shifted]" : "[canon]");
+      // Valid: corpus shrink-then-length legs (1024->1023 edge, 10->3, 1->0).
+      count += checkShrink(shrink, tag + " edge", 1024, 1023);
+      count += checkShrink(shrink, tag + " mid", 10, 3);
+      count += checkShrink(shrink, tag + " to-empty", 1, 0);
+      // Valid: chained shrink on one closure (10->3->0).
+      {
+        HsArray arr = distinct(10, "c");
+        shrink.invokeExact((Object) arr, 3L);
+        require(arr.length() == 3, tag + " chain first got " + arr.length());
+        count++;
+        shrink.invokeExact((Object) arr, 0L);
+        require(arr.length() == 0, tag + " chain second got " + arr.length());
+        count++;
+      }
+      // Valid: shrink to the current size is a no-op (newSize <= oldSize).
+      for (int n : LENGTHS) {
+        count += checkShrink(shrink, tag + " noop-" + n, n, n);
+      }
+      // Invalid: shrink-up refuses per the existing HsArray contract
+      // (IndexOutOfBoundsException "shrink"); verified against the source,
+      // never invented.
+      count += checkShrinkRefuses(shrink, tag + " up-by-one",
+          distinct(3, "u"), 4L, 3, IndexOutOfBoundsException.class);
+      count += checkShrinkRefuses(shrink, tag + " up-from-empty",
+          HsArray.newFilled(0, "x"), 1L, 0, IndexOutOfBoundsException.class);
+      count += checkShrinkRefuses(shrink, tag + " up-block",
+          distinct(10, "u"), 11L, 10, IndexOutOfBoundsException.class);
+      // Invalid: negative sizes refuse the same way (HsArray bounds check).
+      count += checkShrinkRefuses(shrink, tag + " neg",
+          distinct(5, "n"), -1L, 5, IndexOutOfBoundsException.class);
+      count += checkShrinkRefuses(shrink, tag + " neg-empty",
+          HsArray.newFilled(0, "x"), -1L, 0, IndexOutOfBoundsException.class);
+      count += checkShrinkRefuses(shrink, tag + " neg-min-int",
+          distinct(5, "n"), (long) Integer.MIN_VALUE, 5,
+          IndexOutOfBoundsException.class);
+      // Out-of-int lane values fault via Math.toIntExact (AR-7/AS-6).
+      count += checkShrinkRefuses(shrink, tag + " n-ooi",
+          distinct(5, "n"), 4294967299L, 5, ArithmeticException.class);
+      count += checkShrinkRefuses(shrink, tag + " n-min",
+          distinct(5, "n"), Long.MIN_VALUE, 5, ArithmeticException.class);
+      count += checkShrinkRefuses(shrink, tag + " n-max",
+          distinct(5, "n"), Long.MAX_VALUE, 5, ArithmeticException.class);
+      // Invalid-type negative: a non-HsArray carrier must fail the cast.
+      count += checkShrinkRefuses(shrink, tag + " bad-carrier",
+          new Object(), 0L, -1, ClassCastException.class);
+      count += checkShrinkRefuses(shrink, tag + " bad-string",
+          "not-an-array", 0L, -1, ClassCastException.class);
+    }
+    System.out.println("ok " + op.name() + " verified emit/run (" + count + " cases x2 layouts"
+        + (integrated ? ", registered" : "") + ")");
+    return count;
+  }
+
   /**
    * Admission probe over the full Spec arity (void positions are zero-width
    * binders with empty reps); the document lists non-void results only, per
@@ -494,6 +635,40 @@ public final class ArraySizeCheck {
         "wrong offset rep admitted: " + op.name());
   }
 
+  private static void registeredShrink(SizeOp op) {
+    // State-only: the document lists zero results (VOID State# elided, PR-3).
+    List<Rep> docResults = List.of();
+    Admission.Verdict ok = admit(op.name(), op.argReps(), docResults);
+    require(ok.refusal() == null, "positive admission refused: " + op.name()
+        + (ok.refusal() == null ? "" : " (" + ok.refusal() + ")"));
+    Primops.Spec spec = Primops.spec(op.name());
+    require(spec.arity() == op.arity() && spec.results() == op.results()
+        && spec.argReps().equals(op.argReps())
+        && spec.resultReps().equals(op.resultReps()),
+        "wrong registered shape: " + op.name());
+    require(spec.argSlots() == 2 && spec.resultSlots() == 0,
+        "wrong shrink slots: " + op.name());
+    List<Rep> shortArgs = op.argReps().subList(0, op.argReps().size() - 1);
+    require(admit(op.name(), shortArgs, docResults).refusal() != null,
+        "short arity admitted: " + op.name());
+    List<Rep> longArgs = new ArrayList<>(op.argReps());
+    longArgs.add(Rep.INT);
+    require(admit(op.name(), longArgs, docResults).refusal() != null,
+        "surplus arity admitted: " + op.name());
+    require(admit(op.name(), op.argReps(), List.of(Rep.INT)).refusal() != null,
+        "surplus result admitted: " + op.name());
+    require(admit(op.name(), op.argReps(), List.of(Rep.INT, Rep.INT)).refusal() != null,
+        "surplus results admitted: " + op.name());
+    List<Rep> wrongCarrier = new ArrayList<>(op.argReps());
+    wrongCarrier.set(0, Rep.INT);
+    require(admit(op.name(), wrongCarrier, docResults).refusal() != null,
+        "wrong carrier rep admitted: " + op.name());
+    List<Rep> wrongSize = new ArrayList<>(op.argReps());
+    wrongSize.set(1, Rep.WORD);
+    require(admit(op.name(), wrongSize, docResults).refusal() != null,
+        "wrong size rep admitted: " + op.name());
+  }
+
   public static void main(String[] args) throws Throwable {
     boolean integrated;
     if (args.length == 0) {
@@ -505,11 +680,13 @@ public final class ArraySizeCheck {
       System.exit(2);
       return;
     }
-    // The size slice adds 5 rows and the copy continuation adds 2; no pre-existing row moves.
+    // The size slice adds 5 rows, the copy continuation adds 2, and the
+    // shrink slice adds 1; no pre-existing row moves.
     for (String keep : PRE_EXISTING) {
       require(FAMILY.emitters().containsKey(keep), "clobbered family row: " + keep);
     }
-    require(FAMILY.emitters().size() == PRE_EXISTING.size() + OPS.size() + COPY_OPS.size(),
+    require(FAMILY.emitters().size()
+            == PRE_EXISTING.size() + OPS.size() + COPY_OPS.size() + SHRINK_OPS.size(),
         "family emitter drift: " + FAMILY.emitters().size());
     for (SizeOp op : OPS) {
       require(FAMILY.emitters().containsKey(op.name()),
@@ -519,7 +696,11 @@ public final class ArraySizeCheck {
       require(FAMILY.emitters().containsKey(op.name()),
           "missing family emitter: " + op.name());
     }
-    System.out.println("ok 5 size + 2 copy emitters present, 18 pre-existing rows intact");
+    for (SizeOp op : SHRINK_OPS) {
+      require(FAMILY.emitters().containsKey(op.name()),
+          "missing family emitter: " + op.name());
+    }
+    System.out.println("ok 5 size + 2 copy + 1 shrink emitters present, 18 pre-existing rows intact");
     if (integrated) {
       for (SizeOp op : OPS) {
         registered(op);
@@ -529,6 +710,10 @@ public final class ArraySizeCheck {
         registeredCopy(op);
       }
       System.out.println("ok 2 registered copy Spec shapes + admission");
+      for (SizeOp op : SHRINK_OPS) {
+        registeredShrink(op);
+      }
+      System.out.println("ok 1 registered shrink Spec shape + admission");
     }
     int total = 0;
     for (SizeOp op : OPS) {
@@ -536,6 +721,9 @@ public final class ArraySizeCheck {
     }
     for (SizeOp op : COPY_OPS) {
       total += copySuite(op, integrated);
+    }
+    for (SizeOp op : SHRINK_OPS) {
+      total += shrinkSuite(op, integrated);
     }
     System.out.println("PASS cases=" + total);
   }

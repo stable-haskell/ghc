@@ -358,6 +358,7 @@ resizeMutableByteArray#
 retry#
 setByteArray#
 shrinkMutableByteArray#
+shrinkSmallMutableArray#
 sizeofArray#
 sizeofByteArray#
 sizeofMutableArray#

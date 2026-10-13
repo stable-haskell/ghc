@@ -9,21 +9,22 @@ import ArraySizeSlice
   (sizeofArr, sizeofMut, sizeofSmall, sizeofSmallMut, getSizeofSmallMut,
    copyArr, copySmall)
 
--- Entry-style differential corpus for the W2-R2 array-size/copy slice.
--- Each arm recomputes one corpus case purely (runRW# inside, no IO/Show)
--- and returns its Int# value; the launcher prints it. Arms mirror
--- ArraySizeSliceNativeMain line for line EXCEPT the shrunkSmall arm block
--- is absent: shrinkSmallMutableArray# is not implemented (missing Small
--- Arrays row, needs its own Goal0011 MM review), so no JVM program can
--- admit it yet. Native corpus (42 lines) stays unchanged; the differential
--- compares the other 36 case values. A --io Main cannot link yet either:
--- Show/putStrLn need ghc-internal units outside the program (startup-hello
--- scope). TODO(shrinkSmallMutableArray#): add arms 30-35 back.
+-- Entry-style differential corpus for the W2-R2 array-size/copy slice plus
+-- the W2-SHRINK small-array shrink. Each arm recomputes one corpus case
+-- purely (runRW# inside, no IO/Show) and returns its Int# value; the
+-- launcher prints it. Arms mirror ArraySizeSliceNativeMain line for line,
+-- including the shrunkSmall arm block (shrinkSmallMutableArray# is now
+-- implemented; the primop is applied directly as in the native block, so no
+-- ArraySizeSlice wrapper is needed). Native corpus (42 lines) stays
+-- unchanged; the differential compares all 42 case values. A --io Main
+-- cannot link yet either: Show/putStrLn need ghc-internal units outside
+-- the program (startup-hello scope).
 --
 -- Arms 0-5/6-11/12-17/18-23/24-29: the five size queries over lengths
 -- [0,1,2,3,7,100]. Arms 30-52: copy destination elements in corpus order
 -- (copyArrFull x3, copyArrSlice x5, copyArrOverlap x5, copyArrZero x3,
--- copySmallFull x3, copySmallSlice x4).
+-- copySmallFull x3, copySmallSlice x4). Arms 53-58: the shrunkSmall queried
+-- sizes over lengths [0,1,2,3,7,100] (n = 0 shrinks 1 to 0, else n to n-1).
 
 {-# NOINLINE lenOf #-}
 lenOf :: Int# -> Int#
@@ -144,6 +145,21 @@ copySmallSliceAt j# = case runRW# (\s0 ->
   case a of I# v# -> (# s5, v# #) } } } } }) of
   (# _, r# #) -> r#
 
+{-# NOINLINE shrunkTo #-}
+shrunkTo :: Int# -> Int# -> Int#
+shrunkTo start# newLen# = case runRW# (\s0 ->
+  case newSmallArray# start# (0 :: Int) s0 of
+    (# s1, marr #) -> case shrinkSmallMutableArray# marr newLen# s1 of
+      s2 -> case getSizeofSmallMut marr s2 of
+        (# s3, sz# #) -> (# s3, sz# #)) of
+  (# _, r# #) -> r#
+
+{-# NOINLINE shrunkSmallI #-}
+shrunkSmallI :: Int# -> Int#
+shrunkSmallI n# = case n# of
+  0# -> shrunkTo 1# 0#
+  _ -> shrunkTo n# (n# -# 1#)
+
 entry :: Int# -> Int#
 entry n = case n of
   0# -> frozenArrI (lenOf 0#)
@@ -199,4 +215,10 @@ entry n = case n of
   50# -> copySmallSliceAt 1#
   51# -> copySmallSliceAt 2#
   52# -> copySmallSliceAt 3#
+  53# -> shrunkSmallI (lenOf 0#)
+  54# -> shrunkSmallI (lenOf 1#)
+  55# -> shrunkSmallI (lenOf 2#)
+  56# -> shrunkSmallI (lenOf 3#)
+  57# -> shrunkSmallI (lenOf 4#)
+  58# -> shrunkSmallI (lenOf 5#)
   _ -> -1#

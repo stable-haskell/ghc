@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 480. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 481. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -365,7 +365,7 @@ Rows: 765. Implemented: 480. CanFail: 112. can_fail_warning: 190. Target-defined
 | 356 | `thawArray#` | `Array# a_levpoly, Int#, Int#, State# s` | `State# s, MutableArray# s a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Arrays |
 | 357 | `casArray#` | `MutableArray# s a_levpoly, Int#, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Arrays |
 | 358 | `newSmallArray#` | `Int#, a_levpoly, State# s` | `State# s, SmallMutableArray# s a_levpoly` | N | — | ReadWriteEffect | Y | Y | Small Arrays |
-| 359 | `shrinkSmallMutableArray#` | `SmallMutableArray# s a_levpoly, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Small Arrays |
+| 359 | `shrinkSmallMutableArray#` | `SmallMutableArray# s a_levpoly, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 360 | `readSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, State# s` | `State# s, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 361 | `writeSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, a_levpoly, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 362 | `sizeofSmallArray#` | `SmallArray# a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Small Arrays |

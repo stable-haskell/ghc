@@ -56,7 +56,6 @@ UNIMPLEMENTED = [
     "unsafeThawArray#",
     "cloneArray#",
     "thawArray#",
-    "shrinkSmallMutableArray#",
     "unsafeThawSmallArray#",
     "cloneSmallArray#",
     "thawSmallArray#",
@@ -302,7 +301,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 285)
+        self.assertEqual(len(UNIMPLEMENTED), 284)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -565,12 +564,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_thawArray_(self) -> None:
         self.fail(
             'primop thawArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_shrinkSmallMutableArray_(self) -> None:
-        self.fail(
-            'primop shrinkSmallMutableArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
