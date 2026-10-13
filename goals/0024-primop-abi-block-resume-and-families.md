@@ -1713,4 +1713,28 @@ unchanged, pin holds). WeakCheck 198 -> 215 (17 new probes, flipped
 m2.con-action, mechanical box->act swaps, no assertion weakened),
 Libdw 31/31, KeepAlive 90/90, RC=0 zero FAIL, independently rebuilt
 and re-run in this tree. R3 base blobs identical to HEAD: clean overlay.
+Root heavy RELEASED: six retained C O0/O1 binaries passed unchanged
+jvm_sandbox.py execution (all exit 0, empty stderr, captured bytes
+unchanged, pgroups absent/workdirs removed, inputs unchanged); receipt
+qualification.json SHA7229256cfdbb5070d3265f6dd050eb229816dfc46710e0
+f7e91249e526cf869d; native execution only (0.166/0.178/6.889/5.024/
+0.068/0.062s), no compilation/JVM/admission/conformance. Original
+scripts stay observations. S2 HOLD lifted per QUEUE2-S2-CORRECTION
+(PASS; 47-byte oracle bound; direct-Java-not-sandbox limit kept).
+C: WeakKeyLive18-22 relabeled in phase-1 candidate worktree, comments
+only, original quoted verbatim, executable bytes untouched, no pinned
+bytes affected (file outside capture set, staged corpus only, frozen
+oracle/0001 file untouched); F2 closure Root-owned. B remainder to
+B-r4 author (from ef32329b): VERIFIED R3 defect — beforeClaim sits
+inside the committing loop, so two dead weaks + maxEdges=3 spends 2
+in selection, claims+clears the first, then aborts the second while
+reporting aborted/deaths=0/empty records with the first DEAD and its
+action lost (one-weak/budget1 probe aborts pre-first-claim and misses
+it). Minimum repair: reserve/check ALL claim cost + final wall
+deadline BEFORE FIRST CAS, no structured budget-abort in commit, plus
+deterministic two-weak boundary (both LIVE, holders/registry
+unchanged, empty records on budget abort) and scan-work budget gates
+(null-HsArray/Code-field/Object[] loops). Focused red-green only; no
+successful-suite repeat on unchanged inputs. One heavy resumed for
+coordinator WeakHandler/Specs/TRACE/BLOCK + real Haskell weak/Hello.
 UNCHANGED: criteria, oracles. No push.
