@@ -2673,3 +2673,36 @@ narrow target pin. Transfer of the coded minmax4 (7-op author WT,
 hashes verified 20c24b9c/c1e07dba) dispatched to the retained
 numeric author as a mechanical 4-row split (decode rows stay
 P2b-owned; no duplicate family/check/fixture). No push.
+
+## Luna arrayview integrated 2026-10-13 (6 ops, 526->532; c7d154d0+50ce7bf7+9555750c+b5a5e753+eff5313b+bafdc6a3)
+
+Author bytes 5b8bb705 (branch agent/grok/0024-root-luna-array-views)
+verified byte-identical on all 5 paths. Pinned types verified
+(txt.pp:1613-1614,1649-1650,1682-1683,1814-1815,1854-1855,1887-1888).
+Coordinator wiring: cloneArray#/cloneSmallArray# (3,1) pure;
+thawArray#/thawSmallArray# (4,2); unsafeThawArray#/
+unsafeThawSmallArray# (2,2); carriers UNLIFTED; no poly (no bare-a
+positions); no effect; ARRAY_FAMILY set untouched (R2 precedent).
+Coordinator-owned ArrayViewExec.hs closed entry (6 arms,
+realWorld# threading; Luna shipped none). Fix-forwards (author
+preserved): NativeMain layout braces (GHC-58481); Exec imports.
+GATES: check_primops PASS (532); s2b 9/9 additive; A1 30/30;
+ArrayViewCheck 32+32 GREEN.
+CODEGEN BUG (failing-first): pure-clone arms faulted `ENTER of
+non-closure: HsArray` exit 4 — bindAndDispatch entered all ref-lane
+poly/alg scrutinees. Fix: single UNLIFTED/ADDR binder skips enter;
+LIFTED/BOXED authoritative; op fallback only under void binders
+(Root/Luna scoped review 7787442c consumed; Admission
+binder-vs-result consistency still owed). Adjacent positives: TL9
+Q14/Q18 JVM legs pass (thunk forcing intact); s2b 42-fixture golden
+green (no blast radius). TL9 native legs fail environmentally
+(iconv -L missing, pre-existing, untouched).
+DIFFERENTIAL (heavy token held): native arrayView (2,2,4,2,2,4)
+O0==O1 debbf19c; JVM 6 arms O0==O1 0a7675f2 byte-equal values;
+6/6 survival both levels. OUTROOTs /tmp/av-diff-own + /tmp/av-jvm-own.
+REG CASE (same batch): reg_cases/arrayview.json accepted (direct +
+registered + native + 2 febuild + 2 diff, undef null); --haskell
+mode (native tuple parsed as oracle, reprinted byte-exact) is the
+durable ENTER-fault regression; FAMILIES +array; --list 21/21;
+narrow pass, heavy skips. jstg2-validate + sandbox-exec owed
+environmentally. No push.
