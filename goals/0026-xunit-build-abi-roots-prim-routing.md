@@ -179,6 +179,36 @@ commits authored by the owner with no tool attribution. Activation
 freezes the criteria above; later changes need an explicit invalidating
 revision.
 
+## Progress: exception-roots minimal seam adopted 2026-10-13 (pre-X0)
+
+Early-activation slice (per 2026-09-30 directive: exception-roots
+needs no library JSTG; packaging NOT a prerequisite). AC4 UNCHANGED
+(frozen); this slice delivers the MECHANISM + synthetic
+qualification now; genuine-binding integration and full AC4 closeout
+wait for the statics slice + CAF fix + X0/library-JSTG per the
+criterion. Adopted seam (C7 CONTRACT 416 lines, Design A
+RECOMMENDED, B blocked, C rejected): Linker resolves named roots +
+injects genuine values into RtsExceptions (F2); Main forces roots on
+a bootstrap fiber after link, before entry (F3a: bounded fuel,
+fault mapping); schema v2 ADDITIVE linked entries (F1; v1
+placeholders stay until their slices); uncaught rendering via NEW
+TopHandler arms matching injected root identities with
+natively-measured strings (F4c hybrid; no field-walk, no launcher
+execution); trio + tagToEnum-ErrorCall together, remaining
+placeholders interim untouched (F6); X-unit co-qualification OUT
+(synthetic same-module fixtures only; F5 hard precondition
+preserved); genuine program closure OUT (F0: prebuilt artefact +
+FE export-roots, X0 terrain). Writer owns: RtsExceptions.java
+(suppliers), TopHandler.java (arms), Linker.java (F2 resolve+retain),
+Main.java (F2 wiring + F3 forcing), rts-roots.schema.json (v2),
+rts-roots.json, RTS-ROOTS.md, test_rts_roots.py extension,
+test_tagtoenum_typed_catch.py + TagEnumTypedCatch.hs rewrite,
+RaiseCheck typed-positive extension + fixtures, new
+conformance/exception/ (all disjoint from every active 0024 writer;
+P8 is new-files-only). No-false-genuineness: absent root -> link
+Refused, never silent placeholder. Coordinator owns integration +
+counts + regen + differential. No push.
+
 ## Completion record
 
 - **Outcome:** pending
