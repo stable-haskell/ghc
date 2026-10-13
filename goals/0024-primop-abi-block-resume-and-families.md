@@ -1387,3 +1387,23 @@ collection and before acceptance/wiring; no wiring until fixed.
 Stage boundary stays honest (synthetic JSTG only, no Haskell/native
 proof claimed).
 UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (word phase 1 integrated, env-gated reruns green; no criteria change)
+
+Word-qual phase 1 collected and integrated (9 new files under
+tests/primops/fixtures/word-qual/, hashes verified against
+newfiles.sha256, verify_corpora.py ALL OK): 34 registered bit ops
+across the 6 existing checks inventoried; bound corpora (20/24/26/
+33/77+64 inputs; 200/144/72/66/196/846 retained lines); phase-2
+capture plan with O0/O1 + native/JVM + program gates and stop
+rules. timesWord2/mulIntMayOflo excluded (verified unregistered,
+not duplicated). Heavy phase-2 capture stays gated on lane-C
+permit release.
+Env-gated reruns with the pinned repair (nix python3.12.14 +
+PYTHONPATH from /tmp/ccs-jvm/pypp.txt, jsonschema 4.26.0,
+flake.nix:106): tests/jstg_reader OK (validator agreement arm
+passes with the F1 Reader change), test_rts_roots + test_profile
+OK (12 tests — protected schema PASS for the additive
+target_defined.libdw_disabled entry, superseding the manual
+substitute). Reader checks carried.
+UNCHANGED: criteria, oracles. No push.
