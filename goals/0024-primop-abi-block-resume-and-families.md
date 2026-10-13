@@ -2768,3 +2768,20 @@ ByteArrayAtomicCheck + litmus BA-L1/2/3/5/6/8 + chronological BA-L7
 fixed seed N>=1000 + ContentsCheck/MemCheck; disjoint from all
 active writers). Compiler slice (ByteArrayFamily + bytearray.json +
 Haskell fixture + differential) follows runtime delivery. No push.
+
+## F-N2 helpers integrated + setRange inline 2026-10-13 (no count change; 900a5d8e+73b58c54+109b45d9)
+
+Luna F-N2 bytes applied in order (3e4fd70a then 5c24352b, branch
+agent/grok/0024-root-luna-addr-cells), final bytes verified
+identical to 5c24352b: Addr.java + NativeSegment.java + NEW
+AddrCellCheck.java (16/64/byte-offset-32 scalar cells, signed16/32/
+raw64, LE-unaligned, checked scale/add, owner/profile/fullspan).
+AddrCellCheck green. Inline F-N1-narrow entry (frozen contract,
+B1 RTS mine per Root): Addr.setRange(JJ)V + NativeSegment.fill
+(low-8-bit fill; NATIVE-only; negative/overrun/past-end IOOBE
+before any write, overflow-safe; end-exact zero-len no-op; FFM
+faults surface; no fence) with durable positives+negatives in
+AddrCellCheck (fill/sub/low8/zero-len/overruns/preservation/
+pure/static/closed). Probe 58/58. RTS helper batch only: no Specs,
+claims, counts, or table changes (532 holds); P6/P7/Luna16/B1
+consumers integrate against these entries. No push.
