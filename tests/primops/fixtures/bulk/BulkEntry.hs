@@ -30,4 +30,7 @@ entry n = case n of
   10# -> fillUnal 0x7F#
   11# -> fillAgree 42#
   12# -> fillBig 1#
-  13# -> fillPart 0# 1# 0x80#
+  -- Wildcard duplicates arm 13 (ArrayViewExec precedent): an incomplete
+  -- case pulls patError, an out-of-program call the JVM leg refuses.
+  -- The differential only invokes arms 0-13.
+  _ -> fillPart 0# 1# 0x80#

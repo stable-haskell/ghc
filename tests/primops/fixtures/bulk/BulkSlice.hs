@@ -21,21 +21,23 @@ import GHC.Exts
 -- post-integration differential.
 
 -- Recursive byte-sum over [i, n) via sequenced Int8 reads (signed).
+-- Scrutinee is the raw Int# comparison (0# = False, _ = True): isTrue#
+-- is an out-of-program ghc-internal call the JVM leg refuses.
 {-# NOINLINE sumBytes #-}
 sumBytes :: Addr# -> Int# -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)
-sumBytes addr i n s0 = case isTrue# (i >=# n) of
-  True -> (# s0, 0# #)
-  False -> case readInt8OffAddr# addr i s0 of
+sumBytes addr i n s0 = case i >=# n of
+  0# -> case readInt8OffAddr# addr i s0 of
     (# s1, b #) -> case sumBytes addr (i +# 1#) n s1 of
       (# s2, rest #) -> (# s2, int8ToInt# b +# rest #)
+  _ -> (# s0, 0# #)
 
 -- Recursive byte-sum over [i, n) via pure Word8 indexes (unsigned).
 {-# NOINLINE sumIdx #-}
 sumIdx :: Addr# -> Int# -> Int# -> Int#
-sumIdx addr i n = case isTrue# (i >=# n) of
-  True -> 0#
-  False -> word2Int# (word8ToWord# (indexWord8OffAddr# addr i))
-             +# sumIdx addr (i +# 1#) n
+sumIdx addr i n = case i >=# n of
+  0# -> word2Int# (word8ToWord# (indexWord8OffAddr# addr i))
+          +# sumIdx addr (i +# 1#) n
+  _ -> 0#
 
 -- Fill a fresh 32-byte array fully with the byte; checksum all 32 reads.
 {-# NOINLINE fillFull #-}
@@ -101,9 +103,10 @@ fillBig byte = case newPinnedByteArray# 256# realWorld# of
         (# _, total #) -> total
 
 -- JVM-ONLY: negative length must refuse (len<0 -> IndexOutOfBounds).
+-- Dummy Int# parameter: GHC forbids top-level unlifted bindings (GHC-48099).
 {-# NOINLINE negLen #-}
-negLen :: Int#
-negLen = case newPinnedByteArray# 16# realWorld# of
+negLen :: Int# -> Int#
+negLen _ = case newPinnedByteArray# 16# realWorld# of
   (# s1, arr #) -> case mutableByteArrayContents# arr of
     addr -> case setAddrRange# addr (0# -# 1#) 0x41# s1 of
       s2 -> case sumBytes addr 0# 16# s2 of
@@ -111,8 +114,8 @@ negLen = case newPinnedByteArray# 16# realWorld# of
 
 -- JVM-ONLY: dst+len overruns the 32-byte span (bytes 24..39).
 {-# NOINLINE overrun #-}
-overrun :: Int#
-overrun = case newPinnedByteArray# 32# realWorld# of
+overrun :: Int# -> Int#
+overrun _ = case newPinnedByteArray# 32# realWorld# of
   (# s1, arr #) -> case mutableByteArrayContents# arr of
     addr -> case setAddrRange# (plusAddr# addr 24#) 16# 0x41# s1 of
       s2 -> case sumBytes addr 0# 32# s2 of
@@ -120,8 +123,8 @@ overrun = case newPinnedByteArray# 32# realWorld# of
 
 -- JVM-ONLY: huge length adjacent to token+len overflow (span fault).
 {-# NOINLINE lenMax #-}
-lenMax :: Int#
-lenMax = case newPinnedByteArray# 32# realWorld# of
+lenMax :: Int# -> Int#
+lenMax _ = case newPinnedByteArray# 32# realWorld# of
   (# s1, arr #) -> case mutableByteArrayContents# arr of
     addr -> case setAddrRange# addr 9223372036854775807# 0x41# s1 of
       s2 -> case sumBytes addr 0# 32# s2 of
@@ -130,8 +133,8 @@ lenMax = case newPinnedByteArray# 32# realWorld# of
 -- JVM-ONLY: len==0 with the destination past the end (base+33 of a
 -- 32-byte span) must refuse: the base must be in-span-or-end-exact.
 {-# NOINLINE endPast #-}
-endPast :: Int#
-endPast = case newPinnedByteArray# 32# realWorld# of
+endPast :: Int# -> Int#
+endPast _ = case newPinnedByteArray# 32# realWorld# of
   (# s1, arr #) -> case mutableByteArrayContents# arr of
     addr -> case setAddrRange# (plusAddr# addr 33#) 0# 0# s1 of
       s2 -> case sumBytes addr 0# 32# s2 of
