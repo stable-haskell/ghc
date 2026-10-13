@@ -1,12 +1,12 @@
 {
-  "family": "ccs",
-  "java_class": "CcsFamily",
-  "schema_version": 1,
   "claims": {
     "GetCurrentCCSOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
     }
-  }
+  },
+  "family": "ccs",
+  "java_class": "CcsFamily",
+  "schema_version": 1
 }
