@@ -15,19 +15,12 @@ UNIMPLEMENTED = [
     "mulIntMayOflo#",
     "timesWord2#",
     "quotRemWord2#",
-    "popCnt64#",
     "pdep8#",
     "pdep16#",
     "pdep32#",
-    "pdep64#",
     "pext8#",
     "pext16#",
     "pext32#",
-    "pext64#",
-    "clz64#",
-    "ctz64#",
-    "byteSwap64#",
-    "bitReverse64#",
     "minDouble#",
     "maxDouble#",
     "expDouble#",
@@ -338,7 +331,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 321)
+        self.assertEqual(len(UNIMPLEMENTED), 314)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
@@ -355,12 +348,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_quotRemWord2_(self) -> None:
         self.fail(
             'primop quotRemWord2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_popCnt64_(self) -> None:
-        self.fail(
-            'primop popCnt64# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -382,12 +369,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_pdep64_(self) -> None:
-        self.fail(
-            'primop pdep64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_pext8_(self) -> None:
         self.fail(
             'primop pext8# still lacks differential evidence; '
@@ -403,36 +384,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_pext32_(self) -> None:
         self.fail(
             'primop pext32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pext64_(self) -> None:
-        self.fail(
-            'primop pext64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_clz64_(self) -> None:
-        self.fail(
-            'primop clz64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_ctz64_(self) -> None:
-        self.fail(
-            'primop ctz64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_byteSwap64_(self) -> None:
-        self.fail(
-            'primop byteSwap64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_bitReverse64_(self) -> None:
-        self.fail(
-            'primop bitReverse64# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

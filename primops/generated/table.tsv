@@ -221,36 +221,36 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 220	PopCnt8Op	popCnt8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 221	PopCnt16Op	popCnt16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 222	PopCnt32Op	popCnt32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
-223	PopCnt64Op	popCnt64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
+223	PopCnt64Op	popCnt64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	true	[]	Word64# -> Word#
 224	PopCntOp	popCnt#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 225	Pdep8Op	pdep8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 226	Pdep16Op	pdep16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 227	Pdep32Op	pdep32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
-228	Pdep64Op	pdep64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
+228	Pdep64Op	pdep64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 229	PdepOp	pdep#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 230	Pext8Op	pext8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 231	Pext16Op	pext16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 232	Pext32Op	pext32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
-233	Pext64Op	pext64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
+233	Pext64Op	pext64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 234	PextOp	pext#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 235	Clz8Op	clz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 236	Clz16Op	clz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 237	Clz32Op	clz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
-238	Clz64Op	clz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
+238	Clz64Op	clz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	true	[]	Word64# -> Word#
 239	ClzOp	clz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 240	Ctz8Op	ctz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 241	Ctz16Op	ctz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 242	Ctz32Op	ctz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
-243	Ctz64Op	ctz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	false	[]	Word64# -> Word#
+243	Ctz64Op	ctz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false		NoEffect	false	true	[]	Word64# -> Word#
 244	CtzOp	ctz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 245	BSwap16Op	byteSwap16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 246	BSwap32Op	byteSwap32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
-247	BSwap64Op	byteSwap64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64#
+247	BSwap64Op	byteSwap64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64#
 248	BSwapOp	byteSwap#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 249	BRev8Op	bitReverse8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 250	BRev16Op	bitReverse16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 251	BRev32Op	bitReverse32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
-252	BRev64Op	bitReverse64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64#
+252	BRev64Op	bitReverse64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64#
 253	BRevOp	bitReverse#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 254	Narrow8IntOp	narrow8Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#
 255	Narrow16IntOp	narrow16Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int#

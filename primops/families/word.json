@@ -10,6 +10,11 @@
       "control_effect": false,
       "parks": false
     },
+    "BRev64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "BRev8Op": {
       "codegen_owned": false,
       "control_effect": false,
@@ -30,6 +35,11 @@
       "control_effect": false,
       "parks": false
     },
+    "BSwap64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "BSwapOp": {
       "codegen_owned": false,
       "control_effect": false,
@@ -41,6 +51,11 @@
       "parks": false
     },
     "Clz32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Clz64Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -65,6 +80,11 @@
       "control_effect": false,
       "parks": false
     },
+    "Ctz64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Ctz8Op": {
       "codegen_owned": false,
       "control_effect": false,
@@ -75,7 +95,17 @@
       "control_effect": false,
       "parks": false
     },
+    "Pdep64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "PdepOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Pext64Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -91,6 +121,11 @@
       "parks": false
     },
     "PopCnt32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PopCnt64Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

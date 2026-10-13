@@ -29,11 +29,13 @@ atomically#
 bitReverse#
 bitReverse16#
 bitReverse32#
+bitReverse64#
 bitReverse8#
 byteArrayContents#
 byteSwap#
 byteSwap16#
 byteSwap32#
+byteSwap64#
 casArray#
 casMutVar#
 casSmallArray#
@@ -49,6 +51,7 @@ cloneSmallMutableArray#
 clz#
 clz16#
 clz32#
+clz64#
 clz8#
 compareByteArrays#
 copyByteArray#
@@ -59,6 +62,7 @@ copySmallMutableArray#
 ctz#
 ctz16#
 ctz32#
+ctz64#
 ctz8#
 dataToTagLarge#
 dataToTagSmall#
@@ -240,7 +244,9 @@ orWord32#
 orWord8#
 ord#
 pdep#
+pdep64#
 pext#
+pext64#
 plusAddr#
 plusFloat#
 plusInt16#
@@ -256,6 +262,7 @@ plusWord8#
 popCnt#
 popCnt16#
 popCnt32#
+popCnt64#
 popCnt8#
 putMVar#
 quotInt#

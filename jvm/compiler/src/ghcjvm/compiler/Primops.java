@@ -565,6 +565,15 @@ public final class Primops {
     // Goal 0024 Word pdep/pext: parallel deposit/extract, WORD,WORD->WORD.
     SPECS.put("pdep#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep#")));
     SPECS.put("pext#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext#")));
+    // Goal 0024 Word64 lanes: table-exact Word64# lanes (Word64Ops shard).
+    // Physically the same word-lane long as Word# (64-bit machine model).
+    unarySpec(wordEmitters, "popCnt64#", Rep.WORD64, Rep.WORD);
+    unarySpec(wordEmitters, "clz64#", Rep.WORD64, Rep.WORD);
+    unarySpec(wordEmitters, "ctz64#", Rep.WORD64, Rep.WORD);
+    unarySpec(wordEmitters, "byteSwap64#", Rep.WORD64);
+    unarySpec(wordEmitters, "bitReverse64#", Rep.WORD64);
+    SPECS.put("pdep64#", new Spec(2, 1, List.of(Rep.WORD64, Rep.WORD64), List.of(Rep.WORD64), need(wordEmitters, "pdep64#")));
+    SPECS.put("pext64#", new Spec(2, 1, List.of(Rep.WORD64, Rep.WORD64), List.of(Rep.WORD64), need(wordEmitters, "pext64#")));
     SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
     // Goal 0024 carry: unsigned Word# add/sub with carry out, plus the wide sum.
     SPECS.put("addWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "addWordC#")));

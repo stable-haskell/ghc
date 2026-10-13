@@ -98,6 +98,8 @@ public final class WordFamily implements PrimopFamilySpi {
     // unaffected.
     out.put("pdep#", WordFamily::emitPdep);
     out.put("pext#", WordFamily::emitPext);
+    // Goal 0024 Word64 lanes: merge the Word64Ops emitter shard (7 rows).
+    out.putAll(new Word64Ops().emitters());
     return Map.copyOf(out);
   }
 

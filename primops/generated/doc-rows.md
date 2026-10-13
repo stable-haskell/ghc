@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 444. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 451. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -229,36 +229,36 @@ Rows: 765. Implemented: 444. CanFail: 112. can_fail_warning: 190. Target-defined
 | 220 | `popCnt8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 221 | `popCnt16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 222 | `popCnt32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 223 | `popCnt64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 223 | `popCnt64#` | `Word64#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 224 | `popCnt#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 225 | `pdep8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 226 | `pdep16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 227 | `pdep32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 228 | `pdep64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
+| 228 | `pdep64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 229 | `pdep#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 230 | `pext8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 231 | `pext16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 232 | `pext32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 233 | `pext64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
+| 233 | `pext64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 234 | `pext#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 235 | `clz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 236 | `clz16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 237 | `clz32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 238 | `clz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 238 | `clz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 239 | `clz#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 240 | `ctz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 241 | `ctz16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 242 | `ctz32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 243 | `ctz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 243 | `ctz64#` | `Word64#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 244 | `ctz#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 245 | `byteSwap16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 246 | `byteSwap32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 247 | `byteSwap64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
+| 247 | `byteSwap64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 248 | `byteSwap#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 249 | `bitReverse8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 250 | `bitReverse16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 251 | `bitReverse32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 252 | `bitReverse64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
+| 252 | `bitReverse64#` | `Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 253 | `bitReverse#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 254 | `narrow8Int#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Narrowings |
 | 255 | `narrow16Int#` | `Int#` | `Int#` | N | — | NoEffect | N | Y | Narrowings |

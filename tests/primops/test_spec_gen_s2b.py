@@ -745,7 +745,8 @@ class SpecGenS2bTests(unittest.TestCase):
         # carry/wide via IntegerArithmeticCheck + IntegerWideCheck,
         # 6 sized quotRem 8/16/32 via IntegerArithmeticCheck +
         # IntegerWideCheck, 19 Word bits via WordBitOpsCheck +
-        # WordBitNarrowCheck + WordBitReverseCheck). Old-row hashes keep
+        # WordBitNarrowCheck + WordBitReverseCheck, 7 Word64 lanes via
+        # Word64BitOpsCheck). Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
         # golden.
@@ -770,7 +771,9 @@ class SpecGenS2bTests(unittest.TestCase):
                             "popCnt#", "popCnt8#", "popCnt16#", "popCnt32#",
                             "byteSwap#", "byteSwap16#", "byteSwap32#",
                             "bitReverse#", "bitReverse8#", "bitReverse16#",
-                            "bitReverse32#"})
+                            "bitReverse32#"}
+                         | {"popCnt64#", "clz64#", "ctz64#", "byteSwap64#",
+                            "bitReverse64#", "pdep64#", "pext64#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -812,7 +815,20 @@ class SpecGenS2bTests(unittest.TestCase):
             "clone/CloneBadResult.jstg.json",
             "clone/CloneBadState.jstg.json",
             "clone/CloneBadUnit.jstg.json",
-            "clone/CloneOk.jstg.json"})
+            "clone/CloneOk.jstg.json",
+            "word64/W64BadArityBinary.jstg.json",
+            "word64/W64BadArityUnary.jstg.json",
+            "word64/W64BadOperandRep.jstg.json",
+            "word64/W64BadResultCount.jstg.json",
+            "word64/W64BadResultRep.jstg.json",
+            "word64/W64BrevOk.jstg.json",
+            "word64/W64BswapOk.jstg.json",
+            "word64/W64ClzOk.jstg.json",
+            "word64/W64CtzOk.jstg.json",
+            "word64/W64PdepOk.jstg.json",
+            "word64/W64PextOk.jstg.json",
+            "word64/W64PopCntOk.jstg.json",
+            "word64/W64UnknownOp.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
