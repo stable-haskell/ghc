@@ -1932,4 +1932,13 @@ closed in source at b0c73360; copy extension keeps size corpus intact).
 Shrink arm excluded on JVM (shrinkSmallMutableArray# missing, MM review
 owed); --io/Show link gap recorded (startup-hello scope). -Werror
 redundant-cast fix at integration (behavior-preserving).
+R3 ADDR-ARITH integrated (2 ops, 476->478): author delta + coordinator
+Specs/regen; AddrArithCheck 312+332+12 incl registered gate;
+check_primops PASS; s2b 9/9; A1 30/30; native O0==O1 5ca759abd09b2d6e
+(41 lines); entry arms 41/41 == corpus; JVM O0==O1==native
+44c9f3f39dcda591, both-primop survival both levels (OUTROOTs
+/tmp/addrarith-diff-own, /tmp/addrarith-jvm-own; jstg2-validate + sandbox
+owed environmentally). Claim names AddrSubOp/AddrRemOp per pinned vendor
+(my brief draft said AddrMinusOp; writer was right). Static/cross-owner/
+by-zero/negative-modulus arms pinned by Check, never byte-compared.
 UNCHANGED: criteria, oracles. No push.
