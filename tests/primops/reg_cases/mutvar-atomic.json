@@ -1,5 +1,5 @@
 {
-  "evidence": "MutVarAtomicCheck 23/23 (install/lazy/share/selector/modify_); MutVarAtomicEmitCheck PASS (emit/verify/run + admission); native O0==O1 df3eccbc857983a3 (23 lines, exact contract behaviors); Hello relink past $winsertCFinalizer to stack-observability primcalls (OUTROOT /tmp/atomic-hello-own). Contract 8bd6462d.",
+  "evidence": "MutVarAtomicCheck 26/26 (install/lazy/share/selector/modify_ + takeR thunk-to-PAP/_# undersaturation regressions; repair 07f7aefd, Root PASS 2013725d); MutVarAtomicEmitCheck PASS incl 8 result-narrowing negatives; native O0==O1 df3eccbc857983a3 (23 lines, exact contract behaviors); Hello relink past $winsertCFinalizer to stack-observability primcalls (OUTROOT /tmp/atomic-hello-own). Contract 8bd6462d.",
   "families": [
     "mutvar"
   ],
@@ -8,7 +8,7 @@
     {
       "args": [],
       "class": "ghcjvm.rts.MutVarAtomicCheck",
-      "expect_stdout_has": "mutvar-atomic-cases 23",
+      "expect_stdout_has": "mutvar-atomic-cases 26",
       "kind": "java",
       "name": "atomiccheck"
     },

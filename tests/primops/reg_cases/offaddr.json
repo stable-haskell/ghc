@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "evidence": "P3 OffAddr 18-op slice 484->502 (commit 74d0cdb8): OffAddrCheck family 156 + registered 18 green; entry corpus 41 arms native O0==O1 d6fc399f; JVM O0==O1==native d6fc399f 41/41; 18/18 primop survival both levels. OUTROOTs /tmp/offaddr-diff-own + /tmp/offaddr-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "offaddr"
+  ],
+  "id": "offaddr",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.OffAddrCheck",
+      "expect_stdout_has": "offaddr-checks 156",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.OffAddrCheck",
+      "expect_stdout_has": "offaddr-registered 18",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "OffAddrNativeMain.hs",
+      "name": "native-offaddr",
+      "sources": [
+        "{fixtures}/offaddr/OffAddrSlice.hs",
+        "{fixtures}/offaddr/OffAddrNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddrEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/offaddr/OffAddrSlice.hs",
+        "{fixtures}/offaddr/OffAddrEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddrEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/offaddr/OffAddrSlice.hs",
+        "{fixtures}/offaddr/OffAddrEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddrCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-offaddr",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddrCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-offaddr",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "OffAddr 8/32-bit + Float: 18 index/read/write rows, 41-arm entry differential"
+}

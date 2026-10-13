@@ -23,8 +23,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarFile;
 
 /**
  * The 16 prefetch primops ({@code prefetchByteArray{N}#}, {@code
@@ -66,7 +68,54 @@ public final class PrefetchCheck {
     0L, 1L, -1L, 7L, -7L, 1099511627776L, Long.MAX_VALUE, Long.MIN_VALUE,
   };
 
+  /** Run frontend/compiler output per native corpus line (reg_suite haskell-diff). */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var jarEntry = entries.nextElement();
+        if (!jarEntry.isDirectory()) {
+          try (var input = jar.getInputStream(jarEntry)) {
+            files.put(jarEntry.getName(), input.readAllBytes());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("PrefetchEntry", "entry", 1, List.of("int"), List.of("int"));
+    int count = 0;
+    for (String line : Files.readAllLines(nativeOutput)) {
+      String[] parts = line.split(" ");
+      long arg = Long.parseLong(parts[0]);
+      long expected = Long.parseLong(parts[1]);
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      if (!fiber.reserve(0, 1)) {
+        throw new AssertionError("cannot reserve STOP frame");
+      }
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = arg;
+      fiber.next = entry;
+      if (Dispatcher.run(fiber) != Abi.DONE) {
+        throw new AssertionError("Haskell execution failed: " + line);
+      }
+      if (fiber.w[0] != expected) {
+        throw new AssertionError("native/JVM mismatch: " + line + " got " + fiber.w[0]);
+      }
+      count++;
+      // Identical output is earned only after every JVM result slot matches.
+      System.out.println(line);
+    }
+    if (count != 33) {
+      throw new AssertionError("incomplete native corpus: " + count);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && "--haskell".equals(args[0])) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     if (args.length == 0) {
       direct();
     } else if (args.length == 1 && "--registered".equals(args[0])) {

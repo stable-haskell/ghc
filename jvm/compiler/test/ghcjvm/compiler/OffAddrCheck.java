@@ -2,16 +2,27 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.NativeSegment;
+import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarFile;
 
 /**
  * Focused OffAddr slice check (Goal 0024 P3, C3 GO/GO-R): the 18
@@ -670,7 +681,52 @@ public final class OffAddrCheck {
     System.out.println("offaddr-registered 18");
   }
 
+  /** Run frontend/compiler output per native corpus line (reg_suite haskell-diff). */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var jarEntry = entries.nextElement();
+        if (!jarEntry.isDirectory()) {
+          try (var input = jar.getInputStream(jarEntry)) {
+            files.put(jarEntry.getName(), input.readAllBytes());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("OffAddrEntry", "entry", 1, List.of("int"), List.of("int"));
+    int count = 0;
+    for (String line : Files.readAllLines(nativeOutput)) {
+      String[] parts = line.split(" ");
+      long arg = Long.parseLong(parts[0]);
+      long expected = Long.parseLong(parts[1]);
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      silent(fiber.reserve(0, 1), "cannot reserve STOP frame");
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = arg;
+      fiber.next = entry;
+      silent(Dispatcher.run(fiber) == Abi.DONE, "Haskell execution failed: " + line);
+      silent(fiber.w[0] == expected, "native/JVM mismatch: " + line + " got " + fiber.w[0]);
+      count++;
+      // Identical output is earned only after every JVM result slot matches.
+      System.out.println(line);
+    }
+    silent(count == 41, "incomplete native corpus: " + count);
+  }
+
+  private static void silent(boolean ok, String detail) {
+    if (!ok) {
+      throw new AssertionError(detail);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args[0];
     if (mode.equals("family")) {
       familyMode();

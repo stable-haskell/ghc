@@ -82,6 +82,6 @@
     "compiler-test"
   ],
   "schema_version": 1,
-  "status": "proven",
+  "status": "accepted",
   "title": "Word/Int wide multiply: timesWord2#/mulIntMayOflo#"
 }

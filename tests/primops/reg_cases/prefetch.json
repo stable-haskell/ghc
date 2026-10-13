@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "evidence": "P1 prefetch 16-op slice 502->518 (commit 4cdfc754): PrefetchCheck direct 77 + registered 116 green; admission runner 10/10; entry corpus 33 arms native O0==O1 d743fcef; JVM O0==O1==native d743fcef 33/33; 16/16 primop survival both levels. OUTROOTs /tmp/prefetch-diff-own + /tmp/prefetch-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "prefetch"
+  ],
+  "id": "prefetch",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.PrefetchCheck",
+      "expect_stdout_has": "PrefetchCheck: 77 checks passed",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.PrefetchCheck",
+      "expect_stdout_has": "PrefetchCheck: 116 checks passed --registered",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "PrefetchNativeMain.hs",
+      "name": "native-prefetch",
+      "sources": [
+        "{fixtures}/prefetch/PrefetchSlice.hs",
+        "{fixtures}/prefetch/PrefetchNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "PrefetchEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/prefetch/PrefetchSlice.hs",
+        "{fixtures}/prefetch/PrefetchEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "PrefetchEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/prefetch/PrefetchSlice.hs",
+        "{fixtures}/prefetch/PrefetchEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.PrefetchCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-prefetch",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.PrefetchCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-prefetch",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "Prefetch hints: 16 erasure rows, 33-arm entry differential"
+}

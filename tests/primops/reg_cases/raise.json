@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "evidence": "P4 raise trio 518->521 staged subset (commit 9985cadc): RaiseCheck 29/29 green; entry corpus 10 caught arms native O0==O1 0e933df9; JVM O0==O1==native 10/10; uncaught exit=1 + identical type-line/Show text (progname prefix differs: jar name vs argv[0); RaiseUncaughtMain.hs reruns manually); 3/3 survival both levels. Typed catch/fromException NOT claimed (HELD XU-D5). OUTROOTs /tmp/raise-diff-own + /tmp/raise-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "raise"
+  ],
+  "id": "raise",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.RaiseCheck",
+      "expect_stdout_has": "RaiseCheck: 29 checks passed",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "RaiseNativeMain.hs",
+      "name": "native-raise",
+      "sources": [
+        "{fixtures}/raise/RaiseSlice.hs",
+        "{fixtures}/raise/RaiseNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "RaiseEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/raise/RaiseSlice.hs",
+        "{fixtures}/raise/RaiseEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "RaiseEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/raise/RaiseSlice.hs",
+        "{fixtures}/raise/RaiseEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.RaiseCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-raise",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.RaiseCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-raise",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "Raise trio staged subset: catch/seq/uncaught pinned, typed HELD"
+}

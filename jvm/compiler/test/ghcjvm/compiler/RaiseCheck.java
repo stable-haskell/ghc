@@ -3,12 +3,21 @@ package ghcjvm.compiler;
 
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Con;
+import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.HsException;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.RtsExceptions;
+import ghcjvm.rts.Stop;
 import ghcjvm.rts.TopHandler;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarFile;
 
 /**
  * Goal 0024 P4 (C4) raise-trio check: {@code raiseUnderflow#},
@@ -58,7 +67,54 @@ public final class RaiseCheck {
   private RaiseCheck() {}
   private static int checks;
 
-  public static void main(String[] args) {
+  /** Run frontend/compiler output per native corpus line (reg_suite haskell-diff). */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var jarEntry = entries.nextElement();
+        if (!jarEntry.isDirectory()) {
+          try (var input = jar.getInputStream(jarEntry)) {
+            files.put(jarEntry.getName(), input.readAllBytes());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("RaiseEntry", "entry", 1, List.of("int"), List.of("int"));
+    int count = 0;
+    for (String line : Files.readAllLines(nativeOutput)) {
+      String[] parts = line.split(" ");
+      long arg = Long.parseLong(parts[0]);
+      long expected = Long.parseLong(parts[1]);
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      if (!fiber.reserve(0, 1)) {
+        throw new AssertionError("cannot reserve STOP frame");
+      }
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = arg;
+      fiber.next = entry;
+      if (Dispatcher.run(fiber) != Abi.DONE) {
+        throw new AssertionError("Haskell execution failed: " + line);
+      }
+      if (fiber.w[0] != expected) {
+        throw new AssertionError("native/JVM mismatch: " + line + " got " + fiber.w[0]);
+      }
+      count++;
+      // Identical output is earned only after every JVM result slot matches.
+      System.out.println(line);
+    }
+    if (count != 10) {
+      throw new AssertionError("incomplete native corpus: " + count);
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     // Placeholders: existence, WHNF shape, singleton identity, distinctness.
     Con underflow = RtsExceptions.underflow();
     Con overflow = RtsExceptions.overflow();
