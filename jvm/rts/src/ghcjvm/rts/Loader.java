@@ -79,6 +79,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ContinueResume",
       "ghcjvm/rts/FdWrite",
       "ghcjvm/rts/FingerprintMd5",
+      "ghcjvm/rts/LibdwDisabled",
       "ghcjvm/rts/RtsExceptions",
       "ghcjvm/rts/Addr",
       "ghcjvm/rts/StableTable",

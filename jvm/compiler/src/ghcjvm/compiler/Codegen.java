@@ -103,6 +103,13 @@ final class Codegen {
   static final MethodTypeDesc MT_MD5_INIT = MethodTypeDesc.of(CD_void, CD_ADDR);
   static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
   static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
+  static final ClassDesc CD_LIBDW = ClassDesc.of("ghcjvm.rts.LibdwDisabled");
+  static final MethodTypeDesc MT_LIBDW_TAKE = MethodTypeDesc.of(CD_ADDR);
+  static final MethodTypeDesc MT_LIBDW_CLEAR = MethodTypeDesc.of(CD_void);
+  static final MethodTypeDesc MT_LIBDW_BACKTRACE = MethodTypeDesc.of(CD_ADDR, CD_Object);
+  static final MethodTypeDesc MT_LIBDW_LOOKUP =
+      MethodTypeDesc.of(CD_int, CD_Object, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_LIBDW_ADDR = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3403,7 +3410,9 @@ final class Codegen {
 
   /**
    * A literal value. A string is a reference to its static {@code Addr#};
-   * null-addr is the RTS pure zero address (not a static, not a Java null).
+   * null-addr is the RTS pure zero address (not a static, not a Java null);
+   * a no-libdw function label is its token address call. Expression
+   * positions only: statics keep failing loudly through literal().
    */
   private Val litVal(Lit l, Method m) throws Failure {
     if ("string".equals(l.kind())) {
@@ -3412,7 +3421,32 @@ final class Codegen {
     if ("null-addr".equals(l.kind())) {
       return loadNullAddr(m);
     }
+    if ("label".equals(l.kind())) {
+      return loadLibdwLabel(l, m);
+    }
     return literal(l);
+  }
+
+  /**
+   * ADR 0015 v5 no-libdw function-label literal: the narrowly-recognized
+   * token address. Admission has already refused every other label; the
+   * guard below stays as a backstop.
+   */
+  private Val loadLibdwLabel(Lit l, Method m) throws Failure {
+    String method;
+    if (Admission.LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
+        && "function".equals(l.labelWhat())) {
+      method = "poolReleaseAddress";
+    } else if (Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName())
+        && "function".equals(l.labelWhat())) {
+      method = "backtraceFreeAddress";
+    } else {
+      throw new Failure("literal label " + l.labelName());
+    }
+    Local out = m.alloc(true);
+    m.cb.invokestatic(CD_LIBDW, method, MT_LIBDW_ADDR);
+    m.cb.astore(out.slot());
+    return new Val(out, null);
   }
 
   private String registerExprLiteral(byte[] bytes) throws Failure {
@@ -3513,7 +3547,7 @@ final class Codegen {
   }
 
   /**
-   * ADR 0015 v4 foreign dispatch. Admission has already refused every
+   * ADR 0015 v5 foreign dispatch. Admission has already refused every
    * non-allowlisted foreign op; the per-label guards below stay as backstops.
    */
   private void emitForeign(OpE op, Cont k, Method m) throws Failure {
@@ -3524,6 +3558,11 @@ final class Codegen {
         || Admission.MD5_UPDATE_LABEL.equals(label)
         || Admission.MD5_FINAL_LABEL.equals(label)) {
       emitMd5(op, k, m);
+    } else if (Admission.LIBDW_POOL_TAKE_LABEL.equals(label)
+        || Admission.LIBDW_POOL_CLEAR_LABEL.equals(label)
+        || Admission.LIBDW_GET_BACKTRACE_LABEL.equals(label)
+        || Admission.LIBDW_LOOKUP_LOCATION_LABEL.equals(label)) {
+      emitLibdw(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -3581,6 +3620,75 @@ final class Codegen {
         "update".equals(method) ? MT_MD5_UPDATE : "init".equals(method) ? MT_MD5_INIT : MT_MD5_FINISH;
     cb.invokestatic(CD_MD5, method, mt);
     deliver(List.of(), k, m);
+  }
+
+  /**
+   * The four no-libdw rows: checked lanes into LibdwDisabled, exact
+   * delivery. Take/clear take the VOID token only; getBacktrace adds one
+   * ADDR session; lookupLocation adds session, location buffer, and pc.
+   */
+  private void emitLibdw(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    int argc;
+    if (Admission.LIBDW_POOL_TAKE_LABEL.equals(label)) {
+      method = "poolTake";
+      argc = 1;
+    } else if (Admission.LIBDW_POOL_CLEAR_LABEL.equals(label)) {
+      method = "poolClear";
+      argc = 1;
+    } else if (Admission.LIBDW_GET_BACKTRACE_LABEL.equals(label)) {
+      method = "getBacktrace";
+      argc = 2;
+    } else if (Admission.LIBDW_LOOKUP_LOCATION_LABEL.equals(label)) {
+      method = "lookupLocation";
+      argc = 4;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != argc) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(argc - 1);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    for (int i = 0; i < argc - 1; i++) {
+      Val v = argVal(op.args().get(i), m);
+      if (!v.ref()) {
+        throw new Failure(label + " address lane");
+      }
+      load(v, cb);
+      // Ref lanes are Object (Fiber refs/statics); the callee takes Object.
+      cb.checkcast(CD_Object);
+    }
+    if ("poolTake".equals(method)) {
+      cb.invokestatic(CD_LIBDW, method, MT_LIBDW_TAKE);
+      Local out = m.alloc(true);
+      cb.astore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+    } else if ("poolClear".equals(method)) {
+      cb.invokestatic(CD_LIBDW, method, MT_LIBDW_CLEAR);
+      deliver(List.of(), k, m);
+    } else if ("getBacktrace".equals(method)) {
+      cb.invokestatic(CD_LIBDW, method, MT_LIBDW_BACKTRACE);
+      Local out = m.alloc(true);
+      cb.astore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+    } else {
+      cb.invokestatic(CD_LIBDW, method, MT_LIBDW_LOOKUP);
+      Local out = m.alloc(false);
+      // INT32 results ride long lanes (i2l convention, as in the families).
+      cb.i2l();
+      cb.lstore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+    }
   }
 
   /**

@@ -69,9 +69,10 @@ import java.util.Set;
  */
 public final class Admission {
   /**
-   * ADR 0015 allowlist version 4: {@link #H1_WRITE_LABEL} plus the three MD5
-   * rows below. Any other label, conv, safety, arity, result, or lane stays
-   * a refusal.
+   * ADR 0015 allowlist version 5: {@link #H1_WRITE_LABEL}, the three MD5
+   * rows, the four no-libdw call rows, and the two no-libdw function-label
+   * literals below. Any other label, conv, safety, arity, result, or lane
+   * stays a refusal.
    */
   static final String H1_WRITE_LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite";
 
@@ -84,6 +85,20 @@ public final class Admission {
   static final String MD5_INIT_LABEL = "__hsbase_MD5Init";
   static final String MD5_UPDATE_LABEL = "__hsbase_MD5Update";
   static final String MD5_FINAL_LABEL = "__hsbase_MD5Final";
+
+  /**
+   * ADR 0015 v5 no-libdw disabled-profile rows: the four exact {@code ccall
+   * unsafe static} function call shapes plus the two function-label
+   * literals. Disabled semantics proven by the pinned-oracle evidence in
+   * docs/adr/0015-allowlist-v5.json; enabled/unknown profiles, data labels,
+   * unknown labels, and every other conv/safety/target stay refused.
+   */
+  static final String LIBDW_POOL_TAKE_LABEL = "libdwPoolTake";
+  static final String LIBDW_POOL_CLEAR_LABEL = "libdwPoolClear";
+  static final String LIBDW_GET_BACKTRACE_LABEL = "libdwGetBacktrace";
+  static final String LIBDW_LOOKUP_LOCATION_LABEL = "libdwLookupLocation";
+  static final String LIBDW_POOL_RELEASE_LABEL = "libdwPoolRelease";
+  static final String LIBDW_BACKTRACE_FREE_LABEL = "backtraceFree";
 
   /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
@@ -449,7 +464,18 @@ public final class Admission {
           refs.add(exprLiteralKey(doc.unit(), doc.module(), l.bytes()));
         }
         case "rubbish" -> needFeature("rubbish", "literal rubbish is not supported");
-        case "label" -> needFeature("ffi", "literal label is not supported");
+        case "label" -> {
+          // ADR 0015 v5: the two no-libdw finalizer function labels admit as
+          // ADDR-valued literals (expression and static positions alike).
+          // They lower to direct LibdwDisabled address calls (no static
+          // slot, no ref edge, like null-addr). Data labels and every other
+          // label stay refused.
+          if (!"function".equals(l.labelWhat())
+              || (!LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
+                  && !LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName()))) {
+            needFeature("ffi", "literal label is not supported");
+          }
+        }
         default -> refuse("literal " + l.kind() + " is not supported");
       }
     }
@@ -568,7 +594,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -850,6 +876,51 @@ public final class Admission {
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
+    /**
+     * ADR 0015 v5 no-libdw rows: exact ccall-unsafe-static function shapes,
+     * lanes checked. Take/clear take the VOID token only; getBacktrace adds
+     * one ADDR session; lookupLocation adds session, location buffer, and pc.
+     * Results: take/backtrace ADDR, lookup INT32, clear void.
+     */
+    boolean libdwDisabled(OpE op) {
+      Op o = op.op();
+      boolean take = LIBDW_POOL_TAKE_LABEL.equals(o.name());
+      boolean clear = LIBDW_POOL_CLEAR_LABEL.equals(o.name());
+      boolean backtrace = LIBDW_GET_BACKTRACE_LABEL.equals(o.name());
+      boolean lookup = LIBDW_LOOKUP_LOCATION_LABEL.equals(o.name());
+      if (!take && !clear && !backtrace && !lookup) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      int argc = take || clear ? 1 : backtrace ? 2 : 4;
+      if (op.args().size() != argc) {
+        return false;
+      }
+      List<Rep> wantResults;
+      if (take || backtrace) {
+        wantResults = List.of(Rep.ADDR);
+      } else if (lookup) {
+        wantResults = List.of(Rep.INT32);
+      } else {
+        wantResults = List.of();
+      }
+      if (!wantResults.equals(op.resultReps())) {
+        return false;
+      }
+      for (int i = 0; i < argc - 1; i++) {
+        if (!List.of(Rep.ADDR).equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      List<Rep> token = argReps(op.args().get(argc - 1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
     /** ka7 stack-clone seam: exact label/unit, one VOID State# actual, one UNLIFTED result. */
     boolean cloneMyStack(OpE op) {
       Op o = op.op();
@@ -873,6 +944,8 @@ public final class Admission {
           case "char" -> List.of(Rep.WORD);
           case "string" -> List.of(Rep.ADDR);
           case "null-addr" -> List.of(Rep.ADDR);
+          // ADR 0015 v5: admitted labels are ADDR-valued (lit() gates which).
+          case "label" -> List.of(Rep.ADDR);
           default -> null;
         };
         case VarArg va -> {

@@ -133,6 +133,7 @@ public final class CompilerAbiCheck {
     h0PassAddr();
     h1ExprWrite();
     md5Foreign();
+    libdwDisabled();
     cloneStackSeam();
     failClosedZeroWidth();
     s1VoidArityProofs();
@@ -2558,6 +2559,59 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * No-libdw disabled-profile allowlist v5 (Goal 0024): the four {@code
+   * ccall unsafe} call shapes admit and lower to {@code LibdwDisabled},
+   * and the two function-label literals admit as token addresses; any
+   * other conv/safety/target/function/arity/result/label/lane refuses.
+   * Link-only: the emitted calls are not run here (ka10 runs them).
+   */
+  private static void libdwDisabled() {
+    try {
+      Map<String, byte[]> jarFiles = compileJar(libdwFixture("LibdwOk.jstg.json"), "libdw-ok-");
+      String manifest = new String(jarFiles.get("hs/main/LibdwOk.link.json"), StandardCharsets.UTF_8);
+      check("libdw: ok manifest has no foreign refusal", !manifest.contains("foreign operation"), manifest);
+      check("libdw: ok manifest has no label refusal", !manifest.contains("literal label"), manifest);
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check("libdw: generated code names LibdwDisabled", text.contains("ghcjvm/rts/LibdwDisabled"), "");
+      check("libdw: take call emitted",
+          text.contains("poolTake") && text.contains("()Lghcjvm/rts/Addr;"), "");
+      check("libdw: clear call emitted", text.contains("poolClear") && text.contains("()V"), "");
+      check("libdw: backtrace call emitted",
+          text.contains("getBacktrace") && text.contains("(Ljava/lang/Object;)Lghcjvm/rts/Addr;"), "");
+      check("libdw: lookup call emitted",
+          text.contains("lookupLocation")
+              && text.contains("(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)I"),
+          "");
+      check("libdw: release token call emitted",
+          text.contains("poolReleaseAddress") && text.contains("()Lghcjvm/rts/Addr;"), "");
+      check("libdw: free token call emitted",
+          text.contains("backtraceFreeAddress") && text.contains("()Lghcjvm/rts/Addr;"), "");
+      // As in md5Foreign: no ClassFile.verify(byte[]) here (module
+      // self-reference); link() through Loader is the real gate.
+      Info entry = new Linker(jarFiles).link("LibdwOk", "entry", 1, List.of("int"), List.of("int"));
+      check("libdw: ok links", entry != null, "");
+    } catch (Throwable t) {
+      check("libdw: allowlisted calls", false, t.toString());
+    }
+    refuseLink("LibdwCapi.jstg.json", "LibdwCapi", "foreign operation libdwPoolTake", "libdw: capi conv");
+    refuseLink("LibdwSafe.jstg.json", "LibdwSafe", "foreign operation libdwPoolClear", "libdw: safe");
+    refuseLink("LibdwArity.jstg.json", "LibdwArity", "foreign operation libdwLookupLocation", "libdw: arity");
+    refuseLink("LibdwBogus.jstg.json", "LibdwBogus", "foreign operation libdwBogus", "libdw: label");
+    refuseLink("LibdwLaneRep.jstg.json", "LibdwLaneRep", "foreign operation libdwLookupLocation", "libdw: lane rep");
+    refuseLink("LibdwDynamic.jstg.json", "LibdwDynamic", "foreign operation <dynamic>", "libdw: dynamic target");
+    refuseLink("LibdwNonFunction.jstg.json", "LibdwNonFunction", "foreign operation libdwPoolClear", "libdw: non-function");
+    refuseLink("LibdwResult.jstg.json", "LibdwResult", "foreign operation libdwPoolTake", "libdw: non-addr result");
+    refuseLink("LibdwDataLabel.jstg.json", "LibdwDataLabel", "literal label is not supported", "libdw: data label");
+    refuseLink("LibdwUnknownLabel.jstg.json", "LibdwUnknownLabel", "literal label is not supported", "libdw: unknown label");
+  }
+
+  /**
    * ka7 stack-clone seam proofs: the exact primcall bind {@code
    * (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED])} admits,
    * lowers through the spill-and-bounce capture block, and links; every
@@ -3417,12 +3471,25 @@ public final class CompilerAbiCheck {
     return Files.isRegularFile(alt) ? alt : null;
   }
 
+  private static Path libdwFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/libdw-disabled/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/libdw-disabled/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
   private static Path anyFixture(String name) {
     Path p = h1Fixture(name);
     if (p != null) {
       return p;
     }
     p = md5Fixture(name);
+    if (p != null) {
+      return p;
+    }
+    p = libdwFixture(name);
     return p != null ? p : cloneFixture(name);
   }
 

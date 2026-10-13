@@ -805,6 +805,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # CompilerAbiCheck CLONE rows + StackCloneCheck), never through
         # this golden. Exact explicit allowlist — any seventh new doc
         # still fails.
+        # libdw-disabled accounting: the eleven v5 row fixtures, admitted
+        # through the dedicated foreign/label path (Admission.libdwDisabled
+        # + Codegen.emitLibdw/loadLibdwLabel + CompilerAbiCheck libdw rows),
+        # never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -835,7 +839,18 @@ class SpecGenS2bTests(unittest.TestCase):
             "word64/W64PextOk.jstg.json",
             "word64/W64PopCntOk.jstg.json",
             "word64/W64UnknownOp.jstg.json",
-            "sched-io-startup/SchedIoMain.jstg.json"})
+            "sched-io-startup/SchedIoMain.jstg.json",
+            "libdw-disabled/LibdwArity.jstg.json",
+            "libdw-disabled/LibdwBogus.jstg.json",
+            "libdw-disabled/LibdwCapi.jstg.json",
+            "libdw-disabled/LibdwDataLabel.jstg.json",
+            "libdw-disabled/LibdwDynamic.jstg.json",
+            "libdw-disabled/LibdwLaneRep.jstg.json",
+            "libdw-disabled/LibdwNonFunction.jstg.json",
+            "libdw-disabled/LibdwOk.jstg.json",
+            "libdw-disabled/LibdwResult.jstg.json",
+            "libdw-disabled/LibdwSafe.jstg.json",
+            "libdw-disabled/LibdwUnknownLabel.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
