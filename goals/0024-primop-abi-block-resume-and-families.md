@@ -1637,4 +1637,13 @@ B-fix r2a collected: 4 files (a8f96e6e/e9d8b66b/8469a94b/
 c59a4001), WeakCheck 124 -> 146 cases, Libdw 31/31, KeepAlive
 90/90, FAIL only in red log, scope clean. r2b (M1/M2/M3/H6-field
 final) spawned from r2a pins.
+B-fix r2b collected and INTEGRATED (1517bcfd): 4 files
+(b1eec19b/f18d4628/56ee6662/49efc7b5), WeakCheck 146 -> 198
+cases, Libdw 31/31, KeepAlive 90/90, RC=0 zero FAIL,
+independently re-built and re-run in this tree. All B author
+slices complete; coordinator-owned remainder: typed Thunk/
+ApStack accessors, caller f.next/stack/result publication,
+WeakHandler + 5 Specs, handshake running-fiber/TRACE, BLOCK
+pass entry + trigger drain, finalizer scheduling, hard-cap
+mapping, threshold tests, batch/handler roots, Hello link.
 UNCHANGED: criteria, oracles. No push.
