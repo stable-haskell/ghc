@@ -43,12 +43,10 @@ public final class RefusingPrimopTable {
     m.put("Pdep16Op", new Row("Pdep16Op", "pdep16#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pdep32Op", new Row("Pdep32Op", "pdep32#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pdep64Op", new Row("Pdep64Op", "pdep64#", new String[] {"Word64#", "Word64#"}, new String[] {"Word64#"}, false, "NoEffect", false));
-    m.put("PdepOp", new Row("PdepOp", "pdep#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pext8Op", new Row("Pext8Op", "pext8#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pext16Op", new Row("Pext16Op", "pext16#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pext32Op", new Row("Pext32Op", "pext32#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Pext64Op", new Row("Pext64Op", "pext64#", new String[] {"Word64#", "Word64#"}, new String[] {"Word64#"}, false, "NoEffect", false));
-    m.put("PextOp", new Row("PextOp", "pext#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Clz64Op", new Row("Clz64Op", "clz64#", new String[] {"Word64#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("Ctz64Op", new Row("Ctz64Op", "ctz64#", new String[] {"Word64#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("BSwap64Op", new Row("BSwap64Op", "byteSwap64#", new String[] {"Word64#"}, new String[] {"Word64#"}, false, "NoEffect", false));

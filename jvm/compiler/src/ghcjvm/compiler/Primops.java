@@ -562,6 +562,9 @@ public final class Primops {
     unarySpec(wordEmitters, "bitReverse8#", Rep.WORD);
     unarySpec(wordEmitters, "bitReverse16#", Rep.WORD);
     unarySpec(wordEmitters, "bitReverse32#", Rep.WORD);
+    // Goal 0024 Word pdep/pext: parallel deposit/extract, WORD,WORD->WORD.
+    SPECS.put("pdep#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep#")));
+    SPECS.put("pext#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext#")));
     SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
     // Goal 0024 carry: unsigned Word# add/sub with carry out, plus the wide sum.
     SPECS.put("addWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "addWordC#")));

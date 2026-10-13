@@ -239,6 +239,8 @@ orWord16#
 orWord32#
 orWord8#
 ord#
+pdep#
+pext#
 plusAddr#
 plusFloat#
 plusInt16#

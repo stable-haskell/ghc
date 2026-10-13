@@ -22,12 +22,10 @@ public final class RefusingPrimopRts {
     s.add("pdep16#");
     s.add("pdep32#");
     s.add("pdep64#");
-    s.add("pdep#");
     s.add("pext8#");
     s.add("pext16#");
     s.add("pext32#");
     s.add("pext64#");
-    s.add("pext#");
     s.add("clz64#");
     s.add("ctz64#");
     s.add("byteSwap64#");

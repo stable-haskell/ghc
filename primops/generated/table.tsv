@@ -227,12 +227,12 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 226	Pdep16Op	pdep16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 227	Pdep32Op	pdep32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 228	Pdep64Op	pdep64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
-229	PdepOp	pdep#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
+229	PdepOp	pdep#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 230	Pext8Op	pext8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 231	Pext16Op	pext16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 232	Pext32Op	pext32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
 233	Pext64Op	pext64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
-234	PextOp	pext#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> Word#
+234	PextOp	pext#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 235	Clz8Op	clz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 236	Clz16Op	clz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#
 237	Clz32Op	clz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word#

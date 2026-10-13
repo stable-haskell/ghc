@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 442. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 444. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -235,12 +235,12 @@ Rows: 765. Implemented: 442. CanFail: 112. can_fail_warning: 190. Target-defined
 | 226 | `pdep16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 227 | `pdep32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 228 | `pdep64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
-| 229 | `pdep#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 229 | `pdep#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 230 | `pext8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 231 | `pext16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 232 | `pext32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
 | 233 | `pext64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | N | Word# |
-| 234 | `pext#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 234 | `pext#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 235 | `clz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 236 | `clz16#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 237 | `clz32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
