@@ -1787,6 +1787,16 @@ README under tests/num-qual-src/, zero execution, predictions
 UNVERIFIED (hand-checked arithmetic, 64-bit + arithmetic-shift
 assumptions open), shifts in defined ranges only, zero-division
 guarded total.
+B-r4 delta review PASS (SHA7540782f; binds 79eede63/7ad6267b match
+67cf6c57): pre-first-CAS reservation + scan billing source-resolved;
+provenance/application/quiescence/actual-Haskell stay coordinator-owned.
+Qual r2 collected + INTEGRATED: pinned-exports-first repair via
+IORef-extract mkWeakCell (raw mkWeak#/mkWeakNoFinalizer#, Weak# wrapped
+in lifted Weak), key-only touchPrim, LiveKey payload-through-weak
+(+payload= line), Repeat before-control (+before= line), settle kept
+bounded-observation. Tiny pinned preflight re-run here independently:
+ghc -fno-code Probe.hs exit 0 (shape only; outputs still UNVERIFIED).
+Fixture hold lifted for shape; first individual compiles still owed.
 B-r4 collected + INTEGRATED: beforeClaim-in-loop replaced by
 beforeCommit(n) (ALL claim cost + wall reserved pre-first-CAS, commit
 loop performs no budget-abort) + beforeScan (HsArray/FrameSnap/Code-
