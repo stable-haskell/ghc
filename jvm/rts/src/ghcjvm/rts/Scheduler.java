@@ -144,6 +144,14 @@ public final class Scheduler implements Waker {
     this.timers = ts;
   }
 
+  /**
+   * Return the attached timer service, or null when none is attached
+   * (Goal 0024 D1: compiled {@code delay#} lookup, no behavior change).
+   */
+  public TimerService timers() {
+    return timers;
+  }
+
   /** Attach NIO wait/device; {@link #step()} polls {@link NioWait#poll()}. */
   public void attachNio(NioWait wait) {
     this.nio = wait;
