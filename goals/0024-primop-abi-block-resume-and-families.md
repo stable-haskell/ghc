@@ -1677,4 +1677,16 @@ throw->handler->complete in one batch with main survival, 8/8
 runs byte-identical, O0 == O1. All C corrections now captured:
 F1 fired, F2 relabeled, F3 green, F4 proven. Candidates stay
 staged; admission decision governor/Root owned.
+Snapshot taker landed (6ad52fd6): WeakSnapshotTaker + Scheduler
+attachProgram/fibersSnapshot/throwToPendingSnapshot +
+Linker.staticsSnapshot + SparkPool.thunksSnapshot + Main.runIo
+linker wiring; WeakSnapshotTakerCheck 6/6, adjacent
+MainAttach/StartupEvents/WeakCheck 198 green. Fail-closed: no
+program aborts; ThreadId/RTS-roots/native empty with stated
+reasons. Non-io has no Scheduler (weak passes need --io).
+Word gate 4 CLOSED: all 3 wrapper-rooted program legs PASS
+(prog==jvm==native-O0 byte-identical, 66/196/846 lines,
+independently re-verified by cmp); slice-in-jar retention
+confirmed (8/7/6 function entries in jars). Numeric word
+qualification complete 6/6. Heavy permit free.
 UNCHANGED: criteria, oracles. No push.
