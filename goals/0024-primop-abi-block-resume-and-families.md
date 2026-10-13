@@ -1671,4 +1671,10 @@ buckets 88-vs-100 stay empirical). FinalizerBatchOrder
 COMPILE_FAIL (author bug: lifted tuple around Array#, GHC-83865)
 — retained p1c spawned (unboxed-tuple fix + capture, heavy).
 Per-case input bindings incl. d2flag.c verified present.
+C-p1c collected (permit released): boxed-FrozenBatch fix
+(a393cf4c, minimal, design preserved) + capture — causal order
+throw->handler->complete in one batch with main survival, 8/8
+runs byte-identical, O0 == O1. All C corrections now captured:
+F1 fired, F2 relabeled, F3 green, F4 proven. Candidates stay
+staged; admission decision governor/Root owned.
 UNCHANGED: criteria, oracles. No push.
