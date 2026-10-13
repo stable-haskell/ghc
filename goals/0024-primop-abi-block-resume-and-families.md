@@ -2052,3 +2052,52 @@ trace-event contract.
   to existing fault-carrier/control-effect machinery; exact carrier/effect
   + Spec shape; freeze owed if any.
 UNCHANGED: criteria, oracles. No push.
+
+## Hello stack-observability diagnosis 2026-10-13 (BUILD-frozen; no criteria change)
+
+EXACT PATH (16 bindings, BFS over program.jar.building manifest refs from
+Main.main; Linker.reach DFS semantics confirmed in
+jvm/rts/src/ghcjvm/rts/Linker.java:366 — first refused popped fails link):
+Main.main -> Main.main1 -> FD.stdout -> $wstdHandleFinalizer ->
+ioe_finalizedHandle -> Exception.throw -> toExceptionWithBacktrace1 ->
+Backtrace.collectExceptionAnnotation -> collectExceptionAnnotation1 ->
+collectExceptionAnnotationMechanismRef ->
+defaultCollectExceptionAnnotationMechanism ->
+defaultCollectExceptionAnnotationMechanism1 ->
+$fExceptionAnnotationBacktraces -> displayBacktraces ->
+$wdisplayBacktraces -> Stack.Decode.$wdecodeStackWithIpe REFUSED
+(refusal: use of refused unpackStackFrameWithIpe#0 <- lvl14#0 <-
+primcall getStackFieldszh; link.err.log verbatim).
+
+ARCHITECTURAL FACT: GHC.Internal.Exception.throw routes through
+toExceptionWithBacktrace, so EVERY program linking throw (all --io
+programs via IO error/finalizer paths) statically pulls the whole
+stack-decoding family. Cold-path/DCE arguments do not apply: the linker
+links all manifest-reachable bindings without elimination.
+
+ROOT-CAUSE SET (Stack.Decode, 12 refused of 140 manifest bindings;
+compile.log lines 590-601): 8 foreign primcalls — getStackFieldszh,
+getStackInfoTableAddrzh, getStackClosurezh, getInfoTableAddrszh,
+advanceStackFrameLocationzh, getLargeBitmapzh, getBCOLargeBitmapzh,
+getRetFunLargeBitmapzh — plus 1 primop leaf: readWordOffAddr# (in
+$wdecodeLargeBitmap#0; covered by C3's MM contract). The 8 primcalls
+read native GHC stack memory + info tables + bitmaps, which do not
+exist on the JVM; per INV-STACK-001/002 a conforming implementation
+needs a JVM stack-observation carrier over the explicit Haskell stack
+plus IPE metadata emission (RTS walker + compiler emission + metadata
+format). This is a manifest-blocked BACKEND FAMILY, not a primop slice.
+
+DECISION (frozen under BUILD): (1) stack-observability is recorded as a
+manifest-blocked backend family with the exact membership above; (2)
+Hello --io run stays BLOCKED on it — no waiver, no stub, no fallback
+semantics invented here (displayException output is observable;
+degraded-absence backtrace semantics would be a compatibility-claim
+change = governor/ADR scope, explicitly NOT taken); (3) unblock
+criteria, in order: (a) C3 MM contract implemented for the
+readWordOffAddr# leaf, (b) governor/ADR stack-observation carrier
+design (explicit-stack walker + IPE emission) covering the 8
+primcalls, (c) differential-conformance criteria for backtrace output;
+(4) this family sits on EVERY --io program's critical path, above
+other backend families. Evidence retained: /tmp/atomic-hello-own/
+compile.log, link.err.log, program.jar.building (+ extracted pjb/).
+UNCHANGED: criteria, oracles. No push.
