@@ -10,18 +10,25 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The {@code addradd} family (HELLO-PLUSADDR-RECUT, post-S2b): the
- * {@code plusAddr#} plain emitter ({@code Addr# -> Int# -> Addr#},
- * saturated shape (2, 1)) via {@link ghcjvm.rts.Addr#plus(long)}.
- * {@code Primops} keeps the {@code Spec} shape. Claims:
- * {@code primops/families/addradd.json}.
+ * The {@code addradd} family (HELLO-PLUSADDR-RECUT, post-S2b, extended by
+ * the AddrArith slice): the {@code plusAddr#} plain emitter ({@code Addr#
+ * -> Int# -> Addr#}, saturated shape (2, 1)) via {@link
+ * ghcjvm.rts.Addr#plus(long)}, plus the {@code minusAddr#} ({@code Addr#
+ * -> Addr# -> Int#}, shape (2, 1)) and {@code remAddr#} ({@code Addr# ->
+ * Int# -> Int#}, shape (2, 1)) plain emitters via {@link
+ * ghcjvm.rts.Addr#minus(ghcjvm.rts.Addr)} and {@link
+ * ghcjvm.rts.Addr#rem(long)}. {@code Primops} keeps the {@code Spec}
+ * shapes. Claims: {@code primops/families/addradd.json}.
  *
  * <p>Pure, no park, no control effect: the ordinary emitter path applies
  * (no Codegen-owned dispatch). The reference-lane operand is the
- * {@code Addr} object, the word lane the signed byte offset.
- * Pure/native profiles add with wraparound {@code long} arithmetic,
- * matching native address arithmetic bit for bit; static-profile
- * operands move the token offset within the same owner (H2a).
+ * {@code Addr} object, the word lane the signed byte offset (plus), the
+ * second address (minus), or the modulus (rem); both new results ride the
+ * word lane. Pure/native profiles compute with wraparound {@code long}
+ * arithmetic (minus) and unsigned remainder (rem), matching native
+ * address arithmetic bit for bit; static-profile operands stay REFUSED
+ * inside {@code Addr} (target-defined, pre-existing {@code Addr}
+ * contract), as do cross-profile/cross-owner minus and rem by zero.
  */
 public final class AddrAddFamily implements PrimopFamilySpi {
   @Override
@@ -37,6 +44,10 @@ public final class AddrAddFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final MethodTypeDesc MT_ADDR_PLUS =
       MethodTypeDesc.of(CD_ADDR, CD_long);
+  private static final MethodTypeDesc MT_ADDR_MINUS =
+      MethodTypeDesc.of(CD_long, CD_ADDR);
+  private static final MethodTypeDesc MT_ADDR_REM =
+      MethodTypeDesc.of(CD_long, CD_long);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -49,6 +60,27 @@ public final class AddrAddFamily implements PrimopFamilySpi {
       cb.lload(a[1]);
       cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
       cb.astore(r[0]);
+    });
+    // minusAddr#: (ADDR, ADDR) -> INT via Addr.minus. Same call shape as
+    // plusAddr# (reference receiver, invokevirtual); the second address is
+    // the reference-lane argument and the difference rides the word lane.
+    out.put("minusAddr#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.aload(a[1]);
+      cb.checkcast(CD_ADDR);
+      cb.invokevirtual(CD_ADDR, "minus", MT_ADDR_MINUS);
+      cb.lstore(r[0]);
+    });
+    // remAddr#: (ADDR, INT) -> INT via Addr.rem. Same call shape as
+    // plusAddr# (reference receiver plus word lane, invokevirtual); the
+    // unsigned remainder rides the word lane.
+    out.put("remAddr#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.invokevirtual(CD_ADDR, "rem", MT_ADDR_REM);
+      cb.lstore(r[0]);
     });
     return Map.copyOf(out);
   }

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 476. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 478. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -512,8 +512,8 @@ Rows: 765. Implemented: 476. CanFail: 112. can_fail_warning: 190. Target-defined
 | 503 | `fetchOrIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 504 | `fetchXorIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 505 | `plusAddr#` | `Addr#, Int#` | `Addr#` | N | — | NoEffect | N | Y | Addr# |
-| 506 | `minusAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
-| 507 | `remAddr#` | `Addr#, Int#` | `Int#` | N | — | NoEffect | N | N | Addr# |
+| 506 | `minusAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
+| 507 | `remAddr#` | `Addr#, Int#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
 | 508 | `addr2Int#` | `Addr#` | `Int#` | N | — | NoEffect | N | N | Addr# |
 | 509 | `int2Addr#` | `Int#` | `Addr#` | N | — | NoEffect | N | N | Addr# |
 | 510 | `gtAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | Y | Addr# |

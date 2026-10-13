@@ -205,6 +205,7 @@ ltWord8#
 makeStableName#
 maskAsyncExceptions#
 maskUninterruptible#
+minusAddr#
 minusFloat#
 minusWord#
 mkWeak#
@@ -341,6 +342,7 @@ readWord8ArrayAsWord64#
 readWord8OffAddr#
 readWordArray#
 reallyUnsafePtrEquality#
+remAddr#
 remInt#
 remInt16#
 remInt32#

@@ -4,6 +4,16 @@
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
+    },
+    "AddrRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AddrSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
     }
   },
   "family": "addradd",

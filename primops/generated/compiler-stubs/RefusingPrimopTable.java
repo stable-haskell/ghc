@@ -116,8 +116,6 @@ public final class RefusingPrimopTable {
     m.put("FetchNandByteArrayOp_Int", new Row("FetchNandByteArrayOp_Int", "fetchNandIntArray#", new String[] {"MutableByteArray# s", "Int#", "Int#", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
     m.put("FetchOrByteArrayOp_Int", new Row("FetchOrByteArrayOp_Int", "fetchOrIntArray#", new String[] {"MutableByteArray# s", "Int#", "Int#", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
     m.put("FetchXorByteArrayOp_Int", new Row("FetchXorByteArrayOp_Int", "fetchXorIntArray#", new String[] {"MutableByteArray# s", "Int#", "Int#", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
-    m.put("AddrSubOp", new Row("AddrSubOp", "minusAddr#", new String[] {"Addr#", "Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("AddrRemOp", new Row("AddrRemOp", "remAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("AddrToIntOp", new Row("AddrToIntOp", "addr2Int#", new String[] {"Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("IntToAddrOp", new Row("IntToAddrOp", "int2Addr#", new String[] {"Int#"}, new String[] {"Addr#"}, false, "NoEffect", false));
     m.put("IndexOffAddrOp_WideChar", new Row("IndexOffAddrOp_WideChar", "indexWideCharOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Char#"}, true, "CanFail", false));

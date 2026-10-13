@@ -95,8 +95,6 @@ public final class RefusingPrimopRts {
     s.add("fetchNandIntArray#");
     s.add("fetchOrIntArray#");
     s.add("fetchXorIntArray#");
-    s.add("minusAddr#");
-    s.add("remAddr#");
     s.add("addr2Int#");
     s.add("int2Addr#");
     s.add("indexWideCharOffAddr#");

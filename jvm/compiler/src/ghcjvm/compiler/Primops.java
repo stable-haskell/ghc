@@ -1450,11 +1450,20 @@ public final class Primops {
    * profiles add with wraparound {@code long} arithmetic, matching native
    * address arithmetic bit for bit; static-profile operands move the token
    * offset within the same owner (H2a).
+   *
+   * <p>W2-R3 ADDR-ARITH adds {@code minusAddr#} ({@code Addr# -> Addr# ->
+   * Int#}) and {@code remAddr#} ({@code Addr# -> Int# -> Int#}), same (2,
+   * 1) shape: same-owner wraparound difference and unsigned remainder
+   * (GHC {@code mo_wordURem}) on the word lane.
    */
   private static void registerPlusAddrFamily() {
     Map<String, Emitter> e = new AddrAddFamily().emitters();
     SPECS.put("plusAddr#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR), need(e, "plusAddr#")));
+    SPECS.put("minusAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.ADDR), List.of(Rep.INT), need(e, "minusAddr#")));
+    SPECS.put("remAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT), need(e, "remAddr#")));
   }
 
   /**
