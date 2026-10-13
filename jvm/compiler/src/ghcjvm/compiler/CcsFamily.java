@@ -1,26 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * The {@code ccs} family (PRIMOP-FAM-CCS, post-S2b): {@code getCurrentCCS#}
- * ({@code a -> State# s -> (# State# s, Addr# #)}, saturated shape (2, 2))
- * in the supported nonprofiling profile. Pinned semantics
- * (primops.txt.pp, {@code StgToCmm/Prim.hs}): without profiling the call
- * returns NULL; the dummy argument prevents floating and must not be
- * forced. The representative Spec argument is {@link Jstg.Rep#LIFTED} and
- * the position is rep-polymorphic ({@link Primops#argRepPoly}), so
- * admission accepts any non-void document lane; the emitter never reads
- * the argument slot, so no lane assumption and no ENTER can occur. The
- * lowering materializes {@link ghcjvm.rts.Addr#nullAddr()} (the pure zero
- * token) without running user code. No profiling stack is fabricated and
- * no profiling support is claimed. {@code Primops} keeps the {@code Spec}
- * shape. Claims: {@code primops/families/ccs.json}.
+ * The {@code ccs} family (PRIMOP-FAM-CCS, post-S2b): {@code getCurrentCCS#},
+ * {@code getCCSOf#}, and {@code clearCCS#} in the supported nonprofiling
+ * profile. Pinned semantics (primops.txt.pp, {@code StgToCmm/Prim.hs},
+ * {@code rts/PrimOps.cmm}): without profiling the CCS queries return NULL
+ * and {@code clearCCS# m} is a transparent apply of {@code m}.
+ *
+ * <p>{@code getCurrentCCS#} and {@code getCCSOf#} share the shape
+ * ({@code a -> State# s -> (# State# s, Addr# #)}, saturated (2, 2)): the
+ * dummy/object argument prevents floating and must not be forced. The
+ * representative Spec argument is {@link Jstg.Rep#LIFTED} and the position
+ * is rep-polymorphic ({@link Primops#argRepPoly}), so admission accepts any
+ * non-void document lane; the emitter never reads the argument slot, so no
+ * lane assumption and no ENTER can occur. The lowering materializes
+ * {@link ghcjvm.rts.Addr#nullAddr()} (the pure zero token) without running
+ * user code. No profiling stack is fabricated and none is claimed.
+ *
+ * <p>{@code clearCCS#} ({@code (State# s -> (# State# s, a #)) -> State# s ->
+ * (# State# s, a #)}, saturated (2, 2), {@code a} lifted) is a Codegen-owned
+ * control-effect handler: push the return frame if needed, then enter the
+ * nullary-after-erasure action via the frozen {@code CodegenCtx} pair
+ * (the {@code emitMask} tail minus the {@code MaskFrame}). No CCS state is
+ * read or written (none exists); profiling JSTG never reaches this handler
+ * (closures carrying {@code ccs "singleton"} refuse upstream). The primop
+ * itself never parks; any park status is the action's own, propagated via
+ * the {@code ireturn} status like {@code catch#}/{@code mask*}.
+ * {@code Primops} keeps the {@code Spec} shapes. Claims:
+ * {@code primops/families/ccs.json}.
  */
 public final class CcsFamily implements PrimopFamilySpi {
   @Override
@@ -28,9 +45,17 @@ public final class CcsFamily implements PrimopFamilySpi {
     return "ccs";
   }
 
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("clearCCS#", CcsFamily::emitClearCCS);
+    return Map.copyOf(out);
+  }
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -48,6 +73,17 @@ public final class CcsFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
       cb.astore(r[0]);
     });
+    // getCCSOf#: a -> State# -> (# State#, Addr#) — ordinary emitter
+    // mirroring getCurrentCCS# (nullAddr, unread slot, nonforcing).
+    // 1 physical arg slot (unread object ref), 1 physical result slot.
+    out.put("getCCSOf#", (cb, a, r) -> {
+      cb.invokestatic(CD_ADDR, "nullAddr", MT_NULLADDR);
+      cb.astore(r[0]);
+    });
+    // clearCCS#: Codegen owns transparent-apply emission.
+    out.put("clearCCS#", (cb, a, r) -> {
+      throw new IllegalStateException("clearCCS# must be emitted by Codegen");
+    });
     return Map.copyOf(out);
   }
 
@@ -58,11 +94,31 @@ public final class CcsFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return HANDLERS.keySet();
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return Set.of("clearCCS#");
+  }
+
+  /**
+   * {@code clearCCS# action s}: transparent apply. Push the continuation
+   * return frame if needed, then enter the nullary-after-erasure action.
+   * Tail/non-tail, block/yield/raise propagation, and async behavior are
+   * the existing call machinery's, unchanged.
+   */
+  private static void emitClearCCS(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    if (op.args().size() != 2 || !op.resultReps().equals(List.of(Rep.LIFTED))) {
+      throw new Codegen.Failure("clearCCS# expects two arguments and one lifted result");
+    }
+    Codegen.Val action = ctx.argVal(op.args().get(0), m);
+    if (!action.ref() || action.local() == null) {
+      throw new Codegen.Failure("clearCCS# expects a reference-lane action local");
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty("clearCCS#"), 192);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    ctx.enterNullary(action.local().slot(), m);
   }
 }

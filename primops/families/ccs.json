@@ -1,5 +1,15 @@
 {
   "claims": {
+    "ClearCCSOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": false
+    },
+    "GetCCSOfOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "GetCurrentCCSOp": {
       "codegen_owned": false,
       "control_effect": false,
