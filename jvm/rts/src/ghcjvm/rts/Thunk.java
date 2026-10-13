@@ -211,6 +211,27 @@ public final class Thunk implements Blocker {
     return PAYLOAD.getAcquire(this);
   }
 
+  /**
+   * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The
+   * captured environment arrays are written once (cloned) in the
+   * constructors and never mutated afterwards, so the live views are
+   * safe to read at a GC safe point without a lock; callers must
+   * neither mutate nor retain them past the pass. {@link
+   * #blackholeOwner} is a plain read of the LOW-1 claim field, valid
+   * only at a safe point (single-cap pass first).
+   */
+  public Object[] refs() {
+    return refs;
+  }
+
+  public long[] words() {
+    return words;
+  }
+
+  public Fiber blackholeOwner() {
+    return owner;
+  }
+
   @Override
   public Interruptibility interruptibility() {
     return Interruptibility.UNINTERRUPTIBLE;

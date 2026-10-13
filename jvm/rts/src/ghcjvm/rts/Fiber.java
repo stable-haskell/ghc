@@ -2,8 +2,10 @@
 package ghcjvm.rts;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.List;
 
 /**
  * One Haskell thread's machine state (ADR 0012 section 2).
@@ -502,6 +504,19 @@ public final class Fiber implements Stack {
   /** Pop the most recently enqueued pending request (LIFO). */
   AsyncReq pollAsync() {
     return pending.pollFirst();
+  }
+
+  /**
+   * GC-trace accessor (Goal 0024 weak family, U-FIBER-PENDING). Copy
+   * of the pending-async queue in deque head order (newest first,
+   * matching {@link #pollAsync}); the caller projects exceptions and
+   * senders into the snapshot. Valid only at a GC safe
+   * point with this fiber's owner parked (no lock; single-cap pass
+   * first). The size must equal {@link #pendingAsyncCount} or the
+   * snapshot fails closed.
+   */
+  List<AsyncReq> pendingAsyncSnapshot() {
+    return new ArrayList<>(pending);
   }
 
   /** Clear pending queue on target death; returns drained requests. */

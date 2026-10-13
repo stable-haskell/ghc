@@ -51,6 +51,24 @@ public final class StmTxn {
     return new StmTxn(this, trace);
   }
 
+  /**
+   * GC-trace accessors (Goal 0024 weak family, U-STM-TXN). Snapshot
+   * copies of the transaction log for the trace; valid only at a GC
+   * safe point with the owning fiber parked (single-threaded log, no
+   * lock). The {@code parent} chain is walked by the caller.
+   */
+  public StmTxn parent() {
+    return parent;
+  }
+
+  public Map<TVar, TVar.Snapshot> readsSnapshot() {
+    return new IdentityHashMap<>(reads);
+  }
+
+  public Map<TVar, Object> writesSnapshot() {
+    return new IdentityHashMap<>(writes);
+  }
+
   public Object read(TVar tv) {
     if (writes.containsKey(tv)) {
       trace.add("stm-read");

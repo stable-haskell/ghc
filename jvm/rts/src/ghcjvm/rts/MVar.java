@@ -72,6 +72,21 @@ public final class MVar implements Blocker {
   }
 
   /**
+   * GC-trace accessor (Goal 0024 weak family, U-MVAR-PEEK).
+   * Non-consuming peek: the cell value when FULL, else null. Takes
+   * {@link RtsLock#LOCK} like the primop paths but appends no trace
+   * entry and needs no fiber; never parks. Safe at a GC safe point.
+   */
+  Object peekTrace() {
+    synchronized (RtsLock.LOCK) {
+      if ((int) STATE.getAcquire(this) == FULL) {
+        return value;
+      }
+      return null;
+    }
+  }
+
+  /**
    * MR-9 / {@code isEmptyMVar#}: empty iff not FULL. Under {@link RtsLock#LOCK}
    * during refill the cell is EMPTY until {@code setRelease(FULL)}, so a locked
    * observer never sees a FULL-without-value transient; unlocked acquire reads

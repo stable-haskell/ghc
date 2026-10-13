@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -99,6 +101,16 @@ public final class StableTable {
       throw new IllegalStateException("stale StablePtr " + id);
     }
     return sp.referent;
+  }
+
+  /**
+   * GC-trace accessor (Goal 0024 weak family, U-STABLE-ENUM). Copy of
+   * the live stable pointers (freed ids are already removed from the
+   * map). Weakly consistent; safe at a GC safe point. Stable names
+   * stay administrative and are not enumerated here.
+   */
+  public List<StablePtr> livePtrs() {
+    return new ArrayList<>(ptrs.values());
   }
 
   public void free(long id) {

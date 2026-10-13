@@ -30,6 +30,15 @@ public final class ApStack {
   }
 
   /**
+   * GC-trace accessor (Goal 0024 weak family, U-APSTACK). The frame
+   * list is an immutable {@code List.copyOf} snapshot, safe to share
+   * with the trace without copying.
+   */
+  public List<FrameSnap> frames() {
+    return frames;
+  }
+
+  /**
    * Total word slots needed to restore every captured frame (R3F-7: the
    * whole chunk is reserved before the blackholing claim, GHC
    * {@code Apply.cmm:683}).

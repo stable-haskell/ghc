@@ -3,6 +3,8 @@ package ghcjvm.rts;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -46,6 +48,15 @@ public final class CafRegistry {
   /** Test observable: number of registered keys. */
   public int size() {
     return cells.size();
+  }
+
+  /**
+   * GC-trace accessor (Goal 0024 weak family, U-CAF-ENUM). Copy of
+   * the registered CAF cells (thunks or evaluated values). Weakly
+   * consistent; safe at a GC safe point.
+   */
+  public List<Object> cellsSnapshot() {
+    return new ArrayList<>(cells.values());
   }
 
   /** Replace the map (test plant for isolation). */
