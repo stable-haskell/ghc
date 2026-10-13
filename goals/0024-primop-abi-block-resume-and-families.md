@@ -1595,4 +1595,8 @@ the sole next blocker ($winsertCFinalizer via
 mkWeakNoFinalizer#) — B integration is the Hello path now.
 C-fix phase 1 (light, no builds) spawned; B-fix round 1 running;
 round 2 carries H5/H6-field/H8/M1/M2/M3 delta after.
+B-fix round 1 collected: 4 files (de655cf8/ab07dafc/3b34e6a1/
+88e38251), WeakCheck 96 -> 124 cases, Libdw 31/31, KeepAlive
+90/90, zero FAIL, red+green probe pairs F1-F5, scope clean.
+Round 2 spawned on the recorded delta.
 UNCHANGED: criteria, oracles. No push.
