@@ -1880,15 +1880,24 @@ OffAddr; array cas/fetch; SIMD; prefetch; FP/libm; addr2Int/int2Addr;
 sched/STM/stable/compact/BCO/cont; raise trio; trace/CCS/counters; stack
 observability.
 Goal0013 truthful state: blocked on 0012, NOT activated, no criteria edit.
-Frozen slices eligible only as Goal0024 bounded-prep (lease + ENTRY +
-hold-lift per slice). Genuine prerequisites: G0023 scheduler, G0010
-STM/delay, JMM decisions, G0011 MM, G0012/0027 reachability, profiling/
-eventlog + BCO/cont scope decisions, AC10 edge policy, SIMD expansion ADR.
-Capacity 4/6: 3 wave2 writers (tool activity verified 18:11Z, 16-21 call
-batches each) + integrator (atomic heavy). Slots 5-6 HELD: no further
-frozen slices ready; refill on blocked/completed; retained L4/L5/L6 lanes
-live in grok branches (handoff recorded here, not duplicated). Everything
-launchable is launched.
+Operator ALL-remaining authorization (BUILD) replaces bounded-prep-only
+ceremony: routine slices need no new goals, approval packets,
+freeze-re-review, review clocks, or orchestration, and older process gates
+(lease/ENTRY/hold-lift per slice) do not gate BUILD. Recorded scope is the
+adopted manifest above, implemented directly. Technical prerequisites,
+protected oracles, and resource caps still hold; genuine dependencies are
+never silently waived: G0023 scheduler, G0010 STM/delay, JMM decisions,
+G0011 MM, G0012/0027 reachability, profiling/eventlog + BCO/cont scope
+decisions, AC10 edge policy, SIMD expansion ADR.
+Capacity: wave2 writers terminal (all 3 READY, real diffs); R1 ADDR-ORD
+integrated below. Retained L4/L5/L6 authors INACTIVE (last commits 07:09Z,
+07:20Z, 07:20Z, clean trees; no R4 delta exists repo-wide per git -S):
+R4 timesWord2#/mulIntMayOflo# TRANSFERRED to a fresh writer with carried
+brief + precedent evidence (nonduplicating; recorded at dispatch). R2-copy
+continuation running (copyArray# + optional sibling). FP AC10 mismatch
+under investigation against the unchanged oracle. Genuine blocks held open:
+shrinkSmallMutableArray# (R2 shrink arm), SIMD expansion, scheduler/JMM
+interfaces; ready existing-interface work is never blanket-blocked.
 Classpath serialization: writers typecheck/run against live PARENT_JARS
 (.build/jvm x3); fixed snapshot /tmp/w2-parent-jars/SHA256SUMS (compiler
 02ca1395c862ec203e354ddba38992898f2f131246642e038f3a7bf427aaed4b, test
@@ -1901,4 +1910,13 @@ Weak close-out: W-CW1/2/3 CLOSED (Root delta PASS 7491B SHA256
 1c69bb83 + 7072c833; no new defect). Pending pass service, global roots,
 finalization, and sandbox qualification remain prerequisites, not blockers
 for disjoint writers. 37-site wording corrected above (survey vs link).
+R1 ADDR-ORD integrated (5 ops, 464->469): author delta + coordinator
+compareSpecs/AR-6/counts/regen; AddrCmpCheck 10/10 green; check_primops
+PASS; s2b 9/9 (accounting, golden untouched); A1 30/30; native O0==O1
+e16ddbc06da8be0f; JVM O0==O1==native incl entries 14/15, survival all 5
+both levels (OUTROOTs /tmp/addrcmp-diff-own, /tmp/addrcmp-jvm-own;
+jstg2-validate + sandbox-exec owed environmentally, same class failure as
+committed test_eqaddr_exec.py here). Root source PASS 7966B SHA256
+90632304b4a73f14b16a13f628976eea4a8212490640b7d98367c45eb598f141;
+nonblocking prose fixes applied; native high-bit/owner bounds kept.
 UNCHANGED: criteria, oracles. No push.
