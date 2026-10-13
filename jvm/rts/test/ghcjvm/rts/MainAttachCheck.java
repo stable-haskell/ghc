@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -160,26 +161,74 @@ public final class MainAttachCheck {
     }
   }
 
-  private static void forkExhaust() throws Exception {
-    List<String> cmd = new ArrayList<>(List.of(
-        System.getProperty("java.home") + "/bin/java", "-Xmx256m", "-XX:-MaxFDLimit",
-        "-cp", System.getProperty("java.class.path"),
-        "ghcjvm.rts.MainAttachCheck", "--child", "exhaust"));
+  private static Thread drainer(InputStream in, ByteArrayOutputStream buf, String name) {
+    Thread t = new Thread(() -> {
+      try (InputStream s = in) {
+        s.transferTo(buf);
+      } catch (java.io.IOException ignored) {
+        // Child destroyed or pipe closed; the buffer keeps what arrived.
+      }
+    }, name);
+    t.setDaemon(true);
+    return t;
+  }
+
+  private record ChildResult(boolean done, int exit, String out, String err) {}
+
+  /**
+   * Run an owned child with both pipes drained concurrently under a
+   * parent-owned deadline. Sequential pre-deadline pipe reads can deadlock
+   * (full stderr while reading stdout) and let a hung child defeat the
+   * deadline; here the drains start before the wait, a missed deadline
+   * kills, and the child is always reaped on a bounded second wait.
+   */
+  private static ChildResult runChild(List<String> cmd, long timeoutSeconds) throws Exception {
     Process p = new ProcessBuilder(cmd).redirectErrorStream(false).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-    boolean done = p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS);
-    check("attach: exhaust child ends", done, "hang");
+    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    Thread outDrain = drainer(p.getInputStream(), outBuf, "attach-check-stdout");
+    Thread errDrain = drainer(p.getErrorStream(), errBuf, "attach-check-stderr");
+    outDrain.start();
+    errDrain.start();
+    boolean done = p.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
     if (!done) {
       p.destroyForcibly();
+      done = p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    outDrain.join(10_000);
+    errDrain.join(10_000);
+    return new ChildResult(done, done ? p.exitValue() : -1,
+        outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+  }
+
+  private static void forkExhaust() throws Exception {
+    // Explicit low descriptor ceiling for the owned child: `ulimit -n 256`
+    // sets soft AND hard, so the child JVM cannot raise past it (no
+    // -XX:-MaxFDLimit reliance, no ambient hard-ceiling dependence). The
+    // shell script is a fixed string; the java argv passes through "$@" with
+    // no interpolation.
+    List<String> cmd = new ArrayList<>(List.of("/bin/sh", "-c", "ulimit -n 256; exec \"$@\"", "sh",
+        System.getProperty("java.home") + "/bin/java", "-Xmx256m",
+        "-cp", System.getProperty("java.class.path"),
+        "ghcjvm.rts.MainAttachCheck", "--child", "exhaust"));
+    ChildResult r = runChild(cmd, 90);
+    check("attach: exhaust child ends", r.done, "hang");
+    if (!r.done) {
       return;
     }
-    check("attach: exhaust reached the FD ceiling", out.contains("EXHAUSTED=true"), out.trim());
-    check("attach: exhaust maps to status 4", out.contains("EXIT=4"), out.trim());
-    check("attach: exhaust diagnostic typed", err.contains("ghc-jvm: fault: event manager unavailable:"),
-        err.trim());
-    check("attach: exhaust emits no host trace", !err.contains("\tat "), err.trim());
-    check("attach: exhaust leaves zero FD delta", out.contains("FDDELTA=0"), out.trim());
+    check("attach: exhaust reached the FD ceiling", r.out.contains("EXHAUSTED=true"), r.out.trim());
+    check("attach: exhaust hit the explicit low ceiling", hogsBounded(r.out, 1024), r.out.trim());
+    check("attach: exhaust maps to status 4", r.out.contains("EXIT=4"), r.out.trim());
+    check("attach: exhaust diagnostic typed", r.err.contains("ghc-jvm: fault: event manager unavailable:"),
+        r.err.trim());
+    check("attach: exhaust emits no host trace", !r.err.contains("\tat "), r.err.trim());
+    check("attach: exhaust leaves zero FD delta", r.out.contains("FDDELTA=0"), r.out.trim());
+  }
+
+  /** True when the child reports holding fewer than {@code bound} hog FDs. */
+  private static boolean hogsBounded(String out, int bound) {
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("HOGS=(\\d+)").matcher(out);
+    return m.find() && Integer.parseInt(m.group(1)) < bound;
   }
 
   private static void forkProvider() throws Exception {
@@ -188,21 +237,17 @@ public final class MainAttachCheck {
         "-Djava.nio.channels.spi.SelectorProvider=does.not.Exist",
         "-cp", System.getProperty("java.class.path"),
         "ghcjvm.rts.MainAttachCheck", "--child", "provider"));
-    Process p = new ProcessBuilder(cmd).redirectErrorStream(false).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-    boolean done = p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS);
-    check("attach: provider child ends", done, "hang");
-    if (!done) {
-      p.destroyForcibly();
+    ChildResult r = runChild(cmd, 90);
+    check("attach: provider child ends", r.done, "hang");
+    if (!r.done) {
       return;
     }
-    check("attach: provider maps to status 4", out.contains("EXIT=4"), out.trim());
+    check("attach: provider maps to status 4", r.out.contains("EXIT=4"), r.out.trim());
     check("attach: provider diagnostic names the failure",
-        err.contains("ghc-jvm: fault: event manager unavailable: java.util.ServiceConfigurationError"),
-        err.trim());
-    check("attach: provider emits no host trace", !err.contains("\tat "), err.trim());
-    check("attach: provider leaves zero FD delta", out.contains("FDDELTA=0"), out.trim());
+        r.err.contains("ghc-jvm: fault: event manager unavailable: java.util.ServiceConfigurationError"),
+        r.err.trim());
+    check("attach: provider emits no host trace", !r.err.contains("\tat "), r.err.trim());
+    check("attach: provider leaves zero FD delta", r.out.contains("FDDELTA=0"), r.out.trim());
   }
 
   private static void child(String mode) throws Exception {
@@ -216,9 +261,11 @@ public final class MainAttachCheck {
     fdCount();
     try {
       if (mode.equals("exhaust")) {
-        // Hold every remaining FD: the attach selector/pipe open must fail.
-        // The cap exceeds any per-process hard ceiling (122880 here), so
-        // EMFILE is guaranteed even when the JVM raises the soft limit.
+        // Hold every remaining FD under the parent's explicit low ceiling
+        // (soft+hard 256): the attach selector/pipe open must fail with
+        // EMFILE almost immediately. The loop bound is a backstop only;
+        // HOGS proves the low ceiling applied (ambient ceilings would need
+        // six-figure hog counts).
         try {
           for (int i = 0; i < 200000; i++) {
             hogs.add(new java.io.RandomAccessFile("/dev/null", "r"));
@@ -236,7 +283,7 @@ public final class MainAttachCheck {
       int rc = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false);
       long after = fdCount();
       System.out.println("EXIT=" + rc + " FDDELTA=" + (before < 0 ? "nobase" : (after - before))
-          + " EXHAUSTED=" + exhausted);
+          + " EXHAUSTED=" + exhausted + " HOGS=" + hogs.size());
       System.out.flush();
       System.exit(rc == Abi.EXIT_FAULT ? 0 : 1);
     } finally {
