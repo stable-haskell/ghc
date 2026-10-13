@@ -987,7 +987,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # Goal-0024 ARRAYVIEW names (cloneArray#, cloneSmallArray#,
         # thawArray#, thawSmallArray#, unsafeThawArray#,
         # unsafeThawSmallArray#) via ArrayViewCheck direct emit/verify/run
-        # (32 family + 32 registered) + spec gate).
+        # (32 family + 32 registered) + spec gate, + one Goal-0024 BULK
+        # name (setAddrRange#) via BulkFillCheck direct emit/verify/run
+        # (28 family + 9 registered) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1062,7 +1064,8 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"getCCSOf#", "clearCCS#"}
                          | {"cloneArray#", "cloneSmallArray#",
                             "thawArray#", "thawSmallArray#",
-                            "unsafeThawArray#", "unsafeThawSmallArray#"})
+                            "unsafeThawArray#", "unsafeThawSmallArray#"}
+                         | {"setAddrRange#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
