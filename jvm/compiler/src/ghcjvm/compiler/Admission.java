@@ -631,6 +631,10 @@ public final class Admission {
                 refuse("primop " + op.op().name() + " with " + op.args().size()
                     + " arguments, arity " + spec.arity());
               }
+              // Goal 0024: pinned BoxedRep narrowing runs on arity-valid
+              // weak sites; the generic Spec/poly checks below accept every
+              // boxed shape admitted here.
+              weakBoxedShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               if (op.resultReps().size() != spec.resultSlots()) {
@@ -1061,6 +1065,52 @@ public final class Admission {
       }
       if (have.size() != 1 || have.get(0).kind() != Rep.Kind.LIFTED) {
         refuse("primop keepAlive# argument 2 expects LIFTED, got " + repNames(have));
+      }
+    }
+
+    /**
+     * Goal 0024 weak BoxedRep narrowing (pinned {@code primops.txt.pp}
+     * MkWeakOp/MkWeakNoFinalizerOp/DeRefWeakOp). Key/value levpoly positions
+     * are {@code TYPE BoxedRep} (LiftedRep/UnliftedRep), never AddrRep or a
+     * word/float lane; the same holds for the {@code deRefWeak#} value
+     * result. The generic Spec/poly checks below stay as-is (they accept
+     * every boxed shape admitted here); this narrowing only rejects
+     * non-boxed or unknown shapes before helper emission. Unknown arg
+     * shapes refuse (keepAliveLane precedent: no silent default).
+     * Runs on arity-valid sites only.
+     */
+    void weakBoxedShape(OpE op) throws Refusal {
+      String name = op.op().name();
+      switch (name) {
+        case "mkWeak#", "mkWeakNoFinalizer#" -> {
+          weakBoxedArg(name, op.args().get(0), 0, "key");
+          weakBoxedArg(name, op.args().get(1), 1, "value");
+        }
+        case "deRefWeak#" -> {
+          // Doc result 1 is Spec result 2 (VOID State# elided). The generic
+          // count check reports a wrong-sized list; only narrow a full one.
+          if (op.resultReps().size() == 2) {
+            Rep have = op.resultReps().get(1);
+            if (have.kind() != Rep.Kind.LIFTED && have.kind() != Rep.Kind.UNLIFTED) {
+              refuse("primop deRefWeak# result 2 expects a lifted or unlifted (boxed) value, got "
+                  + have.name());
+            }
+          }
+        }
+        default -> {}
+      }
+    }
+
+    /** One weak key/value operand must be a single boxed lane. */
+    void weakBoxedArg(String name, Arg a, int i, String what) throws Refusal {
+      List<Rep> have = argReps(a);
+      if (have == null) {
+        refuse("primop " + name + " argument " + i + " (" + what + ") has unknown representation");
+      }
+      Rep.Kind kind = have.size() == 1 ? have.get(0).kind() : null;
+      if (have.size() != 1 || (kind != Rep.Kind.LIFTED && kind != Rep.Kind.UNLIFTED)) {
+        refuse("primop " + name + " argument " + i + " (" + what
+            + ") expects a lifted or unlifted (boxed) pointer, got " + repNames(have));
       }
     }
 

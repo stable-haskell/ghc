@@ -2120,7 +2120,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 15 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 16 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -2140,6 +2140,7 @@ final class Codegen {
         new StmFamily(),
         new TagFamily(),
         new TagToEnumFamily(),
+        new WeakFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {
       for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {

@@ -243,6 +243,7 @@ public final class Primops {
       case "makeStableName#" -> i == 0; // a_levpoly
       case "stableNameToInt#" -> false; // concrete StableName#
       case "touch#" -> i == 0; // a_levpoly
+      case "mkWeak#", "mkWeakNoFinalizer#" -> i == 0 || i == 1; // k/v levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
       case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
       default -> false;
@@ -271,6 +272,7 @@ public final class Primops {
       case "readTVar#", "readTVarIO#" -> i == 1;
       case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
       case "keepAlive#" -> i == 0; // b_reppoly (representative LIFTED; Admission narrows to LIFTED)
+      case "deRefWeak#" -> i == 2; // a_levpoly value
       default -> false;
     };
   }
@@ -781,6 +783,14 @@ public final class Primops {
     // handler on KeepAliveFamily is Codegen-owned (the ordinary emitter
     // throws). Lives under the current hand block per D13.
     registerKeepAliveFamily();
+    // WEAK mkWeak#/mkWeakNoFinalizer#/addCFinalizerToWeak#/deRefWeak#/
+    // finalizeWeak# (Goal 0024 weak family): all five handlers on
+    // WeakFamily are Codegen-owned (status dispatch plus the M1 resume and
+    // return-frame protocol; the ordinary emitters throw). Key/value
+    // levpoly positions are representative LIFTED plus argRepPoly; Weak#
+    // positions are UNLIFTED reference lanes. Lives under the current
+    // hand block per D13.
+    registerWeakFamily();
   }
 
   /**
@@ -1587,5 +1597,39 @@ public final class Primops {
     SPECS.put("keepAlive#", new Spec(3, 1,
         List.of(Rep.LIFTED, Rep.VOID, Rep.LIFTED), List.of(Rep.LIFTED),
         need(e, "keepAlive#")));
+  }
+
+  /**
+   * Goal 0024 weak-family Spec rows (pinned GHC 9.14 {@code primops.txt.pp}
+   * MkWeakOp/MkWeakNoFinalizerOp/AddCFinalizerToWeakOp/DeRefWeakOp/
+   * FinalizeWeakOp). Key/value levpoly positions carry representative
+   * {@link Rep#LIFTED} plus {@link #argRepPoly}; the finalizer function and
+   * the finalize action result are concrete {@link Rep#LIFTED}; {@code Weak#}
+   * positions are {@link Rep#UNLIFTED} reference lanes; {@code State#} is
+   * {@link Rep#VOID}; flags are {@link Rep#INT} word lanes. Every emitter
+   * throws (Codegen-owned handlers on {@link WeakFamily}).
+   */
+  private static void registerWeakFamily() {
+    Map<String, Emitter> e = new WeakFamily().emitters();
+    SPECS.put("mkWeak#", new Spec(4, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "mkWeak#")));
+    SPECS.put("mkWeakNoFinalizer#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "mkWeakNoFinalizer#")));
+    SPECS.put("addCFinalizerToWeak#", new Spec(6, 2,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.INT, Rep.ADDR, Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT),
+        need(e, "addCFinalizerToWeak#")));
+    SPECS.put("deRefWeak#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED),
+        need(e, "deRefWeak#")));
+    SPECS.put("finalizeWeak#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED),
+        need(e, "finalizeWeak#")));
   }
 }
