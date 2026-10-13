@@ -929,3 +929,94 @@ Schema env fixed: Nix py3.12 set + typing_extensions (no 3.14 paths).
 Makefile MM + frontend_reuse intent-to-add preserved byte-exact;
 15dfdc62 Makefile sweep repaired as 10d91d6c (5 files).
 UNCHANGED: criteria, oracles. No push.
+
+## Wave dispatched 2026-10-13 (sized-quotrem + word-add2; no criteria change)
+
+Freed slots (timesword2, refvoid-fixtures returned; narrow-pdep
+returned with /tmp/NARROWPDEP-REPORT.md, 6 narrow pdep/pext ops,
+WordFamily additive-only) refilled with 2 file-disjoint writers
+(base 1c0716ae, isolated WTs, distinct /tmp OUTROOTs, frozen SPI,
+new-files-only except additive family edits, coordinator wires
+Spec/registration serially): (A) sized-quotrem (SizedFamily.java,
+8/16-bit quot/rem/quotRem Int+Word; Specs wired 9 rows, author
+reports missing singles) + NEW SizedQuotRemCheck + fixtures;
+(B) word-add2 (WordArithmeticFamily.java additive, WordAdd2Op
+claimed but unwired/unemitted) + NEW WordAdd2Check + fixtures.
+Each: focused check + pinned-Haskell native/JVM differential,
+narrow Java <=1g, native+FE capture <=180s with slot ack, no
+Hello/full gate/push/oracle edits. Preserved: quotremword2
+(active, pending integration), mayoflo (Root review), S6 (Muse).
+WordFamily closed until narrow-pdep integrates (serialize same
+file). Queued follow-ups: sized narrow# (6 ops, claimed only),
+double2Int# acceptance, sized 32-bit division.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (S6 + ka7 + Wave-3/4 integrations; no criteria change)
+
+S6 committed 46758841 (Codegen 40-line exact unknown REF+VOID branch,
+KnownOversatVoidCheck 108 with formal-3 captured-PAP + distinct
+saved-lane probes, CompilerAbiCheck 1371, FAct.u golden migration,
+s2b Root accounting: 36 accepted names + 9 v4 MD5 fixtures explicit,
+394 golden rows byte-exact, 9/9 green; RefVoidField fixtures in-repo).
+Field proof /tmp/s6-shrunk: O0 Box-field f + O1 worker ww applied to
+[x, void#] in case position; native 5edf71a3 O0/O1 byte-identical
+incl counter 6, stderr empty. Generated-JVM execution/counter leg
+PENDING (labeled in commit).
+ka7 (lease state/leases/ka7.json, OUTROOT /tmp/ka7-hello-delta, tip
+46758841 jars compiler ff5d75f8/rts 4625fb49): compile exit 0 wall
+10.0s jar 4907126B; link --io exit 3 wall 1.4s. S6 VERIFIED
+end-to-end: collectExceptionAnnotation1 refusal GONE (0 mentions).
+NEXT blocker: Backtrace.$wcollectBacktraces' -> primcall
+stg_cloneMyStack# (site: Backtrace.jstg.json $wcollectBacktraces'
+case scrutinee, op {k primcall, label stg_cloneMyStackzh}, args
+[void#], result [unlifted]; refused at Admission prim-call
+feature). Run skipped (link gate red). Cleanup proven both steps.
+Wave-3 close-out (both impl premises stale, acceptance kept):
+c359f354 sized quotrem 8/16 acceptance (134960 direct cases,
+120-row f07b8de4, Root schema+sandbox qualified) incl
+author-specified fail-closed CLI (exact modes, exit 2 verified);
+79a4d15b plusWord2# acceptance (828 cases, 30-row 835b179a, Root
+sandbox qualified, CLI already fail-closed); ff08a81c refvoid
+fixtures (Dyn/Thunk genuine O0 sites, Pap join control; report
+labels corrected per review). Lesson: verify emitter/spec/coverage
+at all four levels (vendor+live+s2b+checks) before dispatch; name
+greps alone re-staled twice (addWord2 vs plusWord2#, sized() helper).
+Wave-4 live: regsuite-writer/57 (fed S6 fixtures/checks + sized CLI
+contract), doubleconv/58 RETURNED (3 new files, needs coordinator
+review+integration), narrowconv/59 (verified: 6 narrow emitters live
++ specs 196-201 + zero coverage). Active writers: 57 + 59 + Muse.
+Stack-clone lane NOT dispatched: needs slice-scope freeze first
+(Stack# representation, clone fidelity on the explicit stack,
+backtrace-consumer scope; no ordinary-CFFI treatment per
+INV-FFI-003; retained CONT work to survey). Queued behind Root
+verdict/mini-ADR, not behind capacity.
+Branch incident 2026-10-13: first S6 landing attempt wrote an
+empty-tree commit (per-shell $$ temp-index pitfall); repaired to
+46758841 with guarded ref updates, verified 7-file +422/-18, no
+Makefile in commit; MM Makefile staged hunk + ITA frontend_reuse
+preserved byte-exact throughout (Root confirmed).
+UNCHANGED: criteria, oracles. No push.
+
+## Base inventory connection 2026-10-13 (table a83af73c at 46758841)
+
+765 rows / 762 names / 444 implemented / 318 missing names (321 rows
+= 291 scalar + 30 unexpanded SIMD). Counts claim no qualification
+rate. Post-46758841 commits add no names (acceptance only).
+Implemented AND compiled-Haskell qualified (native/JVM retained):
+carry 36 dac79d6a; float-conv 59+5UNDEF; pdep64 66 d5e8bca5;
+narrow-pdep 846 b10eff7b (pending integration); FMA/word-bits/int
+via S2 quals (Word144 0570b54c, Int28x2 891c63cc, Float64 0c83bf78)
++ S3 bitrev 72 943c980b; sized-quotrem8/16 120 f07b8de4; plusWord2
+30 835b179a; MD5 native 1231 34bb8465; S6 field native 5edf71a3
+(JVM leg pending). Implemented, qualification PENDING: double2Int/
+sqrtDouble (58 returned, coordinator review next); narrow6 (59
+running); narrow-pdep integration (Muse: 6 Specs + regen + 846 +
+FE program + sandbox); quotrem/timesword2/mayoflo (verdicts PASS,
+Muse serial wiring). Missing-block leaders: Addr# 110, Byte Arrays
+31, SIMD 30 (unexpanded, out), Double# 21, Float# 20, Prefetch 16,
+Word# 15, Compact 11, Concurrency 10. Next runnable owners: S6 JVM
+leg (Muse/Root), doubleconv review (Muse), startup Main fix
+(Muse, coordinator-owned, isolated), narrow-pdep + verdicts (Muse
+serial), suite Make wiring (Muse on 57 return), stack-clone scope
+(Root verdict then lane).
+UNCHANGED: criteria, oracles. No push.
