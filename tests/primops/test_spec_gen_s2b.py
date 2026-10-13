@@ -923,7 +923,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # prefetchValue0-3#) via PrefetchCheck direct emit/verify/run +
         # spec/admission gate, + three Goal-0024 RAISE names
         # (raiseUnderflow#, raiseOverflow#, raiseDivZero#) via
-        # RaiseCheck direct emit/verify + spec/admission gate).
+        # RaiseCheck direct emit/verify + spec/admission gate, + three
+        # Goal-0024 FPDECODE names (decodeDouble_2Int#, decodeDouble_Int64#,
+        # decodeFloat_Int#) via FpDecodeCheck direct emit/verify/run (278
+        # probe runs: 59 edges x sep/alias/degenerate) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -992,7 +995,9 @@ class SpecGenS2bTests(unittest.TestCase):
                             "prefetchValue0#", "prefetchValue1#",
                             "prefetchValue2#", "prefetchValue3#"}
                          | {"raiseUnderflow#", "raiseOverflow#",
-                            "raiseDivZero#"})
+                            "raiseDivZero#"}
+                         | {"decodeDouble_2Int#", "decodeDouble_Int64#",
+                            "decodeFloat_Int#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

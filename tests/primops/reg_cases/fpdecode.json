@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "evidence": "P2b fpdecode 521->524 (wiring 7b649f32): FpDecodeCheck family 278/278 + registered green; entry corpus 160 arms JVM O0==O1 e151b2aa; native O0=66986912 O1=2e493761 differ only at 0/4 (native stale man_sign garbage, FPEXACT-001); JVM/native exact 158/160 + pins 0->1, 4->-1; 3/3 survival both levels. OUTROOTs /tmp/fpdecode-diff-own + /tmp/fpdecode-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "double",
+    "float"
+  ],
+  "id": "fpdecode",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.FpDecodeCheck",
+      "expect_stdout_has": "fp-decode checks passed",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "FpDecodeSliceNativeMain.hs",
+      "name": "native-fpdecode",
+      "sources": [
+        "{fixtures}/fpdecode/FpDecodeSlice.hs",
+        "{fixtures}/fpdecode/FpDecodeSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "FpDecodeSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/fpdecode/FpDecodeSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "FpDecodeSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/fpdecode/FpDecodeSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.FpDecodeCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-fpdecode",
+      "program": "febuild-O0",
+      "undef": {
+        "indices": [
+          0,
+          4
+        ],
+        "style": "index-lines"
+      }
+    },
+    {
+      "class": "ghcjvm.compiler.FpDecodeCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-fpdecode",
+      "program": "febuild-O1",
+      "undef": {
+        "indices": [
+          0,
+          4
+        ],
+        "style": "index-lines"
+      }
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "FP bit-exact decodes: 2Int/Int64/Float, FPEXACT-001 zero pins"
+}
