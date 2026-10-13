@@ -2378,6 +2378,44 @@ fromException NOT claimed (C7 owns design; AC4 not accepted).
 OUTROOTs /tmp/raise-diff-own + /tmp/raise-jvm-own. Owed
 environmentally: jstg2-validate + sandbox-exec.
 
+## Reg-suite upkeep committed 2026-10-13 (69e33146)
+
+Operator-ordered promotion: 10 entry sources (OffAddr/Prefetch/Raise
+Slice+Entry+NativeMain + RaiseUncaughtMain) promoted hash-identical
+(10/10 verified) to fixtures/<family>/; 3 cases wired (offaddr,
+prefetch, raise; accepted, full java/native/febuild/diff legs with
+correct subdir paths); --haskell modes added to all 3 Checks and
+verified byte-identical on retained jars/corpora. Manifest upkeep:
+widemul proven->accepted (same shape+passing evidence as accepted
+peers) + wordarithmetic tag enabled (FAMILIES is filter vocabulary
+only); mutvar-atomic families enabled + 23->26 leg/evidence update
+(bound to repair 07f7aefd + Root PASS 2013725d). --list GREEN 18/18.
+Narrow wiring proven (java pass, heavy skip, sandbox-disabled honestly
+marked NOT acceptance-grade: nested sandbox-exec denied in this
+shell — environmental, same class as jstg2 owe). Acceptance evidence
+remains the bound direct runs (d6fc399f/d743fcef/0e933df9). No heavy
+run, no pointless rerun. FLAG (pre-existing, out of scope, not fixed):
+widemul heavy legs reference root-level {fixtures}/WideMul*.hs but
+sources live in fixtures/widemul/ (would fail under --permit-heavy).
+
+## catchSTM ACK + P8 dispatched; atomics pending 2026-10-13
+
+catchSTM prep hash VERIFIED (49f9a877). Integrator verified all
+load-bearing inferences (StmTxn parent/merge/finish+Outcome,
+Fiber.currentTxn, AsyncUnwind cases, USER/STM_RETRY split,
+enterNullaryAction, catchSTM refused). ACKED under BUILD (narrow,
+native-pinned, differentially-falsifiable, no new mechanism):
+CatchStmFrame + child-discard rollback + merge/conflict-rerun +
+retry/async-handler-skip + parent-scoped handler via continuation
+frame (ADR 0018); no RTS type test. P8 dispatched (accepted):
+owns NEW CatchStmFrame + CatchStmCheck + fixtures/catchstm/*;
+ka5 keeps StmFamily/Primops/Codegen/AsyncUnwind/table/differential.
+ByteArray13 atomics prep HASH MISMATCH (computed 3f10d1c4 vs Root
+3ecc976a): NOT consumed; Root to rebind. Atomics decision awaits
+the required fresh bounded adversarial review (INV-RTS-004) in any
+case — no writer until review + freeze. Luna-16 b05 READY queued.
+Live writers: ka5-self + P8 = 2/6 (Luna-16/P6/P7 terminal).
+
 ## Hello stack-observability diagnosis 2026-10-13 (BUILD-frozen; no criteria change)
 
 EXACT PATH (16 bindings, BFS over program.jar.building manifest refs from
