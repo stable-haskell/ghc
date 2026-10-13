@@ -13,7 +13,9 @@ import java.util.Set;
 
 /**
  * The {@code array} family (SPEC-GEN S2b, R2): Array# / SmallArray# core new/read/write plus AR-2 discriminating shapes (copy / freeze / unsafeFreeze / clone / cas) plus W2-R2 size queries
- * (sizeof / getSizeof) and frozen-source copies (copyArray# / copySmallArray#). Emitters moved from {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
+ * (sizeof / getSizeof), frozen-source copies (copyArray# / copySmallArray#), and
+ * immutable-array views (clone / thaw / unsafeThaw). Emitters moved from
+ * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/array.json}.
  */
 public final class ArrayFamily implements PrimopFamilySpi {
@@ -97,6 +99,13 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_HS_ARRAY, "cloneSlice", MT_CLONE_SLICE);
       cb.astore(r[0]);
     };
+    Primops.Emitter thawSlice = cloneSlice;
+    Primops.Emitter unsafeThaw = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.invokevirtual(CD_HS_ARRAY, "unsafeThaw", MT_UNSAFE_FREEZE);
+      cb.astore(r[0]);
+    };
     // copyMutableArray#: src, src_off, dest, dest_off, n, State#
     Primops.Emitter copyMutable = (cb, a, r) -> {
       cb.aload(a[0]);
@@ -175,6 +184,19 @@ public final class ArrayFamily implements PrimopFamilySpi {
     // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
     out.put("cloneMutableArray#", cloneSlice);
     out.put("cloneSmallMutableArray#", cloneSlice);
+
+    // cloneArray# copies a frozen slice; thawArray# copies the same slice
+    // into mutable storage. State# and the tuple's state result are VOID and
+    // absent from the emitter's physical slot arrays, so each result is r[0].
+    out.put("cloneArray#", freezeSlice);
+    out.put("cloneSmallArray#", freezeSlice);
+    out.put("thawArray#", thawSlice);
+    out.put("thawSmallArray#", thawSlice);
+
+    // unsafeThawArray# / unsafeThawSmallArray#: same closure, with the
+    // informational frozen flag cleared (matching unsafeFreeze's carrier).
+    out.put("unsafeThawArray#", unsafeThaw);
+    out.put("unsafeThawSmallArray#", unsafeThaw);
 
     // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
     out.put("casArray#", casArr);

@@ -10,7 +10,17 @@
       "control_effect": false,
       "parks": false
     },
+    "CloneArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "CloneMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CloneSmallArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -110,12 +120,32 @@
       "control_effect": false,
       "parks": false
     },
+    "ThawArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ThawSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "UnsafeFreezeArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
     },
     "UnsafeFreezeSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeThawArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeThawSmallArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
