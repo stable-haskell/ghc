@@ -1,0 +1,71 @@
+{
+  "evidence": "E1 delay# 533->534 (wiring 276cd561): Delay.delayUs BLOCK-resume; DelayCheck 138 GREEN (numeric/never-early/VIRTUAL+REAL/throwTo matrix/shutdown/faults/RC-2); DelayEmitCheck 31 family + 12 registered GREEN; test_delay_family 4/4; native matrix 11/11 green (GHC 9.14 vs VIRTUAL: JVM exact, native never-early/prompt/parked, no divergence; OUTROOT /tmp/e1-own-diff). No entry-style program legs: delay# is scheduler-BLOCK (no Int#->Int# entry); differential is the matrix runner. sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "delay"
+  ],
+  "id": "delay",
+  "legs": [
+    {
+      "args": [
+        "all"
+      ],
+      "class": "ghcjvm.rts.DelayCheck",
+      "expect_stdout_has": "delay-checks 138 passed, 0 failed",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "name": "delay-rts"
+    },
+    {
+      "args": [
+        "matrix"
+      ],
+      "class": "ghcjvm.rts.DelayCheck",
+      "expect_stdout_has": "MATRIX us=20000 ms=20",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "name": "delay-matrix"
+    },
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.DelayEmitCheck",
+      "expect_stdout_has": "delayemit-checks 31",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "compiler",
+        "compiler-test"
+      ],
+      "name": "delay-emit"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.DelayEmitCheck",
+      "expect_stdout_has": "delayemit-registered 12",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "compiler",
+        "compiler-test"
+      ],
+      "name": "delay-registered"
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "delay# BLOCK-resume (numeric + handler + matrix)"
+}
