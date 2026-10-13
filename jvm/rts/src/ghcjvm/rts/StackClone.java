@@ -35,7 +35,11 @@ import java.util.List;
  *
  * <p>Failure is clean: corrupt extents, malformed/cyclic segment links, and
  * allocation failure raise {@link CloneFailedException} without mutating the
- * owner and without fabricating an empty successful result.
+ * owner and without fabricating an empty successful result. Budget/cap
+ * refusals report {@link FailReason#ALLOC_FAILED}; genuine heap exhaustion
+ * anywhere on the capture path reports the preallocated
+ * {@link FailReason#OUT_OF_MEMORY} fault (see {@link #translateOom}), so a
+ * caller catching CloneFailedException observes a typed fault in both cases.
  *
  * <p>Out of scope: the 13-primop decode chain, Backtrace rendering,
  * other-thread {@code stg_sendCloneStackMessagezh}, arbitrary primcalls,
@@ -64,6 +68,12 @@ public final class StackClone {
     MALFORMED_LINK,
     CYCLIC_LINK,
     ALLOC_FAILED,
+    /**
+     * Genuine heap exhaustion during capture. Distinct from ALLOC_FAILED
+     * (slot-budget/segment-cap refusal): the owner is untouched, but the
+     * fault reports resource exhaustion rather than a bounded refusal.
+     */
+    OUT_OF_MEMORY,
   }
 
   /** Clean clone/bind failure. The owner stack is never mutated on this path. */
@@ -76,8 +86,49 @@ public final class StackClone {
       this.reason = reason;
     }
 
+    private CloneFailedException(FailReason reason, String detail, boolean stackTrace) {
+      super(reason + ": " + detail, null, false, stackTrace);
+      this.reason = reason;
+    }
+
     public FailReason reason() {
       return reason;
+    }
+  }
+
+  /**
+   * Preallocated heap-exhaustion fault. The OOME translation handler must not
+   * allocate (the heap just proved exhausted), so it throws this shared,
+   * stack-trace-free instance. It converts to a Fiber fault message at the
+   * single generated catch site; a trace is never surfaced.
+   */
+  private static final CloneFailedException OOM_FAULT =
+      new CloneFailedException(FailReason.OUT_OF_MEMORY, "heap exhausted during capture", false);
+
+  /** The shared heap-exhaustion fault thrown by {@link #translateOom}. */
+  static CloneFailedException outOfMemoryFault() {
+    return OOM_FAULT;
+  }
+
+  /** Capture body for {@link #translateOom}: allocation sites stay inside the OOME catch. */
+  interface SnapshotBody {
+    Snapshot run() throws CloneFailedException;
+  }
+
+  /**
+   * Runs one capture, translating genuine heap exhaustion into the shared
+   * {@link FailReason#OUT_OF_MEMORY} typed fault. Every capture allocation
+   * (owner view, maps and their growth, raw segments, frame walk, publish)
+   * runs inside this catch; only CloneFailedException-typed failures leave
+   * it. Residual bound: the single capturing call-site allocation and the
+   * pre-capture validation throws sit outside by construction; nothing else
+   * on the capture path allocates outside this catch.
+   */
+  static Snapshot translateOom(SnapshotBody body) throws CloneFailedException {
+    try {
+      return body.run();
+    } catch (OutOfMemoryError oom) {
+      throw outOfMemoryFault();
     }
   }
 
@@ -283,6 +334,11 @@ public final class StackClone {
     if (maxSlots < 0) {
       throw new CloneFailedException(FailReason.ALLOC_FAILED, "negative budget");
     }
+    return translateOom(() -> capture(owner, maxSlots));
+  }
+
+  /** Capture body: every allocation below runs under {@link #translateOom}. */
+  private static Snapshot capture(Fiber owner, int maxSlots) throws CloneFailedException {
     FiberView tip = FiberView.read(owner);
     tip.checkExtents();
 
@@ -318,12 +374,7 @@ public final class StackClone {
       }
       sumW += wsp;
       sumR += rsp;
-      List<RawFrame> frames;
-      try {
-        frames = walkFrames(words, refs, wsp, rsp);
-      } catch (OutOfMemoryError oom) {
-        throw new CloneFailedException(FailReason.ALLOC_FAILED, "frame walk");
-      }
+      List<RawFrame> frames = walkFrames(words, refs, wsp, rsp);
       RawSegment seg = new RawSegment(words, refs, wsp, rsp, frames);
       raw.add(seg);
       // Base link has the canonical spill layout: slot 0 SavedSegment, slot 1 UNDERFLOW.
@@ -356,50 +407,46 @@ public final class StackClone {
     // Publish bottom-first with underflow links rewired to cloned chunks.
     // Only the live extent is copied; stale capacity above the pointers is
     // excluded so it cannot become a semantic root.
-    try {
-      Segment[] segments = new Segment[raw.size()];
-      ArrayList<Frame> framesBottom = new ArrayList<>();
-      Segment child = null;
-      // Raw list is tip-first; publish bottom-first (raw index size-1 is the bottom).
-      for (int r = raw.size() - 1, s = 0; r >= 0; r--, s++) {
-        RawSegment seg = raw.get(r);
-        long[] wCopy = new long[seg.wsp];
-        System.arraycopy(seg.words, 0, wCopy, 0, seg.wsp);
-        Object[] rCopy = new Object[seg.rsp];
-        System.arraycopy(seg.refs, 0, rCopy, 0, seg.rsp);
-        Segment built;
-        if (seg.hasBaseLink) {
-          if (child == null) {
-            throw new CloneFailedException(FailReason.MALFORMED_LINK, "link without cloned child");
-          }
-          rCopy[0] = child;
-          built = new Segment(wCopy, rCopy, child);
-        } else {
-          built = new Segment(wCopy, rCopy, null);
+    Segment[] segments = new Segment[raw.size()];
+    ArrayList<Frame> framesBottom = new ArrayList<>();
+    Segment child = null;
+    // Raw list is tip-first; publish bottom-first (raw index size-1 is the bottom).
+    for (int r = raw.size() - 1, s = 0; r >= 0; r--, s++) {
+      RawSegment seg = raw.get(r);
+      long[] wCopy = new long[seg.wsp];
+      System.arraycopy(seg.words, 0, wCopy, 0, seg.wsp);
+      Object[] rCopy = new Object[seg.rsp];
+      System.arraycopy(seg.refs, 0, rCopy, 0, seg.rsp);
+      Segment built;
+      if (seg.hasBaseLink) {
+        if (child == null) {
+          throw new CloneFailedException(FailReason.MALFORMED_LINK, "link without cloned child");
         }
-        segments[s] = built;
-        // Raw frames were walked top-first; publish bottom-first.
-        for (int i = seg.frames.size() - 1; i >= 0; i--) {
-          RawFrame rf = seg.frames.get(i);
-          long[] fw = new long[rf.words.length];
-          System.arraycopy(rf.words, 0, fw, 0, rf.words.length);
-          Object[] fr;
-          Segment target = null;
-          if (rf.info == UnderflowFrame.frame()) {
-            fr = new Object[0];
-            target = child;
-          } else {
-            fr = new Object[rf.refs.length];
-            System.arraycopy(rf.refs, 0, fr, 0, rf.refs.length);
-          }
-          framesBottom.add(new Frame(rf.info, fw, fr, s, target));
-        }
-        child = built;
+        rCopy[0] = child;
+        built = new Segment(wCopy, rCopy, child);
+      } else {
+        built = new Segment(wCopy, rCopy, null);
       }
-      return new Snapshot(segments, framesBottom.toArray(new Frame[0]), sumW, sumR);
-    } catch (OutOfMemoryError oom) {
-      throw new CloneFailedException(FailReason.ALLOC_FAILED, "snapshot publish");
+      segments[s] = built;
+      // Raw frames were walked top-first; publish bottom-first.
+      for (int i = seg.frames.size() - 1; i >= 0; i--) {
+        RawFrame rf = seg.frames.get(i);
+        long[] fw = new long[rf.words.length];
+        System.arraycopy(rf.words, 0, fw, 0, rf.words.length);
+        Object[] fr;
+        Segment target = null;
+        if (rf.info == UnderflowFrame.frame()) {
+          fr = new Object[0];
+          target = child;
+        } else {
+          fr = new Object[rf.refs.length];
+          System.arraycopy(rf.refs, 0, fr, 0, rf.refs.length);
+        }
+        framesBottom.add(new Frame(rf.info, fw, fr, s, target));
+      }
+      child = built;
     }
+    return new Snapshot(segments, framesBottom.toArray(new Frame[0]), sumW, sumR);
   }
 
   private static boolean baseIsUnderflow(Object[] refs, int rsp) {

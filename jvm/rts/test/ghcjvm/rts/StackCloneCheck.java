@@ -10,7 +10,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * Contract probes 1-5 for {@link StackClone} (Goal 0024 ka7 blocker seam).
+ * Contract probes 1-6 for {@link StackClone} (Goal 0024 ka7 blocker seam).
  *
  * <ol>
  *   <li>Nested continuations with distinct REF+WORD payloads incl
@@ -22,6 +22,8 @@ import java.util.List;
  *       Java-local-only cheat must fail); yield/async boundaries.
  *   <li>Wrong label/unit, real-valued State#, wrong reps, malformed extents,
  *       cyclic links, bounded alloc failure all fail clean.
+ *   <li>Heap exhaustion translates to the shared OUT_OF_MEMORY typed fault;
+ *       values, typed faults, and non-OOME throwables pass through.
  * </ol>
  *
  * <p>Out of scope (not claimed): the 13-primop decode chain and Backtrace
@@ -40,6 +42,7 @@ public final class StackCloneCheck {
     probe3GcRetention();
     probe4GeneratedBoundary();
     probe5Negatives();
+    probe6OomDiscriminator();
     boundaryCases();
     if (failures != 0) {
       throw new AssertionError(failures + " failed checks of " + checks);
@@ -892,6 +895,52 @@ public final class StackCloneCheck {
           g.stackDepthWords() == wBefore && g.stackDepthRefs() == rBefore);
     } catch (ReflectiveOperationException e) {
       check("probe5 link cycle setup (" + e + ")", false);
+    }
+  }
+
+  // ------------------------------------------------------------- probe 6
+
+  private static void probe6OomDiscriminator() {
+    System.out.println("## probe6 OOME discriminator");
+    // Injected heap exhaustion translates to the shared typed fault.
+    try {
+      StackClone.translateOom(() -> {
+        throw new OutOfMemoryError("probe");
+      });
+      check("probe6 injected OOM translates", false);
+    } catch (StackClone.CloneFailedException e) {
+      check("probe6 injected OOM translates", e.reason() == StackClone.FailReason.OUT_OF_MEMORY);
+      check("probe6 OOM fault is the shared instance", e == StackClone.outOfMemoryFault());
+    }
+    // Values pass through untouched.
+    try {
+      StackClone.Snapshot none = StackClone.translateOom(() -> null);
+      check("probe6 value passes through", none == null);
+    } catch (StackClone.CloneFailedException e) {
+      check("probe6 value passes through (" + e.reason() + ")", false);
+    }
+    // Already-typed faults pass through with identity and reason intact.
+    StackClone.CloneFailedException typed =
+        new StackClone.CloneFailedException(StackClone.FailReason.CORRUPT_EXTENT, "probe");
+    try {
+      StackClone.translateOom(() -> {
+        throw typed;
+      });
+      check("probe6 typed fault passes through", false);
+    } catch (StackClone.CloneFailedException e) {
+      check("probe6 typed fault passes through", e == typed);
+    }
+    // Only OutOfMemoryError translates; other throwables propagate.
+    RuntimeException boom = new RuntimeException("probe");
+    try {
+      StackClone.translateOom(() -> {
+        throw boom;
+      });
+      check("probe6 non-OOME throwable propagates", false);
+    } catch (RuntimeException e) {
+      check("probe6 non-OOME throwable propagates", e == boom);
+    } catch (StackClone.CloneFailedException e) {
+      check("probe6 non-OOME throwable propagates (" + e.reason() + ")", false);
     }
   }
 
