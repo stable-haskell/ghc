@@ -9,7 +9,7 @@
 module ArrayViewExec (entry) where
 
 import ArrayViewEntry
-import GHC.Exts (I# (I#), Int#, State#, realWorld#)
+import GHC.Exts
 
 {-# NOINLINE entry #-}
 entry :: Int# -> Int#
