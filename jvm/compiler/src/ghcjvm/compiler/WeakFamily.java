@@ -50,8 +50,9 @@ import java.util.Set;
  *
  * <p>Below {@link ghcjvm.rts.Weak#TRIGGER_MIN} live entries creation always
  * returns; the post-bounce pass service and finalizer delivery stay
- * coordinator-owned follow-ups. An unserviced bounce resumes loudly, never
- * silently. {@code Primops} keeps the {@code Spec} shapes. Claims:
+ * coordinator-owned follow-ups. A bounced creation/attach resumes normally
+ * with the pass still pending (no loud failure, no replay). {@code Primops}
+ * keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/weak.json}.
  */
 public final class WeakFamily implements PrimopFamilySpi {
