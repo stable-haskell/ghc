@@ -313,6 +313,52 @@ public final class ByteArrayOps {
     }
   }
 
+  // --- word/32/64 atomics (ADR 0022 D4; element-indexed lanes) ---
+
+  public static long atomicReadWord(Object ba, long i) {
+    return asBA(ba).atomicReadWord(elem(i, 8));
+  }
+
+  public static void atomicWriteWord(Object ba, long i, long v) {
+    asBA(ba).atomicWriteWord(elem(i, 8), v);
+  }
+
+  public static long casWord(Object ba, long i, long expected, long desired) {
+    return asBA(ba).casWord(elem(i, 8), expected, desired);
+  }
+
+  /**
+   * 32-bit CAS: low 32 bits of {@code expected}/{@code desired} select the
+   * lane value; the witness returns sign-extended to {@code long}.
+   */
+  public static long casInt32(Object ba, long i, long expected, long desired) {
+    return asBA(ba).casInt32(elem(i, 4), (int) expected, (int) desired);
+  }
+
+  public static long casInt64(Object ba, long i, long expected, long desired) {
+    return asBA(ba).casInt64(elem(i, 8), expected, desired);
+  }
+
+  public static long fetchAddWord(Object ba, long i, long v) {
+    return asBA(ba).fetchAddWord(elem(i, 8), v);
+  }
+
+  public static long fetchSubWord(Object ba, long i, long v) {
+    return asBA(ba).fetchSubWord(elem(i, 8), v);
+  }
+
+  public static long fetchAndWord(Object ba, long i, long v) {
+    return asBA(ba).fetchAndWord(elem(i, 8), v);
+  }
+
+  public static long fetchOrWord(Object ba, long i, long v) {
+    return asBA(ba).fetchOrWord(elem(i, 8), v);
+  }
+
+  public static long fetchXorWord(Object ba, long i, long v) {
+    return asBA(ba).fetchXorWord(elem(i, 8), v);
+  }
+
   private static int elem(long i, int width) {
     // Refuse silent wrap of index×width (BA-8 / AR-7 sibling).
     long off;

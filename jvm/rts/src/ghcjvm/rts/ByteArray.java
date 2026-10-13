@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.lang.invoke.MethodHandles;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 /**
- * Byte array with logical length/capacity and pin state (Goal 0011 / W1.13).
+ * Byte array with logical length/capacity and pin state (Goal 0011 / W1.13;
+ * word/32/64 atomics Goal 0024 / ADR 0022).
  *
  * <p>Machine-model byte order is little-endian (aarch64/x86-64 {@code jvm64}
  * profile). Primop accessors use {@link #NATIVE_ORDER}; explicit-order methods
- * remain for tests. Freeze/shrink never change the underlying Java array
- * length. {@link #freeze()} aliases payload and logical length so a later
+ * remain for tests. Freeze/shrink never change the underlying storage
+ * capacity. {@link #freeze()} aliases storage and logical length so a later
  * {@link #shrink(int)} is visible through the frozen view (GHC {@code
  * unsafeFreezeByteArray#}).
  *
@@ -21,25 +22,58 @@ import java.util.Arrays;
  * {@link #pin()} returns a <em>native</em> (direct) buffer ({@code isNative}
  * true). While pinned with a live view, Haskell R/W route to that buffer so
  * host and guest share one copy; {@link #migrateFromPin()} / {@link #unpin()}
- * copy back to the heap payload. Freeze shares {@link Length} and {@link Pin};
+ * copy back to the heap words. Freeze shares {@link Length} and {@link Pin};
  * {@link #migrateFromPin()} / {@link #unpin()} refuse frozen; bounds use
  * overflow-safe end checks. {@code pin()} on a frozen unpinned alias returns
  * an ephemeral native snapshot and does <em>not</em> mutate shared pin state.
+ *
+ * <p>ADR 0022 storage (D1): canonical heap backing is an aligned {@code
+ * long[]} of checked {@code ceil(byteCapacity/8)} elements with exact byte
+ * capacity, plus an automatic all-thread {@link MemorySegment} sliced to that
+ * capacity; padding stays inaccessible. Plain byte/unaligned little-endian
+ * accesses use the segment. Both representations use aligned {@code JAVA_INT}
+ * / {@code JAVA_LONG} little-endian handles for atomics. Direct storage is a
+ * base-8-aligned slice of exact capacity (at most 7 pad bytes skipped).
+ *
+ * <p>ADR 0022 ordering (D2): the shared {@link Pin} monitor encloses the
+ * frozen guard, logical bounds, representation selection, and one VarHandle
+ * op. Plain guest R/W, set, freezeCopy, length/pin observations, payload
+ * snapshots, and copies are guarded too (explicit monitor-HB strengthening;
+ * INV-RTS-004). At most one Pin monitor is ever held at a time, so guest
+ * entrypoints cannot deadlock against each other. Private helpers suffixed or
+ * documented "Locked" require the caller to hold this array's Pin monitor.
+ *
+ * <p>ADR 0022 seam (D4): ten atomic entrypoints take int BYTE offsets and
+ * refuse frozen arrays (including reads), unaligned lanes, and out-of-logical
+ * lanes. CAS returns the single volatile witness, never a later get; no
+ * retries. Fetch-subtract is {@code getAndAdd(-operand)} modulo 2^64.
+ *
+ * <p>ADR 0022 limits (D5): narrow 8/16-bit CAS and Nand stay refused on both
+ * representations. Concurrent native-pointer (Addr/plain-native) sharing
+ * against guest atomics/lifecycle is UNQUALIFIED, explicitly not language UB.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
   public static final ByteOrder NATIVE_ORDER = ByteOrder.LITTLE_ENDIAN;
 
-  private static final VarHandle VH_SHORT =
-      MethodHandles.byteArrayViewVarHandle(short[].class, NATIVE_ORDER);
-  private static final VarHandle VH_INT =
-      MethodHandles.byteArrayViewVarHandle(int[].class, NATIVE_ORDER);
-  private static final VarHandle VH_LONG =
-      MethodHandles.byteArrayViewVarHandle(long[].class, NATIVE_ORDER);
-  private static final VarHandle VH_FLOAT =
-      MethodHandles.byteArrayViewVarHandle(float[].class, NATIVE_ORDER);
-  private static final VarHandle VH_DOUBLE =
-      MethodHandles.byteArrayViewVarHandle(double[].class, NATIVE_ORDER);
+  /** Aligned little-endian int handle: int32 atomics (ADR 0022 D1). */
+  private static final VarHandle VH_I32_ATOMIC =
+      ValueLayout.JAVA_INT.withOrder(NATIVE_ORDER).varHandle();
+  /** Aligned little-endian long handle: word/int64 atomics (ADR 0022 D1). */
+  private static final VarHandle VH_I64_ATOMIC =
+      ValueLayout.JAVA_LONG.withOrder(NATIVE_ORDER).varHandle();
+
+  /** Plain little-endian lanes; unaligned offsets are legal for plain use. */
+  private static final VarHandle VH_I16_PLAIN =
+      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
+  private static final VarHandle VH_I32_PLAIN =
+      ValueLayout.JAVA_INT_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
+  private static final VarHandle VH_I64_PLAIN =
+      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
+  private static final VarHandle VH_F32_PLAIN =
+      ValueLayout.JAVA_FLOAT_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
+  private static final VarHandle VH_F64_PLAIN =
+      ValueLayout.JAVA_DOUBLE_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
 
   /** Shared logical length so freeze aliases observe shrink (MM-8). */
   private static final class Length {
@@ -52,12 +86,17 @@ public final class ByteArray {
 
   /**
    * Shared pin slot so freeze cannot fork pin ownership (MM-13). Lifecycle
-   * transitions and contents-owner installation hold this slot's monitor;
-   * ordinary payload accesses retain their existing ordering contract.
+   * transitions, contents-owner installation, guest accesses, and atomic ops
+   * hold this slot's monitor (ADR 0022 D2 monitor-HB strengthening).
    */
   private static final class Pin {
     boolean pinned;
     ByteBuffer nativeView;
+    /**
+     * Canonical FFM view of {@link #nativeView} (same exact-capacity span),
+     * for aligned atomic ops on pinned storage. Null iff no live view.
+     */
+    MemorySegment atomicView;
     /**
      * Storage-only leaf reference (ADR 0019), not a guest ByteArray/closure
      * edge. The owner belongs to this exact nativeView allocation, never a
@@ -68,16 +107,23 @@ public final class ByteArray {
     Pin(boolean pinned) {
       this.pinned = pinned;
       this.nativeView = null;
+      this.atomicView = null;
     }
 
     /** Requires this Pin's monitor. Old owners remain usable through Addr. */
     void installNativeView(ByteBuffer view) {
       nativeView = view;
+      atomicView = view == null ? null : MemorySegment.ofBuffer(view);
       nativeOwner = null;
     }
   }
 
-  private final byte[] payload;
+  /** Canonical heap backing (ADR 0022 D1); shared by freeze/thaw aliases. */
+  private final long[] words;
+  /** Exact-capacity heap view of {@link #words}; padding inaccessible. */
+  private final MemorySegment heapView;
+  /** Exact byte capacity; never changes (freeze/shrink keep storage). */
+  private final int capacity;
   private final Length logical;
   private final boolean frozen;
   private final Pin pin;
@@ -90,25 +136,38 @@ public final class ByteArray {
     if (capacity < 0) {
       throw new IllegalArgumentException("capacity " + capacity);
     }
-    this.payload = new byte[capacity];
+    this.words = new long[ceilWords(capacity)];
+    this.heapView = MemorySegment.ofArray(this.words).asSlice(0, capacity);
+    this.capacity = capacity;
     this.logical = new Length(capacity);
     this.frozen = false;
     this.pin = new Pin(pinned);
   }
 
-  private ByteArray(byte[] payload, Length logical, boolean frozen, Pin pin) {
-    this.payload = payload;
+  private ByteArray(
+      long[] words, MemorySegment heapView, int capacity,
+      Length logical, boolean frozen, Pin pin) {
+    this.words = words;
+    this.heapView = heapView;
+    this.capacity = capacity;
     this.logical = logical;
     this.frozen = frozen;
     this.pin = pin;
   }
 
+  /** Checked {@code ceil(byteCapacity/8)} element count (ADR 0022 D1). */
+  private static int ceilWords(int byteCapacity) {
+    return (int) (((long) byteCapacity + 7) / 8);
+  }
+
   public int length() {
-    return logical.value;
+    synchronized (pin) {
+      return logical.value;
+    }
   }
 
   public int capacity() {
-    return payload.length;
+    return capacity;
   }
 
   public boolean isFrozen() {
@@ -116,154 +175,335 @@ public final class ByteArray {
   }
 
   public boolean isPinned() {
-    return pin.pinned;
+    synchronized (pin) {
+      return pin.pinned;
+    }
   }
 
   /** Weakly-pinned matches pinned on this host (no moving GC of Java arrays). */
   public boolean isWeaklyPinned() {
-    return pin.pinned;
+    synchronized (pin) {
+      return pin.pinned;
+    }
   }
 
+  /**
+   * Snapshot of the live bytes at call time (ADR 0022 D3, authorized API
+   * change): bytes {@code [0, length())} agree with the logical contents;
+   * bytes {@code [length(), capacity())} are physical (heap) or zero
+   * (live-pinned view). The returned array is a copy; writes through it are
+   * unsupported and never reach this array. Taken under the Pin monitor.
+   */
   public byte[] payload() {
-    return payload;
+    synchronized (pin) {
+      byte[] out = new byte[capacity];
+      int n = Math.min(logical.value, capacity);
+      if (n == 0) {
+        return out;
+      }
+      if (usePinViewLocked()) {
+        ByteBuffer view = pin.nativeView;
+        int m = Math.min(n, view.capacity());
+        for (int i = 0; i < m; i++) {
+          out[i] = view.get(i);
+        }
+        return out;
+      }
+      MemorySegment.copy(heapView, 0, MemorySegment.ofArray(out), 0, capacity);
+      return out;
+    }
   }
 
   public byte readInt8(int i) {
-    bounds(i, 1);
-    return load8(i);
+    synchronized (pin) {
+      bounds(i, 1);
+      return load8Locked(i);
+    }
   }
 
   public void writeInt8(int i, byte v) {
-    mutate();
-    bounds(i, 1);
-    store8(i, v);
+    synchronized (pin) {
+      mutate();
+      bounds(i, 1);
+      store8Locked(i, v);
+    }
   }
 
   public short readInt16(int i) {
-    bounds(i, 2);
-    if (usePinView()) {
-      return pin.nativeView.getShort(i);
+    synchronized (pin) {
+      bounds(i, 2);
+      if (usePinViewLocked()) {
+        return pin.nativeView.getShort(i);
+      }
+      return (short) VH_I16_PLAIN.get(heapView, (long) i);
     }
-    return (short) VH_SHORT.get(payload, i);
   }
 
   public void writeInt16(int i, short v) {
-    mutate();
-    bounds(i, 2);
-    if (usePinView()) {
-      pin.nativeView.putShort(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 2);
+      if (usePinViewLocked()) {
+        pin.nativeView.putShort(i, v);
+        return;
+      }
+      VH_I16_PLAIN.set(heapView, (long) i, v);
     }
-    VH_SHORT.set(payload, i, v);
   }
 
   public int readInt32(int i) {
-    bounds(i, 4);
-    if (usePinView()) {
-      return pin.nativeView.getInt(i);
+    synchronized (pin) {
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        return pin.nativeView.getInt(i);
+      }
+      return (int) VH_I32_PLAIN.get(heapView, (long) i);
     }
-    return (int) VH_INT.get(payload, i);
   }
 
   public void writeInt32(int i, int v) {
-    mutate();
-    bounds(i, 4);
-    if (usePinView()) {
-      pin.nativeView.putInt(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        pin.nativeView.putInt(i, v);
+        return;
+      }
+      VH_I32_PLAIN.set(heapView, (long) i, v);
     }
-    VH_INT.set(payload, i, v);
   }
 
   public long readInt64(int i) {
-    bounds(i, 8);
-    if (usePinView()) {
-      return pin.nativeView.getLong(i);
+    synchronized (pin) {
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        return pin.nativeView.getLong(i);
+      }
+      return (long) VH_I64_PLAIN.get(heapView, (long) i);
     }
-    return (long) VH_LONG.get(payload, i);
   }
 
   public void writeInt64(int i, long v) {
-    mutate();
-    bounds(i, 8);
-    if (usePinView()) {
-      pin.nativeView.putLong(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        pin.nativeView.putLong(i, v);
+        return;
+      }
+      VH_I64_PLAIN.set(heapView, (long) i, v);
     }
-    VH_LONG.set(payload, i, v);
   }
 
   public float readFloat(int i) {
-    bounds(i, 4);
-    if (usePinView()) {
-      return pin.nativeView.getFloat(i);
+    synchronized (pin) {
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        return pin.nativeView.getFloat(i);
+      }
+      return (float) VH_F32_PLAIN.get(heapView, (long) i);
     }
-    return (float) VH_FLOAT.get(payload, i);
   }
 
   public void writeFloat(int i, float v) {
-    mutate();
-    bounds(i, 4);
-    if (usePinView()) {
-      pin.nativeView.putFloat(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        pin.nativeView.putFloat(i, v);
+        return;
+      }
+      VH_F32_PLAIN.set(heapView, (long) i, v);
     }
-    VH_FLOAT.set(payload, i, v);
   }
 
   public double readDouble(int i) {
-    bounds(i, 8);
-    if (usePinView()) {
-      return pin.nativeView.getDouble(i);
+    synchronized (pin) {
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        return pin.nativeView.getDouble(i);
+      }
+      return (double) VH_F64_PLAIN.get(heapView, (long) i);
     }
-    return (double) VH_DOUBLE.get(payload, i);
   }
 
   public void writeDouble(int i, double v) {
-    mutate();
-    bounds(i, 8);
-    if (usePinView()) {
-      pin.nativeView.putDouble(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        pin.nativeView.putDouble(i, v);
+        return;
+      }
+      VH_F64_PLAIN.set(heapView, (long) i, v);
     }
-    VH_DOUBLE.set(payload, i, v);
   }
 
   /** Explicit-order accessors (tests / non-primop). */
   public int readInt32(int i, ByteOrder order) {
-    bounds(i, 4);
-    if (usePinView()) {
-      return pin.nativeView.duplicate().order(order).getInt(i);
+    synchronized (pin) {
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        return pin.nativeView.duplicate().order(order).getInt(i);
+      }
+      byte[] cell = new byte[4];
+      MemorySegment.copy(heapView, i, MemorySegment.ofArray(cell), 0, 4);
+      return ByteBuffer.wrap(cell).order(order).getInt();
     }
-    return ByteBuffer.wrap(payload, i, 4).order(order).getInt();
   }
 
   public void writeInt32(int i, int v, ByteOrder order) {
-    mutate();
-    bounds(i, 4);
-    if (usePinView()) {
-      pin.nativeView.duplicate().order(order).putInt(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 4);
+      if (usePinViewLocked()) {
+        pin.nativeView.duplicate().order(order).putInt(i, v);
+        return;
+      }
+      byte[] cell = new byte[4];
+      ByteBuffer.wrap(cell).order(order).putInt(v);
+      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView, i, 4);
     }
-    ByteBuffer.wrap(payload, i, 4).order(order).putInt(v);
   }
 
   public long readInt64(int i, ByteOrder order) {
-    bounds(i, 8);
-    if (usePinView()) {
-      return pin.nativeView.duplicate().order(order).getLong(i);
+    synchronized (pin) {
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        return pin.nativeView.duplicate().order(order).getLong(i);
+      }
+      byte[] cell = new byte[8];
+      MemorySegment.copy(heapView, i, MemorySegment.ofArray(cell), 0, 8);
+      return ByteBuffer.wrap(cell).order(order).getLong();
     }
-    return ByteBuffer.wrap(payload, i, 8).order(order).getLong();
   }
 
   public void writeInt64(int i, long v, ByteOrder order) {
-    mutate();
-    bounds(i, 8);
-    if (usePinView()) {
-      pin.nativeView.duplicate().order(order).putLong(i, v);
-      return;
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      if (usePinViewLocked()) {
+        pin.nativeView.duplicate().order(order).putLong(i, v);
+        return;
+      }
+      byte[] cell = new byte[8];
+      ByteBuffer.wrap(cell).order(order).putLong(v);
+      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView, i, 8);
     }
-    ByteBuffer.wrap(payload, i, 8).order(order).putLong(v);
+  }
+
+  // --- Word/32/64 atomics (ADR 0022 D4; int BYTE offsets, SC + Pin). ---
+
+  /**
+   * Volatile word read. Refuses frozen arrays (native takes {@code
+   * MutableByteArray#}; frozen reachability is aliasing only).
+   */
+  public long atomicReadWord(int i) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getVolatile(selectAtomicLocked(), (long) i);
+    }
+  }
+
+  /** Volatile word write. */
+  public void atomicWriteWord(int i, long v) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      VH_I64_ATOMIC.setVolatile(selectAtomicLocked(), (long) i, v);
+    }
+  }
+
+  /**
+   * Word compare-and-exchange. Returns the single volatile witness (never a
+   * later get); no retries.
+   */
+  public long casWord(int i, long expected, long desired) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long)
+          VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+    }
+  }
+
+  /** 32-bit compare-and-exchange on the exact int lane. */
+  public int casInt32(int i, int expected, int desired) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 4);
+      align(i, 4);
+      return (int)
+          VH_I32_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+    }
+  }
+
+  /** 64-bit compare-and-exchange. */
+  public long casInt64(int i, long expected, long desired) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long)
+          VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+    }
+  }
+
+  /** Atomic fetch-and-add; returns the old value. */
+  public long fetchAddWord(int i, long operand) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, operand);
+    }
+  }
+
+  /**
+   * Atomic fetch-and-subtract via {@code getAndAdd(-operand)}, modulo 2^64
+   * including {@link Long#MIN_VALUE}; returns the old value.
+   */
+  public long fetchSubWord(int i, long operand) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, -operand);
+    }
+  }
+
+  /** Atomic fetch-and-AND; returns the old value. */
+  public long fetchAndWord(int i, long operand) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getAndBitwiseAnd(selectAtomicLocked(), (long) i, operand);
+    }
+  }
+
+  /** Atomic fetch-and-OR; returns the old value. */
+  public long fetchOrWord(int i, long operand) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getAndBitwiseOr(selectAtomicLocked(), (long) i, operand);
+    }
+  }
+
+  /** Atomic fetch-and-XOR; returns the old value. */
+  public long fetchXorWord(int i, long operand) {
+    synchronized (pin) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      return (long) VH_I64_ATOMIC.getAndBitwiseXor(selectAtomicLocked(), (long) i, operand);
+    }
   }
 
   /**
@@ -282,8 +522,8 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException(
           "shrink " + newLogical + " of " + logical.value);
     }
-    Arrays.fill(payload, newLogical, payload.length, (byte) 0);
-    if (usePinView()) {
+    heapView.asSlice(newLogical, capacity - newLogical).fill((byte) 0);
+    if (usePinViewLocked()) {
       int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
       for (int i = newLogical; i < end; i++) {
         pin.nativeView.put(i, (byte) 0);
@@ -307,10 +547,10 @@ public final class ByteArray {
     if (newLogical < 0) {
       throw new IndexOutOfBoundsException("resize " + newLogical);
     }
-    if (newLogical <= payload.length) {
+    if (newLogical <= capacity) {
       if (newLogical < logical.value) {
-        Arrays.fill(payload, newLogical, payload.length, (byte) 0);
-        if (usePinView()) {
+        heapView.asSlice(newLogical, capacity - newLogical).fill((byte) 0);
+        if (usePinViewLocked()) {
           int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
           for (int i = newLogical; i < end; i++) {
             pin.nativeView.put(i, (byte) 0);
@@ -320,45 +560,89 @@ public final class ByteArray {
       // TB-3: pin() sized the native view to the (possibly shrunk) logical
       // length; in-place grow must enlarge capacity/limit or absolute R/W
       // and a later pin() throw.
-      if (usePinView()) {
+      if (usePinViewLocked()) {
         ensureNativeViewCapacity(newLogical);
       }
       logical.value = newLogical;
       return this;
     }
     ByteArray grown = new ByteArray(newLogical, pin.pinned);
-    copyBytes(this, 0, grown, 0, logical.value);
+    copyBytesLocked(this, 0, grown, 0, logical.value);
     grown.logical.value = newLogical;
     return grown;
   }
 
   public void setRange(int offset, int len, byte value) {
-    mutate();
-    bounds(offset, len == 0 ? 0 : 1);
-    if (len < 0 || offset > logical.value - len) {
-      throw new IndexOutOfBoundsException("set " + offset + "+" + len);
-    }
-    if (usePinView()) {
-      for (int i = 0; i < len; i++) {
-        pin.nativeView.put(offset + i, value);
+    synchronized (pin) {
+      mutate();
+      bounds(offset, len == 0 ? 0 : 1);
+      if (len < 0 || offset > logical.value - len) {
+        throw new IndexOutOfBoundsException("set " + offset + "+" + len);
       }
-      return;
+      if (usePinViewLocked()) {
+        for (int i = 0; i < len; i++) {
+          pin.nativeView.put(offset + i, value);
+        }
+        return;
+      }
+      if (len > 0) {
+        heapView.asSlice(offset, len).fill(value);
+      }
     }
-    Arrays.fill(payload, offset, offset + len, value);
   }
 
+  /**
+   * Copy under the Pin discipline (ADR 0022 D2): same-Pin copies hold the one
+   * shared monitor once and preserve memmove; distinct-array copies snapshot
+   * the source range under its Pin, release, then lock the destination.
+   * At most one Pin monitor is held at a time (no lock-ordering hazard).
+   */
   public static void copy(
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
     if (n < 0) {
       throw new IndexOutOfBoundsException("copy n=" + n);
     }
-    src.bounds(srcOff, n == 0 ? 0 : 1);
-    dst.mutate();
-    dst.bounds(dstOff, n == 0 ? 0 : 1);
-    if (srcOff > src.logical.value - n || dstOff > dst.logical.value - n) {
+    if (src.pin == dst.pin) {
+      synchronized (src.pin) {
+        src.checkCopyRange(srcOff, n);
+        dst.mutate();
+        dst.checkCopyRange(dstOff, n);
+        if (n == 0) {
+          return;
+        }
+        byte[] tmp = new byte[n];
+        for (int i = 0; i < n; i++) {
+          tmp[i] = src.load8Locked(srcOff + i);
+        }
+        for (int i = 0; i < n; i++) {
+          dst.store8Locked(dstOff + i, tmp[i]);
+        }
+      }
+      return;
+    }
+    byte[] snap;
+    synchronized (src.pin) {
+      src.checkCopyRange(srcOff, n);
+      snap = new byte[n];
+      for (int i = 0; i < n; i++) {
+        snap[i] = src.load8Locked(srcOff + i);
+      }
+    }
+    synchronized (dst.pin) {
+      dst.mutate();
+      dst.checkCopyRange(dstOff, n);
+      for (int i = 0; i < n; i++) {
+        dst.store8Locked(dstOff + i, snap[i]);
+      }
+    }
+  }
+
+  /** Requires this array's Pin monitor. */
+  private void checkCopyRange(int off, int n) {
+    bounds(off, n == 0 ? 0 : 1);
+    if (off > logical.value - n) {
       throw new IndexOutOfBoundsException("copy range");
     }
-    copyBytes(src, srcOff, dst, dstOff, n);
   }
 
   /** memcmp-style: negative / zero / positive Int# (GHC compareByteArrays#). */
@@ -367,40 +651,78 @@ public final class ByteArray {
     if (n < 0) {
       throw new IndexOutOfBoundsException("compare n=" + n);
     }
-    a.bounds(aOff, n == 0 ? 0 : 1);
-    b.bounds(bOff, n == 0 ? 0 : 1);
-    if (aOff > a.logical.value - n || bOff > b.logical.value - n) {
-      throw new IndexOutOfBoundsException("compare range");
-    }
-    for (int i = 0; i < n; i++) {
-      int d = (a.load8(aOff + i) & 0xff) - (b.load8(bOff + i) & 0xff);
-      if (d != 0) {
-        return d;
+    if (a.pin == b.pin) {
+      synchronized (a.pin) {
+        a.checkCompareRange(aOff, n);
+        b.checkCompareRange(bOff, n);
+        for (int i = 0; i < n; i++) {
+          int d = (a.load8Locked(aOff + i) & 0xff) - (b.load8Locked(bOff + i) & 0xff);
+          if (d != 0) {
+            return d;
+          }
+        }
+        return 0;
       }
     }
-    return 0;
+    byte[] sa;
+    synchronized (a.pin) {
+      a.checkCompareRange(aOff, n);
+      sa = new byte[n];
+      for (int i = 0; i < n; i++) {
+        sa[i] = a.load8Locked(aOff + i);
+      }
+    }
+    synchronized (b.pin) {
+      b.checkCompareRange(bOff, n);
+      for (int i = 0; i < n; i++) {
+        int d = (sa[i] & 0xff) - (b.load8Locked(bOff + i) & 0xff);
+        if (d != 0) {
+          return d;
+        }
+      }
+      return 0;
+    }
+  }
+
+  /** Requires this array's Pin monitor. */
+  private void checkCompareRange(int off, int n) {
+    bounds(off, n == 0 ? 0 : 1);
+    if (off > logical.value - n) {
+      throw new IndexOutOfBoundsException("compare range");
+    }
   }
 
   public ByteArray freeze() {
-    return new ByteArray(payload, logical, true, pin);
+    return new ByteArray(words, heapView, capacity, logical, true, pin);
   }
 
   public ByteArray thaw() {
-    // GHC unsafeThaw: same payload, mutable view.
-    return new ByteArray(payload, logical, false, pin);
+    // GHC unsafeThaw: same storage, mutable view.
+    return new ByteArray(words, heapView, capacity, logical, false, pin);
   }
 
   public ByteArray freezeCopy() {
-    byte[] copy = new byte[logical.value];
-    copyBytes(this, 0, copy, 0, logical.value);
-    return new ByteArray(copy, new Length(logical.value), true, new Pin(false));
+    synchronized (pin) {
+      int len = logical.value;
+      ByteArray out = new ByteArray(len);
+      if (len > 0) {
+        if (usePinViewLocked()) {
+          MemorySegment.copy(pin.atomicView, 0, out.heapView, 0, len);
+        } else {
+          MemorySegment.copy(heapView, 0, out.heapView, 0, len);
+        }
+      }
+      return new ByteArray(
+          out.words, out.heapView, out.capacity,
+          new Length(len), true, new Pin(false));
+    }
   }
 
   /**
    * Pin: expose a <em>native</em> (direct) {@link ByteBuffer} for FFI address
    * profiles (INV-FFI-001). While a live native view is installed, Haskell R/W
    * route to that buffer (MM-5: one copy); {@link #migrateFromPin()} copies
-   * back to the heap payload. A second {@code pin()} returns a
+   * back to the heap words. A second {@code pin()} returns a
    * {@link ByteBuffer#duplicate()} re-ordered to {@link #NATIVE_ORDER} (TA-1).
    *
    * <p>On a frozen unpinned alias, returns an ephemeral native snapshot and
@@ -417,11 +739,16 @@ public final class ByteArray {
 
   private ByteBuffer pinLocked() {
     if (frozen && !pin.pinned) {
-      // Ephemeral contents# snapshot; shared Pin state unchanged.
+      // Ephemeral contents# snapshot; shared Pin state unchanged. Detached
+      // storage is never an atomic target, so no base-8 alignment is owed.
       ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
       if (logical.value > 0) {
-        ephemeral.put(payload, 0, logical.value);
+        MemorySegment.copy(
+            heapView, 0, MemorySegment.ofBuffer(ephemeral), 0, logical.value);
       }
+      // Segment copy leaves the buffer position at 0; advance it so flip()
+      // sets the readable limit exactly as the old relative put() did.
+      ephemeral.position(logical.value);
       ephemeral.flip();
       return ephemeral;
     }
@@ -435,12 +762,12 @@ public final class ByteArray {
     if (pin.nativeView != null) {
       return;
     }
-    ByteBuffer direct = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
+    ByteBuffer aligned = allocateAlignedNative(logical.value);
     if (logical.value > 0) {
-      direct.put(payload, 0, logical.value);
+      MemorySegment.copy(
+          heapView, 0, MemorySegment.ofBuffer(aligned), 0, logical.value);
     }
-    direct.flip();
-    pin.installNativeView(direct);
+    pin.installNativeView(aligned);
   }
 
   /**
@@ -499,32 +826,35 @@ public final class ByteArray {
       if (!pin.pinned || pin.nativeView == null) {
         throw new IllegalStateException("not pinned");
       }
-      copyNativeViewToPayload();
+      copyNativeViewToHeapLocked();
     }
   }
 
   /**
-   * Drop the native view after copying Haskell writes back to {@code payload}
+   * Drop the native view after copying Haskell writes back to the heap words
    * (TB-2 / MM-5: no lost writes while pinned).
    */
   public void unpin() {
     synchronized (pin) {
       mutate(); // MM-4: refuse frozen
       if (pin.pinned && pin.nativeView != null) {
-        copyNativeViewToPayload();
+        copyNativeViewToHeapLocked();
       }
       pin.pinned = false;
       // Do not close the borrowed owner: existing Addr values retain the exact
-      // old buffer, while this wrapper returns to its copied-back heap payload.
+      // old buffer, while this wrapper returns to its copied-back heap words.
       pin.installNativeView(null);
     }
   }
 
-  private void copyNativeViewToPayload() {
-    ByteBuffer view = pin.nativeView.duplicate().order(NATIVE_ORDER);
-    int n = Math.min(logical.value, view.capacity());
-    view.clear().limit(n);
-    view.get(payload, 0, n);
+  /** Requires the shared Pin monitor. */
+  private void copyNativeViewToHeapLocked() {
+    int n = Math.min(logical.value, pin.nativeView.capacity());
+    if (n > 0) {
+      MemorySegment.copy(
+          MemorySegment.ofBuffer(pin.nativeView.duplicate().clear()), 0,
+          heapView, 0, n);
+    }
   }
 
   /**
@@ -538,7 +868,7 @@ public final class ByteArray {
       cur.clear().limit(need);
       return;
     }
-    ByteBuffer grown = ByteBuffer.allocateDirect(need).order(NATIVE_ORDER);
+    ByteBuffer grown = allocateAlignedNative(need);
     int n = Math.min(logical.value, cur.capacity());
     for (int i = 0; i < n; i++) {
       grown.put(i, cur.get(i));
@@ -547,50 +877,87 @@ public final class ByteArray {
     pin.installNativeView(grown);
   }
 
-  private boolean usePinView() {
+  /**
+   * Allocate a writable direct buffer of EXACT capacity {@code need} whose
+   * base address is 8-aligned (ADR 0022 D1 direct base8): over-allocate by at
+   * most 7 bytes, skip the misalignment pad, and slice. Checked arithmetic;
+   * fails loud instead of returning a misaligned view. The padded prefix is
+   * unreachable through the returned slice.
+   */
+  private static ByteBuffer allocateAlignedNative(int need) {
+    if (need < 0) {
+      throw new IllegalArgumentException("native backing " + need);
+    }
+    long rawLen = (long) need + 7;
+    if (rawLen > Integer.MAX_VALUE) {
+      throw new OutOfMemoryError("pinned ByteArray backing " + need);
+    }
+    ByteBuffer raw = ByteBuffer.allocateDirect((int) rawLen).order(NATIVE_ORDER);
+    long base = MemorySegment.ofBuffer(raw).address();
+    int pad = (int) ((8 - (base & 7)) & 7);
+    raw.position(pad);
+    raw.limit(pad + need);
+    ByteBuffer slice = raw.slice().order(NATIVE_ORDER);
+    if (slice.capacity() != need) {
+      throw new AssertionError("pinned slice capacity " + slice.capacity() + " != " + need);
+    }
+    if ((MemorySegment.ofBuffer(slice).address() & 7) != 0) {
+      throw new AssertionError("pinned slice misaligned");
+    }
+    return slice;
+  }
+
+  /**
+   * Canonical atomic segment for one op (ADR 0022 D2): pinned arrays
+   * materialize under Pin before use (no live-pinned heap redirection);
+   * unpinned arrays use the heap view. Requires the Pin monitor.
+   */
+  private MemorySegment selectAtomicLocked() {
+    if (pin.pinned) {
+      materializeNativeViewLocked();
+      return pin.atomicView;
+    }
+    return heapView;
+  }
+
+  /** Requires the shared Pin monitor. */
+  private boolean usePinViewLocked() {
     return pin.pinned && pin.nativeView != null;
   }
 
-  private byte load8(int i) {
-    if (usePinView()) {
+  /** Requires the shared Pin monitor. */
+  private byte load8Locked(int i) {
+    if (usePinViewLocked()) {
       return pin.nativeView.get(i);
     }
-    return payload[i];
+    return heapView.get(ValueLayout.JAVA_BYTE, i);
   }
 
-  private void store8(int i, byte v) {
-    if (usePinView()) {
+  /** Requires the shared Pin monitor. */
+  private void store8Locked(int i, byte v) {
+    if (usePinViewLocked()) {
       pin.nativeView.put(i, v);
       return;
     }
-    payload[i] = v;
+    heapView.set(ValueLayout.JAVA_BYTE, i, v);
   }
 
-  private static void copyBytes(
+  /**
+   * Bulk copy between live storages. Requires the caller to hold the source
+   * Pin monitor and either the destination Pin monitor or exclusive (freshly
+   * allocated, unpublished) ownership of the destination.
+   */
+  private static void copyBytesLocked(
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
     if (n == 0) {
       return;
     }
-    if (!src.usePinView() && !dst.usePinView()) {
-      System.arraycopy(src.payload, srcOff, dst.payload, dstOff, n);
+    if (!src.usePinViewLocked() && !dst.usePinViewLocked()) {
+      MemorySegment.copy(src.heapView, srcOff, dst.heapView, dstOff, n);
       return;
     }
     for (int i = 0; i < n; i++) {
-      dst.store8(dstOff + i, src.load8(srcOff + i));
-    }
-  }
-
-  private static void copyBytes(
-      ByteArray src, int srcOff, byte[] dst, int dstOff, int n) {
-    if (n == 0) {
-      return;
-    }
-    if (!src.usePinView()) {
-      System.arraycopy(src.payload, srcOff, dst, dstOff, n);
-      return;
-    }
-    for (int i = 0; i < n; i++) {
-      dst[dstOff + i] = src.load8(srcOff + i);
+      dst.store8Locked(dstOff + i, src.load8Locked(srcOff + i));
     }
   }
 
@@ -600,11 +967,22 @@ public final class ByteArray {
     }
   }
 
+  /** Requires the shared Pin monitor (reads shared logical length). */
   private void bounds(int i, int width) {
     // MM-12: refuse overflow before i+width wraps; i > logical - width.
     long end = (long) i + (long) width;
     if (i < 0 || width < 0 || end > logical.value) {
       throw new IndexOutOfBoundsException(i + "+" + width + " of " + logical.value);
+    }
+  }
+
+  /**
+   * Refuse unaligned atomic lanes loudly (no valid lane can reach FFM with a
+   * misalignment fault; ADR 0022 A3.3). Pure function of its arguments.
+   */
+  private static void align(int i, int width) {
+    if ((i & (width - 1)) != 0) {
+      throw new IndexOutOfBoundsException("unaligned atomic lane " + i + " width " + width);
     }
   }
 }
