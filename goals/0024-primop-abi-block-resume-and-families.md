@@ -1720,7 +1720,8 @@ qualification.json SHA7229256cfdbb5070d3265f6dd050eb229816dfc46710e0
 f7e91249e526cf869d; native execution only (0.166/0.178/6.889/5.024/
 0.068/0.062s), no compilation/JVM/admission/conformance. Original
 scripts stay observations. S2 HOLD lifted per QUEUE2-S2-CORRECTION
-(PASS; 47-byte oracle bound; direct-Java-not-sandbox limit kept).
+(PASS; numeric 47 bound, 3 bytes on the wire, not a 47-byte oracle;
+direct-Java-not-sandbox limit kept).
 C: WeakKeyLive18-22 relabeled in phase-1 candidate worktree, comments
 only, original quoted verbatim, executable bytes untouched, no pinned
 bytes affected (file outside capture set, staged corpus only, frozen
@@ -1831,10 +1832,73 @@ Five weak Specs/dispatch WIRED (WeakFamily + Specs + BoxedRep admission
 Hello relink past weak (same 205 docs, /tmp/weak-hello-compile/):
 compile exit 0, link exit 3 with the weak cascade GONE — first refusal
 is now `primop atomicModifyMutVar2# is not supported` in
-GHC.Internal.ForeignPtr.$winsertCFinalizer (all 37 weak sites admit/
-codegen/link; zero weak rows in the 856-refusal survey). Run skipped
-(link red on the new family). atomicModifyMutVar2# is an independent
+GHC.Internal.ForeignPtr.$winsertCFinalizer (compile+survey: all 37 weak
+sites admit/codegen, zero weak rows in the 856-refusal survey; strict link
+stops at the first refusal, so full linkage of all sites is NOT
+established). No Hello run (link red on the new family). atomicModifyMutVar2# is an independent
 concurrency slice (CAS/retry, needs its own JMM-reviewed slice per
 rule 7): exact next blocker, not implemented here. Link gates serially;
 further blockers may follow. No bounce qualification claimed.
+UNCHANGED: criteria, oracles. No push.
+
+## ALL-remaining campaign scope adoption (2026-10-13; no criteria change)
+
+Single adopted scope = recovered wave1 queue-synth .data (15 evidence +
+6 unresolved + 9051-char notes, in-session submit_result; the wave1 parent
+script ignored .data and read empty .text — fixed in the wave2 script with
+inline briefs + result.data validation; diagnosis
+/tmp/WAVE1-SCRIPT-TRANSPORT-ROOT-DIAGNOSIS.md 5789B SHA256 0cd9071a70b98629
+dd74718b59129c8e6a877b7ee595386af7eb9c906a591231 verified) + existing
+2026-10-12 BASE six queues + shared Spec queue (20 ops). No new census, no
+approval packet. Manifest base 3d9e7b63, table 765 rows / 301 unimpl /
+464 names: Q-ADDR 110 PART-FROZEN (7: ord5+arith2; addr2Int/int2Addr
+refused T-D; OffAddr/atomics blocked); Q-FP 41 STAGED-PENDING-POLICY (no
+first slice); Q-ARRAY 45 PART-FROZEN (5: sizeof4+getSizeof1; stateful
+deferred G0011 MM; cas/fetch JMM-blocked); Q-CONC 45 ALL BLOCKED
+(sched/STM/JMM/reachability/profiling); Q-SCALAR-VEC 60 PART-FROZEN (2:
+timesWord2#/mulIntMayOflo#; SIMD/prefetch/BCO/cont blocked).
+Launched wave2 (3 isolated, existing-family extends per Root steer; briefs
+verbatim except the family-file delta recorded here): W2-R1 ADDR-ORD 5
+ops (EDIT EqAddrFamily.java + eqaddr.json; claims AddrLt/Le/Gt/Ge/NeOp);
+W2-R2 ARRAY-SIZE 5 ops (EDIT ArrayFamily.java + array.json; Sizeof*Op +
+GetSizeofSmallMutableArrayOp); W2-R3 ADDR-ARITH 2 ops (EDIT
+AddrAddFamily.java + addradd.json; AddrMinusOp/AddrRemOp). All plain
+emitters; coordinator wires Spec/registration/AR-6/counts serially at
+READY; native-differential fixtures authored by writers, run by the
+integrator (heavy slot).
+WITHHELD, not launched: R4 WIDE-MUL (timesWord2#/mulIntMayOflo#)
+duplicates retained L4/L5 lanes (jvm-ghc-wt-0024-base-word-bits @8e4f2a42,
+jvm-ghc-wt-0024-base-integer-wide @2fb4782f) — brief staged for retained
+authors, no duplicate writer. R5 NO-SLICE honored: no 5th frozen slice
+exists (raise trio needs routing freeze; copy-ToAddr/setAddrRange G0011;
+prefetch policy; FP AC10; SIMD ADR); slot held for refill, never filled
+with unfrozen work.
+Blocked list carried: MutVar atomics (JMM; coordinator slice in flight,
+pinned contract /tmp/ATOMIC-MUTVAR-PINNED-CONTRACT-ROOT-REVIEW.md 9799B
+SHA256 8bd6462d38f1fcedf2d6f4f020a8fd499029b435945fd67d360f8804a61eb371);
+OffAddr; array cas/fetch; SIMD; prefetch; FP/libm; addr2Int/int2Addr;
+sched/STM/stable/compact/BCO/cont; raise trio; trace/CCS/counters; stack
+observability.
+Goal0013 truthful state: blocked on 0012, NOT activated, no criteria edit.
+Frozen slices eligible only as Goal0024 bounded-prep (lease + ENTRY +
+hold-lift per slice). Genuine prerequisites: G0023 scheduler, G0010
+STM/delay, JMM decisions, G0011 MM, G0012/0027 reachability, profiling/
+eventlog + BCO/cont scope decisions, AC10 edge policy, SIMD expansion ADR.
+Capacity 4/6: 3 wave2 writers (tool activity verified 18:11Z, 16-21 call
+batches each) + integrator (atomic heavy). Slots 5-6 HELD: no further
+frozen slices ready; refill on blocked/completed; retained L4/L5/L6 lanes
+live in grok branches (handoff recorded here, not duplicated). Everything
+launchable is launched.
+Classpath serialization: writers typecheck/run against live PARENT_JARS
+(.build/jvm x3); fixed snapshot /tmp/w2-parent-jars/SHA256SUMS (compiler
+02ca1395c862ec203e354ddba38992898f2f131246642e038f3a7bf427aaed4b, test
+6bc01bd0c9b5f48f1d73b798fc04ca52f57ba68b6eb3f0371d065b79ddded22b, rts
+cc9bb0bcac36b3122a60979d57a77f547f449b02df113673f43dc71d3e30c152). Build
+script has no outdir: live .build rebuilds HELD until wave2 writers are
+terminal. Atomic codes now, builds after the window.
+Weak close-out: W-CW1/2/3 CLOSED (Root delta PASS 7491B SHA256
+7f09e1fa54908f37fc2e736f672f65154b2688ab78f8965ecc34146dde12a051;
+1c69bb83 + 7072c833; no new defect). Pending pass service, global roots,
+finalization, and sandbox qualification remain prerequisites, not blockers
+for disjoint writers. 37-site wording corrected above (survey vs link).
 UNCHANGED: criteria, oracles. No push.
