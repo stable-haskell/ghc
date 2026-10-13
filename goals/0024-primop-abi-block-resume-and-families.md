@@ -1407,3 +1407,30 @@ OK (12 tests — protected schema PASS for the additive
 target_defined.libdw_disabled entry, superseding the manual
 substitute). Reader checks carried.
 UNCHANGED: criteria, oracles. No push.
+
+## Note 2026-10-13 (queue2 HOLD + v5 metadata correction; no criteria change)
+
+Queue2 full report b852bc8e (9473B, read): HOLD on Q2-R1 (refusal
+assertion not per-binding associated) + Q2-R2 (unbounded voids int
+can overflow reserve counts); exact-one-VOID delegation source-
+sound to Apply.applyVoid. Retained-A fixes stand before acceptance/
+wiring; targeted single-void program + adjacent controls run when
+shared wiring lands (continuation/PAP/exception/async/Haskell legs
+unproven by synthetic checks; scope boundary preserved; Thunk
+re-enter-after-overflow noted as pre-existing dependency risk, no
+unrelated repair).
+v5 metadata correction (Root-directed, governor-owned record):
+libdw_oracle now carries the exact bound outcome copied from
+qualification.json (O0/O1 stdout
+8f27133a38c91805695ec181f78987664aa8a51b4377442daa08ef27e0812ad1,
+74B/4 lines each, stderr empty:
+collectNothing=3, sessionNothing=3, actionEntries=0,
+LIBDW-DISABLED-SLICE-OK; 9afdc263), replacing the falsified full
+SHA + 8-lines claim; disabled-source bounds corrected to Libdw.c
+428-443 and LibdwPool.c 57-65 in note + oracle_evidence + all six
+rows (64-136/25-66 were enabled-body lines; helper comments were
+already right). 9 lines changed, JSON valid, zero stale refs. No
+oracle/source/output change, no rerun. Input pins, native
+original, and evidence caps preserved. Short-prefix 8f27133a goal
+refs remain true.
+UNCHANGED: criteria, oracles. No push.
