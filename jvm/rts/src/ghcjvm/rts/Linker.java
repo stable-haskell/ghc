@@ -86,6 +86,7 @@ public final class Linker {
     static final int FUNC = 3;
     static final int CAF = 4;
     static final int STATIC = 5;
+    static final int LABEL = 6;
 
     final int flavor;
     final long word;
@@ -703,6 +704,7 @@ public final class Linker {
           }
           refs.add(v);
         }
+        case StaticArg.LABEL -> refs.add(labelValue(key, a.key));
         default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
       }
     }
@@ -938,6 +940,21 @@ public final class Linker {
         resolved.add(StaticArg.word(word));
         continue;
       }
+      if (am.containsKey("label")) {
+        // ADR 0015 v5: function-label literals in static constructors
+        // materialize to their token addresses. Names match strictly
+        // (the two LibdwDisabled finalizer labels); anything else, or a
+        // label in a value field, is refused.
+        if (!ref) {
+          throw new Refused("static " + prettyKey(k) + " puts a label in a value field");
+        }
+        String name = Json.str(am.get("label"), "label");
+        if (!"libdwPoolRelease".equals(name) && !"backtraceFree".equals(name)) {
+          throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
+        }
+        resolved.add(StaticArg.target(StaticArg.LABEL, name, null, -1));
+        continue;
+      }
       String ak = key(am.get("static"));
       String argKind = Json.str(am.get("kind"), "kind");
       StaticArg resolvedArg;
@@ -1058,6 +1075,21 @@ public final class Linker {
     Addr value = Addr.staticBytes(bytes);
     staticValues.put(k, value);
     return value;
+  }
+
+  /**
+   * Token address for a static-constructor label literal, by strict name.
+   * Planning already refused every other name; the guard stays as a
+   * backstop so an unknown label can never materialize.
+   */
+  private static Object labelValue(String key, String name) throws Refused {
+    if ("libdwPoolRelease".equals(name)) {
+      return LibdwDisabled.poolReleaseAddress();
+    }
+    if ("backtraceFree".equals(name)) {
+      return LibdwDisabled.backtraceFreeAddress();
+    }
+    throw new Refused("static " + prettyKey(key) + " names unknown label " + name);
   }
 
   private static long parseWord(String text) throws Refused {

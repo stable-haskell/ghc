@@ -57,6 +57,7 @@ public final class SelfCheck {
     shapes();
     linkOrder();
     linkHardening();
+    linkerLabelStatics();
     linkXStatics();
     linkHolderIdentity();
     linkRemediationR9();
@@ -410,6 +411,49 @@ public final class SelfCheck {
         Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
         Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8));
     return jar;
+  }
+
+  /**
+   * ADR 0015 v5: static-constructor label literals materialize to their
+   * token addresses by strict name; unknown labels and labels in value
+   * fields are refused. Token identity per name is proven in
+   * LibdwDisabledCheck; here the Linker routing itself is pinned (a
+   * labelValue throw would surface, not link).
+   */
+  private static void linkerLabelStatics() {
+    Map<String, Object> ptrCon =
+        Map.of("id", conId("A", "FunPtr"), "tag", 1, "field_reps", List.of("addr"));
+    Map<String, Object> ptrBind =
+        Map.of("id", id("A", "fp"), "refs", List.of(), "kind", "static", "label", 0);
+    Map<String, Object> ptrDef = Map.of("id", id("A", "fp"), "con", conId("A", "FunPtr"), "args",
+        List.of(Map.of("label", "libdwPoolRelease")));
+    Map<String, byte[]> ok = singleModuleJar("hs/main/A", "hs/main/A", List.of(ptrCon),
+        List.of(Map.of("id", id("A", "fp"), "kind", "binding")), List.of(ptrDef),
+        List.of(function("A", "entry", 0, List.of(id("A", "fp"))), ptrBind));
+    String okOut = linkerCaught(ok, "A", "entry");
+    check("linker: static label literal links (v5)", okOut.equals("linked"), okOut);
+
+    Map<String, Object> badDef = Map.of("id", id("A", "fp"), "con", conId("A", "FunPtr"), "args",
+        List.of(Map.of("label", "libdwBogus")));
+    Map<String, byte[]> badName = singleModuleJar("hs/main/A", "hs/main/A", List.of(ptrCon),
+        List.of(Map.of("id", id("A", "fp"), "kind", "binding")), List.of(badDef),
+        List.of(function("A", "entry", 0, List.of(id("A", "fp"))), ptrBind));
+    String badNameOut = linkerCaught(badName, "A", "entry");
+    check("linker: static unknown label is refused (v5)",
+        badNameOut.startsWith("refused: ") && badNameOut.contains("unknown label"), badNameOut);
+
+    Map<String, Object> wordCon =
+        Map.of("id", conId("A", "W"), "tag", 1, "field_reps", List.of("int"));
+    Map<String, Object> wordDef = Map.of("id", id("A", "w"), "con", conId("A", "W"), "args",
+        List.of(Map.of("label", "libdwPoolRelease")));
+    Map<String, Object> wordBind =
+        Map.of("id", id("A", "w"), "refs", List.of(), "kind", "static", "label", 0);
+    Map<String, byte[]> badField = singleModuleJar("hs/main/A", "hs/main/A", List.of(wordCon),
+        List.of(Map.of("id", id("A", "w"), "kind", "binding")), List.of(wordDef),
+        List.of(function("A", "entry", 0, List.of(id("A", "w"))), wordBind));
+    String badFieldOut = linkerCaught(badField, "A", "entry");
+    check("linker: static label in a value field is refused (v5)",
+        badFieldOut.startsWith("refused: ") && badFieldOut.contains("value field"), badFieldOut);
   }
 
   private static void linkHardening() {

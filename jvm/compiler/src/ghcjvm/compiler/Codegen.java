@@ -3411,8 +3411,8 @@ final class Codegen {
   /**
    * A literal value. A string is a reference to its static {@code Addr#};
    * null-addr is the RTS pure zero address (not a static, not a Java null);
-   * a no-libdw function label is its token address call. Expression
-   * positions only: statics keep failing loudly through literal().
+   * a no-libdw function label is its token address call. Static
+   * constructors take the parallel staticDef path (direct token values).
    */
   private Val litVal(Lit l, Method m) throws Failure {
     if ("string".equals(l.kind())) {
@@ -3946,7 +3946,19 @@ final class Codegen {
     for (Arg a : con.args()) {
       switch (a) {
         case LitArg la -> {
-          if ("string".equals(la.lit().kind())) {
+          if ("label".equals(la.lit().kind())) {
+            // ADR 0015 v5: function-label literals in static constructors
+            // lower to direct token values (Admission already refused every
+            // other label; the guard stays as a backstop).
+            String name = la.lit().labelName();
+            if (!"function".equals(la.lit().labelWhat())
+                || (!Admission.LIBDW_POOL_RELEASE_LABEL.equals(name)
+                    && !Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(name))) {
+              failures.add(new Failure("literal label " + name));
+            } else {
+              args.add(Map.of("label", name));
+            }
+          } else if ("string".equals(la.lit().kind())) {
             try {
               String key = registerExprLiteral(la.lit().bytes());
               args.add(Map.of("static", key, "kind", "addr"));
@@ -4081,7 +4093,11 @@ final class Codegen {
         } else {
           @SuppressWarnings("unchecked")
           Map<String, String> ref = (Map<String, String>) a;
-          args.add(Map.of("static", parse(ref.get("static")), "kind", ref.get("kind")));
+          if (ref.containsKey("label")) {
+            args.add(Map.of("label", ref.get("label")));
+          } else {
+            args.add(Map.of("static", parse(ref.get("static")), "kind", ref.get("kind")));
+          }
         }
       }
       e.put("args", args);
