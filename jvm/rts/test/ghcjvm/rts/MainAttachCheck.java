@@ -180,7 +180,8 @@ public final class MainAttachCheck {
    * parent-owned deadline. Sequential pre-deadline pipe reads can deadlock
    * (full stderr while reading stdout) and let a hung child defeat the
    * deadline; here the drains start before the wait, a missed deadline
-   * kills, and the child is always reaped on a bounded second wait.
+   * kills, and the child is reaped on a bounded second wait that never
+   * rescues {@code done}: only ending within the deadline reports done.
    */
   private static ChildResult runChild(List<String> cmd, long timeoutSeconds) throws Exception {
     Process p = new ProcessBuilder(cmd).redirectErrorStream(false).start();
@@ -190,14 +191,15 @@ public final class MainAttachCheck {
     Thread errDrain = drainer(p.getErrorStream(), errBuf, "attach-check-stderr");
     outDrain.start();
     errDrain.start();
-    boolean done = p.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
-    if (!done) {
+    boolean metDeadline = p.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+    if (!metDeadline) {
       p.destroyForcibly();
-      done = p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+      p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
     }
     outDrain.join(10_000);
     errDrain.join(10_000);
-    return new ChildResult(done, done ? p.exitValue() : -1,
+    boolean reaped = !p.isAlive();
+    return new ChildResult(metDeadline && reaped, reaped ? p.exitValue() : -1,
         outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
   }
 
@@ -205,10 +207,12 @@ public final class MainAttachCheck {
     // Explicit low descriptor ceiling for the owned child: `ulimit -n 256`
     // sets soft AND hard, so the child JVM cannot raise past it (no
     // -XX:-MaxFDLimit reliance, no ambient hard-ceiling dependence). The
+    // setup fails closed (exit 99 before the JVM starts), so a broken
+    // ceiling fails the probes below instead of exhausting host FDs. The
     // shell script is a fixed string; the java argv passes through "$@" with
     // no interpolation.
-    List<String> cmd = new ArrayList<>(List.of("/bin/sh", "-c", "ulimit -n 256; exec \"$@\"", "sh",
-        System.getProperty("java.home") + "/bin/java", "-Xmx256m",
+    List<String> cmd = new ArrayList<>(List.of("/bin/sh", "-c", "ulimit -n 256 || exit 99; exec \"$@\"",
+        "sh", System.getProperty("java.home") + "/bin/java", "-Xmx256m",
         "-cp", System.getProperty("java.class.path"),
         "ghcjvm.rts.MainAttachCheck", "--child", "exhaust"));
     ChildResult r = runChild(cmd, 90);
@@ -216,6 +220,7 @@ public final class MainAttachCheck {
     if (!r.done) {
       return;
     }
+    check("attach: exhaust child exits 0", r.exit == 0, "exit=" + r.exit + " " + r.out.trim());
     check("attach: exhaust reached the FD ceiling", r.out.contains("EXHAUSTED=true"), r.out.trim());
     check("attach: exhaust hit the explicit low ceiling", hogsBounded(r.out, 1024), r.out.trim());
     check("attach: exhaust maps to status 4", r.out.contains("EXIT=4"), r.out.trim());
@@ -242,6 +247,7 @@ public final class MainAttachCheck {
     if (!r.done) {
       return;
     }
+    check("attach: provider child exits 0", r.exit == 0, "exit=" + r.exit + " " + r.out.trim());
     check("attach: provider maps to status 4", r.out.contains("EXIT=4"), r.out.trim());
     check("attach: provider diagnostic names the failure",
         r.err.contains("ghc-jvm: fault: event manager unavailable: java.util.ServiceConfigurationError"),
@@ -262,12 +268,13 @@ public final class MainAttachCheck {
     try {
       if (mode.equals("exhaust")) {
         // Hold every remaining FD under the parent's explicit low ceiling
-        // (soft+hard 256): the attach selector/pipe open must fail with
-        // EMFILE almost immediately. The loop bound is a backstop only;
-        // HOGS proves the low ceiling applied (ambient ceilings would need
-        // six-figure hog counts).
+        // (soft+hard 256, fail-closed setup): the attach selector/pipe open
+        // must fail with EMFILE almost immediately. The loop bound is a
+        // small backstop capping host exposure on any unforeseen path, not
+        // a six-figure ambient-ceiling crawl; HOGS corroborates the low
+        // ceiling applied.
         try {
-          for (int i = 0; i < 200000; i++) {
+          for (int i = 0; i < 4096; i++) {
             hogs.add(new java.io.RandomAccessFile("/dev/null", "r"));
           }
         } catch (java.io.IOException expected) {
