@@ -1038,4 +1038,10 @@ from author, no recapture; Root closes schema/sandbox after fix).
 Dashboard data/UI = Root's 2 isolated writers (paths
 scripts/project_dashboard/** + tests/dashboard/** reserved, no
 heavy). Writers: 59 + 60 + Muse + Root2 = 5 of 6; no heavy job.
+Integrated 83f23bd0 narrowconv (16482 direct, 354-row 8df1dc10
+byte-equal O0+O1, fail-closed CLI; coordinator-reviewed) +
+b9fc4a3f doubleconv (Root PASS; 38-row 33DEF+5UNDEF, author CLI
+fix applied+verified, DIGESTS chain ok; schema/sandbox pending
+Root) + 470373b2 suite manifests (13 cases; doubleconv declares
+5 UNDEF indices). Writers now: 60 + Muse + Root2 = 4 of 6.
 UNCHANGED: criteria, oracles. No push.
