@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "DelayOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    }
+  },
+  "family": "delay",
+  "java_class": "DelayFamily",
+  "schema_version": 1
+}

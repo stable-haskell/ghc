@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
+
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code delay} family (Goal 0024 D1): the blocking {@code delay#}
+ * handler plus the refusing ordinary emitter. {@code Primops} keeps the
+ * {@code Spec} shape (governor registers {@code (2, 1, [INT, VOID],
+ * [VOID])}, {@code touch#} shape precedent). Claims:
+ * {@code primops/families/delay.json}.
+ *
+ * <p>Blocking + k-aware return frame with {@code control_effect:false}
+ * (the MVar precedent): the emitter path always falls through to
+ * {@code deliver()}, so the blocking lowering lives in the handler and
+ * the Spec emitter refuses (MF17-4).
+ */
+public final class DelayFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "delay";
+  }
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("delay#", DelayFamily::emitDelayBlocking);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final ClassDesc CD_DELAY = ClassDesc.of("ghcjvm.rts.Delay");
+  private static final MethodTypeDesc MT_DELAY_US =
+      MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER, CD_long);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // delay#: Int# -> State# -> State# — blocking; the handler owns emission.
+    out.put("delay#", (cb, a, r) -> {
+      throw new IllegalStateException("blocking delay primop must be emitted by Codegen");
+    });
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+
+  /**
+   * RC-2 / INV-STACK-003: blocking {@code delay#}. Non-tail continuations
+   * push a return frame carrying live free variables before the RTS call;
+   * on BLOCK, {@link ghcjvm.rts.ContinueResume} returns {@link Abi#RETURN}
+   * into that frame. {@link ghcjvm.rts.Delay#delayUs} never returns
+   * CONTINUE, so both outcomes ireturn directly (BLOCK resumes via the
+   * frame; FAULT propagates). The {@code f.next} store precedes the RTS
+   * call (else checking-mode FAULT).
+   */
+  private static void emitDelayBlocking(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    String name = op.op().name();
+    List<Arg> args = op.args();
+    if (args.size() != 2) {
+      throw new Codegen.Failure("delay# expects Int# and State# arguments");
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
+    Codegen.Val us = ctx.argVal(args.get(0), m);
+    if (us.ref()) {
+      throw new Codegen.Failure("delay# expects an Int# word local");
+    }
+    CodeBuilder cb = m.cb;
+    int usSlot;
+    if (us.local() != null) {
+      usSlot = us.local().slot();
+    } else if (us.word() != null) {
+      Codegen.Local t = m.alloc(false);
+      cb.ldc(us.word());
+      cb.lstore(t.slot());
+      usSlot = t.slot();
+    } else {
+      throw new Codegen.Failure("delay# microseconds argument has no value");
+    }
+
+    ctx.pushReturnFrameIfNeeded(k, m);
+
+    // f.next = ContinueResume.frame() BEFORE the RTS call (RC-2).
+    cb.aload(1);
+    cb.invokestatic(Codegen.CD_CONTINUE_RESUME, "frame", Codegen.MT_CONTINUE_FRAME);
+    cb.putfield(Codegen.CD_FIBER, "next", Codegen.CD_INFO);
+    cb.aload(1);
+    cb.lload(usSlot);
+    cb.invokestatic(CD_DELAY, "delayUs", MT_DELAY_US);
+    Label fault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(fault);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(fault);
+    cb.ireturn(); // FAULT — propagate; no CONTINUE results exist
+  }
+}
