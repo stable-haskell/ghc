@@ -95,7 +95,22 @@
       "control_effect": false,
       "parks": false
     },
+    "Pdep16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Pdep32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Pdep64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Pdep8Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -105,7 +120,22 @@
       "control_effect": false,
       "parks": false
     },
+    "Pext16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Pext32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "Pext64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Pext8Op": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

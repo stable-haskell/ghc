@@ -38,12 +38,6 @@ public final class RefusingPrimopTable {
     m.put("IntMulMayOfloOp", new Row("IntMulMayOfloOp", "mulIntMayOflo#", new String[] {"Int#", "Int#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("WordMul2Op", new Row("WordMul2Op", "timesWord2#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Word#"}, false, "NoEffect", false));
     m.put("WordQuotRem2Op", new Row("WordQuotRem2Op", "quotRemWord2#", new String[] {"Word#", "Word#", "Word#"}, new String[] {"Word#", "Word#"}, true, "CanFail", false));
-    m.put("Pdep8Op", new Row("Pdep8Op", "pdep8#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
-    m.put("Pdep16Op", new Row("Pdep16Op", "pdep16#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
-    m.put("Pdep32Op", new Row("Pdep32Op", "pdep32#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
-    m.put("Pext8Op", new Row("Pext8Op", "pext8#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
-    m.put("Pext16Op", new Row("Pext16Op", "pext16#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
-    m.put("Pext32Op", new Row("Pext32Op", "pext32#", new String[] {"Word#", "Word#"}, new String[] {"Word#"}, false, "NoEffect", false));
     m.put("DoubleMinOp", new Row("DoubleMinOp", "minDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleMaxOp", new Row("DoubleMaxOp", "maxDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleExpOp", new Row("DoubleExpOp", "expDouble#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));

@@ -15,12 +15,6 @@ UNIMPLEMENTED = [
     "mulIntMayOflo#",
     "timesWord2#",
     "quotRemWord2#",
-    "pdep8#",
-    "pdep16#",
-    "pdep32#",
-    "pext8#",
-    "pext16#",
-    "pext32#",
     "minDouble#",
     "maxDouble#",
     "expDouble#",
@@ -330,7 +324,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 313)
+        self.assertEqual(len(UNIMPLEMENTED), 307)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
@@ -347,42 +341,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_quotRemWord2_(self) -> None:
         self.fail(
             'primop quotRemWord2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pdep8_(self) -> None:
-        self.fail(
-            'primop pdep8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pdep16_(self) -> None:
-        self.fail(
-            'primop pdep16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pdep32_(self) -> None:
-        self.fail(
-            'primop pdep32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pext8_(self) -> None:
-        self.fail(
-            'primop pext8# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pext16_(self) -> None:
-        self.fail(
-            'primop pext16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_pext32_(self) -> None:
-        self.fail(
-            'primop pext32# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

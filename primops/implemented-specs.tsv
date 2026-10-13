@@ -245,9 +245,15 @@ orWord32#	2	1
 orWord8#	2	1
 ord#	1	1
 pdep#	2	1
+pdep16#	2	1
+pdep32#	2	1
 pdep64#	2	1
+pdep8#	2	1
 pext#	2	1
+pext16#	2	1
+pext32#	2	1
 pext64#	2	1
+pext8#	2	1
 plusAddr#	2	1
 plusFloat#	2	1
 plusInt16#	2	1

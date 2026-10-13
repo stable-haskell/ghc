@@ -98,6 +98,19 @@ public final class WordFamily implements PrimopFamilySpi {
     // unaffected.
     out.put("pdep#", WordFamily::emitPdep);
     out.put("pext#", WordFamily::emitPext);
+    // Narrow parallel deposit/extract (Goal 0024): the pinned GHC contract
+    // deposits to (or extracts from) the low 8/16/32 bits only. These are
+    // exact unrolled width-step bit-loops with the same stack discipline
+    // as the 64-bit forms: operand stack plus the result slot, no scratch
+    // locals, so production Codegen slot allocation is unaffected. Mask and
+    // source bits at or above the width are never visited, and the upper
+    // result bits stay zero.
+    out.put("pdep8#", narrowPdep(8));
+    out.put("pdep16#", narrowPdep(16));
+    out.put("pdep32#", narrowPdep(32));
+    out.put("pext8#", narrowPext(8));
+    out.put("pext16#", narrowPext(16));
+    out.put("pext32#", narrowPext(32));
     // Goal 0024 Word64 lanes: merge the Word64Ops emitter shard (7 rows).
     out.putAll(new Word64Ops().emitters());
     return Map.copyOf(out);
@@ -189,6 +202,132 @@ public final class WordFamily implements PrimopFamilySpi {
     cb.lconst_0();
     cb.lstore(r[0]);
     for (int i = 63; i >= 0; i--) {
+      var skip = cb.newLabel();
+      // m0 = (m >> i) & 1.
+      if (dupM) {
+        cb.dup2();
+      } else {
+        cb.lload(a[1]);
+      }
+      cb.bipush(i);
+      cb.lushr();
+      cb.lconst_1();
+      cb.land();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(skip);
+      // s0 = (s >> i) & 1; res = (res << 1) | s0.
+      if (dupS) {
+        cb.dup2();
+      } else {
+        cb.lload(a[0]);
+      }
+      cb.bipush(i);
+      cb.lushr();
+      cb.lconst_1();
+      cb.land();
+      cb.lload(r[0]);
+      cb.iconst_1();
+      cb.lshl();
+      cb.lor();
+      cb.lstore(r[0]);
+      cb.labelBinding(skip);
+    }
+    if (carryS || carryM) {
+      cb.pop2();
+    }
+  }
+
+  private static Primops.Emitter narrowPdep(int width) {
+    return (cb, a, r) -> emitPdepNarrow(cb, a, r, width);
+  }
+
+  private static Primops.Emitter narrowPext(int width) {
+    return (cb, a, r) -> emitPextNarrow(cb, a, r, width);
+  }
+
+  /**
+   * Narrow {@code pdep8#/16#/32# src mask}: LSB-first deposit over the low
+   * {@code width} bits. Same stack discipline as {@link #emitPdep}: the loop
+   * state {@code (s, m)} stays on the stack, the accumulator in {@code r[0]},
+   * both args read once before the first store. Only steps below the width
+   * run, so high mask bits never deposit and high result bits stay zero.
+   */
+  private static void emitPdepNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
+    cb.lload(a[0]);
+    cb.lload(a[1]);
+    cb.lconst_0();
+    cb.lstore(r[0]);
+    for (int i = 0; i < width; i++) {
+      var skip = cb.newLabel();
+      var noOr = cb.newLabel();
+      var cont = cb.newLabel();
+      var shift = cb.newLabel();
+      // m0 = m & 1 over [s, m].
+      cb.dup2();
+      cb.lconst_1();
+      cb.land();
+      cb.dup2();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(skip);
+      // Deposit over [s, m, m0]: drop m0, swap s to the top.
+      cb.pop2();
+      swapTop(cb);
+      // s0 = s & 1 over [m, s].
+      cb.dup2();
+      cb.lconst_1();
+      cb.land();
+      cb.dup2();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(noOr);
+      cb.pop2();
+      cb.lload(r[0]);
+      cb.ldc(1L << i);
+      cb.lor();
+      cb.lstore(r[0]);
+      cb.goto_(cont);
+      cb.labelBinding(noOr);
+      cb.pop2();
+      cb.labelBinding(cont);
+      // s >>= 1, then swap back: [m, s'] -> [s', m].
+      cb.iconst_1();
+      cb.lushr();
+      swapTop(cb);
+      cb.goto_(shift);
+      cb.labelBinding(skip);
+      cb.pop2();
+      cb.labelBinding(shift);
+      // m >>= 1.
+      cb.iconst_1();
+      cb.lushr();
+    }
+    cb.pop2();
+    cb.pop2();
+  }
+
+  /**
+   * Narrow {@code pext8#/16#/32# src mask}: result bits accumulate MSB-first
+   * over the low {@code width} bits as {@code res = (res << 1) | s[i]}, with
+   * the same arg-slot aliasing discipline as {@link #emitPext}. Bits at or
+   * above the width are never visited, so high mask/src bits are ignored
+   * and high result bits stay zero.
+   */
+  private static void emitPextNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
+    boolean carryS = a[0] == r[0] || a[0] == a[1];
+    boolean carryM = !carryS && a[1] == r[0];
+    boolean dupS = carryS;
+    boolean dupM = carryM || (carryS && a[0] == a[1]);
+    if (carryS) {
+      cb.lload(a[0]);
+    }
+    if (carryM) {
+      cb.lload(a[1]);
+    }
+    cb.lconst_0();
+    cb.lstore(r[0]);
+    for (int i = width - 1; i >= 0; i--) {
       var skip = cb.newLabel();
       // m0 = (m >> i) & 1.
       if (dupM) {

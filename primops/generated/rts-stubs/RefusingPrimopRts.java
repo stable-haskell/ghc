@@ -17,12 +17,6 @@ public final class RefusingPrimopRts {
     s.add("mulIntMayOflo#");
     s.add("timesWord2#");
     s.add("quotRemWord2#");
-    s.add("pdep8#");
-    s.add("pdep16#");
-    s.add("pdep32#");
-    s.add("pext8#");
-    s.add("pext16#");
-    s.add("pext32#");
     s.add("minDouble#");
     s.add("maxDouble#");
     s.add("expDouble#");

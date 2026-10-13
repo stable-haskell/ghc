@@ -566,6 +566,13 @@ public final class Primops {
     // Goal 0024 Word pdep/pext: parallel deposit/extract, WORD,WORD->WORD.
     SPECS.put("pdep#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep#")));
     SPECS.put("pext#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext#")));
+    // Goal 0024 narrow pdep/pext: low 8/16/32 bits only, WORD,WORD->WORD.
+    SPECS.put("pdep8#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep8#")));
+    SPECS.put("pdep16#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep16#")));
+    SPECS.put("pdep32#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pdep32#")));
+    SPECS.put("pext8#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext8#")));
+    SPECS.put("pext16#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext16#")));
+    SPECS.put("pext32#", new Spec(2, 1, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD), need(wordEmitters, "pext32#")));
     // Goal 0024 Word64 lanes: table-exact Word64# lanes (Word64Ops shard).
     // Physically the same word-lane long as Word# (64-bit machine model).
     unarySpec(wordEmitters, "popCnt64#", Rep.WORD64, Rep.WORD);

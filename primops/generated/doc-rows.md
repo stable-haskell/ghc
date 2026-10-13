@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 452. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 458. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -231,14 +231,14 @@ Rows: 765. Implemented: 452. CanFail: 112. can_fail_warning: 190. Target-defined
 | 222 | `popCnt32#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 223 | `popCnt64#` | `Word64#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 224 | `popCnt#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 225 | `pdep8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 226 | `pdep16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 227 | `pdep32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 225 | `pdep8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 226 | `pdep16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 227 | `pdep32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 228 | `pdep64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 229 | `pdep#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 230 | `pext8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 231 | `pext16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
-| 232 | `pext32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | N | Word# |
+| 230 | `pext8#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 231 | `pext16#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
+| 232 | `pext32#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 233 | `pext64#` | `Word64#, Word64#` | `Word64#` | N | — | NoEffect | N | Y | Word# |
 | 234 | `pext#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 235 | `clz8#` | `Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
