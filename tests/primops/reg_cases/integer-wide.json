@@ -1,0 +1,66 @@
+{
+  "evidence": "fixtures committed at base (IntegerWideSlice*.hs); lane timesword2 in flight at S5; no accepted differential yet",
+  "families": [
+    "int",
+    "sized"
+  ],
+  "id": "integer-wide",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.IntegerWideCheck",
+      "expect_stdout_has": "verified emit/run against BigInteger",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.IntegerWideCheck",
+      "expect_stdout_has": "verified emit/run against BigInteger",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "IntegerWideSliceNativeMain.hs",
+      "name": "native-wide",
+      "sources": [
+        "{fixtures}/IntegerWideSlice.hs",
+        "{fixtures}/IntegerWideSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "IntegerWideSlice.wide",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/IntegerWideSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.IntegerWideCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-wide",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "Int/Sized wide: timesInt2#/quotRem 32 (UNPROVEN: not yet green through this runner)"
+}

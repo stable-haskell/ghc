@@ -1,0 +1,89 @@
+{
+  "evidence": "goal-0024 S2 float qual: Float64 0c83bf78; NATIVE FMA COMPARISON CONTRACT (exact finite/zero/subnormal/inf bits; NaN only result!=itself)",
+  "families": [
+    "float",
+    "double"
+  ],
+  "id": "float-fma",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.FloatingPointOpsCheck",
+      "expect_stdout_has": "floating-fma checks passed",
+      "kind": "java",
+      "name": "family"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.FloatingPointOpsCheck",
+      "expect_stdout_has": "registered/admission checks passed",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [
+        "-mfma"
+      ],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "FloatingFmaSliceNativeMain.hs",
+      "name": "native-fma",
+      "sources": [
+        "{fixtures}/FloatingFmaSlice.hs",
+        "{fixtures}/FloatingFmaSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "FloatingFmaSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/FloatingFmaSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "FloatingFmaSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/FloatingFmaSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.FloatingPointOpsCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-fma",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.FloatingPointOpsCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-fma",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Float/Double FMA: fmadd/fmsub 52 fixed observations"
+}

@@ -1,0 +1,77 @@
+{
+  "evidence": "goal-0024 S5 batch: Specs d3df593e (442 digest 1a45f8f9); --haskell 59/59 +5 UNDEF agree",
+  "families": [
+    "float",
+    "double"
+  ],
+  "id": "float-conv",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.FloatingConversionsCheck",
+      "expect_stdout_has": "floating-conversions checks passed",
+      "kind": "java",
+      "name": "family"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.FloatingConversionsCheck",
+      "expect_stdout_has": "registered/admission checks passed",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "FloatingConversionsSliceNativeMain.hs",
+      "name": "native-conv",
+      "sources": [
+        "{fixtures}/FloatingConversionsSlice.hs",
+        "{fixtures}/FloatingConversionsSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "FloatingConversionsSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/FloatingConversionsSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.FloatingConversionsCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-conv",
+      "program": "febuild-O1",
+      "undef": {
+        "indices": [
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "style": "index-lines"
+      }
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Float/Double conversions: sqrt/float2Int/widen/narrow (5 UNDEF float2Int rows)"
+}

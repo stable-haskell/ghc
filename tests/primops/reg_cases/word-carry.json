@@ -1,0 +1,84 @@
+{
+  "evidence": "goal-0024 S5 batch: direct/registered/--haskell 36/36 O0+O1 byte-identical dac79d6a (Specs 81a3eceb, digest 73a0f9f0)",
+  "families": [
+    "word"
+  ],
+  "id": "word-carry",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.WordArithmeticCheck",
+      "expect_stdout_has": "ok plusWord2#",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.WordArithmeticCheck",
+      "expect_stdout_has": "and admission",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "WordCarrySliceNativeMain.hs",
+      "name": "native-carry",
+      "sources": [
+        "{fixtures}/WordCarrySlice.hs",
+        "{fixtures}/WordCarrySliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "WordCarrySlice.addC",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/WordCarrySlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "WordCarrySlice.addC",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/WordCarrySlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.WordArithmeticCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-carry",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.WordArithmeticCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-carry",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Word carry/wide: addWordC#/subWordC#/plusWord2# (incl plusWord2 acceptance)"
+}

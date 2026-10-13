@@ -1,0 +1,50 @@
+{
+  "evidence": "79a4d15b: 828 emitter cases, 2 verified classes, fail-closed CLI; 30-row program corpus 835b179a (Root network-off sandbox qualified)",
+  "families": [
+    "word"
+  ],
+  "id": "wordadd2",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.WordAdd2Check",
+      "expect_stdout_has": "WordAdd2Check: PASS",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.WordAdd2Check",
+      "expect_stdout_has": "admission proven",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "entry": "WordAdd2Slice.wideadd2",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/WordAdd2Slice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.WordAdd2Check",
+      "kind": "program-diff",
+      "name": "program-diff",
+      "program": "febuild-O1"
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Word plusWord2#: retained --native-corpus vs --program artifact"
+}

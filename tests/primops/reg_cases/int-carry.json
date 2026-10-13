@@ -1,0 +1,85 @@
+{
+  "evidence": "goal-0024 S2 int qual: Int28x2 891c63cc; int-carry READY 2304 cases native dac79d6a (Specs + regen 438)",
+  "families": [
+    "int",
+    "sized"
+  ],
+  "id": "int-carry",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.IntegerArithmeticCheck",
+      "expect_stdout_has": "ok addIntC#",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.IntegerArithmeticCheck",
+      "expect_stdout_has": "and admission",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "IntegerArithmeticSliceNativeMain.hs",
+      "name": "native-carry",
+      "sources": [
+        "{fixtures}/IntegerArithmeticSlice.hs",
+        "{fixtures}/IntegerArithmeticSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "IntegerArithmeticSlice.addC",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/IntegerArithmeticSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "IntegerArithmeticSlice.addC",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/IntegerArithmeticSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.IntegerArithmeticCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-carry",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.IntegerArithmeticCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-carry",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Int carry + sized quotRem: addIntC#/subIntC#/quotRem 8/16"
+}

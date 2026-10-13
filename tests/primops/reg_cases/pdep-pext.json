@@ -1,0 +1,41 @@
+{
+  "evidence": "goal-0024 S5 batch: Specs 035415ea (444 digest c296a25e); direct 26442 cases; --program 66/66 d5e8bca5",
+  "families": [
+    "word"
+  ],
+  "id": "pdep-pext",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.PdepPextCheck",
+      "expect_stdout_has": "PdepPextCheck: PASS",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "entry": "PdepPextSlice.deposit",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/PdepPextSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.PdepPextCheck",
+      "kind": "program-diff",
+      "name": "program-diff",
+      "program": "febuild-O1"
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Word pdep/pext: retained --native-corpus vs --program artifact"
+}

@@ -1,0 +1,21 @@
+{
+  "evidence": "goal-0024 ka6: compile exit 0 (jar 4895734B) but link --io exit 3 on Backtrace REF+VOID shape; no accepted Hello differential yet",
+  "families": [
+    "startup"
+  ],
+  "id": "startup-hello",
+  "legs": [
+    {
+      "kind": "pending",
+      "name": "hello-diff",
+      "reason": "Startup/event-manager Hello: FE build + --io link/run + native-oracle stdout differential. ka6 link gate red (Backtrace/collectExceptionAnnotation1 tail-calls unknown local with [LIFTED sat, Prim.void#], refused by design). NOT passing: wire native/febuild/run-diff legs when link goes green."
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "Startup path: Hello stdout differential (pending link-green)"
+}

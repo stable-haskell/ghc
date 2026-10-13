@@ -1,0 +1,41 @@
+{
+  "evidence": "goal-0024 S5: ErrorCallVoidCheck 6/6 + Root S5 JVM leg 8/8 00c91077; KnownOversatVoidCheck 108 (S6 46758841, formal-3 PAP + saved lanes); S6 field fixtures RefVoidField*.hs e45220a9/76ad39a2 + native oracle 5edf71a3 in-tree; ka7 cleared S6 (link red on next primcall); RefVoidField JVM execution/counter leg pending focused run",
+  "families": [
+    "app"
+  ],
+  "id": "app-void",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.ErrorCallVoidCheck",
+      "expect_stdout_has": "checks passed",
+      "kind": "java",
+      "name": "errorcall"
+    },
+    {
+      "args": [
+        "{failclosed}"
+      ],
+      "class": "ghcjvm.compiler.KnownOversatVoidCheck",
+      "expect_stdout_has": "checks passed",
+      "inputs": [
+        "{failclosed}"
+      ],
+      "kind": "java",
+      "name": "oversat"
+    },
+    {
+      "kind": "pending",
+      "name": "refvoid-field",
+      "reason": "S6 field fixtures in-tree (46758841) + ka7 cleared S6; RefVoidField JVM execution/counter leg pending focused FE-build/link/run (standalone slice program, independent of Hello link gate). NOT passing: add native/febuild/haskell-diff legs when the JVM leg runs."
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "App/VOID lanes: errorCall void-app + known-oversat void + S6 field (pending focused JVM leg)"
+}

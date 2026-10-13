@@ -1,0 +1,84 @@
+{
+  "evidence": "c359f354: 134960 direct cases + 12 registered rows; 120-row O0/O1 native/JVM corpus f07b8de4 (Root schema + network-off sandbox qualified); fail-closed CLI (exact modes, exit 2)",
+  "families": [
+    "sized"
+  ],
+  "id": "sizedquotrem",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.SizedQuotRemCheck",
+      "expect_stdout_has": "PASS cases=134960",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.SizedQuotRemCheck",
+      "expect_stdout_has": "PASS cases=134960",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "SizedQuotRemSliceNativeMain.hs",
+      "name": "native-quotrem",
+      "sources": [
+        "{fixtures}/SizedQuotRemSlice.hs",
+        "{fixtures}/SizedQuotRemSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SizedQuotRemSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/SizedQuotRemSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SizedQuotRemSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/SizedQuotRemSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.SizedQuotRemCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-quotrem",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.SizedQuotRemCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-quotrem",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Sized quotRem 8/16: 12 wired ops acceptance (MIN/-1 wrap defined)"
+}

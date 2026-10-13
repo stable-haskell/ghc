@@ -1,0 +1,29 @@
+{
+  "evidence": "goal-0024 ka5: MD5 native 1231 PASS (expect 34bb8465); helper FingerprintMd5 integrated d02174ed; ka6 link --io still exit 3 on Backtrace REF+VOID (MD5 rows unblocked, differential pending)",
+  "families": [
+    "md5"
+  ],
+  "id": "md5-fingerprint",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.rts.FingerprintMd5Check",
+      "expect_stdout_has": "fingerprint-md5-cases",
+      "kind": "java",
+      "name": "md5check"
+    },
+    {
+      "kind": "pending",
+      "name": "rows-diff",
+      "reason": "MD5 3-symbol row compile + native/JVM differential pending link-green (ka6 red on Backtrace.collectExceptionAnnotation1 REF+VOID). NOT passing: add native/febuild/haskell-diff legs when evidence lands."
+    }
+  ],
+  "modules": [
+    "rts",
+    "rts-test",
+    "bcprov"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "MD5 Fingerprint bridge: helper checks now, row differential when link-green"
+}
