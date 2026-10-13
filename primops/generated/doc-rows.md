@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 435. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 438. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -203,9 +203,9 @@ Rows: 765. Implemented: 435. CanFail: 112. can_fail_warning: 190. Target-defined
 | 194 | `uncheckedIShiftRA#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 195 | `uncheckedIShiftRL#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 196 | `plusWord#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 197 | `addWordC#` | `Word#, Word#` | `Word#, Int#` | N | — | NoEffect | N | N | Word# |
-| 198 | `subWordC#` | `Word#, Word#` | `Word#, Int#` | N | — | NoEffect | N | N | Word# |
-| 199 | `plusWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | N | Word# |
+| 197 | `addWordC#` | `Word#, Word#` | `Word#, Int#` | N | — | NoEffect | N | Y | Word# |
+| 198 | `subWordC#` | `Word#, Word#` | `Word#, Int#` | N | — | NoEffect | N | Y | Word# |
+| 199 | `plusWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | Y | Word# |
 | 200 | `minusWord#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 201 | `timesWord#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 202 | `timesWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | N | Word# |

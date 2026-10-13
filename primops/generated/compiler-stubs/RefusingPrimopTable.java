@@ -36,9 +36,6 @@ public final class RefusingPrimopTable {
   static {
     Map<String, Row> m = new LinkedHashMap<>();
     m.put("IntMulMayOfloOp", new Row("IntMulMayOfloOp", "mulIntMayOflo#", new String[] {"Int#", "Int#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("WordAddCOp", new Row("WordAddCOp", "addWordC#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Int#"}, false, "NoEffect", false));
-    m.put("WordSubCOp", new Row("WordSubCOp", "subWordC#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Int#"}, false, "NoEffect", false));
-    m.put("WordAdd2Op", new Row("WordAdd2Op", "plusWord2#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Word#"}, false, "NoEffect", false));
     m.put("WordMul2Op", new Row("WordMul2Op", "timesWord2#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Word#"}, false, "NoEffect", false));
     m.put("WordQuotRem2Op", new Row("WordQuotRem2Op", "quotRemWord2#", new String[] {"Word#", "Word#", "Word#"}, new String[] {"Word#", "Word#"}, true, "CanFail", false));
     m.put("PopCnt64Op", new Row("PopCnt64Op", "popCnt64#", new String[] {"Word64#"}, new String[] {"Word#"}, false, "NoEffect", false));

@@ -18,6 +18,7 @@
 >=#
 >=##
 addIntC#
+addWordC#
 and#
 and64#
 andI#
@@ -243,6 +244,7 @@ plusInt64#
 plusInt8#
 plusWord#
 plusWord16#
+plusWord2#
 plusWord32#
 plusWord64#
 plusWord8#
@@ -333,6 +335,7 @@ subWord16#
 subWord32#
 subWord64#
 subWord8#
+subWordC#
 tagToEnum#
 takeMVar#
 timesFloat#

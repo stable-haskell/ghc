@@ -13,9 +13,6 @@ import unittest
 
 UNIMPLEMENTED = [
     "mulIntMayOflo#",
-    "addWordC#",
-    "subWordC#",
-    "plusWord2#",
     "timesWord2#",
     "quotRemWord2#",
     "popCnt64#",
@@ -347,29 +344,11 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 330)
+        self.assertEqual(len(UNIMPLEMENTED), 327)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
             'primop mulIntMayOflo# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_addWordC_(self) -> None:
-        self.fail(
-            'primop addWordC# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_subWordC_(self) -> None:
-        self.fail(
-            'primop subWordC# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_plusWord2_(self) -> None:
-        self.fail(
-            'primop plusWord2# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

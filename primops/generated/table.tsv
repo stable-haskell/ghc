@@ -195,9 +195,9 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 194	IntSraOp	uncheckedIShiftRA#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 195	IntSrlOp	uncheckedIShiftRL#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 196	WordAddOp	plusWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
-197	WordAddCOp	addWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false		NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Int# #)
-198	WordSubCOp	subWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false		NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Int# #)
-199	WordAdd2Op	plusWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Word# #)
+197	WordAddCOp	addWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false		NoEffect	false	true	[]	Word# -> Word# -> (# Word#, Int# #)
+198	WordSubCOp	subWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false		NoEffect	false	true	[]	Word# -> Word# -> (# Word#, Int# #)
+199	WordAdd2Op	plusWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> (# Word#, Word# #)
 200	WordSubOp	minusWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 201	WordMulOp	timesWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 202	WordMul2Op	timesWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Word# #)

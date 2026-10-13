@@ -18,6 +18,7 @@
 >=#	2	1
 >=##	2	1
 addIntC#	2	2
+addWordC#	2	2
 and#	2	1
 and64#	2	1
 andI#	2	1
@@ -243,6 +244,7 @@ plusInt64#	2	1
 plusInt8#	2	1
 plusWord#	2	1
 plusWord16#	2	1
+plusWord2#	2	2
 plusWord32#	2	1
 plusWord64#	2	1
 plusWord8#	2	1
@@ -333,6 +335,7 @@ subWord16#	2	1
 subWord32#	2	1
 subWord64#	2	1
 subWord8#	2	1
+subWordC#	2	2
 tagToEnum#	1	1
 takeMVar#	2	2
 timesFloat#	2	1

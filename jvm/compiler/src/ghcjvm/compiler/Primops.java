@@ -494,6 +494,7 @@ public final class Primops {
     Map<String, Emitter> doubleEmitters = new DoubleFamily().emitters();
     Map<String, Emitter> floatEmitters = new FloatFamily().emitters();
     Map<String, Emitter> sizedEmitters = new SizedFamily().emitters();
+    Map<String, Emitter> wordArithmeticEmitters = new WordArithmeticFamily().emitters();
     // Int#
     binarySpec(intEmitters, "+#", Rep.INT);
     binarySpec(intEmitters, "-#", Rep.INT);
@@ -562,6 +563,10 @@ public final class Primops {
     unarySpec(wordEmitters, "bitReverse16#", Rep.WORD);
     unarySpec(wordEmitters, "bitReverse32#", Rep.WORD);
     SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordEmitters, "quotRemWord#")));
+    // Goal 0024 carry: unsigned Word# add/sub with carry out, plus the wide sum.
+    SPECS.put("addWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "addWordC#")));
+    SPECS.put("subWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "subWordC#")));
+    SPECS.put("plusWord2#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordArithmeticEmitters, "plusWord2#")));
 
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
     // range-check, and GHC orders Char# unsigned (StgToCmm/Prim.hs: MO_U_Lt,

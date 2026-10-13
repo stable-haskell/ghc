@@ -15,9 +15,6 @@ public final class RefusingPrimopRts {
   static {
     Set<String> s = new LinkedHashSet<>();
     s.add("mulIntMayOflo#");
-    s.add("addWordC#");
-    s.add("subWordC#");
-    s.add("plusWord2#");
     s.add("timesWord2#");
     s.add("quotRemWord2#");
     s.add("popCnt64#");
