@@ -96,18 +96,12 @@ UNIMPLEMENTED = [
     "indexIntOffAddr#",
     "indexWordOffAddr#",
     "indexAddrOffAddr#",
-    "indexFloatOffAddr#",
     "indexDoubleOffAddr#",
     "indexStablePtrOffAddr#",
-    "indexInt8OffAddr#",
-    "indexWord8OffAddr#",
     "indexInt16OffAddr#",
     "indexWord16OffAddr#",
-    "indexInt32OffAddr#",
-    "indexWord32OffAddr#",
     "indexInt64OffAddr#",
     "indexWord64OffAddr#",
-    "indexWord8OffAddrAsChar#",
     "indexWord8OffAddrAsWideChar#",
     "indexWord8OffAddrAsInt#",
     "indexWord8OffAddrAsWord#",
@@ -121,21 +115,15 @@ UNIMPLEMENTED = [
     "indexWord8OffAddrAsWord32#",
     "indexWord8OffAddrAsInt64#",
     "indexWord8OffAddrAsWord64#",
-    "readCharOffAddr#",
     "readIntOffAddr#",
     "readWordOffAddr#",
     "readAddrOffAddr#",
-    "readFloatOffAddr#",
     "readDoubleOffAddr#",
     "readStablePtrOffAddr#",
-    "readInt8OffAddr#",
     "readInt16OffAddr#",
     "readWord16OffAddr#",
-    "readInt32OffAddr#",
-    "readWord32OffAddr#",
     "readInt64OffAddr#",
     "readWord64OffAddr#",
-    "readWord8OffAddrAsChar#",
     "readWord8OffAddrAsWideChar#",
     "readWord8OffAddrAsInt#",
     "readWord8OffAddrAsWord#",
@@ -149,21 +137,15 @@ UNIMPLEMENTED = [
     "readWord8OffAddrAsWord32#",
     "readWord8OffAddrAsInt64#",
     "readWord8OffAddrAsWord64#",
-    "writeCharOffAddr#",
     "writeIntOffAddr#",
     "writeWordOffAddr#",
     "writeAddrOffAddr#",
-    "writeFloatOffAddr#",
     "writeDoubleOffAddr#",
     "writeStablePtrOffAddr#",
-    "writeInt8OffAddr#",
     "writeInt16OffAddr#",
     "writeWord16OffAddr#",
-    "writeInt32OffAddr#",
-    "writeWord32OffAddr#",
     "writeInt64OffAddr#",
     "writeWord64OffAddr#",
-    "writeWord8OffAddrAsChar#",
     "writeWord8OffAddrAsWideChar#",
     "writeWord8OffAddrAsInt#",
     "writeWord8OffAddrAsWord#",
@@ -298,7 +280,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 281)
+        self.assertEqual(len(UNIMPLEMENTED), 263)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -804,12 +786,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexFloatOffAddr_(self) -> None:
-        self.fail(
-            'primop indexFloatOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexDoubleOffAddr_(self) -> None:
         self.fail(
             'primop indexDoubleOffAddr# still lacks differential evidence; '
@@ -819,18 +795,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_indexStablePtrOffAddr_(self) -> None:
         self.fail(
             'primop indexStablePtrOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexInt8OffAddr_(self) -> None:
-        self.fail(
-            'primop indexInt8OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8OffAddr_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -846,18 +810,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexInt32OffAddr_(self) -> None:
-        self.fail(
-            'primop indexInt32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord32OffAddr_(self) -> None:
-        self.fail(
-            'primop indexWord32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexInt64OffAddr_(self) -> None:
         self.fail(
             'primop indexInt64OffAddr# still lacks differential evidence; '
@@ -867,12 +819,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_indexWord64OffAddr_(self) -> None:
         self.fail(
             'primop indexWord64OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8OffAddrAsChar_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddrAsChar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -954,12 +900,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readCharOffAddr_(self) -> None:
-        self.fail(
-            'primop readCharOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readIntOffAddr_(self) -> None:
         self.fail(
             'primop readIntOffAddr# still lacks differential evidence; '
@@ -978,12 +918,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readFloatOffAddr_(self) -> None:
-        self.fail(
-            'primop readFloatOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readDoubleOffAddr_(self) -> None:
         self.fail(
             'primop readDoubleOffAddr# still lacks differential evidence; '
@@ -993,12 +927,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_readStablePtrOffAddr_(self) -> None:
         self.fail(
             'primop readStablePtrOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readInt8OffAddr_(self) -> None:
-        self.fail(
-            'primop readInt8OffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1014,18 +942,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readInt32OffAddr_(self) -> None:
-        self.fail(
-            'primop readInt32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord32OffAddr_(self) -> None:
-        self.fail(
-            'primop readWord32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readInt64OffAddr_(self) -> None:
         self.fail(
             'primop readInt64OffAddr# still lacks differential evidence; '
@@ -1035,12 +951,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_readWord64OffAddr_(self) -> None:
         self.fail(
             'primop readWord64OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8OffAddrAsChar_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddrAsChar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1122,12 +1032,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeCharOffAddr_(self) -> None:
-        self.fail(
-            'primop writeCharOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeIntOffAddr_(self) -> None:
         self.fail(
             'primop writeIntOffAddr# still lacks differential evidence; '
@@ -1146,12 +1050,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeFloatOffAddr_(self) -> None:
-        self.fail(
-            'primop writeFloatOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeDoubleOffAddr_(self) -> None:
         self.fail(
             'primop writeDoubleOffAddr# still lacks differential evidence; '
@@ -1161,12 +1059,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeStablePtrOffAddr_(self) -> None:
         self.fail(
             'primop writeStablePtrOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeInt8OffAddr_(self) -> None:
-        self.fail(
-            'primop writeInt8OffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1182,18 +1074,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeInt32OffAddr_(self) -> None:
-        self.fail(
-            'primop writeInt32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord32OffAddr_(self) -> None:
-        self.fail(
-            'primop writeWord32OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeInt64OffAddr_(self) -> None:
         self.fail(
             'primop writeInt64OffAddr# still lacks differential evidence; '
@@ -1203,12 +1083,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeWord64OffAddr_(self) -> None:
         self.fail(
             'primop writeWord64OffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddrAsChar_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddrAsChar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

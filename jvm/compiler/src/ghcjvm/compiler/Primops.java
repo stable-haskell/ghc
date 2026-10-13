@@ -763,6 +763,13 @@ public final class Primops {
     // Pure and native addresses remain refused there. Lives under the
     // current hand block per D13.
     registerIndexCharOffAddrFamily();
+    // OFFADDR 18-op OffAddr read/write/index slice (Goal 0024 P3, C3
+    // GO/GO-R): 8-bit rows over Addr.readInt8Off/writeInt8Off (byte
+    // offset) and 32-bit/Float rows over Addr.readWideCharOff/
+    // writeWideCharOff (element index, R-32); pure index emits the same
+    // load (F-P1); fail-closed bounds (F-B1). Emitters on
+    // OffAddrFamily. Lives under the current hand block per D13.
+    registerOffAddrFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1605,6 +1612,75 @@ public final class Primops {
     SPECS.put("indexCharOffAddr#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD),
         need(e, "indexCharOffAddr#")));
+  }
+
+  /**
+   * OFFADDR 18-op slice (Goal 0024 P3, C3 GO/GO-R): 8-bit rows delegate
+   * to {@link ghcjvm.rts.Addr#readInt8Off(long)}/{@code writeInt8Off}
+   * (byte offset, no scaling) with emitter-side sign/zero extension;
+   * 32-bit/Float rows delegate to {@link
+   * ghcjvm.rts.Addr#readWideCharOff(long)}/{@code writeWideCharOff}
+   * (element index scaled x4, R-32) with Int32 sign re-extension and
+   * bit-exact Float passthrough. Pure {@code index*} emits the same
+   * load (F-P1); bounds fail closed (F-B1). Ordinary emitters, no
+   * park, no control effect; emitters live on {@link OffAddrFamily}.
+   */
+  private static void registerOffAddrFamily() {
+    Map<String, Emitter> e = new OffAddrFamily().emitters();
+    SPECS.put("readInt8OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT8),
+        need(e, "readInt8OffAddr#")));
+    SPECS.put("writeInt8OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT8, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeInt8OffAddr#")));
+    SPECS.put("readCharOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readCharOffAddr#")));
+    SPECS.put("writeCharOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeCharOffAddr#")));
+    SPECS.put("readWord8OffAddrAsChar#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readWord8OffAddrAsChar#")));
+    SPECS.put("writeWord8OffAddrAsChar#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsChar#")));
+    SPECS.put("readInt32OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32),
+        need(e, "readInt32OffAddr#")));
+    SPECS.put("readWord32OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32),
+        need(e, "readWord32OffAddr#")));
+    SPECS.put("writeInt32OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeInt32OffAddr#")));
+    SPECS.put("writeWord32OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord32OffAddr#")));
+    SPECS.put("readFloatOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT),
+        need(e, "readFloatOffAddr#")));
+    SPECS.put("writeFloatOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeFloatOffAddr#")));
+    SPECS.put("indexInt8OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT8),
+        need(e, "indexInt8OffAddr#")));
+    SPECS.put("indexWord8OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD8),
+        need(e, "indexWord8OffAddr#")));
+    SPECS.put("indexWord8OffAddrAsChar#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD),
+        need(e, "indexWord8OffAddrAsChar#")));
+    SPECS.put("indexInt32OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT32),
+        need(e, "indexInt32OffAddr#")));
+    SPECS.put("indexWord32OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD32),
+        need(e, "indexWord32OffAddr#")));
+    SPECS.put("indexFloatOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.FLOAT),
+        need(e, "indexFloatOffAddr#")));
   }
 
   /**

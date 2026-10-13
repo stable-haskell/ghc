@@ -909,7 +909,15 @@ class SpecGenS2bTests(unittest.TestCase):
         # direct emit/verify/run + spec/admission gate, + three Goal-0024
         # ATOMIC names (atomicSwapMutVar#, atomicModifyMutVar2#,
         # atomicModifyMutVar_#) via MutVarAtomicEmitCheck direct emit/verify/
-        # run + spec/admission gate).
+        # run + spec/admission gate, + eighteen Goal-0024 OFFADDR names
+        # (readInt8OffAddr#, writeInt8OffAddr#, readCharOffAddr#,
+        # writeCharOffAddr#, readWord8OffAddrAsChar#,
+        # writeWord8OffAddrAsChar#, readInt32OffAddr#,
+        # readWord32OffAddr#, writeInt32OffAddr#, writeWord32OffAddr#,
+        # readFloatOffAddr#, writeFloatOffAddr#, indexInt8OffAddr#,
+        # indexWord8OffAddr#, indexWord8OffAddrAsChar#,
+        # indexInt32OffAddr#, indexWord32OffAddr#, indexFloatOffAddr#)
+        # via OffAddrCheck direct emit/verify/run + spec/admission gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -955,7 +963,18 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"timesWord2#", "mulIntMayOflo#"}
                          | {"shrinkSmallMutableArray#"}
                          | {"atomicSwapMutVar#", "atomicModifyMutVar2#",
-                            "atomicModifyMutVar_#"})
+                            "atomicModifyMutVar_#"}
+                         | {"readInt8OffAddr#", "writeInt8OffAddr#",
+                            "readCharOffAddr#", "writeCharOffAddr#",
+                            "readWord8OffAddrAsChar#",
+                            "writeWord8OffAddrAsChar#",
+                            "readInt32OffAddr#", "readWord32OffAddr#",
+                            "writeInt32OffAddr#", "writeWord32OffAddr#",
+                            "readFloatOffAddr#", "writeFloatOffAddr#",
+                            "indexInt8OffAddr#", "indexWord8OffAddr#",
+                            "indexWord8OffAddrAsChar#",
+                            "indexInt32OffAddr#", "indexWord32OffAddr#",
+                            "indexFloatOffAddr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

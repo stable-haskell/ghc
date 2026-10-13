@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 484. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 502. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -527,18 +527,18 @@ Rows: 765. Implemented: 484. CanFail: 112. can_fail_warning: 190. Target-defined
 | 518 | `indexIntOffAddr#` | `Addr#, Int#` | `Int#` | Y | — | CanFail | N | N | Addr# |
 | 519 | `indexWordOffAddr#` | `Addr#, Int#` | `Word#` | Y | — | CanFail | N | N | Addr# |
 | 520 | `indexAddrOffAddr#` | `Addr#, Int#` | `Addr#` | Y | — | CanFail | N | N | Addr# |
-| 521 | `indexFloatOffAddr#` | `Addr#, Int#` | `Float#` | Y | — | CanFail | N | N | Addr# |
+| 521 | `indexFloatOffAddr#` | `Addr#, Int#` | `Float#` | Y | — | CanFail | N | Y | Addr# |
 | 522 | `indexDoubleOffAddr#` | `Addr#, Int#` | `Double#` | Y | — | CanFail | N | N | Addr# |
 | 523 | `indexStablePtrOffAddr#` | `Addr#, Int#` | `StablePtr# a` | Y | — | CanFail | N | N | Addr# |
-| 524 | `indexInt8OffAddr#` | `Addr#, Int#` | `Int8#` | Y | — | CanFail | N | N | Addr# |
-| 525 | `indexWord8OffAddr#` | `Addr#, Int#` | `Word8#` | Y | — | CanFail | N | N | Addr# |
+| 524 | `indexInt8OffAddr#` | `Addr#, Int#` | `Int8#` | Y | — | CanFail | N | Y | Addr# |
+| 525 | `indexWord8OffAddr#` | `Addr#, Int#` | `Word8#` | Y | — | CanFail | N | Y | Addr# |
 | 526 | `indexInt16OffAddr#` | `Addr#, Int#` | `Int16#` | Y | — | CanFail | N | N | Addr# |
 | 527 | `indexWord16OffAddr#` | `Addr#, Int#` | `Word16#` | Y | — | CanFail | N | N | Addr# |
-| 528 | `indexInt32OffAddr#` | `Addr#, Int#` | `Int32#` | Y | — | CanFail | N | N | Addr# |
-| 529 | `indexWord32OffAddr#` | `Addr#, Int#` | `Word32#` | Y | — | CanFail | N | N | Addr# |
+| 528 | `indexInt32OffAddr#` | `Addr#, Int#` | `Int32#` | Y | — | CanFail | N | Y | Addr# |
+| 529 | `indexWord32OffAddr#` | `Addr#, Int#` | `Word32#` | Y | — | CanFail | N | Y | Addr# |
 | 530 | `indexInt64OffAddr#` | `Addr#, Int#` | `Int64#` | Y | — | CanFail | N | N | Addr# |
 | 531 | `indexWord64OffAddr#` | `Addr#, Int#` | `Word64#` | Y | — | CanFail | N | N | Addr# |
-| 532 | `indexWord8OffAddrAsChar#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | N | Addr# |
+| 532 | `indexWord8OffAddrAsChar#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | Y | Addr# |
 | 533 | `indexWord8OffAddrAsWideChar#` | `Addr#, Int#` | `Char#` | Y | — | CanFail | N | N | Addr# |
 | 534 | `indexWord8OffAddrAsInt#` | `Addr#, Int#` | `Int#` | Y | — | CanFail | N | N | Addr# |
 | 535 | `indexWord8OffAddrAsWord#` | `Addr#, Int#` | `Word#` | Y | — | CanFail | N | N | Addr# |
@@ -552,23 +552,23 @@ Rows: 765. Implemented: 484. CanFail: 112. can_fail_warning: 190. Target-defined
 | 543 | `indexWord8OffAddrAsWord32#` | `Addr#, Int#` | `Word32#` | Y | — | CanFail | N | N | Addr# |
 | 544 | `indexWord8OffAddrAsInt64#` | `Addr#, Int#` | `Int64#` | Y | — | CanFail | N | N | Addr# |
 | 545 | `indexWord8OffAddrAsWord64#` | `Addr#, Int#` | `Word64#` | Y | — | CanFail | N | N | Addr# |
-| 546 | `readCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 546 | `readCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 548 | `readIntOffAddr#` | `Addr#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 549 | `readWordOffAddr#` | `Addr#, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 550 | `readAddrOffAddr#` | `Addr#, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 551 | `readFloatOffAddr#` | `Addr#, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 551 | `readFloatOffAddr#` | `Addr#, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 552 | `readDoubleOffAddr#` | `Addr#, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 553 | `readStablePtrOffAddr#` | `Addr#, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 554 | `readInt8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 554 | `readInt8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 555 | `readWord8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 556 | `readInt16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 557 | `readWord16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 558 | `readInt32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 559 | `readWord32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 558 | `readInt32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 559 | `readWord32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 560 | `readInt64OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 561 | `readWord64OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 562 | `readWord8OffAddrAsChar#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 562 | `readWord8OffAddrAsChar#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 563 | `readWord8OffAddrAsWideChar#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 564 | `readWord8OffAddrAsInt#` | `Addr#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 565 | `readWord8OffAddrAsWord#` | `Addr#, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
@@ -582,23 +582,23 @@ Rows: 765. Implemented: 484. CanFail: 112. can_fail_warning: 190. Target-defined
 | 573 | `readWord8OffAddrAsWord32#` | `Addr#, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 574 | `readWord8OffAddrAsInt64#` | `Addr#, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 575 | `readWord8OffAddrAsWord64#` | `Addr#, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 576 | `writeCharOffAddr#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 576 | `writeCharOffAddr#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 577 | `writeWideCharOffAddr#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 578 | `writeIntOffAddr#` | `Addr#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 579 | `writeWordOffAddr#` | `Addr#, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 580 | `writeAddrOffAddr#` | `Addr#, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 581 | `writeFloatOffAddr#` | `Addr#, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 581 | `writeFloatOffAddr#` | `Addr#, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 582 | `writeDoubleOffAddr#` | `Addr#, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 583 | `writeStablePtrOffAddr#` | `Addr#, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 584 | `writeInt8OffAddr#` | `Addr#, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 584 | `writeInt8OffAddr#` | `Addr#, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 585 | `writeWord8OffAddr#` | `Addr#, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 586 | `writeInt16OffAddr#` | `Addr#, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 587 | `writeWord16OffAddr#` | `Addr#, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 588 | `writeInt32OffAddr#` | `Addr#, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 589 | `writeWord32OffAddr#` | `Addr#, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 588 | `writeInt32OffAddr#` | `Addr#, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 589 | `writeWord32OffAddr#` | `Addr#, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 590 | `writeInt64OffAddr#` | `Addr#, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 591 | `writeWord64OffAddr#` | `Addr#, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 592 | `writeWord8OffAddrAsChar#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 592 | `writeWord8OffAddrAsChar#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 593 | `writeWord8OffAddrAsWideChar#` | `Addr#, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 594 | `writeWord8OffAddrAsInt#` | `Addr#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 595 | `writeWord8OffAddrAsWord#` | `Addr#, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
