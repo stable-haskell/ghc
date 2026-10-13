@@ -2760,13 +2760,11 @@ public final class CompilerAbiCheck {
       Info control = new Linker(jarFiles).link("FAct", "control", 1, List.of("int"), List.of("int"));
       Fiber f = runIntEntry(control, 5, "CF-1 probe control");
       check("CF-1 probe: control runs act void# to 42", f.w[0] == 42, "w0=" + f.w[0]);
-      check("CF-1 probe: mixed void generic apply is refused with the void-arity reason",
-          manifest.contains("\"name\":\"u\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
-              && manifest.contains("is not lowered (void arity, ADR pending)"),
+      check("CF-1 probe: mixed void generic apply migrates u to admitted (S6 exact REF+VOID)",
+          manifest.contains("\"name\":\"u\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
           manifest);
-      checkLinkRefused(jarFiles, "FAct", "u", 2,
-          List.of("lifted", "lifted"), List.of("lifted"),
-          "is not lowered (void arity, ADR pending)", "CF-1 probe: u link is refused");
+      Info uLink = new Linker(jarFiles).link("FAct", "u", 2, List.of("lifted", "lifted"), List.of("lifted"));
+      check("CF-1 probe: u links", uLink != null, "");
     } catch (Throwable t) {
       check("CF-1 probe: typed void-application probe", false, t.toString());
     }

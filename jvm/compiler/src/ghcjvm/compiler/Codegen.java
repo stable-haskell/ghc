@@ -1848,6 +1848,46 @@ final class Codegen {
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
     }
     if (passing.size() != args.size()) {
+      // S6 (ka6 collectExceptionAnnotation1): exact unknown REF+VOID —
+      // two actuals [nonzero ref, zero-width] — lowers through the
+      // marker-only void frame under Apply.applyRef: return frame first
+      // (tail no-op), reserve(0,1) + voidFrame, then applyRef of the ref
+      // actual; the void frame applies the void step to the result. The
+      // void frame sits below any REF frame Apply adds for a thunk and
+      // above the saved continuation. Formal-2 REF+VOID legitimately
+      // returns INT, so there is no immediate-result guard. Every other
+      // mixed shape (VOID+REF, WORD+VOID, extra/lone VOID) keeps the
+      // owned refusal, as do known-local oversaturation (never routed
+      // here) and the default pushApplyFrames path.
+      if (args.size() == 2 && target.ref()
+          && !zeroWidthArg(args.get(0), m) && zeroWidthArg(args.get(1), m)) {
+        // Width first (S4 order): a zero-width local takes no slot, so
+        // argVal must only run on the proven nonzero first actual.
+        Val first = argVal(args.get(0), m);
+        if (first.ref()) {
+          pushReturnFrameIfNeeded(k, m);
+          CodeBuilder cb = m.cb;
+          cb.aload(1);
+          cb.ldc(0);
+          cb.ldc(1);
+          cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+          Label vok = cb.newLabel();
+          cb.ifne(vok);
+          cb.aload(1);
+          cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+          cb.ireturn();
+          cb.labelBinding(vok);
+          cb.aload(1);
+          cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+          cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+          cb.aload(1);
+          load(target, cb);
+          load(first, cb);
+          cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+          cb.ireturn();
+          return;
+        }
+      }
       // A mixed application still owes the void argument its "apply now"
       // step; omitting it would return the unentered function (CF-1).
       throw owned(new Failure(

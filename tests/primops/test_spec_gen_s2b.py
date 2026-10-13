@@ -738,9 +738,17 @@ class SpecGenS2bTests(unittest.TestCase):
         # names, evidenced by WordArithmeticCheck emit/verify/run, + four
         # Goal-0024 float-conversions names, evidenced by
         # FloatingConversionsCheck, + two Goal-0024 pdep/pext names,
-        # evidenced by PdepPextCheck). Old-row hashes keep the exact
-        # check below; new-emitter behavior is evidenced separately by
-        # their emitrun tests, never by regenerating this golden.
+        # evidenced by PdepPextCheck, + 36 already-accepted S1/S2 and
+        # bitReverse8/16/32 names per Root accounting 2026-10-13, each
+        # carrying retained native/JVM evidence: 8 FMA via
+        # FloatingPointOpsCheck + FloatingNegativeFmaCheck, 3 Int
+        # carry/wide via IntegerArithmeticCheck + IntegerWideCheck,
+        # 6 sized quotRem 8/16/32 via IntegerArithmeticCheck +
+        # IntegerWideCheck, 19 Word bits via WordBitOpsCheck +
+        # WordBitNarrowCheck + WordBitReverseCheck). Old-row hashes keep
+        # the exact check below; new-emitter behavior is evidenced
+        # separately by their emitrun tests, never by regenerating this
+        # golden.
         self.assertEqual(set(self.live_emitters),
                          set(self.golden["emitters"])
                          | {"indexCharOffAddr#", "mutableByteArrayContents#",
@@ -749,7 +757,20 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"addWordC#", "subWordC#", "plusWord2#"}
                          | {"sqrtFloat#", "float2Int#", "float2Double#",
                             "double2Float#"}
-                         | {"pdep#", "pext#"})
+                         | {"pdep#", "pext#"}
+                         | {"fmaddFloat#", "fmsubFloat#", "fnmaddFloat#",
+                            "fnmsubFloat#", "fmaddDouble#", "fmsubDouble#",
+                            "fnmaddDouble#", "fnmsubDouble#"}
+                         | {"addIntC#", "subIntC#", "timesInt2#"}
+                         | {"quotRemInt8#", "quotRemWord8#", "quotRemInt16#",
+                            "quotRemWord16#", "quotRemInt32#",
+                            "quotRemWord32#"}
+                         | {"clz#", "clz8#", "clz16#", "clz32#",
+                            "ctz#", "ctz8#", "ctz16#", "ctz32#",
+                            "popCnt#", "popCnt8#", "popCnt16#", "popCnt32#",
+                            "byteSwap#", "byteSwap16#", "byteSwap32#",
+                            "bitReverse#", "bitReverse8#", "bitReverse16#",
+                            "bitReverse32#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -757,10 +778,32 @@ class SpecGenS2bTests(unittest.TestCase):
     def test_fixture_compiles_match_golden(self) -> None:
         # Reviewed oracle change (mechanical): the Goal-0024 single-void
         # surplus admission migrates failclosed/ZUser g refused->function,
-        # so its class/link rows pin the newly lowered bytes. All other
-        # fixture rows keep their S2b bytes; the migration itself is
-        # evidenced by KnownOversatVoidCheck (66) + CompilerAbiCheck FC-5.
-        check_compiles(self.golden["fixtures"], self.live_fixtures)
+        # so its class/link rows pin the newly lowered bytes. The S6
+        # unknown REF+VOID admission likewise migrates failclosed/FAct u
+        # refused->function. All other fixture rows keep their S2b bytes;
+        # the migrations are evidenced by KnownOversatVoidCheck (S5: 66,
+        # S6: 108) + CompilerAbiCheck FC-5/CF-1.
+        # Root accounting 2026-10-13: the scan also sees exactly the nine
+        # post-freeze MD5 foreign-fixture docs, admitted through the
+        # dedicated MD5 admission path (docs/adr/0015-allowlist-v4.json +
+        # CompilerAbiCheck v4 rows + FingerprintMd5Check), never through
+        # this golden. The original bound fixture set compares unchanged
+        # above; the new set is an exact explicit allowlist, not a
+        # dynamic ignore — any tenth new doc still fails.
+        live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
+        self.assertEqual(live_only, {
+            "md5-foreign/Md5ForeignArity.jstg.json",
+            "md5-foreign/Md5ForeignBogus.jstg.json",
+            "md5-foreign/Md5ForeignCapi.jstg.json",
+            "md5-foreign/Md5ForeignDynamic.jstg.json",
+            "md5-foreign/Md5ForeignLenRep.jstg.json",
+            "md5-foreign/Md5ForeignNonFunction.jstg.json",
+            "md5-foreign/Md5ForeignOk.jstg.json",
+            "md5-foreign/Md5ForeignResult.jstg.json",
+            "md5-foreign/Md5ForeignSafe.jstg.json"})
+        old_live = {n: v for n, v in self.live_fixtures.items()
+                    if n in self.golden["fixtures"]}
+        check_compiles(self.golden["fixtures"], old_live)
 
     def test_generated_corpus_compiles_match_golden(self) -> None:
         check_compiles(self.golden["generated"], self.live_generated)

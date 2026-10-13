@@ -464,8 +464,8 @@
     },
     "failclosed/FAct.jstg.json": {
       "entries": {
-        "hs/main/FAct.class": "2a1d66f936946a054ed8db98c240bbd1c0f50a96e6862f08240792662bd011ad",
-        "hs/main/FAct.link.json": "97bca98ddcf0e289fab5f88088b9610bec50e7910219038b2a7fb3070214d5bd"
+        "hs/main/FAct.class": "2c83decf81900700c18f6bda1668f805b19ac3c26d913c28822323f8fee3b02d",
+        "hs/main/FAct.link.json": "ad535891dba15f925f02359d216908a781f917772759585c49ddea16a96ca62b"
       }
     },
     "failclosed/FCallee.jstg.json": {
