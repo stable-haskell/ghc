@@ -1957,11 +1957,19 @@ dispatched (MutVar.java nested-only + MutVarAtomicCheck + single-threaded
 fixtures per proposed cases 1-6); coordinator retains MutVarFamily/Specs/
 Admission/table/s2b/swap/Hello wiring. Cases 7-8 (concurrency/deep-chain)
 stay coordinator/Root scope.
-Slots: shrinkSmallMutableArray# author dispatched (native-contract-first,
-may reuse HsArray.shrink; unblocks corpus shrink arm + entry arms 53-58);
-R4 WIDE-MUL READY queued for wiring; FP-exp complete=false (4 edge-policy
-rows need a freeze decision; code unchanged, staged). Counts use exact
-language: 478 registered names; missing external names and unimplemented
+Slots: shrinkSmallMutableArray# DELIVERED, pending integrator review;
+atomic-helper author running; FP-exp complete=false (4 edge-policy rows
+need a freeze decision; code unchanged, staged). Counts use exact
+language: 480 registered names; missing external names and unimplemented
 rows (incl 30 unexpanded SIMD templates) reported separately, never as
 compatibility.
+R4 WIDE-MUL integrated (2 ops, 478->480): transfer delta + coordinator
+Specs/regen; WideMulCheck incl registered gate + adjacent rows;
+check_primops PASS; s2b 9/9; A1 30/30; native O0==O1 44316c24c4ac973e
+(24 lines); entry arms 36/36 == corpus; JVM link-check + --haskell
+wrapper diff identical both levels (OUTROOTs /tmp/widemul-diff-own,
+/tmp/widemul-jvm-own; jstg2-validate + sandbox owed environmentally).
+Link check needs unary entry (WideMulEntry added); -O0 keeps
+ghc-internal dictionaries that -O1 folds (maxBound finding, unboxed
+literals used; startup-hello scope). Reg manifest widemul.json proven.
 UNCHANGED: criteria, oracles. No push.
