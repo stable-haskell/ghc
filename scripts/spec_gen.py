@@ -252,6 +252,11 @@ def table_rep_to_lane(rep: str) -> str:
         # WPs reuse it unchanged. (EQ-4: supersedes the pre-S2b
         # provisional entry that parked Addr# in _WORD_LANES.)
         return "ADDR"
+    if r.startswith("StablePtr#"):
+        # StablePtr# is a reference lane on the ADDR carrier
+        # (StableTable.StablePtr objects, Goal 0024 S1-CARRIER binding),
+        # not an UNLIFTED carrier head: make/deRef/eq lane it as ADDR.
+        return "ADDR"
     if r in _WORD_LANES:
         return _WORD_LANES[r]
     head = r.split()[0].split("(")[0]

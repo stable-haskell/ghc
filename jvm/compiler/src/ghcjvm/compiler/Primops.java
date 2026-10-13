@@ -244,6 +244,7 @@ public final class Primops {
       case "makeStableName#" -> i == 0; // a_levpoly
       case "stableNameToInt#" -> false; // concrete StableName#
       case "touch#" -> i == 0; // a_levpoly
+      case "makeStablePtr#" -> i == 0; // a_levpoly payload, never entered
       case "mkWeak#", "mkWeakNoFinalizer#" -> i == 0 || i == 1; // k/v levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
       case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
@@ -285,6 +286,7 @@ public final class Primops {
       // admission checks non-void only; caller/callee consistency still
       // refuses wrong-lane consumers). This corrects C6 §5's no-poly line.
       case "clearCCS#" -> i == 1;
+      case "deRefStablePtr#" -> i == 1; // a_levpoly payload, never entered
       default -> false;
     };
   }
@@ -806,6 +808,9 @@ public final class Primops {
     // ByteArrayOps entries (single-witness CAS, volatile R/W, fetch
     // add/sub/and/or/xor). Ordinary emitters, no handlers.
     registerByteArrayAtomicFamily();
+    // STABLEPTR trio (Goal 0024 S1): StableTable-backed carriers on the
+    // ADDR lane; levpoly payload positions via argRepPoly/resultRepPoly.
+    registerStablePtrFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1977,5 +1982,24 @@ public final class Primops {
     SPECS.put("fetchXorIntArray#", new Spec(4, 2,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
         List.of(Rep.VOID, Rep.INT), need(e, "fetchXorIntArray#")));
+  }
+
+  /**
+   * Goal 0024 S1 stable pointers: carriers ride the ADDR lane
+   * (StableTable.StablePtr objects); payload positions are levpoly
+   * (representative LIFTED plus argRepPoly/resultRepPoly). Ordinary
+   * emitters on {@code StablePtrFamily}; no handlers, no control
+   * effects, no parks. Casts/native transport stay refused (F-S2).
+   */
+  private static void registerStablePtrFamily() {
+    Map<String, Emitter> e = new StablePtrFamily().emitters();
+    SPECS.put("makeStablePtr#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "makeStablePtr#")));
+    SPECS.put("deRefStablePtr#", new Spec(2, 2,
+        List.of(Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "deRefStablePtr#")));
+    SPECS.put("eqStablePtr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.ADDR), List.of(Rep.INT), need(e, "eqStablePtr#")));
   }
 }

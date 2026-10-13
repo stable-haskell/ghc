@@ -171,9 +171,6 @@ UNIMPLEMENTED = [
     "threadLabel#",
     "threadStatus#",
     "listThreads#",
-    "makeStablePtr#",
-    "deRefStablePtr#",
-    "eqStablePtr#",
     "compactNew#",
     "compactResize#",
     "compactContains#",
@@ -238,7 +235,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 221)
+        self.assertEqual(len(UNIMPLEMENTED), 218)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -1191,24 +1188,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_listThreads_(self) -> None:
         self.fail(
             'primop listThreads# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_makeStablePtr_(self) -> None:
-        self.fail(
-            'primop makeStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_deRefStablePtr_(self) -> None:
-        self.fail(
-            'primop deRefStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_eqStablePtr_(self) -> None:
-        self.fail(
-            'primop eqStablePtr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

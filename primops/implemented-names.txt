@@ -80,6 +80,7 @@ ctz64#
 ctz8#
 dataToTagLarge#
 dataToTagSmall#
+deRefStablePtr#
 deRefWeak#
 decodeDouble_2Int#
 decodeDouble_Int64#
@@ -95,6 +96,7 @@ eqInt16#
 eqInt32#
 eqInt64#
 eqInt8#
+eqStablePtr#
 eqWord#
 eqWord16#
 eqWord32#
@@ -230,6 +232,7 @@ ltWord32#
 ltWord64#
 ltWord8#
 makeStableName#
+makeStablePtr#
 maskAsyncExceptions#
 maskUninterruptible#
 minusAddr#

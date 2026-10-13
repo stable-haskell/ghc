@@ -173,9 +173,6 @@ public final class RefusingPrimopRts {
     s.add("threadLabel#");
     s.add("threadStatus#");
     s.add("listThreads#");
-    s.add("makeStablePtr#");
-    s.add("deRefStablePtr#");
-    s.add("eqStablePtr#");
     s.add("compactNew#");
     s.add("compactResize#");
     s.add("compactContains#");
