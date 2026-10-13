@@ -120,7 +120,9 @@ public final class MutVar {
 
     @Override
     public int run(int label, Fiber f) {
-      return Apply.applyRef(f, f.r[0], f.r[1]);
+      Object function = f.takeR(0);
+      Object old = f.takeR(1);
+      return Apply.applyRef(f, function, old);
     }
 
     @Override

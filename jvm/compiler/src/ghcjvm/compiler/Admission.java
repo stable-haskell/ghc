@@ -635,10 +635,11 @@ public final class Admission {
               // weak sites; the generic Spec/poly checks below accept every
               // boxed shape admitted here.
               weakBoxedShape(op);
-              // W2-ATOMIC: swap's levpoly value/old travel the reference
-              // lane as raw Objects; narrow the generic poly acceptance to
-              // reference lanes (unboxed lanes would misread a long slot).
+              // W2-ATOMIC: swap's levpoly value/old narrow to exact
+              // boxed (LIFTED/UNLIFTED); modify's a/c results narrow to
+              // lifted. Both run before the generic poly acceptance.
               atomicSwapShape(op);
+              atomicModifyShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               if (op.resultReps().size() != spec.resultSlots()) {
@@ -1120,9 +1121,11 @@ public final class Admission {
 
     /**
      * W2-ATOMIC: {@code atomicSwapMutVar#} value (arg 1) and old (doc
-     * result 0) must travel the reference lane: the emitter moves raw
-     * {@code Object}s, so unboxed lanes are refused. Only narrows full
-     * shapes; the generic checks report wrong sizes.
+     * result 0) are pinned {@code a_levpoly} (BOXED levity): exactly
+     * LIFTED or UNLIFTED. The emitter moves raw {@code Object}s, so
+     * unboxed lanes refuse; ADDR is not BoxedRep and refuses too
+     * (weakBoxedShape precedent). Only narrows full shapes; the
+     * generic checks report wrong sizes.
      */
     void atomicSwapShape(OpE op) throws Refusal {
       if (!"atomicSwapMutVar#".equals(op.op().name())) {
@@ -1132,15 +1135,45 @@ public final class Admission {
       if (have == null) {
         refuse("primop atomicSwapMutVar# argument 1 (value) has unknown representation");
       }
-      if (have.size() != 1 || !have.get(0).isRef()) {
-        refuse("primop atomicSwapMutVar# argument 1 (value) expects a reference lane, got "
-            + repNames(have));
+      if (have.size() != 1 || !isBoxed(have.get(0))) {
+        refuse("primop atomicSwapMutVar# argument 1 (value) expects a lifted or unlifted (boxed)"
+            + " value, got " + repNames(have));
       }
       if (op.resultReps().size() == 1) {
         Rep old = op.resultReps().get(0);
-        if (!old.isRef()) {
-          refuse("primop atomicSwapMutVar# result 0 (old) expects a reference lane, got "
-              + old.name());
+        if (!isBoxed(old)) {
+          refuse("primop atomicSwapMutVar# result 0 (old) expects a lifted or unlifted (boxed)"
+              + " value, got " + old.name());
+        }
+      }
+    }
+
+    /** BOXED levity: LIFTED or UNLIFTED, never AddrRep or a word/float lane. */
+    static boolean isBoxed(Rep rep) {
+      return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED;
+    }
+
+    /**
+     * W2-ATOMIC: {@code atomicModifyMutVar2#} / {@code atomicModifyMutVar_#}
+     * results (doc positions 0/1 = Spec results 1/2, the a/c witness) are
+     * pinned lifted ({@code a}/{@code c :: Type}): exactly LIFTED. The
+     * generic resultRepPoly acceptance below stays as-is (A1/generator
+     * declaration bits); this narrowing rejects non-lifted physical
+     * declarations first, since lowering stores references. Only narrows
+     * full shapes; the generic checks report wrong sizes.
+     */
+    void atomicModifyShape(OpE op) throws Refusal {
+      String name = op.op().name();
+      if (!"atomicModifyMutVar2#".equals(name) && !"atomicModifyMutVar_#".equals(name)) {
+        return;
+      }
+      if (op.resultReps().size() == 2) {
+        for (int j = 0; j < 2; j++) {
+          Rep have = op.resultReps().get(j);
+          if (have.kind() != Rep.Kind.LIFTED) {
+            refuse("primop " + name + " result " + (j + 1) + " expects a lifted value, got "
+                + have.name());
+          }
         }
       }
     }

@@ -205,6 +205,13 @@ public final class MutVarAtomicEmitCheck {
     require(admit("atomicSwapMutVar#",
         List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.INT)).refusal() != null,
         "swap INT result admitted");
+    // Swap narrowing is exact boxed (LIFTED/UNLIFTED): ADDR is not BoxedRep.
+    require(admit("atomicSwapMutVar#",
+        List.of(Rep.UNLIFTED, Rep.ADDR, Rep.VOID), List.of(Rep.LIFTED)).refusal() != null,
+        "swap ADDR value admitted");
+    require(admit("atomicSwapMutVar#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.ADDR)).refusal() != null,
+        "swap ADDR result admitted");
     require(admit("atomicModifyMutVar2#",
         List.of(Rep.UNLIFTED, Rep.LIFTED), List.of(Rep.LIFTED, Rep.LIFTED)).refusal() != null,
         "modify2 short arity admitted");
@@ -224,6 +231,31 @@ public final class MutVarAtomicEmitCheck {
         List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
         List.of(Rep.LIFTED, Rep.LIFTED)).refusal() == null,
         "modify_ positive refused");
+    // Modify results are source-lifted (a/c :: Type): non-LIFTED refuses.
+    require(admit("atomicModifyMutVar2#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.INT, Rep.INT)).refusal() != null,
+        "modify2 INT/INT results admitted");
+    require(admit("atomicModifyMutVar2#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.LIFTED, Rep.INT)).refusal() != null,
+        "modify2 LIFTED/INT results admitted");
+    require(admit("atomicModifyMutVar2#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.INT, Rep.LIFTED)).refusal() != null,
+        "modify2 INT/LIFTED results admitted");
+    require(admit("atomicModifyMutVar2#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.UNLIFTED, Rep.LIFTED)).refusal() != null,
+        "modify2 UNLIFTED/LIFTED results admitted");
+    require(admit("atomicModifyMutVar_#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.INT, Rep.INT)).refusal() != null,
+        "modify_ INT/INT results admitted");
+    require(admit("atomicModifyMutVar_#",
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.ADDR, Rep.ADDR)).refusal() != null,
+        "modify_ ADDR/ADDR results admitted");
     System.out.println("ok atomic Spec shapes and admission");
   }
 

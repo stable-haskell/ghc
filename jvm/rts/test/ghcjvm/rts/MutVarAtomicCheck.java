@@ -12,11 +12,8 @@ import java.util.List;
  * with no {@link Fiber} — allocate/install only per the frozen seam. Every force/evaluation runs
  * through {@link Dispatcher} on a bare fiber under a {@link Stop} frame (the existing bare-fiber
  * seam). Checked fibers ({@code checking=true}) prove live extent, including the selector
- * continuation's {@code r[1+]} clearing at the UPDATE boundary. The thunk-function apply path
- * runs unchecked: {@code AtomicApply} passes {@code f.r[1]} through to {@link Apply#applyRef} per
- * the frozen seam, so entering a thunk function leaves the argument live in {@code r[1]}, which
- * checking mode reports as stale (pre-existing ENTER convention; a non-semantic root —
- * production fibers are unchecked, see {@link Scheduler#newFiber}).
+ * continuation's {@code r[1+]} clearing at the UPDATE boundary. Thunk-function applications and
+ * under-saturated applications also run on checked fibers to enforce the reference live extent.
  */
 public final class MutVarAtomicCheck {
   private MutVarAtomicCheck() {}
@@ -43,6 +40,8 @@ public final class MutVarAtomicCheck {
     modify2InstallShape();
     raisingNeverForcedByInstall();
     applyRaisePropagatesAndShares();
+    thunkFunctionToPapUndersaturates();
+    functionPapUndersaturates();
     selectorFieldPair();
     selectorFieldSolo();
     selectorFieldConN();
@@ -127,7 +126,7 @@ public final class MutVarAtomicCheck {
   }
 
   private static void applyRaisePropagatesAndShares() {
-    // Unchecked fiber: documented harness boundary for the thunk-function apply path.
+    // Checked fibers prove the apply path clears the consumed function and old references.
     Con ten = iHash(10);
     MutVar mv = new MutVar(ten);
     CountingRaiser body = new CountingRaiser();
@@ -135,7 +134,7 @@ public final class MutVarAtomicCheck {
     Object[] res = MutVar.modify2(mv, fn);
     Thunk z = (Thunk) res[1];
     Thunk y = (Thunk) mv.read();
-    Fiber f = bareFiber(false);
+    Fiber f = bareFiber(true);
     f.pushInfo(Stop.frame(0, 0));
     RecordingHandler h = new RecordingHandler();
     if (!CatchFrame.push(f, h.self(), Abi.UNMASKED)) {
@@ -149,7 +148,7 @@ public final class MutVarAtomicCheck {
             && z.stateAcquire() == Thunk.INDIRECTION,
         "st=" + st + " count=" + body.count + " zstate=" + z.stateAcquire()
             + " fault=" + f.faultMessage());
-    Fiber g = bareFiber(false);
+    Fiber g = bareFiber(true);
     g.pushInfo(Stop.frame(0, 0));
     RecordingHandler h2 = new RecordingHandler();
     if (!CatchFrame.push(g, h2.self(), Abi.UNMASKED)) {
@@ -163,6 +162,40 @@ public final class MutVarAtomicCheck {
             && y.stateAcquire() == Thunk.INDIRECTION,
         "st=" + st2 + " count=" + body.count + " ystate=" + y.stateAcquire()
             + " fault=" + g.faultMessage());
+  }
+
+  private static void thunkFunctionToPapUndersaturates() {
+    Con ten = iHash(10);
+    MutVar mv = new MutVar(ten);
+    Thunk fn = new Thunk(new FunctionReturningPap().entry());
+    Object[] res = MutVar.modify(mv, fn);
+    Thunk z = (Thunk) res[1];
+    Fiber f = forceChecked(z);
+    if (f == null) {
+      return;
+    }
+    check("thunk-function: forcing to a 2-argument PAP then applying old returns a 1-argument PAP",
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.words.length == 0
+            && p.refs.length == 1 && p.refs[0] == ten,
+        "r0=" + f.r[0]);
+    check("thunk-function: the target thunk was evaluated once",
+        fn.stateAcquire() == Thunk.INDIRECTION,
+        "fnstate=" + fn.stateAcquire());
+  }
+
+  private static void functionPapUndersaturates() {
+    Con ten = iHash(10);
+    MutVar mv = new MutVar(ten);
+    Pap fn = Pap.ofFunction(new TwoArgFn().entry());
+    Object[] res = MutVar.modify(mv, fn);
+    Fiber f = forceChecked(res[1]);
+    if (f == null) {
+      return;
+    }
+    check("function-value: _# application returns an under-saturated PAP",
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.words.length == 0
+            && p.refs.length == 1 && p.refs[0] == ten,
+        "r0=" + f.r[0]);
   }
 
   // ---------------------------------------------------------- selector cases
@@ -347,6 +380,44 @@ public final class MutVarAtomicCheck {
         firstPayload = payload;
       }
       return f.raise(new HsException(HsException.USER, payload));
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class FunctionReturningPap extends Code {
+    private final Info self = Info.thunk(this, 0, "function-returning-pap");
+    private final Pap result = Pap.ofFunction(new TwoArgFn().entry());
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = result;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class TwoArgFn extends Code {
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "two-arg-fn", 0, 2, 2, 0, 0);
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("two-argument function should remain under-saturated");
     }
 
     @Override
