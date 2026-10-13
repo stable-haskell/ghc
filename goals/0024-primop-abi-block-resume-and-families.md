@@ -1737,4 +1737,34 @@ unchanged, empty records on budget abort) and scan-work budget gates
 (null-HsArray/Code-field/Object[] loops). Focused red-green only; no
 successful-suite repeat on unchanged inputs. One heavy resumed for
 coordinator WeakHandler/Specs/TRACE/BLOCK + real Haskell weak/Hello.
+R3-delta review read + hash-verified (SHA32464f9e, 9600B): R1a
+commit-loop defect == B-r4 order (B-r4 queued sharpening: bill nulls/
+absent edges too, sparse-array + safe-leaf probes; exemption rework
+FORBIDDEN this round, coordinator owns diagnosis first); R2/Con +
+hop/select retained; R3 quartet judged name/type-only heuristic.
+Coordinator provenance diagnosis (source-read, no edits): Codegen
+emits PUBLIC|FINAL direct-Code subclass (Code declares zero instance
+fields) with EXACTLY 4 declared PRIVATE|FINAL instance fields
+(infos/imports/cons Info[], statics Object[]; no other withField in
+emitter; sharded path adds methods only) + public ctor
+(Info[],Object[],Info[]) that stores params and builds infos via
+Info.block[WithFormal](this,...) so every infos entry .code == the
+instance; Linker instantiates via that exact ctor (Linker:614),
+registers instance + importTables + plan statics/constructors BY
+IDENTITY, fills intra-SCC/CAF slots pre-Fiber on the linking thread;
+imports entries are other registered instances' infos or null, cons
+entries are code==null CONSTRUCTOR descriptors. Exact recognition
+available: structural (direct-Code-superclass + final + declared
+fields exactly the 4 w/ modifiers) AND registry-backed (instance
+registered, field arrays == linker-issued identities, infos entries
+.code == self, imports entries' .code registered-or-null, cons
+code==null/CONSTRUCTOR) AND contents-validated (no blind skip);
+statics stay untraced here, snapshot-rooted. Kills same-named,
+inherited/distributed, and nested-capturing-import evasions while
+preserving unknown-capture refusal. Implementation (mine, after B-r4
+integrates to avoid same-file collision): provenance source into
+runPass (identity consult only, confers no liveness), handwritten
+fixtures replaced/augmented by real emitted+linked module positive.
+Qual-src fix author spawned (MutVar# rekey + opaque touch, C pattern,
+source-only, disjoint).
 UNCHANGED: criteria, oracles. No push.
