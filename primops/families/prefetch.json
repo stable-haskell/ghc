@@ -1,0 +1,87 @@
+{
+  "claims": {
+    "PrefetchAddrOp0": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchAddrOp1": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchAddrOp2": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchAddrOp3": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchByteArrayOp0": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchByteArrayOp1": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchByteArrayOp2": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchByteArrayOp3": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchMutableByteArrayOp0": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchMutableByteArrayOp1": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchMutableByteArrayOp2": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchMutableByteArrayOp3": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchValueOp0": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchValueOp1": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchValueOp2": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PrefetchValueOp3": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "prefetch",
+  "java_class": "PrefetchFamily",
+  "schema_version": 1
+}

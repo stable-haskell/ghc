@@ -247,6 +247,7 @@ public final class Primops {
       case "mkWeak#", "mkWeakNoFinalizer#" -> i == 0 || i == 1; // k/v levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
       case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
+      case "prefetchValue0#", "prefetchValue1#", "prefetchValue2#", "prefetchValue3#" -> i == 0; // a_levpoly, cf. touch#
       default -> false;
     };
   }
@@ -770,6 +771,10 @@ public final class Primops {
     // load (F-P1); fail-closed bounds (F-B1). Emitters on
     // OffAddrFamily. Lives under the current hand block per D13.
     registerOffAddrFamily();
+    // PREFETCH 16 cache-hint erasures (Goal 0024 P1, C2 READY): empty
+    // emitters on PrefetchFamily; ReadWriteEffect ordering is
+    // structural. Lives under the current hand block per D13.
+    registerPrefetchFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1699,6 +1704,65 @@ public final class Primops {
     SPECS.put("mutableByteArrayContents#", new Spec(1, 1,
         List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
         need(e, "mutableByteArrayContents#")));
+  }
+
+  /**
+   * PREFETCH 16 cache-hint erasures (Goal 0024 P1, C2 READY): non-faulting,
+   * non-forcing hints (PPC parity) lowered to empty emitters. No argument
+   * is read, nothing is ENTERed, nothing is dereferenced; the ordered
+   * application is the {@code ReadWriteEffect} barrier. Locality levels
+   * lower identically. Emitters live on {@link PrefetchFamily}.
+   */
+  private static void registerPrefetchFamily() {
+    Map<String, Emitter> e = new PrefetchFamily().emitters();
+    SPECS.put("prefetchByteArray0#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchByteArray0#")));
+    SPECS.put("prefetchByteArray1#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchByteArray1#")));
+    SPECS.put("prefetchByteArray2#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchByteArray2#")));
+    SPECS.put("prefetchByteArray3#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchByteArray3#")));
+    SPECS.put("prefetchMutableByteArray0#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchMutableByteArray0#")));
+    SPECS.put("prefetchMutableByteArray1#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchMutableByteArray1#")));
+    SPECS.put("prefetchMutableByteArray2#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchMutableByteArray2#")));
+    SPECS.put("prefetchMutableByteArray3#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchMutableByteArray3#")));
+    SPECS.put("prefetchAddr0#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchAddr0#")));
+    SPECS.put("prefetchAddr1#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchAddr1#")));
+    SPECS.put("prefetchAddr2#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchAddr2#")));
+    SPECS.put("prefetchAddr3#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchAddr3#")));
+    SPECS.put("prefetchValue0#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchValue0#")));
+    SPECS.put("prefetchValue1#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchValue1#")));
+    SPECS.put("prefetchValue2#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchValue2#")));
+    SPECS.put("prefetchValue3#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "prefetchValue3#")));
   }
 
   /**

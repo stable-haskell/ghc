@@ -261,22 +261,6 @@ public final class RefusingPrimopRts {
     s.add("shuffle#");
     s.add("min#");
     s.add("max#");
-    s.add("prefetchByteArray3#");
-    s.add("prefetchMutableByteArray3#");
-    s.add("prefetchAddr3#");
-    s.add("prefetchValue3#");
-    s.add("prefetchByteArray2#");
-    s.add("prefetchMutableByteArray2#");
-    s.add("prefetchAddr2#");
-    s.add("prefetchValue2#");
-    s.add("prefetchByteArray1#");
-    s.add("prefetchMutableByteArray1#");
-    s.add("prefetchAddr1#");
-    s.add("prefetchValue1#");
-    s.add("prefetchByteArray0#");
-    s.add("prefetchMutableByteArray0#");
-    s.add("prefetchAddr0#");
-    s.add("prefetchValue0#");
     REFUSED = Collections.unmodifiableSet(s);
   }
 

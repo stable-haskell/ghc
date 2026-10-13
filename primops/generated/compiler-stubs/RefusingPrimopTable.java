@@ -282,22 +282,6 @@ public final class RefusingPrimopTable {
     m.put("VecShuffleOp", new Row("VecShuffleOp", "shuffle#", new String[] {"VECTOR", "VECTOR", "INTVECTUPLE"}, new String[] {"VECTOR"}, false, "NoEffect", false));
     m.put("VecMinOp", new Row("VecMinOp", "min#", new String[] {"VECTOR", "VECTOR"}, new String[] {"VECTOR"}, false, "NoEffect", false));
     m.put("VecMaxOp", new Row("VecMaxOp", "max#", new String[] {"VECTOR", "VECTOR"}, new String[] {"VECTOR"}, false, "NoEffect", false));
-    m.put("PrefetchByteArrayOp3", new Row("PrefetchByteArrayOp3", "prefetchByteArray3#", new String[] {"ByteArray#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchMutableByteArrayOp3", new Row("PrefetchMutableByteArrayOp3", "prefetchMutableByteArray3#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchAddrOp3", new Row("PrefetchAddrOp3", "prefetchAddr3#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchValueOp3", new Row("PrefetchValueOp3", "prefetchValue3#", new String[] {"a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchByteArrayOp2", new Row("PrefetchByteArrayOp2", "prefetchByteArray2#", new String[] {"ByteArray#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchMutableByteArrayOp2", new Row("PrefetchMutableByteArrayOp2", "prefetchMutableByteArray2#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchAddrOp2", new Row("PrefetchAddrOp2", "prefetchAddr2#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchValueOp2", new Row("PrefetchValueOp2", "prefetchValue2#", new String[] {"a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchByteArrayOp1", new Row("PrefetchByteArrayOp1", "prefetchByteArray1#", new String[] {"ByteArray#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchMutableByteArrayOp1", new Row("PrefetchMutableByteArrayOp1", "prefetchMutableByteArray1#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchAddrOp1", new Row("PrefetchAddrOp1", "prefetchAddr1#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchValueOp1", new Row("PrefetchValueOp1", "prefetchValue1#", new String[] {"a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchByteArrayOp0", new Row("PrefetchByteArrayOp0", "prefetchByteArray0#", new String[] {"ByteArray#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchMutableByteArrayOp0", new Row("PrefetchMutableByteArrayOp0", "prefetchMutableByteArray0#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchAddrOp0", new Row("PrefetchAddrOp0", "prefetchAddr0#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("PrefetchValueOp0", new Row("PrefetchValueOp0", "prefetchValue0#", new String[] {"a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     BY_INTERNAL = Collections.unmodifiableMap(m);
   }
 

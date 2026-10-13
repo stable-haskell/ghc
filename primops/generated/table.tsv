@@ -748,19 +748,19 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 747	VecShuffleOp	shuffle#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","INTVECTUPLE"]	["VECTOR"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> INTVECTUPLE -> VECTOR
 748	VecMinOp	min#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
 749	VecMaxOp	max#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
-750	PrefetchByteArrayOp3	prefetchByteArray3#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
-751	PrefetchMutableByteArrayOp3	prefetchMutableByteArray3#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
-752	PrefetchAddrOp3	prefetchAddr3#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
-753	PrefetchValueOp3	prefetchValue3#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	a -> State# s -> State# s
-754	PrefetchByteArrayOp2	prefetchByteArray2#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
-755	PrefetchMutableByteArrayOp2	prefetchMutableByteArray2#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
-756	PrefetchAddrOp2	prefetchAddr2#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
-757	PrefetchValueOp2	prefetchValue2#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	a -> State# s -> State# s
-758	PrefetchByteArrayOp1	prefetchByteArray1#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
-759	PrefetchMutableByteArrayOp1	prefetchMutableByteArray1#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
-760	PrefetchAddrOp1	prefetchAddr1#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
-761	PrefetchValueOp1	prefetchValue1#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	a -> State# s -> State# s
-762	PrefetchByteArrayOp0	prefetchByteArray0#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
-763	PrefetchMutableByteArrayOp0	prefetchMutableByteArray0#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
-764	PrefetchAddrOp0	prefetchAddr0#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
-765	PrefetchValueOp0	prefetchValue0#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	false	[]	a -> State# s -> State# s
+750	PrefetchByteArrayOp3	prefetchByteArray3#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	ByteArray# -> Int# -> State# s -> State# s
+751	PrefetchMutableByteArrayOp3	prefetchMutableByteArray3#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+752	PrefetchAddrOp3	prefetchAddr3#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> State# s
+753	PrefetchValueOp3	prefetchValue3#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> State# s
+754	PrefetchByteArrayOp2	prefetchByteArray2#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	ByteArray# -> Int# -> State# s -> State# s
+755	PrefetchMutableByteArrayOp2	prefetchMutableByteArray2#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+756	PrefetchAddrOp2	prefetchAddr2#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> State# s
+757	PrefetchValueOp2	prefetchValue2#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> State# s
+758	PrefetchByteArrayOp1	prefetchByteArray1#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	ByteArray# -> Int# -> State# s -> State# s
+759	PrefetchMutableByteArrayOp1	prefetchMutableByteArray1#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+760	PrefetchAddrOp1	prefetchAddr1#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> State# s
+761	PrefetchValueOp1	prefetchValue1#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> State# s
+762	PrefetchByteArrayOp0	prefetchByteArray0#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	ByteArray# -> Int# -> State# s -> State# s
+763	PrefetchMutableByteArrayOp0	prefetchMutableByteArray0#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+764	PrefetchAddrOp0	prefetchAddr0#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> State# s
+765	PrefetchValueOp0	prefetchValue0#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> State# s

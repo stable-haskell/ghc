@@ -259,28 +259,12 @@ UNIMPLEMENTED = [
     "shuffle#",
     "min#",
     "max#",
-    "prefetchByteArray3#",
-    "prefetchMutableByteArray3#",
-    "prefetchAddr3#",
-    "prefetchValue3#",
-    "prefetchByteArray2#",
-    "prefetchMutableByteArray2#",
-    "prefetchAddr2#",
-    "prefetchValue2#",
-    "prefetchByteArray1#",
-    "prefetchMutableByteArray1#",
-    "prefetchAddr1#",
-    "prefetchValue1#",
-    "prefetchByteArray0#",
-    "prefetchMutableByteArray0#",
-    "prefetchAddr0#",
-    "prefetchValue0#",
 ]
 
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 263)
+        self.assertEqual(len(UNIMPLEMENTED), 247)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -1761,102 +1745,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_max_(self) -> None:
         self.fail(
             'primop max# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchByteArray3_(self) -> None:
-        self.fail(
-            'primop prefetchByteArray3# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchMutableByteArray3_(self) -> None:
-        self.fail(
-            'primop prefetchMutableByteArray3# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchAddr3_(self) -> None:
-        self.fail(
-            'primop prefetchAddr3# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchValue3_(self) -> None:
-        self.fail(
-            'primop prefetchValue3# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchByteArray2_(self) -> None:
-        self.fail(
-            'primop prefetchByteArray2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchMutableByteArray2_(self) -> None:
-        self.fail(
-            'primop prefetchMutableByteArray2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchAddr2_(self) -> None:
-        self.fail(
-            'primop prefetchAddr2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchValue2_(self) -> None:
-        self.fail(
-            'primop prefetchValue2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchByteArray1_(self) -> None:
-        self.fail(
-            'primop prefetchByteArray1# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchMutableByteArray1_(self) -> None:
-        self.fail(
-            'primop prefetchMutableByteArray1# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchAddr1_(self) -> None:
-        self.fail(
-            'primop prefetchAddr1# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchValue1_(self) -> None:
-        self.fail(
-            'primop prefetchValue1# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchByteArray0_(self) -> None:
-        self.fail(
-            'primop prefetchByteArray0# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchMutableByteArray0_(self) -> None:
-        self.fail(
-            'primop prefetchMutableByteArray0# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchAddr0_(self) -> None:
-        self.fail(
-            'primop prefetchAddr0# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prefetchValue0_(self) -> None:
-        self.fail(
-            'primop prefetchValue0# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

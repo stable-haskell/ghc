@@ -917,7 +917,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # readFloatOffAddr#, writeFloatOffAddr#, indexInt8OffAddr#,
         # indexWord8OffAddr#, indexWord8OffAddrAsChar#,
         # indexInt32OffAddr#, indexWord32OffAddr#, indexFloatOffAddr#)
-        # via OffAddrCheck direct emit/verify/run + spec/admission gate).
+        # via OffAddrCheck direct emit/verify/run + spec/admission gate, +
+        # sixteen Goal-0024 PREFETCH names (prefetchByteArray0-3#,
+        # prefetchMutableByteArray0-3#, prefetchAddr0-3#,
+        # prefetchValue0-3#) via PrefetchCheck direct emit/verify/run +
+        # spec/admission gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -974,7 +978,17 @@ class SpecGenS2bTests(unittest.TestCase):
                             "indexInt8OffAddr#", "indexWord8OffAddr#",
                             "indexWord8OffAddrAsChar#",
                             "indexInt32OffAddr#", "indexWord32OffAddr#",
-                            "indexFloatOffAddr#"})
+                            "indexFloatOffAddr#"}
+                         | {"prefetchByteArray0#", "prefetchByteArray1#",
+                            "prefetchByteArray2#", "prefetchByteArray3#",
+                            "prefetchMutableByteArray0#",
+                            "prefetchMutableByteArray1#",
+                            "prefetchMutableByteArray2#",
+                            "prefetchMutableByteArray3#",
+                            "prefetchAddr0#", "prefetchAddr1#",
+                            "prefetchAddr2#", "prefetchAddr3#",
+                            "prefetchValue0#", "prefetchValue1#",
+                            "prefetchValue2#", "prefetchValue3#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 502. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 518. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -756,19 +756,19 @@ Rows: 765. Implemented: 502. CanFail: 112. can_fail_warning: 190. Target-defined
 | 747 | `shuffle#` | `VECTOR, VECTOR, INTVECTUPLE` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
 | 748 | `min#` | `VECTOR, VECTOR` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
 | 749 | `max#` | `VECTOR, VECTOR` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
-| 750 | `prefetchByteArray3#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 751 | `prefetchMutableByteArray3#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 752 | `prefetchAddr3#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 753 | `prefetchValue3#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 754 | `prefetchByteArray2#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 755 | `prefetchMutableByteArray2#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 756 | `prefetchAddr2#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 757 | `prefetchValue2#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 758 | `prefetchByteArray1#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 759 | `prefetchMutableByteArray1#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 760 | `prefetchAddr1#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 761 | `prefetchValue1#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 762 | `prefetchByteArray0#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 763 | `prefetchMutableByteArray0#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 764 | `prefetchAddr0#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
-| 765 | `prefetchValue0#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Prefetch |
+| 750 | `prefetchByteArray3#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 751 | `prefetchMutableByteArray3#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 752 | `prefetchAddr3#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 753 | `prefetchValue3#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 754 | `prefetchByteArray2#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 755 | `prefetchMutableByteArray2#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 756 | `prefetchAddr2#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 757 | `prefetchValue2#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 758 | `prefetchByteArray1#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 759 | `prefetchMutableByteArray1#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 760 | `prefetchAddr1#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 761 | `prefetchValue1#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 762 | `prefetchByteArray0#` | `ByteArray#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 763 | `prefetchMutableByteArray0#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 764 | `prefetchAddr0#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 765 | `prefetchValue0#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
