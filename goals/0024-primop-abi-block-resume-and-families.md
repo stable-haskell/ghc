@@ -1434,3 +1434,54 @@ oracle/source/output change, no rerun. Input pins, native
 original, and evidence caps preserved. Short-prefix 8f27133a goal
 refs remain true.
 UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (ABC workflow collected; no criteria change)
+
+Workflow goal0024-weak-lanes-ABC terminal, complete:true. All three
+isolated worktrees retained dirty at base 98baa195 (no shared
+edits anywhere).
+Lane A (queue2, WT 7fb6): 3 files, hashes re-verified identical to
+Root pins (8732a7f5/069ff5fd/89be7d9e). HOLD stands (Q2-R1/R2);
+NOT integrated. Retained-A fix author recycled on this turn
+(Q2-R1 per-binding association + Q2-R2 single-VOID contract +
+safe-MAX/no-partial-stack probes; JVM-only; no wiring until fixed).
+Lane B (weak state, WT b714): Weak.java 1d4c1f08 (17435B),
+RootSnapshot.java 8a1511da (22693B), WeakTrace.java cd05d161
+(16557B), WeakCheck.java de489520 (29555B). Author evidence:
+failing-first red RC=1 (93 cannot-find-symbol on base); green RTS
+87 files RC=0; WeakCheck 96 ok/0 FAIL; LibdwDisabledCheck 31/31;
+KeepAliveCheck 90/90 (all timeout 120 -Xmx1g). Carried to
+coordinator: 7 accessor asks (U-THUNK-ENV, U-APSTACK, U-STM-TXN,
+U-FIBER-PENDING, U-STABLE-ENUM/U-CAF-ENUM, U-MVAR-PEEK — interim
+abort/tryRead behaviors documented), REV2 YIELD-protocol
+conformance, Dispatcher BLOCK/ResumePoint pass entry + trigger
+drain, Haskell-finalizer fiber scheduling, hard-cap exit-3
+mapping, multi-cap handshake. B integration (my wiring) is the
+next major work; author evidence is staged, not yet re-verified in
+my tree.
+Lane C (test prep, WT ed74): 10 files under
+weak-oracle-candidates/ (7 witnesses + d2flag.c + EVIDENCE.md +
+RED.log), staged as CANDIDATES (no oracle/0001 admission claimed).
+Pinned GHC 9.14 (binary 4239868a verified), 14 O0/O1 binaries,
+zero warnings, 4-run byte-identical. Deterministic verbatim
+outputs recorded (WEAKLIVE-001, WEAKDEAD-002, WEAKCHAIN-003,
+RESURRECT-004, HANDLER-005, REPEAT-007); ForeignPtrOrder stable
+skeleton + scheduling-dependent D1/D2 buckets (88-vs-100, 18/2-vs-
+20/0) needing a distributional criterion (conformance-owned).
+Native findings pinned: O1 root-folding (touch# roots), O1
+box-split (key primitive MutVar#), C-finalizer no-callback abort,
+pinned-key rule (mallocForeignPtr conc finals only via explicit
+finalize), add-races, finalizeForeignPtr sync LIFO, Unmasked GC
+finalizers + handler policy per Finalize:38-65. Failing-first red:
+all 5 weak primops REFUSED via refusing stubs (static; dynamic JVM
+RED leg is coordinator-owned). RESURRECT-004 observed: in-finalizer
+deRef of both weaks reads Nothing despite reachable weak objects;
+fin:end precedes watcher:got; explicit finalize after GC-death is
+a no-op (count 1). ADR 0019 preserved as-is; the MarkWeak.c
+rerun-after-resurrection source order stands as the correction
+candidate with this witness recorded — verdict explicitly open
+pending the JVM-side discriminating run + governor/Root acceptance.
+Heavy permit freed by lane-C completion: word phase-2 capture
+author spawned on this turn (PLAN.md gates 1-4, OUTROOT evidence,
+stop rules honored).
+UNCHANGED: criteria, oracles. No push.
