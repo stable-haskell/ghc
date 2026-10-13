@@ -1,0 +1,57 @@
+{
+  "claims": {
+    "AtomicReadByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AtomicWriteByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasByteArrayOp_Int32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasByteArrayOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchAddByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchAndByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchOrByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchSubByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchXorByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bytearrayatomic",
+  "java_class": "ByteArrayAtomicFamily",
+  "schema_version": 1
+}
