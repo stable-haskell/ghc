@@ -216,8 +216,6 @@ public final class RefusingPrimopRts {
     s.add("unpackClosure#");
     s.add("closureSize#");
     s.add("getApStackVal#");
-    s.add("getCCSOf#");
-    s.add("clearCCS#");
     s.add("annotateStack#");
     s.add("whereFrom#");
     s.add("traceEvent#");

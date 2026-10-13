@@ -247,6 +247,7 @@ public final class Primops {
       case "mkWeak#", "mkWeakNoFinalizer#" -> i == 0 || i == 1; // k/v levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
       case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
+      case "getCCSOf#" -> i == 0; // a_levpoly object, never forced (Goal 0024 P5)
       case "prefetchValue0#", "prefetchValue1#", "prefetchValue2#", "prefetchValue3#" -> i == 0; // a_levpoly, cf. touch#
       default -> false;
     };
@@ -278,6 +279,12 @@ public final class Primops {
       case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
       case "keepAlive#" -> i == 0; // b_reppoly (representative LIFTED; Admission narrows to LIFTED)
       case "deRefWeak#" -> i == 2; // a_levpoly value
+      // Goal 0024 P5: result `a` is a bare type variable in the pinned
+      // signature, so the A1 bare-var rule derives res_poly[1]=True
+      // (tagToEnum#/catch#/keepAlive# precedent: representative LIFTED,
+      // admission checks non-void only; caller/callee consistency still
+      // refuses wrong-lane consumers). This corrects C6 §5's no-poly line.
+      case "clearCCS#" -> i == 1;
       default -> false;
     };
   }
@@ -291,7 +298,8 @@ public final class Primops {
       case "raise#", "raiseIO#", "catch#", "keepAlive#",
           "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
           "atomically#", "retry#", "catchRetry#",
-          "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#" -> true;
+          "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#",
+          "clearCCS#" -> true; // Goal 0024 P5: transparent-apply handler
       default -> false;
     };
   }
@@ -1486,6 +1494,12 @@ public final class Primops {
     Map<String, Emitter> e = new CcsFamily().emitters();
     SPECS.put("getCurrentCCS#", new Spec(2, 2,
         List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR), need(e, "getCurrentCCS#")));
+    // Goal 0024 P5 (C6 §5): getCCSOf# mirrors getCurrentCCS# (NULL, never forced).
+    SPECS.put("getCCSOf#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR), need(e, "getCCSOf#")));
+    // Goal 0024 P5 (C6 §5, Q2-YES): clearCCS# transparent-apply control-effect handler.
+    SPECS.put("clearCCS#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "clearCCS#")));
   }
 
   /**

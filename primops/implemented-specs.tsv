@@ -50,6 +50,7 @@ castWord64ToDouble#	1	1
 catch#	3	2
 catchRetry#	3	2
 chr#	1	1
+clearCCS#	2	2
 cloneMutableArray#	4	2
 cloneSmallMutableArray#	4	2
 clz#	1	1
@@ -118,6 +119,7 @@ geWord16#	2	1
 geWord32#	2	1
 geWord64#	2	1
 geWord8#	2	1
+getCCSOf#	2	2
 getCurrentCCS#	2	2
 getMaskingState#	1	2
 getSizeofMutableByteArray#	2	2

@@ -2128,6 +2128,7 @@ final class Codegen {
     List<PrimopFamilySpi> families = List.of(
         new ArrayFamily(),
         new ByteArrayFamily(),
+        new CcsFamily(),
         new CharFamily(),
         new DoubleFamily(),
         new ExceptionFamily(),

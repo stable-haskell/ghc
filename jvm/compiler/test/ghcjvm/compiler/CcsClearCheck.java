@@ -120,6 +120,24 @@ public final class CcsClearCheck {
     }
   }
 
+  private static void admitted(String name, OpE op) throws Exception {
+    Codegen cg = codegen("Guard");
+    // Result-poly: any single non-void declared result passes the guards.
+    // The skeletal method has no CodeBuilder, so emission past the guards
+    // cannot complete (NPE/IAE proves the guards admitted); only a
+    // Codegen.Failure means the guard refused. Full emission is covered
+    // by the tail/non-tail exec tests below.
+    try {
+      HANDLER.lower(op, new Codegen.Tail(), method(cg, null, true), context(cg));
+    } catch (Codegen.Failure failure) {
+      throw new AssertionError(name + ": handler refused admittable shape: "
+          + failure.getMessage());
+    } catch (NullPointerException | IllegalArgumentException pastGuards) {
+      // Expected: reached emission with the skeletal method.
+    }
+    check(name, true);
+  }
+
   private static void guards() throws Exception {
     Primops.Spec localSpec = new Primops.Spec(2, 2,
         List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
@@ -138,16 +156,16 @@ public final class CcsClearCheck {
       check("ordinary-emitter-refusal",
           "clearCCS# must be emitted by Codegen".equals(expected.getMessage()));
     }
-    String shape = "clearCCS# expects two arguments and one lifted result";
+    String shape = "clearCCS# expects two arguments and one non-void result";
     List<Arg> args = operation().args();
     refused("arity-one", operation(args.subList(0, 1), List.of(Rep.LIFTED)), true, shape);
     refused("arity-three", operation(List.of(args.get(0), args.get(1), args.get(0)),
         List.of(Rep.LIFTED)), true, shape);
     refused("result-empty", operation(args, List.of()), true, shape);
-    refused("result-word", operation(args, List.of(Rep.WORD)), true, shape);
+    admitted("result-word", operation(args, List.of(Rep.WORD)));
     refused("result-void", operation(args, List.of(Rep.VOID)), true, shape);
-    refused("result-unlifted", operation(args, List.of(Rep.UNLIFTED)), true, shape);
-    refused("result-addr", operation(args, List.of(Rep.ADDR)), true, shape);
+    admitted("result-unlifted", operation(args, List.of(Rep.UNLIFTED)));
+    admitted("result-addr", operation(args, List.of(Rep.ADDR)));
     refused("result-pair", operation(args, List.of(Rep.LIFTED, Rep.LIFTED)), true, shape);
     refused("action-word-lane", operation(), false,
         "clearCCS# expects a reference-lane action local");
@@ -492,10 +510,13 @@ public final class CcsClearCheck {
         && spec.argReps().equals(List.of(Rep.LIFTED, Rep.VOID))
         && spec.resultReps().equals(List.of(Rep.VOID, Rep.LIFTED)));
     check("registered-control", Primops.isControlEffect("clearCCS#"));
-    check("registered-no-poly", !Primops.argRepPoly("clearCCS#", 0)
+    // Result `a` is a bare type variable in the pinned signature, so the
+    // A1 bare-var rule derives res_poly[1]=True (tagToEnum#/catch#/
+    // keepAlive# precedent); this corrects C6 §5's no-poly line.
+    check("registered-poly", !Primops.argRepPoly("clearCCS#", 0)
         && !Primops.argRepPoly("clearCCS#", 1)
         && !Primops.resultRepPoly("clearCCS#", 0)
-        && !Primops.resultRepPoly("clearCCS#", 1));
+        && Primops.resultRepPoly("clearCCS#", 1));
     // Good shape admits (action LIFTED, state void, result LIFTED).
     Binder actB = new Binder(local("act"), List.of(Rep.LIFTED), false);
     Binder sB = new Binder(local("s"), List.of(), false);
@@ -510,9 +531,10 @@ public final class CcsClearCheck {
         "with 3 arguments, arity 2", "arity-3");
     refuseResult(List.of(), "with 0 results, expected 1 non-void", "result-count-0");
     refuseResult(List.of(Rep.LIFTED, Rep.LIFTED), "with 2 results, expected 1 non-void", "result-count-2");
-    refuseResult(List.of(Rep.INT), "result 1 expects LIFTED", "result-int");
-    refuseResult(List.of(Rep.ADDR), "result 1 expects LIFTED", "result-addr");
-    refuseResult(List.of(Rep.UNLIFTED), "result 1 expects LIFTED", "result-unlifted");
+    // Result `a` is poly (bare-var rule): any non-void result lane admits.
+    admitResult(List.of(Rep.INT), "result-int");
+    admitResult(List.of(Rep.ADDR), "result-addr");
+    admitResult(List.of(Rep.UNLIFTED), "result-unlifted");
     refuseActionLane(List.of(Rep.INT), "argument 0 expects LIFTED, got [INT]", "action-int");
     refuseActionLane(List.of(Rep.ADDR), "argument 0 expects LIFTED, got [ADDR]", "action-addr");
     refuseActionLane(List.of(Rep.UNLIFTED), "argument 0 expects LIFTED, got [UNLIFTED]", "action-unlifted");
@@ -542,6 +564,15 @@ public final class CcsClearCheck {
         List.of(new VarArg(local("act")), new VarArg(local("s"))), results, null);
     Verdict v = admit(opBody(op, List.of(actB, sB)));
     check("registered-" + label, v.refusal() != null && v.refusal().contains(needle));
+  }
+
+  private static void admitResult(List<Rep> results, String label) {
+    Binder actB = new Binder(local("act"), List.of(Rep.LIFTED), false);
+    Binder sB = new Binder(local("s"), List.of(), false);
+    OpE op = new OpE(primop("clearCCS#"),
+        List.of(new VarArg(local("act")), new VarArg(local("s"))), results, null);
+    Verdict v = admit(opBody(op, List.of(actB, sB)));
+    check("registered-" + label, v.refusal() == null);
   }
 
   private static void refuseActionLane(List<Rep> reps, String needle, String label) {

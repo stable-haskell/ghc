@@ -214,8 +214,6 @@ UNIMPLEMENTED = [
     "unpackClosure#",
     "closureSize#",
     "getApStackVal#",
-    "getCCSOf#",
-    "clearCCS#",
     "annotateStack#",
     "whereFrom#",
     "traceEvent#",
@@ -258,7 +256,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 241)
+        self.assertEqual(len(UNIMPLEMENTED), 239)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -1469,18 +1467,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_getApStackVal_(self) -> None:
         self.fail(
             'primop getApStackVal# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_getCCSOf_(self) -> None:
-        self.fail(
-            'primop getCCSOf# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_clearCCS_(self) -> None:
-        self.fail(
-            'primop clearCCS# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

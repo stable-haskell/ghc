@@ -110,8 +110,11 @@ public final class CcsFamily implements PrimopFamilySpi {
    */
   private static void emitClearCCS(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    if (op.args().size() != 2 || !op.resultReps().equals(List.of(Rep.LIFTED))) {
-      throw new Codegen.Failure("clearCCS# expects two arguments and one lifted result");
+    // Result `a` is result-poly (bare-var rule, catch# precedent): accept any
+    // single non-void declared result; arity/void/count still refuse.
+    if (op.args().size() != 2 || op.resultReps().size() != 1
+        || op.resultReps().get(0) == Rep.VOID) {
+      throw new Codegen.Failure("clearCCS# expects two arguments and one non-void result");
     }
     Codegen.Val action = ctx.argVal(op.args().get(0), m);
     if (!action.ref() || action.local() == null) {
