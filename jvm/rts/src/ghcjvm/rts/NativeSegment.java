@@ -82,6 +82,12 @@ public final class NativeSegment implements AutoCloseable {
   private static final ValueLayout.OfInt INT_LE_UNALIGNED =
       ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
 
+  private static final ValueLayout.OfShort SHORT_LE_UNALIGNED =
+      ValueLayout.JAVA_SHORT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+
+  private static final ValueLayout.OfLong LONG_LE_UNALIGNED =
+      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+
   /**
    * 32-bit little-endian load at a byte offset (open owner only).
    * Out-of-span offsets fault via FFM ({@link IndexOutOfBoundsException});
@@ -96,6 +102,30 @@ public final class NativeSegment implements AutoCloseable {
   public void setInt(long offset, int bits) {
     requireOpen();
     segment.set(INT_LE_UNALIGNED, offset, bits);
+  }
+
+  /** Signed 16-bit LE load at an unaligned byte offset; FFM checks the span. */
+  public short getShort(long offset) {
+    requireOpen();
+    return segment.get(SHORT_LE_UNALIGNED, offset);
+  }
+
+  /** Plain 16-bit LE store at an unaligned byte offset; FFM checks the span. */
+  public void setShort(long offset, short bits) {
+    requireOpen();
+    segment.set(SHORT_LE_UNALIGNED, offset, bits);
+  }
+
+  /** 64-bit LE load at an unaligned byte offset; FFM checks the span. */
+  public long getLong(long offset) {
+    requireOpen();
+    return segment.get(LONG_LE_UNALIGNED, offset);
+  }
+
+  /** Plain 64-bit LE store at an unaligned byte offset; FFM checks the span. */
+  public void setLong(long offset, long bits) {
+    requireOpen();
+    segment.set(LONG_LE_UNALIGNED, offset, bits);
   }
 
   public Addr addr(long offset) {

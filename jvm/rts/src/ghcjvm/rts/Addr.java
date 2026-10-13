@@ -319,6 +319,104 @@ public final class Addr {
     ((NativeSegment) owner).setInt(at, (int) value);
   }
 
+  /** Native signed 16-bit {@code readInt16OffAddr#} at element {@code index}. */
+  public long readInt16Off(long index) {
+    refuseIfStatic("readInt16OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return ((NativeSegment) owner).getShort(elementAddress(index, 2));
+  }
+
+  /** Native {@code writeInt16OffAddr#}; stores the low 16 bits at element {@code index}. */
+  public void writeInt16Off(long index, long value) {
+    refuseIfStatic("writeInt16OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    ((NativeSegment) owner).setShort(elementAddress(index, 2), (short) value);
+  }
+
+  /** Native {@code readInt64OffAddr#} at element {@code index}; preserves all 64 bits. */
+  public long readInt64Off(long index) {
+    refuseIfStatic("readInt64OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return ((NativeSegment) owner).getLong(elementAddress(index, 8));
+  }
+
+  /** Native {@code writeInt64OffAddr#}; stores all 64 bits at element {@code index}. */
+  public void writeInt64Off(long index, long value) {
+    refuseIfStatic("writeInt64OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    ((NativeSegment) owner).setLong(elementAddress(index, 8), value);
+  }
+
+  /** Native 16-bit load at raw byte offset {@code offset}, used by Word8As* OffAddr# ops. */
+  public long readInt16OffAt(long offset) {
+    refuseIfStatic("readInt16OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return ((NativeSegment) owner).getShort(byteAddress(offset));
+  }
+
+  /** Native 16-bit store at raw byte offset {@code offset}. */
+  public void writeInt16OffAt(long offset, long value) {
+    refuseIfStatic("writeInt16OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    ((NativeSegment) owner).setShort(byteAddress(offset), (short) value);
+  }
+
+  /** Native 32-bit load at raw byte offset {@code offset}; returns the low 32 bits in a long. */
+  public long readInt32OffAt(long offset) {
+    refuseIfStatic("readInt32OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return ((NativeSegment) owner).getInt(byteAddress(offset));
+  }
+
+  /** Native 32-bit store at raw byte offset {@code offset}; stores the low 32 bits. */
+  public void writeInt32OffAt(long offset, long value) {
+    refuseIfStatic("writeInt32OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    ((NativeSegment) owner).setInt(byteAddress(offset), (int) value);
+  }
+
+  /** Native 64-bit load at raw byte offset {@code offset}. */
+  public long readInt64OffAt(long offset) {
+    refuseIfStatic("readInt64OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return ((NativeSegment) owner).getLong(byteAddress(offset));
+  }
+
+  /** Native 64-bit store at raw byte offset {@code offset}. */
+  public void writeInt64OffAt(long offset, long value) {
+    refuseIfStatic("writeInt64OffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    ((NativeSegment) owner).setLong(byteAddress(offset), value);
+  }
+
+  private long elementAddress(long index, long width) {
+    long scaled;
+    try {
+      scaled = Math.multiplyExact(index, width);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+    }
+    return byteAddress(scaled);
+  }
+
+  private long byteAddress(long offset) {
+    try {
+      return Math.addExact(token, offset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+  }
+
   /**
    * Static {@code indexCharOffAddr#} at {@code this + offset} (H2a). The
    * stored bytes are the literal payload exactly; the NUL terminator is a
