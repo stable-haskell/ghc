@@ -210,6 +210,7 @@ minusFloat#	2	1
 minusWord#	2	1
 mkWeak#	4	2
 mkWeakNoFinalizer#	3	2
+mulIntMayOflo#	2	1
 mutableByteArrayContents#	1	1
 narrow16Int#	1	1
 narrow16Word#	1	1
@@ -386,6 +387,7 @@ timesInt64#	2	1
 timesInt8#	2	1
 timesWord#	2	1
 timesWord16#	2	1
+timesWord2#	2	2
 timesWord32#	2	1
 timesWord64#	2	1
 timesWord8#	2	1

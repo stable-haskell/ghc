@@ -63,6 +63,32 @@ public final class IntFamily implements PrimopFamilySpi {
       cb.labelBinding(done);
       cb.lstore(r[0]);
     });
+    // mulIntMayOflo#: nonzero iff the signed multiply may overflow. The
+    // exact sign-extension test (high == low >> 63, as in timesInt2# above)
+    // satisfies the vendor conservative contract: zero only on certain
+    // no-overflow, with the correct answer for small args.
+    out.put("mulIntMayOflo#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lmul();
+      cb.lstore(r[0]);
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.invokestatic(EmitterSupport.CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
+      cb.lload(r[0]);
+      cb.bipush(63);
+      cb.lshr();
+      cb.lcmp();
+      var exact = cb.newLabel();
+      var done = cb.newLabel();
+      cb.ifeq(exact);
+      cb.lconst_1();
+      cb.goto_(done);
+      cb.labelBinding(exact);
+      cb.lconst_0();
+      cb.labelBinding(done);
+      cb.lstore(r[0]);
+    });
     out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
     out.put("remInt#", EmitterSupport.binary(CodeBuilder::lrem));
     out.put("andI#", EmitterSupport.binary(CodeBuilder::land));

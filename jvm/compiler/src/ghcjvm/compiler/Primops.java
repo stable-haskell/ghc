@@ -525,6 +525,9 @@ public final class Primops {
     SPECS.put("subIntC#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), need(intEmitters, "subIntC#")));
     // Goal 0024 BASE S2: wide multiply returns (isHighNeeded, high, low), all INT.
     SPECS.put("timesInt2#", new Spec(2, 3, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT, Rep.INT), need(intEmitters, "timesInt2#")));
+    // W2-R4 WIDE-MUL: exact sign-extension test satisfies the conservative
+    // nonzero-on-possible-overflow vendor contract.
+    SPECS.put("mulIntMayOflo#", new Spec(2, 1, List.of(Rep.INT, Rep.INT), List.of(Rep.INT), need(intEmitters, "mulIntMayOflo#")));
 
     // Word#
     binarySpec(wordEmitters, "plusWord#", Rep.WORD);
@@ -590,6 +593,8 @@ public final class Primops {
     SPECS.put("addWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "addWordC#")));
     SPECS.put("subWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "subWordC#")));
     SPECS.put("plusWord2#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordArithmeticEmitters, "plusWord2#")));
+    // W2-R4 WIDE-MUL: (# high, low #) unsigned 64x64->128 (vendor order).
+    SPECS.put("timesWord2#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordArithmeticEmitters, "timesWord2#")));
     // Goal 0024 wide-Word: double-word unsigned divide (high, low, divisor).
     SPECS.put("quotRemWord2#", new Spec(3, 2, List.of(Rep.WORD, Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordQuotRem2Emitters, "quotRemWord2#")));
 

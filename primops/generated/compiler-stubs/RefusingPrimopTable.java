@@ -35,8 +35,6 @@ public final class RefusingPrimopTable {
   private static final Map<String, Row> BY_INTERNAL;
   static {
     Map<String, Row> m = new LinkedHashMap<>();
-    m.put("IntMulMayOfloOp", new Row("IntMulMayOfloOp", "mulIntMayOflo#", new String[] {"Int#", "Int#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("WordMul2Op", new Row("WordMul2Op", "timesWord2#", new String[] {"Word#", "Word#"}, new String[] {"Word#", "Word#"}, false, "NoEffect", false));
     m.put("DoubleMinOp", new Row("DoubleMinOp", "minDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleMaxOp", new Row("DoubleMaxOp", "maxDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleExpOp", new Row("DoubleExpOp", "expDouble#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));

@@ -1,0 +1,87 @@
+{
+  "evidence": "native O0==O1 44316c24c4ac973e (24 lines); entry arms 36/36 == corpus; JVM link-check + WideMulCheck --haskell identical both levels (OUTROOTs /tmp/widemul-diff-own /tmp/widemul-jvm-own). jstg2-validate + sandbox owed environmentally.",
+  "families": [
+    "int",
+    "wordarithmetic"
+  ],
+  "id": "widemul",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.WideMulCheck",
+      "expect_stdout_has": "verified emit/run",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.WideMulCheck",
+      "expect_stdout_has": "verified emit/run and admission",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "WideMulSliceNativeMain.hs",
+      "name": "native-wide",
+      "sources": [
+        "{fixtures}/WideMulSlice.hs",
+        "{fixtures}/WideMulSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "WideMulEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/WideMulSlice.hs",
+        "{fixtures}/WideMulEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "WideMulEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/WideMulSlice.hs",
+        "{fixtures}/WideMulEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.WideMulCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-wide",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.WideMulCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-wide",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "proven",
+  "title": "Word/Int wide multiply: timesWord2#/mulIntMayOflo#"
+}

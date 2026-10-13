@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 478. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 480. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -176,7 +176,7 @@ Rows: 765. Implemented: 478. CanFail: 112. can_fail_warning: 190. Target-defined
 | 167 | `-#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 168 | `*#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 169 | `timesInt2#` | `Int#, Int#` | `Int#, Int#, Int#` | N | — | NoEffect | N | Y | Int# |
-| 170 | `mulIntMayOflo#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | N | Int# |
+| 170 | `mulIntMayOflo#` | `Int#, Int#` | `Int#` | N | — | NoEffect | N | Y | Int# |
 | 171 | `quotInt#` | `Int#, Int#` | `Int#` | Y | — | CanFail | Y | Y | Int# |
 | 172 | `remInt#` | `Int#, Int#` | `Int#` | Y | — | CanFail | Y | Y | Int# |
 | 173 | `quotRemInt#` | `Int#, Int#` | `Int#, Int#` | Y | — | CanFail | Y | Y | Int# |
@@ -208,7 +208,7 @@ Rows: 765. Implemented: 478. CanFail: 112. can_fail_warning: 190. Target-defined
 | 199 | `plusWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | Y | Word# |
 | 200 | `minusWord#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 201 | `timesWord#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
-| 202 | `timesWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | N | Word# |
+| 202 | `timesWord2#` | `Word#, Word#` | `Word#, Word#` | N | — | NoEffect | N | Y | Word# |
 | 203 | `quotWord#` | `Word#, Word#` | `Word#` | Y | — | CanFail | Y | Y | Word# |
 | 204 | `remWord#` | `Word#, Word#` | `Word#` | Y | — | CanFail | Y | Y | Word# |
 | 205 | `quotRemWord#` | `Word#, Word#` | `Word#, Word#` | Y | — | CanFail | Y | Y | Word# |

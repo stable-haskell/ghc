@@ -210,6 +210,7 @@ minusFloat#
 minusWord#
 mkWeak#
 mkWeakNoFinalizer#
+mulIntMayOflo#
 mutableByteArrayContents#
 narrow16Int#
 narrow16Word#
@@ -386,6 +387,7 @@ timesInt64#
 timesInt8#
 timesWord#
 timesWord16#
+timesWord2#
 timesWord32#
 timesWord64#
 timesWord8#

@@ -10,6 +10,11 @@
       "control_effect": false,
       "parks": false
     },
+    "WordMul2Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "WordSubCOp": {
       "codegen_owned": false,
       "control_effect": false,

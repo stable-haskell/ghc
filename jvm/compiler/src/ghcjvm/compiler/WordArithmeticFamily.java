@@ -10,12 +10,15 @@ import java.util.Set;
 
 /**
  * The {@code wordarithmetic} family (Goal 0024 BASE continuation): unsigned
- * {@code Word#} addition/subtraction with carry out, plus the two-word sum.
+ * {@code Word#} addition/subtraction with carry out, plus the two-word sum
+ * and the unsigned wide multiply.
  *
  * <p>Pinned semantics ({@code primops/vendor/primops.txt.pp}): {@code addWordC#}
  * and {@code subWordC#} return the truncated result first and the carry flag
  * second; {@code plusWord2#} returns the high part (carry) first and the low
- * part second. The carry is UNSIGNED: 1 iff the addition wrapped
+ * part second; {@code timesWord2#} returns the high word first and the low
+ * word second ("Returns (# high, low #)"). The carry is UNSIGNED: 1 iff
+ * the addition wrapped
  * ({@code low < a} unsigned), and the borrow is 1 iff {@code a < b} unsigned.
  * A signed-overflow test gives different answers (e.g. {@code (maxBound, 1)}
  * carries without signed overflow; {@code (2^63 - 1, 1)} overflows signed
@@ -46,6 +49,19 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
     out.put("subWordC#", carryOp(true, 0, 1));
     // plusWord2#: (# high carry, low sum #); the wide add reverses result order.
     out.put("plusWord2#", carryOp(false, 1, 0));
+    // timesWord2#: (# high, low #); unsigned 64x64->128 multiply. The low
+    // word is the truncated product (identical for signed/unsigned); only
+    // the high word needs the unsigned intrinsic. Order matches plusWord2#.
+    out.put("timesWord2#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.invokestatic(EmitterSupport.CD_MATH, "unsignedMultiplyHigh", EmitterSupport.JJ_J);
+      cb.lstore(r[0]);
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lmul();
+      cb.lstore(r[1]);
+    });
     return Map.copyOf(out);
   }
 

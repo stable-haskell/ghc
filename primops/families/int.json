@@ -50,6 +50,11 @@
       "control_effect": false,
       "parks": false
     },
+    "IntMulMayOfloOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "IntMulOp": {
       "codegen_owned": false,
       "control_effect": false,

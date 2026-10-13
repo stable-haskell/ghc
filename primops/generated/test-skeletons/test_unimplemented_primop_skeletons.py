@@ -12,8 +12,6 @@ from __future__ import annotations
 import unittest
 
 UNIMPLEMENTED = [
-    "mulIntMayOflo#",
-    "timesWord2#",
     "minDouble#",
     "maxDouble#",
     "expDouble#",
@@ -304,19 +302,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 287)
-
-    def test_unimplemented_mulIntMayOflo_(self) -> None:
-        self.fail(
-            'primop mulIntMayOflo# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_timesWord2_(self) -> None:
-        self.fail(
-            'primop timesWord2# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
+        self.assertEqual(len(UNIMPLEMENTED), 285)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(

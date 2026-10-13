@@ -168,7 +168,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 167	IntSubOp	-#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 168	IntMulOp	*#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 169	IntMul2Op	timesInt2#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#","Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> (# Int#, Int#, Int# #)
-170	IntMulMayOfloOp	mulIntMayOflo#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	false	[]	Int# -> Int# -> Int#
+170	IntMulMayOfloOp	mulIntMayOflo#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false		NoEffect	false	true	[]	Int# -> Int# -> Int#
 171	IntQuotOp	quotInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true		CanFail	true	true	[]	Int# -> Int# -> Int#
 172	IntRemOp	remInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true		CanFail	true	true	[]	Int# -> Int# -> Int#
 173	IntQuotRemOp	quotRemInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	true		CanFail	true	true	[]	Int# -> Int# -> (# Int#, Int# #)
@@ -200,7 +200,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 199	WordAdd2Op	plusWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> (# Word#, Word# #)
 200	WordSubOp	minusWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 201	WordMulOp	timesWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
-202	WordMul2Op	timesWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Word# #)
+202	WordMul2Op	timesWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> (# Word#, Word# #)
 203	WordQuotOp	quotWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> Word#
 204	WordRemOp	remWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> Word#
 205	WordQuotRemOp	quotRemWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> (# Word#, Word# #)
