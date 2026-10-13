@@ -1619,4 +1619,18 @@ rooting, bound unchanged) + delayed-beyond-bound case shape
 (source-only, unwired). Staged, not integrated (phase-2 runs +
 admission decision owed). Tight briefs complete — size was the
 cause. p1b + B-r2a running.
+C-fix p1b collected: 2 new sources (77b587ac ResurrectionCausal
+7423B, 44e83828 FinalizerBatchOrder 4925B), scope clean, zero
+runs. F1 design verified in review: NOINLINE setup dropping
+parent key/priv-MVar/ThreadId, primitive MutVar# key, unreachable
+blocked child, handler deref + flag-only report, post-mortem
+death leg, bounded fail-closed wait, accidental-roots audit,
+O0/O1 capture owed (touch#-on-MutVar# levity is a phase-2
+compile watch item). F4 design verified: direct runFinalizerBatch
+over frozen [throw, complete] (reversed per n-1..0 order),
+recording-then-throwing handler, completion-time log snapshot
+proving throw->handler->completion + main survival; fully
+synchronous/deterministic (runFinalizerBatch exact signature is a
+phase-2 compile watch item). Predictions explicitly unpinned.
+Staged; phase-2 runs gated on heavy-permit release.
 UNCHANGED: criteria, oracles. No push.
