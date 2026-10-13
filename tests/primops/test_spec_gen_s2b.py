@@ -983,7 +983,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # probe runs: 59 edges x sep/alias/degenerate) + spec gate, + two
         # Goal-0024 CCS names (getCCSOf#, clearCCS#) via CcsOfCheck (13
         # family + 24 registered) + CcsClearCheck (23 family + 18
-        # registered) direct emit/verify/run + spec/control gate).
+        # registered) direct emit/verify/run + spec/control gate, + six
+        # Goal-0024 ARRAYVIEW names (cloneArray#, cloneSmallArray#,
+        # thawArray#, thawSmallArray#, unsafeThawArray#,
+        # unsafeThawSmallArray#) via ArrayViewCheck direct emit/verify/run
+        # (32 family + 32 registered) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1055,7 +1059,10 @@ class SpecGenS2bTests(unittest.TestCase):
                             "raiseDivZero#"}
                          | {"decodeDouble_2Int#", "decodeDouble_Int64#",
                             "decodeFloat_Int#"}
-                         | {"getCCSOf#", "clearCCS#"})
+                         | {"getCCSOf#", "clearCCS#"}
+                         | {"cloneArray#", "cloneSmallArray#",
+                            "thawArray#", "thawSmallArray#",
+                            "unsafeThawArray#", "unsafeThawSmallArray#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
