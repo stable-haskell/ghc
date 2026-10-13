@@ -1705,4 +1705,12 @@ Haskell sources (live/dead/cycle/single-finalizer/repeat-finalize)
 + README under tests/weak-qual-src/, zero execution by design,
 predictions UNVERIFIED, oracles untouched. Await Root heavy release
 for any compile/run; B-r3 still running.
+B-r3 collected + INTEGRATED: R1 ledger gates (beforeKeyHop/
+beforeSelect/beforeClaim, isKeyLive takes ledger) + R2 Con action
+rejection aligned with Apply.applyVoid + R3 exact generated-module
+quartet exemption with separately-rooted statics (RootSnapshot
+unchanged, pin holds). WeakCheck 198 -> 215 (17 new probes, flipped
+m2.con-action, mechanical box->act swaps, no assertion weakened),
+Libdw 31/31, KeepAlive 90/90, RC=0 zero FAIL, independently rebuilt
+and re-run in this tree. R3 base blobs identical to HEAD: clean overlay.
 UNCHANGED: criteria, oracles. No push.

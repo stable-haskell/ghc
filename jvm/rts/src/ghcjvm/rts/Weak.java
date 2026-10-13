@@ -45,8 +45,9 @@ import java.util.List;
  * verbatim. Object-lane arguments are kind-validated without forcing and fail
  * closed with a fiber fault before insertion (M2: keys/values must be
  * recognized guest heap objects, actions must be callable {@code
- * Thunk}/{@code Pap}/{@code Con}/{@code ApStack}); a {@code null} fiber is a
- * programming error and throws.
+ * Thunk}/{@code Pap}/{@code ApStack}; R3-R2: {@code Con} is rejected, aligned
+ * with {@link Apply#applyVoid} which refuses non-function values); a {@code
+ * null} fiber is a programming error and throws.
  *
  * <p>Memory order (INV-RTS-004): one {@code LIVE -> DEAD} transition per
  * instance through a {@link VarHandle} compare-and-set; every read is an
@@ -247,15 +248,15 @@ public final class Weak {
   /**
    * M2 creation gate: callable finalizer actions for {@code mkWeak#}.
    * {@link Thunk} (suspended IO, enterable), {@link Pap} (partial application),
-   * and {@link ApStack} (suspended computation) are callable; {@link Con} is
-   * admitted as an evaluated trivial action for compatibility. Instanceof only,
-   * never forcing. Data cells, handles, descriptors, and JDK values fault
-   * before insertion.
+   * and {@link ApStack} (suspended computation) are callable. R3-R2: {@link
+   * Con} is rejected, aligned with {@link Apply#applyVoid} which faults on a
+   * non-function value (a delivered finalizer is void-applied, never a bare
+   * data value). Instanceof only, never forcing. Data values, cells, handles,
+   * descriptors, and JDK values fault before insertion.
    */
   private static boolean isCallableAction(Object o) {
     return o instanceof Thunk
         || o instanceof Pap
-        || o instanceof Con
         || o instanceof ApStack;
   }
 
@@ -280,7 +281,7 @@ public final class Weak {
     }
     if (!isCallableAction(action)) {
       return f.fault("REFUSED: mkWeak# finalizer action must be callable"
-          + " (Thunk/Pap/Con/ApStack), got " + action.getClass().getName());
+          + " (Thunk/Pap/ApStack), got " + action.getClass().getName());
     }
     Weak w = new Weak(key, value, action);
     int trigger = insert(w, f);

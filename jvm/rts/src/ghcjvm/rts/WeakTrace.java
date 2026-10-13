@@ -53,8 +53,11 @@ import java.util.List;
  *       dead-deref pass never aborts on it.
  *   <li>Leaves are exact shapes with field validation (H6-field): {@code
  *       Info}/{@code Code} validate captures (any unclassified guest capture
- *       aborts before deaths), JDK value types and exact no-ref shapes stay
- *       leaves, and administrative captures ({@code Fiber}, {@code WaitEdge},
+ *       aborts before deaths; R3-R3 admits only the exact known generated
+ *       {@code infos}/{@code imports}/{@code cons} descriptor tables, with
+ *       real statics rooted separately through the snapshot), JDK value types
+ *       and exact no-ref shapes stay leaves, and administrative captures
+ *       ({@code Fiber}, {@code WaitEdge},
  *       {@code Message}, scheduler/capability bookkeeping, stable names, and
  *       siblings) abort explicitly instead of silently dropping edges.
  *       {@code ADMIN_ONLY} storage is never traced and never confers liveness.
@@ -75,9 +78,10 @@ public final class WeakTrace {
   /**
    * Per-pass resource budget, frozen before the first transition. Every bound
    * is checked <em>before</em> the transition it guards: the wall deadline
-   * before every root, dequeue, edge, and round; the edge and queue bounds
-   * before every enqueue; the object bound before every mark. A breach aborts
-   * the pass with zero deaths.
+   * before every root, dequeue, edge, round, key-walk hop, selection, and
+   * claim; the edge and queue bounds before every enqueue; the edge bound
+   * before every key-walk hop, selection examination, and claim (R3-R1); the
+   * object bound before every mark. A breach aborts the pass with zero deaths.
    *
    * <p>Provenance (owner interim; ADR 0019 reserves the authoritative freeze
    * for the native capture under Goal 0027): {@link #deriveBudget} measures
@@ -144,6 +148,48 @@ public final class WeakTrace {
       }
       if ((long) queueSize >= (long) budget.maxQueue) {
         throw new UnsupportedRootException("queue budget " + budget.maxQueue + " exceeded");
+      }
+      edges++;
+    }
+
+    /**
+     * R3-R1: one canonical-key chain hop (settled-thunk payload follow). The
+     * walk enqueues nothing, so only the wall and edge budgets guard it; the
+     * check runs before the payload read it guards. A breach aborts the pass
+     * with zero deaths, before any claim or clear.
+     */
+    void beforeKeyHop() {
+      checkWall();
+      if (edges >= budget.maxEdges) {
+        throw new UnsupportedRootException(
+            "key-walk edge budget " + budget.maxEdges + " exceeded");
+      }
+      edges++;
+    }
+
+    /**
+     * R3-R1: one death-candidate examination in the selection phase. Runs
+     * before the candidate's key test, so an exhausted budget aborts before
+     * any claim or clear.
+     */
+    void beforeSelect() {
+      checkWall();
+      if (edges >= budget.maxEdges) {
+        throw new UnsupportedRootException(
+            "selection edge budget " + budget.maxEdges + " exceeded");
+      }
+      edges++;
+    }
+
+    /**
+     * R3-R1: one death claim. Runs before the winning CAS it guards, so an
+     * exhausted budget aborts before that claim's clear.
+     */
+    void beforeClaim() {
+      checkWall();
+      if (edges >= budget.maxEdges) {
+        throw new UnsupportedRootException(
+            "claim edge budget " + budget.maxEdges + " exceeded");
       }
       edges++;
     }
@@ -361,7 +407,10 @@ public final class WeakTrace {
         if (w.stateAcquire() != Weak.LIVE) {
           continue;
         }
-        if (!isKeyLive(w.key(), marked)) {
+        // R3-R1: the selection budget gate runs before the key test, so an
+        // exhausted budget aborts before any claim or clear.
+        ledger.beforeSelect();
+        if (!isKeyLive(w.key(), marked, ledger)) {
           deaths.add(w);
         }
       }
@@ -371,6 +420,8 @@ public final class WeakTrace {
       ArrayList<Weak> claimed = new ArrayList<>(deaths.size());
       ArrayList<Death> records = new ArrayList<>(deaths.size());
       for (Weak w : deaths) {
+        // R3-R1: the claim budget gate runs before the winning CAS it guards.
+        ledger.beforeClaim();
         Death d = Weak.claimPassDeath(w);
         if (d == null) {
           continue;
@@ -405,9 +456,12 @@ public final class WeakTrace {
    * itself or any payload along the settled chain is marked. A key whose only
    * payload root is marked therefore keeps the weak (and activates its
    * value/finalizer); an unmarked chain dies. Cycles and null payloads stop
-   * the chase and fall back to the marked-set test.
+   * the chase and fall back to the marked-set test. R3-R1: every chain hop is
+   * ledger-guarded before its payload read, so an exhausted budget aborts the
+   * pass with zero deaths instead of walking unbilled.
    */
-  static boolean isKeyLive(Object key, IdentityHashMap<Object, Boolean> marked) {
+  static boolean isKeyLive(
+      Object key, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
     Object cur = key;
     IdentityHashMap<Object, Boolean> seen = null;
     while (true) {
@@ -417,6 +471,7 @@ public final class WeakTrace {
       if (!(cur instanceof Thunk t) || t.stateAcquire() != Thunk.INDIRECTION) {
         return false;
       }
+      ledger.beforeKeyHop();
       Object payload;
       try {
         payload = t.payload();
@@ -566,7 +621,7 @@ public final class WeakTrace {
       if (w.stateAcquire() != Weak.LIVE) {
         continue;
       }
-      if (!isKeyLive(w.key(), marked)) {
+      if (!isKeyLive(w.key(), marked, ledger)) {
         continue;
       }
       int before = marked.size();
@@ -822,16 +877,23 @@ public final class WeakTrace {
    * subclass instance that holds a live guest reference would silently drop
    * that edge as a bare leaf; instead, any non-null reference field that is
    * not a safe leaf value aborts before deaths. Primitive and static fields
-   * carry no edge. Unreadable fields abort (fail closed).
+   * carry no edge. Unreadable fields abort (fail closed). R3-R3: the exact
+   * known generated-module metadata tables are administration (see {@link
+   * #isGeneratedModule} and {@link #isGeneratedMetadataField}); every other
+   * capture, including extra fields on a generated-shaped class, still aborts.
    */
   private static void validateCodeLeaf(Code c) {
     Class<?> klass = c.getClass();
+    boolean generated = isGeneratedModule(klass);
     while (klass != null && klass != Object.class) {
       for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
         if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
           continue;
         }
         if (field.getType().isPrimitive()) {
+          continue;
+        }
+        if (generated && isGeneratedMetadataField(field)) {
           continue;
         }
         Object v;
@@ -863,6 +925,57 @@ public final class WeakTrace {
       }
       klass = klass.getSuperclass();
     }
+  }
+
+  /**
+   * R3-R3: whether {@code klass} carries the exact known generated-module
+   * field quartet the backend emits for every module class (private final
+   * instance tables {@code infos}/{@code imports}/{@code statics}/{@code
+   * cons}; the linker instantiates them through {@code (Info[], Object[],
+   * Info[])}). All four names <em>and</em> types must be present; a partial
+   * same-name shape stays fail-closed. The exemption covers only the four
+   * tables: any further instance field on the class is still validated.
+   */
+  private static boolean isGeneratedModule(Class<?> klass) {
+    boolean infos = false;
+    boolean imports = false;
+    boolean statics = false;
+    boolean cons = false;
+    while (klass != null && klass != Object.class) {
+      for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+        if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+          continue;
+        }
+        if (field.getType().isPrimitive()) {
+          continue;
+        }
+        String name = field.getName();
+        Class<?> type = field.getType();
+        infos |= name.equals("infos") && type == Info[].class;
+        imports |= name.equals("imports") && type == Info[].class;
+        statics |= name.equals("statics") && type == Object[].class;
+        cons |= name.equals("cons") && type == Info[].class;
+      }
+      klass = klass.getSuperclass();
+    }
+    return infos && imports && statics && cons;
+  }
+
+  /**
+   * R3-R3: one exact known generated metadata table. The {@code Info[]} tables
+   * hold descriptors only (administration; the array type admits no guest
+   * value). The {@code statics} table holds real guest roots, but they are
+   * rooted separately through the snapshot's statics list, so this edge
+   * confers no liveness here: a value reachable only through a module's
+   * statics table is still collected.
+   */
+  private static boolean isGeneratedMetadataField(java.lang.reflect.Field field) {
+    String name = field.getName();
+    Class<?> type = field.getType();
+    if (type == Info[].class) {
+      return name.equals("infos") || name.equals("imports") || name.equals("cons");
+    }
+    return type == Object[].class && name.equals("statics");
   }
 
   /** JDK value leaves and primitive arrays: no guest edge by construction. */

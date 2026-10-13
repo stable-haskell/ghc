@@ -22,7 +22,11 @@ import java.util.List;
  * exact leaf shape/field validation with snapshot-use documentation
  * (H6-field), ResumePoint-preserving trigger bounce with stale-ref clearing
  * (M1), creation kind gates with real callable actions (M2), and explicit
- * nullable/malformed edge handling with pre-staged claims (M3).
+ * nullable/malformed edge handling with pre-staged claims (M3). The r3
+ * residuals add ledger-guarded canonical key walks with budgeted death
+ * selection/claims (R1), {@code Con} rejection for finalizer actions aligned
+ * with {@code Apply.applyVoid} (R2), and exact known generated-module table
+ * classification with separately rooted statics (R3).
  *
  * <p>Failing-first: on the parent base this class cannot compile
  * ({@code Weak}, {@code RootSnapshot}, and {@code WeakTrace} do not exist
@@ -45,6 +49,20 @@ public final class WeakCheck {
 
   private static Con unit() {
     return new Con.C0(UNIT_INFO);
+  }
+
+  /** R3-R2: shared never-entered body for stock callable finalizer actions. */
+  private static final FailCode ACT_BODY = new FailCode();
+  private static final Info ACT_FUN =
+      Info.blockWithFormal(ACT_BODY, 0, Abi.FUNCTION, "weak-act", 0, 0, 1, 0, 0);
+
+  /**
+   * R3-R2: a fresh stock finalizer action. A bare function value (callable
+   * {@code Pap} with no captures): admitted by the creation gate, traced as a
+   * trivial leaf when its weak is live, never entered.
+   */
+  private static Pap act() {
+    return Pap.ofFunction(ACT_FUN);
   }
 
   private static void check(String name, boolean ok, String detail) {
@@ -116,6 +134,65 @@ public final class WeakCheck {
     }
   }
 
+  /**
+   * R3 probe: the exact generated-module field quartet the backend emits for
+   * every module class (private final {@code infos}/{@code imports}/{@code
+   * statics}/{@code cons}, instantiated through {@code (Info[], Object[],
+   * Info[])}). One resume block; never entered.
+   */
+  private static final class GeneratedModule extends Code {
+    private final Info[] infos;
+    private final Info[] imports;
+    private final Object[] statics;
+    private final Info[] cons;
+
+    GeneratedModule(Info[] imports, Object[] statics, Info[] cons) {
+      this.imports = imports;
+      this.statics = statics;
+      this.cons = cons;
+      this.infos =
+          new Info[] {Info.block(this, 0, Abi.FUNCTION, "Gen.resume", 0, 1, 0, 0)};
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("entered during weak-state check");
+    }
+
+    @Override
+    public Info info(int label) {
+      return infos[label];
+    }
+  }
+
+  /** R3 probe: the generated quartet plus one unknown capture (must abort). */
+  private static final class GeneratedPlusCapture extends Code {
+    private final Info[] infos;
+    private final Info[] imports;
+    private final Object[] statics;
+    private final Info[] cons;
+    private final Object extra;
+
+    GeneratedPlusCapture(Object[] statics, Object extra) {
+      this.imports = new Info[0];
+      this.statics = statics;
+      this.cons = new Info[0];
+      this.extra = extra;
+      this.infos =
+          new Info[] {Info.block(this, 0, Abi.FUNCTION, "GenPlus.resume", 0, 1, 0, 0)};
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("entered during weak-state check");
+    }
+
+    @Override
+    public Info info(int label) {
+      return infos[label];
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     basicCreateDeRef();
     noFinalizerAndExplicit();
@@ -139,6 +216,9 @@ public final class WeakCheck {
     m1ResumeAndStale();
     m2CreationKinds();
     m3NullableAndPrestage();
+    r1BudgetGates();
+    r2ActionGate();
+    r3GeneratedCode();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -151,7 +231,7 @@ public final class WeakCheck {
     Fiber f = fresh();
     Object key = box("k");
     Object val = box("v");
-    Object act = box("a");
+    Object act = act();
     int st = Weak.mk(f, key, val, act);
     check("mk.return", st == Abi.RETURN, "status=" + st);
     boolean isWeak = f.r[0] instanceof Weak;
@@ -196,7 +276,7 @@ public final class WeakCheck {
         dead == Abi.RETURN && f.w[0] == 0 && f.r[0] == Weak.DUMMY, "w0=" + f.w[0]);
     check("finalize.swept", Weak.registrySize() == 0, "size=" + Weak.registrySize());
 
-    Object act = box("a");
+    Object act = act();
     Weak.mk(f, key, val, act);
     Object wa = f.r[0];
     int finA = Weak.finalizeExplicit(f, wa);
@@ -287,7 +367,7 @@ public final class WeakCheck {
         mem.setByte(i, (byte) (i * 31 + 11));
       }
       Fiber g = fresh();
-      Object act = box("a");
+      Object act = act();
       Weak.mk(g, box("kc"), box("vc"), act);
       Weak wc = (Weak) g.r[0];
       Weak.addC(g, release, mem.addr(8), 0L, Addr.nullAddr(), wc);
@@ -319,7 +399,7 @@ public final class WeakCheck {
 
     Object k = box("k");
     Object v = box("v");
-    Weak.mk(mut, k, v, box("a"));
+    Weak.mk(mut, k, v, act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot liveSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(k)).build();
@@ -344,11 +424,11 @@ public final class WeakCheck {
     Object k2 = box("k2");
     Object v2 = box("v2");
     Object v3 = box("v3");
-    Weak.mk(mut, v2, v3, box("a3"));
+    Weak.mk(mut, v2, v3, act());
     Weak w3 = (Weak) mut.r[0];
-    Weak.mk(mut, k2, v2, box("a2"));
+    Weak.mk(mut, k2, v2, act());
     Weak w2 = (Weak) mut.r[0];
-    Weak.mk(mut, k1, k2, box("a1"));
+    Weak.mk(mut, k1, k2, act());
     check("fix.chain-built", Weak.registrySize() == 3, "size=" + Weak.registrySize());
     RootSnapshot chainSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(k1)).build();
@@ -365,7 +445,7 @@ public final class WeakCheck {
     MutVar va = new MutVar(null);
     ka.write(va);
     va.write(ka);
-    Weak.mk(mut, ka, va, box("ac"));
+    Weak.mk(mut, ka, va, act());
     Weak wc = (Weak) mut.r[0];
     RootSnapshot cycSnap = new RootSnapshot.Builder().addFiber(parked).build();
     WeakTrace.PassResult cyc = WeakTrace.runPass(parked, cycSnap);
@@ -376,10 +456,10 @@ public final class WeakCheck {
     Weak.resetForTest();
     Object fk = box("fk");
     Object fv = box("fv");
-    Object fin = box("fin");
+    Object fin = act();
     Object fv2 = box("fv2");
     Weak.mk(mut, fk, fv, fin);
-    Weak.mk(mut, fin, fv2, box("a2"));
+    Weak.mk(mut, fin, fv2, act());
     Weak wOnFin = (Weak) mut.r[0];
     RootSnapshot finSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(fk)).build();
@@ -401,7 +481,7 @@ public final class WeakCheck {
     }
     q.pushR(k);
     Object v = box("v");
-    Weak.mk(mut, k, v, box("a"));
+    Weak.mk(mut, k, v, act());
     Weak w = (Weak) mut.r[0];
 
     RootSnapshot liveSnap =
@@ -433,7 +513,7 @@ public final class WeakCheck {
     Object p = box("p");
     t.publish(p);
     Object v = box("v");
-    Weak.mk(mut, p, v, box("a"));
+    Weak.mk(mut, p, v, act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot liveSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(t)).build();
@@ -456,7 +536,7 @@ public final class WeakCheck {
     Object rp = box("rp");
     rt.publish(rp);
     Object rv = box("rv");
-    Object ra = box("ra");
+    Object ra = act();
     Weak.mk(mut, rt, rv, ra);
     Weak rw = (Weak) mut.r[0];
     RootSnapshot revSnap =
@@ -491,7 +571,7 @@ public final class WeakCheck {
     Fiber probe = fresh();
 
     Object dk = box("dk");
-    Weak.mk(mut, dk, box("dv"), box("da"));
+    Weak.mk(mut, dk, box("dv"), act());
     Weak w = (Weak) mut.r[0];
     FailCode body = new FailCode();
     MutVar holdsThunk = new MutVar(new Thunk(Info.thunk(body, 0, "u")));
@@ -537,7 +617,7 @@ public final class WeakCheck {
 
     Weak.resetForTest();
     Object gk = box("gk");
-    Weak.mk(mut, gk, box("gv"), box("ga"));
+    Weak.mk(mut, gk, box("gv"), act());
     Weak wg = (Weak) mut.r[0];
     Fiber done = fresh();
     if (!done.reserve(0, 1)) {
@@ -579,24 +659,24 @@ public final class WeakCheck {
     mut.next = ReEnter.frame();
     boolean preOk = true;
     for (int i = 1; i <= 255; i++) {
-      int st = Weak.mk(mut, box("k" + i), box("v" + i), box("a" + i));
+      int st = Weak.mk(mut, box("k" + i), box("v" + i), act());
       preOk &= st == Abi.RETURN;
     }
     check("reg.pre-threshold",
         preOk && Weak.registrySize() == 255 && !Weak.isPendingPass(),
         "size=" + Weak.registrySize() + " pending=" + Weak.isPendingPass());
-    int atT = Weak.mk(mut, box("kT"), box("vT"), box("aT"));
+    int atT = Weak.mk(mut, box("kT"), box("vT"), act());
     check("reg.boundary-return",
         atT == Abi.RETURN && Weak.registrySize() == 256 && !Weak.isPendingPass(),
         "status=" + atT + " size=" + Weak.registrySize());
-    int pastT = Weak.mk(mut, box("kT1"), box("vT1"), box("aT1"));
+    int pastT = Weak.mk(mut, box("kT1"), box("vT1"), act());
     check("reg.boundary-yield",
         pastT == Abi.YIELD && mut.next != null && mut.r[0] instanceof Weak
             && Weak.registrySize() == 257 && Weak.isPendingPass(),
         "status=" + pastT + " size=" + Weak.registrySize());
     boolean coOk = true;
     for (int i = 258; i <= 300; i++) {
-      int st = Weak.mk(mut, box("k" + i), box("v" + i), box("a" + i));
+      int st = Weak.mk(mut, box("k" + i), box("v" + i), act());
       coOk &= st == Abi.YIELD && mut.r[0] instanceof Weak;
     }
     check("reg.coalesced",
@@ -610,7 +690,7 @@ public final class WeakCheck {
         "aborted=" + pass.aborted + " deaths=" + pass.deaths + " size=" + Weak.registrySize());
     check("reg.pending-cleared", !Weak.isPendingPass() && !Weak.lastPassFailed(),
         "pass bookkeeping stuck");
-    int after = Weak.mk(mut, box("kN"), box("vN"), box("aN"));
+    int after = Weak.mk(mut, box("kN"), box("vN"), act());
     check("reg.post-pass-return", after == Abi.RETURN && Weak.registrySize() == 1,
         "status=" + after + " size=" + Weak.registrySize());
   }
@@ -622,7 +702,7 @@ public final class WeakCheck {
     Fiber parked = parkOn(gate);
     Fiber probe = fresh();
     Object dk = box("dk");
-    Weak.mk(mut, dk, box("dv"), box("da"));
+    Weak.mk(mut, dk, box("dv"), act());
     Weak w = (Weak) mut.r[0];
     FailCode body = new FailCode();
     MutVar holdsThunk = new MutVar(new Thunk(Info.thunk(body, 0, "u")));
@@ -635,12 +715,12 @@ public final class WeakCheck {
         "aborted=" + bad.aborted + " deaths=" + bad.deaths);
     while (Weak.registrySize() < Weak.HARD_CAP) {
       int n = Weak.registrySize();
-      Weak.mk(mut, box("fk" + n), box("fv" + n), box("fa" + n));
+      Weak.mk(mut, box("fk" + n), box("fv" + n), act());
     }
     check("cap.filled", Weak.registrySize() == Weak.HARD_CAP,
         "size=" + Weak.registrySize());
     Object before = mut.r[0];
-    int refused = Weak.mk(mut, box("over"), box("over"), box("over"));
+    int refused = Weak.mk(mut, box("over"), box("over"), act());
     check("cap.refuses-after-failure",
         refused == Abi.FAULT && Weak.registrySize() == Weak.HARD_CAP && mut.r[0] == before,
         "status=" + refused + " size=" + Weak.registrySize());
@@ -653,7 +733,7 @@ public final class WeakCheck {
     for (int i = 0; i < 9000; i++) {
       Object k = box("hk" + i);
       keys.add(k);
-      Weak.mk(big, k, box("hv" + i), box("ha" + i));
+      Weak.mk(big, k, box("hv" + i), act());
     }
     Fiber parked2 = parkOn(new MVar());
     RootSnapshot liveSnap =
@@ -664,13 +744,13 @@ public final class WeakCheck {
         "aborted=" + live.aborted + " deaths=" + live.deaths);
     boolean capOk = true;
     while (Weak.registrySize() < Weak.HARD_CAP) {
-      int st = Weak.mk(big, box("ck"), box("cv"), box("ca"));
+      int st = Weak.mk(big, box("ck"), box("cv"), act());
       capOk &= st == Abi.RETURN;
     }
     check("cap.boundary-return",
         capOk && Weak.registrySize() == Weak.HARD_CAP,
         "size=" + Weak.registrySize());
-    int pastCap = Weak.mk(big, box("ckX"), box("cvX"), box("caX"));
+    int pastCap = Weak.mk(big, box("ckX"), box("cvX"), act());
     check("cap.boundary-yield",
         pastCap == Abi.YIELD && Weak.registrySize() == Weak.HARD_CAP + 1
             && Weak.isPendingPass(),
@@ -697,7 +777,7 @@ public final class WeakCheck {
     }
     check("pending.absent-fails", failed,
         "snapshot built over an under-supplied pending queue");
-    Weak.mk(mut, k, box("hv"), box("ha"));
+    Weak.mk(mut, k, box("hv"), act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot snap = new RootSnapshot.Builder()
         .addFiber(parked).addFiber(async).pendingExceptions(async, List.of(ex)).build();
@@ -725,7 +805,7 @@ public final class WeakCheck {
     Weak firstW = null;
     Weak lastW = null;
     for (int i = n; i >= 1; i--) {
-      Weak.mk(mut, node[i - 1], node[i], box("a" + i));
+      Weak.mk(mut, node[i - 1], node[i], act());
       Weak w = (Weak) mut.r[0];
       if (i == 1) {
         firstW = w;
@@ -753,7 +833,7 @@ public final class WeakCheck {
     Fiber parked = parkOn(gate);
     Fiber probe = fresh();
     Object k = box("k");
-    Weak.mk(mut, k, box("v"), box("a"));
+    Weak.mk(mut, k, box("v"), act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot snap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(k)).build();
@@ -796,7 +876,7 @@ public final class WeakCheck {
     check("admin.no-weakref", noRef, "semantic WeakReference in Weak");
 
     Object sk = box("sk");
-    Weak.mk(mut, sk, box("sv"), box("sa"));
+    Weak.mk(mut, sk, box("sv"), act());
     Weak wSpark = (Weak) mut.r[0];
     RootSnapshot sparkSnap =
         new RootSnapshot.Builder().addFiber(parked).sparks(List.of(sk)).build();
@@ -810,7 +890,7 @@ public final class WeakCheck {
     Object pk = box("pk");
     StableTable.StablePtr sp = StableTable.RUNTIME.mkPtr(pk);
     try {
-      Weak.mk(mut, pk, box("pv"), box("pa"));
+      Weak.mk(mut, pk, box("pv"), act());
       Weak wStable = (Weak) mut.r[0];
       RootSnapshot stableSnap =
           new RootSnapshot.Builder().addFiber(parked).stablePtrs(List.of(sp)).build();
@@ -825,7 +905,7 @@ public final class WeakCheck {
 
     Weak.resetForTest();
     Object ck = box("ck");
-    Weak.mk(mut, ck, box("cv"), box("ca"));
+    Weak.mk(mut, ck, box("cv"), act());
     RootSnapshot cafSnap =
         new RootSnapshot.Builder().addFiber(parked).cafs(List.of(ck)).build();
     check("admin.caf-root",
@@ -842,7 +922,7 @@ public final class WeakCheck {
     Weak.resetForTest();
     Object pp = box("pp");
     HsException throwEx = new HsException(HsException.USER, pp);
-    Weak.mk(mut, pp, box("pv"), box("pa"));
+    Weak.mk(mut, pp, box("pv"), act());
     Fiber throwTarget = fresh();
     Fiber throwSender = fresh();
     MessageThrowTo throwMsg = new MessageThrowTo(throwTarget, throwSender, throwEx, true);
@@ -861,7 +941,7 @@ public final class WeakCheck {
     Fiber producer = fresh();
     producer.r[1] = mv;
     full.tryPut(producer);
-    Weak.mk(mut, mv, box("v"), box("a"));
+    Weak.mk(mut, mv, box("v"), act());
     RootSnapshot mvarSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(full)).build();
     check("leaf.mvar-full",
@@ -870,7 +950,7 @@ public final class WeakCheck {
     Weak.resetForTest();
     Object tv = box("tv");
     TVar tvar = new TVar(tv, new ArrayList<>());
-    Weak.mk(mut, tv, box("v"), box("a"));
+    Weak.mk(mut, tv, box("v"), act());
     RootSnapshot tvarSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(tvar)).build();
     check("leaf.tvar",
@@ -879,7 +959,7 @@ public final class WeakCheck {
     Weak.resetForTest();
     Object hv = box("hv");
     HsArray arr = HsArray.newFilled(2, hv);
-    Weak.mk(mut, hv, box("v"), box("a"));
+    Weak.mk(mut, hv, box("v"), act());
     RootSnapshot arrSnapL =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(arr)).build();
     check("leaf.hsarray",
@@ -891,7 +971,7 @@ public final class WeakCheck {
     Info funInfo = Info.blockWithFormal(fnBody, 0, Abi.FUNCTION, "papfn", 0, 1, 2, 0, 0);
     Pap base = Pap.ofFunction(funInfo);
     Object pap = base.applyRef(pv);
-    Weak.mk(mut, pv, box("v"), box("a"));
+    Weak.mk(mut, pv, box("v"), act());
     RootSnapshot papSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(pap)).build();
     check("leaf.pap",
@@ -904,8 +984,8 @@ public final class WeakCheck {
     Info nInfo = Info.constructor(
         "WeakCheck.N", 1, new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_INT});
     Con conn = Con.make(nInfo, new long[] {7L}, new Object[] {n1, n2});
-    Weak.mk(mut, n1, box("v"), box("a"));
-    Weak.mk(mut, n2, box("v"), box("a"));
+    Weak.mk(mut, n1, box("v"), act());
+    Weak.mk(mut, n2, box("v"), act());
     RootSnapshot connSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(conn)).build();
     check("leaf.conn",
@@ -915,7 +995,7 @@ public final class WeakCheck {
     Object sv = box("sv");
     ApStack.FrameSnap fsnap =
         new ApStack.FrameSnap(Stop.frame(0, 1), new long[0], new Object[] {sv});
-    Weak.mk(mut, sv, box("v"), box("a"));
+    Weak.mk(mut, sv, box("v"), act());
     RootSnapshot fsnapSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(fsnap)).build();
     check("leaf.framesnap",
@@ -925,7 +1005,7 @@ public final class WeakCheck {
     Object rp = box("rp");
     Thunk raiser = new Thunk(Info.thunk(new FailCode(), 0, "rz"));
     raiser.publishRaise(new HsException(HsException.USER, rp));
-    Weak.mk(mut, rp, box("v"), box("a"));
+    Weak.mk(mut, rp, box("v"), act());
     RootSnapshot raiseSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(raiser)).build();
     check("leaf.raise-closure",
@@ -936,7 +1016,7 @@ public final class WeakCheck {
     Fiber asyncFiber = fresh();
     HsException pendEx = new HsException(HsException.USER, pend);
     asyncFiber.deferredAsync = new AsyncReq(1L, pendEx, "test");
-    Weak.mk(mut, pend, box("v"), box("a"));
+    Weak.mk(mut, pend, box("v"), act());
     RootSnapshot asyncSnap =
         new RootSnapshot.Builder().addFiber(parked).addFiber(asyncFiber).build();
     check("leaf.deferred-async",
@@ -946,7 +1026,7 @@ public final class WeakCheck {
     Object rv = box("rv");
     Fiber raisedFiber = fresh();
     raisedFiber.raise(new HsException(HsException.USER, rv));
-    Weak.mk(mut, rv, box("v"), box("a"));
+    Weak.mk(mut, rv, box("v"), act());
     RootSnapshot raisedSnap =
         new RootSnapshot.Builder().addFiber(parked).addFiber(raisedFiber).build();
     check("leaf.raised",
@@ -956,7 +1036,7 @@ public final class WeakCheck {
     Object exh = box("exh");
     Fiber pendFiber = fresh();
     HsException pendEx2 = new HsException(HsException.USER, exh);
-    Weak.mk(mut, exh, box("v"), box("a"));
+    Weak.mk(mut, exh, box("v"), act());
     RootSnapshot pendSnap =
         new RootSnapshot.Builder()
             .addFiber(parked)
@@ -1005,7 +1085,7 @@ public final class WeakCheck {
     Fiber probe = fresh();
     Object k = box("k");
     Object v = box("v");
-    Object a = box("a");
+    Object a = act();
     Weak.mk(mut, k, v, a);
     Weak w = (Weak) mut.r[0];
     RootSnapshot snap = new RootSnapshot.Builder().addFiber(parked).build();
@@ -1023,7 +1103,7 @@ public final class WeakCheck {
     Weak.resetForTest();
     Object lk = box("lk");
     Object lv = box("lv");
-    Object la = box("la");
+    Object la = act();
     Weak.mk(mut, lk, lv, la);
     Weak lw = (Weak) mut.r[0];
     RootSnapshot liveSnap =
@@ -1037,7 +1117,7 @@ public final class WeakCheck {
         "live triple disturbed");
 
     Weak.resetForTest();
-    Weak.mk(mut, box("ek"), box("ev"), box("ea"));
+    Weak.mk(mut, box("ek"), box("ev"), act());
     Weak ew = (Weak) mut.r[0];
     Fiber ef = fresh();
     int fin = Weak.finalizeExplicit(ef, ew);
@@ -1054,7 +1134,7 @@ public final class WeakCheck {
     Fiber parked = parkOn(gate);
     Object k = box("k");
     Object v = box("v");
-    Object a = box("a");
+    Object a = act();
     Weak.mk(mut, k, v, a);
     Weak w = (Weak) mut.r[0];
     Addr rel = LibdwDisabled.poolReleaseAddress();
@@ -1105,7 +1185,7 @@ public final class WeakCheck {
       throw new AssertionError("stack setup");
     }
     q.pushR(k);
-    Weak.mk(mut, k, box("v"), box("a"));
+    Weak.mk(mut, k, box("v"), act());
     Weak w = (Weak) mut.r[0];
     Message wake = new MessageWakeup(q, q.waitToken);
     RootSnapshot wakeSnap =
@@ -1124,7 +1204,7 @@ public final class WeakCheck {
       throw new AssertionError("stack setup");
     }
     sender.pushR(sk);
-    Weak.mk(mut, sk, box("sv"), box("sa"));
+    Weak.mk(mut, sk, box("sv"), act());
     Weak sw = (Weak) mut.r[0];
     HsException tex = new HsException(HsException.USER, box("tx"));
     Message th = new MessageThrowTo(target, sender, tex, true);
@@ -1141,7 +1221,7 @@ public final class WeakCheck {
     Fiber hq = parkOn(hm);
     Object hk = box("hk");
     hq.r[0] = hk;
-    Weak.mk(mut, hk, box("hv"), box("ha"));
+    Weak.mk(mut, hk, box("hv"), act());
     Weak hw = (Weak) mut.r[0];
     Message ho = new MessageHandOffComplete(hq, hq.waitToken, Integer.valueOf(0));
     RootSnapshot hoSnap =
@@ -1160,7 +1240,7 @@ public final class WeakCheck {
       throw new AssertionError("stack setup");
     }
     tq.pushR(tk);
-    Weak.mk(mut, tk, box("tv"), box("ta"));
+    Weak.mk(mut, tk, box("tv"), act());
     Weak tw = (Weak) mut.r[0];
     RootSnapshot tidSnap = new RootSnapshot.Builder()
         .addFiber(tq).threadIdKeeps(List.of(tq)).build();
@@ -1195,7 +1275,7 @@ public final class WeakCheck {
 
     Weak.resetForTest();
     Object dk = box("dk");
-    Weak.mk(mut, dk, box("dv"), box("da"));
+    Weak.mk(mut, dk, box("dv"), act());
     Weak dw = (Weak) mut.r[0];
     Fiber done = fresh();
     if (!done.reserve(0, 1)) {
@@ -1225,7 +1305,7 @@ public final class WeakCheck {
         !WeakTrace.runPass(parked, bare).aborted, "DUMMY static aborted");
 
     Object k = box("k");
-    Weak.mk(mut, k, box("v"), box("a"));
+    Weak.mk(mut, k, box("v"), act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot killSnap = new RootSnapshot.Builder().addFiber(parked).build();
     WeakTrace.PassResult kill = WeakTrace.runPass(parked, killSnap);
@@ -1250,7 +1330,7 @@ public final class WeakCheck {
     Fiber probe = fresh();
 
     Object k = box("hk6");
-    Weak.mk(mut, k, box("hv6"), box("ha6"));
+    Weak.mk(mut, k, box("hv6"), act());
     Weak w = (Weak) mut.r[0];
     RootSnapshot unknownSnap = new RootSnapshot.Builder()
         .addFiber(parked).statics(List.of(new Object())).build();
@@ -1349,9 +1429,9 @@ public final class WeakCheck {
     Info reenter = ReEnter.frame();
     mut.next = reenter;
     for (int i = 1; i <= 256; i++) {
-      Weak.mk(mut, box("pk" + i), box("pv" + i), box("pa" + i));
+      Weak.mk(mut, box("pk" + i), box("pv" + i), act());
     }
-    int trig = Weak.mk(mut, box("pkT"), box("pvT"), box("paT"));
+    int trig = Weak.mk(mut, box("pkT"), box("pvT"), act());
     check("m1.preserved",
         trig == Abi.YIELD && mut.next == reenter && mut.r[0] instanceof Weak
             && Weak.isPendingPass(),
@@ -1368,9 +1448,9 @@ public final class WeakCheck {
     Info fn = Info.block(new FailCode(), 0, Abi.FUNCTION, "not-resume", 0, 0, 0, 0);
     bad.next = fn;
     for (int i = 1; i <= 256; i++) {
-      Weak.mk(bad, box("bk" + i), box("bv" + i), box("ba" + i));
+      Weak.mk(bad, box("bk" + i), box("bv" + i), act());
     }
-    int badTrig = Weak.mk(bad, box("bkT"), box("bvT"), box("baT"));
+    int badTrig = Weak.mk(bad, box("bkT"), box("bvT"), act());
     check("m1.non-resume-faults",
         badTrig == Abi.FAULT && bad.next == fn && Weak.isPendingPass()
             && bad.faultMessage() != null && bad.faultMessage().contains("ResumePoint"),
@@ -1380,9 +1460,9 @@ public final class WeakCheck {
     Fiber empty = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     empty.next = ReEnter.frame();
     for (int i = 1; i <= 256; i++) {
-      Weak.mk(empty, box("ek" + i), box("ev" + i), box("ea" + i));
+      Weak.mk(empty, box("ek" + i), box("ev" + i), act());
     }
-    int emptyTrig = Weak.mk(empty, box("ekT"), box("evT"), box("eaT"));
+    int emptyTrig = Weak.mk(empty, box("ekT"), box("evT"), act());
     check("m1.empty-yields",
         emptyTrig == Abi.YIELD && empty.next == ReEnter.frame()
             && Weak.isPendingPass(),
@@ -1391,9 +1471,9 @@ public final class WeakCheck {
     Weak.resetForTest();
     Fiber emptyBad = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     for (int i = 1; i <= 256; i++) {
-      Weak.mk(emptyBad, box("fk" + i), box("fv" + i), box("fa" + i));
+      Weak.mk(emptyBad, box("fk" + i), box("fv" + i), act());
     }
-    int emptyFault = Weak.mk(emptyBad, box("fkT"), box("fvT"), box("faT"));
+    int emptyFault = Weak.mk(emptyBad, box("fkT"), box("fvT"), act());
     check("m1.empty-no-silent-return",
         emptyFault == Abi.FAULT && Weak.isPendingPass()
             && emptyBad.faultMessage() != null
@@ -1483,24 +1563,27 @@ public final class WeakCheck {
 
     Weak.resetForTest();
     int cst = Weak.mk(mut, box("ck"), box("cv"), box("ca"));
-    check("m2.con-action", cst == Abi.RETURN && mut.r[0] instanceof Weak,
-        "status=" + cst);
+    check("m2.con-action",
+        cst == Abi.FAULT && mut.faultMessage() != null
+            && mut.faultMessage().startsWith("REFUSED")
+            && Weak.registrySize() == 0,
+        "status=" + cst + " fault=" + mut.faultMessage());
     int before = Weak.registrySize();
     check("m2.key-string",
-        Weak.mk(mut, "k", box("v"), box("a")) == Abi.FAULT, "accepted String key");
+        Weak.mk(mut, "k", box("v"), act()) == Abi.FAULT, "accepted String key");
     check("m2.key-long",
-        Weak.mk(mut, Long.valueOf(1), box("v"), box("a")) == Abi.FAULT,
+        Weak.mk(mut, Long.valueOf(1), box("v"), act()) == Abi.FAULT,
         "accepted boxed key");
     check("m2.key-object",
-        Weak.mk(mut, new Object(), box("v"), box("a")) == Abi.FAULT,
+        Weak.mk(mut, new Object(), box("v"), act()) == Abi.FAULT,
         "accepted plain key");
     check("m2.key-info",
-        Weak.mk(mut, Stop.frame(0, 1), box("v"), box("a")) == Abi.FAULT,
+        Weak.mk(mut, Stop.frame(0, 1), box("v"), act()) == Abi.FAULT,
         "accepted Info key");
     check("m2.key-fiber",
-        Weak.mk(mut, fresh(), box("v"), box("a")) == Abi.FAULT, "accepted Fiber key");
+        Weak.mk(mut, fresh(), box("v"), act()) == Abi.FAULT, "accepted Fiber key");
     check("m2.value-string",
-        Weak.mk(mut, box("k"), "v", box("a")) == Abi.FAULT, "accepted String value");
+        Weak.mk(mut, box("k"), "v", act()) == Abi.FAULT, "accepted String value");
     check("m2.action-string",
         Weak.mk(mut, box("k"), box("v"), "a") == Abi.FAULT, "accepted String action");
     check("m2.action-mutvar",
@@ -1516,7 +1599,7 @@ public final class WeakCheck {
     check("m2.fault-refused",
         mut.faultMessage() != null && mut.faultMessage().startsWith("REFUSED"),
         String.valueOf(mut.faultMessage()));
-    int mst = Weak.mk(mut, new MutVar(box("mk")), box("mv"), box("ma"));
+    int mst = Weak.mk(mut, new MutVar(box("mk")), box("mv"), act());
     check("m2.mutvar-key", mst == Abi.RETURN && mut.r[0] instanceof Weak,
         "status=" + mst);
   }
@@ -1528,7 +1611,7 @@ public final class WeakCheck {
     Fiber parked = parkOn(gate);
 
     HsException retry = new HsException(HsException.STM_RETRY, null);
-    Weak.mk(mut, box("rk"), box("rv"), box("ra"));
+    Weak.mk(mut, box("rk"), box("rv"), act());
     RootSnapshot retrySnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(retry)).build();
     WeakTrace.PassResult retried = WeakTrace.runPass(parked, retrySnap);
@@ -1536,7 +1619,7 @@ public final class WeakCheck {
         !retried.aborted && retried.deaths == 1, "aborted=" + retried.aborted);
 
     Weak.resetForTest();
-    Weak.mk(mut, box("mk"), box("mv"), box("ma"));
+    Weak.mk(mut, box("mk"), box("mv"), act());
     RootSnapshot mutSnap = new RootSnapshot.Builder()
         .addFiber(parked).statics(List.of(new MutVar(null))).build();
     check("m3.mutvar-null",
@@ -1558,7 +1641,7 @@ public final class WeakCheck {
     ApStack.FrameSnap fsnap = new ApStack.FrameSnap(
         Stop.frame(0, 1), new long[0], new Object[] {null, fk});
     Weak.resetForTest();
-    Weak.mk(mut, fk, box("fv"), box("fa"));
+    Weak.mk(mut, fk, box("fv"), act());
     RootSnapshot fsnapSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(fsnap)).build();
     check("m3.framesnap-null",
@@ -1569,7 +1652,7 @@ public final class WeakCheck {
     producer.r[1] = null;
     nullMvar.tryPut(producer);
     Weak.resetForTest();
-    Weak.mk(mut, box("nk"), box("nv"), box("na"));
+    Weak.mk(mut, box("nk"), box("nv"), act());
     RootSnapshot mvarSnap =
         new RootSnapshot.Builder().addFiber(parked).statics(List.of(nullMvar)).build();
     check("m3.mvar-null",
@@ -1578,7 +1661,7 @@ public final class WeakCheck {
     Weak.resetForTest();
     Fiber probe = fresh();
     Object dk = box("dk");
-    Weak.mk(mut, dk, box("dv"), box("da"));
+    Weak.mk(mut, dk, box("dv"), act());
     Weak dw = (Weak) mut.r[0];
     Con.R1 badR1 = new Con.R1(BOX_INFO, null);
     RootSnapshot r1Snap =
@@ -1636,7 +1719,7 @@ public final class WeakCheck {
         "aborted=" + ned.aborted + " deaths=" + ned.deaths);
 
     Weak.resetForTest();
-    Weak.mk(mut, box("ck"), box("cv"), box("ca"));
+    Weak.mk(mut, box("ck"), box("cv"), act());
     Weak cw = (Weak) mut.r[0];
     Addr rel = LibdwDisabled.poolReleaseAddress();
     Addr free = LibdwDisabled.backtraceFreeAddress();
@@ -1655,14 +1738,14 @@ public final class WeakCheck {
         "deaths=" + cPass.deaths);
 
     Weak.resetForTest();
-    Weak.mk(mut, box("ek"), box("ev"), box("ea"));
+    Weak.mk(mut, box("ek"), box("ev"), act());
     Weak ew = (Weak) mut.r[0];
     Weak.finalizeExplicit(mut, ew);
     check("m3.claim-loser", Weak.claimPassDeath(ew) == null, "lost claim won");
     Weak.resetForTest();
     Object qk = box("qk");
     Object qv = box("qv");
-    Object qa = box("qa");
+    Object qa = act();
     Weak.mk(mut, qk, qv, qa);
     Weak qw = (Weak) mut.r[0];
     WeakTrace.Death qd = Weak.claimPassDeath(qw);
@@ -1670,6 +1753,203 @@ public final class WeakCheck {
         qd != null && qd.weak == qw && qd.key == qk && qd.value == qv && qd.action == qa
             && Weak.deRef(probe, qw) == Abi.RETURN && probe.w[0] == 0,
         "claim=" + qd);
+    Weak.resetForTest();
+  }
+
+  /**
+   * R3-R1: canonical key walks and the death selection/claim phase honor the
+   * pass {@link WeakTrace.Budget}. Each probe runs over an empty snapshot
+   * (trace consumes nothing), so the only ledger charges are the key-walk
+   * hops, the per-candidate selection gate, and the per-death claim gate. A
+   * breach aborts before any claim or clear: zero deaths, the holder triple
+   * intact, the registry unchanged.
+   */
+  private static void r1BudgetGates() throws Exception {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Fiber probe = fresh();
+    long future = System.nanoTime() + 60_000_000_000L;
+
+    Object rp = box("rp1");
+    Thunk mid = new Thunk(Info.thunk(new FailCode(), 0, "r1-mid"));
+    mid.publish(rp);
+    Thunk top = new Thunk(Info.thunk(new FailCode(), 0, "r1-top"));
+    top.publish(mid);
+    Weak.mk(mut, top, box("rv1"), act());
+    Weak cw = (Weak) mut.r[0];
+    RootSnapshot emptySnap = new RootSnapshot.Builder().addFiber(parked).build();
+    WeakTrace.PassResult walked = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 0, 1_000_000, future));
+    check("r1.keywalk-aborts",
+        walked.aborted && walked.deaths == 0
+            && walked.abortReason != null && walked.abortReason.contains("key-walk"),
+        "aborted=" + walked.aborted + " reason=" + walked.abortReason);
+    check("r1.keywalk-zero",
+        Weak.deRef(probe, cw) == Abi.RETURN && probe.w[0] == 1
+            && Weak.registrySize() == 1 && readField(cw, "key") == top,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+
+    Weak.resetForTest();
+    Object ck = box("ck1");
+    Weak.mk(mut, ck, box("cv1"), act());
+    Weak sw = (Weak) mut.r[0];
+    WeakTrace.PassResult selected = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 0, 1_000_000, future));
+    check("r1.selection-aborts",
+        selected.aborted && selected.deaths == 0
+            && selected.abortReason != null && selected.abortReason.contains("selection"),
+        "aborted=" + selected.aborted + " reason=" + selected.abortReason);
+    check("r1.selection-zero",
+        Weak.deRef(probe, sw) == Abi.RETURN && probe.w[0] == 1
+            && Weak.registrySize() == 1 && readField(sw, "key") == ck
+            && readField(sw, "value") != null && readField(sw, "action") != null,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+
+    Weak.resetForTest();
+    Object qk = box("qk1");
+    Weak.mk(mut, qk, box("qv1"), act());
+    Weak qw = (Weak) mut.r[0];
+    WeakTrace.PassResult claimed = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 1, 1_000_000, future));
+    check("r1.claim-aborts",
+        claimed.aborted && claimed.deaths == 0
+            && claimed.abortReason != null && claimed.abortReason.contains("claim"),
+        "aborted=" + claimed.aborted + " reason=" + claimed.abortReason);
+    check("r1.claim-zero",
+        Weak.deRef(probe, qw) == Abi.RETURN && probe.w[0] == 1
+            && Weak.registrySize() == 1 && readField(qw, "key") == qk,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+
+    Weak.resetForTest();
+    Weak.mk(mut, box("nk1"), box("nv1"), act());
+    Weak nw = (Weak) mut.r[0];
+    WeakTrace.PassResult control = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 100, 1_000_000, future));
+    check("r1.budgeted-control",
+        !control.aborted && control.deaths == 1
+            && Weak.deRef(probe, nw) == Abi.RETURN && probe.w[0] == 0,
+        "aborted=" + control.aborted + " deaths=" + control.deaths);
+    Weak.resetForTest();
+  }
+
+  /**
+   * R3-R2: {@code Con} finalizer actions fault at creation (aligned with
+   * {@link Apply#applyVoid}, which refuses non-function values). No silent
+   * accept: the registry and the reference lanes are untouched.
+   */
+  private static void r2ActionGate() {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    Object before = mut.r[0];
+    int sizeBefore = Weak.registrySize();
+    int st = Weak.mk(mut, box("rk2"), box("rv2"), box("ra2"));
+    check("r2.con-faults",
+        st == Abi.FAULT && mut.faultMessage() != null
+            && mut.faultMessage().startsWith("REFUSED"),
+        "status=" + st + " fault=" + mut.faultMessage());
+    check("r2.con-no-silent-accept",
+        Weak.registrySize() == sizeBefore && mut.r[0] == before,
+        "size=" + Weak.registrySize());
+    int ok = Weak.mk(mut, box("ok2"), box("ov2"), act());
+    check("r2.pap-control",
+        ok == Abi.RETURN && mut.r[0] instanceof Weak && Weak.registrySize() == 1,
+        "status=" + ok);
+    Weak.resetForTest();
+  }
+
+  /**
+   * R3-R3: the exact known generated-module tables are administration. A real
+   * generated resume {@code Info} on a live stack no longer aborts the pass;
+   * an unknown capture (even beside the quartet) still aborts pre-death; and
+   * the module statics table confers no liveness by itself — real statics are
+   * rooted separately through the snapshot statics list.
+   */
+  private static void r3GeneratedCode() throws Exception {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Fiber probe = fresh();
+
+    Object k = box("rk3");
+    Weak.mk(mut, k, box("rv3"), act());
+    Weak w = (Weak) mut.r[0];
+    GeneratedModule gen = new GeneratedModule(new Info[0], new Object[0], new Info[0]);
+    Fiber prog = fresh();
+    if (!prog.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog.pushInfo(gen.info(0));
+    RootSnapshot snap = new RootSnapshot.Builder()
+        .addFiber(parked).addFiber(prog).statics(List.of(k)).build();
+    WeakTrace.PassResult pr = WeakTrace.runPass(parked, snap);
+    check("r3.resume-info-passes",
+        !pr.aborted && pr.deaths == 0, "aborted=" + pr.aborted + " reason=" + pr.abortReason);
+    check("r3.resume-keeps",
+        Weak.deRef(probe, w) == Abi.RETURN && probe.w[0] == 1, "w0=" + probe.w[0]);
+
+    Weak.resetForTest();
+    Object uk = box("uk3");
+    Weak.mk(mut, uk, box("uv3"), act());
+    Weak uw = (Weak) mut.r[0];
+    GeneratedPlusCapture plus =
+        new GeneratedPlusCapture(new Object[0], box("smuggled"));
+    Fiber prog2 = fresh();
+    if (!prog2.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog2.pushInfo(plus.info(0));
+    RootSnapshot unknownSnap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog2).build();
+    WeakTrace.PassResult unknown = WeakTrace.runPass(parked, unknownSnap);
+    check("r3.unknown-still-aborts",
+        unknown.aborted && unknown.deaths == 0,
+        "aborted=" + unknown.aborted + " deaths=" + unknown.deaths);
+    check("r3.unknown-zero",
+        Weak.deRef(probe, uw) == Abi.RETURN && probe.w[0] == 1
+            && Weak.registrySize() == 1,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+
+    Weak.resetForTest();
+    Object sk = box("sk3");
+    Weak.mk(mut, sk, box("sv3"), act());
+    Weak sw = (Weak) mut.r[0];
+    GeneratedModule genS =
+        new GeneratedModule(new Info[0], new Object[] {sk}, new Info[0]);
+    Fiber prog3 = fresh();
+    if (!prog3.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog3.pushInfo(genS.info(0));
+    RootSnapshot staticsSnap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog3).build();
+    WeakTrace.PassResult staticsPass = WeakTrace.runPass(parked, staticsSnap);
+    check("r3.statics-not-rooted",
+        !staticsPass.aborted && staticsPass.deaths == 1,
+        "aborted=" + staticsPass.aborted + " deaths=" + staticsPass.deaths);
+    check("r3.statics-deref",
+        Weak.deRef(probe, sw) == Abi.RETURN && probe.w[0] == 0, "w0=" + probe.w[0]);
+
+    Weak.resetForTest();
+    Object tk = box("tk3");
+    Weak.mk(mut, tk, box("tv3"), act());
+    Weak tw = (Weak) mut.r[0];
+    GeneratedModule genT =
+        new GeneratedModule(new Info[0], new Object[] {tk}, new Info[0]);
+    Fiber prog4 = fresh();
+    if (!prog4.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog4.pushInfo(genT.info(0));
+    RootSnapshot rootedSnap = new RootSnapshot.Builder()
+        .addFiber(parked).addFiber(prog4).statics(List.of(tk)).build();
+    WeakTrace.PassResult rooted = WeakTrace.runPass(parked, rootedSnap);
+    check("r3.statics-rooted-separately",
+        !rooted.aborted && rooted.deaths == 0
+            && Weak.deRef(probe, tw) == Abi.RETURN && probe.w[0] == 1,
+        "aborted=" + rooted.aborted + " deaths=" + rooted.deaths);
     Weak.resetForTest();
   }
 }
