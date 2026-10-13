@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.Pipe;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.spi.SelectorProvider;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Focused proof for the production event-manager slice (Goal 0024 post-R4):
@@ -29,6 +36,7 @@ public final class StartupEventsCheck {
     nioWakeThroughStep();
     shutdownSettles();
     dispatchUndisturbed();
+    constructorRollback();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -151,5 +159,289 @@ public final class StartupEventsCheck {
     }
     check("events: cap0 carrier released after owned loop",
         s.caps.get(0).carrier == null, "carrier=" + s.caps.get(0).carrier);
+  }
+
+  /**
+   * Construction-ownership probes (NioWait review): a failed constructor
+   * returns no object, so every acquired channel must close failure-only
+   * before publication, the primary failure (checked or unchecked) must
+   * propagate by identity, and rollback-close failures must append as
+   * suppressed without replacing the primary or skipping later closes.
+   * Deterministic scripted channels through the {@code ChannelOpener} seam:
+   * no FD budgeting, no provider override, no fork.
+   */
+  private static void constructorRollback() {
+    List<String> events = new ArrayList<>();
+    // S1: pipe acquisition fails (checked) after the selector is held.
+    ScriptedSelector sel1 = new ScriptedSelector(events);
+    IOException pipeBoom = new IOException("injected pipe failure");
+    Throwable caught1 = constructFailure(() -> sel1, () -> {
+      throw pipeBoom;
+    });
+    check("events: pipe failure preserves the primary", caught1 == pipeBoom, String.valueOf(caught1));
+    check("events: pipe failure closes the held selector",
+        events.equals(List.of("sel.close")), events.toString());
+    // S1b: acquisition Error likewise.
+    events.clear();
+    ScriptedSelector sel1b = new ScriptedSelector(events);
+    Error pipeError = new Error("injected pipe error");
+    Throwable caught1b = constructFailure(() -> sel1b, () -> {
+      throw pipeError;
+    });
+    check("events: pipe Error preserves the primary", caught1b == pipeError, String.valueOf(caught1b));
+    check("events: pipe Error closes the held selector",
+        events.equals(List.of("sel.close")), events.toString());
+    // S2: configure failure closes sink, source, then selector, in order.
+    events.clear();
+    ScriptedSource src2 = new ScriptedSource(events, "source");
+    ScriptedSink sink2 = new ScriptedSink(events, "sink");
+    IOException confBoom = new IOException("injected configure failure");
+    src2.configureFailure = confBoom;
+    Throwable caught2 = constructFailure(() -> new ScriptedSelector(events),
+        () -> new ScriptedPipe(src2, sink2));
+    check("events: configure failure preserves the primary",
+        caught2 == confBoom, String.valueOf(caught2));
+    check("events: configure failure closes sink, source, selector in order",
+        events.equals(List.of("source.configure", "sink.close", "source.close", "sel.close")),
+        events.toString());
+    // S3: rollback-close failures (unchecked) never replace the primary
+    // and never skip later closes; all append as suppressed in order.
+    events.clear();
+    ScriptedSource src3 = new ScriptedSource(events, "source");
+    ScriptedSink sink3 = new ScriptedSink(events, "sink");
+    IOException confPrimary = new IOException("injected configure primary");
+    RuntimeException sinkBoom = new RuntimeException("injected sink close failure");
+    Error sourceBoom = new Error("injected source close failure");
+    src3.configureFailure = confPrimary;
+    sink3.closeFailure = sinkBoom;
+    src3.closeFailure = sourceBoom;
+    Throwable caught3 = constructFailure(() -> new ScriptedSelector(events),
+        () -> new ScriptedPipe(src3, sink3));
+    check("events: cleanup failures preserve the primary",
+        caught3 == confPrimary, String.valueOf(caught3));
+    check("events: cleanup failures append as suppressed in order",
+        suppressedIs(caught3, sinkBoom, sourceBoom), suppressedToString(caught3));
+    check("events: cleanup failures still close every channel",
+        events.equals(List.of("source.configure", "sink.close", "source.close", "sel.close")),
+        events.toString());
+    // S4: a throwing selector close appends as suppressed, not primary.
+    events.clear();
+    ScriptedSelector sel4 = new ScriptedSelector(events);
+    sel4.closeFailure = new IOException("injected selector close failure");
+    IOException pipePrimary = new IOException("injected pipe primary");
+    Throwable caught4 = constructFailure(() -> sel4, () -> {
+      throw pipePrimary;
+    });
+    check("events: selector cleanup failure preserves the primary",
+        caught4 == pipePrimary, String.valueOf(caught4));
+    check("events: selector cleanup failure appends as suppressed",
+        suppressedIs(caught4, sel4.closeFailure), suppressedToString(caught4));
+  }
+
+  private static Throwable constructFailure(
+      NioWait.ChannelOpener<Selector> selOpen, NioWait.ChannelOpener<Pipe> pipeOpen) {
+    try {
+      new NioWait(new ArrayList<>(), selOpen, pipeOpen);
+      return null;
+    } catch (Throwable t) {
+      return t;
+    }
+  }
+
+  private static boolean suppressedIs(Throwable caught, Throwable... want) {
+    if (caught == null || caught.getSuppressed().length != want.length) {
+      return false;
+    }
+    for (int i = 0; i < want.length; i++) {
+      if (caught.getSuppressed()[i] != want[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static String suppressedToString(Throwable caught) {
+    if (caught == null) {
+      return "no failure (constructed)";
+    }
+    return caught + " suppressed=" + java.util.Arrays.toString(caught.getSuppressed());
+  }
+
+  /** Throws the scripted failure, checked or unchecked, preserving identity. */
+  static void throwScripted(Throwable t) throws IOException {
+    if (t == null) {
+      return;
+    }
+    if (t instanceof IOException e) {
+      throw e;
+    }
+    if (t instanceof RuntimeException e) {
+      throw e;
+    }
+    if (t instanceof Error e) {
+      throw e;
+    }
+    throw new AssertionError(t);
+  }
+
+  /** Scripted Selector: records close attempts, optionally throws from close. */
+  static final class ScriptedSelector extends Selector {
+    final List<String> events;
+    Throwable closeFailure;
+    boolean closed;
+
+    ScriptedSelector(List<String> events) {
+      this.events = events;
+    }
+
+    @Override
+    public boolean isOpen() {
+      return !closed;
+    }
+
+    @Override
+    public SelectorProvider provider() {
+      return SelectorProvider.provider();
+    }
+
+    @Override
+    public Set<SelectionKey> keys() {
+      return Set.of();
+    }
+
+    @Override
+    public Set<SelectionKey> selectedKeys() {
+      return Set.of();
+    }
+
+    @Override
+    public int selectNow() {
+      return 0;
+    }
+
+    @Override
+    public int select(long timeout) {
+      return 0;
+    }
+
+    @Override
+    public int select() {
+      return 0;
+    }
+
+    @Override
+    public Selector wakeup() {
+      return this;
+    }
+
+    @Override
+    public void close() throws IOException {
+      events.add("sel.close");
+      closed = true;
+      throwScripted(closeFailure);
+    }
+  }
+
+  /** Scripted Pipe: serves the scripted source/sink pair. */
+  static final class ScriptedPipe extends Pipe {
+    private final SourceChannel source;
+    private final SinkChannel sink;
+
+    ScriptedPipe(SourceChannel source, SinkChannel sink) {
+      this.source = source;
+      this.sink = sink;
+    }
+
+    @Override
+    public SourceChannel source() {
+      return source;
+    }
+
+    @Override
+    public SinkChannel sink() {
+      return sink;
+    }
+  }
+
+  /** Scripted source channel: records configure/close, optionally throws either. */
+  static final class ScriptedSource extends Pipe.SourceChannel {
+    final List<String> events;
+    final String tag;
+    Throwable configureFailure;
+    Throwable closeFailure;
+
+    ScriptedSource(List<String> events, String tag) {
+      super(SelectorProvider.provider());
+      this.events = events;
+      this.tag = tag;
+    }
+
+    @Override
+    public int read(ByteBuffer dst) {
+      return -1;
+    }
+
+    @Override
+    public long read(ByteBuffer[] dsts) {
+      return -1;
+    }
+
+    @Override
+    public long read(ByteBuffer[] dsts, int offset, int length) {
+      return -1;
+    }
+
+    @Override
+    protected void implConfigureBlocking(boolean block) throws IOException {
+      events.add(tag + ".configure");
+      throwScripted(configureFailure);
+    }
+
+    @Override
+    protected void implCloseSelectableChannel() throws IOException {
+      events.add(tag + ".close");
+      throwScripted(closeFailure);
+    }
+  }
+
+  /** Scripted sink channel: records configure/close, optionally throws either. */
+  static final class ScriptedSink extends Pipe.SinkChannel {
+    final List<String> events;
+    final String tag;
+    Throwable configureFailure;
+    Throwable closeFailure;
+
+    ScriptedSink(List<String> events, String tag) {
+      super(SelectorProvider.provider());
+      this.events = events;
+      this.tag = tag;
+    }
+
+    @Override
+    public int write(ByteBuffer src) {
+      return 0;
+    }
+
+    @Override
+    public long write(ByteBuffer[] srcs) {
+      return 0;
+    }
+
+    @Override
+    public long write(ByteBuffer[] srcs, int offset, int length) {
+      return 0;
+    }
+
+    @Override
+    protected void implConfigureBlocking(boolean block) throws IOException {
+      events.add(tag + ".configure");
+      throwScripted(configureFailure);
+    }
+
+    @Override
+    protected void implCloseSelectableChannel() throws IOException {
+      events.add(tag + ".close");
+      throwScripted(closeFailure);
+    }
   }
 }

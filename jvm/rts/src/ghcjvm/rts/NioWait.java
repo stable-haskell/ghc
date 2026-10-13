@@ -76,46 +76,63 @@ public final class NioWait implements AutoCloseable {
   private final Object creditLock = new Object();
   private volatile boolean closed;
 
+  /**
+   * Failure-injectable acquisition step for the construction-ownership
+   * probe. Production passes {@code Selector::open}/{@code Pipe::open};
+   * the probe scripts acquisition and channel failures. Package-visible
+   * for the in-package probe only.
+   */
+  interface ChannelOpener<T> {
+    T open() throws IOException;
+  }
+
   public NioWait(List<String> trace) throws IOException {
+    this(trace, Selector::open, Pipe::open);
+  }
+
+  /**
+   * Single construction path with injectable acquisition (ownership probe
+   * seam). A failed constructor returns no object, so Main/Scheduler
+   * shutdown cannot clean it: each acquired channel is closed failure-only
+   * before publication (never double-closing {@link #close}).
+   */
+  NioWait(List<String> trace, ChannelOpener<Selector> selOpen, ChannelOpener<Pipe> pipeOpen)
+      throws IOException {
     this.trace = trace;
-    // Construction ownership: each acquired channel is closed on any later
-    // construction failure before publication. A failed constructor returns
-    // no object, so Main/Scheduler shutdown cannot clean it; the published
-    // flags keep the closes failure-only (never double-closing close()).
-    Selector sel = Selector.open();
-    boolean published = false;
+    Selector sel = selOpen.open();
     try {
-      Pipe p = Pipe.open();
-      boolean pipeConfigured = false;
+      Pipe p = pipeOpen.open();
       try {
         p.source().configureBlocking(false);
         p.sink().configureBlocking(false);
         this.pipe = p;
-        pipeConfigured = true;
-      } finally {
-        if (!pipeConfigured) {
-          closeQuietly(p.sink());
-          closeQuietly(p.source());
-        }
+      } catch (IOException | RuntimeException | Error t) {
+        // Every acquired close is attempted independently; none replaces
+        // the primary or skips a later close.
+        closeInto(p.sink(), t);
+        closeInto(p.source(), t);
+        throw t;
       }
       this.selector = sel;
-      published = true;
-    } finally {
-      if (!published) {
-        closeQuietly(sel);
-      }
+    } catch (IOException | RuntimeException | Error t) {
+      closeInto(sel, t);
+      throw t;
     }
   }
 
-  /** Best-effort close for construction-rollback only; primary failure propagates. */
-  private static void closeQuietly(java.io.Closeable c) {
+  /**
+   * Rollback close for construction failures only. Always attempted; any
+   * failure (checked or unchecked) appends to the primary as suppressed
+   * where the primary permits, never replacing it.
+   */
+  private static void closeInto(java.io.Closeable c, Throwable primary) {
     if (c == null) {
       return;
     }
     try {
       c.close();
-    } catch (java.io.IOException ignored) {
-      // Rollback only; the construction failure is the reported outcome.
+    } catch (Throwable t) {
+      primary.addSuppressed(t);
     }
   }
 
