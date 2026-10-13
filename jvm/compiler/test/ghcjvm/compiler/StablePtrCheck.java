@@ -2,9 +2,15 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.rts.Abi;
 import ghcjvm.rts.ByteArray;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.StablePtrOps;
 import ghcjvm.rts.StableTable;
+import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.Instruction;
@@ -17,8 +23,13 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.jar.JarFile;
 
 /** Focused runtime and bytecode checks for the stable-pointer primop family. */
 public final class StablePtrCheck {
@@ -226,7 +237,70 @@ public final class StablePtrCheck {
     }
   }
 
+  /**
+   * Execute the actual frontend/compiler fixture (reg_suite haskell-diff).
+   * Runs the 3 closed-entry arms in-process, compares each against the
+   * native oracle parsed from the native output file, and reprints the
+   * lines byte-exact (BulkFillCheck precedent).
+   */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            if (files.putIfAbsent(entry.getName(), input.readAllBytes()) != null) {
+              throw new AssertionError("duplicate program entry " + entry.getName());
+            }
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("StablePtrEntry", "entry", 1, List.of("int"), List.of("int"));
+    List<String> lines = Files.readAllLines(nativeOutput);
+    if (lines.size() != 3) {
+      throw new AssertionError("native corpus has " + lines.size() + " lines, expected 3");
+    }
+    long[] want = new long[3];
+    for (int i = 0; i < 3; i++) {
+      String[] parts = lines.get(i).trim().split(" ");
+      if (parts.length != 2 || Integer.parseInt(parts[0]) != i) {
+        throw new AssertionError("native line shape: " + lines.get(i));
+      }
+      want[i] = Long.parseLong(parts[1]);
+    }
+    for (int index = 0; index < 3; index++) {
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      if (!fiber.reserve(0, 1)) {
+        throw new AssertionError("cannot reserve STOP frame");
+      }
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = index;
+      fiber.next = entry;
+      if (Dispatcher.run(fiber) != Abi.DONE) {
+        throw new AssertionError("compiled Haskell execution " + index);
+      }
+      if (fiber.faultMessage() != null) {
+        throw new AssertionError("compiled Haskell fault " + index);
+      }
+      if (fiber.w[0] != want[index]) {
+        throw new AssertionError("native/JVM mismatch at " + index + ": expected=" + want[index]
+            + " actual=" + fiber.w[0]);
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      System.out.println(i + " " + want[i]);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args[0];
     if (!mode.equals("family") && !mode.equals("runtime") && !mode.equals("registered")) {
       throw new IllegalArgumentException("mode must be family, runtime, or registered");

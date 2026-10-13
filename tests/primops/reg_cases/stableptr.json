@@ -1,0 +1,101 @@
+{
+  "evidence": "S1 stableptr 544->547 (wiring 4d1ce5b3): StablePtrCheck 14 runtime + 25 family GREEN; registered 45 GREEN; entry corpus 3 arms JVM O0==O1 d428bfbb == native (0 100/1 1/2 0); 3/3 survival both levels (-Xverify:all, jstg2 validated via driver). Root Main 100/1/0 proven natively. Loader allowlist +StablePtrOps. OUTROOTs /tmp/sp-diff-own + /tmp/sp-jvm-val. sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "stableptr"
+  ],
+  "id": "stableptr",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.StablePtrCheck",
+      "expect_stdout_has": "StablePtrCheck family 25",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "runtime"
+      ],
+      "class": "ghcjvm.compiler.StablePtrCheck",
+      "expect_stdout_has": "StablePtrCheck runtime 14",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test",
+        "compiler",
+        "compiler-test"
+      ],
+      "name": "runtime"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.StablePtrCheck",
+      "expect_stdout_has": "StablePtrCheck registered 45",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "StablePtrNativeMain.hs",
+      "name": "native-stableptr",
+      "sources": [
+        "{fixtures}/stableptr/StablePtrEntry.hs",
+        "{fixtures}/stableptr/StablePtrNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "StablePtrEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/stableptr/StablePtrEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "StablePtrEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/stableptr/StablePtrEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.StablePtrCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-stableptr",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.StablePtrCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-stableptr",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "StablePtr trio differential (lazy/unlifted/separate)"
+}

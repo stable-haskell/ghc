@@ -67,7 +67,7 @@ FAILCLOSED = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtu
 
 FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk",
-            "delay", "bytearrayatomic")
+            "delay", "bytearrayatomic", "stableptr")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.
