@@ -1919,4 +1919,17 @@ jstg2-validate + sandbox-exec owed environmentally, same class failure as
 committed test_eqaddr_exec.py here). Root source PASS 7966B SHA256
 90632304b4a73f14b16a13f628976eea4a8212490640b7d98367c45eb598f141;
 nonblocking prose fixes applied; native high-bit/owner bounds kept.
+R2 ARRAY-SIZE/COPY integrated (7 ops, 469->476): author delta (size 5 +
+copyArray#/copySmallArray# sharing copyMutable) + coordinator Specs/regen;
+ArraySizeCheck 270 cases incl registered gate; check_primops PASS; s2b
+9/9; A1 30/30; native O0==O1 daac2c73f69f5e0a (42 lines, also proves the
+fixture fix compiles); entry arms 53/53 == corpus; JVM O0==O1==native
+6fe64b53db1fd20b, survival all 7 both levels (OUTROOTs
+/tmp/arrsize-diff-own, /tmp/arrsize-jvm-own; jstg2-validate + sandbox owed
+environmentally). Fixture fix reviewed (Root 9380B SHA256
+8da6e8afafc33b6f7c43adfdc85f7e79523cdf54d17c23e9dfad1d7eec3a9c82, F1/F2
+closed in source at b0c73360; copy extension keeps size corpus intact).
+Shrink arm excluded on JVM (shrinkSmallMutableArray# missing, MM review
+owed); --io/Show link gap recorded (startup-hello scope). -Werror
+redundant-cast fix at integration (behavior-preserving).
 UNCHANGED: criteria, oracles. No push.
