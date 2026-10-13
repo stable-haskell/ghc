@@ -16,8 +16,14 @@ import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.NativeSegment;
+import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -26,14 +32,18 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarFile;
 
 /**
  * Focused bulk-fill slice check (Goal 0024 B1, F-N1-narrow): the single
- * {@code setAddrRange#} emitter over the frozen (not yet integrated) entry
+ * {@code setAddrRange#} emitter over the frozen integrated entry
  * {@code ghcjvm/rts/Addr.setRange(JJ)V}.
  *
  * <p>Modes (exact; anything else prints usage to stderr and exits 2):
@@ -43,19 +53,16 @@ import java.util.Set;
  * count guards), emits the production {@link BulkFamily} emitter into a
  * stub with relocated slots and decoys, classfile-verifies the stub,
  * pins exactly one {@code INVOKEVIRTUAL ghcjvm/rts/Addr.setRange(JJ)V}
- * in the emitted code, and linkage-probes the stub: the probe must fail
- * with {@code NoSuchMethodError} naming {@code setRange}, which proves
- * the stub's symbolic reference targets exactly the frozen entry and
- * documents the entry as not-yet-integrated (the RTS method lands with
- * the coordinator-owned F-N2 batch; behavioral fill legs are owed
- * post-integration). {@code registered} proves the live {@code
- * Primops.spec} shape plus admission (one positive, seven refusal
+ * in the emitted code, and behaviorally linkage-probes the stub through
+ * the integrated RTS entry (native-segment fill, low-8, zero-len noop,
+ * neg-len/overrun/pure refusals). {@code registered} proves the live
+ * {@code Primops.spec} shape plus admission (one positive, seven refusal
  * plants); pre-wiring it fails on the admission refusal / unknown
- * primop, which is the failing-first red.
+ * primop, which is the failing-first red. {@code --haskell
+ * <program.jar> <native.out>} runs the 14 closed-entry arms in-process
+ * against the native oracle (reg_suite haskell-diff).
  *
  * <p>Run: {@code timeout 120 java -Xmx1g -cp <classes> ghcjvm.compiler.BulkFillCheck [family|registered]}.
- * Family mode needs no FFM access (the probe uses a pure {@code Addr} and
- * never executes the missing entry).
  */
 public final class BulkFillCheck {
   private BulkFillCheck() {}
@@ -304,14 +311,70 @@ public final class BulkFillCheck {
     System.out.println("bulk-registered 1");
   }
 
+  private static void require(boolean ok, String message) {
+    if (!ok) throw new AssertionError(message);
+  }
+
+  /**
+   * Execute the actual frontend/compiler fixture (reg_suite haskell-diff).
+   * Runs the 14 closed-entry arms in-process, compares each against the
+   * native oracle parsed from the native output file (native is the oracle;
+   * Java only parses the format), and reprints the lines byte-exact
+   * (ArrayViewCheck precedent).
+   */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            require(files.putIfAbsent(entry.getName(), input.readAllBytes()) == null,
+                "duplicate program entry " + entry.getName());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("BulkEntry", "entry", 1, List.of("int"), List.of("int"));
+    List<String> lines = Files.readAllLines(nativeOutput);
+    require(lines.size() == 14, "native corpus has " + lines.size() + " lines, expected 14");
+    long[] want = new long[14];
+    for (int i = 0; i < 14; i++) {
+      String[] parts = lines.get(i).trim().split(" ");
+      require(parts.length == 2, "native line shape: " + lines.get(i));
+      require(Integer.parseInt(parts[0]) == i, "native line index: " + lines.get(i));
+      want[i] = Long.parseLong(parts[1]);
+    }
+    for (int index = 0; index < 14; index++) {
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      require(fiber.reserve(0, 1), "cannot reserve STOP frame");
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = index;
+      fiber.next = entry;
+      require(Dispatcher.run(fiber) == Abi.DONE, "compiled Haskell execution " + index);
+      require(fiber.faultMessage() == null, "compiled Haskell fault " + index);
+      require(fiber.w[0] == want[index],
+          "native/JVM mismatch at " + index + ": expected=" + want[index] + " actual=" + fiber.w[0]);
+    }
+    for (int i = 0; i < 14; i++) {
+      System.out.println(i + " " + want[i]);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args.length == 1 ? args[0] : null;
     if ("family".equals(mode)) {
       familyMode();
     } else if ("registered".equals(mode)) {
       registeredMode();
     } else {
-      System.err.println("usage: BulkFillCheck [family|registered]");
+      System.err.println("usage: BulkFillCheck [family|registered] | --haskell <program.jar> <native.out>");
       System.exit(2);
     }
   }

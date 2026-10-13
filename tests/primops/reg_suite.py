@@ -66,7 +66,7 @@ CASES_DIR = ROOT / "tests" / "primops" / "reg_cases"
 FAILCLOSED = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtures" / "failclosed"
 
 FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
-            "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array")
+            "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.

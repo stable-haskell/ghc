@@ -1,0 +1,87 @@
+{
+  "evidence": "B1 bulk 532->533 (wiring b4f0ef6a): setAddrRange# Spec; BulkFillCheck 28 family + 9 registered GREEN; entry corpus 14 arms JVM O0==O1 0add0103 == native tuple (-2720,0,-32,-32,-32,5360,448,5436,-2912,-2912,635,1344,256,5542); 14/14 survival both levels (-Xverify:all). Fixture fixes: GHC-48099 dummy Int# params on 4 uncalled JVM-only workers; isTrue# -> raw Int# case + wildcard-default arm 13 (out-of-program patError/isTrue# refusals). OUTROOTs /tmp/bulk-diff-own + /tmp/bulk-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "bulk"
+  ],
+  "id": "bulk",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.BulkFillCheck",
+      "expect_stdout_has": "bulk-checks 28",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.BulkFillCheck",
+      "expect_stdout_has": "bulk-registered 1",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "BulkNativeMain.hs",
+      "name": "native-bulk",
+      "sources": [
+        "{fixtures}/bulk/BulkEntry.hs",
+        "{fixtures}/bulk/BulkSlice.hs",
+        "{fixtures}/bulk/BulkNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "BulkEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/bulk/BulkEntry.hs",
+        "{fixtures}/bulk/BulkSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "BulkEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/bulk/BulkEntry.hs",
+        "{fixtures}/bulk/BulkSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.BulkFillCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-bulk",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.BulkFillCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-bulk",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Bulk setAddrRange# fill differential (14 arms)"
+}
