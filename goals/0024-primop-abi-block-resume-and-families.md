@@ -1689,4 +1689,15 @@ Word gate 4 CLOSED: all 3 wrapper-rooted program legs PASS
 independently re-verified by cmp); slice-in-jar retention
 confirmed (8/7/6 function entries in jars). Numeric word
 qualification complete 6/6. Heavy permit free.
+Root correction accepted: C bindings + F1/F3/F4 observations verified,
+but capture scripts used inherited env + GNU timeout without
+sandbox/supervisor or owned cleanup proof — preserved as OBSERVATIONS,
+not sandbox qualification. Root sole-heavy owner for short
+qualification: unchanged scripts/jvm_sandbox.py, only SIX retained
+O0/O1 binaries (ResurrectionCausal, lifetime-fixed ForeignPtrOrder,
+boxed FinalizerBatchOrder), no compilation/broad suite, 30s wall /
+20s CPU / 64KiB outputs each, minimal fixed env, exact readable libs,
+owned output/cleanup. All our heavy runs QUEUED until Root releases;
+light implementation + B-r3 repair continue. Free writer capacity to
+disjoint source-only prep (no runs/builds).
 UNCHANGED: criteria, oracles. No push.
