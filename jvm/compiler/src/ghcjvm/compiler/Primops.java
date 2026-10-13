@@ -613,8 +613,10 @@ public final class Primops {
     SPECS.put("word2Double#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.DOUBLE), need(intEmitters, "word2Double#")));
     unarySpec(doubleEmitters, "castDoubleToWord64#", Rep.DOUBLE, Rep.WORD64);
     unarySpec(doubleEmitters, "castWord64ToDouble#", Rep.WORD64, Rep.DOUBLE);
+    // Goal 0024 float-conversions: narrowing conversion.
+    SPECS.put("double2Float#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.FLOAT), need(doubleEmitters, "double2Float#")));
 
-    // Float#. NaN compares false except under /=. sqrtFloat# is not lowered.
+    // Float#. NaN compares false except under /=.
     floatBinarySpec(floatEmitters, "plusFloat#");
     floatBinarySpec(floatEmitters, "minusFloat#");
     floatBinarySpec(floatEmitters, "timesFloat#");
@@ -641,6 +643,10 @@ public final class Primops {
     SPECS.put("word2Float#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.FLOAT), need(intEmitters, "word2Float#")));
     unarySpec(floatEmitters, "castFloatToWord32#", Rep.FLOAT, Rep.WORD32);
     unarySpec(floatEmitters, "castWord32ToFloat#", Rep.WORD32, Rep.FLOAT);
+    // Goal 0024 float-conversions: sqrt, float-to-int, widening conversion.
+    SPECS.put("sqrtFloat#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "sqrtFloat#")));
+    SPECS.put("float2Int#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.INT), need(floatEmitters, "float2Int#")));
+    SPECS.put("float2Double#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.DOUBLE), need(floatEmitters, "float2Double#")));
 
     // Sized integers: Int8# to Int64#, Word8# to Word64#.
     for (int bits : new int[] {8, 16, 32, 64}) {

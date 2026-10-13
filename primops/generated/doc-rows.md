@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 438. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 442. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -281,7 +281,7 @@ Rows: 765. Implemented: 438. CanFail: 112. can_fail_warning: 190. Target-defined
 | 272 | `negateDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 273 | `fabsDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 274 | `double2Int#` | `Double#` | `Int#` | N | — | NoEffect | Y | Y | Double# |
-| 275 | `double2Float#` | `Double#` | `Float#` | N | — | NoEffect | N | N | Double# |
+| 275 | `double2Float#` | `Double#` | `Float#` | N | — | NoEffect | N | Y | Double# |
 | 276 | `expDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
 | 277 | `expm1Double#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
 | 278 | `logDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | N | Double# |
@@ -318,12 +318,12 @@ Rows: 765. Implemented: 438. CanFail: 112. can_fail_warning: 190. Target-defined
 | 309 | `divideFloat#` | `Float#, Float#` | `Float#` | Y | — | CanFail | N | Y | Float# |
 | 310 | `negateFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 311 | `fabsFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
-| 312 | `float2Int#` | `Float#` | `Int#` | N | — | NoEffect | N | N | Float# |
+| 312 | `float2Int#` | `Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
 | 313 | `expFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 314 | `expm1Float#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 315 | `logFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
 | 316 | `log1pFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
-| 317 | `sqrtFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
+| 317 | `sqrtFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 318 | `sinFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 319 | `cosFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 320 | `tanFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
@@ -337,7 +337,7 @@ Rows: 765. Implemented: 438. CanFail: 112. can_fail_warning: 190. Target-defined
 | 328 | `acoshFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 329 | `atanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 330 | `powerFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 331 | `float2Double#` | `Float#` | `Double#` | N | — | NoEffect | N | N | Float# |
+| 331 | `float2Double#` | `Float#` | `Double#` | N | — | NoEffect | N | Y | Float# |
 | 332 | `decodeFloat_Int#` | `Float#` | `Int#, Int#` | N | — | NoEffect | N | N | Float# |
 | 333 | `castFloatToWord32#` | `Float#` | `Word32#` | N | — | NoEffect | N | Y | Float# |
 | 334 | `castWord32ToFloat#` | `Word32#` | `Float#` | N | — | NoEffect | N | Y | Float# |

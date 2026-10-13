@@ -55,7 +55,6 @@ public final class RefusingPrimopTable {
     m.put("BRev64Op", new Row("BRev64Op", "bitReverse64#", new String[] {"Word64#"}, new String[] {"Word64#"}, false, "NoEffect", false));
     m.put("DoubleMinOp", new Row("DoubleMinOp", "minDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleMaxOp", new Row("DoubleMaxOp", "maxDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
-    m.put("DoubleToFloatOp", new Row("DoubleToFloatOp", "double2Float#", new String[] {"Double#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("DoubleExpOp", new Row("DoubleExpOp", "expDouble#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleExpM1Op", new Row("DoubleExpM1Op", "expm1Double#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleLogOp", new Row("DoubleLogOp", "logDouble#", new String[] {"Double#"}, new String[] {"Double#"}, true, "CanFail", false));
@@ -77,12 +76,10 @@ public final class RefusingPrimopTable {
     m.put("DoubleDecode_Int64Op", new Row("DoubleDecode_Int64Op", "decodeDouble_Int64#", new String[] {"Double#"}, new String[] {"Int64#", "Int#"}, false, "NoEffect", false));
     m.put("FloatMinOp", new Row("FloatMinOp", "minFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatMaxOp", new Row("FloatMaxOp", "maxFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
-    m.put("FloatToIntOp", new Row("FloatToIntOp", "float2Int#", new String[] {"Float#"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("FloatExpOp", new Row("FloatExpOp", "expFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatExpM1Op", new Row("FloatExpM1Op", "expm1Float#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatLogOp", new Row("FloatLogOp", "logFloat#", new String[] {"Float#"}, new String[] {"Float#"}, true, "CanFail", false));
     m.put("FloatLog1POp", new Row("FloatLog1POp", "log1pFloat#", new String[] {"Float#"}, new String[] {"Float#"}, true, "CanFail", false));
-    m.put("FloatSqrtOp", new Row("FloatSqrtOp", "sqrtFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatSinOp", new Row("FloatSinOp", "sinFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatCosOp", new Row("FloatCosOp", "cosFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatTanOp", new Row("FloatTanOp", "tanFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
@@ -96,7 +93,6 @@ public final class RefusingPrimopTable {
     m.put("FloatAcoshOp", new Row("FloatAcoshOp", "acoshFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatAtanhOp", new Row("FloatAtanhOp", "atanhFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatPowerOp", new Row("FloatPowerOp", "powerFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
-    m.put("FloatToDoubleOp", new Row("FloatToDoubleOp", "float2Double#", new String[] {"Float#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("FloatDecode_IntOp", new Row("FloatDecode_IntOp", "decodeFloat_Int#", new String[] {"Float#"}, new String[] {"Int#", "Int#"}, false, "NoEffect", false));
     m.put("SizeofArrayOp", new Row("SizeofArrayOp", "sizeofArray#", new String[] {"Array# a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("SizeofMutableArrayOp", new Row("SizeofMutableArrayOp", "sizeofMutableArray#", new String[] {"MutableArray# s a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));

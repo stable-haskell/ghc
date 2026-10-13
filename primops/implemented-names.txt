@@ -63,6 +63,7 @@ ctz8#
 dataToTagLarge#
 dataToTagSmall#
 divideFloat#
+double2Float#
 double2Int#
 eqAddr#
 eqChar#
@@ -78,6 +79,8 @@ eqWord64#
 eqWord8#
 fabsDouble#
 fabsFloat#
+float2Double#
+float2Int#
 fmaddDouble#
 fmaddFloat#
 fmsubDouble#
@@ -325,6 +328,7 @@ shrinkMutableByteArray#
 sizeofByteArray#
 sizeofMutableByteArray#
 sqrtDouble#
+sqrtFloat#
 stableNameToInt#
 subInt16#
 subInt32#

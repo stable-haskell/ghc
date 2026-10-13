@@ -273,7 +273,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 272	DoubleNegOp	negateDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double#
 273	DoubleFabsOp	fabsDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double#
 274	DoubleToIntOp	double2Int#	GenPrimOp	Double#	["Double#"]	["Int#"]	false		NoEffect	true	true	[]	Double# -> Int#
-275	DoubleToFloatOp	double2Float#	GenPrimOp	Double#	["Double#"]	["Float#"]	false		NoEffect	false	false	[]	Double# -> Float#
+275	DoubleToFloatOp	double2Float#	GenPrimOp	Double#	["Double#"]	["Float#"]	false		NoEffect	false	true	[]	Double# -> Float#
 276	DoubleExpOp	expDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double#
 277	DoubleExpM1Op	expm1Double#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double#
 278	DoubleLogOp	logDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	true		CanFail	false	false	[]	Double# -> Double#
@@ -310,12 +310,12 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 309	FloatDivOp	divideFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	true		CanFail	false	true	[]	Float# -> Float# -> Float#
 310	FloatNegOp	negateFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float#
 311	FloatFabsOp	fabsFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float#
-312	FloatToIntOp	float2Int#	GenPrimOp	Float#	["Float#"]	["Int#"]	false		NoEffect	false	false	[]	Float# -> Int#
+312	FloatToIntOp	float2Int#	GenPrimOp	Float#	["Float#"]	["Int#"]	false		NoEffect	false	true	[]	Float# -> Int#
 313	FloatExpOp	expFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 314	FloatExpM1Op	expm1Float#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 315	FloatLogOp	logFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true		CanFail	false	false	[]	Float# -> Float#
 316	FloatLog1POp	log1pFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true		CanFail	false	false	[]	Float# -> Float#
-317	FloatSqrtOp	sqrtFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
+317	FloatSqrtOp	sqrtFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float#
 318	FloatSinOp	sinFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 319	FloatCosOp	cosFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 320	FloatTanOp	tanFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
@@ -329,7 +329,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 328	FloatAcoshOp	acoshFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 329	FloatAtanhOp	atanhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 330	FloatPowerOp	powerFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float#
-331	FloatToDoubleOp	float2Double#	GenPrimOp	Float#	["Float#"]	["Double#"]	false		NoEffect	false	false	[]	Float# -> Double#
+331	FloatToDoubleOp	float2Double#	GenPrimOp	Float#	["Float#"]	["Double#"]	false		NoEffect	false	true	[]	Float# -> Double#
 332	FloatDecode_IntOp	decodeFloat_Int#	GenPrimOp	Float#	["Float#"]	["Int#","Int#"]	false		NoEffect	false	false	[]	Float# -> (# Int#, Int# #)
 333	CastFloatToWord32Op	castFloatToWord32#	GenPrimOp	Float#	["Float#"]	["Word32#"]	false		NoEffect	false	true	[]	Float# -> Word32#
 334	CastWord32ToFloatOp	castWord32ToFloat#	GenPrimOp	Float#	["Word32#"]	["Float#"]	false		NoEffect	false	true	[]	Word32# -> Float#

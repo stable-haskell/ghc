@@ -735,16 +735,19 @@ class SpecGenS2bTests(unittest.TestCase):
         # Additive scope (move-only golden: s2b_golden.json keeps its 394
         # rows byte-exact): live must equal the old names plus exactly the
         # registered post-freeze names (five prior + three Goal-0024 carry
-        # names, evidenced by WordArithmeticCheck emit/verify/run). Old-row
-        # hashes keep the exact check below; new-emitter behavior is
-        # evidenced separately by their emitrun tests, never by
-        # regenerating this golden.
+        # names, evidenced by WordArithmeticCheck emit/verify/run, + four
+        # Goal-0024 float-conversions names, evidenced by
+        # FloatingConversionsCheck). Old-row hashes keep the exact check
+        # below; new-emitter behavior is evidenced separately by their
+        # emitrun tests, never by regenerating this golden.
         self.assertEqual(set(self.live_emitters),
                          set(self.golden["emitters"])
                          | {"indexCharOffAddr#", "mutableByteArrayContents#",
                             "writeWideCharOffAddr#", "byteArrayContents#",
                             "keepAlive#"}
-                         | {"addWordC#", "subWordC#", "plusWord2#"})
+                         | {"addWordC#", "subWordC#", "plusWord2#"}
+                         | {"sqrtFloat#", "float2Int#", "float2Double#",
+                            "double2Float#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
