@@ -26,6 +26,9 @@ andI#	2	1
 andWord16#	2	1
 andWord32#	2	1
 andWord8#	2	1
+atomicModifyMutVar2#	3	3
+atomicModifyMutVar_#	3	3
+atomicSwapMutVar#	3	2
 atomically#	2	2
 bitReverse#	1	1
 bitReverse16#	1	1

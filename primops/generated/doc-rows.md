@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 481. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 484. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -631,9 +631,9 @@ Rows: 765. Implemented: 481. CanFail: 112. can_fail_warning: 190. Target-defined
 | 622 | `newMutVar#` | `a_levpoly, State# s` | `State# s, MutVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 623 | `readMutVar#` | `MutVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 624 | `writeMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Mutable variables |
-| 625 | `atomicSwapMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 626 | `atomicModifyMutVar2#` | `MutVar# s a, (a -> c), State# s` | `State# s, a, c` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 627 | `atomicModifyMutVar_#` | `MutVar# s a, (a -> a), State# s` | `State# s, a, a` | N | — | ReadWriteEffect | N | N | Mutable variables |
+| 625 | `atomicSwapMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
+| 626 | `atomicModifyMutVar2#` | `MutVar# s a, (a -> c), State# s` | `State# s, a, c` | N | — | ReadWriteEffect | N | Y | Mutable variables |
+| 627 | `atomicModifyMutVar_#` | `MutVar# s a, (a -> a), State# s` | `State# s, a, a` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 628 | `casMutVar#` | `MutVar# s a_levpoly, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 629 | `catch#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #) ), (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ), State# RealWorld` | `State# RealWorld, a_reppoly` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 630 | `raise#` | `a_levpoly` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |

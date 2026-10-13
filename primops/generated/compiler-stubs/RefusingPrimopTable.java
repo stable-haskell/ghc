@@ -216,9 +216,6 @@ public final class RefusingPrimopTable {
     m.put("FetchXorAddrOp_Word", new Row("FetchXorAddrOp_Word", "fetchXorWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicReadAddrOp_Word", new Row("AtomicReadAddrOp_Word", "atomicReadWordAddr#", new String[] {"Addr#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicWriteAddrOp_Word", new Row("AtomicWriteAddrOp_Word", "atomicWriteWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("AtomicSwapMutVarOp", new Row("AtomicSwapMutVarOp", "atomicSwapMutVar#", new String[] {"MutVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("AtomicModifyMutVar2Op", new Row("AtomicModifyMutVar2Op", "atomicModifyMutVar2#", new String[] {"MutVar# s a", "(a -> c)", "State# s"}, new String[] {"State# s", "a", "c"}, false, "ReadWriteEffect", false));
-    m.put("AtomicModifyMutVar_Op", new Row("AtomicModifyMutVar_Op", "atomicModifyMutVar_#", new String[] {"MutVar# s a", "(a -> a)", "State# s"}, new String[] {"State# s", "a", "a"}, false, "ReadWriteEffect", false));
     m.put("RaiseUnderflowOp", new Row("RaiseUnderflowOp", "raiseUnderflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
     m.put("RaiseOverflowOp", new Row("RaiseOverflowOp", "raiseOverflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
     m.put("RaiseDivZeroOp", new Row("RaiseDivZeroOp", "raiseDivZero#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));

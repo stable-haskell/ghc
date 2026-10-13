@@ -230,6 +230,7 @@ public final class Primops {
       case "readMutVar#" -> false; // MutVar# is UNLIFTED
       case "writeMutVar#" -> i == 1; // a_levpoly
       case "casMutVar#" -> i == 1 || i == 2; // old/new a_levpoly
+      case "atomicSwapMutVar#" -> i == 1; // a_levpoly value
       case "reallyUnsafePtrEquality#" -> true; // a_levpoly, b_levpoly
       case "putMVar#", "tryPutMVar#" -> i == 1; // a_levpoly
       case "takeMVar#", "tryTakeMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#", "newMVar#" -> false;
@@ -264,6 +265,8 @@ public final class Primops {
       case "indexArray#", "indexSmallArray#" -> i == 0; // a_levpoly
       case "readMutVar#" -> i == 1; // a_levpoly
       case "casMutVar#" -> i == 2; // a_levpoly witness
+      case "atomicSwapMutVar#" -> i == 1; // a_levpoly old
+      case "atomicModifyMutVar2#", "atomicModifyMutVar_#" -> i == 1 || i == 2; // a/c witness
       case "takeMVar#", "readMVar#" -> i == 1; // a_levpoly
       case "tryTakeMVar#", "tryReadMVar#" -> i == 2; // a_levpoly
       case "atomically#" -> i == 1;
@@ -1275,6 +1278,23 @@ public final class Primops {
     // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
     SPECS.put("reallyUnsafePtrEquality#", new Spec(2, 1,
         List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), need(e, "reallyUnsafePtrEquality#")));
+
+    // W2-ATOMIC: volatile exchange (levpoly value: representative LIFTED
+    // plus argRepPoly/resultRepPoly, as for write/readMutVar#).
+    SPECS.put("atomicSwapMutVar#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED), need(e, "atomicSwapMutVar#")));
+
+    // W2-ATOMIC: lazy shared install via MutVar.modify2 (raw old + shared z).
+    // Lifted-only per the vendor type (MutVar# s a -> (a -> c) -> ...).
+    SPECS.put("atomicModifyMutVar2#", new Spec(3, 3,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED, Rep.LIFTED), need(e, "atomicModifyMutVar2#")));
+
+    // W2-ATOMIC: same shape via MutVar.modify (installs z itself).
+    SPECS.put("atomicModifyMutVar_#", new Spec(3, 3,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED, Rep.LIFTED), need(e, "atomicModifyMutVar_#")));
   }
 
   /**

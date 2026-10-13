@@ -62,4 +62,140 @@ public final class MutVar {
   public Object getAndSet(Object v) {
     return VALUE.getAndSet(this, v);
   }
+
+  /**
+   * Lazy atomic modify, raw {@code atomicModifyMutVar2#} shape: install a selector thunk for
+   * {@code function old} and return the raw old value plus the shared application thunk.
+   *
+   * <p>Allocate/install only: never enters a closure, never evaluates {@code function}, and
+   * touches no {@link Fiber}. Every attempt builds fresh, never-reused captures; only the CAS
+   * winner is published, and published captures are never mutated. Uses raw {@link #cas}, never
+   * {@link #compareAndExchange}, whose holder-transparent match could commit against a different
+   * raw cell than the captured {@code old}.
+   *
+   * @return {@code {old, z}}: the raw previous cell contents and the shared application thunk
+   *     ({@code z} is also the installed selector's argument).
+   */
+  public static Object[] modify2(MutVar mv, Object function) {
+    for (;;) {
+      Object old = mv.read();
+      Thunk z = new Thunk(AtomicApply.APP_INFO, new long[0], new Object[] {function, old});
+      Thunk y = new Thunk(AtomicSelectEnter.SEL_INFO, new long[0], new Object[] {z});
+      if (mv.cas(old, y)) {
+        return new Object[] {old, z};
+      }
+    }
+  }
+
+  /**
+   * Lazy atomic modify, raw {@code atomicModifyMutVar_#} shape: install the application thunk
+   * itself and return the raw old value plus the shared new value.
+   *
+   * <p>Same allocate/install-only discipline as {@link #modify2}: fresh captures per attempt, no
+   * post-publication mutation, no evaluation of {@code function}, raw {@link #cas} only.
+   *
+   * @return {@code {old, z}}: the raw previous cell contents and the installed application thunk.
+   */
+  public static Object[] modify(MutVar mv, Object function) {
+    for (;;) {
+      Object old = mv.read();
+      Thunk z = new Thunk(AtomicApply.APP_INFO, new long[0], new Object[] {function, old});
+      if (mv.cas(old, z)) {
+        return new Object[] {old, z};
+      }
+    }
+  }
+
+  /**
+   * Application body for the {@code z} thunk ({@code function} in {@code r[0]}, {@code old} in
+   * {@code r[1]}). Applies through {@link Apply#applyRef} and returns the dispatcher status;
+   * never invokes user code directly, never recurses on the Java stack, takes no monitor.
+   */
+  public static final class AtomicApply extends Code {
+    private static final AtomicApply CODE = new AtomicApply();
+
+    public static final Info APP_INFO = Info.block(CODE, 0, Abi.THUNK, "<atomic-apply>", 0, 2, 0, 0);
+
+    private AtomicApply() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Apply.applyRef(f, f.r[0], f.r[1]);
+    }
+
+    @Override
+    public Info info(int label) {
+      return APP_INFO;
+    }
+  }
+
+  /**
+   * Selector entry for the {@code y} thunk ({@code z} in {@code r[0]}). Pushes the zero-payload
+   * {@link AtomicSelectCont#SEL_CONT} frame and enters {@code z}; the outer UPDATE frame stays
+   * below.
+   */
+  public static final class AtomicSelectEnter extends Code {
+    private static final AtomicSelectEnter CODE = new AtomicSelectEnter();
+
+    public static final Info SEL_INFO =
+        Info.block(CODE, 0, Abi.THUNK, "<atomic-select>", 0, 1, 0, 0);
+
+    private AtomicSelectEnter() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (!f.reserve(0, 1)) {
+        return f.reserveFailed();
+      }
+      f.pushInfo(AtomicSelectCont.SEL_CONT);
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return SEL_INFO;
+    }
+  }
+
+  /**
+   * Selector continuation: {@code r[0]} holds the evaluated record. Selects reference field 0
+   * and tail-enters it (never returns the field to UPDATE directly: a lazy field must be entered
+   * under the update, per native {@code stg_sel_0_upd}).
+   */
+  public static final class AtomicSelectCont extends Code {
+    private static final AtomicSelectCont CODE = new AtomicSelectCont();
+
+    public static final Info SEL_CONT =
+        Info.block(CODE, 0, Abi.RETURN_POINT, "<atomic-select-cont>", 0, 1, 0, 0);
+
+    private AtomicSelectCont() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR(); // SEL_CONT
+      Object rec = f.r[0];
+      Object field;
+      switch (rec) {
+        case Con.R1 c -> field = c.r0;
+        case Con.R2 c -> field = c.r0;
+        case Con.W1R1 c -> field = c.r0;
+        case Con.ConN c -> field = c.r(0);
+        default -> {
+          return f.fault(
+              "atomic selector expects a record with a lifted first field, got "
+                  + (rec == null ? "null" : rec.getClass().getName()));
+        }
+      }
+      for (int i = 1; i < f.r.length; i++) {
+        f.r[i] = null;
+      }
+      f.r[0] = field;
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return SEL_CONT;
+    }
+  }
 }

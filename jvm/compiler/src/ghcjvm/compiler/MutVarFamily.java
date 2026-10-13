@@ -35,6 +35,10 @@ public final class MutVarFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, CD_Object);
   private static final MethodTypeDesc MT_MUTVAR_CAX =
       MethodTypeDesc.of(CD_Object, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_XCHG =
+      MethodTypeDesc.of(CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_MODIFY = MethodTypeDesc.ofDescriptor(
+      "(Lghcjvm/rts/MutVar;Ljava/lang/Object;)[Ljava/lang/Object;");
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
@@ -119,6 +123,51 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.lconst_1();
       cb.labelBinding(done);
       cb.lstore(r[0]);
+    });
+
+    // atomicSwapMutVar#: mv → new → State# → (# State#, a #). Plain volatile
+    // exchange; never enters old or new. The value travels the reference
+    // lane as a raw Object (levpoly: LIFTED or UNLIFTED carriers alike).
+    out.put("atomicSwapMutVar#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_MUTVAR);
+      cb.aload(a[1]);
+      cb.invokevirtual(CD_MUTVAR, "getAndSet", MT_MUTVAR_XCHG);
+      cb.astore(r[0]);
+    });
+
+    // atomicModifyMutVar2#: mv → (a → c) → State# → (# State#, a, c #).
+    // Calls MutVar.modify2 (allocate/install only, raw CAS, never evaluates
+    // the function) and stores the two reference results: raw old, shared z.
+    // Non-parking, non-control-effect: a plain emitter, no handler frame.
+    out.put("atomicModifyMutVar2#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_MUTVAR);
+      cb.aload(a[1]);
+      cb.invokestatic(CD_MUTVAR, "modify2", MT_MUTVAR_MODIFY);
+      cb.dup();
+      cb.iconst_0();
+      cb.aaload();
+      cb.astore(r[0]);
+      cb.iconst_1();
+      cb.aaload();
+      cb.astore(r[1]);
+    });
+
+    // atomicModifyMutVar_#: mv → (a → a) → State# → (# State#, a, a #).
+    // Same call shape via MutVar.modify, which installs z itself.
+    out.put("atomicModifyMutVar_#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_MUTVAR);
+      cb.aload(a[1]);
+      cb.invokestatic(CD_MUTVAR, "modify", MT_MUTVAR_MODIFY);
+      cb.dup();
+      cb.iconst_0();
+      cb.aaload();
+      cb.astore(r[0]);
+      cb.iconst_1();
+      cb.aaload();
+      cb.astore(r[1]);
     });
     return Map.copyOf(out);
   }

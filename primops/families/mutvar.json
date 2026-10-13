@@ -1,5 +1,20 @@
 {
   "claims": {
+    "AtomicModifyMutVar2Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AtomicModifyMutVar_Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AtomicSwapMutVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "CasMutVarOp": {
       "codegen_owned": false,
       "control_effect": false,

@@ -635,6 +635,10 @@ public final class Admission {
               // weak sites; the generic Spec/poly checks below accept every
               // boxed shape admitted here.
               weakBoxedShape(op);
+              // W2-ATOMIC: swap's levpoly value/old travel the reference
+              // lane as raw Objects; narrow the generic poly acceptance to
+              // reference lanes (unboxed lanes would misread a long slot).
+              atomicSwapShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               if (op.resultReps().size() != spec.resultSlots()) {
@@ -1111,6 +1115,33 @@ public final class Admission {
       if (have.size() != 1 || (kind != Rep.Kind.LIFTED && kind != Rep.Kind.UNLIFTED)) {
         refuse("primop " + name + " argument " + i + " (" + what
             + ") expects a lifted or unlifted (boxed) pointer, got " + repNames(have));
+      }
+    }
+
+    /**
+     * W2-ATOMIC: {@code atomicSwapMutVar#} value (arg 1) and old (doc
+     * result 0) must travel the reference lane: the emitter moves raw
+     * {@code Object}s, so unboxed lanes are refused. Only narrows full
+     * shapes; the generic checks report wrong sizes.
+     */
+    void atomicSwapShape(OpE op) throws Refusal {
+      if (!"atomicSwapMutVar#".equals(op.op().name())) {
+        return;
+      }
+      List<Rep> have = argReps(op.args().get(1));
+      if (have == null) {
+        refuse("primop atomicSwapMutVar# argument 1 (value) has unknown representation");
+      }
+      if (have.size() != 1 || !have.get(0).isRef()) {
+        refuse("primop atomicSwapMutVar# argument 1 (value) expects a reference lane, got "
+            + repNames(have));
+      }
+      if (op.resultReps().size() == 1) {
+        Rep old = op.resultReps().get(0);
+        if (!old.isRef()) {
+          refuse("primop atomicSwapMutVar# result 0 (old) expects a reference lane, got "
+              + old.name());
+        }
       }
     }
 

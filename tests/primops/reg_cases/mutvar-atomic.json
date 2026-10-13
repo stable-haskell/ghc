@@ -1,0 +1,50 @@
+{
+  "evidence": "MutVarAtomicCheck 23/23 (install/lazy/share/selector/modify_); MutVarAtomicEmitCheck PASS (emit/verify/run + admission); native O0==O1 df3eccbc857983a3 (23 lines, exact contract behaviors); Hello relink past $winsertCFinalizer to stack-observability primcalls (OUTROOT /tmp/atomic-hello-own). Contract 8bd6462d.",
+  "families": [
+    "mutvar"
+  ],
+  "id": "mutvar-atomic",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.rts.MutVarAtomicCheck",
+      "expect_stdout_has": "mutvar-atomic-cases 23",
+      "kind": "java",
+      "name": "atomiccheck"
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.MutVarAtomicEmitCheck",
+      "expect_stdout_has": "MutVarAtomicEmitCheck: PASS",
+      "kind": "java",
+      "name": "emitcheck"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "MutVarAtomicSliceNativeMain.hs",
+      "name": "native-atomic",
+      "sources": [
+        "{fixtures}/MutVarAtomicSlice.hs",
+        "{fixtures}/MutVarAtomicSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "kind": "pending",
+      "name": "main-diff",
+      "reason": "JVM-vs-native Main differential pending --io link-green (Show/putStrLn need ghc-internal units outside the program; startup-hello scope). Behaviors proven separately: RTS Check on JVM, oracle corpus natively. NOT passing: add febuild/run-diff legs when --io links."
+    }
+  ],
+  "modules": [
+    "rts",
+    "rts-test",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "MutVar atomics: swap/modify2/modify_ (JVM-vs-native Main diff pending --io)"
+}

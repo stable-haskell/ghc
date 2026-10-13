@@ -906,7 +906,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # two Goal-0024 WIDE-MUL names (timesWord2#, mulIntMayOflo#) via
         # WideMulCheck direct emit/verify/run + spec/admission gate, + one
         # Goal-0024 SHRINK name (shrinkSmallMutableArray#) via ArraySizeCheck
-        # direct emit/verify/run + spec/admission gate).
+        # direct emit/verify/run + spec/admission gate, + three Goal-0024
+        # ATOMIC names (atomicSwapMutVar#, atomicModifyMutVar2#,
+        # atomicModifyMutVar_#) via MutVarAtomicEmitCheck direct emit/verify/
+        # run + spec/admission gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -950,7 +953,9 @@ class SpecGenS2bTests(unittest.TestCase):
                             "copySmallArray#"}
                          | {"minusAddr#", "remAddr#"}
                          | {"timesWord2#", "mulIntMayOflo#"}
-                         | {"shrinkSmallMutableArray#"})
+                         | {"shrinkSmallMutableArray#"}
+                         | {"atomicSwapMutVar#", "atomicModifyMutVar2#",
+                            "atomicModifyMutVar_#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
