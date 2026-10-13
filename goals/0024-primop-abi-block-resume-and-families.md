@@ -1515,3 +1515,84 @@ agreement; a wrapper entry could close them later (new fixture
 work, not scheduled). No gate weakened; binaries/corpora/transcript
 hashes preserved in OUTROOT.
 UNCHANGED: criteria, oracles. No push.
+
+## Note 2026-10-13 (B/C HOLD corrections, bounds relabeled; no criteria change)
+
+Root fresh source reviews (full reports pending) found real
+corrections; ONLY the named slices are held, authors retained.
+Lane B HELD (WT b714, fixes to retained-B author, JVM-only):
+HIGH Weak:121-124 final key/value/action fields permanently retain
+the dead graph when Haskell retains the wrapper — needs safe-point
+holder clearing preserving readers/results; WeakTrace:168-191
+releases registry records while PassResult:93-107 carries counts
+only and Death:77-89 is never returned — transfer claimed
+actions/C backing as immutable delivery roots BEFORE release;
+WeakTrace:285/173 probes raw w.key so a settled-thunk key with
+only payload rooted dies wrongly — canonicalize the probe
+(test:375 reverse shape misses); Snapshot.messageRoots:407-429
+drops target/sender and WeakTrace:326-354 omits
+reachableThreadId/live/in-flight-handoff roots; unclassified
+Weak.DUMMY aborts the next valid dead-deref pass — recognize the
+sentinel leaf. B integration stays staged; no B code in this tree.
+Lane C HELD in part (WT ed74, fixes to retained-C author after my
+heavy legs free the permit): CORRECTION to this record —
+RESURRECT-004 does NOT discriminate unreachable-thread
+resurrection order (watcher holds sig/events/ack but no key;
+parent roots sig/ack; the MVar wake proves finalizer-callback
+sequence only). The 14 source/binary/output + 28 rerun + 130
+inventory bindings verify, but claims exceed evidence: EVIDENCE
+findings 4-5 and ForeignPtrOrder MUST be relabeled from
+"pinnedByteArray keys NEVER die / conc finals ONLY explicit" to
+bounded 400-loop non-delivery observations (no blanket
+pinned-alive rule in GCAux; no permanent-retention JVM oracle);
+D2/E MUST NOT natively rerun before the safe-lifetime correction
+(timeout-success discard then env-buffer free risks late C writes
+into freed memory); FinalizerHandlerFailure needs a same-batch
+ordered discriminator (two independent weaks leave B2-before-
+handler and cross-batch outcomes unbound — no proof the batch
+continues after a handler throw). Native outputs preserved
+verbatim; only the claim bounds change. My S2/queue2 wiring,
+e2e-under flip, and ka10 rerun are unaffected slices and continue.
+Full B review 41d6f762 (9761B, read): CHANGES REQUIRED H1-H8 +
+M1-M3; B hashes unchanged; CAS/addC/token sequencing good; shared
+Thunk/ApStack accessors + caller f.next/stack/result publication
+explicitly coordinator-owned (not defects). The running B-fix
+author carries the 5 early items (H1/H2/H3/H4/H6-dummy); a second
+retained round will carry the delta (H5 pending count/supply,
+H6 field validation, H8 work/edge caps + exact T-RETURN/T+1-YIELD,
+M1 helper-next preservation, M2 kind checks, M3 NPE/C-list
+prestaging) after round 1 delivers. My shared adapter/handler/
+TRACE work proceeds concurrently under frozen REV2.
+Full C review b018ed9c (9844B, read): F1-HIGH (no causal
+resurrection witness — NOINLINE MutVar-key/unreachable-child case
+owed), F2-MEDIUM (relabel to bounded observations), F3-HIGH (free
+only after delivery; NO D2/E rerun before lifetime fix), F4-MEDIUM
+(same-batch ordered discriminator via runFinalizerBatch).
+Retained-C author spawns after my heavy S2 legs (e2e-under + ka10)
+free the permit; corrected runs use the existing bounded wrapper/
+minimal pinned env, no new framework; oracles/acceptance unchanged.
+Preserved: primitive-key/dead-cycle/chain/unmasked/repeat/LIFO +
+all 14/28/130 verified bytes.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (S2 single-VOID wiring landed; no criteria change)
+
+S2 (7cebe1ed, 12 files): exact unknown single-VOID lowers through
+Queue2VoidApply (voids=1, pre-mutation contract); Loader admits
+only the helper class. Queue2VoidCheck 78 (admission + tail/non-
+tail execution + kept two-void refusal), CompilerAbiCheck 1455,
+s2b 9/9 (F1 allowlist + surgical 4-line FVoidKeep migration; full
+regen correctly rejected — 326 unrelated rows), e2e under flipped
+to positive (EXPECTED := NATIVE 47). Real Haskell proof: under
+links+runs O0+O1, 47 == native == EXPECTED both levels (JVM run
+via direct bounded java — sandbox-exec nesting denied in this
+shell, documented substitute, all other bounds kept; prebuilt Oct
+12 frontend verified working after nix fetcher-lock denial).
+ka10 205-doc S2 relink (/tmp/ka10-s2-relink, snapshots 07209c0c/
+56cbad78): compile exit 0, unknown-apply refusals 108 -> 0
+($fMonadIO1 + finalizer cluster admitted, jar +52KB); link RC=3 on
+the sole next blocker ($winsertCFinalizer via
+mkWeakNoFinalizer#) — B integration is the Hello path now.
+C-fix phase 1 (light, no builds) spawned; B-fix round 1 running;
+round 2 carries H5/H6-field/H8/M1/M2/M3 delta after.
+UNCHANGED: criteria, oracles. No push.
