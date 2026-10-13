@@ -1767,4 +1767,11 @@ runPass (identity consult only, confers no liveness), handwritten
 fixtures replaced/augmented by real emitted+linked module positive.
 Qual-src fix author spawned (MutVar# rekey + opaque touch, C pattern,
 source-only, disjoint).
+Qual-fix r1 collected + INTEGRATED: all 5 rekeyed mkWeak -> mkWeakIORef
+(primitive MutVar# key, never the box); live + repeat gain opaque
+touch# roots after observation (MagicHash/UnboxedTuples, base otherwise);
+dead/cycle/finalizer rekey-only, no roots by intent. Stdout shapes
+byte-identical, SPDX kept, README lineage + open questions updated,
+Case C exclusion noted, predictions UNVERIFIED (zero execution).
+Type-checked by review (mkWeakIORef/Weak/finalize/touch# shapes hold).
 UNCHANGED: criteria, oracles. No push.
