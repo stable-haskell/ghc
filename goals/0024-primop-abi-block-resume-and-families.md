@@ -1019,4 +1019,13 @@ leg (Muse/Root), doubleconv review (Muse), startup Main fix
 (Muse, coordinator-owned, isolated), narrow-pdep + verdicts (Muse
 serial), suite Make wiring (Muse on 57 return), stack-clone scope
 (Root verdict then lane).
+Suite integrated 4e9d7385: tests/primops/reg_suite.py + docs + 11
+reg_cases manifests (9 author + sizedquotrem/wordadd2 at
+integration). Coordinator deltas disclosed in commit (native
+stderr capture, app-void accuracy). Small-first green: --list
+11/11, narrow pass w/ heavy skip, exit codes 0/1/2, temp clean
+(marked --no-sandbox: sandbox-exec denied in this shell).
+Runnable now: make regsuite-list/narrow/family/case/heavy (wired +
+tested in worktree; history commit follows pre-existing MM hunk
+landing, preserved exactly).
 UNCHANGED: criteria, oracles. No push.
