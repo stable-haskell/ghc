@@ -1941,4 +1941,27 @@ check_primops PASS; s2b 9/9; A1 30/30; native O0==O1 5ca759abd09b2d6e
 owed environmentally). Claim names AddrSubOp/AddrRemOp per pinned vendor
 (my brief draft said AddrMinusOp; writer was right). Static/cross-owner/
 by-zero/negative-modulus arms pinned by Check, never byte-compared.
+ATOMIC HELPER SEAM FROZEN (Hello critical path; pinned contract 9799B
+SHA256 8bd6462d38f1fcedf2d6f4f020a8fd499029b435945fd67d360f8804a61eb371):
+MutVar.modify2/modify (allocate/install only, RAW cas, fresh captures per
+retry, never evaluate f) + nested AtomicApply (Apply.applyRef, THUNK
+refArgs 2) / AtomicSelectEnter (push zero-payload RETURN_POINT, ENTER z)
+/ AtomicSelectCont (pop frame, field0 via Con R1/R2/W1R1/ConN.r(0), clear
+r[1+], tail-ENTER under outer UPDATE). Consequential decision: lazy shared
+install per native PrimOps.cmm (CAS linearizes installation; f unforced
+at install; losing attempts only touch unexposed candidates); no new
+fences (existing Thunk payload/state release/acquire + CAS suffice);
+WeakTrace U-THUNK-ENV stays a genuine reachability dependency (never
+bypassed, no HRP qualification claimed). Isolated helper+fixtures author
+dispatched (MutVar.java nested-only + MutVarAtomicCheck + single-threaded
+fixtures per proposed cases 1-6); coordinator retains MutVarFamily/Specs/
+Admission/table/s2b/swap/Hello wiring. Cases 7-8 (concurrency/deep-chain)
+stay coordinator/Root scope.
+Slots: shrinkSmallMutableArray# author dispatched (native-contract-first,
+may reuse HsArray.shrink; unblocks corpus shrink arm + entry arms 53-58);
+R4 WIDE-MUL READY queued for wiring; FP-exp complete=false (4 edge-policy
+rows need a freeze decision; code unchanged, staged). Counts use exact
+language: 478 registered names; missing external names and unimplemented
+rows (incl 30 unexpanded SIMD templates) reported separately, never as
+compatibility.
 UNCHANGED: criteria, oracles. No push.
