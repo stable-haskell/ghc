@@ -2303,6 +2303,59 @@ dispatched (read-only, accepted): writes ONLY the remainder to
 /DESIGN-2.md (separate small file). Sibling-cache caveat retained:
 slices must re-verify byte-exactness vs pinned rev before coding.
 
+## Atomic repair PASS + local commits 2026-10-13
+
+Root bounded repair-delta review PASS (/tmp/ATOMIC-REPAIR-DELTA-ROOT-
+REVIEW.md 2937B sha 2013725d… verified): A/B/C closed, Main source
+hashes unchanged start/end, A1 declaration untouched. Standing commit
+authorization received (coherent LOCAL commits required; no push).
+Committed: 74d0cdb8 P3 slice, ac7abfef atomic repair, e317b0f7 goal
+records. Others' staged files (Makefile, frontend_reuse x2) preserved
+untouched. P4 caveat received (placeholder matching too broad; exact
+Exception.Type capture forwarded to C7); full P4 report forthcoming.
+Luna F-N2 implementing on 3 reserved paths. No push.
+
+## F-N2 55-row split: Luna-16 reserved, P6+P7 dispatched 2026-10-13
+
+Missing-OffAddr census reconciled EXACTLY: 73 missing = 55 in scope +
+18 excluded (Addr-valued 6, StablePtr 6, Vec/SIMD templates 6).
+Scope: F16 Luna 12 (Int16/Word16 element + Word8As), F64 ka5 30
+(Int/Word/Int64/Word64/Double element + Word8As), F32BYTE ka5 13
+(Word8As WideChar/Int32/Word32/Float + indexWideCharOffAddr). All 55
+external names verified present+unimplemented with type sigs.
+Word8As semantics confirmed = GHC AccessOps unaligned (N-byte cell
+at byte offset, NOT single-byte+widen): element rows use Off
+(scale), Word8As rows use OffAt twins (byte-offset); Double/Float
+raw-bits only; Int/Word = 8-byte cells on this profile.
+RESERVED to Luna-16: OffAddr16Family.java + offaddr16.json +
+OffAddr16Check.java + fixtures/offaddr16/* + test_offaddr16 runner
+(5 paths). P6-64 + P7-32byte dispatched (accepted, isolated
+worktrees, compile-only helper checkout of 5c24352b, owned-NEW-files
+commits). ka5 retains registrations/ABI/counts/integration/heavy.
+Live writers: ka5-self + luna-16 + P6 + P7 = 4/6.
+C2 LEVITY CORRECTION (found via P1 edge FAIL): prefetchValue vendor
+decl is plain-a (lifted-only), NOT a_levpoly (touch# is the true
+levpoly). Fixture WORD arms were source-invalid; fixed to reference
+lanes (barr/a2) + WORD refusal pinned in runner + Check (fail-
+closed, Codegen reference-lane guard is the true backstop).
+argRepPoly arms retained as precedent-consistent harmless
+over-acceptance (slot unread). No Codegen change needed.
+
+## P1 PREFETCH integrated 2026-10-13 (16 ops, 502->518; 4cdfc754)
+
+Author commit e00c1ac2 (7 NEW files, correct author) reviewed: 16 empty
+emitters exact; red-gate verified. Coordinator wiring:
+registerPrefetchFamily + 16 Specs + 4 argRepPoly arms; counts 518/518;
+regen flips 16 flags; s2b additive sets; prefetch.json canonicalized
+(A1 canonical gate). Fixture/Check corrections for the plain-a levity
+finding (WORD arms -> reference lanes; WORD refusal pinned in runner
++ Check). GATES: check_primops PASS, s2b 9/9, A1 30/30, admission
+10/10, PrefetchCheck direct 77 + registered 116. DIFFERENTIAL (heavy
+held): 33-arm entry corpus native O0==O1 d743fcef; JVM O0==O1==native
+d743fcef 33/33 (closed unary entry, manual pipeline); 16/16 survival
+both levels. OUTROOTs /tmp/prefetch-diff-own + /tmp/prefetch-jvm-own.
+Owed environmentally: jstg2-validate + sandbox-exec (R-precedent).
+
 ## Hello stack-observability diagnosis 2026-10-13 (BUILD-frozen; no criteria change)
 
 EXACT PATH (16 bindings, BFS over program.jar.building manifest refs from
