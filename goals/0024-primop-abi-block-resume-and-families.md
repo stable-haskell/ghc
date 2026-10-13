@@ -1700,4 +1700,9 @@ boxed FinalizerBatchOrder), no compilation/broad suite, 30s wall /
 owned output/cleanup. All our heavy runs QUEUED until Root releases;
 light implementation + B-r3 repair continue. Free writer capacity to
 disjoint source-only prep (no runs/builds).
+Qual-source prep collected + integrated: 5 standalone Main --io
+Haskell sources (live/dead/cycle/single-finalizer/repeat-finalize)
++ README under tests/weak-qual-src/, zero execution by design,
+predictions UNVERIFIED, oracles untouched. Await Root heavy release
+for any compile/run; B-r3 still running.
 UNCHANGED: criteria, oracles. No push.
