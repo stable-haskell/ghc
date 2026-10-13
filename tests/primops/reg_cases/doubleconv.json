@@ -1,0 +1,102 @@
+{
+ "evidence": "b9fc4a3f per Root DOUBLECONV-REVIEW PASS: 2 verified emitters, 38 edges, exact modes; 38-row O0/O1 corpus (33 defined asserted incl 4 NaN predicates; 5 UNDEF recorded coincident, never asserted); author CLI fix verified",
+ "families": [
+  "double"
+ ],
+ "id": "doubleconv",
+ "legs": [
+  {
+   "args": [],
+   "class": "ghcjvm.compiler.DoubleConvCheck",
+   "expect_stdout_has": "double-conv checks passed",
+   "kind": "java",
+   "name": "direct"
+  },
+  {
+   "args": [
+    "registered"
+   ],
+   "class": "ghcjvm.compiler.DoubleConvCheck",
+   "expect_stdout_has": "double-conv registered/admission checks passed",
+   "kind": "java",
+   "name": "registered"
+  },
+  {
+   "ghc_extra": [],
+   "ghc_opt": "-O1",
+   "heavy": true,
+   "kind": "native",
+   "main": "DoubleConvSliceNativeMain.hs",
+   "name": "native-double",
+   "sources": [
+    "{fixtures}/DoubleConvSlice.hs",
+    "{fixtures}/DoubleConvSliceNativeMain.hs"
+   ],
+   "timeout": 180
+  },
+  {
+   "entry": "DoubleConvSlice.entry",
+   "heavy": true,
+   "kind": "febuild",
+   "name": "febuild-O0",
+   "opt": "-O0",
+   "sources": [
+    "{fixtures}/DoubleConvSlice.hs"
+   ],
+   "timeout": 180
+  },
+  {
+   "entry": "DoubleConvSlice.entry",
+   "heavy": true,
+   "kind": "febuild",
+   "name": "febuild-O1",
+   "opt": "-O1",
+   "sources": [
+    "{fixtures}/DoubleConvSlice.hs"
+   ],
+   "timeout": 180
+  },
+  {
+   "class": "ghcjvm.compiler.DoubleConvCheck",
+   "kind": "haskell-diff",
+   "name": "diff-O0",
+   "native": "native-double",
+   "program": "febuild-O0",
+   "undef": {
+    "style": "index-lines",
+    "indices": [
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   }
+  },
+  {
+   "class": "ghcjvm.compiler.DoubleConvCheck",
+   "kind": "haskell-diff",
+   "name": "diff-O1",
+   "native": "native-double",
+   "program": "febuild-O1",
+   "undef": {
+    "style": "index-lines",
+    "indices": [
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   }
+  }
+ ],
+ "modules": [
+  "rts",
+  "compiler",
+  "compiler-test"
+ ],
+ "schema_version": 1,
+ "status": "accepted",
+ "title": "Double conversions: double2Int#/sqrtDouble# (5 declared UNDEF)"
+}

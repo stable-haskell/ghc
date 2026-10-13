@@ -22,6 +22,8 @@ One case at a time, strictly sequential; nonzero exit on any leg failure.
 | `app-void` | app | accepted+pending | errorcall, oversat, refvoid-field (pending focused JVM leg) |
 | `sizedquotrem` | sized | accepted | direct, registered, native-quotrem*, febuild-O0*, febuild-O1*, diff-O0*, diff-O1* |
 | `wordadd2` | word | accepted | direct, registered, febuild-O1*, program-diff* |
+| `narrowconv` | sized | accepted | direct, registered, native-narrow*, febuild-O0*, febuild-O1*, diff-O0*, diff-O1* |
+| `doubleconv` | double | accepted | direct, registered, native-double*, febuild-O0*, febuild-O1*, diff-O0*, diff-O1* (5 declared UNDEF) |
 | `md5-fingerprint` | md5 | wired-unproven | md5check, rows-diff (pending link-green) |
 | `startup-hello` | startup | wired-unproven | hello-diff (pending link-green) |
 
@@ -36,6 +38,9 @@ acceptance-only paths (committed 79a4d15b). `sizedquotrem` covers the
 S6 field fixtures (`RefVoidField*.hs`, native oracle `5edf71a3`) are
 in-tree (46758841) with ka7 clearing S6; the `app-void` pending leg
 awaits the focused RefVoidField JVM execution/counter run.
+`narrowconv` covers the 6 narrow ops (354-row corpus 8df1dc10,
+coordinator-reviewed). `doubleconv` covers double2Int#/sqrtDouble#
+(38-row corpus, 33 defined + 5 declared UNDEF) per Root review.
 
 ## Commands
 

@@ -1,0 +1,84 @@
+{
+  "evidence": "83f23bd0: 16482 direct cases, 6 registered Spec shapes + admission, fail-closed CLI from the start; 354-row O0/O1 native/JVM corpus 8df1dc10 byte-equal both opts, stderr empty (coordinator-reviewed)",
+  "families": [
+    "sized"
+  ],
+  "id": "narrowconv",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.NarrowConvCheck",
+      "expect_stdout_has": "PASS cases=16482",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.NarrowConvCheck",
+      "expect_stdout_has": "PASS cases=16482",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "NarrowConvSliceNativeMain.hs",
+      "name": "native-narrow",
+      "sources": [
+        "{fixtures}/NarrowConvSlice.hs",
+        "{fixtures}/NarrowConvSliceNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "NarrowConvSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/NarrowConvSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "NarrowConvSlice.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/NarrowConvSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.NarrowConvCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-narrow",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.NarrowConvCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-narrow",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Sized narrow 8/16/32: 6 wired ops acceptance (total, no UNDEF)"
+}
