@@ -503,6 +503,60 @@ def generate_weak_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-CCS: clearCCS tail / non-tail docs (coverage-only, never golden).
+# ---------------------------------------------------------------------------
+
+def generate_ccs_coverage(outdir: Path) -> list[str]:
+    """Write the two clearCCS coverage docs (tail + non-tail) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. Mirrors the keepAlive pair (control-effect
+    handler, lifted action): tail doc is minimal single-closure;
+    non-tail clones the BcTake entry with the scrutinee op swapped.
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    mod = "S2bCcsClearT"
+    d = _gen_base_doc(mod, skeleton)
+    op = _gen_op("clearCCS#", ["act", None], {"act": 0}, ["lifted"])
+    d["bindings"] = [_gen_entry(mod, [("act", "lifted")], op, ["lifted"])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    mod = "S2bCcsClearNT"
+    text = json.dumps(skeleton, sort_keys=True, separators=(",", ":"))
+    text = text.replace("BcTake", mod)
+    text = text.replace("426354616b65", mod.encode().hex())
+    d = json.loads(text)
+    entry = None
+    for b in d["bindings"]:
+        for bind in b.get("binds", []):
+            if bind["binder"]["id"].get("name") == "entry":
+                entry = bind
+    assert entry is not None, mod
+    base_ord = len(entry["rhs"]["args"])
+    ords: dict[str, int] = {}
+    for n, (an, ar) in zip(range(base_ord, base_ord + 1),
+                           [("act", "lifted")]):
+        entry["rhs"]["args"].append(
+            {"id": {"entity": "binding", "name": an, "ns": "v", "ord": n},
+             "reps": [ar]})
+        ords[an] = n
+    op = _find_op(entry["rhs"], "takeMVar#")
+    assert op is not None, mod
+    op["op"]["name"] = "clearCCS#"
+    op["args"] = [_void_var() if a is None else
+                  {"var": {"entity": "binding", "name": a, "ns": "v",
+                           "ord": ords[a]}}
+                  for a in ["act", None]]
+    assert op["result_reps"] == ["lifted"], (mod, op["result_reps"])
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Live probe (in-package: Main.compile + Primops + registries).
 # ---------------------------------------------------------------------------
 
@@ -926,7 +980,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # RaiseCheck direct emit/verify + spec/admission gate, + three
         # Goal-0024 FPDECODE names (decodeDouble_2Int#, decodeDouble_Int64#,
         # decodeFloat_Int#) via FpDecodeCheck direct emit/verify/run (278
-        # probe runs: 59 edges x sep/alias/degenerate) + spec gate).
+        # probe runs: 59 edges x sep/alias/degenerate) + spec gate, + two
+        # Goal-0024 CCS names (getCCSOf#, clearCCS#) via CcsOfCheck (13
+        # family + 24 registered) + CcsClearCheck (23 family + 18
+        # registered) direct emit/verify/run + spec/control gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -997,7 +1054,8 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"raiseUnderflow#", "raiseOverflow#",
                             "raiseDivZero#"}
                          | {"decodeDouble_2Int#", "decodeDouble_Int64#",
-                            "decodeFloat_Int#"})
+                            "decodeFloat_Int#"}
+                         | {"getCCSOf#", "clearCCS#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1111,6 +1169,9 @@ class SpecGenS2bTests(unittest.TestCase):
              "S2bWeakFinNT.jstg.json", "S2bWeakFinT.jstg.json",
              "S2bWeakMkNT.jstg.json", "S2bWeakMkNoNT.jstg.json",
              "S2bWeakMkNoT.jstg.json", "S2bWeakMkT.jstg.json"])
+        self.assertEqual(
+            generate_ccs_coverage(both),
+            ["S2bCcsClearNT.jstg.json", "S2bCcsClearT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")
