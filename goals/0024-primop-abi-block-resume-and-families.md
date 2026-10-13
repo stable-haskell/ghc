@@ -2513,3 +2513,37 @@ owned files, branch agent/grok/0024-catchstm) — queued for
 integration after P5/LunaArray/helpers/P7/P6/Luna16. Writers 0/6
 active (P8 terminal, JMM RO terminal); integration continues
 serially, one heavy at a time. No push.
+
+## P5 CCS integrated 2026-10-13 (2 ops, 524->526; eed7cf0b+0c75f42e+7c1f309f+e5c47287)
+
+Author bytes da6cec8c (branch agent/grok/0024-ccs) verified
+byte-identical on all 12 paths (checkout+commit; cherry-pick blocked
+by pre-existing staged tree state). Pinned types verified
+(primops.txt.pp:3910-3922). Coordinator wiring: getCCSOf#
+(2,2,[LIFTED,VOID],[VOID,ADDR]) + argRepPoly(.,0); clearCCS#
+(2,2,[LIFTED,VOID],[VOID,LIFTED]) + isControlEffect +
+Codegen.buildHandlers CcsFamily entry (alphabetical).
+POLY CORRECTION (fail-closed gates bit): A1 derived
+res_poly[1]=True for clearCCS# (bare `a` in pinned signature) vs C6
+§5 no-poly line + Check pin. Ruled for the gate: repo's mechanical
+bare-var rule is uniform (tagToEnum#/catch#/keepAlive# precedent with
+plain `a`/`b` results; C6's own getCCSOf# ARG ruling agrees for the
+identical bare `a`). resultRepPoly(clearCCS#,1)=true; handler guard
+widened to any single non-void result (catch# precedent: no
+result-rep guard); Check pins/plants corrected (poly pin, 3
+result-lane plants flipped to admit, admitted() guard helper using
+past-guard NPE/IAE as the admission signal with full emission
+covered by execs). Honest documents always declare LIFTED (GHC
+`a :: Type`); over-admission unreachable, same exposure as catch#.
+GATES: check_primops PASS (526); s2b 9/9 (additive set + new
+generate_ccs_coverage T/NT docs for SG3-7, golden byte-exact); A1
+30/30; CcsOfCheck 13+24, CcsClearCheck 23+18 GREEN; emitrun 4/4.
+DIFFERENTIAL (heavy token held): Of native `1` O0==O1 4355a46b, JVM
+O0==O1==native (bottom never forced — hang would trip timeout);
+Clear native `42` O0==O1 084c799c, JVM O0==O1==native; 2/2 survival
+both levels. OUTROOTs /tmp/ccs-diff-own + /tmp/ccs-jvm-own.
+REG CASE (same batch): reg_cases/ccs.json accepted (2 direct + 2
+native + 4 febuild + 4 diff, undef null); both Checks gain --haskell
+modes (explicit throws, exit 0 all 4 jars); FAMILIES +ccs; --list
+20/20; narrow pass, heavy skips. jstg2-validate + sandbox-exec owed
+environmentally (suite-wide). No push.
