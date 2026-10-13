@@ -73,12 +73,6 @@ public final class RefusingPrimopTable {
     m.put("FloatAcoshOp", new Row("FloatAcoshOp", "acoshFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatAtanhOp", new Row("FloatAtanhOp", "atanhFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatPowerOp", new Row("FloatPowerOp", "powerFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
-    m.put("UnsafeThawArrayOp", new Row("UnsafeThawArrayOp", "unsafeThawArray#", new String[] {"Array# a_levpoly", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("CloneArrayOp", new Row("CloneArrayOp", "cloneArray#", new String[] {"Array# a_levpoly", "Int#", "Int#"}, new String[] {"Array# a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("ThawArrayOp", new Row("ThawArrayOp", "thawArray#", new String[] {"Array# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("UnsafeThawSmallArrayOp", new Row("UnsafeThawSmallArrayOp", "unsafeThawSmallArray#", new String[] {"SmallArray# a_levpoly", "State# s"}, new String[] {"State# s", "SmallMutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("CloneSmallArrayOp", new Row("CloneSmallArrayOp", "cloneSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#"}, new String[] {"SmallArray# a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("ThawSmallArrayOp", new Row("ThawSmallArrayOp", "thawSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "SmallMutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("IndexByteArrayOp_Addr", new Row("IndexByteArrayOp_Addr", "indexAddrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_StablePtr", new Row("IndexByteArrayOp_StablePtr", "indexStablePtrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_Word8AsAddr", new Row("IndexByteArrayOp_Word8AsAddr", "indexWord8ArrayAsAddr#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));

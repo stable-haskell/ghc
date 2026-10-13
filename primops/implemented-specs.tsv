@@ -51,7 +51,9 @@ catch#	3	2
 catchRetry#	3	2
 chr#	1	1
 clearCCS#	2	2
+cloneArray#	3	1
 cloneMutableArray#	4	2
+cloneSmallArray#	3	1
 cloneSmallMutableArray#	4	2
 clz#	1	1
 clz16#	1	1
@@ -419,6 +421,8 @@ subWord8#	2	1
 subWordC#	2	2
 tagToEnum#	1	1
 takeMVar#	2	2
+thawArray#	4	2
+thawSmallArray#	4	2
 timesFloat#	2	1
 timesInt16#	2	1
 timesInt2#	2	3
@@ -464,7 +468,9 @@ unmaskAsyncExceptions#	2	2
 unsafeFreezeArray#	2	2
 unsafeFreezeByteArray#	2	2
 unsafeFreezeSmallArray#	2	2
+unsafeThawArray#	2	2
 unsafeThawByteArray#	2	2
+unsafeThawSmallArray#	2	2
 word16ToInt16#	1	1
 word16ToWord#	1	1
 word2Double#	1	1

@@ -940,6 +940,29 @@ public final class Primops {
         List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
         List.of(Rep.VOID, Rep.UNLIFTED), need(e, "cloneSmallMutableArray#")));
 
+    // Goal 0024 Luna arrayview: immutable-array views (pure clone; thaw/unsafeThaw).
+    // cloneArray#: Array# -> Int# -> Int# -> Array# (pure, no State#).
+    SPECS.put("cloneArray#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT),
+        List.of(Rep.UNLIFTED), need(e, "cloneArray#")));
+    SPECS.put("cloneSmallArray#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT),
+        List.of(Rep.UNLIFTED), need(e, "cloneSmallArray#")));
+    // thawArray#: Array# -> Int# -> Int# -> State# -> (# State#, MutableArray# #).
+    SPECS.put("thawArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "thawArray#")));
+    SPECS.put("thawSmallArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "thawSmallArray#")));
+    // unsafeThawArray#: Array# -> State# -> (# State#, MutableArray# #).
+    SPECS.put("unsafeThawArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeThawArray#")));
+    SPECS.put("unsafeThawSmallArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "unsafeThawSmallArray#")));
+
     // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
     SPECS.put("casArray#", new Spec(5, 3,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.LIFTED, Rep.VOID),

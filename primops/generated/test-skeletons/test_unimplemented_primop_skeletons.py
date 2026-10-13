@@ -50,12 +50,6 @@ UNIMPLEMENTED = [
     "acoshFloat#",
     "atanhFloat#",
     "powerFloat#",
-    "unsafeThawArray#",
-    "cloneArray#",
-    "thawArray#",
-    "unsafeThawSmallArray#",
-    "cloneSmallArray#",
-    "thawSmallArray#",
     "indexAddrArray#",
     "indexStablePtrArray#",
     "indexWord8ArrayAsAddr#",
@@ -256,7 +250,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 239)
+        self.assertEqual(len(UNIMPLEMENTED), 233)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -483,42 +477,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_powerFloat_(self) -> None:
         self.fail(
             'primop powerFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeThawArray_(self) -> None:
-        self.fail(
-            'primop unsafeThawArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_cloneArray_(self) -> None:
-        self.fail(
-            'primop cloneArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_thawArray_(self) -> None:
-        self.fail(
-            'primop thawArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeThawSmallArray_(self) -> None:
-        self.fail(
-            'primop unsafeThawSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_cloneSmallArray_(self) -> None:
-        self.fail(
-            'primop cloneSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_thawSmallArray_(self) -> None:
-        self.fail(
-            'primop thawSmallArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

@@ -52,12 +52,6 @@ public final class RefusingPrimopRts {
     s.add("acoshFloat#");
     s.add("atanhFloat#");
     s.add("powerFloat#");
-    s.add("unsafeThawArray#");
-    s.add("cloneArray#");
-    s.add("thawArray#");
-    s.add("unsafeThawSmallArray#");
-    s.add("cloneSmallArray#");
-    s.add("thawSmallArray#");
     s.add("indexAddrArray#");
     s.add("indexStablePtrArray#");
     s.add("indexWord8ArrayAsAddr#");
