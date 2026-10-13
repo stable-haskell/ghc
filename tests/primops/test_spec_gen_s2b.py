@@ -1043,7 +1043,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # registered, RC-2 order pinned) + spec gate, + ten Goal-0024
         # BYTEARRAYATOMIC names via ByteArrayAtomicEmitCheck direct
         # emit/verify/run (family classfile + runtime heap/pinned
-        # witnesses + 10 registered) + spec gate).
+        # witnesses + 10 registered) + spec gate, + three Goal-0024
+        # STABLEPTR names via StablePtrCheck direct emit/verify/run
+        # (14 runtime + 25 family + 6 registered, poly flags pinned)
+        # + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1125,7 +1128,9 @@ class SpecGenS2bTests(unittest.TestCase):
                             "casIntArray#", "casInt32Array#",
                             "casInt64Array#", "fetchAddIntArray#",
                             "fetchSubIntArray#", "fetchAndIntArray#",
-                            "fetchOrIntArray#", "fetchXorIntArray#"})
+                            "fetchOrIntArray#", "fetchXorIntArray#"}
+                         | {"makeStablePtr#", "deRefStablePtr#",
+                            "eqStablePtr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
