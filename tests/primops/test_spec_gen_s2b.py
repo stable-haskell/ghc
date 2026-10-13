@@ -360,6 +360,149 @@ def generate_keepalive_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-W: weak tail / non-tail docs (coverage-only, never golden).
+# ---------------------------------------------------------------------------
+
+# primop -> (closure args, op arg names with None = void#, result reps).
+# Shapes mirror real bound205 Hello sites (GHC.Internal.ForeignPtr etc.).
+WEAK_TAILS: dict[str, tuple[list, list, list]] = {
+    "mkWeak#": ([("k", "lifted"), ("v", "lifted"), ("fin", "lifted")],
+                ["k", "v", "fin", None], ["unlifted"]),
+    "mkWeakNoFinalizer#": ([("k", "lifted"), ("v", "lifted")],
+                           ["k", "v", None], ["unlifted"]),
+    "addCFinalizerToWeak#": ([("fp", "addr"), ("ptr", "addr"), ("fl", "int"),
+                              ("env", "addr"), ("w", "unlifted")],
+                             ["fp", "ptr", "fl", "env", "w", None], ["int"]),
+    "deRefWeak#": ([("w", "unlifted")], ["w", None], ["int", "lifted"]),
+    "finalizeWeak#": ([("w", "unlifted")], ["w", None], ["int", "lifted"]),
+}
+
+WEAK_SHORT = {"mkWeak#": "WeakMk", "mkWeakNoFinalizer#": "WeakMkNo",
+              "addCFinalizerToWeak#": "WeakAddC", "deRefWeak#": "WeakDeRef",
+              "finalizeWeak#": "WeakFin"}
+
+_TUPLE2_TYCON = {"entity": "tycon", "module": "GHC.Internal.Types",
+                 "name": "Tuple2#", "ns": "t", "unit": "ghc-internal"}
+
+
+def _tuple2_cons() -> dict:
+    return {"id": {"entity": "constructor", "module": "GHC.Internal.Types",
+                   "name": "(#,#)", "ns": "d", "unit": "ghc-internal"},
+            "rep_arity": 2, "tag": 1, "tycon": dict(_TUPLE2_TYCON),
+            "unboxed": "tuple"}
+
+
+def _find_case_by_scrut(e, name: str):
+    if isinstance(e, dict):
+        if e.get("e") == "case":
+            s = e.get("scrut", {})
+            if s.get("e") == "op" and s.get("op", {}).get("name") == name:
+                return e
+        for v in e.values():
+            r = _find_case_by_scrut(v, name)
+            if r is not None:
+                return r
+    elif isinstance(e, list):
+        for x in e:
+            r = _find_case_by_scrut(x, name)
+            if r is not None:
+                return r
+    return None
+
+
+def generate_weak_coverage(outdir: Path) -> list[str]:
+    """Write the ten weak coverage docs (tail + non-tail each) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. Tail docs are minimal single-closure modules;
+    single-result non-tail docs clone the BcTake entry (proven case shape)
+    with the scrutinee op swapped plus binder reps; two-result non-tail
+    docs are minimal multi-cases over (#,#) (real ForeignPtr shape).
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    for key, (args, op_args, res) in WEAK_TAILS.items():
+        mod = f"S2b{WEAK_SHORT[key]}T"
+        d = _gen_base_doc(mod, skeleton)
+        ords = {n: i for i, (n, _r) in enumerate(args)}
+        op = _gen_op(key, op_args, ords, res)
+        d["bindings"] = [_gen_entry(mod, args, op, res)]
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args, res) in WEAK_TAILS.items():
+        mod = f"S2b{WEAK_SHORT[key]}NT"
+        if len(res) == 1:
+            text = json.dumps(skeleton, sort_keys=True, separators=(",", ":"))
+            text = text.replace("BcTake", mod)
+            text = text.replace("426354616b65", mod.encode().hex())
+            d = json.loads(text)
+            entry = None
+            for b in d["bindings"]:
+                for bind in b.get("binds", []):
+                    if bind["binder"]["id"].get("name") == "entry":
+                        entry = bind
+            assert entry is not None, mod
+            base_ord = len(entry["rhs"]["args"])
+            ords = {}
+            for n, (an, ar) in zip(range(base_ord, base_ord + len(args)),
+                                   args):
+                entry["rhs"]["args"].append(
+                    {"id": {"entity": "binding", "name": an, "ns": "v",
+                            "ord": n},
+                     "reps": [ar]})
+                ords[an] = n
+            op = _find_op(entry["rhs"], "takeMVar#")
+            assert op is not None, mod
+            op["op"]["name"] = key
+            op["args"] = [_void_var() if a is None else
+                          {"var": {"entity": "binding", "name": a, "ns": "v",
+                                  "ord": ords[a]}}
+                          for a in op_args]
+            op["result_reps"] = list(res)
+            case = _find_case_by_scrut(d, key)
+            assert case is not None, mod
+            case["binder"]["reps"] = list(res)
+            for alt in case.get("alts", []):
+                for b in alt.get("binders", []):
+                    b["reps"] = list(res)
+        else:
+            d = _gen_base_doc(mod, skeleton)
+            d["constructors"] = [_tuple2_cons()]
+            ords = {n: i for i, (n, _r) in enumerate(args)}
+            op = _gen_op(key, op_args, ords, res)
+            plus = {"args": [{"var": {"entity": "binding", "name": "ipvF",
+                                      "ns": "v", "ord": 1}},
+                             {"lit": {"l": "number", "type": "int",
+                                      "value": "100"}}],
+                    "e": "op", "op": {"k": "primop", "name": "+#"},
+                    "result_reps": ["int"]}
+            body = {"alt_type": {"arity": 2, "t": "multi"},
+                    "alts": [{"binders": [
+                        {"id": {"entity": "binding", "name": "ipvF",
+                               "ns": "v", "ord": 1},
+                         "reps": ["int"]},
+                        {"id": {"entity": "binding", "name": "ipvV",
+                               "ns": "v", "ord": 0},
+                         "reps": ["lifted"]}],
+                        "con": {"c": "data",
+                                "con": {"entity": "constructor",
+                                        "module": "GHC.Internal.Types",
+                                        "name": "(#,#)", "ns": "d",
+                                        "unit": "ghc-internal"}},
+                        "rhs": plus}],
+                    "binder": {"id": {"entity": "binding", "name": "ds",
+                                      "ns": "v", "ord": 1},
+                               "reps": list(res)},
+                    "e": "case", "scrut": op}
+            d["bindings"] = [_gen_entry(mod, args, body, ["int"])]
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Live probe (in-package: Main.compile + Primops + registries).
 # ---------------------------------------------------------------------------
 
@@ -738,7 +881,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # names, evidenced by WordArithmeticCheck emit/verify/run, + four
         # Goal-0024 float-conversions names, evidenced by
         # FloatingConversionsCheck, + two Goal-0024 pdep/pext names,
-        # evidenced by PdepPextCheck, + 36 already-accepted S1/S2 and
+        # evidenced by PdepPextCheck, + five Goal-0024 weak names (mkWeak#,
+        # mkWeakNoFinalizer#, addCFinalizerToWeak#, deRefWeak#, finalizeWeak#),
+        # evidenced by test_weak_emitrun.py tail/non-tail compile/link/run
+        # below the registry trigger, + 36 already-accepted S1/S2 and
         # bitReverse8/16/32 names per Root accounting 2026-10-13, each
         # carrying retained native/JVM evidence: 8 FMA via
         # FloatingPointOpsCheck + FloatingNegativeFmaCheck, 3 Int
@@ -779,7 +925,10 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"getCurrentCCS#"}
                          | {"pdep8#", "pdep16#", "pdep32#",
                             "pext8#", "pext16#", "pext32#"}
-                         | {"quotRemWord2#"})
+                         | {"quotRemWord2#"}
+                         | {"mkWeak#", "mkWeakNoFinalizer#",
+                            "addCFinalizerToWeak#", "deRefWeak#",
+                            "finalizeWeak#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -886,6 +1035,13 @@ class SpecGenS2bTests(unittest.TestCase):
         self.assertEqual(
             generate_keepalive_coverage(both),
             ["S2bKeepAliveNT.jstg.json", "S2bKeepAliveT.jstg.json"])
+        self.assertEqual(
+            generate_weak_coverage(both),
+            ["S2bWeakAddCNT.jstg.json", "S2bWeakAddCT.jstg.json",
+             "S2bWeakDeRefNT.jstg.json", "S2bWeakDeRefT.jstg.json",
+             "S2bWeakFinNT.jstg.json", "S2bWeakFinT.jstg.json",
+             "S2bWeakMkNT.jstg.json", "S2bWeakMkNoNT.jstg.json",
+             "S2bWeakMkNoT.jstg.json", "S2bWeakMkT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")

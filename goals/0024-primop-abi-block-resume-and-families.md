@@ -1797,6 +1797,24 @@ in lifted Weak), key-only touchPrim, LiveKey payload-through-weak
 bounded-observation. Tiny pinned preflight re-run here independently:
 ghc -fno-code Probe.hs exit 0 (shape only; outputs still UNVERIFIED).
 Fixture hold lifted for shape; first individual compiles still owed.
+Five weak Specs/dispatch WIRED: WeakFamily (5 codegen-owned handlers,
+FAULT/YIELD dispatch, M1 WeakResume frames 0W/1R create + 1W/0R attach
+returning RETURN, never enter) + Specs + repPoly + Admission BoxedRep
+narrowing (k/v + deRef value restricted to Lifted/Unlifted, unknown
+refuses) + Loader Weak/WeakResume + table regen 459->464. Review
+findings actioned: ReEnter replaced (ENTER-on-result defect), addr/word/
+float k/v/result refused, same-named/inherited/distributed quartet +
+nested-capture evasion still coordinator-queued behind real diagnosis
+(provenance implementation next). Narrow checks: s2b 9/9 (10 generated
+coverage docs, golden intact), A1 30/30, AR-6 PASS, weak emitrun 36
+checks green direct (14 func incl unlifted controls + 2 fault
+propagations, 6 resume groups at 257 incl distinctness/aliveness, 6
+BoxedRep refusals byte-exact; committed runner skips here — nested
+sandbox-exec denied — keepalive precedent). Hello 205 compile exit 0,
+zero weak/boxed refusals in 856-row manifest survey. Baseline guard 2
+mutant arms red PRE-EXISTING (stale sized-quotRem premises, untouched
+by this slice). ccs.json key-order canonicalized (pre-existing A1 red,
+semantics identical). Next: bound205 Hello link + Main --io.
 B-r4 collected + INTEGRATED: beforeClaim-in-loop replaced by
 beforeCommit(n) (ALL claim cost + wall reserved pre-first-CAS, commit
 loop performs no budget-abort) + beforeScan (HsArray/FrameSnap/Code-
