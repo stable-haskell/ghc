@@ -1604,4 +1604,10 @@ C-fix phase 1 failed on child timeout after copying files only
 authors: p1a (F2 relabel + F3 lifetime source, 3 files) and p1b
 (F1 causal witness + F4 same-batch fixture, 2 new files), both
 light with write-promptly instruction.
+B-fix round 2 failed on child timeout with zero file changes (all
+4 SAME as round 1; 634 rows, 40 tool completions). Retried as
+tighter sequential halves: r2a (H5 pending guard + H8
+caps/threshold only) spawned; r2b (M1/M2/M3/H6-field) follows from
+r2a files. If tight authors also time out, cause is transient
+runtime, not brief size.
 UNCHANGED: criteria, oracles. No push.
