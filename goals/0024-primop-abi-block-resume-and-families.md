@@ -2053,6 +2053,256 @@ trace-event contract.
   + Spec shape; freeze owed if any.
 UNCHANGED: criteria, oracles. No push.
 
+## C2 prefetch verdict ACCEPTED + P1 dispatched 2026-10-13 (slots still 6/6; UNCOMMITTED record)
+
+C2 contract (/tmp/ka5-c2-prefetch/CONTRACT.md, 106 lines) validated: PPC
+No-Op quote + never-changes-answer quote verified verbatim in pinned
+primops/vendor/primops.txt.pp:4345,4370-4374; 16 rows all unimplemented,
+can_fail=false confirmed in table.jsonl; zero C2 tree writes; OUTROOT
+holds CONTRACT.md only. Verdict READY-FOR-IMPLEMENTATION accepted: pure
+empty-emitter erasure (PPC parity), Specs 12x(3,1)+4x(2,1 levpoly),
+4 argRepPoly arms, NEW prefetch.json claims (codegen_owned:false).
+No freeze owed; Luna paths untouched.
+P1 PREFETCH-IMPL dispatched (isolated worktree, branch
+agent/grok/0024-prefetch, OUTROOT /tmp/ka5-p1-prefetch): owns NEW
+PrefetchFamily.java + NEW prefetch.json + NEW PrefetchCheck + NEW
+fixtures/prefetch/*; frozen input = C2 contract; red-gate vs
+/tmp/w3-parent-jars; no shared-file edits. Coordinator keeps
+Primops/Specs/regen/differential. C1, C3, C4 still running.
+NOTE: this record left UNCOMMITTED per source-control safety (no
+explicit commit ask this session); operator to commit or authorize.
+
+## C1 FP partition ACCEPTED + P2 dispatched 2026-10-13 (slots still 6/6; UNCOMMITTED)
+
+C1 contract (/tmp/ka5-c1-fp/CONTRACT.md, 400 lines) validated: FPEXACT-001
+raw-sign pin confirmed at goal §1066-1077; min/max "unspecified which one"
+confirmed vendor :1138/1146/1320/1328; decode decls latitude-free
+(:1273-1285,1450-1455); native zero branches confirmed
+(StgPrimFloat.c:154-158 no man_sign write; :198-207 zero-init wrapper;
+:228-230 writes both). C1 "Table" numbers are 1-based file lines (verified:
+lines 294/295/332 = the 3 decodes, all implemented=false). Zero C1 writes.
+ACCEPTED: (a) 3-decode slice implementable as-is (decodeDouble_Int64#/
+decodeFloat_Int# zero-deterministic in native; decodeDouble_2Int# under
+taken FPEXACT-001 pin — no new freeze); (b) 38 rows policy-blocked with
+governor questions Q1-Q5 (precision/rounding, pow special-cases, Float
+double-round, min/max selection, CanFail) — decisions OWED, not taken here.
+Coordinator ruling (C1 aliasing point): P2 holds all result values on the
+stack, stores r[0..n] forward, never reads result slots.
+P2 FP-DECODE-IMPL dispatched (isolated worktree, branch
+agent/grok/0024-fpdecode, OUTROOT /tmp/ka5-p2-fpdecode): owns
+DoubleFamily.java + FloatFamily.java + double.json + float.json deltas
+(disjoint from Luna-array/P1-prefetch) + NEW FpDecodeCheck + NEW
+fixtures/fpdecode/* (edge corpus per C1 §5 incl zero-tuple distinction
+(1,0,0,0)/(-1,0,0,0) vs (0,0), NaN payloads, hidden-bit boundary);
+red-gate vs /tmp/w3-parent-jars. Coordinator keeps Primops/Specs/regen/
+differential. P1, C3, C4 still running.
+
+## C3 MM contract ACCEPTED + P3 dispatched 2026-10-13 (slots still 6/6; UNCOMMITTED)
+
+C3 contract (/tmp/ka5-c3-mm/CONTRACT.md, 25.6KB) validated: Hello counts
+match EXACTLY (14/11/11/10/9/8/7/7/7/6); Addr helpers confirmed via javap
+(readInt8Off/writeInt8Off/readWideCharOff/writeWideCharOff/readCharOff
+present; NO 16/64-bit entries — HOLD/H confirmed); all 18 GO/GO-R names
+resolve with exact internal ops, all implemented=false; DONE precedent in
+implemented-names; zero C3 writes. C3 uncertainty (b) (Word8As byte-offset
+inference) is NIL-risk for the width-1 Char rows in scope (byte offset ==
+element offset x1).
+BUILD RULINGS (recorded, falsifiable via differential + negative tests):
+R-32 YES (Int32/Word32/Float element-indexed share frozen 4B LE-unaligned
+cell; reuse WideChar helpers + emitter extension); F-P1 YES (pure index =
+same load, sequencing-only difference, no new target_defined flag);
+F-B1 YES (fail-closed bounds, precedent-consistent); F-E1 confirmed
+established; F-L1 YES (no extra keepAlive for synchronous calls —
+structural); Float OffAddr = bit-exact reinterpret, no AC10 policy.
+OWED to governor (not ruled): F-A2 (Addr-valued, Hello #1/#6), F-N1/F-O1/
+F-O2 (bulk), F-N2 (16/64/byte32 helpers, Hello #4/#7/#8), F-S1/F-S2
+(StablePtr), F-A1 (alignment).
+P3 OFFADDR-IMPL dispatched (18 ops: 6 GO + 12 GO/R incl Hello #2/#3/#5 +
+writeInt8 tie; isolated worktree branch agent/grok/0024-offaddr, OUTROOT
+/tmp/ka5-p3-offaddr): owns NEW OffAddrFamily.java + NEW offaddr.json +
+NEW OffAddrCheck + NEW fixtures/offaddr/* (incl fail-closed negative
+bounds tests); red-gate vs /tmp/w3-parent-jars. Coordinator keeps
+Primops/Specs/regen/differential. P1, P2, C4 still running.
+
+## Capacity truth + C4/P4 + C5/C6 + Luna mapping 2026-10-13 (UNCOMMITTED)
+
+CORRECTION (Root steer): C-workers are READ-ONLY (ADR 0014 uncapped), not
+writers. True implementation writers = ka5-self + luna-av + P1(prefetch) +
+P2(fpdecode) + P3(offaddr) + P4(raise) = 6/6 writer cap. Earlier "6/6 FULL"
+labels counted agents, not writers — superseded. Read-only live: C5(trace),
+C6(CCS/counters); C1-C4 terminal. Every ready contract converted to code
+immediately (C2->P1, C1->P2, C3->P3, C4->P4); no idle writer slot is
+justified by agent count.
+LUNA MAPPING CORRECTION (recorded for integration): VOID slots stripped =>
+physical result r[0], NOT tuple-index r[1]; immutable clone = freezeSlice,
+copying thaw = cloneSlice, unsafeThaw = alias. Luna implementing in
+wt-0024-root-luna-array-views @49c862b5, w3 jars full-SHA verified.
+PREFETCH OWNERSHIP: MINE (P1 running, owns PrefetchFamily/prefetch.json/
+PrefetchCheck/fixtures-prefetch) — Luna stays off. Root second-lane offer
+declined-by-occupancy. Arch 12.4 (prefetch initially target-defined no-op
+where permitted, ReadWriteEffect + State# sequencing preserved, never
+force/dereference) corroborates C2; recorded, no new approval loop.
+C4 VALIDATED + ACCEPTED: trio table lines 631-633 ThrowsException
+implemented=false; JSTG-V2 §8 names trio (:442-443); frontend
+neverReturningRaisePrimops lists trio (Export.hs:532-539) with lifted
+placeholder; RtsExceptions tagToEnum precedent (:75-98), Fiber.raise,
+HsException.USER, raise# Spec/arms, Codegen control-effect branch
+(:2270-2276) all confirmed; OUTROOT holds CONTRACT.md + 7 fetched pinned
+sources only; zero C4 writes. READY accepted: control-effect subset with
+HELD typed-ArithException matching (XU-D5, tagToEnum TC-R2 discipline).
+P4 RAISE-IMPL dispatched (isolated worktree branch agent/grok/0024-raise,
+OUTROOT /tmp/ka5-p4-raise): owns ExceptionFamily + exception.json deltas +
+RtsExceptions placeholders + TopHandler arms (pinned Show texts) + NEW
+RaiseCheck + NEW fixtures/raise/*; red-gate vs w3 jars. C5/C6 read-only
+contracts dispatched (trace; CCS/counters). Heavy owner: none active.
+STALE TERMINAL reconciled: orphaned owned managed_bash 'Show native
+build error' (20min, never delivered output) stopped via work_stop
+supervisor; a second reaped item (old mutatomic O0 probe, GHC-01928 in
+stale output, terminated earlier) is superseded — ATOMIC evidence
+(df3eccbc857983a3, 23/23) stands. No live owned shell work remains; no
+unrelated process signaled.
+
+## P2 failure + relaunch 2026-10-13 (UNCOMMITTED)
+
+P2 (fpdecode) child failed INFRASTRUCTURALLY: model-stream idle timeout
+(180s) during a single long denorm-loop reasoning block; session tail
+sequences 460-463 confirm. Zero state left (no worktree/branch/OUTROOT/
+files; tree verified clean of P2 writes). No task-content defect.
+Relaunched as P2b (accepted): identical brief + incremental-work
+instruction (worktree/skeletons first, short reasoning blocks, tool call
+per step). Writer count unchanged (6/6).
+
+## C6 CCS/counters ACCEPTED + P5 queued 2026-10-13 (UNCOMMITTED)
+
+C6 contract (/tmp/ka5-c6-ccs/CONTRACT.md, 303 lines) validated: table lines
+710-719 match EXACTLY (names/sections/effects/flags; GetCurrentCCSOp
+implemented); vendor decls confirmed (:3913-3928, :4039-4045); CcsFamily
+nullAddr emitter + argRepPoly :249 confirmed; profiling refusal boundary
+confirmed (Admission ccs-singleton -> needFeature, SUPPORTED empty);
+CodegenCtx.pushReturnFrameIfNeeded + enterNullary confirmed frozen. Zero
+C6 writes; OUTROOT holds CONTRACT.md only. (First-action wrong-filename
+read honestly reported and recovered; content cites correct paths.)
+ACCEPTED: getCCSOf# implementable (getCurrentCCS# mirror, null token,
+nonforcing); clearCCS# implementable (Codegen-owned transparent-apply
+handler per C6 §5). BUILD RULING Q2 YES: standard slice under wave2/
+R-pattern precedent (frozen ctx pair, no new RTS/Loader/frame), no
+new-seam freeze owed. Setters MATERIALLY BLOCKED with governor Q1
+(refuse-as-out-of-profile vs authorize accounting design) — decision
+owed, not taken; no stub acceptable. P5 CCS-IMPL (2 ops: CcsFamily +
+ccs.json deltas + NEW CcsOf/CcsClear Checks + fixtures; coordinator keeps
+Specs/isControlEffect/family-list/regen/differential) QUEUED for the
+next free writer slot — writers genuinely 6/6 (self+Luna+P1+P2b+P3+P4).
+C5 still running.
+
+## P3 OFFADDR integrated 2026-10-13 (18 ops, 484->502; UNCOMMITTED)
+
+Author commit 798207ac (8 NEW files, correct author) reviewed emitter by
+emitter: all 18 match C3 §4 + R-32/F-P1/F-B1/F-E1 rulings (8-bit via
+readInt8Off/writeInt8Off + extension; 32-bit/Float via readWideCharOff/
+writeWideCharOff; Float identity reinterpret, no arithmetic). Red-gate
+verified (registered-red.log shows pre-wiring refusal).
+Coordinator wiring: registerOffAddrFamily + 18 Specs (C3 §4 shapes) in
+Primops.java; implemented-names/specs.tsv 484->502 (C-locale parallel
+sort, verified); regen flips 18 table flags; s2b additive name-set
+extension (golden file byte-exact, untouched).
+GATES: check_primops PASS (byte-identical regen OK); s2b 9/9; A1 30/30;
+OffAddrCheck 156 family cases + registered mode GREEN post-wiring.
+DIFFERENTIAL (heavy token held): fixture corpus native O0==O1 6b47ba31
+(8 lines; coordinator fix-forward: missing (+#) import — P3 could not
+run GHC); entry corpus 41 arms native O0==O1 d6fc399f; JVM O0==O1==
+native d6fc399f 41/41 (manual pipeline: frontend+compiler+link+run per
+arm; closed unary entry links clean, no base pull); 18/18 primop
+survival both levels. OUTROOTs /tmp/offaddr-diff-own + /tmp/offaddr-
+jvm-own. Owed environmentally (R-precedent): jstg2-validate (jsonschema
+absent; nix develop sandbox-blocked on fetcher lock) + sandbox-exec.
+No Hello relink per slice (link blocker unchanged; relink batched for
+post-queue).
+
+## Luna-atomic reservation ACK + C5 ruling + D-STACK 2026-10-13 (UNCOMMITTED)
+
+ACK (paths verified: MutVar.java + MutVarAtomicCheck.java exist): Root/
+Luna owns ONLY those two files (takeR repair + checked regressions) in
+wt-0024-root-luna-atomic-liveextent @77a4bbbc; ka5 writers stay off.
+Atomic delta report /tmp/ATOMIC-INTEGRATION-DELTA-ROOT-REVIEW.md (10674B,
+sha 6f48ba2b…) received; (A)=Luna runtime, (B)+(C)=ka5 compiler/
+admission (resultRepPoly narrowing + result-rep negatives; swap-shape
+isRef->LIFTED/UNLIFTED per weakBoxedShape) queued after P3 gates.
+Luna arrayview 5b8bb705 READY in integration queue (terminal, zero
+occupancy); author preserved through corrections (no ka5 rewrite of
+Luna's 5 files; fixes via Root).
+C5 VALIDATED (table 715-717, vendor :4011-4034, Trace.c gates, zero-sink
+inventory confirmed) but R-TRACE-1 goes to GOVERNOR, not ruled inline:
+(a) goal text explicitly reserves eventlog scope decisions; (b) NO
+native backend erases (unlike PPC prefetch) — erasure is target-chosen;
+(c) output-existence is unfalsifiable by our default-flag gates, unlike
+R-32/F-P1/F-B1 (all differential/negative-falsifiable). Trace HOLD
+pending governor; P6 NOT dispatched. Honest, no silent waiver.
+D-STACK carrier/IPE design worker dispatched (read-only, accepted):
+per-primcall semantic mapping + explicit-stack carrier design + IPE
+emission + exact slice breakdown + conformance sketch; design only.
+Live writers: ka5-self + luna-atomic = 2/6. Integration queue: P1 ->
+P4 -> P2b -> P5 -> LunaArray (all delivered). P1/P3/P4/P2b/P5 terminal
+(zero occupancy).
+
+## Atomic (A)+(B)+(C) integrated 2026-10-13 (UNCOMMITTED)
+
+(A) Luna commit 07f7aefd (MutVar.java takeR(0)/takeR(1) + 2 checked
+regressions + checked raise/share fibers, correct author) reviewed
+(minimal existing seam, no CAS/JMM/ABI change) + applied + verified:
+MutVarAtomicCheck 26/26 (-Xverify:all) in ka5 build (was 23/23).
+(B)+(C) ka5-owned Admission narrowing (failing-first: 8 negatives added
+to committed MutVarAtomicEmitCheck, observed RED "swap ADDR value
+admitted", then narrowed): atomicSwapShape isRef -> exact boxed
+(LIFTED/UNLIFTED, weakBoxedShape precedent) for value + old; new
+atomicModifyShape narrows BOTH modify doc results to source-lifted
+(a/c :: Type); resultRepPoly declarations UNCHANGED (A1 bits
+preserved). Gates: EmitCheck PASS, A1 30/30 (unweakened), s2b 9/9,
+check_primops PASS, RTS 26/26. Counts unchanged (502).
+
+## F-N2 seam ADOPTED + C7 dispatched 2026-10-13 (UNCOMMITTED)
+
+F-N2 ADOPTED under BUILD (Root-authored exact seam, atomic-seam
+precedent): NativeSegment getShort/setShort/getLong/setLong LE-
+unaligned + Addr read/writeInt16/Int64Off (element-scale 2/8) + At
+twins byte-offset + read/writeInt32OffAt (byte-offset 4); signed
+16/32, raw 64, checked arithmetic, native/open-only, STATIC/PURE
+refuse, WideChar unchanged, no registry/lifetime/JMM change. All
+semantic content = already-ruled F-B1/F-E1/F-L1 on new widths; zero
+new invention. RESERVED to Luna: Addr.java, NativeSegment.java, NEW
+AddrCellCheck.java (isolated @77a4bbbc, narrow w3 javac/Java only,
+no heavy). ka5 writers stay off; ka5 retains consumer OffAddrFamily
+extension + wiring/differential AFTER seam freeze (P3-author reuse
+candidate). PRECISION: readWordOffAddr# removes the Stack.Decode
+$wdecodeLargeBitmap#0 leaf refusal only; the 8 stack primcalls still
+need D-STACK's carrier design. No overclaim.
+C7 exception-roots scoping dispatched (read-only, accepted): true
+SomeException-wrapped representation slice (XU-D5/CP-2) — frozen-
+interface verdict or exact freeze owed + transition plan.
+Live writers: ka5-self + luna-fn2 = 2/6. Read-only: D-STACK + C7.
+Writer slots open with exact reasons (trace/CCS-setters/FP-38/bulk/
+Addr-valued/StablePtr all governor-held; 16/64-consumer after F-N2
+freeze; exception-roots after C7). Integration queue unchanged.
+
+## D-STACK design validated + D-STACK2 dispatched 2026-10-13 (UNCOMMITTED)
+
+D-STACK DESIGN.md (§0-§2, 267 lines) validated: 13-primop chain
+confirmed (StackClone.java:44); InfoProv adjacent members confirmed
+(compile.log:561-563); getWordzh LATENT confirmed (primcall refs in
+Decode JSTG sat wrappers — first-refusal masking real); zero tick
+nodes confirmed (corpus grep); §1 purity/shape spot-checks confirmed
+against sibling GHC cache (getWord pure, Stack.cmm lines match).
+CORRECTIONS to ka5 diagnosis: family is 13+3 not 8+1 (5 latent
+primcalls + lookupIPE/readAddrOffAddr# InfoProv adjacency; whereFrom#
+separate); carrier = native-layout emulator over immutable Snapshot
+(virtual word space + materialized StgInfoTable structs + IPE
+registry + bitmap pool), NOT a raw walker; IPE content has NO JSTG
+source (zero ticks) — conformance target is the default-flag
+disabled path. No waiver/stub proposed. DESIGN TRUNCATED at S0c
+(§3 S1-S7 + §4 + freeze questions missing — delivery cut). D-STACK2
+dispatched (read-only, accepted): writes ONLY the remainder to
+/DESIGN-2.md (separate small file). Sibling-cache caveat retained:
+slices must re-verify byte-exactness vs pinned rev before coding.
+
 ## Hello stack-observability diagnosis 2026-10-13 (BUILD-frozen; no criteria change)
 
 EXACT PATH (16 bindings, BFS over program.jar.building manifest refs from
