@@ -104,11 +104,6 @@ UNIMPLEMENTED = [
     "remAddr#",
     "addr2Int#",
     "int2Addr#",
-    "gtAddr#",
-    "geAddr#",
-    "neAddr#",
-    "ltAddr#",
-    "leAddr#",
     "indexWideCharOffAddr#",
     "indexIntOffAddr#",
     "indexWordOffAddr#",
@@ -318,7 +313,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 301)
+        self.assertEqual(len(UNIMPLEMENTED), 296)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
@@ -869,36 +864,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_int2Addr_(self) -> None:
         self.fail(
             'primop int2Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_gtAddr_(self) -> None:
-        self.fail(
-            'primop gtAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_geAddr_(self) -> None:
-        self.fail(
-            'primop geAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_neAddr_(self) -> None:
-        self.fail(
-            'primop neAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_ltAddr_(self) -> None:
-        self.fail(
-            'primop ltAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_leAddr_(self) -> None:
-        self.fail(
-            'primop leAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

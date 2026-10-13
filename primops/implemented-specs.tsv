@@ -98,6 +98,7 @@ fnmsubDouble#	3	1
 fnmsubFloat#	3	1
 freezeArray#	4	2
 freezeSmallArray#	4	2
+geAddr#	2	1
 geChar#	2	1
 geFloat#	2	1
 geInt16#	2	1
@@ -112,6 +113,7 @@ geWord8#	2	1
 getCurrentCCS#	2	2
 getMaskingState#	1	2
 getSizeofMutableByteArray#	2	2
+gtAddr#	2	1
 gtChar#	2	1
 gtFloat#	2	1
 gtInt16#	2	1
@@ -173,6 +175,7 @@ isEmptyMVar#	2	2
 isMutableByteArrayPinned#	1	1
 isMutableByteArrayWeaklyPinned#	1	1
 keepAlive#	3	1
+leAddr#	2	1
 leChar#	2	1
 leFloat#	2	1
 leInt16#	2	1
@@ -184,6 +187,7 @@ leWord16#	2	1
 leWord32#	2	1
 leWord64#	2	1
 leWord8#	2	1
+ltAddr#	2	1
 ltChar#	2	1
 ltFloat#	2	1
 ltInt16#	2	1
@@ -209,6 +213,7 @@ narrow32Int#	1	1
 narrow32Word#	1	1
 narrow8Int#	1	1
 narrow8Word#	1	1
+neAddr#	2	1
 neChar#	2	1
 neFloat#	2	1
 neInt16#	2	1

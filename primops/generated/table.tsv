@@ -508,12 +508,12 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 507	AddrRemOp	remAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Int# -> Int#
 508	AddrToIntOp	addr2Int#	GenPrimOp	Addr#	["Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Int#
 509	IntToAddrOp	int2Addr#	GenPrimOp	Addr#	["Int#"]	["Addr#"]	false		NoEffect	false	false	[]	Int# -> Addr#
-510	AddrGtOp	gtAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-511	AddrGeOp	geAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+510	AddrGtOp	gtAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
+511	AddrGeOp	geAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 512	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
-513	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
-515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+513	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
+514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
+515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 516	IndexOffAddrOp_Char	indexCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
 517	IndexOffAddrOp_WideChar	indexWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Char#
 518	IndexOffAddrOp_Int	indexIntOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Int#

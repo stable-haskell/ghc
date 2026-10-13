@@ -4,6 +4,31 @@
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
+    },
+    "AddrGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AddrGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AddrLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AddrLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AddrNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
     }
   },
   "family": "eqaddr",

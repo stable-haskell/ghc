@@ -106,11 +106,6 @@ public final class RefusingPrimopRts {
     s.add("remAddr#");
     s.add("addr2Int#");
     s.add("int2Addr#");
-    s.add("gtAddr#");
-    s.add("geAddr#");
-    s.add("neAddr#");
-    s.add("ltAddr#");
-    s.add("leAddr#");
     s.add("indexWideCharOffAddr#");
     s.add("indexIntOffAddr#");
     s.add("indexWordOffAddr#");

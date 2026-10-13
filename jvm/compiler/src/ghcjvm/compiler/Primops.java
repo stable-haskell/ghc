@@ -1441,10 +1441,19 @@ public final class Primops {
    * dispatch). Cross-profile comparison is false in both orders inside
    * {@code Addr.eq} (G1: NULLADDR-M2)
    * (target-defined, pre-existing {@code Addr} contract).
+   *
+   * <p>W2-R1 ADDR-ORD adds the unsigned order row ({@code ltAddr#}, {@code
+   * leAddr#}, {@code gtAddr#}, {@code geAddr#}, GHC {@code mo_wordULt} and
+   * friends) plus {@code neAddr#} (inverted {@code eq}), same (2, 1) shape.
    */
   private static void registerEqAddrFamily() {
     Map<String, Emitter> e = new EqAddrFamily().emitters();
     compareSpec(e, "eqAddr#", Rep.ADDR);
+    compareSpec(e, "ltAddr#", Rep.ADDR);
+    compareSpec(e, "leAddr#", Rep.ADDR);
+    compareSpec(e, "gtAddr#", Rep.ADDR);
+    compareSpec(e, "geAddr#", Rep.ADDR);
+    compareSpec(e, "neAddr#", Rep.ADDR);
   }
 
   /**

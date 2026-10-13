@@ -894,7 +894,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # WordBitNarrowCheck + WordBitReverseCheck, 7 Word64 lanes via
         # Word64BitOpsCheck, getCurrentCCS# via CcsCheck, + 6 narrow
         # pdep/pext names via NarrowPdepPextCheck, + quotRemWord2# via
-        # WordQuotRem2Check). Old-row hashes keep
+        # WordQuotRem2Check, + five Goal-0024 ADDR-ORD names (ltAddr#,
+        # leAddr#, gtAddr#, geAddr#, neAddr#) via AddrCmpCheck direct
+        # emit/verify/run + spec/admission gate). Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
         # golden.
@@ -928,7 +930,9 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"quotRemWord2#"}
                          | {"mkWeak#", "mkWeakNoFinalizer#",
                             "addCFinalizerToWeak#", "deRefWeak#",
-                            "finalizeWeak#"})
+                            "finalizeWeak#"}
+                         | {"ltAddr#", "leAddr#", "gtAddr#", "geAddr#",
+                            "neAddr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
