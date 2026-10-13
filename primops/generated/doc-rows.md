@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 521. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 524. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -300,8 +300,8 @@ Rows: 765. Implemented: 521. CanFail: 112. can_fail_warning: 190. Target-defined
 | 291 | `acoshDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
 | 292 | `atanhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
 | 293 | `**##` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 294 | `decodeDouble_2Int#` | `Double#` | `Int#, Word#, Word#, Int#` | N | — | NoEffect | N | N | Double# |
-| 295 | `decodeDouble_Int64#` | `Double#` | `Int64#, Int#` | N | — | NoEffect | N | N | Double# |
+| 294 | `decodeDouble_2Int#` | `Double#` | `Int#, Word#, Word#, Int#` | N | — | NoEffect | N | Y | Double# |
+| 295 | `decodeDouble_Int64#` | `Double#` | `Int64#, Int#` | N | — | NoEffect | N | Y | Double# |
 | 296 | `castDoubleToWord64#` | `Double#` | `Word64#` | N | — | NoEffect | N | Y | Double# |
 | 297 | `castWord64ToDouble#` | `Word64#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 298 | `gtFloat#` | `Float#, Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
@@ -338,7 +338,7 @@ Rows: 765. Implemented: 521. CanFail: 112. can_fail_warning: 190. Target-defined
 | 329 | `atanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 330 | `powerFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
 | 331 | `float2Double#` | `Float#` | `Double#` | N | — | NoEffect | N | Y | Float# |
-| 332 | `decodeFloat_Int#` | `Float#` | `Int#, Int#` | N | — | NoEffect | N | N | Float# |
+| 332 | `decodeFloat_Int#` | `Float#` | `Int#, Int#` | N | — | NoEffect | N | Y | Float# |
 | 333 | `castFloatToWord32#` | `Float#` | `Word32#` | N | — | NoEffect | N | Y | Float# |
 | 334 | `castWord32ToFloat#` | `Word32#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 335 | `fmaddFloat#` | `Float#, Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Fused multiply-add operations |

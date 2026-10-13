@@ -73,6 +73,9 @@ ctz8#	1	1
 dataToTagLarge#	1	1
 dataToTagSmall#	1	1
 deRefWeak#	2	3
+decodeDouble_2Int#	1	4
+decodeDouble_Int64#	1	2
+decodeFloat_Int#	1	2
 divideFloat#	2	1
 double2Float#	1	1
 double2Int#	1	1

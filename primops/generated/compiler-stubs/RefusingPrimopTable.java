@@ -54,8 +54,6 @@ public final class RefusingPrimopTable {
     m.put("DoubleAcoshOp", new Row("DoubleAcoshOp", "acoshDouble#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoubleAtanhOp", new Row("DoubleAtanhOp", "atanhDouble#", new String[] {"Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
     m.put("DoublePowerOp", new Row("DoublePowerOp", "**##", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
-    m.put("DoubleDecode_2IntOp", new Row("DoubleDecode_2IntOp", "decodeDouble_2Int#", new String[] {"Double#"}, new String[] {"Int#", "Word#", "Word#", "Int#"}, false, "NoEffect", false));
-    m.put("DoubleDecode_Int64Op", new Row("DoubleDecode_Int64Op", "decodeDouble_Int64#", new String[] {"Double#"}, new String[] {"Int64#", "Int#"}, false, "NoEffect", false));
     m.put("FloatMinOp", new Row("FloatMinOp", "minFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatMaxOp", new Row("FloatMaxOp", "maxFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatExpOp", new Row("FloatExpOp", "expFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
@@ -75,7 +73,6 @@ public final class RefusingPrimopTable {
     m.put("FloatAcoshOp", new Row("FloatAcoshOp", "acoshFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatAtanhOp", new Row("FloatAtanhOp", "atanhFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatPowerOp", new Row("FloatPowerOp", "powerFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
-    m.put("FloatDecode_IntOp", new Row("FloatDecode_IntOp", "decodeFloat_Int#", new String[] {"Float#"}, new String[] {"Int#", "Int#"}, false, "NoEffect", false));
     m.put("UnsafeThawArrayOp", new Row("UnsafeThawArrayOp", "unsafeThawArray#", new String[] {"Array# a_levpoly", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("CloneArrayOp", new Row("CloneArrayOp", "cloneArray#", new String[] {"Array# a_levpoly", "Int#", "Int#"}, new String[] {"Array# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ThawArrayOp", new Row("ThawArrayOp", "thawArray#", new String[] {"Array# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));

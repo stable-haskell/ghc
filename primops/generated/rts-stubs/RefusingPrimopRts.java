@@ -33,8 +33,6 @@ public final class RefusingPrimopRts {
     s.add("acoshDouble#");
     s.add("atanhDouble#");
     s.add("**##");
-    s.add("decodeDouble_2Int#");
-    s.add("decodeDouble_Int64#");
     s.add("minFloat#");
     s.add("maxFloat#");
     s.add("expFloat#");
@@ -54,7 +52,6 @@ public final class RefusingPrimopRts {
     s.add("acoshFloat#");
     s.add("atanhFloat#");
     s.add("powerFloat#");
-    s.add("decodeFloat_Int#");
     s.add("unsafeThawArray#");
     s.add("cloneArray#");
     s.add("thawArray#");

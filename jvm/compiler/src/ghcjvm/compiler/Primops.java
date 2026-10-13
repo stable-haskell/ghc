@@ -651,6 +651,13 @@ public final class Primops {
     unarySpec(doubleEmitters, "castWord64ToDouble#", Rep.WORD64, Rep.DOUBLE);
     // Goal 0024 float-conversions: narrowing conversion.
     SPECS.put("double2Float#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.FLOAT), need(doubleEmitters, "double2Float#")));
+    // Goal 0024 P2b fpdecode: bit-exact decodes (C1 section (a), FPEXACT-001 zero-sign pin).
+    // decodeDouble_2Int# :: Double# -> (# Int#, Word#, Word#, Int# #), (sign, man_high, man_low, exp).
+    SPECS.put("decodeDouble_2Int#", new Spec(1, 4, List.of(Rep.DOUBLE),
+        List.of(Rep.INT, Rep.WORD, Rep.WORD, Rep.INT), need(doubleEmitters, "decodeDouble_2Int#")));
+    // decodeDouble_Int64# :: Double# -> (# Int64#, Int# #), (mantissa, exp).
+    SPECS.put("decodeDouble_Int64#", new Spec(1, 2, List.of(Rep.DOUBLE),
+        List.of(Rep.INT64, Rep.INT), need(doubleEmitters, "decodeDouble_Int64#")));
 
     // Float#. NaN compares false except under /=.
     floatBinarySpec(floatEmitters, "plusFloat#");
@@ -683,6 +690,9 @@ public final class Primops {
     SPECS.put("sqrtFloat#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(floatEmitters, "sqrtFloat#")));
     SPECS.put("float2Int#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.INT), need(floatEmitters, "float2Int#")));
     SPECS.put("float2Double#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.DOUBLE), need(floatEmitters, "float2Double#")));
+    // Goal 0024 P2b fpdecode: decodeFloat_Int# :: Float# -> (# Int#, Int# #), (mantissa, exp).
+    SPECS.put("decodeFloat_Int#", new Spec(1, 2, List.of(Rep.FLOAT),
+        List.of(Rep.INT, Rep.INT), need(floatEmitters, "decodeFloat_Int#")));
 
     // Sized integers: Int8# to Int64#, Word8# to Word64#.
     for (int bits : new int[] {8, 16, 32, 64}) {

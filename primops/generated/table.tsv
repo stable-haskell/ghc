@@ -292,8 +292,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 291	DoubleAcoshOp	acoshDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double#
 292	DoubleAtanhOp	atanhDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double#
 293	DoublePowerOp	**##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double#
-294	DoubleDecode_2IntOp	decodeDouble_2Int#	GenPrimOp	Double#	["Double#"]	["Int#","Word#","Word#","Int#"]	false		NoEffect	false	false	[]	Double# -> (# Int#, Word#, Word#, Int# #)
-295	DoubleDecode_Int64Op	decodeDouble_Int64#	GenPrimOp	Double#	["Double#"]	["Int64#","Int#"]	false		NoEffect	false	false	[]	Double# -> (# Int64#, Int# #)
+294	DoubleDecode_2IntOp	decodeDouble_2Int#	GenPrimOp	Double#	["Double#"]	["Int#","Word#","Word#","Int#"]	false		NoEffect	false	true	[]	Double# -> (# Int#, Word#, Word#, Int# #)
+295	DoubleDecode_Int64Op	decodeDouble_Int64#	GenPrimOp	Double#	["Double#"]	["Int64#","Int#"]	false		NoEffect	false	true	[]	Double# -> (# Int64#, Int# #)
 296	CastDoubleToWord64Op	castDoubleToWord64#	GenPrimOp	Double#	["Double#"]	["Word64#"]	false		NoEffect	false	true	[]	Double# -> Word64#
 297	CastWord64ToDoubleOp	castWord64ToDouble#	GenPrimOp	Double#	["Word64#"]	["Double#"]	false		NoEffect	false	true	[]	Word64# -> Double#
 298	FloatGtOp	gtFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Int#
@@ -330,7 +330,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 329	FloatAtanhOp	atanhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float#
 330	FloatPowerOp	powerFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float#
 331	FloatToDoubleOp	float2Double#	GenPrimOp	Float#	["Float#"]	["Double#"]	false		NoEffect	false	true	[]	Float# -> Double#
-332	FloatDecode_IntOp	decodeFloat_Int#	GenPrimOp	Float#	["Float#"]	["Int#","Int#"]	false		NoEffect	false	false	[]	Float# -> (# Int#, Int# #)
+332	FloatDecode_IntOp	decodeFloat_Int#	GenPrimOp	Float#	["Float#"]	["Int#","Int#"]	false		NoEffect	false	true	[]	Float# -> (# Int#, Int# #)
 333	CastFloatToWord32Op	castFloatToWord32#	GenPrimOp	Float#	["Float#"]	["Word32#"]	false		NoEffect	false	true	[]	Float# -> Word32#
 334	CastWord32ToFloatOp	castWord32ToFloat#	GenPrimOp	Float#	["Word32#"]	["Float#"]	false		NoEffect	false	true	[]	Word32# -> Float#
 335	FloatFMAdd	fmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float# -> Float#

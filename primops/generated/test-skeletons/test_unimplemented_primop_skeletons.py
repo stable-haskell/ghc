@@ -31,8 +31,6 @@ UNIMPLEMENTED = [
     "acoshDouble#",
     "atanhDouble#",
     "**##",
-    "decodeDouble_2Int#",
-    "decodeDouble_Int64#",
     "minFloat#",
     "maxFloat#",
     "expFloat#",
@@ -52,7 +50,6 @@ UNIMPLEMENTED = [
     "acoshFloat#",
     "atanhFloat#",
     "powerFloat#",
-    "decodeFloat_Int#",
     "unsafeThawArray#",
     "cloneArray#",
     "thawArray#",
@@ -261,7 +258,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 244)
+        self.assertEqual(len(UNIMPLEMENTED), 241)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -377,18 +374,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_decodeDouble_2Int_(self) -> None:
-        self.fail(
-            'primop decodeDouble_2Int# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_decodeDouble_Int64_(self) -> None:
-        self.fail(
-            'primop decodeDouble_Int64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_minFloat_(self) -> None:
         self.fail(
             'primop minFloat# still lacks differential evidence; '
@@ -500,12 +485,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_powerFloat_(self) -> None:
         self.fail(
             'primop powerFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_decodeFloat_Int_(self) -> None:
-        self.fail(
-            'primop decodeFloat_Int# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
