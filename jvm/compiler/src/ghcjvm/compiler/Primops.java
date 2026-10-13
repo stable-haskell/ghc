@@ -258,6 +258,7 @@ public final class Primops {
   public static boolean resultRepPoly(String name, int i) {
     return switch (name) {
       case "raise#" -> i == 0;
+      case "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#" -> i == 0;
       case "raiseIO#" -> i == 1;
       case "catch#" -> i == 1;
       case "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#" -> i == 1;
@@ -289,7 +290,8 @@ public final class Primops {
     return switch (name) {
       case "raise#", "raiseIO#", "catch#", "keepAlive#",
           "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
-          "atomically#", "retry#", "catchRetry#" -> true;
+          "atomically#", "retry#", "catchRetry#",
+          "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#" -> true;
       default -> false;
     };
   }
@@ -823,6 +825,16 @@ public final class Primops {
     SPECS.put("raise#", new Spec(1, 1, List.of(Rep.LIFTED), List.of(Rep.LIFTED), need(e, "raise#")));
     SPECS.put("raiseIO#", new Spec(2, 2,
         List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "raiseIO#")));
+
+    // Raise trio (Goal 0024 P4, C4 §3): State# RealWorld -> a (# # arg,
+    // lifted placeholder result). Control-effect emitters on
+    // ExceptionFamily; polymorphic result lanes via resultRepPoly.
+    SPECS.put("raiseUnderflow#", new Spec(1, 1,
+        List.of(Rep.VOID), List.of(Rep.LIFTED), need(e, "raiseUnderflow#")));
+    SPECS.put("raiseOverflow#", new Spec(1, 1,
+        List.of(Rep.VOID), List.of(Rep.LIFTED), need(e, "raiseOverflow#")));
+    SPECS.put("raiseDivZero#", new Spec(1, 1,
+        List.of(Rep.VOID), List.of(Rep.LIFTED), need(e, "raiseDivZero#")));
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
     SPECS.put("catch#", new Spec(3, 2,

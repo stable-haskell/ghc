@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 518. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 521. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -637,9 +637,9 @@ Rows: 765. Implemented: 518. CanFail: 112. can_fail_warning: 190. Target-defined
 | 628 | `casMutVar#` | `MutVar# s a_levpoly, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 629 | `catch#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #) ), (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ), State# RealWorld` | `State# RealWorld, a_reppoly` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 630 | `raise#` | `a_levpoly` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
-| 631 | `raiseUnderflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
-| 632 | `raiseOverflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
-| 633 | `raiseDivZero#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
+| 631 | `raiseUnderflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
+| 632 | `raiseOverflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
+| 633 | `raiseDivZero#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
 | 634 | `raiseIO#` | `a_levpoly, State# RealWorld` | `State# RealWorld, b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
 | 635 | `maskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 636 | `maskUninterruptible#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |

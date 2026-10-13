@@ -198,9 +198,6 @@ public final class RefusingPrimopTable {
     m.put("FetchXorAddrOp_Word", new Row("FetchXorAddrOp_Word", "fetchXorWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicReadAddrOp_Word", new Row("AtomicReadAddrOp_Word", "atomicReadWordAddr#", new String[] {"Addr#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicWriteAddrOp_Word", new Row("AtomicWriteAddrOp_Word", "atomicWriteWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("RaiseUnderflowOp", new Row("RaiseUnderflowOp", "raiseUnderflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
-    m.put("RaiseOverflowOp", new Row("RaiseOverflowOp", "raiseOverflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
-    m.put("RaiseDivZeroOp", new Row("RaiseDivZeroOp", "raiseDivZero#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
     m.put("NewPromptTagOp", new Row("NewPromptTagOp", "newPromptTag#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "PromptTag# a"}, false, "ReadWriteEffect", false));
     m.put("PromptOp", new Row("PromptOp", "prompt#", new String[] {"PromptTag# a", "(State# RealWorld -> (# State# RealWorld, a #))", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
     m.put("Control0Op", new Row("Control0Op", "control0#", new String[] {"PromptTag# a", "(((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #))", "State# RealWorld"}, new String[] {"State# RealWorld", "b_reppoly"}, false, "ReadWriteEffect", false));

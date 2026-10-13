@@ -177,9 +177,6 @@ public final class RefusingPrimopRts {
     s.add("fetchXorWordAddr#");
     s.add("atomicReadWordAddr#");
     s.add("atomicWriteWordAddr#");
-    s.add("raiseUnderflow#");
-    s.add("raiseOverflow#");
-    s.add("raiseDivZero#");
     s.add("newPromptTag#");
     s.add("prompt#");
     s.add("control0#");

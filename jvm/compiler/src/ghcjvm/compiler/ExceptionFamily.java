@@ -52,6 +52,9 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_HS_EXCEPTION =
       MethodTypeDesc.of(CD_void, CD_String, CD_Object);
   private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
+  private static final ClassDesc CD_RTS_EXCEPTIONS = ClassDesc.of("ghcjvm.rts.RtsExceptions");
+  private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
+  private static final MethodTypeDesc MT_PLACEHOLDER = MethodTypeDesc.of(CD_CON);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -69,6 +72,42 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     };
     out.put("raise#", raiseEmit);
     out.put("raiseIO#", raiseEmit);
+
+    // Raise trio (Goal 0024 P4, C4 §4): fixed-placeholder payload via
+    // Fiber.raise -> Abi.RAISE, ireturn, no delivery. Mirrors raise#
+    // (thrown payload shape) + tagToEnum OOR (fixed placeholder payload).
+    // `a` is empty (the single void arg takes no slot), `r` unused (the
+    // control-effect branch passes new int[0]).
+    out.put("raiseUnderflow#", (cb, a, r) -> {
+      cb.aload(1);
+      cb.new_(CD_HS_EXCEPTION);
+      cb.dup();
+      cb.ldc("user"); // HsException.USER
+      cb.invokestatic(CD_RTS_EXCEPTIONS, "underflow", MT_PLACEHOLDER);
+      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.ireturn();
+    });
+    out.put("raiseOverflow#", (cb, a, r) -> {
+      cb.aload(1);
+      cb.new_(CD_HS_EXCEPTION);
+      cb.dup();
+      cb.ldc("user"); // HsException.USER
+      cb.invokestatic(CD_RTS_EXCEPTIONS, "overflow", MT_PLACEHOLDER);
+      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.ireturn();
+    });
+    out.put("raiseDivZero#", (cb, a, r) -> {
+      cb.aload(1);
+      cb.new_(CD_HS_EXCEPTION);
+      cb.dup();
+      cb.ldc("user"); // HsException.USER
+      cb.invokestatic(CD_RTS_EXCEPTIONS, "divZero", MT_PLACEHOLDER);
+      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.ireturn();
+    });
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
     Primops.Emitter codegenOwned = (cb, a, r) -> {
@@ -107,7 +146,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   @Override
   public Set<String> controlEffects() {
     return Set.of("raise#", "raiseIO#", "catch#", "maskAsyncExceptions#", "maskUninterruptible#",
-        "unmaskAsyncExceptions#");
+        "unmaskAsyncExceptions#", "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#");
   }
 
   /**

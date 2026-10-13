@@ -16,10 +16,14 @@ package ghcjvm.rts;
  * <p>Caught stack overflow and empty-read-set {@code retry#} deliver the first
  * two. The MVar and {@code nonTermination} stand-ins have no raise site here.
  * {@code tagToEnumOutOfRange} is raised by {@code tagToEnum#} lowering for a
- * tag outside its type constructor (ADR 0017 D6). Scope is the root file +
- * roots gate over the disclosed placeholder; CP-2 retirement is pending
- * X-statics / X-cycle and linked ghc-internal. TC-R2 and Goal 0026 AC4
- * stay open; all five stand-ins keep their disclosed interim status.
+ * tag outside its type constructor (ADR 0017 D6). The raise-trio stand-ins
+ * ({@code underflow}, {@code overflow}, {@code divZero}) are raised by
+ * {@code raiseUnderflow#}/{@code raiseOverflow#}/{@code raiseDivZero#}
+ * lowering (Goal 0024 P4, C4) via the {@code raise#} protocol. Scope is the
+ * root file + roots gate over the disclosed placeholder; CP-2 retirement is
+ * pending X-statics / X-cycle and linked ghc-internal. TC-R2 and Goal 0026
+ * AC4 stay open; typed {@code ArithException} matching is HELD for XU-D5;
+ * all eight stand-ins keep their disclosed interim status.
  *
  * <p>Target-defined timing: GHC raises the MVar and {@code <<loop>>} closures
  * when GC finds a thread blocked on an unreachable MVar or black hole. This
@@ -95,5 +99,92 @@ public final class RtsExceptions {
    */
   public static Con tagToEnumOutOfRange() {
     return TAG_TO_ENUM_OUT_OF_RANGE;
+  }
+
+  private static final Info UNDERFLOW_INFO =
+      Info.constructor(
+          "rts-placeholder:underflow", 1, new byte[0]);
+
+  private static final Con UNDERFLOW = new Con.C0(UNDERFLOW_INFO);
+
+  /**
+   * Placeholder at WHNF for a {@code raiseUnderflow#} site (Goal 0024 P4,
+   * C4). {@code seq} observes it. Typed elimination of the payload
+   * (constructor matching, {@code fromException}) is HELD (XU-D5): this
+   * tag-1 placeholder is not a real {@code ArithException}, and no
+   * unconditional fault is asserted (a nullary tag-1 alternative may
+   * select; a raw ascription misinterprets the carrier on both paths).
+   * The top handler renders the PINNED Show text "arithmetic
+   * underflow" instead. Caught by {@code catch#}; a handler that ignores
+   * its argument observes "caught".
+   *
+   * <p>Interim (CP-2 placeholder): until the exception-roots slice retires
+   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con},
+   * not a real {@code SomeException}-wrapped {@code ArithException}; only
+   * the top-handler rendering carries the exact native text. The
+   * exception-roots slice owns the switch to a real {@code SomeException}-
+   * wrapped {@code ArithException} catchable by a typed handler. No typed
+   * catchability is claimed until then.
+   */
+  public static Con underflow() {
+    return UNDERFLOW;
+  }
+
+  private static final Info OVERFLOW_INFO =
+      Info.constructor(
+          "rts-placeholder:overflow", 1, new byte[0]);
+
+  private static final Con OVERFLOW = new Con.C0(OVERFLOW_INFO);
+
+  /**
+   * Placeholder at WHNF for a {@code raiseOverflow#} site (Goal 0024 P4,
+   * C4). {@code seq} observes it. Typed elimination of the payload
+   * (constructor matching, {@code fromException}) is HELD (XU-D5): this
+   * tag-1 placeholder is not a real {@code ArithException}, and no
+   * unconditional fault is asserted (a nullary tag-1 alternative may
+   * select; a raw ascription misinterprets the carrier on both paths).
+   * The top handler renders the PINNED Show text "arithmetic
+   * overflow" instead. Caught by {@code catch#}; a handler that ignores
+   * its argument observes "caught".
+   *
+   * <p>Interim (CP-2 placeholder): until the exception-roots slice retires
+   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con},
+   * not a real {@code SomeException}-wrapped {@code ArithException}; only
+   * the top-handler rendering carries the exact native text. The
+   * exception-roots slice owns the switch to a real {@code SomeException}-
+   * wrapped {@code ArithException} catchable by a typed handler. No typed
+   * catchability is claimed until then.
+   */
+  public static Con overflow() {
+    return OVERFLOW;
+  }
+
+  private static final Info DIV_ZERO_INFO =
+      Info.constructor(
+          "rts-placeholder:divZero", 1, new byte[0]);
+
+  private static final Con DIV_ZERO = new Con.C0(DIV_ZERO_INFO);
+
+  /**
+   * Placeholder at WHNF for a {@code raiseDivZero#} site (Goal 0024 P4,
+   * C4). {@code seq} observes it. Typed elimination of the payload
+   * (constructor matching, {@code fromException}) is HELD (XU-D5): this
+   * tag-1 placeholder is not a real {@code ArithException}, and no
+   * unconditional fault is asserted (a nullary tag-1 alternative may
+   * select; a raw ascription misinterprets the carrier on both paths).
+   * The top handler renders the PINNED Show text "divide by zero"
+   * instead. Caught by {@code catch#}; a handler that ignores its argument
+   * observes "caught".
+   *
+   * <p>Interim (CP-2 placeholder): until the exception-roots slice retires
+   * the CP-2 placeholders (XU-D5), this stays a placeholder {@code Con},
+   * not a real {@code SomeException}-wrapped {@code ArithException}; only
+   * the top-handler rendering carries the exact native text. The
+   * exception-roots slice owns the switch to a real {@code SomeException}-
+   * wrapped {@code ArithException} catchable by a typed handler. No typed
+   * catchability is claimed until then.
+   */
+  public static Con divZero() {
+    return DIV_ZERO;
   }
 }

@@ -20,12 +20,27 @@
       "control_effect": true,
       "parks": true
     },
+    "RaiseDivZeroOp": {
+      "codegen_owned": false,
+      "control_effect": true,
+      "parks": false
+    },
     "RaiseIOOp": {
       "codegen_owned": false,
       "control_effect": true,
       "parks": false
     },
     "RaiseOp": {
+      "codegen_owned": false,
+      "control_effect": true,
+      "parks": false
+    },
+    "RaiseOverflowOp": {
+      "codegen_owned": false,
+      "control_effect": true,
+      "parks": false
+    },
+    "RaiseUnderflowOp": {
       "codegen_owned": false,
       "control_effect": true,
       "parks": false

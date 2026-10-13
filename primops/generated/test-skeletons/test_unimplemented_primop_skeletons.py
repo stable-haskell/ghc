@@ -175,9 +175,6 @@ UNIMPLEMENTED = [
     "fetchXorWordAddr#",
     "atomicReadWordAddr#",
     "atomicWriteWordAddr#",
-    "raiseUnderflow#",
-    "raiseOverflow#",
-    "raiseDivZero#",
     "newPromptTag#",
     "prompt#",
     "control0#",
@@ -264,7 +261,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 247)
+        self.assertEqual(len(UNIMPLEMENTED), 244)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -1241,24 +1238,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_atomicWriteWordAddr_(self) -> None:
         self.fail(
             'primop atomicWriteWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_raiseUnderflow_(self) -> None:
-        self.fail(
-            'primop raiseUnderflow# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_raiseOverflow_(self) -> None:
-        self.fail(
-            'primop raiseOverflow# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_raiseDivZero_(self) -> None:
-        self.fail(
-            'primop raiseDivZero# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

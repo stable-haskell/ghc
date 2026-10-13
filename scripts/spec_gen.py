@@ -257,6 +257,10 @@ def table_rep_to_lane(rep: str) -> str:
     head = r.split()[0].split("(")[0]
     if head in _CARRIER_HEADS:
         return "UNLIFTED"
+    if r == "(# #)":
+        # Unboxed unit carries no value and needs no lane (first
+        # consumers: the raise trio, the only (# #) rows in the table).
+        return "VOID"
     if "->" in r or r.startswith("("):
         # Function-typed positions are concrete lifted closures.
         return "LIFTED"

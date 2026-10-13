@@ -332,7 +332,10 @@ quotWord32#
 quotWord64#
 quotWord8#
 raise#
+raiseDivZero#
 raiseIO#
+raiseOverflow#
+raiseUnderflow#
 readArray#
 readCharArray#
 readCharOffAddr#

@@ -65,6 +65,32 @@ public final class TopHandler {
       return "ghc-internal:GHC.Internal.Exception.ErrorCall:\n\n"
           + "tagToEnum: Argument out of range";
     }
+    if (payload == RtsExceptions.underflow()) {
+      // Goal 0024 P4 (C4 §7f): PINNED Show text "arithmetic underflow"
+      // (pinned GHC Exception/Type.hs:323). Type line is the defining-module
+      // TypeRep (ghc-internal:GHC.Internal.Exception.Type.ArithException);
+      // coordinator verifies byte-equality differentially vs pinned oracle.
+      // Interim CP-2 placeholder; typed ArithException matching HELD for
+      // XU-D5 (same interim as tagToEnum TC-R2). No typed catchability.
+      return "ghc-internal:GHC.Internal.Exception.Type.ArithException:\n\n"
+          + "arithmetic underflow";
+    }
+    if (payload == RtsExceptions.overflow()) {
+      // Goal 0024 P4 (C4 §7f): PINNED Show text "arithmetic overflow"
+      // (pinned GHC Exception/Type.hs:322). Type line as above; coordinator
+      // verifies differentially. Interim CP-2 placeholder; typed matching
+      // HELD for XU-D5. No typed catchability claimed.
+      return "ghc-internal:GHC.Internal.Exception.Type.ArithException:\n\n"
+          + "arithmetic overflow";
+    }
+    if (payload == RtsExceptions.divZero()) {
+      // Goal 0024 P4 (C4 §7f): PINNED Show text "divide by zero" (pinned
+      // GHC Exception/Type.hs:325). Type line as above; coordinator verifies
+      // differentially. Interim CP-2 placeholder; typed matching HELD for
+      // XU-D5. No typed catchability claimed.
+      return "ghc-internal:GHC.Internal.Exception.Type.ArithException:\n\n"
+          + "divide by zero";
+    }
     if (payload instanceof Con con) {
       return con.info.name;
     }
