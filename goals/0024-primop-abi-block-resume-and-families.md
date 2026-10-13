@@ -885,3 +885,47 @@ event-repair. NEXT: void-arity app slice (Arr.fill unknown-
 single-VOID, root-authorized, frozen ABI) when capacity frees;
 BEFORE it: int-carry integration + pending report reads.
 UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (S5 single-VOID + ka6 + approved batch; no criteria change)
+
+S5 (10d91d6c): known [LIFTED] call + single zero-width surplus lowers
+through the marker-only void frame (ka5's withFrozenCallStack +
+realWorld# shape). KnownOversatVoidCheck 66 (formal-1 saturates+runs
+with (0,0,1) descriptor, formal-2 (0,1,2) leaves arityLeft-1 pap,
+non-tail saturates on marker, control42 retained, boundaries tail 2/1
+case 4/3); CompilerAbiCheck 1353 (FC-1/CF-1/FC-2/FC-5/FC-6/S1-VK puE/guE
+admitted+linked, entry/u/mvE/thE refused, CS1-10 +puE/guE); s2b
+golden ZUser rows mechanical (all other rows byte-identical).
+ka6 (tip 81a3eceb jars compiler 886e48e6/rts 74809838, same 205 docs,
+lease state/leases/ka6.json, OUTROOT /tmp/ka6-hello-delta): compile
+exit 0 wall 8.5s jar 4895734B, errorCall refusal GONE (0 mentions);
+link --io exit 3 wall 0.8s on the NEXT shape:
+Backtrace.collectExceptionAnnotation1 tail-calls unknown local ds
+with [LIFTED sat, Prim.void#] = unknown REF+VOID (genericApply
+mixed, still refused by design). S6 early design received (exact
+2-arg unknown/local ref target + ref + zero-width: return frame,
+reserve(0,1)+voidFrame, Apply.applyRef, ireturn; no LIFTED-result
+guard; pushApplyFrames unchanged); final verdict pending, Codegen
+edit queued (Muse). REF+VOID genuine-Haskell fixture author
+dispatched (dynamic/PAP/thunk).
+Batch integrated (temp-index, Root-verdict-gated): carry files
+640c7f97 + Specs 81a3eceb (438 digest 73a0f9f0; direct/registered/
+--haskell 36/36 O0+O1 byte-identical dac79d6a); app test-only
+53f8998d (ErrorCallVoidCheck 6/6 on tip; Root S5 JVM leg 8/8
+00c91077); float files 829239e1 + Specs d3df593e (442 digest
+1a45f8f9; 4 emitters/64 edges; --haskell 59/59 +5 UNDEF agree);
+pdep files 5bb55e9d (coordinator 1-comment javadoc fix, byte-proven)
++ Specs 035415ea (444 digest c296a25e; 26442 cases; --program 66/66
+d5e8bca5); event RTS a554f444 (credit-lock correction PASS, 31/31
+inspected, no suite repeat; RTS rebuild clean). Tip gates green:
+ABI 1371, void 66, carry/float/pdep/app checks PASS. Inventory:
+names=specs=444; s2b registers +3+4+2 names (36 pre-existing extras
++ 5 md5 fixtures remain other-owned).
+Writers (3+me): timesword2 + refvoid-fixtures + quotremword2 running;
+mayoflo returned (Root reviewing, no Hello gate); narrow-pdep queued
+post-pdep; continuations + sched held for explicit source verdicts
+(sched schema f123a87a + sandbox 49B e02b5da8 legs done by Root).
+Schema env fixed: Nix py3.12 set + typing_extensions (no 3.14 paths).
+Makefile MM + frontend_reuse intent-to-add preserved byte-exact;
+15dfdc62 Makefile sweep repaired as 10d91d6c (5 files).
+UNCHANGED: criteria, oracles. No push.
