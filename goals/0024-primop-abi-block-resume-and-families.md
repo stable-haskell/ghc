@@ -1045,3 +1045,345 @@ fix applied+verified, DIGESTS chain ok; schema/sandbox pending
 Root) + 470373b2 suite manifests (13 cases; doubleconv declares
 5 UNDEF indices). Writers now: 60 + Muse + Root2 = 4 of 6.
 UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (startup fixes + CCS qualification + FPEXACT-001; no criteria change)
+
+Startup attach 0405e688 (MainAttach 26 + StartupEvents 14 +
+SchedIoExample 16, ABI 1402, s2b OK) + containment cb91465a/1b7fbb34
+(concurrent drains, fail-closed ulimit 256, 4096 backstop, metDeadline,
+exit-0: 29 green; Root PASS) + NioWait rollback 3fb8b729 (failed
+constructor closes acquired channels). Correction review
+92915550...: child fixes PASS; 3fb8b729 rollback HOLD (closeQuietly
+catches only IOException, unchecked cleanup can replace primary/skip
+closes; discriminating probe owed). Narrow repair 2dcd2558 already
+landed post-snapshot: catch-union + closeInto (primary by identity,
+every close attempted, suppressed appended) + ChannelOpener seam +
+11 scripted-channel probes (failing-first 4 red observed, then 25
+green exit 0). HOLD answer ready for narrow-delta re-review only.
+CCS Root sandbox qualification PASS (632ca61e...: native+JVM O0/O1,
+stdout 1 LF, stderr 0, cleanup true; 23 checks carried; regsuite
+case/receipt to follow when convenient; no binary-chain claim).
+FPEXACT-001 (/tmp/FPEXACT-ZERO-ROOT-REVIEW.md 3bc33196...): pinned
+primops requires decodeDouble_2Int# sign -1 or 1 (no zero clause);
+pinned native zero branch never writes man_sign (StgPrimFloat.c
+154-158) and Cmm loads stale storage (indices 92/96 garbage,
+O0/O1 disagree, constraint violated); pinned JS backend chooses raw
+sign (+0 -> (1,0,0,0), -0 -> (-1,0,0,0)). TARGET DECISION: JVM keeps
+the JS-corroborated raw-sign behavior for all seven fp-exact
+implementations; P6 stays 170 exact + 2 exact failures + 24
+observation-only (not 194 exact); zero is NOT UNDEF; separate
+full-tuple JVM target-contract checks to be added; native programs,
+outputs, comparisons unchanged; no native-qualification/goal-acceptance
+claim. Other six ops progress under unchanged policies.
+UNCHANGED: criteria, oracles. No push.
+
+## Wave dispatched 2026-10-13 (float/double math exp+trig+hyperbolic; no criteria change)
+
+Root diagnosis: 34 scalar rows beyond pending 7 (10 exp/expM1/log/
+log1p/power incl **## + powerFloat#, 12 trig, 12 hyperbolic).
+Coordinator verified all four layers pre-dispatch: vendor declares
+all 34 (32 unary Double#/Float#->same, 2 binary powers; powerDouble#
+does not exist, Double power is **## DoublePowerOp); zero claims in
+primops/families/*.json; zero emitters in FloatFamily/DoubleFamily;
+zero Specs in Primops.java + zero names in implemented-names.txt.
+Dispatched 3 isolated new-file-only authors (leases
+state/leases/0024-math-{exp,trig,hyp}.json, OUTROOTs
+/tmp/math-{exp,trig,hyp}-own, frozen SPI): helper + Check + slice/
+NativeMain each; shared family/json/Spec/regen/s2b wiring stays
+coordinator-owned. No FE program builds by authors (coordinator runs
+post-wiring Haskell legs, serializing the heavy permit; Hello
+prioritized). Exact edge/differential evidence required; numerical
+mismatches reported verbatim, no tolerance invented, no oracle
+weakening. Writers: Muse + 2 Hello (libdw-disabled, s6jvmleg) + 3
+math = 6 of 6. Root has no writers; read-only reviews finished.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (trig staged, libdw PASS + correction; no criteria change)
+
+Trig author returned complete (/tmp/MATH-TRIG-REPORT.md): 12 unary
+emitters (Math mapping, float f2d/d2f double-round documented),
+mattrig.json, TrigCheck 4 modes, 2380-line exact-bit native corpus
+O0==O1 b719b949, failing-first red, 6444x2 direct green. All 5 file
+hashes verified against the report. Differential: 208/2380 mismatch,
+all finite same-sign 1-2 ulp (NaN/inf/zero/subnormal clean), every
+row verbatim in the report. STAGED, wiring HELD for a target
+numerical-policy decision (FPEXACT-001 pattern; no tolerance invented
+here). Exp/hyp authors still running.
+Libdw helper Root review PASS (98772169..., 4 files, 36 inputs
+unchanged; no semantic blocker) + native sandbox qualification
+(9afdc263...: O0/O1 8f27133a, stderr empty, cleanup true). Retained
+author for one requested test correction (worker catch misses Error,
+fiber.threads false-pass); ka9 strict-link refusal carried as the
+real reproducer (not missing-class red). Coordinator wiring (six
+rows/addresses/profile) + compiled slice + next Hello link runs after
+the correction; weak/finalizer requirements preserved.
+Nio comment dbad5e58 (no universal no-fail guarantee).
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (quotrem landed, math wave staged, libdw corrected; no criteria change)
+
+quotremword2 55a1a893 (1 Spec, 459, ABI 1416, 44-row FE leg
+8095d771 byte-identical): post-wiring Loader refusal of explicit
+ArithmeticException construction fixed by admitting the class to
+JAVA_ALLOWLIST + profile in lockstep (established fault carrier;
+reviewed messages kept); profile==AbiReport verified manually.
+All 3 math authors complete and hash-verified: exp (5/5, O0==O1
+c67c2feb, 16/1060 verbatim), trig (5/5, b719b949, 208/2380),
+hyp (5/5, 306d4692, 439 rows). All STAGED pending a target
+numerical-policy decision (FPEXACT pattern); zero wiring, zero
+tolerance invented. Libdw test correction applied by retained
+author (worker catch Throwable + class/message, assertions intact,
+report amended); helper ready for coordinator six-row/address/
+profile wiring + slice + next Hello link (weak/finalizer preserved).
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (ka10 libdw cleared, cascade to weak; no criteria change)
+
+ka10 (/tmp/ka10-hello-libdw, snapshots compiler 1b87a82e + rts
+d437a552 at 22b1eff4, same 205 docs): compile exit 0 (6.9s,
+cleanup proven), link exit 3 (0.6s, cleanup proven).
+libdwPoolTake refusal GONE (0 libdw mentions in every ka10 log);
+cascade moved to `primop mkWeakNoFinalizer# is not supported` in
+GHC.Internal.ForeignPtr.$winsertCFinalizer — the preserved weak/
+finalizer downstream dependency, not a libdw residual. Run skipped
+(link gate red). Lease state/leases/ka10.json closed.
+S6 sandbox qualification PASS carried (0e8879eb...: O1 kernel
+exact 19B 5edf71a3, pre-S6 overlay exit 1, CLI pins; O0 full-loop/
+full-Haskell-IO/production waits remain unqualified, Java rendering
+explicit). CCS+S6 regsuite cases/receipts owed once, no packet.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (exp repair measured; no criteria change)
+
+Exp repair complete per fa60e912 (retained author, disjoint files):
+raw-word pow guards (+1 non-sNaN -> 1; -1 infinite-exp -> 1) +
+quiet-NaN pass-through for log/log1p, inline in the 6 emitters, no
+shared SPI/FFI/StrictMath/trig change, alias layouts kept. Extended
+corpus 1140 rows (80 new edges); old 1060 prefix byte-identical
+(c67c2feb). Residual MEASURED 4/1140, all retained 1-ulp rows
+(verbatim in report); zero mismatches in new rows. 212 precision
+findings stay open; no tolerance/normalization. Exp stays STAGED
+with trig/hyp pending the target numerical-policy decision.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (static labels + slice boundary; no criteria change)
+
+Static-constructor label support committed (Linker LABEL flavor +
+staticDef/manifest arms; SelfCheck 3 rows; helper bytes untouched):
+real top-level FunPtr bindings lower to token values. Closed
+206-doc slice compile exit 0, zero libdw diagnostics. Slice-program
+link pins general gates: first refusal \$fMonadIO1 unknown-apply
+(weak family behind it); the 8f27133a run comparison awaits those
+families, not libdw work. Hyp repair guidance 6d82809e forwarded
+to the retained author (fdlibm-referenced branches; audit +
+guards first, formula tuning per guidance).
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (hyp repair collected; no criteria change)
+
+Hyp repair complete per /tmp/MATH-HYP-REPORT.md (retained author,
+isolated worktree, exactly 5 new files, no strays): PHASE1 audit
+reproduces Root 234/49/74/82 (other=0); bounded piecewise inverse
+repairs in HypFamily only (guards + T/L + log1p middles + large
+log+ln2, RAW integer classification, alias-safe); corpus 3048 rows
+(old 2304 prefix byte-identical, O0==O1); residual MEASURED 44/3048
+all finite 1ULP verbatim (35 direct + 9 inverse); false atanh
+ratio-overflow claim retracted in source + report. mathyp.json hash
+unchanged (da3f79fb). Hyp stays STAGED with exp/trig: 12-Spec
+wiring is coordinator-owned; 44-row numerical policy is an open
+coordinator/ADR decision (no tolerance invented here).
+UNCHANGED: criteria, oracles. No push.
+
+## Weak/finalizer scope reconciliation (once, 2026-10-13; implements Root edb1e511)
+
+ka10 cascade (`mkWeakNoFinalizer# is not supported` in
+$winsertCFinalizer; all five rows absent, no production Weak/HRP)
+requires genuine semantic weak support. Admission-only staging is
+progress, not completion. No JavaWeakReference-only ephemeron, no immortal retention, no branch pruning.
+
+OWNERSHIP. Coordinator (Muse) owns: 5 Spec rows + family JSON +
+registration/Admission/Codegen/Handler, Loader/profile/root wiring,
+Scheduler.handshake running-fiber + TRACE publication, batch-root +
+finalizer-exception-handler root ($wrunFinalizerBatch policy per
+Finalize.hs:38-65), BLOCK/ResumePoint pass entry, staged safe-ccall
+GC rows, shared manifests, all integration, Hello link/run. Isolated
+authors own disjoint new files only: (A) queue2 VOID helper +
+fixtures for the unknown-apply sole-VOID refusal ($fMonadIO1,
+$wrunFinalizerBatch admission); Codegen/Admission wiring stays
+coordinator; (B) weak state/helper/edge visitors (Weak registry +
+5 helpers, RootSnapshot, fixed-point trace port of SemanticPass
+d01fd828 + DeadlockPass joint iteration 92d70ca4, typed semantic
+roots, focused checks); (C) native/Haskell weak test preparation
+(WeakKeyLive/WeakKeyDeadCycle/WeakChain sources, resurrection-order
+discriminating witness, action-handler-failure cases, ForeignPtr/C
+order-env-backing cases; pinned GHC 9.14 oracle evidence). ADR0019
+is PRESERVED as-is; the MarkWeak.c:198-218 rerun-after-resurrection
+order is recorded as a source-backed correction candidate pending
+the discriminating native/JVM witness (no silent ADR edit).
+
+FROZEN SEAM (fixed before dependent writers; changes need an explicit
+coordinator revision, never a silent author edit):
+- Helpers (new ghcjvm.rts.Weak, existing-SPI shape `static int
+  h(Fiber,...)`, Abi status in return, results in f.w/f.r, no tuples):
+  mk(Fiber,key,value,action)->r[0]=weak wrapper, RETURN;
+  mkNoFinalizer(Fiber,key,value)->r[0]=weak wrapper, RETURN;
+  addC(Fiber,fp,ptr,flag,env,weak)->w[0]=1 attached/0 dead, RETURN;
+  deRef(Fiber,weak)->w[0]=1+value/0+dummy, RETURN;
+  finalizeExplicit(Fiber,weak)->w[0]=1+action/0+dummy, RETURN.
+  Object lanes validate kinds (pointer levity P; Weak# UNLIFTED
+  wrapper; wrong kind fails closed). Never enter/evaluate
+  key/value/action at creation (PrimOps.cmm:794-943).
+- Flags/dummies: one volatile LIVE->DEAD CAS, acquire reads, one
+  pass/explicit winner (ADR0019 S5); addC serializes against claim
+  (0 dead else prepend newest-first, return 1); explicit finalize
+  marks DEAD before synchronous C calls; flag 0 may mean
+  live-without-action; dead deRef/finalize return the canonical
+  dummy defined once in Weak.java (no Just-null, no eager clear).
+- Threshold bounce (REV2 2026-10-13 per Root WEAK-SEAM-BOUNCE
+  43b7444d; supersedes REV wording; contract was incomplete, no
+  impl defect alleged):
+  1. BEFORE any helper may yield, the coordinator-owned WeakHandler
+  materializes every post-call live local via the existing return
+  frame (non-tail; tail uses the caller frame), installs a
+  completed-operation ResumePoint into f.next, and establishes
+  result-lane/live-register extent. Resume is AFTER the weak op and
+  never re-invokes the helper. Frame-reserve failure faults before
+  weak mutation. ContinueResume-supported with caveats: the marker
+  advertises wordArgs=0/refArgs=1 — preserve deref/finalize w[0],
+  never infer result shape from the marker; word-only addC clears
+  unused refs; an issuing FUNCTION is not a ResumePoint
+  (Dispatcher.hasResumeNext:169-180). Java frames/locals never
+  supply trace roots.
+  2. Each helper validates, performs the operation exactly once,
+  writes its complete results (including ignored dummy lanes),
+  THEN publishes/coalesces the pending request and chooses RETURN
+  or YIELD. No successful mutation is retried merely because a
+  pass is requested; no partial result becomes traceable. Dummy is
+  non-null and a classified leaf/recognized RTS value (no generic
+  Object default); flag0 is ignored dummy including live-no-action
+  finalize; Java-null guest-pointer operands are rejected; no
+  dummy under flag1, no Just-null window.
+  3. The owner scheduler recognizes the pending request before
+  ordinary YIELD requeue/resume and parks/records the caller at
+  the existing BLOCK/ResumePoint boundary. Pending caller, result
+  registers, continuation, and in-flight completion are true roots
+  through pass and completion; registry stays physical/nonsemantic.
+  Only a completed successful pass resumes the stored continuation;
+  abort preserves state and follows bounded incident/fault policy
+  with zero transitions, never reissuing mk. Own threshold T: T
+  returns without request for >T policy, T+1 creates once/requests/
+  yields; crossings coalesce; the request is serviced even with an
+  empty runq; the removed caller is retained. No inline trace, no
+  replay, no continuation executing while the request is unserviced.
+  Required focused tests (coordinator-owned): compiled-Haskell
+  tail/non-tail mk crossing (1 operation / 1 Weak identity / frame
+  push-pop; post-call key + unrelated local rooted; resume AFTER
+  helper; stale-f.next and missing-saved-root mutants must fail;
+  current-off-runq; --check-live-extent); mixed flags/refs through
+  a pending pass (flag1 value/action, flag0 dummy, w[0] survives
+  marker/frame, double-finalize/pass-explicit once, word-only addC
+  no stale ref, abort/inbox/async no replay); T/T+1 + coalesce +
+  empty-runq + snapshot/work-cap-failure zero-transition arms;
+  unknown kind/field/dummy rejection pre-transition. Paired with
+  unchanged WeakKeyLive/WeakKeyDeadCycle/WeakChain native/JVM cases.
+  Relay: final seam recorded here before lane-B delivery. Lane B
+  commits nothing (isolated, no commit authority); its
+  YIELD-protocol surface is conformed by the coordinator at
+  integration (handler + tests). Authors retained on state/visitor
+  scope. Single-cap-first is implementation order, not a redefined
+  outcome.
+- Root snapshot (frozen contents; unknown fields fail closed):
+  current/runq/external-waker/reachable-ThreadId fibers (r[], live
+  rs[]/SavedSegment, next/resume, async/STM/native completion; no
+  retained live-array view); StablePtr until free; CAF cells; linked
+  static/nullary/generated statics/RTS roots (durable, published);
+  marked Con/ConN/Pap/Thunk/MutVar/HsArray/TVar/MVar/ApStack/
+  FrameSnap/HsException/RaiseClosure payloads; ByteArray/Addr/
+  NativeSegment leaf/key + backing-owner edges; inbox/throwTo/
+  ingress/native payloads until use; Scheduler.registry/StableName
+  tables/AsyncHarness ADMIN_ONLY; sparks weak; THUNK INDIRECTION
+  followed without entering (GCAux.c:33-126); registry physically
+  retains active key/value/action/C-list as NON-semantic storage.
+- C scope: both distinct nonzero PURE library-lifetime LibdwDisabled
+  tokens callable through callPoolRelease/callBacktraceFree, flag0
+  exact one-pointer shape, ignored ptr/unchanged errno; unknown/
+  data/env shapes refused, never arbitrary-fp no-op. General C FFI
+  (descriptors/allowlist/lifetimes/classification) stays out.
+- Producer Spec shapes (coordinator): MkWeak P,P,LIFTED,VOID ->
+  VOID,UNLIFTED; MkWeakNoFinalizer P,P,VOID -> VOID,UNLIFTED;
+  AddCFinalizer ADDR,ADDR,INT,ADDR,UNLIFTED,VOID -> VOID,INT;
+  DeRefWeak UNLIFTED,VOID -> VOID,INT,P; FinalizeWeak UNLIFTED,VOID
+  -> VOID,INT,LIFTED. Weak pointer checks added; VOID slot-free.
+
+MILESTONES. First honest runnable: compiled Haskell Main --io with
+live primitive key across GC => Just, dropped key/value back-cycle
+=> Nothing, one real unmasked RTS-fiber Haskell finalizer, repeat
+explicit finalize no-op. Then actual ForeignPtr insertion/
+finalization with callable no-libdw tokens, then unchanged-205 Hello
+link/stdout (owner: coordinator; dependency: weak family + queue2
+VOID repair + batch/handler roots; numeric STAGED slices excluded).
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (hyp repair review accepted, bounce REV2, word phase 1; no criteria change)
+
+Hyp repair review 44f984ee (9480B): no consequential repair defect;
+old-prefix 439 -> 23, full 3048 all 44 finite 1ULP, zero value-class
+failures, inputs/seeds unchanged, no tolerance/normalization. HOLD
+stands on exact-native admission (criteria 9-10) and the Haskell JVM
+leg (--registered/--haskell post-wiring, actual program jar). One
+minor comment wording fix at HypFamily:37 (guard-result lanes); the
+Hyp author is re-retained at integration for that + post-wiring
+runs. Original evidence preserved (306d4692 prefix, e0aaada8
+prefail, 917f5458 stashed check).
+Weak-bounce REV2 recorded above (Root 43b7444d, 6731B): 3-rule
+completion-before-YIELD + ContinueResume caveats + T/T+1 + focused
+test list; relayed to lane B via this record before delivery (B
+commits nothing; conformance at coordinator integration).
+Word-qual phase-1 author spawned (isolated, light prep only):
+registered Word64/bit --program fixtures/bound inputs through
+existing checks; timesWord2/mulIntMayOflo excluded (already
+delivered); heavy capture gated on lane-C permit release.
+UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (F1 Reader profile-ID enforcement landed; no criteria change)
+
+F1 (Root LIBDW-SHARED-DELTA 128dbccb): Reader enforces profile_id +
+source_profile == stable-ghc-9.14 (V2.6 unknown-name refusal before
+call/label admission; typed wrong-type refusals). Failing-first red
+on exactly the 5 new arms pre-fix; post-fix CompilerAbiCheck RC=0,
+1451 ok (1446+5), zero FAIL. LibdwOk positive retained; 3 SDR p/s
+fixtures repaired to stable IDs (dead_end semantics intact).
+initial-profile gains target_defined.libdw_disabled (fixed disabled
+target, no enabled variant, V2.6 refusal; native producer setting
+is not the target's); v5 capability wording tightened accordingly.
+Adjacent: tests/jstg_reader 1 failure is environmental (jsonschema
+missing in this python; all Reader checks ok); test_rts_roots and
+test_profile un-runnable here (same env gap) — substituted by
+assertion inspection (no exact-keys on target_defined; oor entry
+read + per-entry schema validation + runtime-constants equality on
+untouched fields) plus structural mini-validation (top-level keys
+identical, only additive entry, all entries schema-shape valid,
+oor unchanged). test_manifest 2 fails are pre-existing stale-
+manifest drift (dozens of files incl. untouched Admission/Codegen;
+v5 file still missing 2 commits after landing); refresh is
+governor-owned at integration.
+UNCHANGED: criteria, oracles. No push.
+
+## Note 2026-10-13 (lane-A early findings pending full report; no criteria change)
+
+Root static review of the lane-A author tree (full bounded report
+pending): (1) Queue2VoidCheck.assertRefused matches binding name +
+ANY refused row across concatenated manifests, so entryTwo can mask
+wrongly-admitted entryLocal/entryGlobal — must parse .link.json and
+check each selected binding's own kind/refusal. (2) applyVoids takes
+an unbounded int count — formal0/Thunk + Integer.MAX_VALUE overflows
+the reserve totalR negative, risking Java array failure instead of
+Haskell STACK_OVERFLOW — minimum fix is the honored single-VOID
+contract (reject voids!=1 before mutation) or overflow-safe
+count/cap validation; add safe-MAX invalid-count/no-partial-stack
+probes. Disposition: lane A is a workflow child with no message
+channel, so the retained A role applies these exact findings after
+collection and before acceptance/wiring; no wiring until fixed.
+Stage boundary stays honest (synthetic JSTG only, no Haskell/native
+proof claimed).
+UNCHANGED: criteria, oracles. No push.
