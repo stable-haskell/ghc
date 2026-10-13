@@ -1660,4 +1660,15 @@ Word g4prep collected + integrated (71e42e22): 3 root shims
 (b168ba9f/1314a122/e95115c9, root n = n) so blocked program builds
 link while slices compile alongside; slice retention is a gated
 phase-2 run question. C-phase2 (heavy) running.
+C-phase2 collected (permit released): ResurrectionCausal FIRED —
+handler-flag=1 + postmortem=0, 4/4 runs identical per level, O0 ==
+O1 byte-identical — weak survived with key held only by the
+resurrected child, supporting MarkWeak.c resurrect->rerun->death
+over the ADR0019-inferred opposite (ADR verdict stays OPEN,
+governor/Root owned). ForeignPtrOrder F3-fixed green both levels
+(D2/E (1,1,True) delivered, G delivered, no timeout path; D1
+buckets 88-vs-100 stay empirical). FinalizerBatchOrder
+COMPILE_FAIL (author bug: lifted tuple around Array#, GHC-83865)
+— retained p1c spawned (unboxed-tuple fix + capture, heavy).
+Per-case input bindings incl. d2flag.c verified present.
 UNCHANGED: criteria, oracles. No push.
