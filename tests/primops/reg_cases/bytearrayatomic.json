@@ -1,0 +1,95 @@
+{
+  "evidence": "Atomic 534->544 (wiring 31ab0585): ten MutableByteArray# atomics over frozen A1 entries; EmitCheck family + runtime heap/pinned GREEN; registered 10/10 GREEN; entry corpus heap+pinned JVM O0==O1 ad0fadf6 == native (1,1); 2/2 survival both levels (-Xverify:all, jstg2 validated via driver). OUTROOTs /tmp/atom-diff-own + /tmp/atom-jvm-val. sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "bytearrayatomic"
+  ],
+  "id": "bytearrayatomic",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.ByteArrayAtomicEmitCheck",
+      "expect_stdout_has": "ok bytearray atomic classfile shape for ten rows",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "runtime"
+      ],
+      "class": "ghcjvm.compiler.ByteArrayAtomicEmitCheck",
+      "expect_stdout_has": "ok runtime heap/pinned atomic witnesses pinned=true",
+      "kind": "java",
+      "name": "runtime"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.ByteArrayAtomicEmitCheck",
+      "expect_stdout_has": "ok registered fetchXorIntArray#",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "NativeMain.hs",
+      "name": "native-atomic",
+      "sources": [
+        "{fixtures}/bytearray-atomic/ByteArrayAtomicSlice.hs",
+        "{fixtures}/bytearray-atomic/NativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "ByteArrayAtomicSlice.heapEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/bytearray-atomic/ByteArrayAtomicSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "ByteArrayAtomicSlice.heapEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/bytearray-atomic/ByteArrayAtomicSlice.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.ByteArrayAtomicEmitCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-atomic",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.ByteArrayAtomicEmitCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-atomic",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "ByteArray ten-atomics differential (heap+pinned)"
+}

@@ -13,6 +13,12 @@ import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -25,8 +31,12 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarFile;
 
 /** Direct emission and registered admission checks for ByteArray atomics. */
 public final class ByteArrayAtomicEmitCheck {
@@ -294,7 +304,58 @@ public final class ByteArrayAtomicEmitCheck {
     require(absent == ROWS.size(), "registered-parent-red requires all ten Specs absent: " + absent);
   }
 
+  /**
+   * Execute the actual frontend/compiler fixture (reg_suite haskell-diff).
+   * Runs the heap + pinned closed entries in-process at salt 101,
+   * compares each against the native oracle parsed from the native output
+   * file (native is the oracle; Java only parses the format), and reprints
+   * the lines byte-exact (BulkFillCheck precedent).
+   */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            require(files.putIfAbsent(entry.getName(), input.readAllBytes()) == null,
+                "duplicate program entry " + entry.getName());
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    List<String> lines = Files.readAllLines(nativeOutput);
+    require(lines.size() == 2, "native corpus has " + lines.size() + " lines, expected 2");
+    long[] want = new long[2];
+    for (int i = 0; i < 2; i++) {
+      want[i] = Long.parseLong(lines.get(i).trim());
+    }
+    String[] entries = {"heapEntry", "pinnedEntry"};
+    for (int index = 0; index < 2; index++) {
+      Info entry = linker.link("ByteArrayAtomicSlice", entries[index], 1,
+          List.of("int"), List.of("int"));
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      require(fiber.reserve(0, 1), "cannot reserve STOP frame");
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = 101;
+      fiber.next = entry;
+      require(Dispatcher.run(fiber) == Abi.DONE, "compiled Haskell execution " + entries[index]);
+      require(fiber.faultMessage() == null, "compiled Haskell fault " + entries[index]);
+      require(fiber.w[0] == want[index], "native/JVM mismatch at " + entries[index]
+          + ": expected=" + want[index] + " actual=" + fiber.w[0]);
+    }
+    for (int i = 0; i < 2; i++) {
+      System.out.println(want[i]);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args.length == 1 ? args[0] : null;
     ByteArrayAtomicFamily family = new ByteArrayAtomicFamily();
     require(family.emitters().keySet().equals(ROWS.keySet()), "ten-row emitter inventory mismatch");
