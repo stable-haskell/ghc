@@ -2628,3 +2628,48 @@ stay P2b-owned (no duplicate claims/specs). Writer owns the
 mechanical split + NEW-file placement; numeric author stays owner
 through acceptance fixes; coordinator owns Spec/registration/
 counts/differential. No push.
+
+## D1 delay# validated + 6 answers recorded; writer dispatched 2026-10-13
+
+D1 CONTRACT.md (92 lines) + OBSERVATIONS.md (141 lines) read
+complete. Load-bearing cites verified in-tree: TimerService.arm
+:108 + blockedOn :126; Scheduler.timers private :64 with NO getter;
+Dispatcher BLOCK arm + RC-2 :111-116; RootSnapshot timer pairing
+:694-700; touch# Spec shape; MVar blocking-stub + handler precedent.
+Verdict IMPLEMENTABLE-AS-IS ACCEPTED with the exact freeze (3 new
+files + new tests; Codegen-owned Handler, MVar precedent; refusing
+emitter; claim {owned, !effect, parks}; 3 shared micro-edits mine).
+Governor answers (small technical, recorded inline): (1) Main.runIo
+idle pump OUT of slice; production lone-delay resume is a RECORDED
+LIMITATION (EXIT_FAULT), follow-up noted for 0010-timers territory;
+(2) YES ceiling+clamp+sat pending differentials (contradiction ->
+explicit revision, INV-TEST-003); (3) YES delay# 0 = park-and-fire
+(yield >=once); (4) YES public Scheduler.timers() getter (no
+behavior change); (5) YES inherit timer ALWAYS_LIVE + pairing rule
+(no snapshot change); (6) YES hot-spin acceptable until deferred
+sleep-until-deadline (no sleep exists anywhere today; TimerService
+touch deferred). delay# writer dispatched (isolated, NEW-files-only:
+Delay.java + DelayFamily.java + delay.json + tests). No push.
+
+## Q4-YES RECORDED inline 2026-10-13 (minmax target selection)
+
+Authorized inline (Root: routine vendor-permitted selection, no
+packet wait). DECISION: YES — adopt P1-P5 + JVM facet as the
+minDouble#/maxDouble#/minFloat#/maxFloat# target contract.
+Justification: (1) vendor explicitly permits either operand on
+equal/NaN (verified primops.txt.pp:1133-1148, 1315-1330);
+(2) native backends already disagree with each other (x86-MINSD
+takes 2nd operand incl +0 over -0; ARM-FMIN returns -0/+0; ARM
+returns non-NaN where JVM Math returns NaN) — no single native
+behavior exists; (3) JVM Math.min/max is IEEE 754-2019
+minimum/maximum, a conformant selection; (4) P1/P4/P5 retain exact
+raw-bit comparisons (no tolerance); P2 self-inequality predicate is
+vendor-licensed observation; P3 JVM-facet exact in family mode,
+observation-only in Haskell mode; (5) no native claim waived (all
+native observations + x86/ARM differences retained). Bindings:
+/tmp/fpexact-oracle/FpExactSlice.hs P1-P5 header; C1 CONTRACT
+Q4 P-predictions (all five CONFIRMED). Precedent: FPEXACT-001
+narrow target pin. Transfer of the coded minmax4 (7-op author WT,
+hashes verified 20c24b9c/c1e07dba) dispatched to the retained
+numeric author as a mechanical 4-row split (decode rows stay
+P2b-owned; no duplicate family/check/fixture). No push.
