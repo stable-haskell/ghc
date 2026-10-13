@@ -1610,4 +1610,13 @@ tighter sequential halves: r2a (H5 pending guard + H8
 caps/threshold only) spawned; r2b (M1/M2/M3/H6-field) follows from
 r2a files. If tight authors also time out, cause is transient
 runtime, not brief size.
+C-fix p1a collected: 3 files (4fc128d7/d32640db/e25ed7c1),
+scope clean. F2 relabel verified (bounded-observation language,
+bytes verbatim, C/F/CaseC out of permanent-retention acceptance);
+F3 code fix verified on D2+E legs (free only after delivery,
+visible failure with buffer state, retain-on-timeout, no fp
+rooting, bound unchanged) + delayed-beyond-bound case shape
+(source-only, unwired). Staged, not integrated (phase-2 runs +
+admission decision owed). Tight briefs complete — size was the
+cause. p1b + B-r2a running.
 UNCHANGED: criteria, oracles. No push.
