@@ -367,7 +367,7 @@ public final class Addr {
     ((NativeSegment) owner).setShort(byteAddress(offset), (short) value);
   }
 
-  /** Native 32-bit load at raw byte offset {@code offset}; returns the low 32 bits in a long. */
+  /** Native signed 32-bit load at raw byte offset {@code offset}; sign-extends into a long. */
   public long readInt32OffAt(long offset) {
     refuseIfStatic("readInt32OffAddr#");
     require(Profile.NATIVE);

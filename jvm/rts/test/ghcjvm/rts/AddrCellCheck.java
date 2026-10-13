@@ -12,8 +12,12 @@ public final class AddrCellCheck {
   }
 
   private static void run() {
-    try (NativeSegment storage = new NativeSegment(40)) {
+    try (NativeSegment storage = new NativeSegment(41)) {
       Addr base = storage.addr(1);
+      storage.addr(3).writeInt16Off(0, 0x9123);
+      eq("negative element index remains valid inside owner",
+          storage.addr(5).readInt16Off(-1), (long) (short) 0x9123);
+
       base.writeInt64OffAt(2, 0x0102030405060708L);
       eq("64-bit raw byte offset", base.readInt64OffAt(2), 0x0102030405060708L);
       bytes(storage.segment(), 3, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01);
@@ -39,6 +43,14 @@ public final class AddrCellCheck {
       base.writeInt64OffAt(25, 0xfedcba9876543210L);
       eq("64-bit byte offset stays unscaled", base.readInt64OffAt(25), 0xfedcba9876543210L);
 
+      base.writeInt16OffAt(38, 0x8abc);
+      eq("unaligned 16-bit cell ends at owner boundary", base.readInt16OffAt(38),
+          (long) (short) 0x8abc);
+      base.writeInt32OffAt(36, 0x12345678L);
+      eq("unaligned 32-bit cell ends at owner boundary", base.readInt32OffAt(36), 0x12345678L);
+      base.writeInt64OffAt(32, 0x8877665544332211L);
+      eq("unaligned 64-bit cell ends at owner boundary", base.readInt64OffAt(32), 0x8877665544332211L);
+
       byte[] before = snapshot(storage.segment());
       expect("negative 16-bit element read", IndexOutOfBoundsException.class,
           () -> base.readInt16Off(-1));
@@ -50,6 +62,12 @@ public final class AddrCellCheck {
           () -> base.readInt32OffAt(-2));
       expect("32-bit write beyond span", IndexOutOfBoundsException.class,
           () -> base.writeInt32OffAt(40, 0x12345678L));
+      expect("16-bit partial-span write", IndexOutOfBoundsException.class,
+          () -> base.writeInt16OffAt(39, 0x1234));
+      expect("32-bit partial-span write", IndexOutOfBoundsException.class,
+          () -> base.writeInt32OffAt(37, 0x12345678L));
+      expect("64-bit partial-span write", IndexOutOfBoundsException.class,
+          () -> base.writeInt64OffAt(33, 0x123456789abcdef0L));
       expect("base plus offset overflow", IndexOutOfBoundsException.class,
           () -> Addr.nativeAddr(storage, Long.MAX_VALUE).readInt64OffAt(1));
       bytesEqual("failed writes preserve storage", before, snapshot(storage.segment()));
