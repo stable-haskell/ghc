@@ -204,14 +204,49 @@ public final class Main {
   }
 
   /**
+   * Bootstrap event attach (sched-repair review). Returns 0 on success.
+   * Checked and unchecked attach faults (selector/provider init throws
+   * either) map to the typed status-4 diagnostic path — never an uncaught
+   * host trace. On failure, acquired services are closed through the
+   * existing {@link Scheduler#shutdown} (safe pre-root: null-guarded
+   * services, empty registry); the primary diagnostic is preserved if
+   * cleanup also fails. A failed {@code NioWait} constructor's unpublished
+   * partial resources are its own constructor repair, not Main's.
+   * Package-visible for {@code MainAttachCheck}.
+   */
+  static int attachEvents(Scheduler s) {
+    try {
+      StartupEvents.attach(s);
+      return 0;
+    } catch (java.io.IOException e) {
+      return attachFailed(s, "event manager unavailable: " + e.getMessage());
+    } catch (RuntimeException | Error e) {
+      return attachFailed(s, "event manager unavailable: " + e);
+    }
+  }
+
+  private static int attachFailed(Scheduler s, String detail) {
+    System.err.println("ghc-jvm: fault: " + detail);
+    if (s != null) {
+      try {
+        s.shutdown();
+      } catch (Throwable t) {
+        System.err.println("ghc-jvm: cleanup failed during event attach: " + t);
+      }
+    }
+    return Abi.EXIT_FAULT;
+  }
+
+  /**
    * Synthetic single-capability --io bootstrap (Goal 0024 D2/D3-final/D4/
    * D5). Builds Scheduler(1), spawns the configured root, runs the guarded
    * self-binding stepCapability(0) loop (100000-step cap), snapshots the
    * outcome BEFORE cleanup, then drains/shuts down under the owned carrier
    * only. No pre-bind, step(), runUntilIdle, or pump. Outer-finally always
-   * unbinds; bind conflicts never drain another owner.
+   * unbinds; bind conflicts never drain another owner. Package-visible for
+   * {@code MainAttachCheck}.
    */
-  private static int runIo(
+  static int runIo(
       String jar, Info entryInfo, long fuel, int stackLimit, boolean checking, boolean stats) {
     Scheduler s;
     try {
@@ -225,6 +260,13 @@ public final class Main {
       f = s.newRoot(0, fuel, stackLimit, checking, entryInfo);
     } catch (IllegalArgumentException e) {
       return usage(e.getMessage());
+    }
+    // Root validated first: invalid fuel/stack-limit returns usage before
+    // any event resource exists (sched-repair review). Attach faults map
+    // to the typed status-4 path with bootstrap cleanup.
+    int attached = attachEvents(s);
+    if (attached != 0) {
+      return attached;
     }
     IoOutcome o = new IoOutcome();
     try {

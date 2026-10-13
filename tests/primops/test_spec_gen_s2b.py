@@ -829,7 +829,8 @@ class SpecGenS2bTests(unittest.TestCase):
             "word64/W64PdepOk.jstg.json",
             "word64/W64PextOk.jstg.json",
             "word64/W64PopCntOk.jstg.json",
-            "word64/W64UnknownOp.jstg.json"})
+            "word64/W64UnknownOp.jstg.json",
+            "sched-io-startup/SchedIoMain.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
