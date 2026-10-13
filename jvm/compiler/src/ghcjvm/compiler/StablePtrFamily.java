@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_long;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/** Emitters for makeStablePtr#, deRefStablePtr#, and eqStablePtr#. */
+public final class StablePtrFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "stableptr";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_STABLE_PTR_OPS = ClassDesc.of("ghcjvm.rts.StablePtrOps");
+  private static final MethodTypeDesc MT_MAKE = MethodTypeDesc.of(CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_DEREF = MethodTypeDesc.of(CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_EQUAL = MethodTypeDesc.of(CD_long, CD_Object, CD_Object);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    out.put("makeStablePtr#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.invokestatic(CD_STABLE_PTR_OPS, "make", MT_MAKE);
+      cb.astore(r[0]);
+    });
+    out.put("deRefStablePtr#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.invokestatic(CD_STABLE_PTR_OPS, "deRef", MT_DEREF);
+      cb.astore(r[0]);
+    });
+    out.put("eqStablePtr#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.aload(a[1]);
+      cb.invokestatic(CD_STABLE_PTR_OPS, "equal", MT_EQUAL);
+      cb.lstore(r[0]);
+    });
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

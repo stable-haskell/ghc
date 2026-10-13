@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "DeRefStablePtrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "EqStablePtrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "MakeStablePtrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "stableptr",
+  "java_class": "StablePtrFamily",
+  "schema_version": 1
+}
