@@ -126,9 +126,10 @@ public final class NioWait implements AutoCloseable {
    * where the primary permits, never replacing it. A close rethrowing the
    * primary instance itself is not attached: self-suppression would throw
    * IllegalArgumentException, replace the primary, and skip later closes
-   * (the attachment then has no diagnostic value anyway). The guard covers
-   * the only two addSuppressed throw cases (self, null), so attachment
-   * itself cannot fail out of this rollback.
+   * (the attachment then has no diagnostic value anyway). The guard
+   * excludes the specified addSuppressed throw cases (self, null); other
+   * host failures during attachment (e.g., allocation errors) remain
+   * possible in principle and would propagate.
    */
   private static void closeInto(java.io.Closeable c, Throwable primary) {
     if (c == null) {
