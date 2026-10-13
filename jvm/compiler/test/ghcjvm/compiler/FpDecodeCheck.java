@@ -302,13 +302,18 @@ public final class FpDecodeCheck {
   }
 
   /**
-   * FPEXACT-001 native-undefined indices: pinned native leaves
-   * {@code man_sign} stale for zero inputs (stale-stack garbage, observed
-   * O0-vs-O1 disagreement), so native values here are recorded as observed
-   * and never qualify the JVM. The JVM side is pinned to the raw sign
-   * (+0 -&gt; 1, -0 -&gt; -1) and asserted below.
+   * FPEXACT-001 native-ORACLE-DEFECT indices (NOT language-UNDEF): the
+   * language requires the sign -1 or 1 for zero inputs
+   * (primops.txt.pp:1273-1279), but pinned native never writes
+   * {@code man_sign} on the zero path (StgPrimFloat.c:154-158) and loads
+   * stale storage (PrimOps.cmm:971-1000) — observed O0-vs-O1 garbage
+   * disagreement. Native bytes are retained as the violation evidence and
+   * never qualify the JVM. The JVM side is pinned to the raw sign
+   * (+0 -&gt; 1, -0 -&gt; -1, corroborated by the pinned JS backend) and
+   * asserted below. If native ever satisfies +-1 here, the defect premise
+   * is stale: repin and remove this classification.
    */
-  private static final Set<Integer> UNDEF_INDICES = Set.of(0, 4);
+  private static final Set<Integer> DEFECT_INDICES = Set.of(0, 4);
 
   /** Execute the actual frontend/compiler fixture without deriving an oracle from Java. */
   private static void haskell(Path program, Path nativeOutput) throws Exception {
@@ -340,12 +345,22 @@ public final class FpDecodeCheck {
       check("compiled Haskell execution " + index, Dispatcher.run(fiber) == Abi.DONE);
       check("compiled Haskell fault clear " + index, fiber.faultMessage() == null);
       String actual = index + " " + fiber.w[0];
-      if (UNDEF_INDICES.contains(index)) {
-        // FPEXACT-001: native recorded as observed; JVM pin asserted.
+      if (DEFECT_INDICES.contains(index)) {
+        // FPEXACT-001 oracle defect: native bytes retained as the violation
+        // evidence; JVM pin asserted as the separate target contract.
         long pin = index == 0 ? 1L : -1L;
         check("FPEXACT-001 JVM pin at " + index, fiber.w[0] == pin);
-        System.out.println("UNDEF " + index + " native=" + line.substring((index + " ").length())
-            + " jvm=" + fiber.w[0]);
+        String nativeValue = line.substring((index + " ").length());
+        long nativeSign;
+        try {
+          nativeSign = Long.parseLong(nativeValue);
+        } catch (NumberFormatException unparsable) {
+          throw new AssertionError("FPEXACT-001 native unparsable at " + index + ": " + line);
+        }
+        check("FPEXACT-001 defect premise holds at " + index
+            + " (native violates +-1; stale if native is fixed)",
+            nativeSign != 1L && nativeSign != -1L);
+        System.out.println("DEFECT " + index + " native=" + nativeValue + " jvm=" + fiber.w[0]);
         continue;
       }
       check("native/JVM mismatch: expected=" + line + " actual=" + actual, line.equals(actual));

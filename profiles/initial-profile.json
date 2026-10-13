@@ -9,6 +9,11 @@
       "message": "tagToEnum: Argument out of range",
       "behavior": "Interim: out-of-range tags raise the CP-2 placeholder closure (caught by catch#; only the top-handler rendering matches native) until the exception-roots slice retires it to a real ErrorCall (XU-D5)."
     },
+    "fpdecode_zero_sign": {
+      "kind": "target-pin",
+      "decision": "FPEXACT-001: decodeDouble_2Int# zero inputs take the raw input sign (+0 -> (1,0,0,0), -0 -> (-1,0,0,0)), satisfying the documented +-1 constraint (primops.txt.pp:1273-1279 8ef00edb...). Pinned native never writes man_sign on the zero path (StgPrimFloat.c:154-158 9cf152e5...) and loads stale storage (PrimOps.cmm:971-1000 90fff3d3...): native bytes there are an ORACLE DEFECT, never language-UNDEF and never native qualification. Corroborated by the pinned JS backend raw-sign choice (StgToJS/Prim.hs:502, arith.js:415-441). decodeDouble_2Int# is source-contract-supported with target-defined zero sign, not fully native qualified; if native is fixed and repinned, remove this pin.",
+      "pins": {"plus_zero_sign": 1, "minus_zero_sign": -1}
+    },
     "caf_retention_until_goal_0012": {
       "kind": "reachability",
       "behavior": "CAF retention for the program's life until Goal 0012 implements CAF reachability (SRT-based collection)"

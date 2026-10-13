@@ -23,6 +23,17 @@ UNDEF policy: rows a check reports as UNDEF are recorded under the leg's
 They are NEVER relabeled to pass: undeclared observed UNDEF fails the leg,
 and declared-but-unobserved UNDEF fails the leg (stale declaration).
 
+ORACLE-DEFECT policy (FPEXACT-001): rows where the LANGUAGE defines the
+result but the pinned native oracle violates it are reported as DEFECT
+under the leg's ``oracle_defect`` key (indices + language constraint +
+target-decision pointer), with retained native/jvm bytes. They are NEVER
+labeled UNDEF (the language is defined there) and NEVER count as native
+qualification: defined lines must match byte-exactly, exactly the declared
+indices must appear as DEFECT rows (either direction of mismatch fails),
+and a DEFECT row whose native side satisfies the constraint fails the leg
+(stale defect: repin and remove the declaration). The JVM side of a DEFECT
+row is asserted by the check against the recorded target decision.
+
 Exit status: 0 when no leg fails (passes and skips); 1 on any failure;
 2 on usage or manifest errors. Heavy legs (native capture, FE build) and
 their dependent differentials SKIP without --permit-heavy; a case with skips
@@ -144,7 +155,7 @@ LEG_KEYS = {
     "native": LEG_COMMON | {"sources", "main", "ghc_opt", "ghc_extra"},
     "febuild": LEG_COMMON | {"sources", "entry", "opt", "io"},
 
-    "haskell-diff": LEG_COMMON | {"class", "program", "native", "undef", "modules", "heap_mb"},
+    "haskell-diff": LEG_COMMON | {"class", "program", "native", "undef", "oracle_defect", "modules", "heap_mb"},
     "program-diff": LEG_COMMON | {"class", "program", "modules", "heap_mb"},
     "pending": {"name", "kind", "reason"},
 }
@@ -202,6 +213,16 @@ def load_case(path: Path) -> dict:
                     raise ManifestError(f"{path.name}:{name}: undef must be {{style, indices}}")
                 if undef["style"] != "index-lines" or not all(isinstance(i, int) for i in undef["indices"]):
                     raise ManifestError(f"{path.name}:{name}: undef wants index-lines + int indices")
+            defect = leg.get("oracle_defect")
+            if defect is not None:
+                if undef is not None:
+                    raise ManifestError(f"{path.name}:{name}: undef + oracle_defect are mutually exclusive")
+                if not isinstance(defect, dict) or set(defect) != {"style", "indices", "language", "decision"}:
+                    raise ManifestError(f"{path.name}:{name}: oracle_defect must be {{style, indices, language, decision}}")
+                if defect["style"] != "index-lines" or not all(isinstance(i, int) for i in defect["indices"]):
+                    raise ManifestError(f"{path.name}:{name}: oracle_defect wants index-lines + int indices")
+                if not defect["language"] or not defect["decision"]:
+                    raise ManifestError(f"{path.name}:{name}: oracle_defect needs language + decision pointers")
     diffs = [l for l in legs if l["kind"] in ("haskell-diff", "program-diff")]
     for leg in diffs:
         for ref in (leg.get("program"), leg.get("native")) if leg["kind"] == "haskell-diff" else (leg.get("program"),):
@@ -467,6 +488,8 @@ class Runner:
             rec["status"] = "fail"
             rec["note"] = f"check status={record.status} ended={record.ended}"
             return rec
+        if leg.get("oracle_defect") is not None:
+            return self.compare_defect(leg, rec, nat.read_bytes(), record.stdout)
         return self.compare_undef(leg, rec, nat.read_bytes(), record.stdout)
 
     def compare_undef(self, leg: dict, rec: dict, native: bytes, got: bytes) -> dict:
@@ -518,6 +541,67 @@ class Runner:
         elif declared - seen:
             rec["status"] = "fail"
             rec["note"] = f"declared UNDEF rows unobserved (stale): {sorted(declared - seen)}"
+        elif defined != expect_defined:
+            rec["status"] = "fail"
+            rec["note"] = "defined JVM lines differ from native oracle lines"
+        else:
+            rec["status"] = "pass"
+            rec["defined_lines"] = len(expect_defined)
+        return rec
+
+    def compare_defect(self, leg: dict, rec: dict, native: bytes, got: bytes) -> dict:
+        """Exact defined-line agreement; ORACLE-DEFECT rows recorded, never UNDEF.
+
+        The language defines these rows; the pinned native oracle violates the
+        constraint. Native bytes are retained as the violation evidence; the
+        JVM side was already asserted by the check against the recorded target
+        decision (a JVM contract result, never a native conformance claim).
+        """
+        defect = leg.get("oracle_defect") or {}
+        native_lines = native.decode("utf-8", "replace").splitlines()
+        got_lines = got.decode("utf-8", "replace").splitlines()
+        declared = set(defect.get("indices", []))
+
+        def idx(line: str) -> int | None:
+            head = line.split(" ", 1)[0]
+            return int(head) if head.isdigit() else None
+
+        expect_defined = [l for l in native_lines if idx(l) not in declared]
+        observed: list[dict] = []
+        defined: list[str] = []
+        for line in got_lines:
+            if line.startswith("DEFECT "):
+                parts = line.split(" ")
+                try:
+                    i = int(parts[1])
+                except (IndexError, ValueError):
+                    rec["status"] = "fail"
+                    rec["note"] = f"malformed DEFECT row: {line!r}"
+                    return rec
+                nv = " native=".join(line.split(" native=", 1)[1:]) if " native=" in line else ""
+                jv = ""
+                if " jvm=" in line:
+                    jv = line.split(" jvm=", 1)[1]
+                    nv = nv.split(" jvm=", 1)[0] if " jvm=" in nv else nv
+                observed.append({"index": i, "native": nv, "jvm": jv, "agree": nv == jv})
+            else:
+                defined.append(line)
+        rec["defect"] = observed
+        rec["defect_total"] = len(observed)
+        rec["defect_language"] = defect.get("language", "")
+        rec["defect_decision"] = defect.get("decision", "")
+        seen = {r["index"] for r in observed}
+        stale = sorted(r["index"] for r in observed if r["agree"])
+        if seen - declared:
+            rec["status"] = "fail"
+            rec["note"] = f"undeclared DEFECT rows observed: {sorted(seen - declared)} (never auto-passed)"
+        elif declared - seen:
+            rec["status"] = "fail"
+            rec["note"] = f"declared DEFECT rows unobserved (stale): {sorted(declared - seen)}"
+        elif stale:
+            rec["status"] = "fail"
+            rec["note"] = (f"defect premise stale at {stale}: native now satisfies the language "
+                           f"constraint; repin and remove oracle_defect")
         elif defined != expect_defined:
             rec["status"] = "fail"
             rec["note"] = "defined JVM lines differ from native oracle lines"
