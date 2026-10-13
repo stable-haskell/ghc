@@ -1485,3 +1485,33 @@ Heavy permit freed by lane-C completion: word phase-2 capture
 author spawned on this turn (PLAN.md gates 1-4, OUTROOT evidence,
 stop rules honored).
 UNCHANGED: criteria, oracles. No push.
+
+## Evidence 2026-10-13 (queue2 A-fix integrated, word phase 2 collected; no criteria change)
+
+Queue2 A-fix integrated (582b61b0): Q2-R1 per-binding .link.json
+association + Q2-R2 exact-one-VOID contract (voids!=1 faults
+pre-mutation, no count arithmetic) + safe-MAX/no-partial-stack
+probes. Failing-first red reproduced both findings (mask demo;
+EXECUTED ArrayIndexOutOfBoundsException via totalR int wrap at
+Fiber.pushInfo). Queue2VoidCheck 65 passed/0 FAIL, independently
+re-verified in this tree (rts + compiler-test rebuild). Fixture
+89be7d9e unchanged. Multi-VOID stays excluded; Haskell/program
+legs await shared wiring. HOLD-lift re-review owed. (Author caught
+a truncated hash in the task brief and verified against the review
+pins instead — no harm.)
+Word phase 2 collected (report-only, worktree cleaned, evidence in
+/tmp/word-qual-phase2, heavy slot released): gate 1 O0/O1 6/6
+PASS, gate 2 native/JVM 5/5 PASS, gate 3 narrow replay PASS — all
+three independently re-verified by cmp in this turn (zero
+divergences; line counts 200/144/72/66/196/846 exact);
+--registered legs green (Word64 31182 cases, narrow admission ok).
+Gate 4 partial: 3/6 program legs PASS byte-identical (WordBit,
+Narrow, Reverse); PdepPext/Word64/NarrowPdepPext BLOCKED at FEB
+build link (entry-shape boundary: program root must take 1x[int],
+deposit takes [word,word], popcount64 takes [word] — plan gap, no
+int-shaped root entry exists in those slices; not a product
+failure). Blocked legs stand at gate 2/3 emitter-vs-native
+agreement; a wrapper entry could close them later (new fixture
+work, not scheduled). No gate weakened; binaries/corpora/transcript
+hashes preserved in OUTROOT.
+UNCHANGED: criteria, oracles. No push.
