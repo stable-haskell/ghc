@@ -709,7 +709,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 708	ClosureSizeOp	closureSize#	GenPrimOp	Bytecode operations	["a"]	["Int#"]	false		NoEffect	false	false	[]	a -> Int#
 709	GetApStackValOp	getApStackVal#	GenPrimOp	Bytecode operations	["a","Int#"]	["Int#","b"]	false		NoEffect	false	false	[]	a -> Int# -> (# Int#, b #)
 710	GetCCSOfOp	getCCSOf#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false		NoEffect	false	false	[]	a -> State# s -> (# State# s, Addr# #)
-711	GetCurrentCCSOp	getCurrentCCS#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false		NoEffect	false	false	[]	a -> State# s -> (# State# s, Addr# #)
+711	GetCurrentCCSOp	getCurrentCCS#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false		NoEffect	false	true	[]	a -> State# s -> (# State# s, Addr# #)
 712	ClearCCSOp	clearCCS#	GenPrimOp	Misc	["(State# s -> (# State# s, a #))","State# s"]	["State# s","a"]	false		NoEffect	false	false	[]	(State# s -> (# State# s, a #)) -> State# s -> (# State# s, a #)
 713	AnnotateStackOp	annotateStack#	GenPrimOp	Annotating call stacks	["b","(State# s -> (# State# s, a_reppoly #))","State# s"]	["State# s","a_reppoly"]	false		NoEffect	false	false	[]	b -> (State# s -> (# State# s, a_reppoly #)) -> State# s -> (# State# s, a_reppoly #)
 714	WhereFromOp	whereFrom#	GenPrimOp	Info Table Origin	["a","Addr#","State# s"]	["State# s","Int#"]	false		NoEffect	false	false	[]	a -> Addr# -> State# s -> (# State# s, Int# #)

@@ -106,6 +106,7 @@ geWord16#
 geWord32#
 geWord64#
 geWord8#
+getCurrentCCS#
 getMaskingState#
 getSizeofMutableByteArray#
 gtChar#

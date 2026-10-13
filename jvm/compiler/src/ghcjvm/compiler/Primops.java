@@ -244,6 +244,7 @@ public final class Primops {
       case "stableNameToInt#" -> false; // concrete StableName#
       case "touch#" -> i == 0; // a_levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
+      case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
       default -> false;
     };
   }
@@ -717,6 +718,10 @@ public final class Primops {
     // keep-alive call edge over the ordinary lane ABI
     // (reference, void) -> void. This file keeps the Spec shape.
     registerTouchFamily();
+    // PRIMOP-FAM-CCS: getCurrentCCS# (a -> State# -> (# State#, Addr#))
+    // in the supported nonprofiling profile; the emitter in CcsFamily
+    // materializes Addr.nullAddr() without reading the dummy.
+    registerCcsFamily();
     // PRIMOP-FAM-READWORD8 (AC15 census): Addr# + element index -> Word8#
     // over the ordinary lane ABI (reference, word) -> word; Word8 width is
     // 1 so the index is the byte offset and the emitter on ReadWord8Family
@@ -1352,6 +1357,23 @@ public final class Primops {
     Map<String, Emitter> e = new TouchFamily().emitters();
     SPECS.put("touch#", new Spec(2, 1,
         List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "touch#")));
+  }
+
+  /**
+   * PRIMOP-FAM-CCS: {@code getCurrentCCS#} ({@code a -> State# s -> (# State#
+   * s, Addr# #)}, saturated shape (2, 2)) in the supported nonprofiling
+   * profile: always NULL, dummy never forced. The object position carries
+   * representative {@link Rep#LIFTED} and is rep-polymorphic
+   * ({@link #argRepPoly}); the state positions are zero-width, so the
+   * emitter slot arrays carry the dummy reference (unread) and the Addr
+   * result. Lowering is the ordinary emitter path ({@code CcsFamily}:
+   * materialize {@code Addr.nullAddr()}), matching native nonprofiling
+   * {@code getCurrentCCS#} (a primop lowering, not a Cmm foreign symbol).
+   */
+  private static void registerCcsFamily() {
+    Map<String, Emitter> e = new CcsFamily().emitters();
+    SPECS.put("getCurrentCCS#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR), need(e, "getCurrentCCS#")));
   }
 
   /**

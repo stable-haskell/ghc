@@ -294,7 +294,6 @@ public final class RefusingPrimopTable {
     m.put("ClosureSizeOp", new Row("ClosureSizeOp", "closureSize#", new String[] {"a"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("GetApStackValOp", new Row("GetApStackValOp", "getApStackVal#", new String[] {"a", "Int#"}, new String[] {"Int#", "b"}, false, "NoEffect", false));
     m.put("GetCCSOfOp", new Row("GetCCSOfOp", "getCCSOf#", new String[] {"a", "State# s"}, new String[] {"State# s", "Addr#"}, false, "NoEffect", false));
-    m.put("GetCurrentCCSOp", new Row("GetCurrentCCSOp", "getCurrentCCS#", new String[] {"a", "State# s"}, new String[] {"State# s", "Addr#"}, false, "NoEffect", false));
     m.put("ClearCCSOp", new Row("ClearCCSOp", "clearCCS#", new String[] {"(State# s -> (# State# s, a #))", "State# s"}, new String[] {"State# s", "a"}, false, "NoEffect", false));
     m.put("AnnotateStackOp", new Row("AnnotateStackOp", "annotateStack#", new String[] {"b", "(State# s -> (# State# s, a_reppoly #))", "State# s"}, new String[] {"State# s", "a_reppoly"}, false, "NoEffect", false));
     m.put("WhereFromOp", new Row("WhereFromOp", "whereFrom#", new String[] {"a", "Addr#", "State# s"}, new String[] {"State# s", "Int#"}, false, "NoEffect", false));

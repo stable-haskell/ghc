@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 451. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 452. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -717,7 +717,7 @@ Rows: 765. Implemented: 451. CanFail: 112. can_fail_warning: 190. Target-defined
 | 708 | `closureSize#` | `a` | `Int#` | N | — | NoEffect | N | N | Bytecode operations |
 | 709 | `getApStackVal#` | `a, Int#` | `Int#, b` | N | — | NoEffect | N | N | Bytecode operations |
 | 710 | `getCCSOf#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | N | Misc |
-| 711 | `getCurrentCCS#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | N | Misc |
+| 711 | `getCurrentCCS#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 712 | `clearCCS#` | `(State# s -> (# State# s, a #)), State# s` | `State# s, a` | N | — | NoEffect | N | N | Misc |
 | 713 | `annotateStack#` | `b, (State# s -> (# State# s, a_reppoly #)), State# s` | `State# s, a_reppoly` | N | — | NoEffect | N | N | Annotating call stacks |
 | 714 | `whereFrom#` | `a, Addr#, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Info Table Origin |
