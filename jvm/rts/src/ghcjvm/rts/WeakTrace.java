@@ -78,10 +78,13 @@ public final class WeakTrace {
   /**
    * Per-pass resource budget, frozen before the first transition. Every bound
    * is checked <em>before</em> the transition it guards: the wall deadline
-   * before every root, dequeue, edge, round, key-walk hop, selection, and
-   * claim; the edge and queue bounds before every enqueue; the edge bound
-   * before every key-walk hop, selection examination, and claim (R3-R1); the
-   * object bound before every mark. A breach aborts the pass with zero deaths.
+   * before every root, dequeue, edge, round, key-walk hop, selection, scan
+   * unit, and the pre-commit reservation; the edge and queue bounds before
+   * every enqueue; the edge bound before every key-walk hop, selection
+   * examination, and scan unit (R3-R1, R4-scan); the object bound before every
+   * mark. Claim cost for ALL deaths plus the wall deadline is reserved before
+   * the first CAS (R4-commit); after that checkpoint the commit loop performs
+   * no structured budget-abort. A breach aborts the pass with zero deaths.
    *
    * <p>Provenance (owner interim; ADR 0019 reserves the authoritative freeze
    * for the native capture under Goal 0027): {@link #deriveBudget} measures
@@ -182,16 +185,37 @@ public final class WeakTrace {
     }
 
     /**
-     * R3-R1: one death claim. Runs before the winning CAS it guards, so an
-     * exhausted budget aborts before that claim's clear.
+     * R4-scan: one offer()-bypassing scan unit (an HsArray slot, a FrameSnap
+     * slot, a reflected Code field, or an Object[] capture element). The walk
+     * enqueues nothing by itself, so only the wall and edge budgets guard it;
+     * the check runs before the slot/field/element read it guards. A breach
+     * aborts the pass with zero deaths, before any claim or clear.
      */
-    void beforeClaim() {
+    void beforeScan() {
       checkWall();
       if (edges >= budget.maxEdges) {
         throw new UnsupportedRootException(
-            "claim edge budget " + budget.maxEdges + " exceeded");
+            "scan edge budget " + budget.maxEdges + " exceeded");
       }
       edges++;
+    }
+
+    /**
+     * R4-commit: reserve ALL claim cost plus the wall deadline before the
+     * first CAS. Runs once after selection, before the committing loop; an
+     * exhausted budget aborts before any claim or clear. After this checkpoint
+     * the commit loop performs no structured budget-abort (atomic commit).
+     */
+    void beforeCommit(int claims) {
+      checkWall();
+      if (claims < 0) {
+        throw new IllegalArgumentException("negative claim reservation " + claims);
+      }
+      if (budget.maxEdges - edges < (long) claims) {
+        throw new UnsupportedRootException(
+            "claim edge budget " + budget.maxEdges + " exceeded");
+      }
+      edges += claims;
     }
 
     private void checkWall() {
@@ -417,11 +441,13 @@ public final class WeakTrace {
       // M3: pre-sized outputs (publishing grows nothing) plus the atomic
       // pre-staged claim (every allocation before the winning CAS, so
       // allocation failure leaves LIVE and never orphans claimed work).
+      // R4-commit: reserve ALL claim cost plus the wall deadline before the
+      // FIRST CAS; after this checkpoint the commit loop performs no
+      // structured budget-abort.
       ArrayList<Weak> claimed = new ArrayList<>(deaths.size());
       ArrayList<Death> records = new ArrayList<>(deaths.size());
+      ledger.beforeCommit(deaths.size());
       for (Weak w : deaths) {
-        // R3-R1: the claim budget gate runs before the winning CAS it guards.
-        ledger.beforeClaim();
         Death d = Weak.claimPassDeath(w);
         if (d == null) {
           continue;
@@ -689,11 +715,11 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Info info) {
-      validateInfoLeaf(info);
+      validateInfoLeaf(info, ledger);
       return;
     }
     if (o instanceof Code code) {
-      validateCodeLeaf(code);
+      validateCodeLeaf(code, ledger);
       return;
     }
     if (o instanceof String
@@ -809,6 +835,9 @@ public final class WeakTrace {
     if (o instanceof HsArray ha) {
       int n = ha.length();
       for (int i = 0; i < n; i++) {
+        // R4-scan: every slot costs, so a null-filled array aborts instead of
+        // walking unbilled.
+        ledger.beforeScan();
         Object e = ha.read(i);
         if (e != null) {
           offer(work, e, marked, ledger);
@@ -829,6 +858,9 @@ public final class WeakTrace {
     }
     if (o instanceof ApStack.FrameSnap snap) {
       for (Object ref : snap.refs) {
+        // R4-scan: every slot costs, so null-filled frames abort instead of
+        // walking unbilled.
+        ledger.beforeScan();
         if (ref != null) {
           offer(work, ref, marked, ledger);
         }
@@ -866,9 +898,9 @@ public final class WeakTrace {
    * String} leaf, the rest are primitives or a {@code byte[]} leaf. A
    * capturing code aborts before deaths.
    */
-  private static void validateInfoLeaf(Info info) {
+  private static void validateInfoLeaf(Info info, Ledger ledger) {
     if (info.code != null) {
-      validateCodeLeaf(info.code);
+      validateCodeLeaf(info.code, ledger);
     }
   }
 
@@ -881,12 +913,15 @@ public final class WeakTrace {
    * known generated-module metadata tables are administration (see {@link
    * #isGeneratedModule} and {@link #isGeneratedMetadataField}); every other
    * capture, including extra fields on a generated-shaped class, still aborts.
+   * R4-scan: every reflected field and every Object[] capture element costs a
+   * scan unit, so unbounded shapes abort instead of walking unbilled.
    */
-  private static void validateCodeLeaf(Code c) {
+  private static void validateCodeLeaf(Code c, Ledger ledger) {
     Class<?> klass = c.getClass();
-    boolean generated = isGeneratedModule(klass);
+    boolean generated = isGeneratedModule(klass, ledger);
     while (klass != null && klass != Object.class) {
       for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+        ledger.beforeScan();
         if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
           continue;
         }
@@ -910,6 +945,7 @@ public final class WeakTrace {
         if (v instanceof Object[] arr) {
           boolean captured = false;
           for (Object e : arr) {
+            ledger.beforeScan();
             if (e != null && !isSafeLeafValue(e)) {
               captured = true;
               break;
@@ -935,14 +971,16 @@ public final class WeakTrace {
    * Info[])}). All four names <em>and</em> types must be present; a partial
    * same-name shape stays fail-closed. The exemption covers only the four
    * tables: any further instance field on the class is still validated.
+   * R4-scan: every reflected field costs a scan unit.
    */
-  private static boolean isGeneratedModule(Class<?> klass) {
+  private static boolean isGeneratedModule(Class<?> klass, Ledger ledger) {
     boolean infos = false;
     boolean imports = false;
     boolean statics = false;
     boolean cons = false;
     while (klass != null && klass != Object.class) {
       for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+        ledger.beforeScan();
         if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
           continue;
         }

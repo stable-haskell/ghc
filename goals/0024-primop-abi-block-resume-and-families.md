@@ -1774,4 +1774,15 @@ dead/cycle/finalizer rekey-only, no roots by intent. Stdout shapes
 byte-identical, SPDX kept, README lineage + open questions updated,
 Case C exclusion noted, predictions UNVERIFIED (zero execution).
 Type-checked by review (mkWeakIORef/Weak/finalize/touch# shapes hold).
+B-r4 collected + INTEGRATED: beforeClaim-in-loop replaced by
+beforeCommit(n) (ALL claim cost + wall reserved pre-first-CAS, commit
+loop performs no budget-abort) + beforeScan (HsArray/FrameSnap/Code-
+field/Object[]/shape-discovery slots billed incl nulls/absent edges).
+Exemption semantics untouched per order. WeakCheck 215 -> 227 (12 new:
+two-weak atomicity incl retry-after-abort control + 3 scan families
+w/ 1000-edge controls; no existing probe modified), RC=0 zero FAIL,
+independently rebuilt and re-run in this tree. Red verified by author
+standalone probe (w1 DEAD/key=null, w2 LIVE, deaths=0) + in-suite
+FAIL->ok. Libdw/KeepAlive not repeated (inputs unchanged per Root).
+Next: coordinator provenance-bound exemption implementation.
 UNCHANGED: criteria, oracles. No push.

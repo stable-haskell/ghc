@@ -26,7 +26,11 @@ import java.util.List;
  * residuals add ledger-guarded canonical key walks with budgeted death
  * selection/claims (R1), {@code Con} rejection for finalizer actions aligned
  * with {@code Apply.applyVoid} (R2), and exact known generated-module table
- * classification with separately rooted statics (R3).
+ * classification with separately rooted statics (R3). The r4 fix makes the
+ * claim phase atomic (reserve all claim cost plus the wall deadline before
+ * the first CAS; two-weak boundary) and ledger-guards the offer()-bypassing
+ * scan loops (null-filled HsArray scans, Code-field reflection, Object[]
+ * loops) so unbounded scans abort instead of walking unbilled.
  *
  * <p>Failing-first: on the parent base this class cannot compile
  * ({@code Weak}, {@code RootSnapshot}, and {@code WeakTrace} do not exist
@@ -165,6 +169,25 @@ public final class WeakCheck {
     }
   }
 
+  /** R4 probe: many safe-leaf slots behind one Code field (scan bound). */
+  private static final class ScanProbeCode extends Code {
+    Object[] payload;
+
+    ScanProbeCode(Object[] p) {
+      this.payload = p;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("entered during weak-state check");
+    }
+
+    @Override
+    public Info info(int label) {
+      return null;
+    }
+  }
+
   /** R3 probe: the generated quartet plus one unknown capture (must abort). */
   private static final class GeneratedPlusCapture extends Code {
     private final Info[] infos;
@@ -219,6 +242,8 @@ public final class WeakCheck {
     r1BudgetGates();
     r2ActionGate();
     r3GeneratedCode();
+    r4CommitAtomicity();
+    r4ScanBounds();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -1950,6 +1975,171 @@ public final class WeakCheck {
         !rooted.aborted && rooted.deaths == 0
             && Weak.deRef(probe, tw) == Abi.RETURN && probe.w[0] == 1,
         "aborted=" + rooted.aborted + " deaths=" + rooted.deaths);
+    Weak.resetForTest();
+  }
+
+  /**
+   * R4 commit atomicity: the claim phase reserves ALL claim cost plus the wall
+   * deadline before the first CAS; after that checkpoint the commit loop
+   * performs no structured budget-abort. Two ordinary dead weaks over an empty
+   * snapshot (trace consumes nothing): selection spends 2, claims need 2. With
+   * maxEdges=3 the pass must abort before the first CAS (both stay LIVE); with
+   * maxEdges=4 both die exactly once. The pre-r4 loop charged per claim inside
+   * the committing loop, so maxEdges=3 won the first CAS then aborted with a
+   * false zero-death report while the first weak was DEAD and its action lost.
+   */
+  private static void r4CommitAtomicity() throws Exception {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Fiber probe = fresh();
+    long future = System.nanoTime() + 60_000_000_000L;
+    RootSnapshot emptySnap = new RootSnapshot.Builder().addFiber(parked).build();
+
+    Object k1 = box("k1r4");
+    Object v1 = box("v1r4");
+    Object a1 = act();
+    Weak.mk(mut, k1, v1, a1);
+    Weak w1 = (Weak) mut.r[0];
+    Object k2 = box("k2r4");
+    Object v2 = box("v2r4");
+    Object a2 = act();
+    Weak.mk(mut, k2, v2, a2);
+    Weak w2 = (Weak) mut.r[0];
+    WeakTrace.PassResult aborted = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 3, 1_000_000, future));
+    check("r4.two-aborts",
+        aborted.aborted && aborted.deaths == 0 && aborted.deathRecords.isEmpty()
+            && aborted.abortReason != null && aborted.abortReason.contains("claim"),
+        "aborted=" + aborted.aborted + " deaths=" + aborted.deaths
+            + " reason=" + aborted.abortReason);
+    boolean w1live =
+        Weak.deRef(probe, w1) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == v1;
+    boolean w2live =
+        Weak.deRef(probe, w2) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == v2;
+    check("r4.two-zero",
+        w1live && w2live && Weak.registrySize() == 2
+            && readField(w1, "key") == k1 && readField(w1, "value") == v1
+            && readField(w1, "action") == a1 && readField(w2, "key") == k2
+            && readField(w2, "value") == v2 && readField(w2, "action") == a2,
+        "w1live=" + w1live + " w2live=" + w2live + " size=" + Weak.registrySize());
+    WeakTrace.PassResult both = WeakTrace.runPass(
+        parked, emptySnap, new WeakTrace.Budget(1_000_000L, 4, 1_000_000, future));
+    boolean w1dead =
+        Weak.deRef(probe, w1) == Abi.RETURN && probe.w[0] == 0;
+    boolean w2dead =
+        Weak.deRef(probe, w2) == Abi.RETURN && probe.w[0] == 0;
+    check("r4.two-control",
+        !both.aborted && both.deaths == 2 && both.deathRecords.size() == 2
+            && w1dead && w2dead && Weak.registrySize() == 0,
+        "aborted=" + both.aborted + " deaths=" + both.deaths
+            + " size=" + Weak.registrySize());
+    Weak.resetForTest();
+  }
+
+  /**
+   * R4 scan bounds: offer()-bypassing loops ledger-charge per scan unit, so an
+   * unbounded scan aborts instead of walking unbilled. Each probe roots a
+   * 64-slot all-null/all-safe scan under a 10-edge allowance (the pre-r4 walk
+   * costs nothing, so the pass would complete with one death); the fixed pass
+   * aborts with zero deaths and the holder triple plus registry unchanged. A
+   * 1000-edge control proves the shape itself is valid and the weak still dies.
+   */
+  private static void r4ScanBounds() throws Exception {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Fiber probe = fresh();
+    long future = System.nanoTime() + 60_000_000_000L;
+
+    Object hk = box("hkr4");
+    Object hv = box("hvr4");
+    Object ha = act();
+    Weak.mk(mut, hk, hv, ha);
+    Weak hw = (Weak) mut.r[0];
+    HsArray sparse = new HsArray(64);
+    RootSnapshot hsSnap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(sparse)).build();
+    WeakTrace.PassResult hs = WeakTrace.runPass(
+        parked, hsSnap, new WeakTrace.Budget(1_000_000L, 10, 1_000_000, future));
+    check("r4.hsarray-scan-aborts",
+        hs.aborted && hs.deaths == 0 && hs.deathRecords.isEmpty(),
+        "aborted=" + hs.aborted + " deaths=" + hs.deaths + " reason=" + hs.abortReason);
+    check("r4.hsarray-scan-zero",
+        Weak.deRef(probe, hw) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == hv
+            && Weak.registrySize() == 1 && readField(hw, "key") == hk
+            && readField(hw, "value") == hv && readField(hw, "action") == ha,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+    Weak.resetForTest();
+    Weak.mk(mut, box("hkr4c"), box("hvr4c"), act());
+    WeakTrace.PassResult hsCtl = WeakTrace.runPass(
+        parked, hsSnap, new WeakTrace.Budget(1_000_000L, 1000, 1_000_000, future));
+    check("r4.hsarray-scan-control",
+        !hsCtl.aborted && hsCtl.deaths == 1,
+        "aborted=" + hsCtl.aborted + " deaths=" + hsCtl.deaths);
+
+    Weak.resetForTest();
+    Object ck = box("ckr4");
+    Object cv = box("cvr4");
+    Object ca = act();
+    Weak.mk(mut, ck, cv, ca);
+    Weak cw = (Weak) mut.r[0];
+    Object[] payload = new Object[64];
+    for (int i = 0; i < payload.length; i++) {
+      payload[i] = "leaf" + i;
+    }
+    ScanProbeCode code = new ScanProbeCode(payload);
+    RootSnapshot codeSnap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(code)).build();
+    WeakTrace.PassResult coded = WeakTrace.runPass(
+        parked, codeSnap, new WeakTrace.Budget(1_000_000L, 10, 1_000_000, future));
+    check("r4.code-scan-aborts",
+        coded.aborted && coded.deaths == 0 && coded.deathRecords.isEmpty(),
+        "aborted=" + coded.aborted + " deaths=" + coded.deaths
+            + " reason=" + coded.abortReason);
+    check("r4.code-scan-zero",
+        Weak.deRef(probe, cw) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == cv
+            && Weak.registrySize() == 1 && readField(cw, "key") == ck
+            && readField(cw, "value") == cv && readField(cw, "action") == ca,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+    Weak.resetForTest();
+    Weak.mk(mut, box("ckr4c"), box("cvr4c"), act());
+    WeakTrace.PassResult codeCtl = WeakTrace.runPass(
+        parked, codeSnap, new WeakTrace.Budget(1_000_000L, 1000, 1_000_000, future));
+    check("r4.code-scan-control",
+        !codeCtl.aborted && codeCtl.deaths == 1,
+        "aborted=" + codeCtl.aborted + " deaths=" + codeCtl.deaths);
+
+    Weak.resetForTest();
+    Object fk = box("fkr4");
+    Object fv = box("fvr4");
+    Object fa = act();
+    Weak.mk(mut, fk, fv, fa);
+    Weak fw = (Weak) mut.r[0];
+    ApStack.FrameSnap fsnap =
+        new ApStack.FrameSnap(Stop.frame(0, 1), new long[0], new Object[64]);
+    RootSnapshot fsSnap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(fsnap)).build();
+    WeakTrace.PassResult fsed = WeakTrace.runPass(
+        parked, fsSnap, new WeakTrace.Budget(1_000_000L, 10, 1_000_000, future));
+    check("r4.framesnap-scan-aborts",
+        fsed.aborted && fsed.deaths == 0 && fsed.deathRecords.isEmpty(),
+        "aborted=" + fsed.aborted + " deaths=" + fsed.deaths
+            + " reason=" + fsed.abortReason);
+    check("r4.framesnap-scan-zero",
+        Weak.deRef(probe, fw) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == fv
+            && Weak.registrySize() == 1 && readField(fw, "key") == fk
+            && readField(fw, "value") == fv && readField(fw, "action") == fa,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+    Weak.resetForTest();
+    Weak.mk(mut, box("fkr4c"), box("fvr4c"), act());
+    WeakTrace.PassResult fsCtl = WeakTrace.runPass(
+        parked, fsSnap, new WeakTrace.Budget(1_000_000L, 1000, 1_000_000, future));
+    check("r4.framesnap-scan-control",
+        !fsCtl.aborted && fsCtl.deaths == 1,
+        "aborted=" + fsCtl.aborted + " deaths=" + fsCtl.deaths);
     Weak.resetForTest();
   }
 }
