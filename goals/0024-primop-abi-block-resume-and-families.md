@@ -2740,3 +2740,31 @@ Coordinator keeps: StackDecode facade, Snapshot/tracer integration
 (correction 6, before any weak/reachability claim),
 Admission/Codegen/Loader, Spec/table/regen, Make, goal/ADR. IPE
 producer/materializer + F-A2 stay disjoint later owners. No push.
+
+## Atomic-word UNLOCK adopted 2026-10-13 (report 31e20fb2; ADR 0022)
+
+Root capability repair (8428B, hash verified, read complete)
+ADOPTED. Pinned-JDK correction accepted as FACT: byte[] int/long
+stronger modes UNSUPPORTED on Temurin 25.0.3 (probe-confirmed;
+prep/review inference retracted); FFM aligned long[] heap AND
+direct int/long modes PASS (evidence retained
+/tmp/root-atomic-word-capability/). DECISIONS (bounded, recorded in
+ADR 0022 Proposed + GOAL-0011-MEMORDER rows): (1) canonical heap
+storage = aligned long[] (checked ceil, exact slice, padding
+inaccessible; direct base8 pad-then-slice); (2) Pin-monitor JMM row
+(Pin encloses guard+bounds+selection+one VH op; plain paths guarded
+too; explicit monitor-HB strengthening; INV-RTS-004 SC row);
+(3) payload() snapshot semantics AUTHORIZED (all 6 in-repo callers
+verified read-side tests/fixtures; no production caller; no shim);
+(4) exact ten-entry seam frozen (ByteArray int-BYTE offsets +
+ByteArrayOps Object/long lanes, descriptors per report);
+(5) narrow8/16 + Nand HELD both reps (separate proof, not blockers);
+native-pointer concurrent interop UNQUALIFIED, explicitly not UB;
+ContentsCheck shrink->pin->grow replacement + detached-Addr
+behavior preserved. B2/B3 attacks resolved per report (single-copy
++ Pin lifecycle; BA-L7 chronological). Runtime writer dispatched
+(ByteArray.java + ByteArrayOps.java deltas + NEW
+ByteArrayAtomicCheck + litmus BA-L1/2/3/5/6/8 + chronological BA-L7
+fixed seed N>=1000 + ContentsCheck/MemCheck; disjoint from all
+active writers). Compiler slice (ByteArrayFamily + bytearray.json +
+Haskell fixture + differential) follows runtime delivery. No push.

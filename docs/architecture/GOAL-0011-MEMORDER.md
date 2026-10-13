@@ -11,6 +11,8 @@ Machine-readable companion to `MemCheck`. Modes are initially conservative
 | MutVar.cas | cell | compareAndSet | volatile CAS | mut-cas / atomic-cas-loop |
 | HsArray.read/write | array slot | plain (single-cap harness) | program order in MemCheck | arr-* |
 | ByteArray int access | bytes | plain + explicit endian | program order | be-i32 / le-i32 |
+| ByteArray word/32/64 atomic | long[]/FFM + Pin | getVolatile/setVolatile/CX/RMW + monitor | SC total order | BA-L1/2/3/5/6/7/8/S2/S3 |
+| ByteArray plain under Pin | bytes/segment | plain inside Pin monitor | monitor-HB strengthened | pin-plain |
 | NativeSegment get/set | FFM | segment layout access | arena lifetime | seg-rw |
 | StablePtr | table | ConcurrentHashMap | map publication | sptr-* |
 
