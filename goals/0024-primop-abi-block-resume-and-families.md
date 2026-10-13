@@ -1979,4 +1979,21 @@ verified (newSize <= oldSize, grow/negative IOOBE); entry arms extended
 53-58, 59/59 == corpus; JVM O0==O1==native a71eae3446f6b372, all-8
 survival both levels (OUTROOTs /tmp/arrsize-diff-own /tmp/arrsize-jvm-own;
 validate + sandbox owed environmentally). Corpus shrink arm complete.
+ATOMIC integrated (3 ops, 481->484): helper (MutVar.modify2/modify +
+AtomicApply/SelectEnter/SelectCont per frozen seam) + coordinator
+emitters/Specs/claims/poly + atomicSwapShape narrowing (reference lanes;
+A1 forced a/c result-poly, Codegen enforces lanes at lowering).
+MutVarAtomicCheck 23/23; MutVarAtomicEmitCheck PASS; check_primops PASS;
+s2b 9/9; A1 30/30; native O0==O1 df3eccbc857983a3 (23 lines, exact
+contract behaviors incl c5box unlifted swap). Known wart (documented in
+Check): thunk-function apply leaves r[1] live in CHECKED mode
+(pre-existing ENTER convention, non-semantic root; production unchecked).
+Manifest mutvar-atomic.json wired-unproven (Main diff pending --io).
+HELLO RELINK (same 205 docs, /tmp/atomic-hello-own): compile exit 0 (793
+refusals, zero atomic rows); $winsertCFinalizer GONE (zero mentions) —
+link now stops at GHC.Internal.Stack.Decode.$wdecodeStackWithIpe via
+unpackStackFrameWithIpe#0 <- lvl14#0 <- primcall getStackFieldszh.
+Next blocker is stack-observability foreign primcalls (+ OffAddr/float
+survey rows), a genuine manifest-blocked dependency, not a freezable
+slice. No Hello run yet.
 UNCHANGED: criteria, oracles. No push.
