@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "evidence": "P5 CCS 524->526 (wiring 0c75f42e): CcsOfCheck 13 family + 24 registered, CcsClearCheck 23 family + 18 registered GREEN; Of native 1 O0==O1 4355a46b JVM O0==O1==native; Clear native 42 O0==O1 084c799c JVM O0==O1==native; 2/2 survival both levels; result-poly correction (bare-var rule, catch# precedent). OUTROOTs /tmp/ccs-diff-own + /tmp/ccs-jvm-own. jstg2-validate + sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "ccs"
+  ],
+  "id": "ccs",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.CcsOfCheck",
+      "expect_stdout_has": "ccsof-checks 13",
+      "kind": "java",
+      "name": "direct-of"
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.CcsClearCheck",
+      "expect_stdout_has": "ccsclear-checks 23",
+      "kind": "java",
+      "name": "direct-clear"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "CcsOfNativeMain.hs",
+      "name": "native-of",
+      "sources": [
+        "{fixtures}/ccs/CcsOfSlice.hs",
+        "{fixtures}/ccs/CcsOfNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "CcsClearNativeMain.hs",
+      "name": "native-clear",
+      "sources": [
+        "{fixtures}/ccs/CcsClearSlice.hs",
+        "{fixtures}/ccs/CcsClearNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "CcsOfExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-of-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/ccs/CcsOfSlice.hs",
+        "{fixtures}/ccs/CcsOfExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "CcsOfExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-of-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/ccs/CcsOfSlice.hs",
+        "{fixtures}/ccs/CcsOfExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "CcsClearExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-clear-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/ccs/CcsClearSlice.hs",
+        "{fixtures}/ccs/CcsClearExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "CcsClearExec.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-clear-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/ccs/CcsClearSlice.hs",
+        "{fixtures}/ccs/CcsClearExec.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.CcsOfCheck",
+      "kind": "haskell-diff",
+      "name": "diff-of-O0",
+      "native": "native-of",
+      "program": "febuild-of-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.CcsOfCheck",
+      "kind": "haskell-diff",
+      "name": "diff-of-O1",
+      "native": "native-of",
+      "program": "febuild-of-O1",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.CcsClearCheck",
+      "kind": "haskell-diff",
+      "name": "diff-clear-O0",
+      "native": "native-clear",
+      "program": "febuild-clear-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.CcsClearCheck",
+      "kind": "haskell-diff",
+      "name": "diff-clear-O1",
+      "native": "native-clear",
+      "program": "febuild-clear-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "status": "accepted",
+  "title": "CCS nonprofiling: getCCSOf# null + clearCCS# transparent apply"
+}

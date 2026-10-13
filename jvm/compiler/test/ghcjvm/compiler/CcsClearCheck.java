@@ -24,6 +24,7 @@ import ghcjvm.rts.Fiber;
 import ghcjvm.rts.HsException;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
@@ -33,11 +34,15 @@ import java.lang.constant.ClassDesc;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarFile;
 
 /**
  * Focused {@code clearCCS#} slice check (Goal 0024 P5, C6 implementable).
@@ -595,7 +600,58 @@ public final class CcsClearCheck {
         v.refusal() != null && v.refusal().contains("argument 1 expects void (State#)"));
   }
 
+  /**
+   * Execute the actual frontend/compiler fixture (reg_suite haskell-diff).
+   * Uses explicit throws, never {@code check} (which prints ok-lines that
+   * would pollute the compared stdout).
+   */
+  private static void haskell(Path program, Path nativeOutput) throws Exception {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jar = new JarFile(program.toFile())) {
+      var entries = jar.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (entry.getName().endsWith(".class") || entry.getName().endsWith(".link.json")) {
+          try (var input = jar.getInputStream(entry)) {
+            if (files.putIfAbsent(entry.getName(), input.readAllBytes()) != null) {
+              throw new AssertionError("duplicate program entry " + entry.getName());
+            }
+          }
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info entry = linker.link("CcsClearExec", "entry", 1, List.of("int"), List.of("int"));
+    List<String> expected = Files.readAllLines(nativeOutput);
+    if (expected.size() != 1) {
+      throw new AssertionError("native corpus has " + expected.size() + " lines, expected 1");
+    }
+    Fiber fiber = new Fiber(100_000, 1000, true);
+    if (!fiber.reserve(0, 1)) {
+      throw new AssertionError("cannot reserve STOP frame");
+    }
+    fiber.pushInfo(Stop.frame(1, 0));
+    fiber.w[0] = 0;
+    fiber.next = entry;
+    if (Dispatcher.run(fiber) != Abi.DONE) {
+      throw new AssertionError("compiled Haskell execution failed");
+    }
+    if (fiber.faultMessage() != null) {
+      throw new AssertionError("compiled Haskell fault: " + fiber.faultMessage());
+    }
+    String actual = Long.toString(fiber.w[0]);
+    if (!expected.get(0).equals(actual)) {
+      throw new AssertionError("native/JVM mismatch: expected=" + expected.get(0)
+          + " actual=" + actual);
+    }
+    System.out.println(actual);
+  }
+
   public static void main(String[] args) throws Exception {
+    if (args.length == 3 && args[0].equals("--haskell")) {
+      haskell(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     String mode = args.length == 0 ? "family" : args[0];
     if (mode.equals("family")) {
       familyMode();
