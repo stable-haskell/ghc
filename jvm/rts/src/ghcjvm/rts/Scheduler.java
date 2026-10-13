@@ -48,6 +48,13 @@ public final class Scheduler implements Waker {
   /** All fibers ever spawned (shutdown outcomes; O2-6). */
   private final List<Fiber> registry = new ArrayList<>();
   /**
+   * Program that owns this scheduler's run (Goal 0024 weak family).
+   * Attached once by {@code Main} after link; the snapshot taker reads
+   * its statics. Volatile for safe publication before fibers run; a
+   * second attach with a different program is a hard fault.
+   */
+  private volatile Linker programLinker;
+  /**
    * Per-root raw dispatch status (Goal 0024 D1). Identity-keyed (==, never
    * equals); each root enters with {@link Abi#CONTINUE} at publication.
    * Guarded by {@link RtsLock#LOCK}. Non-root fibers are never recorded.
@@ -76,6 +83,40 @@ public final class Scheduler implements Waker {
    */
   private final ConcurrentHashMap<MessageThrowTo, AsyncReq> throwToRequests =
       new ConcurrentHashMap<>();
+
+  /**
+   * GC-trace accessors (Goal 0024 weak family). The snapshot taker
+   * enumerates every registered fiber (DONE fibers contribute nothing
+   * but stay captured for inbox-target resolution), the in-flight
+   * throwTo requests, and the attached program's statics. Registry and
+   * inbox copies take {@link RtsLock#LOCK}; the throwTo map is weakly
+   * consistent. Valid only with the world stopped at a GC safe point
+   * (single-cap owner at the BLOCK boundary first).
+   */
+  public void attachProgram(Linker linker) {
+    if (linker == null) {
+      throw new IllegalArgumentException("program linker");
+    }
+    Linker prev = programLinker;
+    if (prev != null && prev != linker) {
+      throw new IllegalStateException("scheduler program attached twice");
+    }
+    programLinker = linker;
+  }
+
+  public Linker programLinker() {
+    return programLinker;
+  }
+
+  public List<Fiber> fibersSnapshot() {
+    synchronized (RtsLock.LOCK) {
+      return new ArrayList<>(registry);
+    }
+  }
+
+  public List<MessageThrowTo> throwToPendingSnapshot() {
+    return new ArrayList<>(throwToRequests.keySet());
+  }
 
   public Scheduler(int ncaps) {
     if (ncaps < 1) {

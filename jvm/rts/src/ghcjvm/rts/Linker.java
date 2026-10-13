@@ -163,6 +163,19 @@ public final class Linker {
   private final Map<String, Info[]> importTables = new HashMap<>();
   private final Map<String, Code> instances = new HashMap<>();
   private final Map<String, Object> staticValues = new HashMap<>();
+
+  /**
+   * GC-trace accessor (Goal 0024 weak family). Snapshot of the fully
+   * built static values (constructors, addresses, function PAPs) for
+   * the snapshot's statics roots. Values are non-null by construction
+   * (unbuilt statics refuse at link); CAF cells live in {@link
+   * CafRegistry} and generated infos arrays stay administrative. Valid
+   * only after {@link #link} completes; the table is never mutated
+   * afterwards.
+   */
+  public List<Object> staticsSnapshot() {
+    return new ArrayList<>(staticValues.values());
+  }
   private final Map<String, Con> nullary = new HashMap<>();
   /** Validated static constructors by key. */
   private final Map<String, StaticPlan> staticPlans = new HashMap<>();

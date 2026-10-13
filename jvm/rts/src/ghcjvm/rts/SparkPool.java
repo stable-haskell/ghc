@@ -43,6 +43,24 @@ public final class SparkPool {
     }
   }
 
+  /**
+   * GC-trace accessor (Goal 0024 weak family). Snapshot of spark
+   * thunk payloads across all capability deques, each locked briefly.
+   * Recorded and explicitly never traced (sparks are weak). Safe at a
+   * GC safe point.
+   */
+  public List<Object> thunksSnapshot() {
+    ArrayList<Object> out = new ArrayList<>();
+    for (ArrayDeque<Spark> q : local) {
+      synchronized (q) {
+        for (Spark s : q) {
+          out.add(s.thunk);
+        }
+      }
+    }
+    return out;
+  }
+
   public Spark create(int cap, Object thunk) {
     Spark s = new Spark(thunk, cap);
     synchronized (local.get(cap)) {

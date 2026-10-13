@@ -7,6 +7,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Launcher attach correction probes (sched-repair review): {@link
@@ -128,6 +129,15 @@ public final class MainAttachCheck {
     s.shutdown();
   }
 
+
+  private static Linker programLinker() {
+    try {
+      return new Linker(Map.of());
+    } catch (Linker.Refused | Json.Refused e) {
+      throw new AssertionError(e);
+    }
+  }
+
   private static Info yieldEntry() {
     return Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
   }
@@ -135,11 +145,11 @@ public final class MainAttachCheck {
   private static void rootFirstUsage(boolean fdOk) {
     Info entry = yieldEntry();
     // Warmup outside the measured window.
-    Main.runIo("/tmp/x.jar", entry, 100, 100, false, false);
+    Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker());
     for (long[] params : new long[][] {{0, 100}, {100, 0}}) {
       long before = fdCount();
       final int[] rc = new int[1];
-      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, params[0], (int) params[1], false, false));
+      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, params[0], (int) params[1], false, false, programLinker()));
       String tag = "fuel=" + params[0] + " limit=" + params[1];
       check("attach: invalid root (" + tag + ") returns usage", rc[0] == 2, "rc=" + rc[0] + " " + err.trim());
       check("attach: invalid root (" + tag + ") emits no host trace", !err.contains("\tat "), err.trim());
@@ -154,7 +164,7 @@ public final class MainAttachCheck {
     Info entry = yieldEntry();
     long before = fdCount();
     final int[] rc = new int[1];
-    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false));
+    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker()));
     check("attach: success run returns 0", rc[0] == Abi.EXIT_OK, "rc=" + rc[0] + " " + err.trim());
     if (fdOk) {
       check("attach: success run leaves zero FD delta", fdCount() == before, "delta=" + (fdCount() - before));
@@ -263,7 +273,7 @@ public final class MainAttachCheck {
     // classpath-jar FDs, and initializes the management bean while FDs
     // are still free.
     Info warmEntry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-    Main.runIo("/tmp/x.jar", warmEntry, 100, 100, false, false);
+    Main.runIo("/tmp/x.jar", warmEntry, 100, 100, false, false, programLinker());
     fdCount();
     try {
       if (mode.equals("exhaust")) {
@@ -287,7 +297,7 @@ public final class MainAttachCheck {
       }
       long before = fdCount();
       Info entry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-      int rc = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false);
+      int rc = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker());
       long after = fdCount();
       System.out.println("EXIT=" + rc + " FDDELTA=" + (before < 0 ? "nobase" : (after - before))
           + " EXHAUSTED=" + exhausted + " HOGS=" + hogs.size());

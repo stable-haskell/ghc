@@ -115,8 +115,9 @@ public final class Main {
       return hsExit(usage("entry must be Module.name"));
     }
     Info entryInfo;
+    Linker linker;
     try {
-      Linker linker = new Linker(readJar(jar));
+      linker = new Linker(readJar(jar));
       if (io) {
         entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of(), List.of("lifted"));
       } else {
@@ -146,7 +147,7 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (io) {
-      return hsExit(runIo(jar, entryInfo, fuel, stackLimit, checking, stats));
+      return hsExit(runIo(jar, entryInfo, fuel, stackLimit, checking, stats, linker));
     }
     Fiber f;
     try {
@@ -247,7 +248,8 @@ public final class Main {
    * {@code MainAttachCheck}.
    */
   static int runIo(
-      String jar, Info entryInfo, long fuel, int stackLimit, boolean checking, boolean stats) {
+      String jar, Info entryInfo, long fuel, int stackLimit, boolean checking, boolean stats,
+      Linker linker) {
     Scheduler s;
     try {
       s = new Scheduler(1);
@@ -255,6 +257,10 @@ public final class Main {
       System.err.println("ghc-jvm: fault: " + e);
       return Abi.EXIT_FAULT;
     }
+    // Goal 0024 weak family: the snapshot taker reads program statics
+    // from the attached linker. (The non-io path has no Scheduler, so
+    // weak passes need --io context; explicit finalize stays available.)
+    s.attachProgram(linker);
     Fiber f;
     try {
       f = s.newRoot(0, fuel, stackLimit, checking, entryInfo);
