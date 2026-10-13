@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -41,6 +44,10 @@ public final class Addr {
      */
     STATIC
   }
+
+  /** Aligned little-endian long handle: Addr word atomics (ADR 0022 D1 sibling). */
+  private static final VarHandle VH_WORD_ATOMIC =
+      ValueLayout.JAVA_LONG.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
 
   public final Profile profile;
   public final long token; // pure identity or native offset
@@ -423,6 +430,85 @@ public final class Addr {
       throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
     }
     seg.fill(token, len, (byte) byteValue);
+  }
+
+  /**
+   * Guards one 8-byte atomic lane at this address's token: NATIVE-only
+   * (pure/static refused), owner open, token 8-aligned (A1 unaligned
+   * rule: {@link IndexOutOfBoundsException}), and {@code [token,
+   * token+8)} in span. Returns the live segment; the caller performs
+   * exactly one volatile handle op at the token.
+   */
+  private NativeSegment atomicLane(String op) {
+    refuseIfStatic(op);
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    NativeSegment seg = (NativeSegment) owner;
+    long size = seg.byteSize();
+    if (token < 0 || token > size - 8) {
+      throw new IndexOutOfBoundsException(op + " lane out of span: " + token);
+    }
+    if ((token & 7) != 0) {
+      throw new IndexOutOfBoundsException(op + " unaligned lane: " + token);
+    }
+    return seg;
+  }
+
+  /** Native {@code atomicReadWordAddr#}: volatile 64-bit load at this address. */
+  public long atomicReadWord() {
+    NativeSegment seg = atomicLane("atomicReadWordAddr#");
+    return (long) VH_WORD_ATOMIC.getVolatile(seg.segment(), token);
+  }
+
+  /** Native {@code atomicWriteWordAddr#}: volatile 64-bit store at this address. */
+  public void atomicWriteWord(long value) {
+    NativeSegment seg = atomicLane("atomicWriteWordAddr#");
+    VH_WORD_ATOMIC.setVolatile(seg.segment(), token, value);
+  }
+
+  /**
+   * Native {@code atomicCasWordAddr#}: single-witness compare-and-swap;
+   * returns the observed prior word.
+   */
+  public long casWord(long expect, long update) {
+    NativeSegment seg = atomicLane("atomicCasWordAddr#");
+    return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segment(), token, expect, update);
+  }
+
+  /** Native {@code atomicExchangeWordAddr#}: swap, returning the prior word. */
+  public long exchangeWord(long value) {
+    NativeSegment seg = atomicLane("atomicExchangeWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndSet(seg.segment(), token, value);
+  }
+
+  /** Native {@code fetchAddWordAddr#}: add, returning the prior word (wraps mod 2^64). */
+  public long fetchAddWord(long operand) {
+    NativeSegment seg = atomicLane("fetchAddWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, operand);
+  }
+
+  /** Native {@code fetchSubWordAddr#}: subtract, returning the prior word (wraps mod 2^64). */
+  public long fetchSubWord(long operand) {
+    NativeSegment seg = atomicLane("fetchSubWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, -operand);
+  }
+
+  /** Native {@code fetchAndWordAddr#}: bitwise and, returning the prior word. */
+  public long fetchAndWord(long operand) {
+    NativeSegment seg = atomicLane("fetchAndWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segment(), token, operand);
+  }
+
+  /** Native {@code fetchOrWordAddr#}: bitwise or, returning the prior word. */
+  public long fetchOrWord(long operand) {
+    NativeSegment seg = atomicLane("fetchOrWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segment(), token, operand);
+  }
+
+  /** Native {@code fetchXorWordAddr#}: bitwise xor, returning the prior word. */
+  public long fetchXorWord(long operand) {
+    NativeSegment seg = atomicLane("fetchXorWordAddr#");
+    return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segment(), token, operand);
   }
 
   private long elementAddress(long index, long width) {
