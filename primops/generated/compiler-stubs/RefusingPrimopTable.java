@@ -78,18 +78,11 @@ public final class RefusingPrimopTable {
     m.put("FloatAtanhOp", new Row("FloatAtanhOp", "atanhFloat#", new String[] {"Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatPowerOp", new Row("FloatPowerOp", "powerFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("FloatDecode_IntOp", new Row("FloatDecode_IntOp", "decodeFloat_Int#", new String[] {"Float#"}, new String[] {"Int#", "Int#"}, false, "NoEffect", false));
-    m.put("SizeofArrayOp", new Row("SizeofArrayOp", "sizeofArray#", new String[] {"Array# a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("SizeofMutableArrayOp", new Row("SizeofMutableArrayOp", "sizeofMutableArray#", new String[] {"MutableArray# s a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("UnsafeThawArrayOp", new Row("UnsafeThawArrayOp", "unsafeThawArray#", new String[] {"Array# a_levpoly", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("CopyArrayOp", new Row("CopyArrayOp", "copyArray#", new String[] {"Array# a_levpoly", "Int#", "MutableArray# s a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("CloneArrayOp", new Row("CloneArrayOp", "cloneArray#", new String[] {"Array# a_levpoly", "Int#", "Int#"}, new String[] {"Array# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ThawArrayOp", new Row("ThawArrayOp", "thawArray#", new String[] {"Array# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "MutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ShrinkSmallMutableArrayOp_Char", new Row("ShrinkSmallMutableArrayOp_Char", "shrinkSmallMutableArray#", new String[] {"SmallMutableArray# s a_levpoly", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("SizeofSmallArrayOp", new Row("SizeofSmallArrayOp", "sizeofSmallArray#", new String[] {"SmallArray# a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("SizeofSmallMutableArrayOp", new Row("SizeofSmallMutableArrayOp", "sizeofSmallMutableArray#", new String[] {"SmallMutableArray# s a_levpoly"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("GetSizeofSmallMutableArrayOp", new Row("GetSizeofSmallMutableArrayOp", "getSizeofSmallMutableArray#", new String[] {"SmallMutableArray# s a_levpoly", "State# s"}, new String[] {"State# s", "Int#"}, false, "NoEffect", false));
     m.put("UnsafeThawSmallArrayOp", new Row("UnsafeThawSmallArrayOp", "unsafeThawSmallArray#", new String[] {"SmallArray# a_levpoly", "State# s"}, new String[] {"State# s", "SmallMutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("CopySmallArrayOp", new Row("CopySmallArrayOp", "copySmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "SmallMutableArray# s a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("CloneSmallArrayOp", new Row("CloneSmallArrayOp", "cloneSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#"}, new String[] {"SmallArray# a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ThawSmallArrayOp", new Row("ThawSmallArrayOp", "thawSmallArray#", new String[] {"SmallArray# a_levpoly", "Int#", "Int#", "State# s"}, new String[] {"State# s", "SmallMutableArray# s a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("IndexByteArrayOp_Addr", new Row("IndexByteArrayOp_Addr", "indexAddrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));

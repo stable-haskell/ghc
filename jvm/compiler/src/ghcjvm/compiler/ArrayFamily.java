@@ -12,8 +12,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The {@code array} family (SPEC-GEN S2b, R2): Array# / SmallArray# core new/read/write plus AR-2 discriminating shapes (copy / freeze / unsafeFreeze / clone / cas). Emitters moved from
- * {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
+ * The {@code array} family (SPEC-GEN S2b, R2): Array# / SmallArray# core new/read/write plus AR-2 discriminating shapes (copy / freeze / unsafeFreeze / clone / cas) plus W2-R2 size queries
+ * (sizeof / getSizeof) and frozen-source copies (copyArray# / copySmallArray#). Emitters moved from {@code Primops}; {@code Primops} keeps the {@code Spec} shapes. Claims:
  * {@code primops/families/array.json}.
  */
 public final class ArrayFamily implements PrimopFamilySpi {
@@ -44,6 +44,8 @@ public final class ArrayFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
   private static final MethodTypeDesc MT_ARRAY_CAX =
       MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_ARRAY_LENGTH =
+      MethodTypeDesc.of(CD_int);
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   private static final MethodTypeDesc O_O = MethodTypeDesc.of(CD_Object, CD_Object);
 
@@ -159,6 +161,15 @@ public final class ArrayFamily implements PrimopFamilySpi {
     out.put("copyMutableArray#", copyMutable);
     out.put("copySmallMutableArray#", copyMutable);
 
+    // copyArray# / copySmallArray# (W2-R2 continuation): Array# -> Int# ->
+    // MutableArray# -> Int# -> Int# -> State# -> State# (6|1, state-only).
+    // Pinned type_sig matches copyMutableArray# up to the frozen source
+    // carrier; both carriers are HsArray, so the existing copyMutable
+    // emitter body (HsArray.copyTo, which already documents copyArray#)
+    // serves both rows with no new helper, SPI, lanes, or ordering.
+    out.put("copyArray#", copyMutable);
+    out.put("copySmallArray#", copyMutable);
+
     // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
     out.put("cloneMutableArray#", cloneSlice);
     out.put("cloneSmallMutableArray#", cloneSlice);
@@ -177,6 +188,27 @@ public final class ArrayFamily implements PrimopFamilySpi {
     };
     out.put("indexArray#", indexArr);
     out.put("indexSmallArray#", indexArr);
+
+    // sizeofArray# / sizeofMutableArray# / sizeofSmallArray# /
+    // sizeofSmallMutableArray# / getSizeofSmallMutableArray# (W2-R2): logical
+    // length queries. HsArray is the single carrier for all four array types,
+    // so one emitter serves all five rows; the getSizeof State# positions are
+    // zero-width and elided from the slot arrays (shape precedent:
+    // getSizeofMutableByteArray# shares the sizeof emitter body in
+    // ByteArrayFamily). The Int# result rides the long word lane (i2l
+    // precedent: ReadWord8Family).
+    Primops.Emitter sizeofArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.invokevirtual(CD_HS_ARRAY, "length", MT_ARRAY_LENGTH);
+      cb.i2l();
+      cb.lstore(r[0]);
+    };
+    out.put("sizeofArray#", sizeofArr);
+    out.put("sizeofMutableArray#", sizeofArr);
+    out.put("sizeofSmallArray#", sizeofArr);
+    out.put("sizeofSmallMutableArray#", sizeofArr);
+    out.put("getSizeofSmallMutableArray#", sizeofArr);
     return Map.copyOf(out);
   }
 

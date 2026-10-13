@@ -905,6 +905,32 @@ public final class Primops {
     SPECS.put("indexSmallArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
         List.of(Rep.LIFTED), need(e, "indexSmallArray#")));
+
+    // W2-R2 ARRAY-SIZE: total NoEffect logical-length queries over the
+    // shared HsArray carrier (primops.txt.pp Sizeof*Op). One emitter serves
+    // all five rows; getSizeof State# positions elide (precedent:
+    // getSizeofMutableByteArray#, same 2|2 shape).
+    SPECS.put("sizeofArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofArray#")));
+    SPECS.put("sizeofMutableArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofMutableArray#")));
+    SPECS.put("sizeofSmallArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofSmallArray#")));
+    SPECS.put("sizeofSmallMutableArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT), need(e, "sizeofSmallMutableArray#")));
+    SPECS.put("getSizeofSmallMutableArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "getSizeofSmallMutableArray#")));
+
+    // W2-R2 copy continuation: frozen-source 6-arg/state-only copies sharing
+    // the existing copyMutable emitter body (HsArray.copyTo). Same 6|1 shape
+    // as copyMutableArray#; cross-state alias stays outside claims (native UB).
+    SPECS.put("copyArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID), need(e, "copyArray#")));
+    SPECS.put("copySmallArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID), need(e, "copySmallArray#")));
   }
 
   private static final java.util.Set<String> BYTEARRAY_FAMILY = java.util.Set.of(

@@ -55,18 +55,11 @@ UNIMPLEMENTED = [
     "atanhFloat#",
     "powerFloat#",
     "decodeFloat_Int#",
-    "sizeofArray#",
-    "sizeofMutableArray#",
     "unsafeThawArray#",
-    "copyArray#",
     "cloneArray#",
     "thawArray#",
     "shrinkSmallMutableArray#",
-    "sizeofSmallArray#",
-    "sizeofSmallMutableArray#",
-    "getSizeofSmallMutableArray#",
     "unsafeThawSmallArray#",
-    "copySmallArray#",
     "cloneSmallArray#",
     "thawSmallArray#",
     "indexAddrArray#",
@@ -313,7 +306,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 296)
+        self.assertEqual(len(UNIMPLEMENTED), 289)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
@@ -573,27 +566,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_sizeofArray_(self) -> None:
-        self.fail(
-            'primop sizeofArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sizeofMutableArray_(self) -> None:
-        self.fail(
-            'primop sizeofMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_unsafeThawArray_(self) -> None:
         self.fail(
             'primop unsafeThawArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyArray_(self) -> None:
-        self.fail(
-            'primop copyArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -615,33 +590,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_sizeofSmallArray_(self) -> None:
-        self.fail(
-            'primop sizeofSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sizeofSmallMutableArray_(self) -> None:
-        self.fail(
-            'primop sizeofSmallMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_getSizeofSmallMutableArray_(self) -> None:
-        self.fail(
-            'primop getSizeofSmallMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_unsafeThawSmallArray_(self) -> None:
         self.fail(
             'primop unsafeThawSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copySmallArray_(self) -> None:
-        self.fail(
-            'primop copySmallArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

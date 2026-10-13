@@ -896,7 +896,12 @@ class SpecGenS2bTests(unittest.TestCase):
         # pdep/pext names via NarrowPdepPextCheck, + quotRemWord2# via
         # WordQuotRem2Check, + five Goal-0024 ADDR-ORD names (ltAddr#,
         # leAddr#, gtAddr#, geAddr#, neAddr#) via AddrCmpCheck direct
-        # emit/verify/run + spec/admission gate). Old-row hashes keep
+        # emit/verify/run + spec/admission gate, + seven Goal-0024
+        # ARRAY-SIZE/COPY names (sizeofArray#, sizeofMutableArray#,
+        # sizeofSmallArray#, sizeofSmallMutableArray#,
+        # getSizeofSmallMutableArray#, copyArray#, copySmallArray#) via
+        # ArraySizeCheck direct emit/verify/run + spec/admission gate).
+        # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
         # golden.
@@ -932,7 +937,11 @@ class SpecGenS2bTests(unittest.TestCase):
                             "addCFinalizerToWeak#", "deRefWeak#",
                             "finalizeWeak#"}
                          | {"ltAddr#", "leAddr#", "gtAddr#", "geAddr#",
-                            "neAddr#"})
+                            "neAddr#"}
+                         | {"sizeofArray#", "sizeofMutableArray#",
+                            "sizeofSmallArray#", "sizeofSmallMutableArray#",
+                            "getSizeofSmallMutableArray#", "copyArray#",
+                            "copySmallArray#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

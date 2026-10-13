@@ -57,18 +57,11 @@ public final class RefusingPrimopRts {
     s.add("atanhFloat#");
     s.add("powerFloat#");
     s.add("decodeFloat_Int#");
-    s.add("sizeofArray#");
-    s.add("sizeofMutableArray#");
     s.add("unsafeThawArray#");
-    s.add("copyArray#");
     s.add("cloneArray#");
     s.add("thawArray#");
     s.add("shrinkSmallMutableArray#");
-    s.add("sizeofSmallArray#");
-    s.add("sizeofSmallMutableArray#");
-    s.add("getSizeofSmallMutableArray#");
     s.add("unsafeThawSmallArray#");
-    s.add("copySmallArray#");
     s.add("cloneSmallArray#");
     s.add("thawSmallArray#");
     s.add("indexAddrArray#");

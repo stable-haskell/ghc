@@ -20,7 +20,17 @@
       "control_effect": false,
       "parks": false
     },
+    "CopyArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "CopyMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopySmallArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -36,6 +46,11 @@
       "parks": false
     },
     "FreezeSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "GetSizeofSmallMutableArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
@@ -66,6 +81,26 @@
       "parks": false
     },
     "ReadSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofSmallMutableArrayOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

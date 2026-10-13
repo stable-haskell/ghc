@@ -55,10 +55,12 @@ clz32#
 clz64#
 clz8#
 compareByteArrays#
+copyArray#
 copyByteArray#
 copyMutableArray#
 copyMutableByteArray#
 copyMutableByteArrayNonOverlapping#
+copySmallArray#
 copySmallMutableArray#
 ctz#
 ctz16#
@@ -113,6 +115,7 @@ geWord8#
 getCurrentCCS#
 getMaskingState#
 getSizeofMutableByteArray#
+getSizeofSmallMutableArray#
 gtAddr#
 gtChar#
 gtFloat#
@@ -352,8 +355,12 @@ resizeMutableByteArray#
 retry#
 setByteArray#
 shrinkMutableByteArray#
+sizeofArray#
 sizeofByteArray#
+sizeofMutableArray#
 sizeofMutableByteArray#
+sizeofSmallArray#
+sizeofSmallMutableArray#
 sqrtDouble#
 sqrtFloat#
 stableNameToInt#

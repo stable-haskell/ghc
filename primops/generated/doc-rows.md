@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 469. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 476. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -352,12 +352,12 @@ Rows: 765. Implemented: 469. CanFail: 112. can_fail_warning: 190. Target-defined
 | 343 | `newArray#` | `Int#, a_levpoly, State# s` | `State# s, MutableArray# s a_levpoly` | N | — | ReadWriteEffect | Y | Y | Arrays |
 | 344 | `readArray#` | `MutableArray# s a_levpoly, Int#, State# s` | `State# s, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | Y | Y | Arrays |
 | 345 | `writeArray#` | `MutableArray# s a_levpoly, Int#, a_levpoly, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | Y | Y | Arrays |
-| 346 | `sizeofArray#` | `Array# a_levpoly` | `Int#` | N | — | NoEffect | N | N | Arrays |
-| 347 | `sizeofMutableArray#` | `MutableArray# s a_levpoly` | `Int#` | N | — | NoEffect | N | N | Arrays |
+| 346 | `sizeofArray#` | `Array# a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Arrays |
+| 347 | `sizeofMutableArray#` | `MutableArray# s a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Arrays |
 | 348 | `indexArray#` | `Array# a_levpoly, Int#` | `a_levpoly` | Y | — | CanFail | Y | Y | Arrays |
 | 349 | `unsafeFreezeArray#` | `MutableArray# s a_levpoly, State# s` | `State# s, Array# a_levpoly` | N | — | ReadWriteEffect | N | Y | Arrays |
 | 350 | `unsafeThawArray#` | `Array# a_levpoly, State# s` | `State# s, MutableArray# s a_levpoly` | N | — | ReadWriteEffect | N | N | Arrays |
-| 351 | `copyArray#` | `Array# a_levpoly, Int#, MutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Arrays |
+| 351 | `copyArray#` | `Array# a_levpoly, Int#, MutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Arrays |
 | 352 | `copyMutableArray#` | `MutableArray# s a_levpoly, Int#, MutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Arrays |
 | 353 | `cloneArray#` | `Array# a_levpoly, Int#, Int#` | `Array# a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Arrays |
 | 354 | `cloneMutableArray#` | `MutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s, MutableArray# s a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Arrays |
@@ -368,13 +368,13 @@ Rows: 765. Implemented: 469. CanFail: 112. can_fail_warning: 190. Target-defined
 | 359 | `shrinkSmallMutableArray#` | `SmallMutableArray# s a_levpoly, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Small Arrays |
 | 360 | `readSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, State# s` | `State# s, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 361 | `writeSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, a_levpoly, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
-| 362 | `sizeofSmallArray#` | `SmallArray# a_levpoly` | `Int#` | N | — | NoEffect | N | N | Small Arrays |
-| 363 | `sizeofSmallMutableArray#` | `SmallMutableArray# s a_levpoly` | `Int#` | N | — | NoEffect | N | N | Small Arrays |
-| 364 | `getSizeofSmallMutableArray#` | `SmallMutableArray# s a_levpoly, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Small Arrays |
+| 362 | `sizeofSmallArray#` | `SmallArray# a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Small Arrays |
+| 363 | `sizeofSmallMutableArray#` | `SmallMutableArray# s a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Small Arrays |
+| 364 | `getSizeofSmallMutableArray#` | `SmallMutableArray# s a_levpoly, State# s` | `State# s, Int#` | N | — | NoEffect | N | Y | Small Arrays |
 | 365 | `indexSmallArray#` | `SmallArray# a_levpoly, Int#` | `a_levpoly` | Y | — | CanFail | N | Y | Small Arrays |
 | 366 | `unsafeFreezeSmallArray#` | `SmallMutableArray# s a_levpoly, State# s` | `State# s, SmallArray# a_levpoly` | N | — | ReadWriteEffect | N | Y | Small Arrays |
 | 367 | `unsafeThawSmallArray#` | `SmallArray# a_levpoly, State# s` | `State# s, SmallMutableArray# s a_levpoly` | N | — | ReadWriteEffect | N | N | Small Arrays |
-| 368 | `copySmallArray#` | `SmallArray# a_levpoly, Int#, SmallMutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Small Arrays |
+| 368 | `copySmallArray#` | `SmallArray# a_levpoly, Int#, SmallMutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 369 | `copySmallMutableArray#` | `SmallMutableArray# s a_levpoly, Int#, SmallMutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 370 | `cloneSmallArray#` | `SmallArray# a_levpoly, Int#, Int#` | `SmallArray# a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Small Arrays |
 | 371 | `cloneSmallMutableArray#` | `SmallMutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s, SmallMutableArray# s a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
