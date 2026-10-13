@@ -1996,4 +1996,14 @@ unpackStackFrameWithIpe#0 <- lvl14#0 <- primcall getStackFieldszh.
 Next blocker is stack-observability foreign primcalls (+ OffAddr/float
 survey rows), a genuine manifest-blocked dependency, not a freezable
 slice. No Hello run yet.
+FP-exp freeze input (complete=false, staged, undecided): 4/1140 residual,
+all edge-policy, zero code changes. Observed pairs: 4005bf0a8b145769 vs
+..76a, 3f07cd79b5647c9b vs ..c9a, 3ffb7e151628aed3 vs ..ed2 (1-ulp), and
+fff8000000000000 vs 7ff8000000000000 (negative vs positive quiet NaN).
+Full per-row analysis in the retained transfer worktree
+(subagent-v2-...-01a1349e-741a-7da3-aff1-a66dfae148b0) + lease
+state/leases/0024-math-exp.json + /tmp/MATH-EXP-REPORT.md. AC10 requires
+the observation/edge policy frozen BEFORE any result change; no tolerance
+or NaN normalization may be introduced to pass. Decision owed to the
+operator/governor, not taken here.
 UNCHANGED: criteria, oracles. No push.
