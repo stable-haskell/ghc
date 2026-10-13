@@ -12,6 +12,7 @@ import java.nio.channels.Selector;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -58,6 +59,21 @@ public final class NioWait implements AutoCloseable {
   private final List<WaitEdge> edges = new ArrayList<>();
   private final List<Registration> regs = new ArrayList<>();
   private final AtomicLong nextToken = new AtomicLong(1L);
+  /**
+   * Signals not yet observed by {@link #poll}. Each {@link #signal} adds
+   * exactly one credit, consumed by exactly one poll; pipe bytes are only
+   * the selector hint, never the wake budget (Goal 0024 event repair P1-2).
+   */
+  private final AtomicInteger pendingSignals = new AtomicInteger();
+  /**
+   * Serializes credit mutation with credit consumption (Goal 0024 event
+   * repair rollback fix). {@link #signal} holds this lock across increment +
+   * nonblocking write + failure rollback, and {@link #poll} holds it across
+   * {@code getAndSet(0)}, so a failed credit can never be consumed before it
+   * is rolled back. Source draining stays outside this lock (poll only; never
+   * in signal). Never held together with {@code regs} or {@link RtsLock#LOCK}.
+   */
+  private final Object creditLock = new Object();
   private volatile boolean closed;
 
   public NioWait(List<String> trace) throws IOException {
@@ -68,11 +84,41 @@ public final class NioWait implements AutoCloseable {
     this.pipe.sink().configureBlocking(false);
   }
 
+  /**
+   * Owner discipline for the park path (P1-4, O2T-2). A bound carrier that
+   * does not own the fiber's capability is refused loudly with no mutation.
+   * The bound owner and the unbound/schedulerless legacy path park as before;
+   * RUNNING/ResumePoint preconditions arrive with the Goal 0023 Blocker
+   * migration (O2T-2 pins owner parks without a ResumePoint today).
+   */
+  private void refuseForeignCarrier(Fiber fiber) {
+    if (fiber == null) {
+      throw new NullPointerException("fiber");
+    }
+    Scheduler s = fiber.scheduler;
+    if (s == null) {
+      return;
+    }
+    int cap = fiber.capId;
+    if (cap < 0 || cap >= s.caps.size()) {
+      throw new IllegalStateException("nio: fiber cap " + cap + " names no capability");
+    }
+    Thread owner = s.caps.get(cap).carrier;
+    if (owner == null || owner == Thread.currentThread()) {
+      return;
+    }
+    synchronized (RtsLock.LOCK) {
+      trace.add("nio-refuse-foreign " + fiber.id);
+    }
+    throw new IllegalStateException("nio: foreign carrier parks fiber " + fiber.id);
+  }
+
   /** Block {@code fiber} until the pipe source is readable. */
   public Registration waitReadable(Fiber fiber) throws ClosedChannelException {
     if (closed) {
       throw new ClosedChannelException();
     }
+    refuseForeignCarrier(fiber);
     long token = nextToken.getAndIncrement();
     WaitEdge edge =
         new WaitEdge(
@@ -104,21 +150,24 @@ public final class NioWait implements AutoCloseable {
     return reg;
   }
 
-  /** Write one byte to the non-blocking pipe sink to satisfy a readable wait. */
+  /**
+   * Record one readable wake and hint the selector with a pipe byte. A full
+   * pipe (write returns 0) keeps its credit in {@link #pendingSignals} — the
+   * selector is already readable, so no drain, no retry, no throw (P1-2:
+   * the drain-on-full path destroyed other waiters' wakes).
+   */
   public void signal() throws IOException {
     if (closed) {
       return;
     }
-    ByteBuffer one = ByteBuffer.wrap(new byte[] {1});
-    while (one.hasRemaining()) {
-      int n = pipe.sink().write(one);
-      if (n == 0) {
-        // Pipe buffer full: drain source then retry once (M6).
-        drainSource();
-        n = pipe.sink().write(one);
-        if (n == 0) {
-          throw new IOException("nio signal would block after drain");
-        }
+    synchronized (creditLock) {
+      pendingSignals.incrementAndGet();
+      ByteBuffer one = ByteBuffer.wrap(new byte[] {1});
+      try {
+        pipe.sink().write(one);
+      } catch (IOException e) {
+        pendingSignals.decrementAndGet();
+        throw e;
       }
     }
   }
@@ -144,31 +193,42 @@ public final class NioWait implements AutoCloseable {
           continue;
         }
         drainSource();
-        // Wake one unsettled waiter per signal byte batch (token discipline, M6).
-        Registration chosen = null;
+        // One wake per observed signal (P1-2): the credit count — not the
+        // drained byte count — is the budget. Surplus beyond the unsettled
+        // waiters is dropped (Decision 1: no wake credits for later parks).
+        // Consumption holds creditLock so a concurrently failing signal
+        // rolls back before its credit can be observed (rollback fix).
+        int budget;
+        synchronized (creditLock) {
+          budget = pendingSignals.getAndSet(0);
+        }
+        List<Registration> chosen = new ArrayList<>();
         synchronized (regs) {
           for (Registration reg : regs) {
-            if (!reg.settled) {
-              chosen = reg;
+            if (chosen.size() >= budget) {
               break;
+            }
+            if (!reg.settled) {
+              chosen.add(reg);
             }
           }
         }
-        if (chosen == null) {
-          continue;
+        int woke = 0;
+        for (Registration reg : chosen) {
+          if (!reg.edge.tryAwake()) {
+            continue;
+          }
+          reg.settled = true;
+          synchronized (RtsLock.LOCK) {
+            trace.add("nio-ready");
+          }
+          postWake(reg);
+          woke++;
         }
-        if (!chosen.edge.tryAwake()) {
-          continue;
-        }
-        chosen.settled = true;
-        synchronized (RtsLock.LOCK) {
-          trace.add("nio-ready");
-        }
-        postWake(chosen);
         synchronized (regs) {
           pruneEdgesLocked();
         }
-        return 1;
+        return woke;
       }
     } catch (ClosedChannelException | CancelledKeyException | ClosedSelectorException e) {
       return 0;

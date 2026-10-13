@@ -76,7 +76,37 @@ public final class TimerService {
     fireDue();
   }
 
+  /**
+   * Owner discipline for the park path (P1-4, O2T-2). A bound carrier that
+   * does not own the fiber's capability is refused loudly with no mutation.
+   * The bound owner and the unbound/schedulerless legacy path park as before;
+   * RUNNING/ResumePoint preconditions arrive with the Goal 0023 Blocker
+   * migration (O2T-2 pins owner parks without a ResumePoint today).
+   */
+  private void refuseForeignCarrier(Fiber fiber) {
+    if (fiber == null) {
+      throw new NullPointerException("fiber");
+    }
+    Scheduler s = fiber.scheduler;
+    if (s == null) {
+      return;
+    }
+    int cap = fiber.capId;
+    if (cap < 0 || cap >= s.caps.size()) {
+      throw new IllegalStateException("timer: fiber cap " + cap + " names no capability");
+    }
+    Thread owner = s.caps.get(cap).carrier;
+    if (owner == null || owner == Thread.currentThread()) {
+      return;
+    }
+    synchronized (RtsLock.LOCK) {
+      trace.add("timer-refuse-foreign " + fiber.id);
+    }
+    throw new IllegalStateException("timer: foreign carrier parks fiber " + fiber.id);
+  }
+
   public Handle arm(Fiber fiber, long delayMs) {
+    refuseForeignCarrier(fiber);
     long deadline = now() + delayMs;
     long id = nextId.getAndIncrement();
     WaitEdge edge =
