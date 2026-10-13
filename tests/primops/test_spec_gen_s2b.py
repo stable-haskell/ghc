@@ -503,6 +503,54 @@ def generate_weak_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-DELAY: delay# tail / non-tail docs (coverage-only, never golden).
+# ---------------------------------------------------------------------------
+
+def generate_delay_coverage(outdir: Path) -> list[str]:
+    """Write the two delay# coverage docs (tail + non-tail) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. delay# has no non-void results, so the tail
+    doc is a minimal single-closure module with void type reps, and the
+    non-tail doc scrutinizes the op under a multi-arity-0 case with one
+    binderless default alt (PR-3: zero binders match zero result slots).
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    mod = "S2bDelayT"
+    d = _gen_base_doc(mod, skeleton)
+    op = _gen_op("delay#", ["us", None], {"us": 0}, [])
+    d["bindings"] = [_gen_entry(mod, [("us", "int")], op, [])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    mod = "S2bDelayNT"
+    d = _gen_base_doc(mod, skeleton)
+    op = {"args": [{"var": {"entity": "binding", "name": "us", "ns": "v",
+                            "ord": 0}},
+                   _void_var()],
+          "e": "op", "op": {"k": "primop", "name": "delay#"},
+          "result_reps": []}
+    plus = {"args": [{"var": {"entity": "binding", "name": "n", "ns": "v",
+                              "ord": 1}},
+                     {"lit": {"l": "number", "type": "int", "value": "100"}}],
+            "e": "op", "op": {"k": "primop", "name": "+#"},
+            "result_reps": ["int"]}
+    body = {"alt_type": {"arity": 0, "t": "multi"},
+            "alts": [{"binders": [], "con": {"c": "default"}, "rhs": plus}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": []},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(mod, [("us", "int"), ("n", "int")],
+                                body, ["int"])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Coverage-CCS: clearCCS tail / non-tail docs (coverage-only, never golden).
 # ---------------------------------------------------------------------------
 
@@ -1182,6 +1230,9 @@ class SpecGenS2bTests(unittest.TestCase):
         self.assertEqual(
             generate_ccs_coverage(both),
             ["S2bCcsClearNT.jstg.json", "S2bCcsClearT.jstg.json"])
+        self.assertEqual(
+            generate_delay_coverage(both),
+            ["S2bDelayNT.jstg.json", "S2bDelayT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")

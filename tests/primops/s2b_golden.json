@@ -46,6 +46,7 @@
     "copySmallMutableArray#": "b76fc2fc3a28d93923736f134c157d360c3dbc453f5c868a9dce34b118ff8134",
     "dataToTagLarge#": "REFUSING:dataToTag primop must be emitted by Codegen",
     "dataToTagSmall#": "REFUSING:dataToTag primop must be emitted by Codegen",
+    "delay#": "REFUSING:blocking delay primop must be emitted by Codegen",
     "divideFloat#": "f0a6b48b886bf56d311927b19cf535051ff4ab160901068fe910bb02dab9f3ba",
     "double2Int#": "d5376ea10082347e9e5a5fc5f665f43e48243272881186f1d2f074df40240b76",
     "eqAddr#": "6622ba87bb604787bef66b3e34fe8ca6c2d9206b73420233e2a69ace2c2a2f78",
