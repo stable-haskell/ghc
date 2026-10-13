@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Native info-table images for D-STACK first-slice decoding (Goal 0024).
+ *
+ * <p>Frozen seam (report 6270377b, adopted): generated entries take an opaque
+ * Object carrier plus a long word offset; tuple entries fill the Fiber result
+ * banks ({@code r}/{@code w}) without scheduling, polling, or capture. The
+ * carrier here is one immutable {@link StackClone.Segment} (the direct analog
+ * of native {@code StgStack*} in {@code Stack.cmm}); the offset is an in-chunk
+ * word offset, top-first, with 0 at the top frame start. A bare
+ * {@link StackClone.Snapshot} is never accepted as a carrier: chunks are
+ * addressed explicitly so lower chunks stay reachable after a spill.
+ *
+ * <p>Owned entries (exact descriptors):
+ *
+ * <ul>
+ *   <li>{@link #getInfoTableAddrs(Fiber, Object, long)}: {@code r[0]} is the
+ *       standard-struct image Addr, {@code r[1]} the IPE-key Addr, frozen as
+ *       {@code (standardStructAddr, standardStructAddr.plus(16))} with one
+ *       shared owner. The registry ({@link #lookupImageByKey}) is keyed by the
+ *       second address only.
+ *   <li>{@link #getStackInfoTableAddr(Object)}: the chunk's own info-table
+ *       struct Addr (native {@code %GET_STD_INFO}, peeked with
+ *       {@code peekItbl}, so the struct base, not the key).
+ * </ul>
+ *
+ * <p>Native ground truth (pinned rev
+ * {@code 2c2ebfa8a18a017f023d3681efc98e6731281abd}): standard
+ * {@code StgInfoTable_} is 16 bytes on this profile (layout word at 0, type
+ * half-word at 8, srt half-word at 12, {@code code[]} at 16;
+ * {@code InfoTables.h}, {@code InfoTable.hsc peekItbl}); closure-type tags
+ * follow {@code ClosureTypes.hs} order; small bitmaps pack as
+ * {@code (bits << 6) | size} with at most 58 payload bits ({@code
+ * Constants.h}: 6 size bits on 64-bit). The key Addr is end-exact: no entry
+ * code bytes exist behind it and reads there fault via FFM span checks
+ * rather than observe fabricated code.
+ *
+ * <p>Info mapping (corrections 1-4): exact Info identities discriminate
+ * before the generic {@code RETURN_POINT} kind, never names. APPLY maps to
+ * RET_SMALL with the real argument bitmap (never RET_FUN: the only native
+ * RET_FUN is {@code stg_gc_fun} and our apply frames carry no function).
+ * MASK maps to info-only RET_SMALL with its one saved-mask word. PROFILE
+ * maps to a generic return carrying one reference (never ANN: there is no
+ * genuine Haskell annotation to coerce). STM frames map to their native
+ * frame types with no fabricated code/result fields. There is no RET_BCO or
+ * RET_FUN arm: the never-emit invariant is tested, and any frame outside the
+ * mapped set faults closed.
+ *
+ * <p>Pool rule (correction 5): every image is backed by storage-only
+ * automatic memory through the existing pinned-ByteArray contents bridge
+ * ({@code ByteArray.immutableContents} over
+ * {@code NativeSegment.borrowPinnedBuffer}), with size and bounds checks. A
+ * returned Addr retains its storage without referencing any guest closure or
+ * snapshot. Canonical itable images (one per {@code (Info, words, refs)}
+ * shape) live in forward/reverse maps whose values are storage-only; no
+ * global strong snapshot map exists.
+ *
+ * <p>Out of scope for this slice: the walker (cursor/layout/walk/small
+ * bitmap, disjoint owner), the IPE producer/materializer, F-A2, the
+ * RET_BCO/RET_FUN getter entries, and all facade/Admission/Codegen/Loader
+ * wiring (coordinator-owned).
+ */
+public final class StackDecodeItbl {
+  private StackDecodeItbl() {}
+
+  // Native closure-type tags: ClosureTypes.hs declaration order, 0-based.
+  // Only mapped tags plus the never-emit pair (tested absent) are named.
+  /** Native RET_BCO tag. Never emitted (no JVM BCO representation). */
+  public static final int TAG_RET_BCO = 29;
+  /** Native RET_SMALL tag: bitmap-encoded return, size 0..58. */
+  public static final int TAG_RET_SMALL = 30;
+  /** Native RET_BIG tag: large-bitmap return, size 59+. */
+  public static final int TAG_RET_BIG = 31;
+  /** Native RET_FUN tag. Never emitted (only stg_gc_fun; no RET_FUN payload). */
+  public static final int TAG_RET_FUN = 32;
+  /** Native UPDATE_FRAME tag. */
+  public static final int TAG_UPDATE_FRAME = 33;
+  /** Native CATCH_FRAME tag. */
+  public static final int TAG_CATCH_FRAME = 34;
+  /** Native UNDERFLOW_FRAME tag. */
+  public static final int TAG_UNDERFLOW_FRAME = 35;
+  /** Native STOP_FRAME tag. */
+  public static final int TAG_STOP_FRAME = 36;
+  /** Native STACK tag: a chunk's own info table. */
+  public static final int TAG_STACK = 53;
+  /** Native ATOMICALLY_FRAME tag. */
+  public static final int TAG_ATOMICALLY_FRAME = 55;
+  /** Native CATCH_RETRY_FRAME tag. */
+  public static final int TAG_CATCH_RETRY_FRAME = 56;
+
+  /** Largest small-bitmap payload in bits (64-bit profile, 6 size bits). */
+  public static final int SMALL_BITMAP_MAX = 58;
+  /** Bitmap shift in {@code MK_SMALL_BITMAP} ({@code Constants.h}). */
+  public static final int BITMAP_BITS_SHIFT = 6;
+  /** Standard info-table struct size in bytes (layout/type/srt, no code). */
+  public static final int STD_ITBL_BYTES = 16;
+  /** Key offset from the struct base (info pointer at {@code code[]}). */
+  public static final int KEY_OFFSET_BYTES = 16;
+
+  /**
+   * One canonical itable image: struct Addr at token 0 plus key Addr at
+   * token 16, sharing one borrowed owner, with the native type tag the
+   * struct carries at byte 8.
+   */
+  public static final class ImagePair {
+    /** Struct-base Addr (token 0); {@code peekItbl} reads 0/4/8/12 here. */
+    public final Addr structAddr;
+    /** IPE-key Addr (token 16, end-exact); the registry key. */
+    public final Addr keyAddr;
+    /** Native closure-type tag stored at struct byte 8. */
+    public final int nativeTag;
+
+    private ImagePair(Addr structAddr, Addr keyAddr, int nativeTag) {
+      this.structAddr = structAddr;
+      this.keyAddr = keyAddr;
+      this.nativeTag = nativeTag;
+    }
+  }
+
+  /**
+   * One frame resolved from a chunk carrier: its exact Info plus validated
+   * payload extents. Counts always equal the Info extents; the walk faults
+   * before producing anything else.
+   */
+  public static final class ResolvedFrame {
+    /** The frame's exact Info identity. */
+    public final Info info;
+    /** Word payload slots (equal to {@code info.wordSlots}). */
+    public final int words;
+    /** Reference payload slots (equal to {@code info.refSlots}). */
+    public final int refs;
+
+    ResolvedFrame(Info info, int words, int refs) {
+      this.info = info;
+      this.words = words;
+      this.refs = refs;
+    }
+  }
+
+  /**
+   * Canonical-image key. Info uses identity equality (no override), so
+   * distinct shapes never alias even when their names match.
+   */
+  private record ShapeKey(Info info, int words, int refs) {}
+
+  /** Canonical images by shape. Values are storage-only (no guest edges). */
+  private static final ConcurrentHashMap<ShapeKey, ImagePair> FORWARD = new ConcurrentHashMap<>();
+
+  /**
+   * Structural registry keyed by the second address: image owner to pair.
+   * Each image segment hosts exactly one pair with the key at token 16, so
+   * the owner identifies the entry after the token/profile checks.
+   */
+  private static final ConcurrentHashMap<NativeSegment, ImagePair> BY_OWNER = new ConcurrentHashMap<>();
+
+  private static final Object STACK_LOCK = new Object();
+  private static ImagePair stackImage;
+
+  /**
+   * Native {@code getInfoTableAddrszh}: resolves {@code (carrier,
+   * wordOffset)} to one frame and fills {@code fiber.r[0]} with the
+   * struct Addr and {@code fiber.r[1]} with the key Addr. No other fiber
+   * state is touched; on any fault both banks keep their prior values.
+   */
+  public static void getInfoTableAddrs(Fiber fiber, Object carrier, long wordOffset)
+      throws StackClone.CloneFailedException {
+    if (fiber == null) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "null fiber");
+    }
+    ResolvedFrame resolved = resolveFrame(carrier, wordOffset);
+    ImagePair pair = imageFor(resolved);
+    fiber.r[0] = pair.structAddr;
+    fiber.r[1] = pair.keyAddr;
+  }
+
+  /**
+   * Native {@code getStackInfoTableAddrzh}: the chunk's own info-table
+   * struct Addr (tag STACK). All chunks share one canonical image: chunks
+   * carry no distinguishing native identity.
+   */
+  public static Addr getStackInfoTableAddr(Object carrier) throws StackClone.CloneFailedException {
+    if (!(carrier instanceof StackClone.Segment)) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
+    }
+    synchronized (STACK_LOCK) {
+      if (stackImage == null) {
+        ImagePair fresh = materialize(TAG_STACK, 0L);
+        BY_OWNER.put(ownerOf(fresh), fresh);
+        stackImage = fresh;
+      }
+      return stackImage.structAddr;
+    }
+  }
+
+  /**
+   * Structural registry lookup by the second (key) address. Returns the
+   * pair when {@code key} is a native Addr at token 16 over a registered
+   * image owner, else null (miss, never a fault): foreign profiles, the
+   * struct token, closed owners, and unknown owners all miss, matching the
+   * cross-profile inequality rule for {@code eqAddr#}.
+   */
+  public static ImagePair lookupImageByKey(Addr key) {
+    Objects.requireNonNull(key, "null IPE key");
+    if (key.profile != Addr.Profile.NATIVE || key.token != KEY_OFFSET_BYTES) {
+      return null;
+    }
+    if (!(key.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      return null;
+    }
+    return BY_OWNER.get(seg);
+  }
+
+  /**
+   * Standard UTF-8 plus NUL C string encoding for InfoProv fields (native
+   * {@code peekCString utf8}). U+0000 encodes as a single 0x00 byte: never
+   * modified UTF-8, so an embedded NUL stays visible and native peek
+   * truncates there by faithful C semantics. Unpaired surrogates are
+   * refused: the JDK encoder would silently substitute {@code '?'}, which
+   * must never reach native peek. Null is refused.
+   */
+  public static byte[] encodeCString(String value) {
+    Objects.requireNonNull(value, "null CString");
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isHighSurrogate(c)) {
+        if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(i + 1))) {
+          throw new IllegalArgumentException("unpaired high surrogate at " + i);
+        }
+        i++;
+      } else if (Character.isLowSurrogate(c)) {
+        throw new IllegalArgumentException("unpaired low surrogate at " + i);
+      }
+    }
+    byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
+    return Arrays.copyOf(utf8, utf8.length + 1);
+  }
+
+  /**
+   * Resolves {@code (carrier, wordOffset)} to the frame starting at that
+   * in-chunk word offset. Frame sizes follow the frozen virtual space:
+   * one header word plus payload, so STOP is 1, UNDERFLOW is 2, and a
+   * generic frame is {@code 1 + words + refs}, laid top-first from 0.
+   * Wrong carriers, negative/out-of-range offsets, mid-frame offsets, and
+   * malformed lanes or links fault; nothing is resolved past a fault.
+   */
+  public static ResolvedFrame resolveFrame(Object carrier, long wordOffset)
+      throws StackClone.CloneFailedException {
+    if (!(carrier instanceof StackClone.Segment seg)) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
+    }
+    if (wordOffset < 0) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "negative offset " + wordOffset);
+    }
+    // Segment lanes arrive as defensive copies; the per-call walk cost is
+    // linear in the chunk. No accessor exists and existing files are
+    // untouched by this slice, so this copy is a recorded first-slice cost.
+    long[] words = seg.words();
+    Object[] refs = seg.refs();
+    int w = words.length;
+    int r = refs.length;
+    ArrayList<ResolvedFrame> topFirst = new ArrayList<>();
+    while (r > 0) {
+      Object top = refs[r - 1];
+      if (!(top instanceof Info info) || info.code == null) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT, "non-Info frame top at " + (r - 1));
+      }
+      if (info.wordSlots < 0 || info.refSlots < 0) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT, "negative extents " + info.name);
+      }
+      r--;
+      if (r < info.refSlots || w < info.wordSlots) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT,
+            "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots + "r, has "
+                + w + "w/" + r + "r");
+      }
+      if (info == UnderflowFrame.frame()) {
+        if (r - info.refSlots != 0) {
+          throw new StackClone.CloneFailedException(
+              StackClone.FailReason.MALFORMED_LINK, "underflow mid-segment");
+        }
+        // Cloned lanes rewire the link slot to the child segment itself,
+        // never the live SavedSegment.
+        if (!(refs[r - info.refSlots] instanceof StackClone.Segment)) {
+          throw new StackClone.CloneFailedException(
+              StackClone.FailReason.MALFORMED_LINK, "underflow slot is not a link");
+        }
+      }
+      topFirst.add(new ResolvedFrame(info, info.wordSlots, info.refSlots));
+      r -= info.refSlots;
+      w -= info.wordSlots;
+    }
+    if (w != 0) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+    }
+    // Starts are sums of int extents plus one header each: long arithmetic
+    // cannot overflow here; caller-supplied offsets are range-checked below.
+    long start = 0;
+    for (ResolvedFrame resolved : topFirst) {
+      long size = 1L + resolved.words + resolved.refs;
+      if (wordOffset == start) {
+        return resolved;
+      }
+      if (wordOffset > start && wordOffset < start + size) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT,
+            "mid-frame offset " + wordOffset + " in " + resolved.info.name);
+      }
+      start += size;
+    }
+    throw new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        wordOffset == start
+            ? "offset at end of chunk (" + start + ")"
+            : "offset " + wordOffset + " out of bounds (chunk words " + start + ")");
+  }
+
+  /**
+   * Native closure-type tag for one resolved frame shape. Exact Info
+   * identities discriminate before the generic kind fallback; anything
+   * outside the mapped set (including constructor/thunk/function kinds
+   * pushed as frames) faults closed. There is deliberately no RET_BCO or
+   * RET_FUN arm.
+   */
+  public static int nativeTypeFor(Info info, int words, int refs)
+      throws StackClone.CloneFailedException {
+    if (info == null) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "null info");
+    }
+    if (words != info.wordSlots || refs != info.refSlots) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "shape mismatch for " + info.name + ": observed " + words + "w/" + refs + "r");
+    }
+    if (info == UnderflowFrame.frame()) {
+      return TAG_UNDERFLOW_FRAME;
+    }
+    if (info == ThunkUpdate.frame()) {
+      return TAG_UPDATE_FRAME;
+    }
+    if (info == CatchFrame.frame()) {
+      return TAG_CATCH_FRAME;
+    }
+    if (info == CatchRetryFrame.frame()) {
+      return TAG_CATCH_RETRY_FRAME;
+    }
+    if (info == AtomicallyFrame.frame()) {
+      return TAG_ATOMICALLY_FRAME;
+    }
+    if (info == MaskFrame.frame()) {
+      return TAG_RET_SMALL;
+    }
+    if (info == ApplyFrame.word() || info == ApplyFrame.ref() || info == ApplyFrame.voidFrame()) {
+      return TAG_RET_SMALL;
+    }
+    if (info == ProfileFrame.frame()) {
+      return TAG_RET_SMALL;
+    }
+    if (info.kind == Abi.STOP) {
+      return TAG_STOP_FRAME;
+    }
+    if (info.kind == Abi.RETURN_POINT) {
+      long size = (long) words + refs;
+      return size <= SMALL_BITMAP_MAX ? TAG_RET_SMALL : TAG_RET_BIG;
+    }
+    throw new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "unmapped info kind " + info.kind + " (" + info.name + ")");
+  }
+
+  /**
+   * Canonical image for one resolved shape. Races materialize
+   * independently and the loser is discarded unregistered, so nothing
+   * unreachable is ever retained.
+   */
+  static ImagePair imageFor(ResolvedFrame resolved) throws StackClone.CloneFailedException {
+    int tag = nativeTypeFor(resolved.info, resolved.words, resolved.refs);
+    ShapeKey key = new ShapeKey(resolved.info, resolved.words, resolved.refs);
+    ImagePair hit = FORWARD.get(key);
+    if (hit != null) {
+      return hit;
+    }
+    long layout =
+        tag == TAG_RET_SMALL ? smallLayout(resolved.words, (long) resolved.words + resolved.refs) : 0L;
+    ImagePair fresh = materialize(tag, layout);
+    ImagePair raced = FORWARD.putIfAbsent(key, fresh);
+    if (raced != null) {
+      return raced;
+    }
+    BY_OWNER.put(ownerOf(fresh), fresh);
+    return fresh;
+  }
+
+  /**
+   * Packed small-bitmap layout word: {@code (bits << 6) | size} with bit
+   * {@code i} set exactly for word-lane slots under the frozen
+   * words-then-refs payload order (0 is a pointer, 1 a non-pointer).
+   */
+  private static long smallLayout(int wordSlots, long size) throws StackClone.CloneFailedException {
+    if (wordSlots < 0 || wordSlots > SMALL_BITMAP_MAX || size < 0 || size > SMALL_BITMAP_MAX) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "small layout out of range: words " + wordSlots + " size " + size);
+    }
+    long bits = (1L << wordSlots) - 1;
+    return (bits << BITMAP_BITS_SHIFT) | size;
+  }
+
+  /**
+   * Materializes one 16-byte standard-struct image through the pinned
+   * ByteArray contents bridge and pairs it with its end-exact key. The
+   * frozen ByteArray wrapper is dropped on return; the Addrs retain their
+   * storage (automatic scope, no close) with no guest edges.
+   */
+  private static ImagePair materialize(int tag, long layout) throws StackClone.CloneFailedException {
+    try {
+      ByteArray img = new ByteArray(STD_ITBL_BYTES, true);
+      img.writeInt32(0, (int) (layout & 0xFFFF_FFFFL));
+      img.writeInt32(4, (int) (layout >>> 32));
+      img.writeInt32(8, tag);
+      img.writeInt32(12, 0);
+      Addr structAddr = img.freeze().immutableContents();
+      if (!(structAddr.owner instanceof NativeSegment seg)
+          || seg.isClosed()
+          || structAddr.token != 0
+          || seg.byteSize() != STD_ITBL_BYTES) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.ALLOC_FAILED, "itable bridge span");
+      }
+      return new ImagePair(structAddr, structAddr.plus(KEY_OFFSET_BYTES), tag);
+    } catch (OutOfMemoryError oom) {
+      throw StackClone.outOfMemoryFault();
+    }
+  }
+
+  private static NativeSegment ownerOf(ImagePair pair) {
+    return (NativeSegment) pair.structAddr.owner;
+  }
+
+  private static String describeCarrier(Object carrier) {
+    return carrier == null ? "null" : carrier.getClass().getName();
+  }
+}
