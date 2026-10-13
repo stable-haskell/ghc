@@ -123,7 +123,12 @@ public final class NioWait implements AutoCloseable {
   /**
    * Rollback close for construction failures only. Always attempted; any
    * failure (checked or unchecked) appends to the primary as suppressed
-   * where the primary permits, never replacing it.
+   * where the primary permits, never replacing it. A close rethrowing the
+   * primary instance itself is not attached: self-suppression would throw
+   * IllegalArgumentException, replace the primary, and skip later closes
+   * (the attachment then has no diagnostic value anyway). The guard covers
+   * the only two addSuppressed throw cases (self, null), so attachment
+   * itself cannot fail out of this rollback.
    */
   private static void closeInto(java.io.Closeable c, Throwable primary) {
     if (c == null) {
@@ -132,7 +137,9 @@ public final class NioWait implements AutoCloseable {
     try {
       c.close();
     } catch (Throwable t) {
-      primary.addSuppressed(t);
+      if (t != primary) {
+        primary.addSuppressed(t);
+      }
     }
   }
 

@@ -236,6 +236,23 @@ public final class StartupEventsCheck {
         caught4 == pipePrimary, String.valueOf(caught4));
     check("events: selector cleanup failure appends as suppressed",
         suppressedIs(caught4, sel4.closeFailure), suppressedToString(caught4));
+    // S5: a rollback close rethrowing the primary instance itself must not
+    // self-suppress (IllegalArgumentException) or skip later closes.
+    events.clear();
+    ScriptedSource src5 = new ScriptedSource(events, "source");
+    ScriptedSink sink5 = new ScriptedSink(events, "sink");
+    IOException selfPrimary = new IOException("injected self primary");
+    src5.configureFailure = selfPrimary;
+    sink5.closeFailure = selfPrimary;
+    Throwable caught5 = constructFailure(() -> new ScriptedSelector(events),
+        () -> new ScriptedPipe(src5, sink5));
+    check("events: self-throwing cleanup preserves the primary",
+        caught5 == selfPrimary, String.valueOf(caught5));
+    check("events: self-throwing cleanup still closes every channel",
+        events.equals(List.of("source.configure", "sink.close", "source.close", "sel.close")),
+        events.toString());
+    check("events: self-throwing cleanup adds no self-suppressed",
+        caught5 != null && caught5.getSuppressed().length == 0, suppressedToString(caught5));
   }
 
   private static Throwable constructFailure(
