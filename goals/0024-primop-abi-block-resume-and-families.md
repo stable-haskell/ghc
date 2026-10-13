@@ -1599,4 +1599,9 @@ B-fix round 1 collected: 4 files (de655cf8/ab07dafc/3b34e6a1/
 88e38251), WeakCheck 96 -> 124 cases, Libdw 31/31, KeepAlive
 90/90, zero FAIL, red+green probe pairs F1-F5, scope clean.
 Round 2 spawned on the recorded delta.
+C-fix phase 1 failed on child timeout after copying files only
+(zero fixes; no partial work). Retried as two tight disjoint
+authors: p1a (F2 relabel + F3 lifetime source, 3 files) and p1b
+(F1 causal witness + F4 same-batch fixture, 2 new files), both
+light with write-promptly instruction.
 UNCHANGED: criteria, oracles. No push.
