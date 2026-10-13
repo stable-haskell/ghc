@@ -759,6 +759,9 @@ public final class Primops {
     // keep-alive call edge over the ordinary lane ABI
     // (reference, void) -> void. This file keeps the Spec shape.
     registerTouchFamily();
+    // Goal 0024 D1 delay#: Int# microseconds -> State#; blocking, the
+    // handler on DelayFamily owns emission and the Spec emitter refuses.
+    registerDelayFamily();
     // PRIMOP-FAM-CCS: getCurrentCCS# (a -> State# -> (# State#, Addr#))
     // in the supported nonprofiling profile; the emitter in CcsFamily
     // materializes Addr.nullAddr() without reading the dummy.
@@ -1503,6 +1506,18 @@ public final class Primops {
     Map<String, Emitter> e = new TouchFamily().emitters();
     SPECS.put("touch#", new Spec(2, 1,
         List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), need(e, "touch#")));
+  }
+
+  /**
+   * Goal 0024 D1: {@code delay#} ({@code Int# -> State# s -> State# s},
+   * saturated shape (2, 1)). The blocking lowering lives in the
+   * Codegen-owned {@code DelayFamily} handler (MVar precedent); the
+   * Spec emitter refuses (MF17-4). Not a control effect.
+   */
+  private static void registerDelayFamily() {
+    Map<String, Emitter> e = new DelayFamily().emitters();
+    SPECS.put("delay#", new Spec(2, 1,
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID), need(e, "delay#")));
   }
 
   /**

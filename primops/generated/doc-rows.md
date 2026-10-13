@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 533. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 534. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -664,7 +664,7 @@ Rows: 765. Implemented: 533. CanFail: 112. can_fail_warning: 190. Target-defined
 | 655 | `readMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
 | 656 | `tryReadMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
 | 657 | `isEmptyMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
-| 658 | `delay#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
+| 658 | `delay#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Delay/wait operations |
 | 659 | `waitRead#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
 | 660 | `waitWrite#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
 | 661 | `fork#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #)), State# RealWorld` | `State# RealWorld, ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |

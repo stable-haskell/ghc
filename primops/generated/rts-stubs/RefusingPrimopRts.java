@@ -171,7 +171,6 @@ public final class RefusingPrimopRts {
     s.add("prompt#");
     s.add("control0#");
     s.add("catchSTM#");
-    s.add("delay#");
     s.add("waitRead#");
     s.add("waitWrite#");
     s.add("fork#");

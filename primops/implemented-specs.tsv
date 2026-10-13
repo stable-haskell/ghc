@@ -79,6 +79,7 @@ deRefWeak#	2	3
 decodeDouble_2Int#	1	4
 decodeDouble_Int64#	1	2
 decodeFloat_Int#	1	2
+delay#	2	1
 divideFloat#	2	1
 double2Float#	1	1
 double2Int#	1	1
