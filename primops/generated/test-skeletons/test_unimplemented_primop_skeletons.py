@@ -233,11 +233,6 @@ UNIMPLEMENTED = [
     "threadLabel#",
     "threadStatus#",
     "listThreads#",
-    "mkWeak#",
-    "mkWeakNoFinalizer#",
-    "addCFinalizerToWeak#",
-    "deRefWeak#",
-    "finalizeWeak#",
     "makeStablePtr#",
     "deRefStablePtr#",
     "eqStablePtr#",
@@ -323,7 +318,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 306)
+        self.assertEqual(len(UNIMPLEMENTED), 301)
 
     def test_unimplemented_mulIntMayOflo_(self) -> None:
         self.fail(
@@ -1648,36 +1643,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_listThreads_(self) -> None:
         self.fail(
             'primop listThreads# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_mkWeak_(self) -> None:
-        self.fail(
-            'primop mkWeak# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_mkWeakNoFinalizer_(self) -> None:
-        self.fail(
-            'primop mkWeakNoFinalizer# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_addCFinalizerToWeak_(self) -> None:
-        self.fail(
-            'primop addCFinalizerToWeak# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_deRefWeak_(self) -> None:
-        self.fail(
-            'primop deRefWeak# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_finalizeWeak_(self) -> None:
-        self.fail(
-            'primop finalizeWeak# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

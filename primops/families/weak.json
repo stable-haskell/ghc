@@ -1,0 +1,32 @@
+{
+  "claims": {
+    "AddCFinalizerToWeakOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "DeRefWeakOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "FinalizeWeakOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "MkWeakNoFinalizerOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "MkWeakOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    }
+  },
+  "family": "weak",
+  "java_class": "WeakFamily",
+  "schema_version": 1
+}

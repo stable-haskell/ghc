@@ -235,11 +235,6 @@ public final class RefusingPrimopRts {
     s.add("threadLabel#");
     s.add("threadStatus#");
     s.add("listThreads#");
-    s.add("mkWeak#");
-    s.add("mkWeakNoFinalizer#");
-    s.add("addCFinalizerToWeak#");
-    s.add("deRefWeak#");
-    s.add("finalizeWeak#");
     s.add("makeStablePtr#");
     s.add("deRefStablePtr#");
     s.add("eqStablePtr#");

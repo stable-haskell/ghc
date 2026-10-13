@@ -99,6 +99,9 @@ _CARRIER_HEADS = frozenset(
         "ByteArray#",
         "MutableByteArray#",
         "StableName#",
+        # Weak# is a reference lane (the ghcjvm.rts.Weak carrier). First
+        # consumer Goal-0024 weak family; later weak WPs reuse unchanged.
+        "Weak#",
     }
 )
 

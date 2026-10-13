@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 459. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 464. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -678,11 +678,11 @@ Rows: 765. Implemented: 459. CanFail: 112. can_fail_warning: 190. Target-defined
 | 669 | `threadLabel#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, ByteArray#` | N | — | NoEffect | N | N | Concurrency primitives |
 | 670 | `threadStatus#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, Int#, Int#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
 | 671 | `listThreads#` | `State# RealWorld` | `State# RealWorld, Array# ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
-| 672 | `mkWeak#` | `a_levpoly, b_levpoly, (State# RealWorld -> (# State# RealWorld, c #)), State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 673 | `mkWeakNoFinalizer#` | `a_levpoly, b_levpoly, State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 674 | `addCFinalizerToWeak#` | `Addr#, Addr#, Int#, Addr#, Weak# b_levpoly, State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 675 | `deRefWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Weak pointers |
-| 676 | `finalizeWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, (State# RealWorld -> (# State# RealWorld, b #) )` | N | — | ReadWriteEffect | N | N | Weak pointers |
+| 672 | `mkWeak#` | `a_levpoly, b_levpoly, (State# RealWorld -> (# State# RealWorld, c #)), State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |
+| 673 | `mkWeakNoFinalizer#` | `a_levpoly, b_levpoly, State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |
+| 674 | `addCFinalizerToWeak#` | `Addr#, Addr#, Int#, Addr#, Weak# b_levpoly, State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | Y | Weak pointers |
+| 675 | `deRefWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |
+| 676 | `finalizeWeak#` | `Weak# a_levpoly, State# RealWorld` | `State# RealWorld, Int#, (State# RealWorld -> (# State# RealWorld, b #) )` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 677 | `touch#` | `a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 678 | `makeStablePtr#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StablePtr# a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
 | 679 | `deRefStablePtr#` | `StablePtr# a_levpoly, State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | Stable pointers and names |
