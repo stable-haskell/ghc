@@ -1773,7 +1773,20 @@ touch# roots after observation (MagicHash/UnboxedTuples, base otherwise);
 dead/cycle/finalizer rekey-only, no roots by intent. Stdout shapes
 byte-identical, SPDX kept, README lineage + open questions updated,
 Case C exclusion noted, predictions UNVERIFIED (zero execution).
-Type-checked by review (mkWeakIORef/Weak/finalize/touch# shapes hold).
+CORRECTION (r1 note "Type-checked by review" was FALSE — withdrawn):
+System.Mem.Weak does not export mkWeakIORef; Data.IORef's takes 2 args,
+so all 5 r1 sources use a nonexistent 3-arg form (cycle also mistyped).
+Coordinator conflated mkWeak/mkWeakIORef from memory instead of reading
+pinned signatures. r2 retained author ordered: pinned-exports-first,
+raw MutVar#/mkWeak# helper pattern, ONE tiny pinned compile preflight
+(shape only), no unchanged-r1 compile/run, no mechanical rename.
+Fixture hold only; Specs/Hello critical path continues concurrently.
+Num-qual-src prep collected + INTEGRATED: 5 standalone Main --io Int
+boundary sources (extrema/wraparound/division/bitcounts/bitops) +
+README under tests/num-qual-src/, zero execution, predictions
+UNVERIFIED (hand-checked arithmetic, 64-bit + arithmetic-shift
+assumptions open), shifts in defined ranges only, zero-division
+guarded total.
 B-r4 collected + INTEGRATED: beforeClaim-in-loop replaced by
 beforeCommit(n) (ALL claim cost + wall reserved pre-first-CAS, commit
 loop performs no budget-abort) + beforeScan (HsArray/FrameSnap/Code-
