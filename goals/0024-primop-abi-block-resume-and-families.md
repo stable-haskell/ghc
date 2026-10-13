@@ -2785,3 +2785,28 @@ AddrCellCheck (fill/sub/low8/zero-len/overruns/preservation/
 pure/static/closed). Probe 58/58. RTS helper batch only: no Specs,
 claims, counts, or table changes (532 holds); P6/P7/Luna16/B1
 consumers integrate against these entries. No push.
+
+## D-STACK layout seam FROZEN 2026-10-13 (Root/Luna walker started)
+
+Root/Luna walker implementation verified started in isolated
+/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0024-root-luna-dstack-walk,
+branch agent/grok/0024-root-luna-dstack-walk @909e0d88 (this
+coordinator's adoption commit): exactly the 5 reserved NEW files
+(StackDecodeCursor/Layout/Walk/SmallBitmap + StackDecodeWalkCheck),
+zero shared edits. Reservation respected.
+PUBLIC LAYOUT SEAM (frozen inline to prevent image/walker offset
+disagreement; forwarded to the images author before any layout
+consumption): StackDecodeLayout.frame(Object token, long
+headerOffset):FrameView; immutable nested FrameView with info():Info,
+start():long, size():long, wordCount():int, refCount():int,
+words():long[], refs():Object[], bitmapWords():long[] (defensive
+copies); StackDecodeLayout.chunkWords(Object token):long. Frame =
+header 1 + actual copied words + refs; STOP 1 / UNDERFLOW 2.
+Native-type selection belongs to the image/coordinator adapter using
+exact Info identities. getStackFields is ONLY the checked
+zero-extended chunk virtual stack_size (Decode.hs:204-211) — no
+type/id flag encoding. Six-entry caller tokens + result banks per
+report 6270377b hold. Root internal helpers stay private; Root
+compiles narrow-only vs immutable w3 parent jars or needed existing
+source; Java stack/snapshot tests are NOT Hello/native
+qualification. No push.
