@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 458. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 459. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -212,7 +212,7 @@ Rows: 765. Implemented: 458. CanFail: 112. can_fail_warning: 190. Target-defined
 | 203 | `quotWord#` | `Word#, Word#` | `Word#` | Y | — | CanFail | Y | Y | Word# |
 | 204 | `remWord#` | `Word#, Word#` | `Word#` | Y | — | CanFail | Y | Y | Word# |
 | 205 | `quotRemWord#` | `Word#, Word#` | `Word#, Word#` | Y | — | CanFail | Y | Y | Word# |
-| 206 | `quotRemWord2#` | `Word#, Word#, Word#` | `Word#, Word#` | Y | — | CanFail | N | N | Word# |
+| 206 | `quotRemWord2#` | `Word#, Word#, Word#` | `Word#, Word#` | Y | — | CanFail | N | Y | Word# |
 | 207 | `and#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 208 | `or#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |
 | 209 | `xor#` | `Word#, Word#` | `Word#` | N | — | NoEffect | N | Y | Word# |

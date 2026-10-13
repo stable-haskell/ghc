@@ -37,6 +37,7 @@
   "poll_fuel": 65536,
   "default_stack_limit_slots": 64000000,
   "java_lang_allowlist": [
+    "java/lang/ArithmeticException",
     "java/lang/Double",
     "java/lang/Float",
     "java/lang/Integer",

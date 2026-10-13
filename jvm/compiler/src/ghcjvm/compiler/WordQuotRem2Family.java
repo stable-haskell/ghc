@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Long;
+import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_void;
+
+import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code wordquotrem2} family (Goal 0024 wide-Word slice): the double-word
+ * unsigned divide {@code quotRemWord2#}.
+ *
+ * <p>Pinned semantics ({@code primops/vendor/primops.txt.pp},
+ * {@code WordQuotRem2Op}): {@code Word# -> Word# -> Word# -> (# Word#, Word# #)}
+ * takes the high word of the dividend, then the low word, then the divisor,
+ * and requires that the high word be below the divisor. Effect
+ * {@code CanFail}, {@code div_like}. Result order is (# quot, rem #).
+ *
+ * <p>Domain (explicit, never silently defined): valid iff the divisor is
+ * nonzero and {@code high < divisor} unsigned. A zero divisor throws
+ * {@link ArithmeticException} {@code "/ by zero"}, exactly like
+ * {@link Long#divideUnsigned} behind {@code quotWord#}; {@code high >= divisor}
+ * (quotient overflow, the x86 {@code div} #DE analogue) throws
+ * {@link ArithmeticException} rather than defining a result.
+ *
+ * <p>Lowering: restoring division over the low word's 64 bits, fully unrolled
+ * (the frozen {@link Primops.Emitter} contract supplies only argument/result
+ * slots, so the result slots double as accumulators: {@code r[0]} quot,
+ * {@code r[1]} rem; no helper class, no allocation). Processing the high word
+ * first would emit quotient bits all zero while {@code high < divisor}, so
+ * {@code rem} starts at {@code high} and each step shifts in the next low bit,
+ * subtracting the divisor (and setting the quotient bit) iff the shifted
+ * remainder reaches it. Per step {@code rem < d} is restored and the
+ * subtracted value is exact, so the final pair equals the 128-by-64 unsigned
+ * quotient and remainder, with the quotient fitting 64 bits.
+ *
+ * <p>Claims: {@code primops/families/wordquotrem2.json}. Result slots must be
+ * distinct from argument slots, as with the sibling multi-result emitters.
+ */
+public final class WordQuotRem2Family implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "wordquotrem2";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_ARITHMETIC_EXCEPTION =
+      ClassDesc.of("java.lang.ArithmeticException");
+  private static final MethodTypeDesc MT_STRING_VOID =
+      MethodTypeDesc.of(CD_void, CD_String);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    out.put("quotRemWord2#", (cb, a, r) -> {
+      var divOk = cb.newLabel();
+      cb.lload(a[2]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifne(divOk);
+      throwArithmetic(cb, "/ by zero");
+      cb.labelBinding(divOk);
+      var preOk = cb.newLabel();
+      cb.lload(a[0]);
+      cb.lload(a[2]);
+      cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+      cb.iflt(preOk);
+      throwArithmetic(cb, "quotRemWord2#: high word >= divisor");
+      cb.labelBinding(preOk);
+      cb.lload(a[0]);
+      cb.lstore(r[1]);
+      cb.lconst_0();
+      cb.lstore(r[0]);
+      for (int i = 63; i >= 0; i--) {
+        var sub = cb.newLabel();
+        var next = cb.newLabel();
+        cb.lload(r[1]);
+        cb.dup2();
+        cb.iconst_1();
+        cb.lshl();
+        cb.lload(a[1]);
+        cb.bipush(i);
+        cb.lushr();
+        cb.lconst_1();
+        cb.land();
+        cb.lor();
+        cb.lstore(r[1]);
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(sub);
+        cb.lload(r[1]);
+        cb.lload(a[2]);
+        cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+        cb.ifge(sub);
+        cb.goto_(next);
+        cb.labelBinding(sub);
+        cb.lload(r[1]);
+        cb.lload(a[2]);
+        cb.lsub();
+        cb.lstore(r[1]);
+        cb.lload(r[0]);
+        cb.ldc(1L << i);
+        cb.lor();
+        cb.lstore(r[0]);
+        cb.labelBinding(next);
+      }
+    });
+    return Map.copyOf(out);
+  }
+
+  private static void throwArithmetic(CodeBuilder cb, String message) {
+    cb.new_(CD_ARITHMETIC_EXCEPTION);
+    cb.dup();
+    cb.ldc(message);
+    cb.invokespecial(CD_ARITHMETIC_EXCEPTION, "<init>", MT_STRING_VOID);
+    cb.athrow();
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

@@ -747,7 +747,8 @@ class SpecGenS2bTests(unittest.TestCase):
         # IntegerWideCheck, 19 Word bits via WordBitOpsCheck +
         # WordBitNarrowCheck + WordBitReverseCheck, 7 Word64 lanes via
         # Word64BitOpsCheck, getCurrentCCS# via CcsCheck, + 6 narrow
-        # pdep/pext names via NarrowPdepPextCheck). Old-row hashes keep
+        # pdep/pext names via NarrowPdepPextCheck, + quotRemWord2# via
+        # WordQuotRem2Check). Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
         # golden.
@@ -777,7 +778,8 @@ class SpecGenS2bTests(unittest.TestCase):
                             "bitReverse64#", "pdep64#", "pext64#"}
                          | {"getCurrentCCS#"}
                          | {"pdep8#", "pdep16#", "pdep32#",
-                            "pext8#", "pext16#", "pext32#"})
+                            "pext8#", "pext16#", "pext32#"}
+                         | {"quotRemWord2#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

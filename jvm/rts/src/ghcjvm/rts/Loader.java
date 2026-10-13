@@ -30,9 +30,17 @@ import java.util.Set;
  * generated class that names {@code ghcjvm.rts.Main} could exit the JVM.
  */
 public final class Loader extends ClassLoader {
-  /** The java.lang classes generated code may reference. */
+  /**
+   * The java.lang classes generated code may reference. ArithmeticException
+   * is the established divide-fault carrier (siblings throw it implicitly
+   * via JVM division; the RTS catches it); quotRemWord2# constructs it
+   * explicitly only where no implicit throw is reachable (nonzero divisor
+   * with high word above it). Instantiating it grants no capability beyond
+   * the fault itself. Keep profiles/initial-profile.json in lockstep
+   * (test_the_profile_equals_the_runtime_constants).
+   */
   public static final Set<String> JAVA_ALLOWLIST =
-      Set.of("java/lang/Object", "java/lang/String", "java/lang/Long", "java/lang/Integer", "java/lang/Double", "java/lang/Float", "java/lang/Math");
+      Set.of("java/lang/Object", "java/lang/String", "java/lang/Long", "java/lang/Integer", "java/lang/Double", "java/lang/Float", "java/lang/Math", "java/lang/ArithmeticException");
 
   /** The runtime classes generated code may reference, besides the {@code Con$} shapes. */
   public static final Set<String> RTS_ALLOWLIST = Set.of(

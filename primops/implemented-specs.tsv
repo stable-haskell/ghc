@@ -283,6 +283,7 @@ quotRemInt32#	2	2
 quotRemInt8#	2	2
 quotRemWord#	2	2
 quotRemWord16#	2	2
+quotRemWord2#	3	2
 quotRemWord32#	2	2
 quotRemWord8#	2	2
 quotWord#	2	1

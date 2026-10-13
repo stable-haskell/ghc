@@ -204,7 +204,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 203	WordQuotOp	quotWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> Word#
 204	WordRemOp	remWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> Word#
 205	WordQuotRemOp	quotRemWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	true		CanFail	true	true	[]	Word# -> Word# -> (# Word#, Word# #)
-206	WordQuotRem2Op	quotRemWord2#	GenPrimOp	Word#	["Word#","Word#","Word#"]	["Word#","Word#"]	true		CanFail	false	false	[]	Word# -> Word# -> Word# -> (# Word#, Word# #)
+206	WordQuotRem2Op	quotRemWord2#	GenPrimOp	Word#	["Word#","Word#","Word#"]	["Word#","Word#"]	true		CanFail	false	true	[]	Word# -> Word# -> Word# -> (# Word#, Word# #)
 207	WordAndOp	and#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 208	WordOrOp	or#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#
 209	WordXorOp	xor#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false		NoEffect	false	true	[]	Word# -> Word# -> Word#

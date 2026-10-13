@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "WordQuotRem2Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "wordquotrem2",
+  "java_class": "WordQuotRem2Family",
+  "schema_version": 1
+}

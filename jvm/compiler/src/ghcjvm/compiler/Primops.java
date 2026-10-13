@@ -496,6 +496,7 @@ public final class Primops {
     Map<String, Emitter> floatEmitters = new FloatFamily().emitters();
     Map<String, Emitter> sizedEmitters = new SizedFamily().emitters();
     Map<String, Emitter> wordArithmeticEmitters = new WordArithmeticFamily().emitters();
+    Map<String, Emitter> wordQuotRem2Emitters = new WordQuotRem2Family().emitters();
     // Int#
     binarySpec(intEmitters, "+#", Rep.INT);
     binarySpec(intEmitters, "-#", Rep.INT);
@@ -587,6 +588,8 @@ public final class Primops {
     SPECS.put("addWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "addWordC#")));
     SPECS.put("subWordC#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.INT), need(wordArithmeticEmitters, "subWordC#")));
     SPECS.put("plusWord2#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordArithmeticEmitters, "plusWord2#")));
+    // Goal 0024 wide-Word: double-word unsigned divide (high, low, divisor).
+    SPECS.put("quotRemWord2#", new Spec(3, 2, List.of(Rep.WORD, Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), need(wordQuotRem2Emitters, "quotRemWord2#")));
 
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
     // range-check, and GHC orders Char# unsigned (StgToCmm/Prim.hs: MO_U_Lt,
