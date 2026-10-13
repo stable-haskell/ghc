@@ -85,7 +85,100 @@ public final class FloatFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
       cb.lstore(r[0]);
     });
+    // Bit-exact decode (Goal 0024 FP-decode slice, C1 section (a)): pure
+    // integer decomposition of the raw binary32 bits, verbatim from pinned
+    // StgPrimFloat.c (__decodeFloat_Int 215-257). No FP op, no Math call.
+    // Both results are held on the stack and stored r[0..1] in forward
+    // table order; result slots are never read, and every lload(a[0])
+    // precedes the first lstore, so arg/result aliasing is safe.
+    out.put("decodeFloat_Int#", (cb, a, r) -> {
+      var zero = cb.newLabel();
+      var stores = cb.newLabel();
+      // Zero test on the low 32 bits (input is zero-extended binary32).
+      cb.lload(a[0]);
+      cb.dup2();
+      cb.ldc(0x7FFFFFFFL);
+      cb.land();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(zero);
+      // Nonzero [w]: I = ((w>>>23) & 0xFF) + MY_FMINEXP; M = w & 0x7FFFFF.
+      cb.dup2();
+      cb.bipush(23);
+      cb.lushr();
+      cb.ldc(0xFFL);
+      cb.land();
+      cb.ldc(150L);
+      cb.lsub();
+      swapTop(cb);
+      cb.ldc(0x7FFFFFL);
+      cb.land();
+      // Normal (I != MY_FMINEXP): add the hidden bit; else normalize (<=23).
+      var denorm = cb.newLabel();
+      var join = cb.newLabel();
+      swapTop(cb);
+      cb.dup2();
+      cb.ldc(F_MINEXP);
+      cb.lcmp();
+      cb.ifeq(denorm);
+      swapTop(cb);
+      cb.ldc(F_HIDDEN_BIT);
+      cb.lor();
+      cb.goto_(join);
+      cb.labelBinding(denorm);
+      swapTop(cb);
+      swapTop(cb);
+      cb.lconst_1();
+      cb.ladd();
+      swapTop(cb);
+      var head = cb.newLabel();
+      cb.labelBinding(head);
+      cb.dup2();
+      cb.ldc(F_HIDDEN_BIT);
+      cb.land();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifne(join);
+      cb.iconst_1();
+      cb.lshl();
+      swapTop(cb);
+      cb.lconst_1();
+      cb.lsub();
+      swapTop(cb);
+      cb.goto_(head);
+      cb.labelBinding(join);
+      // Negate the mantissa iff the raw sign bit is set.
+      var pos = cb.newLabel();
+      cb.lload(a[0]);
+      cb.ldc(0x80000000L);
+      cb.land();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(pos);
+      cb.lneg();
+      cb.labelBinding(pos);
+      cb.goto_(stores);
+      // Zero [w]: C writes both outputs (StgPrimFloat.c:228-230): (0, 0).
+      cb.labelBinding(zero);
+      cb.pop2();
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.labelBinding(stores);
+      cb.lstore(r[0]);
+      cb.lstore(r[1]);
+    });
     return Map.copyOf(out);
+  }
+
+  /** MY_FMINEXP (StgPrimFloat.c:36): FLT_MIN_EXP - FLT_MANT_DIG - 1. */
+  private static final long F_MINEXP = -150L;
+  /** FHIGHBIT (StgPrimFloat.c:37). */
+  private static final long F_HIDDEN_BIT = 0x800000L;
+
+  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
+  private static void swapTop(CodeBuilder cb) {
+    cb.dup2_x2();
+    cb.pop2();
   }
 
   /** Math.fma rounds once; negating z for fmsub adds no rounding step. */

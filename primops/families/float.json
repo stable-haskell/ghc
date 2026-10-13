@@ -15,6 +15,11 @@
       "control_effect": false,
       "parks": false
     },
+    "FloatDecode_IntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "FloatDivOp": {
       "codegen_owned": false,
       "control_effect": false,

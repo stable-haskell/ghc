@@ -1,0 +1,437 @@
+{
+  "corpus": "fpdecode-edges-v1",
+  "source": "exact port of pinned StgPrimFloat.c + FPEXACT-001 zero pin",
+  "ops": [
+    {
+      "op": "decodeDouble_2Int#",
+      "internal": "DoubleDecode_2IntOp",
+      "table": 294,
+      "results": [
+        "Int#",
+        "Word#",
+        "Word#",
+        "Int#"
+      ],
+      "cases": [
+        {
+          "name": "plus-zero",
+          "bits": "0x0000000000000000",
+          "sign": 1,
+          "man_high": 0,
+          "man_low": 0,
+          "exp": 0
+        },
+        {
+          "name": "minus-zero",
+          "bits": "0x8000000000000000",
+          "sign": -1,
+          "man_high": 0,
+          "man_low": 0,
+          "exp": 0
+        },
+        {
+          "name": "min-subnormal",
+          "bits": "0x0000000000000001",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -1126
+        },
+        {
+          "name": "max-subnormal",
+          "bits": "0x000FFFFFFFFFFFFF",
+          "sign": 1,
+          "man_high": 2097151,
+          "man_low": 4294967294,
+          "exp": -1075
+        },
+        {
+          "name": "subnormal-many-iters",
+          "bits": "0x0000000000000100",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -1118
+        },
+        {
+          "name": "neg-min-subnormal",
+          "bits": "0x8000000000000001",
+          "sign": -1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -1126
+        },
+        {
+          "name": "min-normal",
+          "bits": "0x0010000000000000",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -1074
+        },
+        {
+          "name": "min-normal-plus-1ulp",
+          "bits": "0x0010000000000001",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 1,
+          "exp": -1074
+        },
+        {
+          "name": "max-subnormal-hidden-boundary",
+          "bits": "0x000FFFFFFFFFFFFF",
+          "sign": 1,
+          "man_high": 2097151,
+          "man_low": 4294967294,
+          "exp": -1075
+        },
+        {
+          "name": "one",
+          "bits": "0x3FF0000000000000",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -52
+        },
+        {
+          "name": "minus-one",
+          "bits": "0xBFF0000000000000",
+          "sign": -1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -52
+        },
+        {
+          "name": "two-and-half",
+          "bits": "0x4004000000000000",
+          "sign": 1,
+          "man_high": 1310720,
+          "man_low": 0,
+          "exp": -51
+        },
+        {
+          "name": "minus-two",
+          "bits": "0xC000000000000000",
+          "sign": -1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": -51
+        },
+        {
+          "name": "max-finite",
+          "bits": "0x7FEFFFFFFFFFFFFF",
+          "sign": 1,
+          "man_high": 2097151,
+          "man_low": 4294967295,
+          "exp": 971
+        },
+        {
+          "name": "plus-infinity",
+          "bits": "0x7FF0000000000000",
+          "sign": 1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": 972
+        },
+        {
+          "name": "minus-infinity",
+          "bits": "0xFFF0000000000000",
+          "sign": -1,
+          "man_high": 1048576,
+          "man_low": 0,
+          "exp": 972
+        },
+        {
+          "name": "nan-canonical",
+          "bits": "0x7FF8000000000000",
+          "sign": 1,
+          "man_high": 1572864,
+          "man_low": 0,
+          "exp": 972
+        },
+        {
+          "name": "nan-payload-plus",
+          "bits": "0x7FF923456789ABCD",
+          "sign": 1,
+          "man_high": 1647429,
+          "man_low": 1737075661,
+          "exp": 972
+        },
+        {
+          "name": "nan-payload-minus",
+          "bits": "0xFFF923456789ABCD",
+          "sign": -1,
+          "man_high": 1647429,
+          "man_low": 1737075661,
+          "exp": 972
+        },
+        {
+          "name": "nan-max-payload-plus",
+          "bits": "0x7FFFFFFFFFFFFFFF",
+          "sign": 1,
+          "man_high": 2097151,
+          "man_low": 4294967295,
+          "exp": 972
+        },
+        {
+          "name": "nan-max-payload-minus",
+          "bits": "0xFFFFFFFFFFFFFFFF",
+          "sign": -1,
+          "man_high": 2097151,
+          "man_low": 4294967295,
+          "exp": 972
+        }
+      ]
+    },
+    {
+      "op": "decodeDouble_Int64#",
+      "internal": "DoubleDecode_Int64Op",
+      "table": 295,
+      "results": [
+        "Int64#",
+        "Int#"
+      ],
+      "cases": [
+        {
+          "name": "plus-zero",
+          "bits": "0x0000000000000000",
+          "mant": 0,
+          "exp": 0
+        },
+        {
+          "name": "minus-zero",
+          "bits": "0x8000000000000000",
+          "mant": 0,
+          "exp": 0
+        },
+        {
+          "name": "min-subnormal",
+          "bits": "0x0000000000000001",
+          "mant": 4503599627370496,
+          "exp": -1126
+        },
+        {
+          "name": "max-subnormal",
+          "bits": "0x000FFFFFFFFFFFFF",
+          "mant": 9007199254740990,
+          "exp": -1075
+        },
+        {
+          "name": "subnormal-many-iters",
+          "bits": "0x0000000000000100",
+          "mant": 4503599627370496,
+          "exp": -1118
+        },
+        {
+          "name": "neg-min-subnormal",
+          "bits": "0x8000000000000001",
+          "mant": -4503599627370496,
+          "exp": -1126
+        },
+        {
+          "name": "min-normal",
+          "bits": "0x0010000000000000",
+          "mant": 4503599627370496,
+          "exp": -1074
+        },
+        {
+          "name": "min-normal-plus-1ulp",
+          "bits": "0x0010000000000001",
+          "mant": 4503599627370497,
+          "exp": -1074
+        },
+        {
+          "name": "one",
+          "bits": "0x3FF0000000000000",
+          "mant": 4503599627370496,
+          "exp": -52
+        },
+        {
+          "name": "minus-one",
+          "bits": "0xBFF0000000000000",
+          "mant": -4503599627370496,
+          "exp": -52
+        },
+        {
+          "name": "two-and-half",
+          "bits": "0x4004000000000000",
+          "mant": 5629499534213120,
+          "exp": -51
+        },
+        {
+          "name": "minus-two",
+          "bits": "0xC000000000000000",
+          "mant": -4503599627370496,
+          "exp": -51
+        },
+        {
+          "name": "max-finite",
+          "bits": "0x7FEFFFFFFFFFFFFF",
+          "mant": 9007199254740991,
+          "exp": 971
+        },
+        {
+          "name": "plus-infinity",
+          "bits": "0x7FF0000000000000",
+          "mant": 4503599627370496,
+          "exp": 972
+        },
+        {
+          "name": "minus-infinity",
+          "bits": "0xFFF0000000000000",
+          "mant": -4503599627370496,
+          "exp": 972
+        },
+        {
+          "name": "nan-canonical",
+          "bits": "0x7FF8000000000000",
+          "mant": 6755399441055744,
+          "exp": 972
+        },
+        {
+          "name": "nan-payload-plus",
+          "bits": "0x7FF923456789ABCD",
+          "mant": 7075655414557645,
+          "exp": 972
+        },
+        {
+          "name": "nan-payload-minus",
+          "bits": "0xFFF923456789ABCD",
+          "mant": -7075655414557645,
+          "exp": 972
+        },
+        {
+          "name": "nan-max-payload-plus",
+          "bits": "0x7FFFFFFFFFFFFFFF",
+          "mant": 9007199254740991,
+          "exp": 972
+        },
+        {
+          "name": "nan-max-payload-minus",
+          "bits": "0xFFFFFFFFFFFFFFFF",
+          "mant": -9007199254740991,
+          "exp": 972
+        }
+      ]
+    },
+    {
+      "op": "decodeFloat_Int#",
+      "internal": "FloatDecode_IntOp",
+      "table": 332,
+      "results": [
+        "Int#",
+        "Int#"
+      ],
+      "cases": [
+        {
+          "name": "plus-zero",
+          "bits": "0x00000000",
+          "mant": 0,
+          "exp": 0
+        },
+        {
+          "name": "minus-zero",
+          "bits": "0x80000000",
+          "mant": 0,
+          "exp": 0
+        },
+        {
+          "name": "min-subnormal",
+          "bits": "0x00000001",
+          "mant": 8388608,
+          "exp": -172
+        },
+        {
+          "name": "max-subnormal",
+          "bits": "0x007FFFFF",
+          "mant": 16777214,
+          "exp": -150
+        },
+        {
+          "name": "subnormal-many-iters",
+          "bits": "0x00000100",
+          "mant": 8388608,
+          "exp": -164
+        },
+        {
+          "name": "neg-min-subnormal",
+          "bits": "0x80000001",
+          "mant": -8388608,
+          "exp": -172
+        },
+        {
+          "name": "min-normal",
+          "bits": "0x00800000",
+          "mant": 8388608,
+          "exp": -149
+        },
+        {
+          "name": "min-normal-plus-1ulp",
+          "bits": "0x00800001",
+          "mant": 8388609,
+          "exp": -149
+        },
+        {
+          "name": "one",
+          "bits": "0x3F800000",
+          "mant": 8388608,
+          "exp": -23
+        },
+        {
+          "name": "minus-one-and-half",
+          "bits": "0xBFC00000",
+          "mant": -12582912,
+          "exp": -23
+        },
+        {
+          "name": "max-finite",
+          "bits": "0x7F7FFFFF",
+          "mant": 16777215,
+          "exp": 104
+        },
+        {
+          "name": "plus-infinity",
+          "bits": "0x7F800000",
+          "mant": 8388608,
+          "exp": 105
+        },
+        {
+          "name": "minus-infinity",
+          "bits": "0xFF800000",
+          "mant": -8388608,
+          "exp": 105
+        },
+        {
+          "name": "nan-canonical",
+          "bits": "0x7FC00000",
+          "mant": 12582912,
+          "exp": 105
+        },
+        {
+          "name": "nan-payload-plus",
+          "bits": "0x7FD23456",
+          "mant": 13775958,
+          "exp": 105
+        },
+        {
+          "name": "nan-payload-minus",
+          "bits": "0xFFD23456",
+          "mant": -13775958,
+          "exp": 105
+        },
+        {
+          "name": "nan-max-payload-plus",
+          "bits": "0x7FFFFFFF",
+          "mant": 16777215,
+          "exp": 105
+        },
+        {
+          "name": "nan-max-payload-minus",
+          "bits": "0xFFFFFFFF",
+          "mant": -16777215,
+          "exp": 105
+        }
+      ]
+    }
+  ]
+}

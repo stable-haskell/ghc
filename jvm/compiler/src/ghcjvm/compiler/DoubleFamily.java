@@ -5,6 +5,7 @@ import static java.lang.constant.ConstantDescs.CD_Double;
 import static java.lang.constant.ConstantDescs.CD_double;
 
 import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -83,7 +84,166 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.d2f();
       EmitterSupport.storeFloat(cb, r[0]);
     });
+    // Bit-exact decodes (Goal 0024 FP-decode slice, C1 section (a)): pure
+    // integer decomposition of the raw binary64 bits, verbatim from pinned
+    // StgPrimFloat.c (__decodeDouble_2Int 139-181, __decodeDouble_Int64
+    // 185-207). No FP op, no Math call. All result values are held on the
+    // stack and stored r[0..n] in forward table order; result slots are
+    // never read, and every lload(a[0]) precedes the first lstore, so
+    // arg/result aliasing is safe by construction.
+    out.put("decodeDouble_2Int#", (cb, a, r) -> {
+      var zero = cb.newLabel();
+      var stores = cb.newLabel();
+      emitDecodeDouble(cb, a[0], zero);
+      // Nonzero [I, M]: unpack to [exp, lo, hi], then push the raw sign.
+      cb.dup2();
+      cb.ldc(0xFFFFFFFFL);
+      cb.land();
+      swapTop(cb);
+      cb.bipush(32);
+      cb.lushr();
+      var neg = cb.newLabel();
+      cb.lload(a[0]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.iflt(neg);
+      cb.lconst_1();
+      cb.goto_(stores);
+      cb.labelBinding(neg);
+      cb.ldc(-1L);
+      cb.goto_(stores);
+      // Zero [bits]: FPEXACT-001 raw sign, (1,0,0,0) / (-1,0,0,0).
+      cb.labelBinding(zero);
+      cb.lconst_0();
+      cb.lcmp();
+      var zneg = cb.newLabel();
+      cb.iflt(zneg);
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.lconst_1();
+      cb.goto_(stores);
+      cb.labelBinding(zneg);
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.ldc(-1L);
+      cb.labelBinding(stores);
+      cb.lstore(r[0]);
+      cb.lstore(r[1]);
+      cb.lstore(r[2]);
+      cb.lstore(r[3]);
+    });
+    out.put("decodeDouble_Int64#", (cb, a, r) -> {
+      var zero = cb.newLabel();
+      var stores = cb.newLabel();
+      emitDecodeDouble(cb, a[0], zero);
+      // Nonzero [I, M]: signed mantissa from the raw sign bit.
+      var neg = cb.newLabel();
+      cb.lload(a[0]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.iflt(neg);
+      cb.goto_(stores);
+      cb.labelBinding(neg);
+      cb.lneg();
+      cb.goto_(stores);
+      // Zero [bits]: explicit (0, 0), never routed through man_sign.
+      cb.labelBinding(zero);
+      cb.pop2();
+      cb.lconst_0();
+      cb.lconst_0();
+      cb.labelBinding(stores);
+      cb.lstore(r[0]);
+      cb.lstore(r[1]);
+    });
     return Map.copyOf(out);
+  }
+
+  /** MY_DMINEXP (StgPrimFloat.c:31): DBL_MIN_EXP - DBL_MANT_DIG - 1. */
+  private static final long D_MINEXP = -1075L;
+  /** DHIGHBIT (StgPrimFloat.c:33) shifted into the packed mantissa lane. */
+  private static final long D_HIDDEN_BIT = 1L << 52;
+
+  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
+  private static void swapTop(CodeBuilder cb) {
+    cb.dup2_x2();
+    cb.pop2();
+  }
+
+  /**
+   * Shared binary64 decomposition (C {@code __decodeDouble_2Int} 154-179, long
+   * domain; packed mantissa {@code M = (man_high<<32)|man_low} bisimulates the
+   * C high/low pair bit-for-bit, including carry across the lane boundary).
+   * Emits the zero test branching to {@code zero} with {@code [bits]} on the
+   * stack; the fallthrough leaves {@code [I, M]} (exponent, mantissa).
+   */
+  private static void emitDecodeDouble(CodeBuilder cb, int arg, Label zero) {
+    cb.lload(arg);
+    cb.dup2();
+    cb.ldc(0x7FFFFFFFFFFFFFFFL);
+    cb.land();
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifeq(zero);
+    // Nonzero [bits]: M = ((high & 0xFFFFF)<<32) | low.
+    cb.dup2();
+    cb.ldc(0xFFFFFFFFL);
+    cb.land();
+    swapTop(cb);
+    cb.bipush(32);
+    cb.lushr();
+    cb.ldc(0xFFFFFL);
+    cb.land();
+    cb.bipush(32);
+    cb.lshl();
+    swapTop(cb);
+    cb.lor();
+    // I = ((high>>>20) & 0x7FF) + MY_DMINEXP.
+    cb.lload(arg);
+    cb.bipush(32);
+    cb.lushr();
+    cb.bipush(20);
+    cb.lushr();
+    cb.ldc(0x7FFL);
+    cb.land();
+    cb.ldc(1075L);
+    cb.lsub();
+    swapTop(cb);
+    // Normal (I != MY_DMINEXP): add the hidden bit; else normalize (<=52).
+    var denorm = cb.newLabel();
+    var join = cb.newLabel();
+    swapTop(cb);
+    cb.dup2();
+    cb.ldc(D_MINEXP);
+    cb.lcmp();
+    cb.ifeq(denorm);
+    swapTop(cb);
+    cb.ldc(D_HIDDEN_BIT);
+    cb.lor();
+    cb.goto_(join);
+    cb.labelBinding(denorm);
+    swapTop(cb);
+    swapTop(cb);
+    cb.lconst_1();
+    cb.ladd();
+    swapTop(cb);
+    var head = cb.newLabel();
+    cb.labelBinding(head);
+    cb.dup2();
+    cb.ldc(D_HIDDEN_BIT);
+    cb.land();
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifne(join);
+    cb.iconst_1();
+    cb.lshl();
+    swapTop(cb);
+    cb.lconst_1();
+    cb.lsub();
+    swapTop(cb);
+    cb.goto_(head);
+    cb.labelBinding(join);
   }
 
   /** The pinned GHC scalar fallback likewise implements fmsub as fma(x,y,-z). */
