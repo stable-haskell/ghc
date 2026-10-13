@@ -28,7 +28,9 @@ andWord32#
 andWord8#
 atomicModifyMutVar2#
 atomicModifyMutVar_#
+atomicReadIntArray#
 atomicSwapMutVar#
+atomicWriteIntArray#
 atomically#
 bitReverse#
 bitReverse16#
@@ -41,6 +43,9 @@ byteSwap16#
 byteSwap32#
 byteSwap64#
 casArray#
+casInt32Array#
+casInt64Array#
+casIntArray#
 casMutVar#
 casSmallArray#
 castDoubleToWord64#
@@ -97,6 +102,11 @@ eqWord64#
 eqWord8#
 fabsDouble#
 fabsFloat#
+fetchAddIntArray#
+fetchAndIntArray#
+fetchOrIntArray#
+fetchSubIntArray#
+fetchXorIntArray#
 finalizeWeak#
 float2Double#
 float2Int#

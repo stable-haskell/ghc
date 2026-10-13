@@ -801,6 +801,11 @@ public final class Primops {
     // BULK setAddrRange# (Goal 0024 B1, F-N1-narrow): NATIVE-only range
     // fill over Addr.setRange(JJ)V; fail-closed bounds, no fence.
     registerBulkFamily();
+    // BYTEARRAYATOMIC ten word/32/64 atomics (Goal 0024, ADR 0022 D4):
+    // MutableByteArray# element-indexed lanes over the frozen A1
+    // ByteArrayOps entries (single-witness CAS, volatile R/W, fetch
+    // add/sub/and/or/xor). Ordinary emitters, no handlers.
+    registerByteArrayAtomicFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1932,5 +1937,45 @@ public final class Primops {
     SPECS.put("setAddrRange#", new Spec(4, 1,
         List.of(Rep.ADDR, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
         need(e, "setAddrRange#")));
+  }
+
+  /**
+   * Goal 0024 bytearray-atomic: ten MutableByteArray# atomics (ADR 0022
+   * D4). Element-indexed lanes; results carry the witness. Ordinary
+   * emitters on {@code ByteArrayAtomicFamily} (no handlers, no control
+   * effects, no parks).
+   */
+  private static void registerByteArrayAtomicFamily() {
+    Map<String, Emitter> e = new ByteArrayAtomicFamily().emitters();
+    SPECS.put("atomicReadIntArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "atomicReadIntArray#")));
+    SPECS.put("atomicWriteIntArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "atomicWriteIntArray#")));
+    SPECS.put("casIntArray#", new Spec(5, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "casIntArray#")));
+    SPECS.put("casInt32Array#", new Spec(5, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.INT32, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT32), need(e, "casInt32Array#")));
+    SPECS.put("casInt64Array#", new Spec(5, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.INT64, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT64), need(e, "casInt64Array#")));
+    SPECS.put("fetchAddIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "fetchAddIntArray#")));
+    SPECS.put("fetchSubIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "fetchSubIntArray#")));
+    SPECS.put("fetchAndIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "fetchAndIntArray#")));
+    SPECS.put("fetchOrIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "fetchOrIntArray#")));
+    SPECS.put("fetchXorIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT), need(e, "fetchXorIntArray#")));
   }
 }

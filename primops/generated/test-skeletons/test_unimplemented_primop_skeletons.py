@@ -67,19 +67,9 @@ UNIMPLEMENTED = [
     "copyAddrToByteArray#",
     "copyAddrToAddr#",
     "copyAddrToAddrNonOverlapping#",
-    "atomicReadIntArray#",
-    "atomicWriteIntArray#",
-    "casIntArray#",
     "casInt8Array#",
     "casInt16Array#",
-    "casInt32Array#",
-    "casInt64Array#",
-    "fetchAddIntArray#",
-    "fetchSubIntArray#",
-    "fetchAndIntArray#",
     "fetchNandIntArray#",
-    "fetchOrIntArray#",
-    "fetchXorIntArray#",
     "addr2Int#",
     "int2Addr#",
     "indexWideCharOffAddr#",
@@ -248,7 +238,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 231)
+        self.assertEqual(len(UNIMPLEMENTED), 221)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -580,24 +570,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_atomicReadIntArray_(self) -> None:
-        self.fail(
-            'primop atomicReadIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicWriteIntArray_(self) -> None:
-        self.fail(
-            'primop atomicWriteIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_casIntArray_(self) -> None:
-        self.fail(
-            'primop casIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_casInt8Array_(self) -> None:
         self.fail(
             'primop casInt8Array# still lacks differential evidence; '
@@ -610,51 +582,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_casInt32Array_(self) -> None:
-        self.fail(
-            'primop casInt32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_casInt64Array_(self) -> None:
-        self.fail(
-            'primop casInt64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchAddIntArray_(self) -> None:
-        self.fail(
-            'primop fetchAddIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchSubIntArray_(self) -> None:
-        self.fail(
-            'primop fetchSubIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchAndIntArray_(self) -> None:
-        self.fail(
-            'primop fetchAndIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_fetchNandIntArray_(self) -> None:
         self.fail(
             'primop fetchNandIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchOrIntArray_(self) -> None:
-        self.fail(
-            'primop fetchOrIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchXorIntArray_(self) -> None:
-        self.fail(
-            'primop fetchXorIntArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 534. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 544. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -498,19 +498,19 @@ Rows: 765. Implemented: 534. CanFail: 112. can_fail_warning: 190. Target-defined
 | 489 | `copyAddrToAddrNonOverlapping#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 490 | `setByteArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 491 | `setAddrRange#` | `Addr#, Int#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 493 | `atomicWriteIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 494 | `casIntArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 493 | `atomicWriteIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 494 | `casIntArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 495 | `casInt8Array#` | `MutableByteArray# s, Int#, Int8#, Int8#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 496 | `casInt16Array#` | `MutableByteArray# s, Int#, Int16#, Int16#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 497 | `casInt32Array#` | `MutableByteArray# s, Int#, Int32#, Int32#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 498 | `casInt64Array#` | `MutableByteArray# s, Int#, Int64#, Int64#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 499 | `fetchAddIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 500 | `fetchSubIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 501 | `fetchAndIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 497 | `casInt32Array#` | `MutableByteArray# s, Int#, Int32#, Int32#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 498 | `casInt64Array#` | `MutableByteArray# s, Int#, Int64#, Int64#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 499 | `fetchAddIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 500 | `fetchSubIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 501 | `fetchAndIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 502 | `fetchNandIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 503 | `fetchOrIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 504 | `fetchXorIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 503 | `fetchOrIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 504 | `fetchXorIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 505 | `plusAddr#` | `Addr#, Int#` | `Addr#` | N | — | NoEffect | N | Y | Addr# |
 | 506 | `minusAddr#` | `Addr#, Addr#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
 | 507 | `remAddr#` | `Addr#, Int#` | `Int#` | N | — | NoEffect | N | Y | Addr# |
