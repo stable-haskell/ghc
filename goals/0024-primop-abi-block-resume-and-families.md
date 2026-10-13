@@ -1826,4 +1826,15 @@ independently rebuilt and re-run in this tree. Red verified by author
 standalone probe (w1 DEAD/key=null, w2 LIVE, deaths=0) + in-suite
 FAIL->ok. Libdw/KeepAlive not repeated (inputs unchanged per Root).
 Next: coordinator provenance-bound exemption implementation.
+Five weak Specs/dispatch WIRED (WeakFamily + Specs + BoxedRep admission
++ WeakResume + Loader + table 459->464; evidence in commit 7072c833).
+Hello relink past weak (same 205 docs, /tmp/weak-hello-compile/):
+compile exit 0, link exit 3 with the weak cascade GONE — first refusal
+is now `primop atomicModifyMutVar2# is not supported` in
+GHC.Internal.ForeignPtr.$winsertCFinalizer (all 37 weak sites admit/
+codegen/link; zero weak rows in the 856-refusal survey). Run skipped
+(link red on the new family). atomicModifyMutVar2# is an independent
+concurrency slice (CAS/retry, needs its own JMM-reviewed slice per
+rule 7): exact next blocker, not implemented here. Link gates serially;
+further blockers may follow. No bounce qualification claimed.
 UNCHANGED: criteria, oracles. No push.
