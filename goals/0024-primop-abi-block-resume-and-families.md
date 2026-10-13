@@ -1972,4 +1972,11 @@ wrapper diff identical both levels (OUTROOTs /tmp/widemul-diff-own,
 Link check needs unary entry (WideMulEntry added); -O0 keeps
 ghc-internal dictionaries that -O1 folds (maxBound finding, unboxed
 literals used; startup-hello scope). Reg manifest widemul.json proven.
+SHRINK integrated (1 op, 480->481): author delta + coordinator Spec/regen;
+ArraySizeCheck 316 cases incl registered gate; check_primops PASS; s2b
+9/9; vendor ShrinkSmallMutableArrayOp_Char + HsArray.shrink contract
+verified (newSize <= oldSize, grow/negative IOOBE); entry arms extended
+53-58, 59/59 == corpus; JVM O0==O1==native a71eae3446f6b372, all-8
+survival both levels (OUTROOTs /tmp/arrsize-diff-own /tmp/arrsize-jvm-own;
+validate + sandbox owed environmentally). Corpus shrink arm complete.
 UNCHANGED: criteria, oracles. No push.
