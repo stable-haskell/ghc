@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import static java.lang.constant.ConstantDescs.CD_Double;
 import static java.lang.constant.ConstantDescs.CD_float;
 
 import java.lang.classfile.CodeBuilder;
@@ -32,7 +33,7 @@ public final class FloatFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    // Float#. NaN compares false except under /=. sqrtFloat# is not lowered.
+    // Float#. NaN compares false except under /=.
     out.put("plusFloat#", EmitterSupport.floatBinary(CodeBuilder::fadd));
     out.put("minusFloat#", EmitterSupport.floatBinary(CodeBuilder::fsub));
     out.put("timesFloat#", EmitterSupport.floatBinary(CodeBuilder::fmul));
@@ -58,6 +59,32 @@ public final class FloatFamily implements PrimopFamilySpi {
     }));
     out.put("castFloatToWord32#", EmitterSupport.unary(cb -> {}));
     out.put("castWord32ToFloat#", EmitterSupport.unary(cb -> {}));
+    // Double-intermediate sqrt via f2d/Math.sqrt/d2f. A C sweep was reported
+    // over 2139095040 non-negative finite patterns incl +0 with zero observed
+    // divergences; no retained run exit/stdout/timing/immutable-cc/FPCR record
+    // exists, so no universal sqrtf/FSQRT/sqrtss equivalence is claimed here.
+    out.put("sqrtFloat#", (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      cb.f2d();
+      cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
+      cb.d2f();
+      EmitterSupport.storeFloat(cb, r[0]);
+    });
+    // JVM f2l: NaN to zero, out of range saturates. Native float2Int# is
+    // undefined there (x86 yields integer-indefinite); ARM64 saturates like
+    // f2l. The defined finite domain [-2^63,2^63) truncates toward zero.
+    out.put("float2Int#", (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      cb.f2l();
+      cb.lstore(r[0]);
+    });
+    // Widening is exact: every binary32 value is representable in binary64.
+    out.put("float2Double#", (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      cb.f2d();
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
     return Map.copyOf(out);
   }
 

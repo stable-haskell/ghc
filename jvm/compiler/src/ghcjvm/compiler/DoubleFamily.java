@@ -75,6 +75,14 @@ public final class DoubleFamily implements PrimopFamilySpi {
     }));
     out.put("castDoubleToWord64#", EmitterSupport.unary(cb -> {}));
     out.put("castWord64ToDouble#", EmitterSupport.unary(cb -> {}));
+    // Narrowing rounds to nearest, ties to even (JVM d2f), matching native
+    // cvtsd2ss/FCVT on the measured ties, subnormal and overflow edges.
+    out.put("double2Float#", (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.d2f();
+      EmitterSupport.storeFloat(cb, r[0]);
+    });
     return Map.copyOf(out);
   }
 

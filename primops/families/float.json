@@ -85,7 +85,22 @@
       "control_effect": false,
       "parks": false
     },
+    "FloatSqrtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "FloatSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatToDoubleOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatToIntOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

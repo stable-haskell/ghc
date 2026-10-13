@@ -95,6 +95,11 @@
       "control_effect": false,
       "parks": false
     },
+    "DoubleToFloatOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "DoubleToIntOp": {
       "codegen_owned": false,
       "control_effect": false,
