@@ -7,12 +7,14 @@
 -- pinned-native differential reference.
 --
 -- 'captureNested' nests two NOINLINE continuations ('mid' over 'leaf') and
--- invokes @stg_cloneMyStackzh@ (unit @ghc-internal@) at the leaf, wrapping
--- the unlifted snapshot exactly like the pinned Backtrace consumer: the
--- @StackSnapshot#@ reference in the lifted 'StackSnapshot' constructor, then
--- 'Just'. The primcall site in this module's JSTG is the FE-shape record
--- for coordinator Admission/Codegen wiring; JVM differential execution
--- follows that wiring and is explicitly not claimed here.
+-- invokes @stg_cloneMyStackzh@ at the leaf, wrapping the unlifted snapshot
+-- exactly like the pinned Backtrace consumer: the @StackSnapshot#@
+-- reference in the lifted 'StackSnapshot' constructor, then 'Just'.
+-- Correction (review 3f6c5aa5): this home-module @foreign import prim@
+-- produces unit @main@ in JSTG, not @ghc-internal@, so this site is
+-- intentionally OUTSIDE the exact admission (see the CloneBadUnit
+-- fixture). Native source/FE reference only; JVM differential execution
+-- follows the ghc-internal wiring and is explicitly not claimed here.
 module CloneStackSlice (captureNested, depthTag) where
 
 import GHC.Exts (Int (I#), Int#, RealWorld, StackSnapshot#, State#, (+#))
