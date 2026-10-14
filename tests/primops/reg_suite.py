@@ -207,6 +207,9 @@ def load_case(path: Path) -> dict:
                 raise ManifestError(f"{path.name}:{name}: main must be a basename of sources")
         if kind in ("native", "febuild") and not leg.get("heavy"):
             raise ManifestError(f"{path.name}:{name}: native/febuild legs must declare heavy=true")
+        if "native_access" in leg and type(leg["native_access"]) is not bool:
+            raise ManifestError(f"{path.name}:{name}: native_access must be exactly true|false "
+                                f"(got {leg['native_access']!r}); absent|false denies")
         if kind in ("native", "febuild") and int(leg.get("timeout", HEAVY_TIMEOUT)) > HEAVY_TIMEOUT:
             raise ManifestError(f"{path.name}:{name}: heavy timeout exceeds {HEAVY_TIMEOUT}s cap")
         if kind == "haskell-diff":
@@ -331,6 +334,8 @@ class Runner:
 
     # -- legs -----------------------------------------------------------
     def leg_java(self, case: dict, leg: dict, casedir: Path, ctx: dict[str, str]) -> dict:
+        if leg.get("heavy") and not self.permit_heavy:
+            return self.skip(leg, "heavy leg; rerun with --permit-heavy under a slot grant")
         mods = leg.get("modules", case.get("modules", []))
         self.ensure_modules(mods)
         cp = self.classpath(mods)

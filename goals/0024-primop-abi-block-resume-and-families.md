@@ -3284,6 +3284,16 @@ haskell-diff kind would fail by design). No eventlog qualification
 claimed. Root granted sandboxed --case etctrace-haskell interval;
 broader batch check (NativeMath/minmax/trace) after minmax lands.
 
+Runner hardening COMMITTED (Root read-only repro): native_access
+schema now exact-bool in load_case ("false"/1/null rejected;
+absent/false deny, true grants); heavy java legs skip without
+--permit-heavy (only the 4 new diff legs declare it); 7 schema
+probes green; both cases re-signalled 6/6 + 5/5; no-permit run is
+direct-pass + 5 skips, zero fails. Cases honestly
+wired-unproven until sandboxed acceptance. Artifact naming
+verified from runner ({case_dir}/*.program.jar +
+*.native.out resolved in passing runs).
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
