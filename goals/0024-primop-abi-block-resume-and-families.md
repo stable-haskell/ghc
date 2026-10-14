@@ -3716,3 +3716,15 @@ FFI-A relay: direct send to the running lane is mechanically
 impossible (subagent_send rejected invalid_input; no peer
 session); correction ships as a bounded post-delivery delta
 (campaign pattern); FD/errno/locale/poll/tty rows proceed.
+
+HELLO205 RELINK2 (Muse Q1; OUTROOT /tmp/h205-relink2; post-SPC
+b7aae7b3): same 205 docs compile exit 0 (5.2MB jar), refusals
+463->457, delta exactly the 6 SPC OffAddr read/write admissions
+(Storable $fStorableStablePtr1-4 + read/writeStablePtrOffPtr1),
+zero new refusals. Link RC=3 at the same first refusal
+(localeEncodingName/foreign localeEncoding). Reachable frontier
+unchanged: myThreadId# x1 + 22 foreign (Root schedule; FFI-A/B
+lane deliveries recovered from retained worktrees, review
+queued). Committed test_stableptrcell_exec sandboxed-launch leg
+awaits the host route: python3
+tests/primops/test_stableptrcell_exec.py -v.
