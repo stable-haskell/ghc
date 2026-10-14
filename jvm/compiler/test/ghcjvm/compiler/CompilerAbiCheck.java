@@ -135,6 +135,7 @@ public final class CompilerAbiCheck {
     h1ExprWrite();
     md5Foreign();
     libdwDisabled();
+    ipeForeign();
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
@@ -2562,6 +2563,41 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * IPE foreign allowlist (Goal 0024, IPE-META-001): the exact {@code
+   * lookupIPE} {@code ccall safe} op admits and lowers to {@code
+   * IpeOps.lookup}; every other conv/safety/arity/label/rep/target stays
+   * refused with the operation recorded in the manifest.
+   */
+  private static void ipeForeign() {
+    try {
+      Map<String, byte[]> jarFiles = compileJar(ipeFixture("IpeForeignOk.jstg.json"), "ipe-ok-");
+      String manifest = new String(jarFiles.get("hs/main/IpeForeignOk.link.json"), StandardCharsets.UTF_8);
+      check("IPE: ok manifest has no foreign refusal", !manifest.contains("foreign operation"), manifest);
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check("IPE: generated code names IpeOps", text.contains("ghcjvm/rts/IpeOps"), "");
+      check("IPE: lookup descriptor emitted", text.contains("(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)Z"), "");
+      Info entry = new Linker(jarFiles).link("IpeForeignOk", "entry", 1, List.of("int"), List.of("int"));
+      check("IPE: ok links", entry != null, "");
+    } catch (Throwable t) {
+      check("IPE: allowlisted call", false, t.toString());
+    }
+    refuseLink("IpeForeignCapi.jstg.json", "IpeForeignCapi", "foreign operation lookupIPE", "IPE: capi conv");
+    refuseLink("IpeForeignUnsafe.jstg.json", "IpeForeignUnsafe", "foreign operation lookupIPE", "IPE: unsafe");
+    refuseLink("IpeForeignArity.jstg.json", "IpeForeignArity", "foreign operation lookupIPE", "IPE: arity");
+    refuseLink("IpeForeignLabel.jstg.json", "IpeForeignLabel", "foreign operation lookupIPEBogus", "IPE: label");
+    refuseLink("IpeForeignLane.jstg.json", "IpeForeignLane", "foreign operation lookupIPE", "IPE: addr lane");
+    refuseLink("IpeForeignDynamic.jstg.json", "IpeForeignDynamic", "foreign operation <dynamic>", "IPE: dynamic target");
+    refuseLink("IpeForeignNonFunction.jstg.json", "IpeForeignNonFunction", "foreign operation lookupIPE", "IPE: non-function");
+    refuseLink("IpeForeignResult.jstg.json", "IpeForeignResult", "foreign operation lookupIPE", "IPE: non-word8 result");
+  }
+
+  /**
    * No-libdw disabled-profile allowlist v5 (Goal 0024): the four {@code
    * ccall unsafe} call shapes admit and lower to {@code LibdwDisabled},
    * and the two function-label literals admit as token addresses; any
@@ -3770,6 +3806,15 @@ public final class CompilerAbiCheck {
     return Files.isRegularFile(alt) ? alt : null;
   }
 
+  private static Path ipeFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/ipe-foreign/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/ipe-foreign/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
   private static Path libdwFixture(String name) {
     Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/libdw-disabled/" + name);
     if (Files.isRegularFile(src)) {
@@ -3789,6 +3834,10 @@ public final class CompilerAbiCheck {
       return p;
     }
     p = libdwFixture(name);
+    if (p != null) {
+      return p;
+    }
+    p = ipeFixture(name);
     if (p != null) {
       return p;
     }

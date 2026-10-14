@@ -97,7 +97,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/NativeMath",
       "ghcjvm/rts/OffAddrPointerOps",
       "ghcjvm/rts/ByteArrayPointerOps",
-      "ghcjvm/rts/NarrowAddrCasOps");
+      "ghcjvm/rts/NarrowAddrCasOps",
+      "ghcjvm/rts/IpeOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

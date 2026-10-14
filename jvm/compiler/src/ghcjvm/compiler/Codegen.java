@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
@@ -110,6 +111,8 @@ final class Codegen {
   static final MethodTypeDesc MT_LIBDW_LOOKUP =
       MethodTypeDesc.of(CD_int, CD_Object, CD_Object, CD_Object);
   static final MethodTypeDesc MT_LIBDW_ADDR = MethodTypeDesc.of(CD_ADDR);
+  static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
+  static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3857,9 +3860,49 @@ final class Codegen {
         || Admission.LIBDW_GET_BACKTRACE_LABEL.equals(label)
         || Admission.LIBDW_LOOKUP_LOCATION_LABEL.equals(label)) {
       emitLibdw(op, k, m);
+    } else if (Admission.IPE_LABEL.equals(label)) {
+      emitIpe(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
+  }
+
+  /**
+   * IPE-META-001 row: checked ADDR lanes into {@code IpeOps.lookup}, WORD8
+   * result on a long lane (boolean 0/1 needs no masking). Admission has
+   * already refused every other shape; the guards below stay as backstops.
+   */
+  private void emitIpe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.IPE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.WORD8).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(2);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    Val key = argVal(op.args().get(0), m);
+    Val out = argVal(op.args().get(1), m);
+    if (!key.ref() || !out.ref()) {
+      throw new Failure(label + " address lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(key, cb);
+    cb.checkcast(CD_ADDR);
+    load(out, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_IPE, "lookup", MT_IPE_LOOKUP);
+    Local result = m.alloc(false);
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /** The three MD5 rows: checked lanes into FingerprintMd5, void deliver. */

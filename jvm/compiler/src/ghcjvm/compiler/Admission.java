@@ -101,6 +101,15 @@ public final class Admission {
   static final String LIBDW_BACKTRACE_FREE_LABEL = "backtraceFree";
 
   /**
+   * IPE-META-001 metadata row: the exact {@code foreign ccall safe static}
+   * function shape {@code lookupIPE(addr, addr, void#) -> word8} observed
+   * in pinned Hello JSTG ({@code $wlookupIPE}). Target-defined registry
+   * provenance (never native info-table bytes); every other conv/safety/
+   * target/label/arity/rep stays refused.
+   */
+  static final String IPE_LABEL = "lookupIPE";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -594,7 +603,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -886,6 +895,31 @@ public final class Admission {
     }
 
     /**
+     * IPE-META-001 row: exact {@code foreign ccall safe static}
+     * {@code lookupIPE} with two ADDR lanes plus the VOID token and a
+     * WORD8 result. The only admitted IPE surface; primcall spellings,
+     * other labels, arities, and reps stay refused.
+     */
+    boolean ipeForeign(OpE op) {
+      Op o = op.op();
+      if (!IPE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.WORD8).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * ADR 0015 v5 no-libdw rows: exact ccall-unsafe-static function shapes,
      * lanes checked. Take/clear take the VOID token only; getBacktrace adds
      * one ADDR session; lookupLocation adds session, location buffer, and pc.
@@ -949,9 +983,11 @@ public final class Admission {
      * f0035d50; pinned foreign import prim signatures). Every label is
      * k=primcall/unit=ghc-internal with exact actual counts, exact
      * actual reps (UNLIFTED snapshot, WORD offset), and exact ORDERED
-     * result vectors (WORD != INT, WORD32 != WORD). aToWordzh and
-     * lookupIPE stay refused (held: no native-bits fiction, no IPE
-     * registry). The 4 absent BCO/RET_FUN getters admit here and lower
+     * result vectors (WORD != INT, WORD32 != WORD). aToWordzh stays
+     * refused (held: no native-bits fiction); the primcall spelling of
+     * lookupIPE stays refused while the foreign ccall form admits via
+     * ipeForeign (IPE-META-001, target-defined registry provenance).
+     * The 4 absent BCO/RET_FUN getters admit here and lower
      * to explicit checked never-emit faults in Codegen (no aliasing).
      */
     boolean stackDecodePrimcall(OpE op) {

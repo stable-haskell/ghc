@@ -1353,6 +1353,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # refusals), admitted through ordinary primop admission
         # (ByteArrayPointerFamily emitters + EmitCheck/Runtime checks),
         # never through this golden. Exact explicit allowlist.
+        # IPE accounting: the nine ipe-foreign docs (1 positive + 8
+        # refusals), admitted through the dedicated foreign/label path
+        # (Admission.ipeForeign + Codegen.emitIpe + CompilerAbiCheck IPE
+        # rows + IpeCheck), never through this golden. Exact explicit
+        # allowlist — any tenth new doc still fails.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1438,7 +1443,16 @@ class SpecGenS2bTests(unittest.TestCase):
             "bytearraypointer/BapRefuseArity.jstg.json",
             "bytearraypointer/BapRefuseLane.jstg.json",
             "bytearraypointer/BapRefuseResult.jstg.json",
-            "bytearraypointer/BapRefuseState.jstg.json"})
+            "bytearraypointer/BapRefuseState.jstg.json",
+            "ipe-foreign/IpeForeignArity.jstg.json",
+            "ipe-foreign/IpeForeignCapi.jstg.json",
+            "ipe-foreign/IpeForeignDynamic.jstg.json",
+            "ipe-foreign/IpeForeignLabel.jstg.json",
+            "ipe-foreign/IpeForeignLane.jstg.json",
+            "ipe-foreign/IpeForeignNonFunction.jstg.json",
+            "ipe-foreign/IpeForeignOk.jstg.json",
+            "ipe-foreign/IpeForeignResult.jstg.json",
+            "ipe-foreign/IpeForeignUnsafe.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
