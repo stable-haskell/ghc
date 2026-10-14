@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 688. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 945. Implemented: 868. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -772,3 +772,183 @@ Rows: 765. Implemented: 688. CanFail: 112. can_fail_warning: 190. Target-defined
 | 763 | `prefetchMutableByteArray0#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
 | 764 | `prefetchAddr0#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
 | 765 | `prefetchValue0#` | `a, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Prefetch |
+| 766 | `indexInt8X16Array#` | `ByteArray#, Int#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 767 | `readInt8X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 768 | `writeInt8X16Array#` | `MutableByteArray# s, Int#, Int8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 769 | `indexInt8ArrayAsInt8X16#` | `ByteArray#, Int#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 770 | `readInt8ArrayAsInt8X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 771 | `writeInt8ArrayAsInt8X16#` | `MutableByteArray# s, Int#, Int8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 772 | `indexInt16X8Array#` | `ByteArray#, Int#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 773 | `readInt16X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 774 | `writeInt16X8Array#` | `MutableByteArray# s, Int#, Int16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 775 | `indexInt16ArrayAsInt16X8#` | `ByteArray#, Int#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 776 | `readInt16ArrayAsInt16X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 777 | `writeInt16ArrayAsInt16X8#` | `MutableByteArray# s, Int#, Int16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 778 | `indexInt32X4Array#` | `ByteArray#, Int#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 779 | `readInt32X4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 780 | `writeInt32X4Array#` | `MutableByteArray# s, Int#, Int32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 781 | `indexInt32ArrayAsInt32X4#` | `ByteArray#, Int#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 782 | `readInt32ArrayAsInt32X4#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 783 | `writeInt32ArrayAsInt32X4#` | `MutableByteArray# s, Int#, Int32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 784 | `indexInt64X2Array#` | `ByteArray#, Int#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 785 | `readInt64X2Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 786 | `writeInt64X2Array#` | `MutableByteArray# s, Int#, Int64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 787 | `indexInt64ArrayAsInt64X2#` | `ByteArray#, Int#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 788 | `readInt64ArrayAsInt64X2#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 789 | `writeInt64ArrayAsInt64X2#` | `MutableByteArray# s, Int#, Int64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 790 | `indexInt8X32Array#` | `ByteArray#, Int#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 791 | `readInt8X32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 792 | `writeInt8X32Array#` | `MutableByteArray# s, Int#, Int8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 793 | `indexInt8ArrayAsInt8X32#` | `ByteArray#, Int#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 794 | `readInt8ArrayAsInt8X32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 795 | `writeInt8ArrayAsInt8X32#` | `MutableByteArray# s, Int#, Int8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 796 | `indexInt16X16Array#` | `ByteArray#, Int#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 797 | `readInt16X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 798 | `writeInt16X16Array#` | `MutableByteArray# s, Int#, Int16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 799 | `indexInt16ArrayAsInt16X16#` | `ByteArray#, Int#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 800 | `readInt16ArrayAsInt16X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 801 | `writeInt16ArrayAsInt16X16#` | `MutableByteArray# s, Int#, Int16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 802 | `indexInt32X8Array#` | `ByteArray#, Int#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 803 | `readInt32X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 804 | `writeInt32X8Array#` | `MutableByteArray# s, Int#, Int32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 805 | `indexInt32ArrayAsInt32X8#` | `ByteArray#, Int#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 806 | `readInt32ArrayAsInt32X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 807 | `writeInt32ArrayAsInt32X8#` | `MutableByteArray# s, Int#, Int32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 808 | `indexInt64X4Array#` | `ByteArray#, Int#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 809 | `readInt64X4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 810 | `writeInt64X4Array#` | `MutableByteArray# s, Int#, Int64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 811 | `indexInt64ArrayAsInt64X4#` | `ByteArray#, Int#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 812 | `readInt64ArrayAsInt64X4#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 813 | `writeInt64ArrayAsInt64X4#` | `MutableByteArray# s, Int#, Int64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 814 | `indexInt8X64Array#` | `ByteArray#, Int#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 815 | `readInt8X64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 816 | `writeInt8X64Array#` | `MutableByteArray# s, Int#, Int8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 817 | `indexInt8ArrayAsInt8X64#` | `ByteArray#, Int#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 818 | `readInt8ArrayAsInt8X64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 819 | `writeInt8ArrayAsInt8X64#` | `MutableByteArray# s, Int#, Int8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 820 | `indexInt16X32Array#` | `ByteArray#, Int#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 821 | `readInt16X32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 822 | `writeInt16X32Array#` | `MutableByteArray# s, Int#, Int16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 823 | `indexInt16ArrayAsInt16X32#` | `ByteArray#, Int#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 824 | `readInt16ArrayAsInt16X32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 825 | `writeInt16ArrayAsInt16X32#` | `MutableByteArray# s, Int#, Int16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 826 | `indexInt32X16Array#` | `ByteArray#, Int#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 827 | `readInt32X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 828 | `writeInt32X16Array#` | `MutableByteArray# s, Int#, Int32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 829 | `indexInt32ArrayAsInt32X16#` | `ByteArray#, Int#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 830 | `readInt32ArrayAsInt32X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 831 | `writeInt32ArrayAsInt32X16#` | `MutableByteArray# s, Int#, Int32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 832 | `indexInt64X8Array#` | `ByteArray#, Int#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 833 | `readInt64X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 834 | `writeInt64X8Array#` | `MutableByteArray# s, Int#, Int64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 835 | `indexInt64ArrayAsInt64X8#` | `ByteArray#, Int#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 836 | `readInt64ArrayAsInt64X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 837 | `writeInt64ArrayAsInt64X8#` | `MutableByteArray# s, Int#, Int64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 838 | `indexWord8X16Array#` | `ByteArray#, Int#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 839 | `readWord8X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 840 | `writeWord8X16Array#` | `MutableByteArray# s, Int#, Word8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 841 | `indexWord8ArrayAsWord8X16#` | `ByteArray#, Int#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 842 | `readWord8ArrayAsWord8X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 843 | `writeWord8ArrayAsWord8X16#` | `MutableByteArray# s, Int#, Word8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 844 | `indexWord16X8Array#` | `ByteArray#, Int#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 845 | `readWord16X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 846 | `writeWord16X8Array#` | `MutableByteArray# s, Int#, Word16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 847 | `indexWord16ArrayAsWord16X8#` | `ByteArray#, Int#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 848 | `readWord16ArrayAsWord16X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 849 | `writeWord16ArrayAsWord16X8#` | `MutableByteArray# s, Int#, Word16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 850 | `indexWord32X4Array#` | `ByteArray#, Int#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 851 | `readWord32X4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 852 | `writeWord32X4Array#` | `MutableByteArray# s, Int#, Word32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 853 | `indexWord32ArrayAsWord32X4#` | `ByteArray#, Int#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 854 | `readWord32ArrayAsWord32X4#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 855 | `writeWord32ArrayAsWord32X4#` | `MutableByteArray# s, Int#, Word32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 856 | `indexWord64X2Array#` | `ByteArray#, Int#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 857 | `readWord64X2Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 858 | `writeWord64X2Array#` | `MutableByteArray# s, Int#, Word64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 859 | `indexWord64ArrayAsWord64X2#` | `ByteArray#, Int#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 860 | `readWord64ArrayAsWord64X2#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 861 | `writeWord64ArrayAsWord64X2#` | `MutableByteArray# s, Int#, Word64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 862 | `indexWord8X32Array#` | `ByteArray#, Int#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 863 | `readWord8X32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 864 | `writeWord8X32Array#` | `MutableByteArray# s, Int#, Word8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 865 | `indexWord8ArrayAsWord8X32#` | `ByteArray#, Int#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 866 | `readWord8ArrayAsWord8X32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 867 | `writeWord8ArrayAsWord8X32#` | `MutableByteArray# s, Int#, Word8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 868 | `indexWord16X16Array#` | `ByteArray#, Int#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 869 | `readWord16X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 870 | `writeWord16X16Array#` | `MutableByteArray# s, Int#, Word16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 871 | `indexWord16ArrayAsWord16X16#` | `ByteArray#, Int#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 872 | `readWord16ArrayAsWord16X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 873 | `writeWord16ArrayAsWord16X16#` | `MutableByteArray# s, Int#, Word16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 874 | `indexWord32X8Array#` | `ByteArray#, Int#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 875 | `readWord32X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 876 | `writeWord32X8Array#` | `MutableByteArray# s, Int#, Word32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 877 | `indexWord32ArrayAsWord32X8#` | `ByteArray#, Int#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 878 | `readWord32ArrayAsWord32X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 879 | `writeWord32ArrayAsWord32X8#` | `MutableByteArray# s, Int#, Word32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 880 | `indexWord64X4Array#` | `ByteArray#, Int#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 881 | `readWord64X4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 882 | `writeWord64X4Array#` | `MutableByteArray# s, Int#, Word64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 883 | `indexWord64ArrayAsWord64X4#` | `ByteArray#, Int#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 884 | `readWord64ArrayAsWord64X4#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 885 | `writeWord64ArrayAsWord64X4#` | `MutableByteArray# s, Int#, Word64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 886 | `indexWord8X64Array#` | `ByteArray#, Int#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 887 | `readWord8X64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 888 | `writeWord8X64Array#` | `MutableByteArray# s, Int#, Word8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 889 | `indexWord8ArrayAsWord8X64#` | `ByteArray#, Int#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 890 | `readWord8ArrayAsWord8X64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 891 | `writeWord8ArrayAsWord8X64#` | `MutableByteArray# s, Int#, Word8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 892 | `indexWord16X32Array#` | `ByteArray#, Int#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 893 | `readWord16X32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 894 | `writeWord16X32Array#` | `MutableByteArray# s, Int#, Word16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 895 | `indexWord16ArrayAsWord16X32#` | `ByteArray#, Int#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 896 | `readWord16ArrayAsWord16X32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 897 | `writeWord16ArrayAsWord16X32#` | `MutableByteArray# s, Int#, Word16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 898 | `indexWord32X16Array#` | `ByteArray#, Int#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 899 | `readWord32X16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 900 | `writeWord32X16Array#` | `MutableByteArray# s, Int#, Word32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 901 | `indexWord32ArrayAsWord32X16#` | `ByteArray#, Int#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 902 | `readWord32ArrayAsWord32X16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 903 | `writeWord32ArrayAsWord32X16#` | `MutableByteArray# s, Int#, Word32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 904 | `indexWord64X8Array#` | `ByteArray#, Int#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 905 | `readWord64X8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 906 | `writeWord64X8Array#` | `MutableByteArray# s, Int#, Word64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 907 | `indexWord64ArrayAsWord64X8#` | `ByteArray#, Int#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 908 | `readWord64ArrayAsWord64X8#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 909 | `writeWord64ArrayAsWord64X8#` | `MutableByteArray# s, Int#, Word64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 910 | `indexFloatX4Array#` | `ByteArray#, Int#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 911 | `readFloatX4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 912 | `writeFloatX4Array#` | `MutableByteArray# s, Int#, FloatX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 913 | `indexFloatArrayAsFloatX4#` | `ByteArray#, Int#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 914 | `readFloatArrayAsFloatX4#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 915 | `writeFloatArrayAsFloatX4#` | `MutableByteArray# s, Int#, FloatX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 916 | `indexDoubleX2Array#` | `ByteArray#, Int#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 917 | `readDoubleX2Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 918 | `writeDoubleX2Array#` | `MutableByteArray# s, Int#, DoubleX2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 919 | `indexDoubleArrayAsDoubleX2#` | `ByteArray#, Int#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 920 | `readDoubleArrayAsDoubleX2#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 921 | `writeDoubleArrayAsDoubleX2#` | `MutableByteArray# s, Int#, DoubleX2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 922 | `indexFloatX8Array#` | `ByteArray#, Int#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 923 | `readFloatX8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 924 | `writeFloatX8Array#` | `MutableByteArray# s, Int#, FloatX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 925 | `indexFloatArrayAsFloatX8#` | `ByteArray#, Int#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 926 | `readFloatArrayAsFloatX8#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 927 | `writeFloatArrayAsFloatX8#` | `MutableByteArray# s, Int#, FloatX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 928 | `indexDoubleX4Array#` | `ByteArray#, Int#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 929 | `readDoubleX4Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 930 | `writeDoubleX4Array#` | `MutableByteArray# s, Int#, DoubleX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 931 | `indexDoubleArrayAsDoubleX4#` | `ByteArray#, Int#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 932 | `readDoubleArrayAsDoubleX4#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 933 | `writeDoubleArrayAsDoubleX4#` | `MutableByteArray# s, Int#, DoubleX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 934 | `indexFloatX16Array#` | `ByteArray#, Int#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 935 | `readFloatX16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 936 | `writeFloatX16Array#` | `MutableByteArray# s, Int#, FloatX16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 937 | `indexFloatArrayAsFloatX16#` | `ByteArray#, Int#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 938 | `readFloatArrayAsFloatX16#` | `MutableByteArray# s, Int#, State# s` | `State# s, FloatX16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 939 | `writeFloatArrayAsFloatX16#` | `MutableByteArray# s, Int#, FloatX16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 940 | `indexDoubleX8Array#` | `ByteArray#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 941 | `readDoubleX8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 942 | `writeDoubleX8Array#` | `MutableByteArray# s, Int#, DoubleX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 943 | `indexDoubleArrayAsDoubleX8#` | `ByteArray#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 944 | `readDoubleArrayAsDoubleX8#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 945 | `writeDoubleArrayAsDoubleX8#` | `MutableByteArray# s, Int#, DoubleX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |

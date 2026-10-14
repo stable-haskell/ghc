@@ -68,6 +68,60 @@ NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
 _TOP_KEYS = ("schema_version", "family", "java_class", "claims")
 _CLAIM_KEYS = ("codegen_owned", "control_effect", "parks")
 _FAMILY_ID = re.compile(r"[a-z][a-z0-9]*")
+_VBA_TABLE_REP = re.compile(
+    r"(Int8|Int16|Int32|Int64|Word8|Word16|Word32|Word64|Float|Double)X(\d+)#"
+)
+
+
+def _vba_expanded_rows(
+    family: str,
+    internal: str,
+    claim: dict[str, object],
+    table: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    """Expand one vecbytearray template claim to 30 concrete Spec rows.
+
+    Single-source complement to the table regen: concrete rows are found
+    in the table by their deterministic ``{template}_{Element}{lanes}``
+    internal names (30 exactly, else fail closed) and laned through the
+    same saturation + ``table_rep_to_lane`` path as scalar claims. The
+    A1 gate asserts this emission equals ``family_claimed_names`` (which
+    derives from the catalog), so catalog/table drift fails loudly.
+    """
+    found: list[tuple[str, dict[str, object]]] = []
+    for t_internal, row in table.items():
+        if t_internal.startswith(internal + "_"):
+            found.append((t_internal, row))
+    if len(found) != 30:
+        _fail(
+            f"family {family}: template {internal!r} expands to "
+            f"{len(found)} table rows, want 30"
+        )
+    rows: list[dict[str, object]] = []
+    for t_internal, row in sorted(found):
+        operand_reps = row["operand_reps"]
+        result_reps = row["result_reps"]
+        assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+        call_ops, call_res = gen.stg_call_arity(
+            [str(x) for x in operand_reps], [str(x) for x in result_reps]
+        )
+        rows.append(
+            {
+                "family": family,
+                "internal_name": t_internal,
+                "name": row["name"],
+                "arity": len(call_ops),
+                "results": len(call_res),
+                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                "result_reps": [table_rep_to_lane(x) for x in call_res],
+                "arg_poly": [is_poly_rep(x) for x in call_ops],
+                "res_poly": [is_poly_rep(x) for x in call_res],
+                "codegen_owned": claim["codegen_owned"],
+                "control_effect": claim["control_effect"],
+                "parks": claim["parks"],
+            }
+        )
+    return rows
 _JAVA_CLASS = re.compile(r"[A-Z][A-Za-z0-9]*")
 _BARE_VAR = re.compile(r"[a-z][A-Za-z0-9_']*")
 
@@ -252,6 +306,13 @@ def table_rep_to_lane(rep: str) -> str:
         # WPs reuse it unchanged. (EQ-4: supersedes the pre-S2b
         # provisional entry that parked Addr# in _WORD_LANES.)
         return "ADDR"
+    if r == "ThreadId#":
+        # ThreadId# is an unlifted token lane. Live Thread2 Specs carry it
+        # as Rep.UNLIFTED (myThreadId# results, threadStatus# argument);
+        # the mapping matches live exactly. Added at MEM180-ByteArray
+        # integration: thread.json claims could never resolve without it
+        # (spec_gen.check was red on ThreadId# since Thread2 landed).
+        return "UNLIFTED"
     if r.startswith("StablePtr#"):
         # StablePtr# is a reference lane on the ADDR carrier
         # (StableTable.StablePtr objects, Goal 0024 S1-CARRIER binding),
@@ -266,6 +327,14 @@ def table_rep_to_lane(rep: str) -> str:
         # Unboxed unit carries no value and needs no lane (first
         # consumers: the raise trio, the only (# #) rows in the table).
         return "VOID"
+    vec = _VBA_TABLE_REP.fullmatch(r)
+    if vec is not None:
+        # MEM180-ByteArray concrete lane: GHC ElementXlanes# spelling to
+        # the exact live JSTG rep (F-VEC-REF-001). Pinned-shape validated.
+        element, lanes = vec.group(1), int(vec.group(2))
+        if (element, lanes) not in gen.VBA_PINNED_SHAPES:
+            _fail(f"table rep {rep!r} is not a pinned vector shape (SG16-5)")
+        return f"vec:{lanes}:{element.lower()}"
     if "->" in r or r.startswith("("):
         # Function-typed positions are concrete lifted closures.
         return "LIFTED"
@@ -298,6 +367,13 @@ def build_inventory(
             vector = row["vector"]
             assert isinstance(vector, str)
             if gen.is_vector_row(vector):
+                if fam["family"] == "vecbytearray" and internal in gen.VBA_TEMPLATES:
+                    rows.extend(
+                        _vba_expanded_rows(
+                            str(fam["family"]), internal, claim, table
+                        )
+                    )
+                    continue
                 _fail(f"family {fam['family']}: vector-row claim {internal!r} (SG16-3)")
             operand_reps = row["operand_reps"]
             result_reps = row["result_reps"]

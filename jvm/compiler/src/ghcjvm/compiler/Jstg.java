@@ -129,7 +129,9 @@ public final class Jstg {
     public boolean isRef() {
       // Addr# is a pointer. H0 carries static bytes as an Addr object, so the
       // lane is a reference (the linker uses REP_REF for "addr" as well).
-      return kind == Kind.LIFTED || kind == Kind.UNLIFTED || kind == Kind.BOXED || kind == Kind.ADDR;
+      // F-VEC-REF-001: one object reference per vector operand/result.
+      return kind == Kind.LIFTED || kind == Kind.UNLIFTED || kind == Kind.BOXED || kind == Kind.ADDR
+          || kind == Kind.VEC;
     }
 
     /** True for zero-width positions omitted from emitter slot arrays. */

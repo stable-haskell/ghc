@@ -1125,7 +1125,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # via NarrowAddrCasCheck (32) + FamilyCheck (18) + Haskell
         # fixtures + spec gate, + twelve Goal-0024 STABLEPTRCELL names
         # via StablePtrCellCheck (343) + StablePtrCellEmitCheck (141)
-        # + fixtures + spec gate).
+        # + fixtures + spec gate, + 180 Goal-0024 MEM180-BYTEARRAY names
+        # (six index/read/write templates over the pinned 30 vector
+        # shapes) via VecByteArrayCheck direct emit/verify/run (1449) +
+        # VecByteArrayEmitCheck (5920 family + 1610 refusals + 180
+        # registered) + spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1306,7 +1310,67 @@ class SpecGenS2bTests(unittest.TestCase):
                             "indexWord8OffAddrAsStablePtr#",
                             "readWord8OffAddrAsStablePtr#",
                             "writeWord8OffAddrAsStablePtr#"}
-                         | {"myThreadId#", "threadStatus#"})
+                         | {"myThreadId#", "threadStatus#"}
+                         | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
+                            "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
+                            "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
+                            "indexFloatX16Array#", "indexFloatX4Array#", "indexFloatX8Array#",
+                            "indexInt16ArrayAsInt16X16#", "indexInt16ArrayAsInt16X32#", "indexInt16ArrayAsInt16X8#",
+                            "indexInt16X16Array#", "indexInt16X32Array#", "indexInt16X8Array#",
+                            "indexInt32ArrayAsInt32X16#", "indexInt32ArrayAsInt32X4#", "indexInt32ArrayAsInt32X8#",
+                            "indexInt32X16Array#", "indexInt32X4Array#", "indexInt32X8Array#",
+                            "indexInt64ArrayAsInt64X2#", "indexInt64ArrayAsInt64X4#", "indexInt64ArrayAsInt64X8#",
+                            "indexInt64X2Array#", "indexInt64X4Array#", "indexInt64X8Array#",
+                            "indexInt8ArrayAsInt8X16#", "indexInt8ArrayAsInt8X32#", "indexInt8ArrayAsInt8X64#",
+                            "indexInt8X16Array#", "indexInt8X32Array#", "indexInt8X64Array#",
+                            "indexWord16ArrayAsWord16X16#", "indexWord16ArrayAsWord16X32#", "indexWord16ArrayAsWord16X8#",
+                            "indexWord16X16Array#", "indexWord16X32Array#", "indexWord16X8Array#",
+                            "indexWord32ArrayAsWord32X16#", "indexWord32ArrayAsWord32X4#", "indexWord32ArrayAsWord32X8#",
+                            "indexWord32X16Array#", "indexWord32X4Array#", "indexWord32X8Array#",
+                            "indexWord64ArrayAsWord64X2#", "indexWord64ArrayAsWord64X4#", "indexWord64ArrayAsWord64X8#",
+                            "indexWord64X2Array#", "indexWord64X4Array#", "indexWord64X8Array#",
+                            "indexWord8ArrayAsWord8X16#", "indexWord8ArrayAsWord8X32#", "indexWord8ArrayAsWord8X64#",
+                            "indexWord8X16Array#", "indexWord8X32Array#", "indexWord8X64Array#",
+                            "readDoubleArrayAsDoubleX2#", "readDoubleArrayAsDoubleX4#", "readDoubleArrayAsDoubleX8#",
+                            "readDoubleX2Array#", "readDoubleX4Array#", "readDoubleX8Array#",
+                            "readFloatArrayAsFloatX16#", "readFloatArrayAsFloatX4#", "readFloatArrayAsFloatX8#",
+                            "readFloatX16Array#", "readFloatX4Array#", "readFloatX8Array#",
+                            "readInt16ArrayAsInt16X16#", "readInt16ArrayAsInt16X32#", "readInt16ArrayAsInt16X8#",
+                            "readInt16X16Array#", "readInt16X32Array#", "readInt16X8Array#",
+                            "readInt32ArrayAsInt32X16#", "readInt32ArrayAsInt32X4#", "readInt32ArrayAsInt32X8#",
+                            "readInt32X16Array#", "readInt32X4Array#", "readInt32X8Array#",
+                            "readInt64ArrayAsInt64X2#", "readInt64ArrayAsInt64X4#", "readInt64ArrayAsInt64X8#",
+                            "readInt64X2Array#", "readInt64X4Array#", "readInt64X8Array#",
+                            "readInt8ArrayAsInt8X16#", "readInt8ArrayAsInt8X32#", "readInt8ArrayAsInt8X64#",
+                            "readInt8X16Array#", "readInt8X32Array#", "readInt8X64Array#",
+                            "readWord16ArrayAsWord16X16#", "readWord16ArrayAsWord16X32#", "readWord16ArrayAsWord16X8#",
+                            "readWord16X16Array#", "readWord16X32Array#", "readWord16X8Array#",
+                            "readWord32ArrayAsWord32X16#", "readWord32ArrayAsWord32X4#", "readWord32ArrayAsWord32X8#",
+                            "readWord32X16Array#", "readWord32X4Array#", "readWord32X8Array#",
+                            "readWord64ArrayAsWord64X2#", "readWord64ArrayAsWord64X4#", "readWord64ArrayAsWord64X8#",
+                            "readWord64X2Array#", "readWord64X4Array#", "readWord64X8Array#",
+                            "readWord8ArrayAsWord8X16#", "readWord8ArrayAsWord8X32#", "readWord8ArrayAsWord8X64#",
+                            "readWord8X16Array#", "readWord8X32Array#", "readWord8X64Array#",
+                            "writeDoubleArrayAsDoubleX2#", "writeDoubleArrayAsDoubleX4#", "writeDoubleArrayAsDoubleX8#",
+                            "writeDoubleX2Array#", "writeDoubleX4Array#", "writeDoubleX8Array#",
+                            "writeFloatArrayAsFloatX16#", "writeFloatArrayAsFloatX4#", "writeFloatArrayAsFloatX8#",
+                            "writeFloatX16Array#", "writeFloatX4Array#", "writeFloatX8Array#",
+                            "writeInt16ArrayAsInt16X16#", "writeInt16ArrayAsInt16X32#", "writeInt16ArrayAsInt16X8#",
+                            "writeInt16X16Array#", "writeInt16X32Array#", "writeInt16X8Array#",
+                            "writeInt32ArrayAsInt32X16#", "writeInt32ArrayAsInt32X4#", "writeInt32ArrayAsInt32X8#",
+                            "writeInt32X16Array#", "writeInt32X4Array#", "writeInt32X8Array#",
+                            "writeInt64ArrayAsInt64X2#", "writeInt64ArrayAsInt64X4#", "writeInt64ArrayAsInt64X8#",
+                            "writeInt64X2Array#", "writeInt64X4Array#", "writeInt64X8Array#",
+                            "writeInt8ArrayAsInt8X16#", "writeInt8ArrayAsInt8X32#", "writeInt8ArrayAsInt8X64#",
+                            "writeInt8X16Array#", "writeInt8X32Array#", "writeInt8X64Array#",
+                            "writeWord16ArrayAsWord16X16#", "writeWord16ArrayAsWord16X32#", "writeWord16ArrayAsWord16X8#",
+                            "writeWord16X16Array#", "writeWord16X32Array#", "writeWord16X8Array#",
+                            "writeWord32ArrayAsWord32X16#", "writeWord32ArrayAsWord32X4#", "writeWord32ArrayAsWord32X8#",
+                            "writeWord32X16Array#", "writeWord32X4Array#", "writeWord32X8Array#",
+                            "writeWord64ArrayAsWord64X2#", "writeWord64ArrayAsWord64X4#", "writeWord64ArrayAsWord64X8#",
+                            "writeWord64X2Array#", "writeWord64X4Array#", "writeWord64X8Array#",
+                            "writeWord8ArrayAsWord8X16#", "writeWord8ArrayAsWord8X32#", "writeWord8ArrayAsWord8X64#",
+                            "writeWord8X16Array#", "writeWord8X32Array#", "writeWord8X64Array#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1358,6 +1422,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # refusals), admitted through ordinary primop admission
         # (MinMaxFamily emitters + MinMaxCheck emit/verify/run),
         # never through this golden. Exact explicit allowlist.
+        # MEM180-BYTEARRAY accounting: the eight vec-bytearray docs (1
+        # positive + 7 refusals), admitted through ordinary primop
+        # admission (VecByteArrayFamily emitters + VecByteArrayCheck
+        # 1449 + VecByteArrayEmitCheck 5920/1610/180), never through
+        # this golden. Exact explicit allowlist.
         # F-A2 accounting: the three addrpointer docs (1 positive + 2
         # refusals), admitted through ordinary primop admission
         # (AddrPointerFamily emitter + AddrPointerCheck runtime),
@@ -1482,7 +1551,15 @@ class SpecGenS2bTests(unittest.TestCase):
             "thread/TPositive.jstg.json",
             "thread/TRefuseArity.jstg.json",
             "thread/TRefuseArity2.jstg.json",
-            "thread/TRefuseResult.jstg.json"})
+            "thread/TRefuseResult.jstg.json",
+            "vec-bytearray/VbaPositive.jstg.json",
+            "vec-bytearray/VbaRefuseArity.jstg.json",
+            "vec-bytearray/VbaRefuseCount.jstg.json",
+            "vec-bytearray/VbaRefuseElement.jstg.json",
+            "vec-bytearray/VbaRefuseRep.jstg.json",
+            "vec-bytearray/VbaRefuseResult.jstg.json",
+            "vec-bytearray/VbaRefuseState.jstg.json",
+            "vec-bytearray/VbaRefuseWidth.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

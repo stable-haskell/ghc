@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "id": "vec-bytearray",
+  "families": [
+    "vecbytearray"
+  ],
+  "title": "Six SIMD ByteArray templates, 180 exact names, 30 raw-byte Haskell shapes",
+  "status": "wired-unproven",
+  "evidence": "BUILD candidate. Actual sandboxed local-Spec emitter run: 5920 checks (180 exact verified helper calls, relocated slots, State erasure, Kind constants, casts, byte model and raw FP). Refusal preservation and committed shape fixtures: 1610 checks; before shared registration, malformed inputs can refuse at unsupported VEC/name. Registered mode actually refuses unsupported primop indexInt8X16Array# on base Main classes. FE O0/O1, production JVM execution and native scalar-model capture below are persisted inputs, pending shared integration; no native vector qualification or SIMD performance claim. Main owes Specs/concrete generation, family/Loader/ABI/feature registration and regression family allowlist.",
+  "modules": [
+    "rts",
+    "compiler",
+    "rts-test",
+    "compiler-test"
+  ],
+  "legs": [
+    {
+      "name": "runtime",
+      "kind": "java",
+      "class": "ghcjvm.rts.VecByteArrayCheck",
+      "args": [],
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "heap_mb": 256,
+      "native_access": true,
+      "expect_stdout_has": "vec-bytearray-checks 1449"
+    },
+    {
+      "name": "family",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "args": [
+        "family"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-bytearray-emit-checks 5920"
+    },
+    {
+      "name": "refusals",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "args": [
+        "refusals",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vec-bytearray"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-bytearray-refusals 1610"
+    },
+    {
+      "name": "registered",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "args": [
+        "registered",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vec-bytearray"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-bytearray-registered 180"
+    },
+    {
+      "name": "native-scalar-byte-model",
+      "kind": "native",
+      "sources": [
+        "{fixtures}/vec-bytearray/VecByteArrayScalarModel.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayScalarModelMain.hs"
+      ],
+      "main": "VecByteArrayScalarModelMain.hs",
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "native-scalar-raw-bits",
+      "kind": "native",
+      "sources": [
+        "{fixtures}/vec-bytearray/VecByteArrayScalarModel.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayScalarBitsMain.hs"
+      ],
+      "main": "VecByteArrayScalarBitsMain.hs",
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "native-scalar-bits-to-emitters",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "args": [
+        "--scalar-bits",
+        "{case_dir}/native-scalar-raw-bits.native.out"
+      ],
+      "inputs": [
+        "{case_dir}/native-scalar-raw-bits.native.out"
+      ],
+      "heavy": true,
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-bytearray-scalar-bits 60"
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "sources": [
+        "{fixtures}/vec-bytearray/VecByteArraySupport.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayInt.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayWord.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayFloat.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayEntry.hs"
+      ],
+      "entry": "VecByteArrayEntry.entry",
+      "opt": "-O0",
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "scalar-model-diff-O0",
+      "kind": "haskell-diff",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "program": "febuild-O0",
+      "native": "native-scalar-byte-model",
+      "undef": null,
+      "heap_mb": 256
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "sources": [
+        "{fixtures}/vec-bytearray/VecByteArraySupport.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayInt.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayWord.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayFloat.hs",
+        "{fixtures}/vec-bytearray/VecByteArrayEntry.hs"
+      ],
+      "entry": "VecByteArrayEntry.entry",
+      "opt": "-O1",
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "scalar-model-diff-O1",
+      "kind": "haskell-diff",
+      "class": "ghcjvm.compiler.VecByteArrayEmitCheck",
+      "program": "febuild-O1",
+      "native": "native-scalar-byte-model",
+      "undef": null,
+      "heap_mb": 256
+    },
+    {
+      "name": "native-vector-differential",
+      "kind": "pending",
+      "reason": "Pinned aarch64 native vector lowering is unavailable. The native-scalar-byte-model leg compares byte transport only; it is not a native vector-code oracle."
+    }
+  ]
+}

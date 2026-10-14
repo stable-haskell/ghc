@@ -694,6 +694,15 @@ public final class Admission {
             case "alg", "multi", "poly" -> {}
             default -> refuse("alternative type " + c.altType().t());
           }
+          // F-VEC-REF-001: a vector scrutinee is an opaque strict ref. prim
+          // dispatch would word-load it and alg dispatch would checkcast it
+          // to Con; refuse per binding instead of miscompiling. multi/poly
+          // only bind the value and stay admitted.
+          if ((c.altType().t().equals("prim") || c.altType().t().equals("alg"))
+              && c.scrut() instanceof OpE sop && sop.resultReps().size() == 1
+              && sop.resultReps().get(0).kind() == Rep.Kind.VEC) {
+            refuse("case " + c.altType().t() + " alternatives over a vector scrutinee");
+          }
           if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
               && Primops.supported(op.op().name())) {
             // PR-3: multi alt binder count must match non-void primop results.

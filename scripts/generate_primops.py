@@ -48,6 +48,121 @@ KNOWN_TOP_LEVEL = frozenset(
 # AccessOps expansion size (AccessOps.hs byteArrayAccessOps / addrAccessOps).
 ACCESS_OPS_PER_DIRECTIVE = 90
 
+# MEM180-ByteArray template expansion (Goal 0024 SIMD memory). The six
+# pinned vector templates expand deterministically to 180 concrete rows
+# from the reviewed catalog. Every other vector-row claim still fails
+# closed (SG16-3 / AR-6 trap preserved).
+VBA_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vec-bytearray" / "concrete-shapes.json"
+)
+VBA_TEMPLATES = (
+    "VecIndexByteArrayOp",
+    "VecReadByteArrayOp",
+    "VecWriteByteArrayOp",
+    "VecIndexScalarByteArrayOp",
+    "VecReadScalarByteArrayOp",
+    "VecWriteScalarByteArrayOp",
+)
+VBA_PINNED_SHAPES = frozenset(
+    {
+        ("Int8", 16), ("Int16", 8), ("Int32", 4), ("Int64", 2),
+        ("Int8", 32), ("Int16", 16), ("Int32", 8), ("Int64", 4),
+        ("Int8", 64), ("Int16", 32), ("Int32", 16), ("Int64", 8),
+        ("Word8", 16), ("Word16", 8), ("Word32", 4), ("Word64", 2),
+        ("Word8", 32), ("Word16", 16), ("Word32", 8), ("Word64", 4),
+        ("Word8", 64), ("Word16", 32), ("Word32", 16), ("Word64", 8),
+        ("Float", 4), ("Double", 2),
+        ("Float", 8), ("Double", 4),
+        ("Float", 16), ("Double", 8),
+    }
+)
+VBA_HELPER_ARITY = {
+    "indexArray": (2, 1),
+    "readArray": (3, 2),
+    "writeArray": (4, 1),
+    "indexArrayAs": (2, 1),
+    "readArrayAs": (3, 2),
+    "writeArrayAs": (4, 1),
+}
+VBA_HELPER_TEMPLATE = {
+    "indexArray": "VecIndexByteArrayOp",
+    "readArray": "VecReadByteArrayOp",
+    "writeArray": "VecWriteByteArrayOp",
+    "indexArrayAs": "VecIndexScalarByteArrayOp",
+    "readArrayAs": "VecReadScalarByteArrayOp",
+    "writeArrayAs": "VecWriteScalarByteArrayOp",
+}
+
+
+def load_vba_catalog() -> list[dict[str, object]]:
+    """Validated MEM180-ByteArray concrete catalog (single source).
+
+    Fails closed unless the catalog pins the review-bound revision,
+    carries exactly the six templates, and holds 180 unique,
+    self-consistent operations covering all 30 shapes per template.
+    """
+    try:
+        raw = VBA_CATALOG_PATH.read_bytes()
+    except OSError:
+        die(f"missing vecbytearray catalog {VBA_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecbytearray catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecbytearray catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecbytearray catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VBA_TEMPLATES):
+        die("vecbytearray catalog templates != pinned six")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 180:
+        die(f"vecbytearray catalog: expected 180 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VBA_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecbytearray catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "index_scale_bytes",
+                    "element_bits"):
+            if key not in op:
+                die(f"vecbytearray catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecbytearray catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecbytearray catalog: duplicate name {name!r}")
+        seen[name] = name
+        if str(op["rep"]) != f"vec:{lanes}:{element.lower()}":
+            die(f"vecbytearray catalog {name}: rep inconsistent with shape")
+        helper = str(op["helper"])
+        if helper not in VBA_HELPER_ARITY:
+            die(f"vecbytearray catalog {name}: unknown helper {helper!r}")
+        want_arity = VBA_HELPER_ARITY[helper]
+        if (op["arity"], op["results"]) != want_arity:
+            die(f"vecbytearray catalog {name}: arity != {want_arity}")
+        template = VBA_HELPER_TEMPLATE[helper]
+        if ("ArrayAs" in name) != template.endswith("ScalarByteArrayOp"):
+            die(f"vecbytearray catalog {name}: helper/name scalar mismatch")
+        if (element, lanes) not in VBA_PINNED_SHAPES:
+            die(f"vecbytearray catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VBA_PINNED_SHAPES:
+            die(f"vecbytearray catalog {template}: covers {len(shapes)} shapes, want 30")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def vba_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VBA_HELPER_TEMPLATE[str(op["helper"])]
+
 
 @dataclass(frozen=True)
 class PrimopRow:
@@ -764,6 +879,11 @@ def family_claimed_names(
                     f"{internal!r} (SG16-2)"
                 )
             if is_vector_row(internal_to_vector[internal]):
+                if fam_path.stem == "vecbytearray" and internal in VBA_TEMPLATES:
+                    for op in load_vba_catalog():
+                        if vba_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
                 die(
                     f"{fam_path.name}: vector-row claim "
                     f"{internal!r} (SG16-3)"
@@ -1433,18 +1553,105 @@ def write_doc_rows(rows: list[PrimopRow], out_dir: Path) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def expand_vba_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic MEM180-ByteArray concrete rows from the pinned catalog.
+
+    Validates the six template rows are present as unexpanded vector rows
+    with the pinned operand/result shapes, then appends one scalar-shaped
+    (``vector="[]"``) concrete row per catalog operation. Concrete rows
+    inherit effect/can_fail/warning/section from their template; the
+    vector-lane rep uses the GHC ``ElementXlanes#`` spelling.
+    """
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecIndexByteArrayOp": (["ByteArray#", "Int#"], ["VECTOR"]),
+        "VecReadByteArrayOp": (
+            ["MutableByteArray# s", "Int#", "State# s"], ["State# s", "VECTOR"]),
+        "VecWriteByteArrayOp": (
+            ["MutableByteArray# s", "Int#", "VECTOR", "State# s"], ["State# s"]),
+        "VecIndexScalarByteArrayOp": (["ByteArray#", "Int#"], ["VECTOR"]),
+        "VecReadScalarByteArrayOp": (
+            ["MutableByteArray# s", "Int#", "State# s"], ["State# s", "VECTOR"]),
+        "VecWriteScalarByteArrayOp": (
+            ["MutableByteArray# s", "Int#", "VECTOR", "State# s"], ["State# s"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecbytearray expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecbytearray expansion: template {template} shape drifted")
+    catalog = load_vba_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        helper = str(op["helper"])
+        template = vba_template_of(op)
+        trow = by_internal[template]
+        vec = f"{element}X{lanes}#"
+        if helper in ("indexArray", "indexArrayAs"):
+            operands = ["ByteArray#", "Int#"]
+            results = [vec]
+            type_sig = f"ByteArray# -> Int# -> {vec}"
+        elif helper in ("readArray", "readArrayAs"):
+            operands = ["MutableByteArray# s", "Int#", "State# s"]
+            results = ["State# s", vec]
+            type_sig = (
+                f"MutableByteArray# s -> Int# -> State# s -> (# State# s, {vec} #)"
+            )
+        else:
+            operands = ["MutableByteArray# s", "Int#", vec, "State# s"]
+            results = ["State# s"]
+            type_sig = (
+                f"MutableByteArray# s -> Int# -> {vec} -> State# s -> State# s"
+            )
+        if name in table_names:
+            die(f"vecbytearray expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
 def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     target_defined = load_target_defined()
     implemented = load_implemented()
     text = source.read_text(encoding="utf-8")
-    expected_independent = independent_expected_row_count(text)
+    vba_rows = len(load_vba_catalog())
+    expected_independent = independent_expected_row_count(text) + vba_rows
     if expected_independent != pin["expected_primop_rows"]:
         die(
             f"PIN expected_primop_rows={pin['expected_primop_rows']} drifts from "
             f"independent count {expected_independent} "
-            f"(primop lines + AccessOps expansions)"
+            f"(primop lines + AccessOps expansions + {vba_rows} vecbytearray)"
         )
     rows = parse_primops(text, target_defined=target_defined, implemented=implemented)
+    rows = rows + expand_vba_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
     expected = pin["expected_primop_rows"]
     if len(rows) != expected:
         die(f"expected {expected} primop rows, parsed {len(rows)}")

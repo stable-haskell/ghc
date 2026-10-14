@@ -1,0 +1,37 @@
+{
+  "claims": {
+    "VecIndexByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecIndexScalarByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecReadByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecReadScalarByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecWriteByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecWriteScalarByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "vecbytearray",
+  "java_class": "VecByteArrayFamily",
+  "schema_version": 1
+}

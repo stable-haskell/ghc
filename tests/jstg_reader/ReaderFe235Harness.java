@@ -57,8 +57,9 @@ public final class ReaderFe235Harness {
 
   /**
    * J9R-1: spec-legal {@code vec:} counts above {@code Integer.MAX_VALUE} must
-   * be a typed {@link Refused} (V8.1), not {@link NumberFormatException}. Parent
-   * accepted and refused per binding; tip 3c2a072b crashed with exit 1.
+   * be a typed {@link Refused} (V8.1), not {@link NumberFormatException}. Tip
+   * 3c2a072b crashed with exit 1. Goal 0024 wires vec, so the boundary count
+   * reads and admits; only the overflow counts refuse.
    */
   private static int j9r1VecCountOverflow(Path fixtures) throws Exception {
     int failures = 0;
@@ -81,23 +82,29 @@ public final class ReaderFe235Harness {
         System.err.println("FAIL J9R-1 (+) vec:2147483647:int32 not modelled: " + r);
         failures++;
       } else {
+        // Goal 0024 wires vec as an opaque reference rep: the boundary
+        // count reads and the binding admits (no Admission count bound;
+        // non-catalog shapes fail at runtime Kind validation, not here).
         Admission admission = new Admission(Map.of(d.module(), d));
-        boolean refused = false;
+        boolean admitted = false;
+        boolean vecRefused = false;
         for (Item item : d.bindings()) {
           if (item instanceof BindGroup g) {
             for (Bind b : g.binds()) {
               Admission.Verdict v = admission.admitBind(d, b);
-              if (v.refusal() != null && v.refusal().contains("representation vec is not supported")) {
-                refused = true;
+              if (v.refusal() == null) {
+                admitted = true;
+              } else if (v.refusal().contains("representation vec is not supported")) {
+                vecRefused = true;
               }
             }
           }
         }
-        if (!refused) {
-          System.err.println("FAIL J9R-1 (+) boundary vec must still be per-binding refused");
+        if (!admitted || vecRefused) {
+          System.err.println("FAIL J9R-1 (+) boundary vec must admit without a vec refusal");
           failures++;
         } else {
-          System.out.println("ok J9R-1 (+) vec:2147483647:int32 read; admission refuses binding");
+          System.out.println("ok J9R-1 (+) vec:2147483647:int32 read; admission admits binding");
         }
       }
     } catch (Refused e) {
@@ -138,28 +145,33 @@ public final class ReaderFe235Harness {
     vec.put("requires", List.of("vec"));
     injectBinderRep(vec, "vec:4:int32");
     Doc vecDoc = Reader.read(render(vec));
+    // Goal 0024 wires vec: negotiation reports no unsupported feature and
+    // the vec-binder binding admits (opaque reference rep, F-VEC-REF-001).
     List<String> unsupported = Features.unsupportedDeclared(vecDoc.requires());
-    if (!unsupported.equals(List.of("vec"))) {
+    if (!unsupported.equals(List.of())) {
       System.err.println("FAIL FE-3: unsupportedDeclared(vec) => " + unsupported);
       failures++;
     }
     Admission admission = new Admission(Map.of(vecDoc.module(), vecDoc));
+    boolean admittedVec = false;
     boolean refusedVec = false;
     for (Item item : vecDoc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           Admission.Verdict v = admission.admitBind(vecDoc, b);
-          if (v.refusal() != null && v.refusal().contains("representation vec is not supported")) {
+          if (v.refusal() == null) {
+            admittedVec = true;
+          } else if (v.refusal().contains("representation vec is not supported")) {
             refusedVec = true;
           }
         }
       }
     }
-    if (!refusedVec) {
-      System.err.println("FAIL FE-3: admitBind must refuse vec via Features-driven needFeature");
+    if (!admittedVec || refusedVec) {
+      System.err.println("FAIL FE-3: admitBind must admit wired vec without a vec refusal");
       failures++;
     } else {
-      System.out.println("ok FE-3 (+) Features.unsupportedDeclared drives vec per-binding refusal");
+      System.out.println("ok FE-3 (+) Features negotiation admits wired vec per binding");
     }
     return failures;
   }

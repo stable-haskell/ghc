@@ -69,7 +69,8 @@ FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk",
             "delay", "bytearrayatomic", "stableptr", "offaddr64", "offaddr32byte",
             "offaddr16", "concurrency", "offaddratomic",
-            "addrcopy", "bytearrayaddrcopy", "etctrace", "nativemath", "minmax")
+            "addrcopy", "bytearrayaddrcopy", "etctrace", "nativemath", "minmax",
+            "vecbytearray")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.

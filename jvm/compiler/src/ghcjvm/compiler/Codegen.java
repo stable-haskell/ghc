@@ -2881,7 +2881,7 @@ final class Codegen {
       outer = materialize(s, m, c);
     }
     String t = c.altType().t();
-    // Unlifted/addr BINDERS are ref-lane but never thunks: entering them
+    // Unlifted/addr/vec BINDERS are ref-lane but never thunks: entering them
     // faults (ENTER of non-closure). An explicit LIFTED/BOXED binder stays
     // authoritative (enter preserved); only a void/empty binder falls back
     // to the scrutinee op's own result rep (primop results are strict
@@ -2889,13 +2889,17 @@ final class Codegen {
     // metadata keeps today's enter (faults loud); Admission does not yet
     // cross-check binder-vs-result consistency. Regression: Luna arrayview
     // cloneArray# (pure, single UNLIFTED result) under GHC PolyAlt.
+    // F-VEC-REF-001: vector values are strict refs, never entered. VEC reps
+    // are not interned, so compare by kind, not reference.
     boolean noEnter = false;
     List<Rep> breps = c.binder().reps();
-    if (breps.size() == 1 && (breps.get(0) == Rep.UNLIFTED || breps.get(0) == Rep.ADDR)) {
+    if (breps.size() == 1 && (breps.get(0) == Rep.UNLIFTED || breps.get(0) == Rep.ADDR
+        || breps.get(0).kind() == Rep.Kind.VEC)) {
       noEnter = true;
     } else if (isVoidFormal(c.binder()) && c.scrut() instanceof OpE op
         && op.resultReps().size() == 1
-        && (op.resultReps().get(0) == Rep.UNLIFTED || op.resultReps().get(0) == Rep.ADDR)) {
+        && (op.resultReps().get(0) == Rep.UNLIFTED || op.resultReps().get(0) == Rep.ADDR
+            || op.resultReps().get(0).kind() == Rep.Kind.VEC)) {
       noEnter = true;
     }
     if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()

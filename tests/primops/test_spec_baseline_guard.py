@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -215,6 +216,33 @@ def emit_baseline_lines(live_rows: dict[str, dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def first_unclaimed_scalar() -> tuple[str, str]:
+    """One (internal_name, external name) no family file claims.
+
+    The mutant arms below need a genuinely unclaimed row; hardcoding one
+    goes stale whenever a work package claims it (Int8QuotRemOp was
+    claimed by the Integer S2 slice after the mutants were written).
+    Scalar non-vector rows only, deterministic table order.
+    """
+    table = spec_gen.load_table(TABLE)
+    claimed: set[str] = set()
+    for fam in spec_gen.load_families(FAMILIES):
+        claims = fam["claims"]
+        assert isinstance(claims, dict)
+        claimed.update(claims)
+    for internal in sorted(table):
+        row = table[internal]
+        vector = row["vector"]
+        assert isinstance(vector, str)
+        if internal in claimed or internal.startswith("Vec"):
+            continue
+        import generate_primops as gen  # noqa: E402
+        if gen.is_vector_row(vector):
+            continue
+        return internal, str(row["name"])
+    raise AssertionError("no unclaimed scalar table row for the mutant arm")
+
+
 def check_baseline(
     baseline: dict[str, dict],
     live: dict[str, dict],
@@ -328,6 +356,49 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["ADDR"]},
         )
 
+    def test_vecbytearray_index_declaration_pinned(self) -> None:
+        """Additive scope: indexInt8X16Array# carries 2|1|UNLIFTED,INT|
+        vec:16:int8. Pins one ordinary index lane of the MEM180 set."""
+        self.assertIn("indexInt8X16Array#", self.live)
+        self.assertEqual(
+            self.live["indexInt8X16Array#"],
+            {"arity": 2, "results": 1, "arg_reps": ["UNLIFTED", "INT"],
+             "result_reps": ["vec:16:int8"]},
+        )
+
+    def test_vecbytearray_read_declaration_pinned(self) -> None:
+        """Additive scope: readFloatX8Array# carries 3|2|UNLIFTED,INT,VOID|
+        VOID,vec:8:float. Pins one ordinary read lane of the MEM180 set."""
+        self.assertIn("readFloatX8Array#", self.live)
+        self.assertEqual(
+            self.live["readFloatX8Array#"],
+            {"arity": 3, "results": 2,
+             "arg_reps": ["UNLIFTED", "INT", "VOID"],
+             "result_reps": ["VOID", "vec:8:float"]},
+        )
+
+    def test_vecbytearray_write_declaration_pinned(self) -> None:
+        """Additive scope: writeWord64X2Array# carries 4|1|UNLIFTED,INT,
+        vec:2:word64,VOID|VOID. Pins one ordinary write lane."""
+        self.assertIn("writeWord64X2Array#", self.live)
+        self.assertEqual(
+            self.live["writeWord64X2Array#"],
+            {"arity": 4, "results": 1,
+             "arg_reps": ["UNLIFTED", "INT", "vec:2:word64", "VOID"],
+             "result_reps": ["VOID"]},
+        )
+
+    def test_vecbytearray_as_declaration_pinned(self) -> None:
+        """Additive scope: indexInt8ArrayAsInt8X16# carries the same shape
+        as its ordinary twin; only the index scale differs (emitter-side).
+        Pins one Scalar (As) lane of the MEM180 set."""
+        self.assertIn("indexInt8ArrayAsInt8X16#", self.live)
+        self.assertEqual(
+            self.live["indexInt8ArrayAsInt8X16#"],
+            {"arity": 2, "results": 1, "arg_reps": ["UNLIFTED", "INT"],
+             "result_reps": ["vec:16:int8"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)
@@ -344,14 +415,15 @@ class SpecBaselineGuardTests(unittest.TestCase):
 
     def test_mutant_add_a_row_green(self) -> None:
         """Single-hunk mutant: one family-claimed row added stays green."""
+        internal, external = first_unclaimed_scalar()
         td = tempfile.mkdtemp(prefix="specbase-fam-")
         self.addCleanup(shutil.rmtree, td, True)
         dest = Path(td) / "families"
         shutil.copytree(FAMILIES, dest)
         target = dest / "sized.json"
         doc = json.loads(target.read_text(encoding="utf-8"))
-        self.assertNotIn("Int8QuotRemOp", doc["claims"])
-        doc["claims"]["Int8QuotRemOp"] = {
+        self.assertNotIn(internal, doc["claims"])
+        doc["claims"][internal] = {
             "codegen_owned": False, "control_effect": False, "parks": False,
         }
         target.write_text(
@@ -359,11 +431,11 @@ class SpecBaselineGuardTests(unittest.TestCase):
         )
         rows = spec_gen.check(TABLE, dest)
         names = {str(r["name"]) for r in rows}
-        self.assertIn("quotRemInt8#", names)
-        self.assertNotIn("quotRemInt8#", self.emitted_names)
-        added_shape = next(r for r in rows if r["name"] == "quotRemInt8#")
+        self.assertIn(external, names)
+        self.assertNotIn(external, self.emitted_names)
+        added_shape = next(r for r in rows if r["name"] == external)
         live = dict(self.live)
-        live["quotRemInt8#"] = {
+        live[external] = {
             "arity": added_shape["arity"], "results": added_shape["results"],
             "arg_reps": added_shape["arg_reps"],
             "result_reps": added_shape["result_reps"],
@@ -372,12 +444,13 @@ class SpecBaselineGuardTests(unittest.TestCase):
 
     def test_unclaimed_add_red(self) -> None:
         """Arm (ii) bites: a live row with no family claim goes red."""
+        _, external = first_unclaimed_scalar()
         live = dict(self.live)
-        live["quotRemInt8#"] = {
+        live[external] = {
             "arity": 2, "results": 2,
-            "arg_reps": ["INT8", "INT8"], "result_reps": ["INT8", "INT8"],
+            "arg_reps": ["INT", "INT"], "result_reps": ["INT", "INT"],
         }
-        with self.assertRaisesRegex(AssertionError, r"not claimed.*quotRemInt8#"):
+        with self.assertRaisesRegex(AssertionError, r"not claimed.*" + re.escape(external)):
             check_baseline(self.baseline, live, self.emitted_names)
 
     def test_live_probe_sees_source_change(self) -> None:

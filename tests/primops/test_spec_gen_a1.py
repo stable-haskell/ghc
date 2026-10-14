@@ -418,10 +418,19 @@ class SpecGenA1Tests(ScratchDirs):
             spec_gen.check(TABLE, fams)
 
     def test_mutant_vector_claim(self) -> None:
-        """SG16-3: one vector row claimed (single hunk; AR-6 trap)."""
+        """SG16-3: one vector row claimed outside its owning family."""
         fams = self.scratch_families()
-        def add(doc):
-            doc["claims"]["VecReadByteArrayOp"] = {
+        claimed: set[str] = set()
+        for fam_file in sorted(fams.glob("*.json")):
+            doc = json.loads(fam_file.read_text(encoding="utf-8"))
+            claimed.update(doc["claims"])
+        table = spec_gen.load_table(TABLE)
+        internal = next(
+            name for name in sorted(table)
+            if name not in claimed and table[name]["vector"] not in ("[]", "", None)
+        )
+        def add(doc, internal=internal):
+            doc["claims"][internal] = {
                 "codegen_owned": False, "control_effect": False, "parks": False}
         self.rewrite(fams / "array.json", add)
         with self.assertRaisesRegex(spec_gen.SpecGenError, r"SG16-3"):

@@ -7,8 +7,8 @@ W0.9-r2 must-precede repairs (J9R-1..3):
   integrate only with W0.3-r3 ``jstg-reader-check`` (see
   ``oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md``).
 * J9R-3 — Features.unsupportedDeclared drives Admission.needFeature;
-  SUPPORTED is the closed implemented set (empty until wired). FE-3 mechanism
-  live; do not claim all features supported.
+  SUPPORTED is the closed implemented set (Goal 0024 wires vec). FE-3
+  mechanism live; do not claim all features supported.
 
 Harness: ``tests/jstg_reader/ReaderFe235Harness.java``.
 

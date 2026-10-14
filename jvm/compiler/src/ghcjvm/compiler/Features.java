@@ -26,16 +26,19 @@ public final class Features {
       Set.of("bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec");
 
   /**
-   * Closed set of features this compiler implements. Empty until a later goal
-   * wires each construct; a known name outside this set is per-binding
-   * admission refusal via {@link #unsupportedDeclared} and
-   * {@link Admission}'s {@code needFeature} path (FE-3).
+   * Closed set of features this compiler implements. A known name outside
+   * this set is per-binding admission refusal via {@link
+   * #unsupportedDeclared} and {@link Admission}'s {@code needFeature} path
+   * (FE-3). Goal 0024 wires {@code vec} as opaque object references
+   * (F-VEC-REF-001); static constructors with vector fields still refuse in
+   * the linker, and prim/alg case over a vector scrutinee still refuses in
+   * {@link Admission}.
    *
    * <p>H1 does not add {@code ffi}. One allowlisted foreign op is admitted in
    * {@link Admission}; {@code needFeature("ffi")} still refuses every other
    * foreign operation and every label literal.
    */
-  public static final Set<String> SUPPORTED = Set.of();
+  public static final Set<String> SUPPORTED = Set.of("vec");
 
   /**
    * Construct class for every known-but-unsupported feature. Total over
@@ -51,7 +54,6 @@ public final class Features {
     m.put("profiling", "profiling cost-centre stack");
     m.put("rubbish", "rubbish literal");
     m.put("ticks", "tick expression or con ticks");
-    m.put("vec", "vec representation");
     UNSUPPORTED_CONSTRUCT = Map.copyOf(m);
     for (String f : KNOWN) {
       if (!SUPPORTED.contains(f) && !UNSUPPORTED_CONSTRUCT.containsKey(f)) {

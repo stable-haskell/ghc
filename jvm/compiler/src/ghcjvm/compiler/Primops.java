@@ -861,6 +861,10 @@ public final class Primops {
     // the ADR 0023 holder seam (slot-1 fiber into ThreadId.forFiber) and
     // threadStatus# over ThreadOps.status, over ThreadFamily emitters.
     registerThreadFamily();
+    // MEM180-ByteArray (Goal 0024 SIMD memory): six templates over the
+    // pinned 30 vector shapes, 180 concrete index/read/write names over
+    // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
+    registerVecByteArrayFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2578,5 +2582,62 @@ public final class Primops {
     SPECS.put("threadStatus#", new Spec(2, 4,
         List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT),
         need(e, "threadStatus#")));
+  }
+
+  /**
+   * MEM180-ByteArray (Goal 0024 SIMD memory): six pinned templates over the
+   * pinned 30 vector shapes, 180 concrete names. Ordinary indices scale by
+   * the full vector width; {@code ArrayAs} indices scale by the matching
+   * scalar element width. Specs per the ByteArray seam memo: index
+   * {@code (2,1)}, read {@code (3,2)}, write {@code (4,1)}; the vector lane
+   * is one exact {@code vec:N:E} reference (F-VEC-REF-001). Name formulas
+   * and shape order mirror {@link VecByteArrayFamily#emitters()}; {@link
+   * #need} fails class init loudly on any drift.
+   */
+  private static void registerVecByteArrayFamily() {
+    Map<String, Emitter> e = new VecByteArrayFamily().emitters();
+    String[][] shapes = {
+      {"Int8", "16"}, {"Int16", "8"}, {"Int32", "4"}, {"Int64", "2"},
+      {"Int8", "32"}, {"Int16", "16"}, {"Int32", "8"}, {"Int64", "4"},
+      {"Int8", "64"}, {"Int16", "32"}, {"Int32", "16"}, {"Int64", "8"},
+      {"Word8", "16"}, {"Word16", "8"}, {"Word32", "4"}, {"Word64", "2"},
+      {"Word8", "32"}, {"Word16", "16"}, {"Word32", "8"}, {"Word64", "4"},
+      {"Word8", "64"}, {"Word16", "32"}, {"Word32", "16"}, {"Word64", "8"},
+      {"Float", "4"}, {"Double", "2"},
+      {"Float", "8"}, {"Double", "4"},
+      {"Float", "16"}, {"Double", "8"},
+    };
+    for (String[] shape : shapes) {
+      String element = shape[0];
+      int lanes = Integer.parseInt(shape[1]);
+      String vector = element + "X" + lanes;
+      Rep vec = Rep.vec(lanes, element.toLowerCase(java.util.Locale.ROOT));
+      for (String verb : new String[] {"index", "read", "write"}) {
+        String ordinary = verb + vector + "Array#";
+        String asForm = verb + element + "ArrayAs" + vector + "#";
+        if (verb.equals("index")) {
+          SPECS.put(ordinary, new Spec(2, 1,
+              List.of(Rep.UNLIFTED, Rep.INT), List.of(vec),
+              need(e, ordinary)));
+          SPECS.put(asForm, new Spec(2, 1,
+              List.of(Rep.UNLIFTED, Rep.INT), List.of(vec),
+              need(e, asForm)));
+        } else if (verb.equals("read")) {
+          SPECS.put(ordinary, new Spec(3, 2,
+              List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, vec),
+              need(e, ordinary)));
+          SPECS.put(asForm, new Spec(3, 2,
+              List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, vec),
+              need(e, asForm)));
+        } else {
+          SPECS.put(ordinary, new Spec(4, 1,
+              List.of(Rep.UNLIFTED, Rep.INT, vec, Rep.VOID), List.of(Rep.VOID),
+              need(e, ordinary)));
+          SPECS.put(asForm, new Spec(4, 1,
+              List.of(Rep.UNLIFTED, Rep.INT, vec, Rep.VOID), List.of(Rep.VOID),
+              need(e, asForm)));
+        }
+      }
+    }
   }
 }

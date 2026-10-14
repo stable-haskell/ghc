@@ -45,18 +45,25 @@ class PrimopTableTests(unittest.TestCase):
         self.assertEqual(pin["ghc_source_id"], ghc["id"])
 
     def test_row_count_matches_independent_count(self) -> None:
-        """P5-1: rows == primop lines + AccessOps expansions; corrupt reps gone."""
+        """P5-1: rows == primop lines + AccessOps expansions + VBA concrete;
+        corrupt reps gone."""
         pin = json.loads(PIN.read_text(encoding="utf-8"))
         text = VENDOR.read_text(encoding="utf-8")
         independent = gen.independent_expected_row_count(text)
         self.assertEqual(independent, 765)
-        self.assertEqual(pin["expected_primop_rows"], independent)
+        catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vec-bytearray"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        vba_rows = len(catalog["operations"])
+        self.assertEqual(vba_rows, 180)
+        self.assertEqual(pin["expected_primop_rows"], independent + vba_rows)
         self.assertEqual(gen.access_ops_expansion_count(), 90)
         self.assertEqual(len(gen.bytearray_access_ops()), 90)
         self.assertEqual(len(gen.addr_access_ops()), 90)
 
         rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(len(rows), independent)
+        self.assertEqual(len(rows), independent + vba_rows)
         by_name = {r["name"]: r for r in rows}
         sizeof = by_name["getSizeofMutableByteArray#"]
         self.assertEqual(
@@ -78,6 +85,23 @@ class PrimopTableTests(unittest.TestCase):
             any(r["name"].startswith("indexWord8ArrayAs") for r in rows),
             "unaligned bytearray AccessOps missing",
         )
+        # Spot-check MEM180-ByteArray concrete expansion.
+        vba = [r for r in rows if r["internal_name"].startswith("Vec")
+               and r["vector"] == "[]"]
+        self.assertEqual(len(vba), 180)
+        idx = by_name["indexInt8X16Array#"]
+        self.assertEqual(idx["operand_reps"], ["ByteArray#", "Int#"])
+        self.assertEqual(idx["result_reps"], ["Int8X16#"])
+        self.assertEqual(idx["effect_class"], "CanFail")
+        self.assertTrue(idx["can_fail"])
+        wr = by_name["writeFloatX4Array#"]
+        self.assertEqual(
+            wr["operand_reps"],
+            ["MutableByteArray# s", "Int#", "FloatX4#", "State# s"])
+        self.assertEqual(wr["result_reps"], ["State# s"])
+        tmpl = next(r for r in rows if r["internal_name"] == "VecReadByteArrayOp")
+        self.assertNotEqual(tmpl["vector"], "[]")
+        self.assertFalse(tmpl["implemented"])
 
     def test_unknown_toplevel_token_fails_closed(self) -> None:
         """P5-1: future bare directives must not be swallowed."""
