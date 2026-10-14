@@ -117,11 +117,20 @@ public final class Fiber implements Stack {
    */
   public Object label;
   /**
-   * Bound-thread flag (ADR 0023): set by forkOn#, read by
-   * isCurrentThreadBound# and the threadStatus# locked column. Inert
+   * Capability-affinity flag (ADR 0023): set by forkOn#, read by the
+   * threadStatus# locked column (pinned TSO_LOCKED). Distinct from OS
+   * binding: forkOn# must never make a thread report OS-bound. Inert
    * storage until the fork-family slice lands.
    */
-  public boolean bound;
+  public boolean capabilityLocked;
+  /**
+   * OS-bound flag (ADR 0023): mirrors pinned {@code tso->bound != NULL}
+   * ({@code isThreadBound}, Threads.c). No local API sets it yet (bound-
+   * thread creation is future work), so isCurrentThreadBound# is correctly
+   * false everywhere for now, including forkOn# children. Inert storage
+   * until the fork-family slice lands.
+   */
+  public boolean osBound;
 
   /**
    * Named run state (W0.7). {@link #park} writes {@link FiberState#BLOCKED};

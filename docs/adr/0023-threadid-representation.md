@@ -34,11 +34,18 @@ equality, Ord is pointer-eq then numeric id (`rts/Threads.c:153-177`).
    `ByteArray#` carrier by reference (no copy — pinned aliases); unset is
    null; get returns `(0,0)`/`(1,label)`; set is a release-store. Observable
    post-label mutation of the array is native-faithful, not a defect.
-5. **Bound flag:** one boolean on `Fiber` (default false; `forkOn#` sets
-   true). Serves `isCurrentThreadBound#` and the `threadStatus#` locked
-   column. `cpu` is `cpu % enabled_capabilities` snapshotted at `forkOn#`.
+5. **Affinity vs binding (CORRECTED 2026-10-14, pinned review):** two
+   distinct booleans on `Fiber`. `capabilityLocked` (default false;
+   `forkOn#` sets true) mirrors pinned `TSO_LOCKED` (Schedule.c:2663-2681)
+   and feeds the `threadStatus#` locked column (PrimOps.cmm:1143-1150).
+   `osBound` (default false; NO local API sets it yet) mirrors pinned
+   `tso->bound != NULL` (`isThreadBound`, Threads.c:527-533;
+   `createThread` initializes NULL, forkOn never sets it) and feeds
+   `isCurrentThreadBound#`. A `forkOn#` child reports locked-affine but
+   NOT OS-bound. `cpu` is `cpu % enabled_capabilities` snapshotted at
+   `forkOn#`.
 6. **Status mapping (pinned numbers fixed):** `DONE ? (fault ? 17 : 16) :
-   map(blockedOn/state)`; cap = `capId`; locked = bound flag. Local wait-kind
+   map(blockedOn/state)`; cap = `capId`; locked = capabilityLocked flag (never osBound). Local wait-kind
    mapping is fixed per kind (NioRead→3, NioWrite→4, Timer→5 Delay,
    ThrowToBlocker→12, MVar take→1, MVar read→14, BlackHole→2, STM→6, FFI
    block→10/11 by interruptibility; no local kind maps to 7/13 — DoProc and
@@ -50,11 +57,11 @@ equality, Ord is pointer-eq then numeric id (`rts/Threads.c:153-177`).
 8. **fork# child-init (pinned `createThread` + `stg_forkzh` checklist):**
    fresh stack + `Stop.frame(0,0)`; RUNNING; empty async queue;
    `blockedOn`/`waitToken` null; **mask inherits parent's
-   `BLOCKEX|INTERRUPTIBLE` bits** (never fresh); errno 0; bound false (plain
+   `BLOCKEX|INTERRUPTIBLE` bits** (never fresh); errno 0; capabilityLocked false + osBound false (plain
    `fork#`); cap from parent cap; label null; id `nextId++` + registry add
    under `RtsLock`; entry via `next` (apply sequence); enqueue at run-queue
    end; deferred switch (`yieldToScheduler`, no forced dispatch). `forkOn#`
-   adds: bound/locked set + `cpu % nCaps` + enqueue local (single-cap:
+   adds: capabilityLocked set (osBound stays false) + `cpu % nCaps` + enqueue local (single-cap:
    always local, documented). No async-queue inheritance.
 9. **Scope:** `killThread#` is EXCLUDED from the fork-family writer slice —
    it needs the coordinator-owned AsyncUnwind seam (`stg_killThreadzh`).
@@ -62,10 +69,10 @@ equality, Ord is pointer-eq then numeric id (`rts/Threads.c:153-177`).
 ## Consequences
 
 - Writer slice `fork-family` (8 names, excluding `killThread#`) is unblocked:
-  new RTS carrier + ops files only, against the three `Fiber` fields added
+  new RTS carrier + ops files only, against the four `Fiber` fields added
   here. `Scheduler.java` needs no changes (entry/mask via post-construction
   field sets from the same package).
-- Fiber gains three fields (`threadId`, `label`, `bound`); no behavior change
+- Fiber gains four fields (`threadId`, `label`, `capabilityLocked`, `osBound`); no behavior change
   until the fork slice lands.
 - Test collateral: the fork slice's family Check (per-op units + child-init
   checklist probes + status/label/list determinism) plus a coordinator entry
