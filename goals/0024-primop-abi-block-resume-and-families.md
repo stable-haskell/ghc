@@ -3491,3 +3491,32 @@ heavy differential (Root 0 heavy). NAND 3a1e79e4 noted
 delivered/Source-reviewed, queued for Muse integration +
 23-row qualification after IPE wiring. L2b already DONE
 283d8a1c (666->672), not in flight.
+
+F-STAB FROZEN (unblocks L-StablePtr after coordinator seam;
+decides brief R-asStablePtr/198 + draft liftedcell/208; brief
+stale citation corrected: addr2Int#/int2Addr# EXIST since L2a
+for words — carrier fabrication stays structurally impossible
+since lifted loads consult only the lifted table). Option B
+ADOPTED: separate source-owner-scoped volatile-published
+lifted table mirroring F-A2 shape, never sharing its records
+(F-A2 storage-only invariant + AP-D1/D2 closures stay valid
+without re-audit; cross-kind confusion refuses structurally).
+Table lives ON the pinned NativeSegment (same owner as F-A2),
+NOT on the ByteArray wrapper: freeze/thaw share it (same
+segment, no propagation); resize/shrink/copy with a non-empty
+lifted table REFUSE fail-closed (never silently release
+semantic roots or drop GHC-visible words; preserving-resize is
+a later goal). Bytes untouched + documented (writeStablePtr*
+writes no payload); setRange intersecting a registered cell
+REFUSES; readInt64 over a lifted cell UNQUALIFIED. Stale:
+load-time refusal via new StableTable.contains (coordinator
+seam). Closed-then-reused owner refuses (F-A2 carryover).
+mutableByteArrayContents aliasing UNQUALIFIED (D5 class).
+Cell-carrier edges classified SEMANTIC-ROOT; 0027
+reachability enumerates lifted tables (API owed to 0027 lane).
+F-A1 need not gate (span check applies, alignment vacuous).
+No free/cast smuggling (no such primops exist), no compact/
+StableName/closure/interop scope. Seam split: coordinator owns
+the volatile field + accessors + resize/copy/setRange guards +
+contains() + Loader row; writer owns NEW StablePtrCells +
+Family + Checks + fixtures + JSON on the frozen seam.
