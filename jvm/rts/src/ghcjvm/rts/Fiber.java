@@ -105,6 +105,25 @@ public final class Fiber implements Stack {
   public Scheduler scheduler;
 
   /**
+   * Memoized ThreadId# holder (ADR 0023 O1). Null until first
+   * {@code myThreadId#} or fork return; the fast path stays a field load.
+   * Inert storage until the fork-family slice lands.
+   */
+  public Object threadId;
+  /**
+   * Thread label carrier (ADR 0023 L1): the caller's ByteArray# by
+   * reference, null when unset. Set is a release-store. Inert storage
+   * until the fork-family slice lands.
+   */
+  public Object label;
+  /**
+   * Bound-thread flag (ADR 0023): set by forkOn#, read by
+   * isCurrentThreadBound# and the threadStatus# locked column. Inert
+   * storage until the fork-family slice lands.
+   */
+  public boolean bound;
+
+  /**
    * Named run state (W0.7). {@link #park} writes {@link FiberState#BLOCKED};
    * owner wake/cancel apply write {@link FiberState#READY} (or DONE);
    * {@link Dispatcher#run} writes {@link FiberState#READY}→{@link FiberState#RUNNING}
