@@ -30,6 +30,15 @@ public final class StablePtrOps {
     return left == right ? 1L : 0L;
   }
 
+  /**
+   * F-STAB: validate a guest StablePtr carrier (runtime table ownership,
+   * intact edges). The lifted-cell installer validates every stored carrier
+   * through this single choke point; no duplicated edge checks.
+   */
+  static StableTable.StablePtr requireCarrier(Object carrier) {
+    return requireRuntimePtr(carrier);
+  }
+
   private static StableTable.StablePtr requireRuntimePtr(Object carrier) {
     if (!(carrier instanceof StableTable.StablePtr ptr)) {
       throw new IllegalStateException("REFUSED: non-StablePtr carrier "
