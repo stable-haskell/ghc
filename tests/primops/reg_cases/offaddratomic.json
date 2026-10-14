@@ -1,0 +1,87 @@
+{
+  "evidence": "W6 OffAddrAtomic 9-op slice 603->612: OffAddrAtomicCheck family 239 + registered 9 green (single-INVOKEVIRTUAL call pins); entry corpus 25 arms JVM O0==O1==native ffa6edf3 25/25; 9/9 primop survival both levels. Coordinator Spec registration + --haskell driver + s2b exclusion + realWorld# import fix in worker Slice. OUTROOT /tmp/oaat-diff-own. jstg2 via provisioned jsonschema-4.26.0 closure; sandbox-exec owed suite-wide.",
+  "families": [
+    "offaddratomic"
+  ],
+  "id": "offaddratomic",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.OffAddrAtomicCheck",
+      "expect_stdout_has": "offaddratomic-checks 239",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.OffAddrAtomicCheck",
+      "expect_stdout_has": "offaddratomic-registered 9",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "OffAddrAtomicNativeMain.hs",
+      "name": "native-offaddratomic",
+      "sources": [
+        "{fixtures}/offaddratomic/OffAddrAtomicSlice.hs",
+        "{fixtures}/offaddratomic/OffAddrAtomicEntry.hs",
+        "{fixtures}/offaddratomic/OffAddrAtomicNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddrAtomicEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/offaddratomic/OffAddrAtomicSlice.hs",
+        "{fixtures}/offaddratomic/OffAddrAtomicEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddrAtomicEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/offaddratomic/OffAddrAtomicSlice.hs",
+        "{fixtures}/offaddratomic/OffAddrAtomicEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddrAtomicCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-offaddratomic",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddrAtomicCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-offaddratomic",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "OffAddrAtomic word RMW: 9 rows, 25-arm entry differential"
+}

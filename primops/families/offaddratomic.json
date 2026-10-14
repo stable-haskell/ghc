@@ -1,0 +1,52 @@
+{
+  "claims": {
+    "AtomicReadAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "AtomicWriteAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchAddAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchAndAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchOrAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchSubAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchXorAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "InterlockedExchange_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "offaddratomic",
+  "java_class": "OffAddrAtomicFamily",
+  "schema_version": 1
+}

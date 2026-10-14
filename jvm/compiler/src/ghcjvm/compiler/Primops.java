@@ -820,6 +820,8 @@ public final class Primops {
     registerOffAddr16Family();
     // CONCURRENCY yield# (Goal 0024): handler-owned emission.
     registerConcurrencyFamily();
+    // OFFADDRATOMIC nine Addr word-atomic lanes (Goal 0024 W6).
+    registerOffAddrAtomicFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2206,5 +2208,42 @@ public final class Primops {
     Map<String, Emitter> e = new ConcurrencyFamily().emitters();
     SPECS.put("yield#", new Spec(1, 1,
         List.of(Rep.VOID), List.of(Rep.VOID), need(e, "yield#")));
+  }
+
+  /**
+   * OFFADDRATOMIC nine Addr word-atomic lanes (Goal 0024 W6): read/write/
+   * CAS/exchange/fetchAdd/fetchSub/fetchAnd/fetchOr/fetchXor over the
+   * adopted Addr word-atomic seam (single INVOKEVIRTUAL pins, no
+   * double-invoke). Ordinary emitters.
+   */
+  private static void registerOffAddrAtomicFamily() {
+    Map<String, Emitter> e = new OffAddrAtomicFamily().emitters();
+    SPECS.put("atomicReadWordAddr#", new Spec(2, 2,
+        List.of(Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "atomicReadWordAddr#")));
+    SPECS.put("atomicWriteWordAddr#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "atomicWriteWordAddr#")));
+    SPECS.put("atomicCasWordAddr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.WORD, Rep.VOID),
+        List.of(Rep.VOID, Rep.WORD), need(e, "atomicCasWordAddr#")));
+    SPECS.put("atomicExchangeWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "atomicExchangeWordAddr#")));
+    SPECS.put("fetchAddWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchAddWordAddr#")));
+    SPECS.put("fetchSubWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchSubWordAddr#")));
+    SPECS.put("fetchAndWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchAndWordAddr#")));
+    SPECS.put("fetchOrWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchOrWordAddr#")));
+    SPECS.put("fetchXorWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchXorWordAddr#")));
   }
 }

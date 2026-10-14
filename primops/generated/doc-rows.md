@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 603. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 612. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -613,21 +613,21 @@ Rows: 765. Implemented: 603. CanFail: 112. can_fail_warning: 190. Target-defined
 | 604 | `writeWord8OffAddrAsInt64#` | `Addr#, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 605 | `writeWord8OffAddrAsWord64#` | `Addr#, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 606 | `atomicExchangeAddrAddr#` | `Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 607 | `atomicExchangeWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 607 | `atomicExchangeWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 608 | `atomicCasAddrAddr#` | `Addr#, Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 609 | `atomicCasWordAddr#` | `Addr#, Word#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 609 | `atomicCasWordAddr#` | `Addr#, Word#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 610 | `atomicCasWord8Addr#` | `Addr#, Word8#, Word8#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 611 | `atomicCasWord16Addr#` | `Addr#, Word16#, Word16#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 612 | `atomicCasWord32Addr#` | `Addr#, Word32#, Word32#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 613 | `atomicCasWord64Addr#` | `Addr#, Word64#, Word64#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 614 | `fetchAddWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 615 | `fetchSubWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 616 | `fetchAndWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 614 | `fetchAddWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 615 | `fetchSubWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 616 | `fetchAndWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 617 | `fetchNandWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 618 | `fetchOrWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 619 | `fetchXorWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 620 | `atomicReadWordAddr#` | `Addr#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 621 | `atomicWriteWordAddr#` | `Addr#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 618 | `fetchOrWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 619 | `fetchXorWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 620 | `atomicReadWordAddr#` | `Addr#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 621 | `atomicWriteWordAddr#` | `Addr#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 622 | `newMutVar#` | `a_levpoly, State# s` | `State# s, MutVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 623 | `readMutVar#` | `MutVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 624 | `writeMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Mutable variables |

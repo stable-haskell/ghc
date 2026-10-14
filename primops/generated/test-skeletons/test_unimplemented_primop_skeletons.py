@@ -85,21 +85,12 @@ UNIMPLEMENTED = [
     "writeWord8OffAddrAsAddr#",
     "writeWord8OffAddrAsStablePtr#",
     "atomicExchangeAddrAddr#",
-    "atomicExchangeWordAddr#",
     "atomicCasAddrAddr#",
-    "atomicCasWordAddr#",
     "atomicCasWord8Addr#",
     "atomicCasWord16Addr#",
     "atomicCasWord32Addr#",
     "atomicCasWord64Addr#",
-    "fetchAddWordAddr#",
-    "fetchSubWordAddr#",
-    "fetchAndWordAddr#",
     "fetchNandWordAddr#",
-    "fetchOrWordAddr#",
-    "fetchXorWordAddr#",
-    "atomicReadWordAddr#",
-    "atomicWriteWordAddr#",
     "newPromptTag#",
     "prompt#",
     "control0#",
@@ -179,7 +170,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 162)
+        self.assertEqual(len(UNIMPLEMENTED), 153)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -619,21 +610,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_atomicExchangeWordAddr_(self) -> None:
-        self.fail(
-            'primop atomicExchangeWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_atomicCasAddrAddr_(self) -> None:
         self.fail(
             'primop atomicCasAddrAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasWordAddr_(self) -> None:
-        self.fail(
-            'primop atomicCasWordAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -661,51 +640,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_fetchAddWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchAddWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchSubWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchSubWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchAndWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchAndWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_fetchNandWordAddr_(self) -> None:
         self.fail(
             'primop fetchNandWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchOrWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchOrWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchXorWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchXorWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicReadWordAddr_(self) -> None:
-        self.fail(
-            'primop atomicReadWordAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicWriteWordAddr_(self) -> None:
-        self.fail(
-            'primop atomicWriteWordAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
