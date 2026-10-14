@@ -262,6 +262,7 @@ public final class Addr {
     refuseIfStatic("writeInt8OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
+    refuseIfLiftedIntersect("writeInt8OffAddr#", token + offset, 1);
     ((NativeSegment) owner).setByte(token + offset, v);
   }
 
@@ -330,6 +331,7 @@ public final class Addr {
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
+    refuseIfLiftedIntersect("writeWideCharOffAddr#", at, 4);
     ((NativeSegment) owner).setInt(at, (int) value);
   }
 
@@ -346,7 +348,9 @@ public final class Addr {
     refuseIfStatic("writeInt16OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    ((NativeSegment) owner).setShort(elementAddress(index, 2), (short) value);
+    long at = elementAddress(index, 2);
+    refuseIfLiftedIntersect("writeInt16OffAddr#", at, 2);
+    ((NativeSegment) owner).setShort(at, (short) value);
   }
 
   /** Native {@code readInt64OffAddr#} at element {@code index}; preserves all 64 bits. */
@@ -362,7 +366,9 @@ public final class Addr {
     refuseIfStatic("writeInt64OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    ((NativeSegment) owner).setLong(elementAddress(index, 8), value);
+    long at = elementAddress(index, 8);
+    refuseIfLiftedIntersect("writeInt64OffAddr#", at, 8);
+    ((NativeSegment) owner).setLong(at, value);
   }
 
   /** Native 16-bit load at raw byte offset {@code offset}, used by Word8As* OffAddr# ops. */
@@ -378,7 +384,9 @@ public final class Addr {
     refuseIfStatic("writeInt16OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    ((NativeSegment) owner).setShort(byteAddress(offset), (short) value);
+    long at = byteAddress(offset);
+    refuseIfLiftedIntersect("writeInt16OffAddr#", at, 2);
+    ((NativeSegment) owner).setShort(at, (short) value);
   }
 
   /** Native signed 32-bit load at raw byte offset {@code offset}; sign-extends into a long. */
@@ -394,7 +402,9 @@ public final class Addr {
     refuseIfStatic("writeInt32OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    ((NativeSegment) owner).setInt(byteAddress(offset), (int) value);
+    long at = byteAddress(offset);
+    refuseIfLiftedIntersect("writeInt32OffAddr#", at, 4);
+    ((NativeSegment) owner).setInt(at, (int) value);
   }
 
   /** Native 64-bit load at raw byte offset {@code offset}. */
@@ -410,7 +420,9 @@ public final class Addr {
     refuseIfStatic("writeInt64OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    ((NativeSegment) owner).setLong(byteAddress(offset), value);
+    long at = byteAddress(offset);
+    refuseIfLiftedIntersect("writeInt64OffAddr#", at, 8);
+    ((NativeSegment) owner).setLong(at, value);
   }
 
   /**
@@ -524,14 +536,19 @@ public final class Addr {
       throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
     }
     // F-STAB cross-kind guard BEFORE the zero rule: a lifted cell owns
-    // this offset's meaning (its bytes are non-authoritative and may be
-    // zero), so an Addr-typed load here refuses instead of returning null
-    // or consulting the F-A2 table. Separate tables alone do not refuse;
-    // this explicit kind check does.
+    // its full 8-byte range's meaning (bytes are non-authoritative and may
+    // be zero), so an Addr-typed load intersecting any lifted cell refuses
+    // instead of returning null or consulting the F-A2 table. Separate
+    // tables alone do not refuse; this explicit range check does. The
+    // null-table fast path is one volatile read.
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null && lifted.cells().containsKey(at)) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# over a lifted StablePtr cell at " + at);
+    if (lifted != null) {
+      for (long other : lifted.cells().keySet()) {
+        if (at < other + 8 && other < at + 8) {
+          throw new IllegalStateException(
+              "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at " + other);
+        }
+      }
     }
     // Acquire the published table BEFORE the raw load on every path: the
     // volatile read synchronizes-with the install's release, so the load
@@ -593,6 +610,7 @@ public final class Addr {
     if (len > size - token) {
       throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
     }
+    refuseIfLiftedIntersect("setAddrRange#", token, len);
     seg.fill(token, len, (byte) byteValue);
   }
 
@@ -627,6 +645,7 @@ public final class Addr {
   /** Native {@code atomicWriteWordAddr#}: volatile 64-bit store at this address. */
   public void atomicWriteWord(long value) {
     NativeSegment seg = atomicLane("atomicWriteWordAddr#");
+    refuseIfLiftedIntersect("atomicWriteWordAddr#", token, 8);
     VH_WORD_ATOMIC.setVolatile(seg.segment(), token, value);
   }
 
@@ -636,42 +655,49 @@ public final class Addr {
    */
   public long casWord(long expect, long update) {
     NativeSegment seg = atomicLane("atomicCasWordAddr#");
+    refuseIfLiftedIntersect("atomicCasWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segment(), token, expect, update);
   }
 
   /** Native {@code atomicExchangeWordAddr#}: swap, returning the prior word. */
   public long exchangeWord(long value) {
     NativeSegment seg = atomicLane("atomicExchangeWordAddr#");
+    refuseIfLiftedIntersect("atomicExchangeWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndSet(seg.segment(), token, value);
   }
 
   /** Native {@code fetchAddWordAddr#}: add, returning the prior word (wraps mod 2^64). */
   public long fetchAddWord(long operand) {
     NativeSegment seg = atomicLane("fetchAddWordAddr#");
+    refuseIfLiftedIntersect("fetchAddWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, operand);
   }
 
   /** Native {@code fetchSubWordAddr#}: subtract, returning the prior word (wraps mod 2^64). */
   public long fetchSubWord(long operand) {
     NativeSegment seg = atomicLane("fetchSubWordAddr#");
+    refuseIfLiftedIntersect("fetchSubWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, -operand);
   }
 
   /** Native {@code fetchAndWordAddr#}: bitwise and, returning the prior word. */
   public long fetchAndWord(long operand) {
     NativeSegment seg = atomicLane("fetchAndWordAddr#");
+    refuseIfLiftedIntersect("fetchAndWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segment(), token, operand);
   }
 
   /** Native {@code fetchOrWordAddr#}: bitwise or, returning the prior word. */
   public long fetchOrWord(long operand) {
     NativeSegment seg = atomicLane("fetchOrWordAddr#");
+    refuseIfLiftedIntersect("fetchOrWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segment(), token, operand);
   }
 
   /** Native {@code fetchXorWordAddr#}: bitwise xor, returning the prior word. */
   public long fetchXorWord(long operand) {
     NativeSegment seg = atomicLane("fetchXorWordAddr#");
+    refuseIfLiftedIntersect("fetchXorWordAddr#", token, 8);
     return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segment(), token, operand);
   }
 
@@ -760,6 +786,32 @@ public final class Addr {
   private void requireOpenOwner() {
     if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
+    }
+  }
+
+  /**
+   * F-STAB: refuse a write whose {@code [at, at+width)} bytes intersect a
+   * registered lifted cell (the cell's bytes are non-authoritative, so an
+   * overlapping write would leave a ghost carrier where GHC observes the
+   * new bytes). Non-native owners carry no lifted tables and pass
+   * trivially, as do empty ranges and owners without a table (one volatile
+   * read on the fast path). Call after profile/span validation, before the
+   * store; unstable addresses that the store's own span check would refuse
+   * simply skip the guard.
+   */
+  void refuseIfLiftedIntersect(String op, long at, long width) {
+    if (width <= 0 || profile != Profile.NATIVE || !(owner instanceof NativeSegment seg)) {
+      return;
+    }
+    NativeSegment.StablePtrCellTable t = seg.liftedCells();
+    if (t == null || t.cells().isEmpty()) {
+      return;
+    }
+    for (long cell : t.cells().keySet()) {
+      if (at < cell + 8 && cell < at + width) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+      }
     }
   }
 

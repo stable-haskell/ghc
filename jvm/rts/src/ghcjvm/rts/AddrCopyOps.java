@@ -68,6 +68,12 @@ public final class AddrCopyOps {
     if (n == 0) {
       return;
     }
+    // F-STAB: copying bytes out of a lifted cell would orphan the carrier
+    // meaning, and copying over one would leave a ghost carrier; both
+    // sides refuse on intersection (GHC copies the StablePtr words as
+    // ordinary valid words — no silent divergence).
+    s.refuseIfLiftedIntersect(op, s.token, n);
+    d.refuseIfLiftedIntersect(op, d.token, n);
     MemorySegment.copy(MemorySegment.ofArray(snap), 0, seg.segment(), d.token, n);
   }
 

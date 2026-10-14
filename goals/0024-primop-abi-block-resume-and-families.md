@@ -3520,6 +3520,21 @@ StableName/closure/interop scope. Seam split: coordinator owns
 the volatile field + accessors + resize/copy/setRange guards +
 contains() + Loader row; writer owns NEW StablePtrCells +
 Family + Checks + fixtures + JSON on the frozen seam.
+F-STAB follow-up (correction review 246c28c2): readAddrOff
+cross-kind guard widened exact-key -> full-8B-range (unaligned
+Word8As cells own their range; review triple in seam check);
+Addr-side raw writes (7 plain + setRange + 8 atomics) +
+AddrCopyOps both sides range-guarded like the ByteArray paths.
+RETAINED LIMITATIONS (stage, not full compatibility):
+Addr/FFM contents aliases, pin-holder ByteBuffers, payload()
+backing, and pin/lifecycle races stay UNQUALIFIED mixed-view
+(outside ByteArray/Addr control); cross-installer (F-A2 vs
+lifted) TOCTOU stays D5-unqualified (loads still fail loud on
+any overlap); 0027 enumeration/lifetime debt explicit.
+Writer obligations: publish Map.copyOf/immutable maps,
+serialize same-owner copy/merge/publish on the owner monitor,
+mirror the range-overlap guard, check array logical length
+(not just owner span) on the array side.
 
 SIMD-S1 DECIDED (slice STRUCT dispatched; decides draft
 simd/207 with corrections: true template span is 719-748, not

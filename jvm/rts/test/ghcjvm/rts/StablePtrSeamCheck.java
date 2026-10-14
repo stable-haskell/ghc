@@ -75,6 +75,45 @@ public final class StablePtrSeamCheck {
         // Disjoint F-A2 install on the same owner still works.
         Addr.installPointerCells(fsrc, Map.of(8L, new Addr.PointerTarget(fdst, 0)));
         check("seam-install-disjoint-ok", true);
+        // Range cross-kind guard: partial overlap refuses (never null).
+        final Addr partial = fsrc.addr(4);
+        expect("seam-crosskind-partial-refuses", IllegalStateException.class,
+            () -> partial.readAddrOff(0));
+        // Review triple: unaligned cell at 1 refuses reads at 0 and 8;
+        // end-adjacent read at 9 still observes zero as null.
+        try (NativeSegment wide = new NativeSegment(24)) {
+          wide.setLong(0, 0L);
+          wide.setLong(8, 0L);
+          wide.setLong(16, 0L);
+          wide.setLiftedCells(new NativeSegment.StablePtrCellTable(
+              Map.of(1L, new NativeSegment.StablePtrCell(carrier))));
+          final NativeSegment wsrc = wide;
+          expect("seam-crosskind-unaligned-low-refuses", IllegalStateException.class,
+              () -> wsrc.addr(0).readAddrOff(0));
+          expect("seam-crosskind-unaligned-high-refuses", IllegalStateException.class,
+              () -> wsrc.addr(8).readAddrOff(0));
+          check("seam-crosskind-end-adjacent-null",
+              wsrc.addr(9).readAddrOff(0).eq(Addr.nullAddr()));
+        }
+        // Addr-side raw writes intersecting the lifted cell refuse.
+        expect("seam-addr-write8-intersect-refuses", IllegalStateException.class,
+            () -> fsrc.addr(0).writeInt8Off(6, (byte) 1));
+        fsrc.addr(0).writeInt8Off(10, (byte) 2);
+        check("seam-addr-write8-disjoint-ok", true);
+        expect("seam-addr-cas-intersect-refuses", IllegalStateException.class,
+            () -> fsrc.addr(0).casWord(0L, 1L));
+        expect("seam-addr-setrange-intersect-refuses", IllegalStateException.class,
+            () -> fsrc.addr(0).setRange(16, 0));
+        // AddrCopyOps: both sides refuse on intersection.
+        try (NativeSegment other = new NativeSegment(16)) {
+          final NativeSegment dst = other;
+          expect("seam-copyimpl-src-refuses", IllegalStateException.class,
+              () -> AddrCopyOps.copyNonOverlapping(fsrc.addr(0), dst.addr(0), 16));
+          // Fresh disjoint source into the guarded owner still refuses (dst side).
+          other.setLong(0, 0x0102030405060708L);
+          expect("seam-copyimpl-dst-refuses", IllegalStateException.class,
+              () -> AddrCopyOps.copyNonOverlapping(dst.addr(8), fsrc.addr(4), 8));
+        }
         // Stale: freed carrier reads absent while the table entry lingers.
         StableTable.RUNTIME.free(carrier.id);
         check("seam-contains-freed-absent", !StableTable.RUNTIME.contains(carrier));
