@@ -3610,7 +3610,8 @@ standalone import-missing reason verified identical to
 puE/mvE). CompilerAbiCheck 2006 ok / 0 failed; s2b 9/9;
 check_primops PASS (674). FFI FRONTIER (link RC=3): 23
 reachable-refused = myThreadId# x1 ($wdo_operation, fork
-integration owned-pending) + 22 foreign across 14 labels
+integration owned-pending) + 22 foreign across 18 labels
+(corrected; relink1 text said 14, see RELINK2-CORRECTION)
 (iconv trio, FD dup/dup2/isatty/fdReady/unlockFile/
 rtsSupportsBoundThreads x2/errno/ftruncate/read-write-lseek-
 SEEK_CUR wrappers, __hscore_sizeof_stat x2/lflag x3/
@@ -3728,3 +3729,200 @@ lane deliveries recovered from retained worktrees, review
 queued). Committed test_stableptrcell_exec sandboxed-launch leg
 awaits the host route: python3
 tests/primops/test_stableptrcell_exec.py -v.
+
+RELINK2-CORRECTION (Root metadata traversal
+/tmp/ROOT-HELLO-RELINK2-REFUSAL-FRONTIER-20261014.json, bound to
+/tmp/h205-relink2/program.jar SHA256
+11f2ff2870c7a60ad4c5afbfddc8e983e6ce0f734e85c222f4f1dfbf5411b34d
++ Main.main; Muse-verified counts): 23 reachable refused bindings,
+zero missing identities = 22 foreign sites across EIGHTEEN
+distinct first-refusal labels + myThreadId# x1 ($wdo_operation).
+Labels: localeEncoding, hs_iconv_open, hs_iconv,
+rtsSupportsBoundThreads, read/write/lseek wrappers, errno,
+SEEK_CUR, dup, dup2, fdReady, unlockFile, isatty, ftruncate,
+sizeof_stat, lflag, sizeof_termios. No dynamic-execution claim.
+
+HELLO STDOUT DIRECTION: DeviceWrite already sends final stdout
+bytes through JDK FileChannel/FileDescriptor.out; remaining
+Hello stdout work is exact lowerings/adapters around the pinned
+GHC Handle/encoding paths, not device plumbing.
+
+MEM SOURCEREADY COMPLETE (Root): family 5861b52d independent
+22-file review /tmp/ROOT-VECBYTEARRAY-FAMILY-IMPLEMENTATION-
+REVIEW.md SHA256
+7c6f77d6b13e358ef0db37d18fbdf896ccdd81d6e5f7658e9a906dc4aa6ed1d8;
+runtime 257d0363 review 900266cd closes the Check migration gap.
+No consequential owned source defect. Adoption rule: current
+Main Primops.class postdates the historical 5920/1610 stubs, so
+no rerun claim on current Main; the real registered/Haskell path
+runs at Main integration (Muse-owned).
+
+STRUCT CORE150 SOUND (Root):
+/tmp/ROOT-SIMD-STRUCT-ADAPTATION-DELTA-REVIEW.md SHA256
+dcb7771ab2a57fd62d5674b99929f917ca52aea4f08dbc88f11a8452367a3225.
+Five changed/twelve identical; frozen raw carrier, exact Kind,
+descriptors correct. Bounded harness fixes owed at adoption:
+lifted function binders, small-entry wide-op negative probes,
+intended literal diagnostics/kind-count shapes, full raw corpus
+at small widths. Handwritten BounceCode/stubs and constant ABI
+assertions are NOT Codegen/Loader/Haskell proof: adoption adds
+a real compiled inline64 consumer + vector-live-over-bounce
+after shared wiring; widths/caps retained.
+
+INTDIV-EDGE-001 FROZEN (Muse Q1; 48 quot/rem names per
+/tmp/ROOT-SIMD-INTEGRAL-DIV-SEAM-20261014.md SHA256
+6d73f8876784241f274562707d5ad8c87afdb88915aa581aecf48424d047fe0a):
+existing JVM scalar policy adopted for vectors. Validation
+order: exact-Kind/null carrier rejection first, then arithmetic.
+ANY zero divisor lane -> synchronous ArithmeticException (scan
+all divisor lanes first; throw before constructing/returning any
+result). Signed width MIN/-1 wraps to MIN, rem 0 (lane-width
+modular identity, not unbounded equality). Zero-divisor and
+MIN/-1 rows are tagged target-defined (native C UB; AArch64
+rejects; no native-vector differential). Output: fresh immutable
+VecCarrier, exact Kind, VecCarrier.of canonicalization;
+remainder sign follows dividend; q*y+r==x exact on defined rows.
+Word64 via divideUnsigned/remainderUnsigned. Writer Check legs
+pin: kind/null-first order, all-zero-lane scan, MIN/-1 per
+width, unsigned high-bit/all-ones, q/r slot independence.
+
+MINMAX-INT-001 FROZEN (Muse Q1; 48 integer min/max names):
+ordinary per-lane ordering exact, no extra edge policy. Int
+lanes signed, Word lanes unsigned (high-bit included),
+lane-independent, canonical output via VecCarrier.of. Writer
+Check legs pin signed extrema + unsigned high-bit/all-ones per
+width.
+
+FMA-EDGE-001 FROZEN (Muse Q1; 24 FMA names per
+/tmp/ROOT-SIMD-FMA-MINMAX-SEAM-20261014.md SHA256
+313144f68a477e0542318990caf96f2ed4fbcd9946ceef98dd0fea7fe3c2abe5):
+genuine fused Math.fma float AND double per lane (no (x*y)+z,
+no double intermediate for Float). Four pinned formulas: fmadd
+x*y+z, fmsub x*y-z, fnmadd -x*y+z, fnmsub -x*y-z. Exact non-NaN
+bits (signed zero included); NaN outputs classification-only
+per adopted ARITH-FP-EDGE-001. No native-vector differential
+claim. Writer Check legs pin all four formulas incl.
+signed-zero rows + NaN classification.
+
+MINMAX-FP-001 FROZEN (Muse Q1; 12 float/double min/max names):
+explicit target rule (NOT silent Math.min/max inheritance, NOT
+minnum, NOT x86-MINSS-operand behavior): either-operand-NaN ->
+NaN (payload/sign classification-only per ARITH-FP-EDGE-001);
+mixed +0/-0 -> -0 for min, +0 for max; otherwise exact
+smaller/larger finite/infinite bits; ties select the shared
+value. Rationale: coherent with scalar MinMaxFamily's stated
+Math.min/max choice, single-call auditable; native backends
+diverge (LLVM minnum vs x86 MINSS operand selection), so edge
+rows are target-defined with exact comparison only on decided
+rows. Writer Check legs pin NaN-dominance, mixed zeros,
+infinities, ties per shape.
+
+F-VEC-REF-001 DECLARED (Muse Q1): shared VEC REF classification
+(one object ref per vector operand/result, Kind-validated) is
+the frozen carrier contract for NEW-only family source; the
+actual Jstg.isRef/strict no-ENTER fix lands at Main integration
+(Muse-owned) and does not gate NEW-only work.
+
+SPC-SANDBOX-PASS (Root; Muse-verified RESULT binding):
+/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/root-spc-
+sandbox-20261014-upljgu2i/RESULT.json SHA256
+a4e2f478deed9d69dc6eedd3d201c39e4217d7e432e13a727ba1c64bcc654f56.
+status PASS, 38 runs (19 O0 + 19 O1), sandbox ON, pinned JDK25,
+CPU1/-Xmx256m/120s per run, output cap 1MiB, 74.622s total,
+all group cleanup proven, lease released. All four owned outputs
+byte-exact native19 SHA256
+ac5946e551035dd81c8788932431320bbf0f2ecace5d358bb4a26ed1b82d2c1a.
+SCOPE: existing compiled StablePtr12 artifacts only. NOT
+claimed: full persistent-test setup success, Nix packaging, new
+native run, frontend source-artifact identity proof. Earlier SDK
+denials and native evidence preserved unchanged.
+
+TEST-SETUP-LIMIT (Root; applies to committed
+test_stableptrcell_exec._ensure_toolchain): the frontend-clean +
+binary-mtime-vs-commit-time check is a freshness heuristic, NOT
+exact source/dependency/profile/tool-to-binary binding; never
+call it identity qualification. The staged
+scripts/frontend_reuse_check.py is DRAFT/unadopted: do not
+silently adopt it or expand packaging repair. Direct producer
+routes use already accepted exact bindings; unresolved
+provenance stays explicit. (Muse checked: the committed test
+text makes no identity claim; no edit owed.)
+
+FMA-MEMO-CORRECTION (Root; Muse-verified): the FMA/minmax seam's
+first source binding (pinned primops.txt.pp) was mistyped
+8e3bd7b; corrected file /tmp/ROOT-SIMD-FMA-MINMAX-SEAM-20261014.md
+SHA256 d6a0ee382ed0cf27defd45a7f3f0685d6103ff3adaf9aaca296d2644a5ca4d8d
+carries exact 8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a
+(Muse re-hashed the pinned file: match). Original preserved at
+...SEAM-20261014.original.md (SHA256 313144f6...e3c2abe5, as
+cited by FMA-EDGE-001 above; binding left historical). Other ten
+bindings match. No counts/formulas/policies changed; freezes
+semantics-identical; running FMAMINMAX84 writer needs no rerun
+(the file itself carries the Correction paragraph).
+
+THREAD2 SLICE STATUS (Muse Q1; myThreadId# + threadStatus#; review
+/tmp/ROOT-THREAD2-IMPLEMENTATION-SOURCE-REVIEW-20261014.md SHA256
+1e833ba4920a820e83b4f696043ff64099044b62dc5e0406b6b0b2dd7f25a054):
+ThreadFamily emitters (slot-1 fiber into ThreadId.forFiber; single
+ThreadOps.status snapshot unpacked to 3 int lanes), Specs (1,2)
+/(2,4), Loader ThreadId+ThreadOps rows, claims MyThreadIdOp/
+ThreadStatusOp, implemented 686->688, fixtures thread/ (positive +
+3 refusals), ThreadEmitCheck + ThreadOpsCheck, Haskell --io
+differential (explicit NOINLINE Main.probeAction entry).
+Evidence (pinned GHC 9.14 2c2ebfa8, temurin-25.0.3, timeout
+120/-Xmx1g): ThreadOps 30 + ThreadEmit 35 green; e2e 2/2 green;
+native O0=O1=JVM O0=JVM O1 byte `0,0,0` (both primops x2 in JSTG
+both levels); ABI 2034 (+4 tablexSpec thread rows, 0 fail),
+KOVC130, SPC343/141, s2b9, check_primops PASS. Relink3: compile
+457->453 (4 admitted: myThreadId1, $wthreadStatus,
+threadCapability1, getSystemEventManager1); $wdo_operation reason
+moves myThreadId#->killThread# (structurally verified same body;
+AsyncUnwind seam owed, not this slice); link still RC=3 at
+localeEncodingName. O0---io entries: explicit NOINLINE actions
+link at O0+O1 (the O0 breakage was main1-ord-specific; H1 stays
+O1-only by its own shape).
+Review closure: wake-race fallback sealed (BLOCKED+token->kind;
+token-missing+resource->type fallback; both-missing->0 settled
+direction; DONE-first precedence; BOUND_PARK/STABLE_PTR,
+non-edge token, unknown resource stay LOUD tripwires); memo
+choice (b) recorded (helper-call shape, volatile-load fast path,
+H4 identity preserved, no perf claim); inline negatives use
+LIFTED binders + intended arity/results/expects diagnostics;
+fixture uses stable probeAction entry (no wrapper guessing).
+HELD EXPLICIT: MVar-read reports 1 until the additive signal
+(14 never early); FFI 10/11 unmapped (no producer); native main
+triple (0,0,0); anonymous-detached reads 0 (wake-in-flight
+boundary, NOT "every missing-token legacy wait refused"); 2-cap
+park/wake/observe discriminating probe QUEUED (reviewer
+suggested; single-cap runIo cannot observe the race).
+
+FFI R3 COMPLETE (Muse workflow reconcile): lane A (base r2 SHAs
+41bd3d30/aa669367 verified): ICONV-OWN-001 machine (registerCells,
+all-outcomes epilogue, Session lock, close-exclusion) + Fd output
+validation; IconvCheck 104 + PosixFdCheck 79 narrow-green,
+independently re-run. Lane B (base 9b171314 verified): output
+validation incl pokeLflag, ccAddr full verified span, x86 scope
+note; 102 ok independently re-run. No pre-fix unsafe native
+execution. Trees retained under .muse/worktrees (r3A
+...-01a139e7-3f84, r3B ...-01a139e7-4dd8). DEFERRED (fresh
+session, NOT in r3 scope): FFI-A finding 4 close/dup/dup2
+mirror-publication race (one owned lifecycle serialization;
+review /tmp/ROOT-HELLO-FFI-A-R2-IMPLEMENTATION-REVIEW.md SHA256
+257608eadc126f128541dbf6b86043e9206e575b67f8b1100114068879947fae);
+FFI-B sigprocmaskLegs save/restore guard + witness (review
+/tmp/ROOT-HELLO-FFI-B-R2-IMPLEMENTATION-REVIEW.md SHA256
+c8364a15e27f87eb1b9c8773772b0074f43c1e73a8c75db192b6104b4c76a687).
+T1-T5/shared holds unchanged.
+
+ARITH EDGE DELTA COMPLETE (retained owner, isolated): rotating
+mixed FP raw edge cases at all 6 FP kinds per delta review
+SHA256 9ada8891d2dc469284aa00c117030339dfa46d9300644f8215a67243132352f5;
+widths kept, no native-vector claim. Tree retained
+(...-01a139f5-5184). Adoption verification (narrow runs +
+wiring) owed in the integration batch.
+INTDIV48 + FMAMINMAX84 lanes DELIVERED (synth verified NEW-only,
+48/48 + 24/24 + 60/60 names, edge legs per freezes); adoption
+owed. FMA memo correction pointer recorded above. NATIVE MEM180
+awaits the Muse Addr full-span freeze. STRUCT harness fixes +
+Root NAND2 remain queued. NO new launches before restart
+(operator freeze).
