@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 658. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 659. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -556,7 +556,7 @@ Rows: 765. Implemented: 658. CanFail: 112. can_fail_warning: 190. Target-defined
 | 547 | `readWideCharOffAddr#` | `Addr#, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 548 | `readIntOffAddr#` | `Addr#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 549 | `readWordOffAddr#` | `Addr#, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
-| 550 | `readAddrOffAddr#` | `Addr#, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 550 | `readAddrOffAddr#` | `Addr#, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 551 | `readFloatOffAddr#` | `Addr#, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 552 | `readDoubleOffAddr#` | `Addr#, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 553 | `readStablePtrOffAddr#` | `Addr#, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |

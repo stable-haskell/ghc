@@ -836,6 +836,9 @@ public final class Primops {
     // MINMAX 4 float min/max (Goal 0024 fp-exact slice, Q4-YES):
     // JVM Math facet over MinMaxFamily emitters (decode rows P2b-owned).
     registerMinMaxFamily();
+    // F-A2 readAddrOffAddr# (Goal 0024 native pointer-cell bridge):
+    // trusted-cell load over AddrPointerFamily emitter (IPE link path).
+    registerAddrPointerFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2400,5 +2403,18 @@ public final class Primops {
     doubleBinarySpec(e, "maxDouble#");
     floatBinarySpec(e, "minFloat#");
     floatBinarySpec(e, "maxFloat#");
+  }
+
+  /**
+   * F-A2 {@code readAddrOffAddr#} ({@code Addr# -> Int# -> State# s ->
+   * (# State# s, Addr# #)}): trusted-cell pointer load over {@code
+   * AddrPointerFamily} (source-scoped table, volatile acquire before the
+   * raw load; unregistered/stale/closed refuse). IPE link path.
+   */
+  private static void registerAddrPointerFamily() {
+    Map<String, Emitter> e = new AddrPointerFamily().emitters();
+    SPECS.put("readAddrOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readAddrOffAddr#")));
   }
 }

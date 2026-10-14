@@ -1115,7 +1115,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # via NativeMathCheck (27) direct emit/verify/run +
         # NativeMathHaskellCheck 366-row compiled-Haskell/native
         # differential + spec gate, + four Goal-0024 MINMAX names
-        # via MinMaxCheck (92) direct emit/verify/run + spec gate).
+        # via MinMaxCheck (92) direct emit/verify/run + spec gate,
+        # + one Goal-0024 F-A2 name via AddrPointerCheck (93) runtime
+        # bridge checks + AP fixtures + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1273,7 +1275,8 @@ class SpecGenS2bTests(unittest.TestCase):
                             "asinhFloat#", "acoshFloat#", "atanhFloat#",
                             "powerFloat#"}
                          | {"minDouble#", "maxDouble#",
-                            "minFloat#", "maxFloat#"})
+                            "minFloat#", "maxFloat#"}
+                         | {"readAddrOffAddr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1320,6 +1323,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # MINMAX accounting: the five minmax docs (1 positive + 4
         # refusals), admitted through ordinary primop admission
         # (MinMaxFamily emitters + MinMaxCheck emit/verify/run),
+        # never through this golden. Exact explicit allowlist.
+        # F-A2 accounting: the three addrpointer docs (1 positive + 2
+        # refusals), admitted through ordinary primop admission
+        # (AddrPointerFamily emitter + AddrPointerCheck runtime),
         # never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
@@ -1393,7 +1400,10 @@ class SpecGenS2bTests(unittest.TestCase):
             "minmax/MmRefuseArity.jstg.json",
             "minmax/MmRefuseArity3.jstg.json",
             "minmax/MmRefuseLane.jstg.json",
-            "minmax/MmRefuseResult.jstg.json"})
+            "minmax/MmRefuseResult.jstg.json",
+            "addrpointer/APBadOffsetRep.jstg.json",
+            "addrpointer/APBadResultWord.jstg.json",
+            "addrpointer/APReadOk.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

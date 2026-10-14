@@ -1,14 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedTuples #-}
--- | F-A2 'readAddrOffAddr#' reader template, SOURCES ONLY.
+-- | F-A2 'readAddrOffAddr#' reader template with a self-sufficient
+-- native proof 'main'.
 --
--- This file is never compiled or executed by the F-A2 bridge slice: no GHC
--- invocation, no native build, no outputs. It records the reader shape the
--- later native/JVM differential will compile (pinned GHC, -O0/-O1): a
--- pointer array with distinct CString fields plus index/base arithmetic
--- probes. Native setup may use @withCString@/@poke@; that does not
--- authorize a JVM @writeAddrOffAddr#@. The JVM side feeds the same
--- compiled reader from trusted RTS registered cells only.
+-- Pinned GHC compiles and runs this file natively (-O0/-O1): a real
+-- 3-cell pointer array with distinct CString fields plus index/base
+-- arithmetic probes. Native setup uses @newCString@/@pokeArray@; that
+-- does not authorize a JVM @writeAddrOffAddr#@. The JVM side feeds
+-- the same compiled reader from trusted RTS registered cells only
+-- (unregistered loads refuse; see AddrPointerCheck).
 --
 -- Layout contract (driver-supplied array): cell 0 points at @"first"@,
 -- cell 1 at @"second"@ (distinct strings; vectors also cover empty,
@@ -30,6 +30,11 @@
 -- through it.
 module Main (main, probe) where
 
+import Control.Monad (unless)
+import Foreign.C.String (newCString)
+import Foreign.Marshal.Alloc (free)
+import Foreign.Marshal.Array (mallocArray, pokeArray)
+import Foreign.Ptr (Ptr (..))
 import GHC.Exts
 import GHC.Int (Int (..))
 import GHC.IO (IO (..))
@@ -89,8 +94,17 @@ probe base = do
 
 main :: IO ()
 main = do
-  -- Placeholder base: the differential driver supplies the real pointer
-  -- array via 'probe'. Kept null here so an accidental direct run fails
-  -- loudly on the first unregistered load instead of printing a forged
-  -- vector.
-  print =<< probe nullAddr#
+  -- Self-sufficient native proof: a real 3-cell pointer array
+  -- [s0, s1, s0] with distinct first/second strings. Exercises the
+  -- index1==base+8/index0 scale probe and the negative in-span
+  -- index; base+1 stays unread (JVM refusal case).
+  s0 <- newCString "alpha0"
+  s1 <- newCString "beta1"
+  arr <- mallocArray 3
+  pokeArray arr [s0, s1, s0]
+  out@(f0, f1, fq, fN, scaleOk, distinctOk) <- probe (ptrToAddr arr)
+  print out
+  unless (scaleOk && distinctOk && fq == f1 && fN == f0) (fail "probe mismatch")
+  free arr >> free s0 >> free s1
+  where
+    ptrToAddr (Ptr a) = a

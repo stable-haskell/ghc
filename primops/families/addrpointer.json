@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ReadOffAddrOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "addrpointer",
+  "java_class": "AddrPointerFamily",
+  "schema_version": 1
+}

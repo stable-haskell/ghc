@@ -420,6 +420,7 @@ raiseDivZero#	1	1
 raiseIO#	2	2
 raiseOverflow#	1	1
 raiseUnderflow#	1	1
+readAddrOffAddr#	3	2
 readArray#	3	2
 readCharArray#	3	2
 readCharOffAddr#	3	2

@@ -33,7 +33,6 @@ UNIMPLEMENTED = [
     "indexStablePtrOffAddr#",
     "indexWord8OffAddrAsAddr#",
     "indexWord8OffAddrAsStablePtr#",
-    "readAddrOffAddr#",
     "readStablePtrOffAddr#",
     "readWord8OffAddrAsAddr#",
     "readWord8OffAddrAsStablePtr#",
@@ -124,7 +123,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 107)
+        self.assertEqual(len(UNIMPLEMENTED), 106)
 
     def test_unimplemented_indexAddrArray_(self) -> None:
         self.fail(
@@ -249,12 +248,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_indexWord8OffAddrAsStablePtr_(self) -> None:
         self.fail(
             'primop indexWord8OffAddrAsStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readAddrOffAddr_(self) -> None:
-        self.fail(
-            'primop readAddrOffAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

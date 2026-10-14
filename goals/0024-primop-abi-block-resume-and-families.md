@@ -3397,6 +3397,22 @@ researchers read-only; Root offered L2b (ByteArrayPointer*
 NEW-only) + NAND-fix standby. Replenish on completion; never
 fake/no-op ops.
 
+IPE helper ADOPTED + F-A2 REGISTERED 658->659: IpeRegistry/
+IpeOps/IpeCheck (115/115) implement the frozen lookup/
+materialization (miss-untouched, install-after-write, info
+unregistered); AddrPointerFamily + fixtures + JSON + Spec(3,2)
++ inventory + regen + s2b (names + AP allowlist);
+check_primops/A1-30/s2b-9 green. Fixture ReadAddrOffAddr.hs now
+self-sufficient: O0/O1 compile + run green, identical
+fingerprints (scale + negative-index + distinctness) — type/run
+proof CLOSED. Next (mine): readCharOff immutable-native ext +
+indexchar updates, Admission `ipe`, Codegen lowering,
+link-time publication, Hello205 relink. Wave-1 research FILED:
+asStablePtr (lifted-cell brief), SIMD (756 concrete, ADR owed),
+D5 (sub-word REFUTED; w32/emulation bounded), concurrency (M1+
+scheduler brief), compact (options), heapbytecode (0 ready,
+1 permanent-refuse, 7 design).
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

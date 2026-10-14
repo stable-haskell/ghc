@@ -35,7 +35,6 @@ public final class RefusingPrimopRts {
     s.add("indexStablePtrOffAddr#");
     s.add("indexWord8OffAddrAsAddr#");
     s.add("indexWord8OffAddrAsStablePtr#");
-    s.add("readAddrOffAddr#");
     s.add("readStablePtrOffAddr#");
     s.add("readWord8OffAddrAsAddr#");
     s.add("readWord8OffAddrAsStablePtr#");
