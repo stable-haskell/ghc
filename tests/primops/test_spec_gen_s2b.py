@@ -1123,7 +1123,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # ByteArrayPointerCheck (127) + EmitCheck (76+123+14)
         # + fixtures + spec gate, + two Goal-0024 F-CAS32/64 names
         # via NarrowAddrCasCheck (32) + FamilyCheck (18) + Haskell
-        # fixtures + spec gate).
+        # fixtures + spec gate, + twelve Goal-0024 STABLEPTRCELL names
+        # via StablePtrCellCheck (343) + StablePtrCellEmitCheck (141)
+        # + fixtures + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1293,7 +1295,17 @@ class SpecGenS2bTests(unittest.TestCase):
                             "readWord8ArrayAsAddr#",
                             "writeWord8ArrayAsAddr#"}
                          | {"atomicCasWord32Addr#",
-                            "atomicCasWord64Addr#"})
+                            "atomicCasWord64Addr#"}
+                         | {"indexStablePtrArray#", "readStablePtrArray#",
+                            "writeStablePtrArray#",
+                            "indexWord8ArrayAsStablePtr#",
+                            "readWord8ArrayAsStablePtr#",
+                            "writeWord8ArrayAsStablePtr#",
+                            "indexStablePtrOffAddr#", "readStablePtrOffAddr#",
+                            "writeStablePtrOffAddr#",
+                            "indexWord8OffAddrAsStablePtr#",
+                            "readWord8OffAddrAsStablePtr#",
+                            "writeWord8OffAddrAsStablePtr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1362,6 +1374,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # (Admission.ipeForeign + Codegen.emitIpe + CompilerAbiCheck IPE
         # rows + IpeCheck), never through this golden. Exact explicit
         # allowlist — any tenth new doc still fails.
+        # StablePtrCell accounting: the five stableptrcell docs (1
+        # positive + 4 refusals), admitted through ordinary primop
+        # admission (StablePtrCellFamily emitters + EmitCheck/Runtime
+        # checks), never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1456,7 +1472,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "ipe-foreign/IpeForeignNonFunction.jstg.json",
             "ipe-foreign/IpeForeignOk.jstg.json",
             "ipe-foreign/IpeForeignResult.jstg.json",
-            "ipe-foreign/IpeForeignUnsafe.jstg.json"})
+            "ipe-foreign/IpeForeignUnsafe.jstg.json",
+            "stableptrcell/SpcPositive.jstg.json",
+            "stableptrcell/SpcRefuseArity.jstg.json",
+            "stableptrcell/SpcRefuseLane.jstg.json",
+            "stableptrcell/SpcRefuseResult.jstg.json",
+            "stableptrcell/SpcRefuseState.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

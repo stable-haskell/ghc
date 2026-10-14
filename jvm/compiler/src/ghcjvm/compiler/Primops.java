@@ -852,6 +852,11 @@ public final class Primops {
     // reps are exactly WORD32/WORD64 (table/vendor); the emitters
     // carry them on long lanes.
     registerNarrowAddrCasFamily();
+    // StablePtrCell 12 (Goal 0024 full campaign): StablePtr#/Word8-as-
+    // StablePtr index/read/write over ByteArray and OffAddr carriers on
+    // the frozen owner-scoped lifted-cell contract, over
+    // StablePtrCellFamily emitters into ghcjvm.rts.StablePtrCells.
+    registerStablePtrCellFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2503,5 +2508,54 @@ public final class Primops {
         List.of(Rep.ADDR, Rep.WORD64, Rep.WORD64, Rep.VOID),
         List.of(Rep.VOID, Rep.WORD64),
         need(e, "atomicCasWord64Addr#")));
+  }
+
+  /**
+   * StablePtrCell 12 (Goal 0024 full campaign): StablePtr# and
+   * Word8-as-StablePtr index/read/write over ByteArray (UNLIFTED lane)
+   * and OffAddr (ADDR lane) carriers. StablePtr# rides the ADDR lane
+   * (StableTable.StablePtr objects, S1 convention). Exact replacement
+   * and disjoint merge admitted; partial lifted overlap and cross-kind
+   * intersection refuse (F-STAB + follow-up). Over {@code
+   * StablePtrCellFamily} emitters.
+   */
+  private static void registerStablePtrCellFamily() {
+    Map<String, Emitter> e = new StablePtrCellFamily().emitters();
+    SPECS.put("indexStablePtrArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexStablePtrArray#")));
+    SPECS.put("readStablePtrArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readStablePtrArray#")));
+    SPECS.put("writeStablePtrArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeStablePtrArray#")));
+    SPECS.put("indexWord8ArrayAsStablePtr#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexWord8ArrayAsStablePtr#")));
+    SPECS.put("readWord8ArrayAsStablePtr#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readWord8ArrayAsStablePtr#")));
+    SPECS.put("writeWord8ArrayAsStablePtr#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8ArrayAsStablePtr#")));
+    SPECS.put("indexStablePtrOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexStablePtrOffAddr#")));
+    SPECS.put("readStablePtrOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readStablePtrOffAddr#")));
+    SPECS.put("writeStablePtrOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeStablePtrOffAddr#")));
+    SPECS.put("indexWord8OffAddrAsStablePtr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexWord8OffAddrAsStablePtr#")));
+    SPECS.put("readWord8OffAddrAsStablePtr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readWord8OffAddrAsStablePtr#")));
+    SPECS.put("writeWord8OffAddrAsStablePtr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsStablePtr#")));
   }
 }

@@ -1,0 +1,67 @@
+{
+  "claims": {
+    "IndexByteArrayOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_StablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsStablePtr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "stableptrcell",
+  "java_class": "StablePtrCellFamily",
+  "schema_version": 1
+}

@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * F-STAB source-owner-scoped lifted-cell helpers for the Goal 0024
+ * stableptrcell lane (L-StablePtr): {@code indexStablePtrArray#}, {@code
+ * readStablePtrArray#}, {@code writeStablePtrArray#}, {@code
+ * indexWord8ArrayAsStablePtr#}, {@code readWord8ArrayAsStablePtr#}, {@code
+ * writeWord8ArrayAsStablePtr#} (bytearray-carrier ops) and {@code
+ * indexStablePtrOffAddr#}, {@code readStablePtrOffAddr#}, {@code
+ * writeStablePtrOffAddr#}, {@code indexWord8OffAddrAsStablePtr#}, {@code
+ * readWord8OffAddrAsStablePtr#}, {@code writeWord8OffAddrAsStablePtr#}
+ * (offaddr-carrier ops).
+ *
+ * <p>This class adds no table storage and no ordering change: tables live on
+ * the source {@link NativeSegment} owner beside the F-A2 table (Option B,
+ * frozen coordinator seam), keyed by exact cell byte offset, holding {@link
+ * StableTable.StablePtr} carriers. Cell-to-carrier edges are classified
+ * SEMANTIC-ROOT (Goal 0027 reachability enumerates lifted tables). The
+ * frozen publication discipline is release/acquire: a completed immutable
+ * table is release-published once, and every load acquires it (volatile
+ * read) before observing. Same-owner copy/merge/publish serializes on the
+ * source owner monitor ({@code synchronized(owner)}): the volatile edge
+ * alone cannot prevent a lost update between two concurrent lifted
+ * installs. Single-cell validation and merge also use that monitor, closing
+ * a check-then-act overlap hole. Cross-installer (F-A2 vs lifted)
+ * interleaving stays explicitly
+ * UNQUALIFIED — either order may win, and loads fail loud on any overlap.
+ * Loads stay lock-free (volatile acquires only): tables are immutable, so
+ * a load never observes a torn table.
+ *
+ * <p>Bytes-untouched (frozen F-STAB policy): neither the bulk installer nor
+ * the guest single-cell writes store any payload bytes. Cell bytes are
+ * non-authoritative, so a lifted load never consults them: there is no
+ * zero rule (no StablePtr null word exists) and no expected-bits
+ * comparison. An exact-offset lookup miss refuses as unregistered —
+ * including over all-zero bytes — and a registered carrier that fails
+ * {@link StableTable#contains} refuses as stale with op + offset context.
+ * Successful loads return the IDENTICAL stored carrier ({@code ==}, as
+ * {@code eqStablePtr#} requires). Because bytes-untouched writes get no FFM
+ * store protection, every install path refuses read-only sources
+ * explicitly.
+ *
+ * <p>Addressing (F-B1 span checks, alignment vacuous): element ops scale
+ * {@code index*8} overflow-checked; Word8As ops take ANY byte offset
+ * (unaligned-tolerant — F-A1 need not gate) with the full 8-byte cell in
+ * span. Negative indices/offsets are legal when the cell stays in span.
+ * Lifted installs refuse any range overlap with an F-A2 cell (mirroring
+ * {@link Addr#installPointerCells} in the other direction: one memory cell
+ * holds one value). Lifted-vs-lifted PARTIAL overlaps also refuse: both the
+ * bulk installer and guest writes allow exact same-offset replacement but
+ * reject a different offset whose 8-byte range overlaps an existing cell.
+ * The bulk installer REPLACES the owner's whole lifted table
+ * (mirror F-A2); guest writes merge one cell copy-on-write (other cells
+ * stay). Already-returned carriers are never retargeted by either.
+ *
+ * <p>Cross-kind confusion refuses structurally. Lifted loads range-refuse
+ * over F-A2 cells: any overlap of {@code [at, at+8)} with an F-A2 cell
+ * range refuses cross-kind, mirroring the installer's range rule
+ * (exact-miss alone is not enough — a race-built dual registration fails
+ * loud instead of returning either meaning). The seam's {@code readAddrOff}
+ * guard covers the other direction. ByteArray carriers route through the
+ * validated contents path ({@link ByteArray#immutableContents} for the
+ * {@code index} pair, {@link ByteArray#mutableContents} for the {@code
+ * read}/{@code write} pairs); unpinned carriers refuse there with no
+ * fabricated address. Array-side loads and writes check the ARRAY LOGICAL
+ * length as well as the owner allocation span (the contents span may
+ * exceed logical after shrink; cells past logical refuse). F-P1: {@code
+ * index} and {@code read} issue the same load modulo sequencing (the
+ * bytearray pair differs only in carrier resolution, like L2b; the offaddr
+ * pair shares one implementation).
+ *
+ * <p>Out of scope (refused/omitted, never faked): free/cast smuggling (no
+ * such primops), compact regions, StableName transport, guest-closure
+ * observation, interop, preserving-resize/copy (later goal).
+ * Addr-alias/FFI/payload-view writes outside the controlled Addr and
+ * ByteArray mutation paths stay UNQUALIFIED mixed-view (frozen seam); plain
+ * byte reads over a lifted cell are likewise UNQUALIFIED, never a refusal.
+ * A shrink racing an in-flight array-side load/write (logical length read
+ * separately from the table
+ * acquire) is UNQUALIFIED, like every other cross-monitor race here.
+ */
+public final class StablePtrCells {
+  private StablePtrCells() {}
+
+  /**
+   * Trusted package-private install of one source owner's completed
+   * immutable lifted table (F-STAB). Release-publishes the table once, AFTER
+   * all validation, replacing any previous lifted table; the publish
+   * serializes on the source owner monitor so concurrent lifted installs
+   * cannot lose updates. Writes NO payload bytes: the installer's
+   * bytes-untouched discipline means read-only sources must refuse
+   * explicitly (there is no FFM store to fault). Source cells must be full
+   * 8-byte in-span cells at any byte offset and pairwise range-disjoint;
+   * every stored carrier is validated through {@link
+   * StablePtrOps#requireCarrier} (runtime
+   * ownership + intact edges), and any range overlap with an F-A2 cell
+   * refuses.
+   */
+  static void installStablePtrCells(NativeSegment source, Map<Long, Object> cells) {
+    if (source == null || source.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: installStablePtrCells on a closed or missing source owner");
+    }
+    if (cells == null) {
+      throw new IllegalStateException("REFUSED: installStablePtrCells with null cells");
+    }
+    if (source.segment().isReadOnly()) {
+      throw new IllegalStateException(
+          "REFUSED: installStablePtrCells on a read-only source owner"
+              + " (bytes-untouched installs get no FFM store protection)");
+    }
+    long srcSize = source.byteSize();
+    NativeSegment.PointerCellTable fa2 = source.pointerCells();
+    Map<Long, NativeSegment.StablePtrCell> built = new LinkedHashMap<>();
+    for (Map.Entry<Long, Object> entry : cells.entrySet()) {
+      Long cellOff = entry.getKey();
+      if (cellOff == null || cellOff < 0 || cellOff > srcSize - 8) {
+        throw new IndexOutOfBoundsException(
+            "installStablePtrCells source cell out of span: " + cellOff);
+      }
+      refuseF2Overlap("installStablePtrCells", fa2, cellOff);
+      refuseLiftedPartialOverlap("installStablePtrCells", built, cellOff);
+      Object carrier = entry.getValue();
+      if (carrier == null) {
+        throw new IllegalStateException(
+            "REFUSED: installStablePtrCells with null carrier at cell " + cellOff);
+      }
+      StableTable.StablePtr ptr = StablePtrOps.requireCarrier(carrier);
+      built.put(cellOff, new NativeSegment.StablePtrCell(ptr));
+    }
+    NativeSegment.StablePtrCellTable table =
+        new NativeSegment.StablePtrCellTable(Map.copyOf(built));
+    synchronized (source) {
+      source.setLiftedCells(table);
+    }
+  }
+
+  /**
+   * Element lifted load for {@code indexStablePtrArray#}: frozen pinned
+   * carrier only, resolved through the validated immutable-contents path,
+   * then the shared lifted load.
+   */
+  public static Object indexStablePtrArray(Object carrier, long index) {
+    ByteArray ba = asBA(carrier, "indexStablePtrArray#");
+    Addr base = ba.immutableContents();
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = elementAddress(base.token, index);
+    spanLogical(ba, at, "indexStablePtrArray#");
+    spanCell(owner, at, "indexStablePtrArray#");
+    return loadCell(owner, at, "indexStablePtrArray#");
+  }
+
+  /**
+   * Element lifted load for {@code readStablePtrArray#}: mutable pinned
+   * carrier only, resolved through the validated mutable-contents path,
+   * then the shared lifted load (F-P1 with the index form).
+   */
+  public static Object readStablePtrArray(Object carrier, long index) {
+    ByteArray ba = asBA(carrier, "readStablePtrArray#");
+    Addr base = ba.mutableContents();
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = elementAddress(base.token, index);
+    spanLogical(ba, at, "readStablePtrArray#");
+    spanCell(owner, at, "readStablePtrArray#");
+    return loadCell(owner, at, "readStablePtrArray#");
+  }
+
+  /**
+   * Element lifted store for {@code writeStablePtrArray#}: bytes-untouched
+   * single-cell registration at {@code base + index*8} (copy-on-write
+   * merge; other cells stay). A later load returns the identical carrier.
+   */
+  public static void writeStablePtrArray(Object carrier, long index, Object value) {
+    ByteArray ba = asBA(carrier, "writeStablePtrArray#");
+    Addr base = ba.mutableContents();
+    refuseNullValue(value, "writeStablePtrArray#");
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = elementAddress(base.token, index);
+    spanLogical(ba, at, "writeStablePtrArray#");
+    storeCell(owner, at, value, "writeStablePtrArray#");
+  }
+
+  /**
+   * Byte-offset lifted load for {@code indexWord8ArrayAsStablePtr#}: any
+   * byte offset with the full 8-byte cell in span (unaligned-tolerant;
+   * exact-offset lookup).
+   */
+  public static Object indexWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
+    ByteArray ba = asBA(carrier, "indexWord8ArrayAsStablePtr#");
+    Addr base = ba.immutableContents();
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = byteAddress(base.token, byteOffset);
+    spanLogical(ba, at, "indexWord8ArrayAsStablePtr#");
+    spanCell(owner, at, "indexWord8ArrayAsStablePtr#");
+    return loadCell(owner, at, "indexWord8ArrayAsStablePtr#");
+  }
+
+  /**
+   * Byte-offset lifted load for {@code readWord8ArrayAsStablePtr#} (F-P1
+   * with the index form).
+   */
+  public static Object readWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
+    ByteArray ba = asBA(carrier, "readWord8ArrayAsStablePtr#");
+    Addr base = ba.mutableContents();
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = byteAddress(base.token, byteOffset);
+    spanLogical(ba, at, "readWord8ArrayAsStablePtr#");
+    spanCell(owner, at, "readWord8ArrayAsStablePtr#");
+    return loadCell(owner, at, "readWord8ArrayAsStablePtr#");
+  }
+
+  /**
+   * Byte-offset lifted store for {@code writeWord8ArrayAsStablePtr#}: any
+   * byte offset with the full 8-byte cell in span (unaligned-tolerant).
+   */
+  public static void writeWord8ArrayAsStablePtr(Object carrier, long byteOffset, Object value) {
+    ByteArray ba = asBA(carrier, "writeWord8ArrayAsStablePtr#");
+    Addr base = ba.mutableContents();
+    refuseNullValue(value, "writeWord8ArrayAsStablePtr#");
+    NativeSegment owner = (NativeSegment) base.owner;
+    long at = byteAddress(base.token, byteOffset);
+    spanLogical(ba, at, "writeWord8ArrayAsStablePtr#");
+    storeCell(owner, at, value, "writeWord8ArrayAsStablePtr#");
+  }
+
+  /**
+   * Element lifted load for {@code indexStablePtrOffAddr#}: native base
+   * only (pure/static/closed refuse), then the shared lifted load.
+   */
+  public static Object indexStablePtrOffAddr(Addr base, long index) {
+    NativeSegment owner = nativeOwner(base, "indexStablePtrOffAddr#");
+    long at = elementAddress(base.token, index);
+    spanCell(owner, at, "indexStablePtrOffAddr#");
+    return loadCell(owner, at, "indexStablePtrOffAddr#");
+  }
+
+  /**
+   * Element lifted load for {@code readStablePtrOffAddr#}: the F-P1 same
+   * load as the index form (sequencing differs only at the Core level).
+   */
+  public static Object readStablePtrOffAddr(Addr base, long index) {
+    NativeSegment owner = nativeOwner(base, "readStablePtrOffAddr#");
+    long at = elementAddress(base.token, index);
+    spanCell(owner, at, "readStablePtrOffAddr#");
+    return loadCell(owner, at, "readStablePtrOffAddr#");
+  }
+
+  /**
+   * Element lifted store for {@code writeStablePtrOffAddr#}:
+   * bytes-untouched single-cell registration at {@code base + index*8}.
+   */
+  public static void writeStablePtrOffAddr(Addr base, long index, Object value) {
+    NativeSegment owner = nativeOwner(base, "writeStablePtrOffAddr#");
+    refuseNullValue(value, "writeStablePtrOffAddr#");
+    long at = elementAddress(base.token, index);
+    storeCell(owner, at, value, "writeStablePtrOffAddr#");
+  }
+
+  /**
+   * Byte-offset lifted load for {@code indexWord8OffAddrAsStablePtr#}: any
+   * byte offset with the full 8-byte cell in span (unaligned-tolerant).
+   */
+  public static Object indexWord8OffAddrAsStablePtr(Addr base, long byteOffset) {
+    NativeSegment owner = nativeOwner(base, "indexWord8OffAddrAsStablePtr#");
+    long at = byteAddress(base.token, byteOffset);
+    spanCell(owner, at, "indexWord8OffAddrAsStablePtr#");
+    return loadCell(owner, at, "indexWord8OffAddrAsStablePtr#");
+  }
+
+  /**
+   * Byte-offset lifted load for {@code readWord8OffAddrAsStablePtr#}: the
+   * F-P1 same load as the index form.
+   */
+  public static Object readWord8OffAddrAsStablePtr(Addr base, long byteOffset) {
+    NativeSegment owner = nativeOwner(base, "readWord8OffAddrAsStablePtr#");
+    long at = byteAddress(base.token, byteOffset);
+    spanCell(owner, at, "readWord8OffAddrAsStablePtr#");
+    return loadCell(owner, at, "readWord8OffAddrAsStablePtr#");
+  }
+
+  /**
+   * Byte-offset lifted store for {@code writeWord8OffAddrAsStablePtr#}:
+   * any byte offset with the full 8-byte cell in span (unaligned-tolerant).
+   */
+  public static void writeWord8OffAddrAsStablePtr(Addr base, long byteOffset, Object value) {
+    NativeSegment owner = nativeOwner(base, "writeWord8OffAddrAsStablePtr#");
+    refuseNullValue(value, "writeWord8OffAddrAsStablePtr#");
+    long at = byteAddress(base.token, byteOffset);
+    storeCell(owner, at, value, "writeWord8OffAddrAsStablePtr#");
+  }
+
+  /**
+   * Shared lifted load: acquire the published table before observing, then
+   * range-refuse over F-A2 cells (any overlap of {@code [at, at+8)} with an
+   * F-A2 cell range refuses cross-kind, mirroring the installer's range
+   * rule — exact-miss alone is not enough), then exact-offset lookup with
+   * unregistered refusal (never a zero rule — there is no StablePtr null
+   * word), then stale refusal via {@link StableTable#contains}, else the
+   * IDENTICAL stored carrier.
+   */
+  private static Object loadCell(NativeSegment owner, long at, String op) {
+    NativeSegment.StablePtrCellTable table = owner.liftedCells();
+    Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
+    if (fa2Hit != null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " lifted load at "
+              + at
+              + " overlaps an F-A2 pointer cell at "
+              + fa2Hit);
+    }
+    NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
+    if (cell == null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " unregistered lifted cell at " + at);
+    }
+    StableTable.StablePtr carrier = cell.carrier();
+    if (!StableTable.RUNTIME.contains(carrier)) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+    }
+    return carrier;
+  }
+
+  /**
+   * Bytes-untouched single-cell registration: read-only, span, F-A2, and
+   * lifted partial-overlap checks, then carrier validation through {@link
+   * StablePtrOps#requireCarrier}, then a copy-on-write merge that
+   * release-publishes the completed immutable table. Validation and
+   * copy/merge/publish serialize on the owner monitor. Exact same-offset
+   * replacement is allowed; partial overlap with another cell refuses.
+   * No payload bytes are stored.
+   */
+  private static void storeCell(NativeSegment owner, long at, Object value, String op) {
+    synchronized (owner) {
+      if (owner.segment().isReadOnly()) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " on a read-only source owner"
+                + " (bytes-untouched stores get no FFM store protection)");
+      }
+      spanCell(owner, at, op);
+      refuseF2Overlap(op, owner.pointerCells(), at);
+      NativeSegment.StablePtrCellTable current = owner.liftedCells();
+      if (current != null) {
+        refuseLiftedPartialOverlap(op, current.cells(), at);
+      }
+      StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
+      NativeSegment.StablePtrCell merged = new NativeSegment.StablePtrCell(ptr);
+      Map<Long, NativeSegment.StablePtrCell> next = current == null
+          ? new LinkedHashMap<>()
+          : new LinkedHashMap<>(current.cells());
+      next.put(at, merged);
+      owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
+    }
+  }
+
+  /**
+   * F-B1 full-8-byte cell span check against the source owner (mirror
+   * {@code readAddrOffAddr#}).
+   */
+  private static void spanCell(NativeSegment owner, long at, String op) {
+    long size = owner.byteSize();
+    if (at < 0 || at > size - 8) {
+      throw new IndexOutOfBoundsException(op + " cell out of span: " + at);
+    }
+  }
+
+  /**
+   * F-STAB install-time disjointness, mirrored from {@link
+   * Addr#installPointerCells}: a lifted cell must not range-overlap any
+   * F-A2 cell's full 8-byte range. A null or empty F-A2 table passes.
+   */
+  private static void refuseF2Overlap(
+      String op, NativeSegment.PointerCellTable fa2, long cellOff) {
+    Long hit = fa2OverlapAt(fa2, cellOff);
+    if (hit != null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " lifted cell at "
+              + cellOff
+              + " overlaps an F-A2 pointer cell at "
+              + hit);
+    }
+  }
+
+  /**
+   * First F-A2 cell whose full 8-byte range overlaps {@code [at, at+8)},
+   * or null when the F-A2 table is absent or disjoint. Shared by the
+   * install-time disjointness rule and the load-time cross-kind range
+   * rule (one range predicate, two refusal sites).
+   */
+  private static Long fa2OverlapAt(NativeSegment.PointerCellTable fa2, long at) {
+    if (fa2 == null) {
+      return null;
+    }
+    for (long other : fa2.cells().keySet()) {
+      if (at < other + 8 && other < at + 8) {
+        return other;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Refuse partial overlap with a different lifted-cell offset. Exact
+   * same-offset replacement is allowed. Bulk replacement checks its incoming
+   * map; a guest write checks the current table while holding the owner
+   * monitor.
+   */
+  private static void refuseLiftedPartialOverlap(
+      String op, Map<Long, NativeSegment.StablePtrCell> cells, long at) {
+    for (long other : cells.keySet()) {
+      if (other != at && at < other + 8 && other < at + 8) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " lifted cell at "
+                + at
+                + " partially overlaps a lifted StablePtr cell at "
+                + other
+                + " (exact replacement only)");
+      }
+    }
+  }
+
+  /**
+   * F-B1 array-level span check against the LOGICAL length: the contents
+   * allocation may exceed logical after shrink, so cells past logical
+   * refuse even when the owner span covers them. Runs before the owner
+   * span check; both report the same out-of-span shape.
+   */
+  private static void spanLogical(ByteArray ba, long at, String op) {
+    long len = ba.length();
+    if (at < 0 || at > len - 8) {
+      throw new IndexOutOfBoundsException(op + " cell out of logical span: " + at);
+    }
+  }
+
+  private static void refuseNullValue(Object value, String op) {
+    if (value == null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " with null carrier value");
+    }
+  }
+
+  /** Native base only; pure/static/closed refuse (no cross-profile loads). */
+  private static NativeSegment nativeOwner(Addr base, String op) {
+    if (base == null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " with null base Addr");
+    }
+    if (base.profile == Addr.Profile.STATIC) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " on a static Addr# byte region");
+    }
+    if (base.profile != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " wrong-profile Addr op: have " + base.profile + " want NATIVE");
+    }
+    if (!(base.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " native Addr owner closed or missing");
+    }
+    return seg;
+  }
+
+  private static ByteArray asBA(Object carrier, String op) {
+    if (carrier == null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " with null carrier");
+    }
+    if (!(carrier instanceof ByteArray ba)) {
+      throw new IllegalArgumentException("not a ByteArray: " + carrier);
+    }
+    return ba;
+  }
+
+  private static long elementAddress(long token, long index) {
+    long scaled;
+    try {
+      scaled = Math.multiplyExact(index, 8L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    return byteAddress(token, scaled);
+  }
+
+  private static long byteAddress(long token, long offset) {
+    try {
+      return Math.addExact(token, offset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+  }
+}

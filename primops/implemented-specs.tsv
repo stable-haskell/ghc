@@ -209,6 +209,8 @@ indexInt8OffAddr#	2	1
 indexIntArray#	2	1
 indexIntOffAddr#	2	1
 indexSmallArray#	2	1
+indexStablePtrArray#	2	1
+indexStablePtrOffAddr#	2	1
 indexWideCharArray#	2	1
 indexWideCharOffAddr#	2	1
 indexWord16Array#	2	1
@@ -226,6 +228,7 @@ indexWord8ArrayAsInt#	2	1
 indexWord8ArrayAsInt16#	2	1
 indexWord8ArrayAsInt32#	2	1
 indexWord8ArrayAsInt64#	2	1
+indexWord8ArrayAsStablePtr#	2	1
 indexWord8ArrayAsWideChar#	2	1
 indexWord8ArrayAsWord#	2	1
 indexWord8ArrayAsWord16#	2	1
@@ -240,6 +243,7 @@ indexWord8OffAddrAsInt#	2	1
 indexWord8OffAddrAsInt16#	2	1
 indexWord8OffAddrAsInt32#	2	1
 indexWord8OffAddrAsInt64#	2	1
+indexWord8OffAddrAsStablePtr#	2	1
 indexWord8OffAddrAsWideChar#	2	1
 indexWord8OffAddrAsWord#	2	1
 indexWord8OffAddrAsWord16#	2	1
@@ -450,6 +454,8 @@ readIntOffAddr#	3	2
 readMVar#	2	2
 readMutVar#	2	2
 readSmallArray#	3	2
+readStablePtrArray#	3	2
+readStablePtrOffAddr#	3	2
 readTVar#	2	2
 readTVarIO#	2	2
 readWideCharArray#	3	2
@@ -469,6 +475,7 @@ readWord8ArrayAsInt#	3	2
 readWord8ArrayAsInt16#	3	2
 readWord8ArrayAsInt32#	3	2
 readWord8ArrayAsInt64#	3	2
+readWord8ArrayAsStablePtr#	3	2
 readWord8ArrayAsWideChar#	3	2
 readWord8ArrayAsWord#	3	2
 readWord8ArrayAsWord16#	3	2
@@ -483,6 +490,7 @@ readWord8OffAddrAsInt#	3	2
 readWord8OffAddrAsInt16#	3	2
 readWord8OffAddrAsInt32#	3	2
 readWord8OffAddrAsInt64#	3	2
+readWord8OffAddrAsStablePtr#	3	2
 readWord8OffAddrAsWideChar#	3	2
 readWord8OffAddrAsWord#	3	2
 readWord8OffAddrAsWord16#	3	2
@@ -626,6 +634,8 @@ writeIntArray#	4	1
 writeIntOffAddr#	4	1
 writeMutVar#	3	1
 writeSmallArray#	4	1
+writeStablePtrArray#	4	1
+writeStablePtrOffAddr#	4	1
 writeTVar#	3	1
 writeWideCharArray#	4	1
 writeWideCharOffAddr#	4	1
@@ -644,6 +654,7 @@ writeWord8ArrayAsInt#	4	1
 writeWord8ArrayAsInt16#	4	1
 writeWord8ArrayAsInt32#	4	1
 writeWord8ArrayAsInt64#	4	1
+writeWord8ArrayAsStablePtr#	4	1
 writeWord8ArrayAsWideChar#	4	1
 writeWord8ArrayAsWord#	4	1
 writeWord8ArrayAsWord16#	4	1
@@ -658,6 +669,7 @@ writeWord8OffAddrAsInt#	4	1
 writeWord8OffAddrAsInt16#	4	1
 writeWord8OffAddrAsInt32#	4	1
 writeWord8OffAddrAsInt64#	4	1
+writeWord8OffAddrAsStablePtr#	4	1
 writeWord8OffAddrAsWideChar#	4	1
 writeWord8OffAddrAsWord#	4	1
 writeWord8OffAddrAsWord16#	4	1

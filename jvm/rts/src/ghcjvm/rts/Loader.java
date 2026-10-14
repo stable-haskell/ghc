@@ -84,6 +84,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Addr",
       "ghcjvm/rts/StableTable",
       "ghcjvm/rts/StablePtrOps",
+      "ghcjvm/rts/StablePtrCells",
       "ghcjvm/rts/StackClone",
       "ghcjvm/rts/StackClone$Snapshot",
       "ghcjvm/rts/StackClone$CloneFailedException",

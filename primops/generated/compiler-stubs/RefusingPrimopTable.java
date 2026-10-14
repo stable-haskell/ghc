@@ -35,21 +35,9 @@ public final class RefusingPrimopTable {
   private static final Map<String, Row> BY_INTERNAL;
   static {
     Map<String, Row> m = new LinkedHashMap<>();
-    m.put("IndexByteArrayOp_StablePtr", new Row("IndexByteArrayOp_StablePtr", "indexStablePtrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
-    m.put("IndexByteArrayOp_Word8AsStablePtr", new Row("IndexByteArrayOp_Word8AsStablePtr", "indexWord8ArrayAsStablePtr#", new String[] {"ByteArray#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
-    m.put("ReadByteArrayOp_StablePtr", new Row("ReadByteArrayOp_StablePtr", "readStablePtrArray#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("ReadByteArrayOp_Word8AsStablePtr", new Row("ReadByteArrayOp_Word8AsStablePtr", "readWord8ArrayAsStablePtr#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("WriteByteArrayOp_StablePtr", new Row("WriteByteArrayOp_StablePtr", "writeStablePtrArray#", new String[] {"MutableByteArray# s", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("WriteByteArrayOp_Word8AsStablePtr", new Row("WriteByteArrayOp_Word8AsStablePtr", "writeWord8ArrayAsStablePtr#", new String[] {"MutableByteArray# s", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("CasByteArrayOp_Int8", new Row("CasByteArrayOp_Int8", "casInt8Array#", new String[] {"MutableByteArray# s", "Int#", "Int8#", "Int8#", "State# s"}, new String[] {"State# s", "Int8#"}, false, "ReadWriteEffect", false));
     m.put("CasByteArrayOp_Int16", new Row("CasByteArrayOp_Int16", "casInt16Array#", new String[] {"MutableByteArray# s", "Int#", "Int16#", "Int16#", "State# s"}, new String[] {"State# s", "Int16#"}, false, "ReadWriteEffect", false));
     m.put("FetchNandByteArrayOp_Int", new Row("FetchNandByteArrayOp_Int", "fetchNandIntArray#", new String[] {"MutableByteArray# s", "Int#", "Int#", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
-    m.put("IndexOffAddrOp_StablePtr", new Row("IndexOffAddrOp_StablePtr", "indexStablePtrOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
-    m.put("IndexOffAddrOp_Word8AsStablePtr", new Row("IndexOffAddrOp_Word8AsStablePtr", "indexWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
-    m.put("ReadOffAddrOp_StablePtr", new Row("ReadOffAddrOp_StablePtr", "readStablePtrOffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("ReadOffAddrOp_Word8AsStablePtr", new Row("ReadOffAddrOp_Word8AsStablePtr", "readWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_StablePtr", new Row("WriteOffAddrOp_StablePtr", "writeStablePtrOffAddr#", new String[] {"Addr#", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_Word8AsStablePtr", new Row("WriteOffAddrOp_Word8AsStablePtr", "writeWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("InterlockedExchange_Addr", new Row("InterlockedExchange_Addr", "atomicExchangeAddrAddr#", new String[] {"Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
     m.put("CasAddrOp_Addr", new Row("CasAddrOp_Addr", "atomicCasAddrAddr#", new String[] {"Addr#", "Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
     m.put("CasAddrOp_Word8", new Row("CasAddrOp_Word8", "atomicCasWord8Addr#", new String[] {"Addr#", "Word8#", "Word8#", "State# s"}, new String[] {"State# s", "Word8#"}, false, "ReadWriteEffect", false));

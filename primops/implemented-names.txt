@@ -209,6 +209,8 @@ indexInt8OffAddr#
 indexIntArray#
 indexIntOffAddr#
 indexSmallArray#
+indexStablePtrArray#
+indexStablePtrOffAddr#
 indexWideCharArray#
 indexWideCharOffAddr#
 indexWord16Array#
@@ -226,6 +228,7 @@ indexWord8ArrayAsInt#
 indexWord8ArrayAsInt16#
 indexWord8ArrayAsInt32#
 indexWord8ArrayAsInt64#
+indexWord8ArrayAsStablePtr#
 indexWord8ArrayAsWideChar#
 indexWord8ArrayAsWord#
 indexWord8ArrayAsWord16#
@@ -240,6 +243,7 @@ indexWord8OffAddrAsInt#
 indexWord8OffAddrAsInt16#
 indexWord8OffAddrAsInt32#
 indexWord8OffAddrAsInt64#
+indexWord8OffAddrAsStablePtr#
 indexWord8OffAddrAsWideChar#
 indexWord8OffAddrAsWord#
 indexWord8OffAddrAsWord16#
@@ -450,6 +454,8 @@ readIntOffAddr#
 readMVar#
 readMutVar#
 readSmallArray#
+readStablePtrArray#
+readStablePtrOffAddr#
 readTVar#
 readTVarIO#
 readWideCharArray#
@@ -469,6 +475,7 @@ readWord8ArrayAsInt#
 readWord8ArrayAsInt16#
 readWord8ArrayAsInt32#
 readWord8ArrayAsInt64#
+readWord8ArrayAsStablePtr#
 readWord8ArrayAsWideChar#
 readWord8ArrayAsWord#
 readWord8ArrayAsWord16#
@@ -483,6 +490,7 @@ readWord8OffAddrAsInt#
 readWord8OffAddrAsInt16#
 readWord8OffAddrAsInt32#
 readWord8OffAddrAsInt64#
+readWord8OffAddrAsStablePtr#
 readWord8OffAddrAsWideChar#
 readWord8OffAddrAsWord#
 readWord8OffAddrAsWord16#
@@ -626,6 +634,8 @@ writeIntArray#
 writeIntOffAddr#
 writeMutVar#
 writeSmallArray#
+writeStablePtrArray#
+writeStablePtrOffAddr#
 writeTVar#
 writeWideCharArray#
 writeWideCharOffAddr#
@@ -644,6 +654,7 @@ writeWord8ArrayAsInt#
 writeWord8ArrayAsInt16#
 writeWord8ArrayAsInt32#
 writeWord8ArrayAsInt64#
+writeWord8ArrayAsStablePtr#
 writeWord8ArrayAsWideChar#
 writeWord8ArrayAsWord#
 writeWord8ArrayAsWord16#
@@ -658,6 +669,7 @@ writeWord8OffAddrAsInt#
 writeWord8OffAddrAsInt16#
 writeWord8OffAddrAsInt32#
 writeWord8OffAddrAsInt64#
+writeWord8OffAddrAsStablePtr#
 writeWord8OffAddrAsWideChar#
 writeWord8OffAddrAsWord#
 writeWord8OffAddrAsWord16#

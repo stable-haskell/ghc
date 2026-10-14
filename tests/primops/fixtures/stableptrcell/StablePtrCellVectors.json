@@ -1,0 +1,34 @@
+{
+  "compare": "printed Int lines only (deRef'd payloads and eq booleans folded to Int#); never raw StablePtr words or ids, which differ across legs by construction",
+  "entry_arms": [
+    {"arm": 0, "expect": 82, "note": "bytearray element 2*41", "worker": "spcBAElem", "args": [41]},
+    {"arm": 1, "expect": 0, "note": "bytearray element zero payload", "worker": "spcBAElem", "args": [0]},
+    {"arm": 2, "expect": -14, "note": "bytearray element negative payload", "worker": "spcBAElem", "args": [-7]},
+    {"arm": 3, "expect": 15, "note": "bytearray byte unaligned offset 1", "worker": "spcBAWord8", "args": [1, 7]},
+    {"arm": 4, "expect": 19, "note": "bytearray byte aligned offset 8", "worker": "spcBAWord8", "args": [8, 9]},
+    {"arm": 5, "expect": 7, "note": "bytearray byte last full cell 24", "worker": "spcBAWord8", "args": [24, 3]},
+    {"arm": 6, "expect": 23, "note": "offaddr element index 0", "worker": "spcOffElem", "args": [0, 11]},
+    {"arm": 7, "expect": 11, "note": "offaddr element index 2", "worker": "spcOffElem", "args": [2, 5]},
+    {"arm": 8, "expect": -7, "note": "offaddr element negative payload", "worker": "spcOffElem", "args": [3, -4]},
+    {"arm": 9, "expect": 27, "note": "offaddr byte unaligned offset 3", "worker": "spcOffWord8", "args": [3, 13]},
+    {"arm": 10, "expect": 35, "note": "offaddr byte aligned offset 16", "worker": "spcOffWord8", "args": [16, 17]},
+    {"arm": 11, "expect": 5, "note": "offaddr byte last full cell 24", "worker": "spcOffWord8", "args": [24, 2]},
+    {"arm": 12, "expect": 6, "note": "distinct pointers differ, self equal", "worker": "spcEqDistinct", "args": [5]},
+    {"arm": 13, "expect": 1, "note": "distinct pointers, zero payload", "worker": "spcEqDistinct", "args": [0]},
+    {"arm": 14, "expect": 124, "note": "overwrite reads back replacement", "worker": "spcReplace", "args": [23]},
+    {"arm": 15, "expect": 101, "note": "overwrite, zero base payload", "worker": "spcReplace", "args": [0]},
+    {"arm": 16, "expect": 13, "note": "bytearray byte straddling offset 15", "worker": "spcBAWord8", "args": [15, 6]},
+    {"arm": 17, "expect": 17, "note": "offaddr byte unaligned offset 7", "worker": "spcOffWord8", "args": [7, 8]},
+    {"arm": 18, "expect": 987654321, "note": "default arm", "worker": null, "args": []}
+  ],
+  "formulas": {
+    "spcBAElem": "2*v",
+    "spcBAWord8": "2*v+1",
+    "spcEqDistinct": "v+1",
+    "spcOffElem": "2*v+1",
+    "spcOffWord8": "2*v+1",
+    "spcReplace": "v+101"
+  },
+  "positive_main_expect_lines": [82, 15, 19, 23, 27, 35, 6, 124],
+  "slice": "stableptrcell"
+}
