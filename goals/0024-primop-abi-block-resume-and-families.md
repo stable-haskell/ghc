@@ -3520,3 +3520,31 @@ StableName/closure/interop scope. Seam split: coordinator owns
 the volatile field + accessors + resize/copy/setRange guards +
 contains() + Loader row; writer owns NEW StablePtrCells +
 Family + Checks + fixtures + JSON on the frozen seam.
+
+SIMD-S1 DECIDED (slice STRUCT dispatched; decides draft
+simd/207 with corrections: true template span is 719-748, not
+720-749; scalar D12 rows are 343/344/347; vector 730/731/732).
+D1-O2 structural dispatch (no table churn; claim per
+template/vec-type; concrete names qualify only with passing
+differentials); D2 RESOLVED from pinned genprimopcode/Main.hs
+(INTVECTUPLE = (# Int# xN #), concrete rule
+init(base)++ELEM++X++LEN++#) so shuffle# JOINS slice-1 (5x30=
+150); D3-O3 generic immutable VecCarrier (long[]/double[]
+lanes, exact widening, VEC kind = single ref lane); D4 insert
+const-index enforced at admission (coordinator predicate) +
+OOB IndexOutOfBounds (scalar shape); D9-O1 scalar-model
+differential (native vector uncompilable on oracle); D10 probe
+is the writer entry gate (pack/unpack-64; STOP+report on
+limit); D11-O2 scalarized baseline (no Vector API, no
+autovectorization claims). Writer owns NEW VecCarrier/
+VecStructOps/Family/Checks/fixtures/JSON + scalar-model
+inputs; coordinator owns Specs/admission/registration/
+concrete-name table/heavy run. Later slices (ARITH/INTDIV/
+FMA/MINMAX/MEM halves) stay HELD on edge freezes + FFI seam.
+
+HEAVY PERMIT granted Root: bounded pinned-native
+NarrowAddrCasNativeMain compile/run 16 rows ONLY (no
+frontend/module/full gate); coordinator runs no heavy
+concurrently; result returns for CAS16 qualification (tip
+758ad009; FE/registered + rep-verified Specs owned by
+coordinator at integration).
