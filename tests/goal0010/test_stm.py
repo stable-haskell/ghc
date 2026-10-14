@@ -50,6 +50,21 @@ class StmCases(unittest.TestCase):
             r.stdout,
         )
 
+    def test_stm_child_log_cases_exact(self) -> None:
+        """Ancestor-log inheritance + inconsistent-merge repair (75cfa36b).
+
+        45/45 fixed cases; parent-red on read-inherits-grandparent-write
+        plus a receiver-only mutant red close the discriminator.
+        """
+        cp = os.pathsep.join([str(RTS), str(TEST)])
+        r = procgroup.run(
+            [java(), "-Xmx256m", "-cp", cp, "ghcjvm.rts.StmChildLogCheck"],
+            cwd=str(ROOT),
+            timeout=120,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("stm-child-log-cases 45", r.stdout.splitlines(), r.stdout)
+
     def test_reference_model_agrees_with_rts_seed_scripts(self) -> None:
         """Freeze AC1: model and RTS agree on traces for the same pinned scripts."""
         cp = os.pathsep.join([str(RTS), str(TEST)])
