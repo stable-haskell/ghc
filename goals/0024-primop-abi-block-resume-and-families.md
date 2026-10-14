@@ -3462,3 +3462,32 @@ is sandbox-denied, rts_roots needs jsonschema) — none touch the
 L2b slice. Wave-2 unblock drafts filed (SIMD ADR, lifted-cell
 freeze, D5 narrow-CAS ADR) + spark-kernel audit ACCEPT (81/81 +
 17/17 litmus, StmCheck 224 intact); coordinator decisions owed.
+
+F-CAS32/64 SEAM (Root lane RESERVED; evidence: D5 brief
+R-d5-narrow/200, /tmp/r-d5.md extract — 8/16 REFUTED per
+MemoryLayout access-mode restrictions + VarHandleSegmentAsBytes/
+AsShorts UOE, pinned Temurin 25.0.3; 32 capability-sound
+decision-owed; 64 sound by shipped atomicCasWordAddr# reuse).
+Names: atomicCasWord32Addr# (612, CasAddrOp_Word32) + 
+atomicCasWord64Addr# (613, CasAddrOp_Word64), both (4,2,
+[ADDR,WORD,WORD,VOID],[VOID,WORD]), refusing rows in place.
+Entries (NEW-only, zero shared edits): RTS
+NarrowAddrCasOps.casWord32(Addr,long,long)->long (low32 inputs
+per writeWord32 low32 precedent, witness zero-extended) +
+casWord64(Addr,long,long)->long (absolute-align check then
+delegate frozen Addr.casWord); emitters MT (Addr,J,J)J, pure
+lload/astore. Guards (NEW lane guard): NATIVE-only, open owner,
+read-only REFUSED (fail-closed before FFM), span [t,t+4/8),
+ABSOLUTE (base+token)&3/&7==0 else refuse (D5 gap 2 — stronger
+than token-only; addExact overflow refuses), SINGLE strong CX,
+exact observed witness, no retry, no YIELD, SC retained.
+Mixed-width overlap UNQUALIFIED (GHC silent too). OUT: 8/16,
+E1 emulation, pointer-CAS (Addr-typed held for cell-aware
+design). Root owns NEW NarrowAddrCasOps/Family/Checks/fixtures/
+narrowaddrcas.json + Haskell/native differential INPUTS
+(fixtures + witness-on-loss/alignment/closed/readonly/span
+edges); Muse retains Specs/registry/Loader/counts + runs the
+heavy differential (Root 0 heavy). NAND 3a1e79e4 noted
+delivered/Source-reviewed, queued for Muse integration +
+23-row qualification after IPE wiring. L2b already DONE
+283d8a1c (666->672), not in flight.
