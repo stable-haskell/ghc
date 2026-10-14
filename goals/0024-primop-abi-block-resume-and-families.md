@@ -3242,9 +3242,17 @@ rerun); etctrace direct 47 PASS / registered FAIL environmentally
 in this batch: `-Djava.io.tmpdir={work}` in reg_suite run_java
 (single launch site; probe-verified the property lands in the
 owned work dir; restrictions/expectations unchanged). Sandboxed
-etctrace-rerun owed to Root (affected family only). F-A2 final
-delta added AP-D3 + 2 literal test fixes to the same author scope
-(queued to the running fix lane).
+etctrace rerun COMPLETE (direct 47 + registered 31 PASS, 13
+bindings unchanged per binding_comparison SHA 9ad00f9a…; case at
+/tmp/root-etctrace-tmpfix-20261014-nativefam/out/etctrace/case.json).
+F-A2 round-2 fresh lane delivered AP-D3 + 2 literal fixes
+(verified in round-2 worktree; queued message had arrived after
+round-1 finalized). Final F-A2 delta (c56fe2ff…) closes AP-D1/AP-D2,
+stabilizes the IPE-facing API; round-3 micro-lane owns the bounded
+remainder (tableOnlyHandoff claim correction to eventual-handoff
+smoke + arena close/borrowed-storage in cycle tests). O1-sources
+setup-text finding STALE: bound O1 run wrote Entry+Slice (2 docs),
+identical to O0 — no fix needed.
 
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
