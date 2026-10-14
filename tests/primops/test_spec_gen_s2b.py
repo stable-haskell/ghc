@@ -1279,6 +1279,12 @@ class SpecGenS2bTests(unittest.TestCase):
         # before any call/label admission (Reader SUPPORTED_PROFILE +
         # CompilerAbiCheck refuseProfile rows), never through this
         # golden. Exact explicit allowlist.
+        # Hello StackDecode accounting: the twenty decode-fixture docs
+        # (13 ok + literal-0 + 5 refusals + aToWord), admitted through
+        # the dedicated primcall seam (Admission.stackDecodePrimcall +
+        # Codegen.emitStackDecode + CompilerAbiCheck DECODE rows +
+        # StackDecodeExecCheck), never through this golden. Exact
+        # explicit allowlist — any twenty-first new doc still fails.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1325,7 +1331,27 @@ class SpecGenS2bTests(unittest.TestCase):
             "libdw-disabled/LibdwSourceProfile.jstg.json",
             "libdw-disabled/LibdwProfilesBoth.jstg.json",
             "libdw-disabled/LibdwProfileIdType.jstg.json",
-            "libdw-disabled/LibdwSourceProfileType.jstg.json"})
+            "libdw-disabled/LibdwSourceProfileType.jstg.json",
+            "decode/DecodeAToWord.jstg.json",
+            "decode/DecodeAdvance.jstg.json",
+            "decode/DecodeBadArity.jstg.json",
+            "decode/DecodeBadLabel.jstg.json",
+            "decode/DecodeBadLane.jstg.json",
+            "decode/DecodeBadResult.jstg.json",
+            "decode/DecodeBadUnit.jstg.json",
+            "decode/DecodeBcoLarge.jstg.json",
+            "decode/DecodeClosure.jstg.json",
+            "decode/DecodeFields.jstg.json",
+            "decode/DecodeIsArgGen.jstg.json",
+            "decode/DecodeItblAddr.jstg.json",
+            "decode/DecodeItbls.jstg.json",
+            "decode/DecodeLarge.jstg.json",
+            "decode/DecodeRetFunLarge.jstg.json",
+            "decode/DecodeRetFunSmall.jstg.json",
+            "decode/DecodeSmall.jstg.json",
+            "decode/DecodeUnderflow.jstg.json",
+            "decode/DecodeWord.jstg.json",
+            "decode/DecodeWordLit0.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

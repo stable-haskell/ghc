@@ -116,6 +116,20 @@ final class Codegen {
   static final ClassDesc CD_SNAPSHOT = ClassDesc.of("ghcjvm.rts.StackClone$Snapshot");
   static final ClassDesc CD_CLONE_FAILED = ClassDesc.of("ghcjvm.rts.StackClone$CloneFailedException");
   static final MethodTypeDesc MT_STACKCLONE_SNAPSHOT = MethodTypeDesc.of(CD_SNAPSHOT, CD_FIBER);
+  static final ClassDesc CD_STACKDECODE = ClassDesc.of("ghcjvm.rts.StackDecodeFacade");
+  static final MethodTypeDesc MT_DECODE_FIELDS = MethodTypeDesc.of(CD_long, CD_Object);
+  static final MethodTypeDesc MT_DECODE_CLOSURE = MethodTypeDesc.of(CD_Object, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_WORD = MethodTypeDesc.of(CD_long, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_UNDERFLOW = MethodTypeDesc.of(CD_Object, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_ADVANCE =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_SMALL =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_ITBL =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_long);
+  static final MethodTypeDesc MT_DECODE_ITBL_ADDR = MethodTypeDesc.of(CD_ADDR, CD_Object);
+  static final MethodTypeDesc MT_DECODE_LARGE =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_long);
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
@@ -911,7 +925,11 @@ final class Codegen {
         if ("foreign".equals(op.op().k())) {
           emitForeign(op, k, m);
         } else if ("primcall".equals(op.op().k())) {
-          emitCloneStack(op, k, m);
+          if (Admission.CLONE_STACK_LABEL.equals(op.op().name())) {
+            emitCloneStack(op, k, m);
+          } else {
+            emitStackDecode(op, k, m);
+          }
         } else {
           primop(op, k, m);
         }
@@ -3586,6 +3604,222 @@ final class Codegen {
     setNext(infoLoad(cap.label), m);
     m.cb.ldc(Abi.CONTINUE);
     m.cb.ireturn();
+  }
+
+  /**
+   * Hello StackDecode seam: the 13 admitted {@code GHC.Internal.Stack.Decode}
+   * primcalls lower to pure facade reads (DESIGN ka7-minus-capture §2.5: no
+   * capture block, no return-frame push — the snapshot carrier is already
+   * frozen). Per-label backstop guards mirror {@link
+   * Admission#stackDecodePrimcall} exactly (label + unit + argc + exact
+   * ordered result reps + snapshot-ref/offset-word lanes); anything else is
+   * the same {@code Failure} an unknown primcall always raised. The 9 live
+   * entries call {@code StackDecodeFacade} under an inline {@code
+   * CloneFailedException} catch that faults clean (clone pattern); the 4
+   * absent BCO/RET_FUN getters emit checked never-emit faults (no
+   * aliasing to the same-shape real entries).
+   */
+  private void emitStackDecode(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String unit = op.op().unit();
+    if (!Admission.CLONE_STACK_UNIT.equals(unit)) {
+      throw new Failure("primcall operation " + label + " reached code generation");
+    }
+    switch (label) {
+      case "getStackFieldszh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.WORD32), false);
+        emitDecodeSingle(op, k, m, a, "getStackFields", MT_DECODE_FIELDS, false);
+      }
+      case "getStackInfoTableAddrzh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.ADDR), false);
+        emitDecodeSingle(op, k, m, a, "getStackInfoTableAddr", MT_DECODE_ITBL_ADDR, true);
+      }
+      case "getStackClosurezh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.LIFTED), true);
+        emitDecodeSingle(op, k, m, a, "getStackClosure", MT_DECODE_CLOSURE, true);
+      }
+      case "getWordzh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.WORD), true);
+        emitDecodeSingle(op, k, m, a, "getWord", MT_DECODE_WORD, false);
+      }
+      case "getUnderflowFrameNextChunkzh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.UNLIFTED), true);
+        emitDecodeSingle(op, k, m, a, "getUnderflowFrameNextChunk", MT_DECODE_UNDERFLOW, true);
+      }
+      case "advanceStackFrameLocationzh" -> {
+        DecodeArgs a =
+            requireDecodeArgs(op, m, List.of(Rep.UNLIFTED, Rep.WORD, Rep.INT), true);
+        emitDecodeTuple(
+            op, k, m, a, "advanceStackFrameLocation", MT_DECODE_ADVANCE,
+            new boolean[] {true, false, false});
+      }
+      case "getSmallBitmapzh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.WORD, Rep.WORD), true);
+        emitDecodeTuple(
+            op, k, m, a, "getSmallBitmap", MT_DECODE_SMALL, new boolean[] {false, false});
+      }
+      case "getInfoTableAddrszh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.ADDR, Rep.ADDR), true);
+        emitDecodeTuple(
+            op, k, m, a, "getInfoTableAddrs", MT_DECODE_ITBL, new boolean[] {true, true});
+      }
+      case "getLargeBitmapzh" -> {
+        DecodeArgs a = requireDecodeArgs(op, m, List.of(Rep.ADDR, Rep.WORD), true);
+        emitDecodeTuple(
+            op, k, m, a, "getLargeBitmap", MT_DECODE_LARGE, new boolean[] {true, false});
+      }
+      case "getRetFunSmallBitmapzh", "getBCOLargeBitmapzh", "getRetFunLargeBitmapzh",
+          "isArgGenBigRetFunTypezh" -> {
+        // Admitted-but-never-emit: still backstop the exact admitted shape
+        // (a malformed never-emit site must mis-lower nowhere).
+        List<Rep> results =
+            switch (label) {
+              case "getRetFunSmallBitmapzh" -> List.of(Rep.WORD, Rep.WORD);
+              case "isArgGenBigRetFunTypezh" -> List.of(Rep.INT);
+              default -> List.of(Rep.ADDR, Rep.WORD);
+            };
+        requireDecodeArgs(op, m, results, true);
+        emitDecodeNever(op, m, label);
+      }
+      default -> throw new Failure("primcall operation " + label + " reached code generation");
+    }
+  }
+
+  /** Resolved decode actuals: snapshot ref local + optional offset word local. */
+  private record DecodeArgs(Local snap, Local off) {}
+
+  /**
+   * Backstop for one admitted decode shape: exact argc, exact ordered
+   * result reps, snapshot in the ref lane, offset in the word lane (a
+   * WORD-literal actual materializes to a local; real sites pass literal
+   * {@code 0}). Lanes resolve once here so static loads never duplicate.
+   */
+  private DecodeArgs requireDecodeArgs(OpE op, Method m, List<Rep> results, boolean binary)
+      throws Failure {
+    String bad = "primcall operation " + op.op().name() + " reached code generation";
+    if (op.args().size() != (binary ? 2 : 1) || !results.equals(op.resultReps())) {
+      throw new Failure(bad);
+    }
+    Val s = argVal(op.args().get(0), m);
+    if (s.local() == null || !s.ref()) {
+      throw new Failure(bad);
+    }
+    Local off = null;
+    if (binary) {
+      Val o = argVal(op.args().get(1), m);
+      if (o.local() != null) {
+        if (o.ref()) {
+          throw new Failure(bad);
+        }
+        off = o.local();
+      } else if (o.word() != null) {
+        off = m.alloc(false);
+        m.cb.ldc(o.word());
+        m.cb.lstore(off.slot());
+      } else {
+        throw new Failure(bad);
+      }
+    }
+    return new DecodeArgs(s.local(), off);
+  }
+
+  /** One single-value facade read under an inline clone-fault catch. */
+  private void emitDecodeSingle(
+      OpE op, Cont k, Method m, DecodeArgs a, String method, MethodTypeDesc mt, boolean resultRef)
+      throws Failure {
+    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    Local out = m.alloc(resultRef);
+    Local exc = m.alloc(true);
+    Label start = cb.newLabel();
+    Label end = cb.newLabel();
+    Label handler = cb.newLabel();
+    Label ok = cb.newLabel();
+    cb.labelBinding(start);
+    cb.aload(a.snap().slot());
+    if (a.off() != null) {
+      cb.lload(a.off().slot());
+    }
+    cb.invokestatic(CD_STACKDECODE, method, mt);
+    if (resultRef) {
+      cb.astore(out.slot());
+    } else {
+      cb.lstore(out.slot());
+    }
+    cb.labelBinding(end);
+    cb.goto_(ok);
+    cb.labelBinding(handler);
+    cb.astore(exc.slot());
+    cb.aload(1);
+    cb.aload(exc.slot());
+    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
+    cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
+    cb.labelBinding(ok);
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * One tuple facade fill: the Fiber result bank first, then immediate
+   * bank-to-local reads in result order ({@code takeR} clears, so each
+   * ref slot reads exactly once), then delivery in result order.
+   */
+  private void emitDecodeTuple(
+      OpE op, Cont k, Method m, DecodeArgs a, String method, MethodTypeDesc mt, boolean[] refLanes)
+      throws Failure {
+    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 128);
+    CodeBuilder cb = m.cb;
+    Local exc = m.alloc(true);
+    Label start = cb.newLabel();
+    Label end = cb.newLabel();
+    Label handler = cb.newLabel();
+    Label ok = cb.newLabel();
+    cb.labelBinding(start);
+    cb.aload(1);
+    cb.aload(a.snap().slot());
+    cb.lload(a.off().slot());
+    cb.invokestatic(CD_STACKDECODE, method, mt);
+    cb.labelBinding(end);
+    cb.goto_(ok);
+    cb.labelBinding(handler);
+    cb.astore(exc.slot());
+    cb.aload(1);
+    cb.aload(exc.slot());
+    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
+    cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
+    cb.labelBinding(ok);
+    List<Val> results = new ArrayList<>(refLanes.length);
+    int wi = 0;
+    int ri = 0;
+    for (boolean ref : refLanes) {
+      Local l = m.alloc(ref);
+      if (ref) {
+        loadTakeR(cb, ri++);
+        cb.astore(l.slot());
+      } else {
+        loadW(cb, wi++);
+        cb.lstore(l.slot());
+      }
+      results.add(new Val(l, null));
+    }
+    deliver(results, k, m);
+  }
+
+  /**
+   * Admitted-but-never-emit fault: a runtime {@code FAULT} with a pinned
+   * per-label message (link stays green). No delivery: control never
+   * continues past a BCO/RET_FUN getter (out of scope by design).
+   */
+  private void emitDecodeNever(OpE op, Method m, String label) throws Failure {
+    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 32);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc("stack-decode never-emit: " + label + " (BCO/RET_FUN out of scope)");
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
   }
 
   /**

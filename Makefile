@@ -15,7 +15,7 @@ export BUILD_ROOT
   array-mutation-check \
   rts-wait-litmus check-rts-conc w1.1-r3-evidence \
   w1.1-r3-mutation-check \
-  rts-test-build rts-test-build-fast jstg-build jstg-test \
+  rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
   check-rts check-compiler check-jstg check-frontend check-infra check-records \
@@ -223,6 +223,18 @@ check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
 check-compiler: compiler-build compiler-test ## Compiler module gate
 
+rts-contents-check: rts-test-build ## Run ContentsCheck pinned-contents bridge harness (Goal 0024)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ContentsCheck
+
+rts-threadid-check: rts-test-build ## Run ThreadIdSeamCheck frozen-allocator/factory/HRP-edge harness (Goal 0024)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThreadIdSeamCheck
+
+rts-decode-check: rts-test-build ## Run StackDecode RTS checks facade/walk/itbl/bitmap-pool (Goal 0024)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StackDecodeFacadeCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StackDecodeWalkCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StackDecodeItblCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StackDecodeBitmapPoolCheck
+
 ready: spikes-build-check check-report conformance-mutation-check class-size-mutation-check sdr-mutation-check manifest-fresh-check review-status resources ## Scaffold + spike gates + mutants (no-fail-fast report; CM builds jars)
 	@echo "ready: scaffold gates and spike gates passed"
 
@@ -261,10 +273,43 @@ oracle-gcroot: ## Root the Goal 0020 oracle store path under .gcroots/ (path fro
 d9c-stimulus-gcroot: ## Realise+root pinned d9c stimulus.drv (network OK here only; not a CHECKS leaf)
 	@$(PYTHON) scripts/d9c_stimulus_gcroot.py
 
+# Frontend reuse (governor-bound; DRAFT unadopted). Selector presence is tested
+# with $(origin): ABSENT => default Nix route (byte-identical command);
+# PRESENT (any value incl. empty) => identity-checked reuse via
+# scripts/frontend_reuse_check.py, which refuses (rc2) before any Nix runs.
+# No `?=` default on GHC_JVM_FRONTEND_REUSE: a default would make origin=file
+# and erase the absent/present distinction (old both-empty authorizes bug).
+# Expected identity values live ONLY in the root-bound config named by
+# FRONTEND_REUSE_CONFIG (argv); this Makefile freezes no tip/tree/artifact
+# hash. FRONTEND_REUSE_ARTIFACT names the retained-artifact file to stage.
+# FRONTEND_REUSE_CONFIG_SHA256 pins the exact config bytes; the helper
+# re-hashes the config file before parsing it. The single $(if) recipe line
+# below keeps the default Nix text byte-identical AND visible to the
+# protected parser test (tests/foundation/test_goal0022_make_recipes.py
+# stops the recipe at the first non-tab line, so no ifeq may sit inside
+# the recipe). Partial opt-in (selector set, bindings incomplete) is a
+# parse-time $(error), never a silent fallback to a heavy Nix build.
+FRONTEND_REUSE_CONFIG ?=
+FRONTEND_REUSE_ARTIFACT ?=
+FRONTEND_REUSE_CONFIG_SHA256 ?=
+ifneq ($(origin GHC_JVM_FRONTEND_REUSE),undefined)
+ifeq ($(strip $(FRONTEND_REUSE_CONFIG)),)
+$(error Partial frontend-reuse opt-in: GHC_JVM_FRONTEND_REUSE is set but FRONTEND_REUSE_CONFIG is empty)
+endif
+ifeq ($(strip $(FRONTEND_REUSE_ARTIFACT)),)
+$(error Partial frontend-reuse opt-in: GHC_JVM_FRONTEND_REUSE is set but FRONTEND_REUSE_ARTIFACT is empty)
+endif
+ifeq ($(strip $(FRONTEND_REUSE_CONFIG_SHA256)),)
+$(error Partial frontend-reuse opt-in: GHC_JVM_FRONTEND_REUSE is set but FRONTEND_REUSE_CONFIG_SHA256 is empty)
+endif
+else
+ifneq ($(strip $(FRONTEND_REUSE_CONFIG)$(FRONTEND_REUSE_ARTIFACT)$(FRONTEND_REUSE_CONFIG_SHA256)),)
+$(error Partial frontend-reuse opt-in: reuse bindings set but GHC_JVM_FRONTEND_REUSE is absent; unset the bindings or pass the selector)
+endif
+endif
 frontend: ## Build the JSTG v2 frontend into $(BUILD_ROOT)/frontend (Goal 0022; --impure only for builtins.storePath)
 	@mkdir -p "$(BUILD_ROOT)"
-	timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "$(BUILD_ROOT)/frontend"
-
+	$(if $(filter undefined,$(origin GHC_JVM_FRONTEND_REUSE)),timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "$(BUILD_ROOT)/frontend",@$(PYTHON) scripts/frontend_reuse_check.py --selector "$(GHC_JVM_FRONTEND_REUSE)" --config "$(FRONTEND_REUSE_CONFIG)" --artifact "$(FRONTEND_REUSE_ARTIFACT)" --build-root "$(BUILD_ROOT)" --config-sha256 "$(FRONTEND_REUSE_CONFIG_SHA256)" || exit $$?)
 frontend-build: frontend ## Module-named alias for frontend
 
 frontend-test: ## Frontend smoke: binary exists under BUILD_ROOT
@@ -298,6 +343,9 @@ compiler-test-build: compiler-build ## Nix-pinned compiler tests under $(BUILD_R
 
 rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck
+
+rts-startup-check: rts-test-build ## Run StartupCheck bootstrap harness (Goal 0024 synthetic)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StartupCheck
 
 # B3R-4: W0.7 RtsIfaceCheck. Recipe builds (not make prereqs) so CHECKS stays
 # leaf-only for check-report. Fails loud until W0.7 lands the class.
@@ -515,3 +563,18 @@ protect-gcroots: ## List auto-root targets under .cache (IN-1)
 clean: ## Remove disposable .cache entries; never destroy Nix GC roots (IN-1)
 	@$(PYTHON) scripts/cache_gcroots.py protect
 	@$(PYTHON) scripts/cache_gcroots.py clean
+
+regsuite-list: ## List Goal 0024 regression-suite cases (validates manifests)
+	@$(PYTHON) tests/primops/reg_suite.py --list
+
+regsuite-narrow: ## Goal 0024 regression suite, narrow legs only (heavy SKIP; OUTROOT=dir)
+	@$(PYTHON) tests/primops/reg_suite.py --outroot $${OUTROOT:-/tmp/regsuite-own}
+
+regsuite-family: ## Goal 0024 regression suite for one family: make regsuite-family FAMILY=word
+	@$(PYTHON) tests/primops/reg_suite.py --family $(FAMILY) --outroot $${OUTROOT:-/tmp/regsuite-own}
+
+regsuite-case: ## Goal 0024 regression suite for one case: make regsuite-case CASE=word-carry
+	@$(PYTHON) tests/primops/reg_suite.py --case $(CASE) --outroot $${OUTROOT:-/tmp/regsuite-own}
+
+regsuite-heavy: ## Goal 0024 regression suite incl. heavy captures (ONE heavy job globally; slot grant required)
+	@$(PYTHON) tests/primops/reg_suite.py --permit-heavy --outroot $${OUTROOT:-/tmp/regsuite-batch}

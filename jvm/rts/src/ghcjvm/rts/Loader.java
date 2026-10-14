@@ -87,6 +87,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StackClone",
       "ghcjvm/rts/StackClone$Snapshot",
       "ghcjvm/rts/StackClone$CloneFailedException",
+      "ghcjvm/rts/StackDecodeFacade",
       "ghcjvm/rts/Queue2VoidApply",
       "ghcjvm/rts/Weak",
       "ghcjvm/rts/WeakResume");

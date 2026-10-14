@@ -604,10 +604,10 @@ public final class Admission {
               }
             }
             case "primcall" -> {
-              // ka7 stack-clone seam: exact bind only. prim-call stays out
-              // of Features.SUPPORTED, so every other primcall still dies
-              // in needFeature.
-              if (cloneMyStack(op)) {
+              // ka7 stack-clone seam + Hello StackDecode seam: exact bind
+              // only. prim-call stays out of Features.SUPPORTED, so every
+              // other primcall still dies in needFeature.
+              if (cloneMyStack(op) || stackDecodePrimcall(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -941,6 +941,57 @@ public final class Admission {
       }
       List<Rep> state = argReps(op.args().get(0));
       return state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
+    }
+
+    /**
+     * Hello StackDecode seam: exact binds for the 13
+     * GHC.Internal.Stack.Decode primcalls (Root binding review
+     * f0035d50; pinned foreign import prim signatures). Every label is
+     * k=primcall/unit=ghc-internal with exact actual counts, exact
+     * actual reps (UNLIFTED snapshot, WORD offset), and exact ORDERED
+     * result vectors (WORD != INT, WORD32 != WORD). aToWordzh and
+     * lookupIPE stay refused (held: no native-bits fiction, no IPE
+     * registry). The 4 absent BCO/RET_FUN getters admit here and lower
+     * to explicit checked never-emit faults in Codegen (no aliasing).
+     */
+    boolean stackDecodePrimcall(OpE op) {
+      Op o = op.op();
+      if (!CLONE_STACK_UNIT.equals(o.unit())) {
+        return false;
+      }
+      return switch (o.name()) {
+        case "getStackFieldszh" -> decodeUnary(op, List.of(Rep.WORD32));
+        case "getStackInfoTableAddrzh" -> decodeUnary(op, List.of(Rep.ADDR));
+        case "getStackClosurezh" -> decodeBinary(op, List.of(Rep.LIFTED));
+        case "getWordzh" -> decodeBinary(op, List.of(Rep.WORD));
+        case "getUnderflowFrameNextChunkzh" -> decodeBinary(op, List.of(Rep.UNLIFTED));
+        case "advanceStackFrameLocationzh" ->
+          decodeBinary(op, List.of(Rep.UNLIFTED, Rep.WORD, Rep.INT));
+        case "getSmallBitmapzh", "getRetFunSmallBitmapzh" ->
+          decodeBinary(op, List.of(Rep.WORD, Rep.WORD));
+        case "getInfoTableAddrszh" -> decodeBinary(op, List.of(Rep.ADDR, Rep.ADDR));
+        case "getLargeBitmapzh", "getBCOLargeBitmapzh", "getRetFunLargeBitmapzh" ->
+          decodeBinary(op, List.of(Rep.ADDR, Rep.WORD));
+        case "isArgGenBigRetFunTypezh" -> decodeBinary(op, List.of(Rep.INT));
+        default -> false;
+      };
+    }
+
+    /** One UNLIFTED snapshot actual + exact ordered results. */
+    boolean decodeUnary(OpE op, List<Rep> results) {
+      if (op.args().size() != 1 || !results.equals(op.resultReps())) {
+        return false;
+      }
+      return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)));
+    }
+
+    /** UNLIFTED snapshot + WORD offset actuals + exact ordered results. */
+    boolean decodeBinary(OpE op, List<Rep> results) {
+      if (op.args().size() != 2 || !results.equals(op.resultReps())) {
+        return false;
+      }
+      return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
+          && List.of(Rep.WORD).equals(argReps(op.args().get(1)));
     }
 
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */

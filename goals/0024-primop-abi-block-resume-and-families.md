@@ -2810,3 +2810,383 @@ report 6270377b hold. Root internal helpers stay private; Root
 compiles narrow-only vs immutable w3 parent jars or needed existing
 source; Java stack/snapshot tests are NOT Hello/native
 qualification. No push.
+
+## Build note 2026-10-13 (frontier bindings S1/S2/S3; no criteria change)
+
+Source: read-only frontier /tmp/ROOT-PRIMOP-READY-FRONTIER.md (07997a7e,
+7,950 B) + Root OffAddr16 delivery b05e95f1 (12 Int16/Word16 names,
+queued for integration; excluded from new assignments). No new approval
+machinery; bindings only.
+
+- S1-CARRIER (StablePtr3; Root/Luna reserved): StableTable.StablePtr is
+  the ADDR-lane carrier; NEW StablePtrOps wrapper (make/deRef/equal,
+  frontier descriptors); argRepPoly make arg0, resultRepPoly deRef
+  result1 (levpoly); deref never enters payload (Cmm 2126-2141); Addr
+  casts/native transport of StablePtr values refused at the boundary.
+  F-S1/F-S2 holds REMAIN for Foreign.StablePtr free/casts.
+- S2/S3-COPY-PROFILE (AddrCopy2 + ByteArrayAddrCopy3; Muse W5): NEW
+  AddrCopyOps + ByteArrayAddrCopyOps (frontier descriptors); native
+  dests required; STATIC source lawful incl NUL; PURE refused;
+  closed/bounds refused; zero-len in-span-or-end-exact OK, past-end
+  refused (B1 precedent); cross-owner lawful; both S2 rows
+  overlap-correct (NonOverlapping overlap stays caller-contract,
+  implementation defensively correct); S3 snapshots under Pin, no
+  unlocked dest writes; native-pointer concurrency bypassing Pin
+  UNQUALIFIED (ADR 0022 D5). F-N1-broad/F-O1/F-O2 holds REMAIN for
+  other bulk.
+- Rejected dispatches (standing): spark/par/getSpark/numSparks (needs
+  frozen scheduler integration contract; pending() unsynchronized);
+  addr2Int#/int2Addr# (toInt/fromInt refused); waitWrite# (no
+  waitWritable entry); trace* (no runtime); Nand/narrow CAS (ADR 0022
+  D5). W3-spark cancelled; W4 casts dropped; W2 respawned narrowed
+  (offaddrwide 9 names, no Int16/Word16).
+
+## Build note 2026-10-13 (facade ownership revision; no criteria change)
+
+First-slice assigned StackDecode.java to Muse alone. Operator steer
+permits revising where frozen helpers permit: all nine callee entries
+are frozen in-tree (walker 9158eb51 + images 374b5c18), so the
+mechanical NEW-only composition (StackDecodeFacade.java +
+StackDecodeFacadeCheck.java) is delegated to writer ka6-w7-facade
+under the frozen nine-entry contract. Coordinator keeps:
+Snapshot/tracer integration, BCO/RET_FUN getter entries (#7/#8/#11
+/#13), Admission/Codegen/Loader, Spec/table/regen, Make wiring,
+goal/ADR adoption.
+
+## Build note 2026-10-13 (16-agent workflow launch; batch plan)
+
+Owner request: maximally concurrent primop workflow. MEASURED LIMIT:
+root pool 8/8 (me + 7 children); 9 further spawns rejected
+root_capacity_exhausted, retried as slots free (new command_ids).
+Active writers 2/6 (me shared-files + ka7 compact NEW-only); Root 0.
+
+Admitted now: ka7-wcomp-compact (writer, isolated) + read-only
+r01-simd, r02-bco, r03-conc, r04-trace, r05-cont, r06-ipe.
+Rejected-retry queue (priority): r11-p7r16review, r14-remainder,
+r09-mathprep, r12-queueverify, r15-sparkbind, r13-helloroute,
+r07-addrcas, r08-aslanes, r10-resurrect.
+
+Current batch (sole shared-file owner: Muse): P6 ac178d1a (30) +
+P7 07455ec9 (13) + Root16 b05e95f1 (12) -> 547->602, then X1/M1/P8/
+staged-math38/W1-seam/W5-copy5/W6-atomic9/W7-facade. Batch checks:
+per-slice author checks + compiled-Haskell/native differentials
+under one-heavy lease; shared build/inventory/spec + broader gates
+once per assembled batch; reuse exact-bound passed evidence.
+Next integrated batch: queued55; Hello milestone after facade
+integration + emission/tracer + startup-hello legs.
+
+## R-TRACE-1 scope authorization + Etc trace trio freeze 2026-10-14
+
+R-TRACE-1 (eventlog scope, reserved since 2026-10-13 C5): the operator
+authorized BUILD on the user-event trio with real-semantics
+requirements (enabled observability, native-defined disabled behavior,
+bounded Addr/lifetime — no always-noop). The exact bounded-sink policy
+below is the COORDINATOR's frozen choice under that authorization, not
+an operator-selected policy. Goal 0024 implements the trio ONLY —
+`traceEvent#` (715), `traceBinaryEvent#` (716), `traceMarker#` (717)
+— against a bounded in-memory sink. No `.eventlog` file writer, no
+stderr text mode, no DTrace, no scheduler/GC/system-event tracing, no
+RTS flag plumbing in this slice. This freeze is the writer contract;
+widening it needs a new ruling, not writer initiative.
+
+Pinned native contract (GHC `2c2ebfa8`, immutable):
+`rts/PrimOps.cmm:2562-2621` (`stg_traceEventzh`, `stg_traceBinaryEventzh`,
+`stg_traceMarkerzh`; TRACING/DEBUG-way ccalls, out-of-line) and
+`rts/Trace.c:815-865` (`traceUserMsg`, `traceUserBinaryMsg`,
+`traceUserMarker`). Gate-before-read is native-defined: `if
+(eventlog_enabled && TRACE_user)` guards the post; a disabled gate
+never dereferences `msg` (no strlen, no fault, no output). Enabled
+posts copy the payload (`EVENT_USER_MSG` NUL string, `EVENT_USER_MARKER`,
+`EVENT_USER_BINARY_MSG` with explicit size). The stderr arm is
+DEBUG-way-only and out of scope; we mirror the TRACING-way behavior.
+Vendor doc rows `primops/vendor/primops.txt.pp:4009-4034`.
+
+SINK (frozen coordinator choice; CORRECTED per trace source review):
+one new RTS file owns storage + entries. Single payload cap
+TRACE_BYTES_MAX = 65535 (mirrors EVENT_PAYLOAD_SIZE_MAX =
+STG_WORD16_MAX, EventLogFormat.h:145). BINARY path mirrors native
+exactly (EventLog.c:1069-1077): `len < 0 || len > 65535` rejects
+BEFORE any read — no event, no Addr contact, rejection counted
+(negative Int# IS huge size_t natively and hits the same check; there
+is no native crash to be "equivalent" to — never claim
+crash-equivalence). STRING path: bounded NUL scan to 65536 (one past
+the cap); NUL at len <= 65535 emits, otherwise DROPS + counted (native
+does unbounded strlen then drops oversize per EventLog.c:1046-1052;
+our scan bound is the only target-defined part and is drop-equivalent).
+In-cap reads from an unreadable Addr raise the Addr reader's existing
+fault (fail-closed local doctrine; no crash-equivalence language).
+Ring cap 4096 events; ring-full DROPS the newest + bumps the dropped
+counter (target-defined: native flushes to disk instead; no disk in
+this slice). Native errorBelch-to-stderr on oversize is replaced by the
+rejection counter (deterministic observability; stderr text is a noted
+difference, not silent). Records are `(seq, kind, cap, bytes)` with
+monotonic `seq`, emitting `capId`, and a private `byte[]` COPY
+(copy-on-emit severs guest lifetime; post-emit guest mutation must not
+reach drained records). No wall-clock field (determinism). No
+truncation bit (native drops; we mirror). `enabled` is a process-global
+`volatile boolean`, default false (matches native no-`-l` default);
+toggling is programmatic in this slice (flag plumbing is an explicit
+followup, not silent). Disabled path: single volatile check, then
+return state with zero Addr contact. Gate negatives (scoped): disabled
++ invalid Addr = no fault; enabled + invalid Addr + IN-CAP read =
+fault; enabled + oversize binary (any Addr) = reject without read (no
+Addr fault), no event, rejection counted. Dedicated sink lock (not
+`RtsLock`); multi-carrier emit is race-safe; `drain()` returns and
+clears under the lock; dropped/rejected counts drain separately.
+
+PROFILE (frozen): pure and native profiles. Addr payload reads reuse
+the profile's existing bounded readers; if no bounded NUL scanner
+exists in-tree, the writer adds one inside the new sink file (no
+shared-file changes, no new native code, no Loader/Admission edits).
+
+ABI (frozen): three RTS entries, out-of-line primcall —
+`traceEvent(Fiber, Addr)`, `traceBinaryEvent(Fiber, Addr, long)`,
+`traceMarker(Fiber, Addr)` (Fiber supplies `capId`; `State#` threads
+through codegen as usual). The ordinary emitter carries Fiber in slot 1
+(Codegen MT_BLOCK bN(Fiber); ExceptionFamily.getMaskingState
+cb.aload(1)); the family Check must exercise the instance/(Fiber) call
+shape, never a static no-Fiber shape. VISIBILITY (Loader allowlist is
+class-only): only the three primop facades are public; sink
+config/enable/drain/counters stay private/package-private for trusted
+Main/checks (same package) — the sink is never guest-controllable. The
+writer's family file mirrors these shapes; coordinator owns
+Admission/Codegen/Spec/regen/registration and all shared wiring.
+Registered-mode red pre-wiring is the expected writer-terminal state.
+
+OWNED NEW PATHS (exact writer allowlist, NEW-only):
+`jvm/rts/src/ghcjvm/rts/TraceSink.java`,
+`jvm/compiler/src/ghcjvm/compiler/EtcTraceFamily.java`,
+`jvm/rts/test/ghcjvm/rts/TraceSinkCheck.java`,
+`jvm/compiler/test/ghcjvm/compiler/EtcTraceCheck.java`,
+`primops/families/etctrace.json`, `tests/primops/fixtures/etctrace/`,
+`tests/primops/test_etctrace_emitrun.py`. Deny: every tracked file
+(especially Primops/Admission/Codegen/Spec/regen/names/Makefile/Loader),
+commits, pushes, network, new frameworks.
+
+Writer acceptance: family mode GREEN (family Checks + emitrun, incl.
+scoped gate negatives (disabled / in-cap / oversize trio),
+lifetime-copy proof, oversize + ring-full drop counting, seq/cap/kind
+determinism, a bounded 2-thread emit-count smoke); timeout 120,
+`-Xmx1g`, `-Xverify:all`. Evidence in `/tmp/ka9-etctrace/` (family log,
+registered-red log, files sha256, proof dir). Branch
+`agent/grok/0024-etc-trace`, isolated worktree.
+
+## Evidence 2026-10-14 (reviews rehashed; fork reported; etc-trio out)
+
+ThreadId contract review `/tmp/ROOT-THREADID-CONTRACT-REVIEW.md`
+(9813B, sha256 `229ec7e4…f0348e3c`) consumed: binds `7f0f692a →
+51b515e7` + corrected `→ 6b1834e2`. H1 affinity split accepted as
+corrected; startup "false everywhere" REMAINS OPEN (native-threaded
+main is bound: RtsMain:74-77 → RtsAPI:563-564 → Schedule:2696-2705) —
+startup binding must be explicit/profile-honest, no universal claim.
+H2 (configured allocator/pre-publish/id lock/exhaustion), H3 (typed
+holder edge + DONE-label-only + memo non-root), H4 (canonical factory,
+owner validation, memo/lock + label release/acquire rows, scoped Ord,
+status read modes, MVar-put status 1) OPEN and assigned to the
+coordinator freeze (in progress). M1 (listThreads must not silently
+drop all DONE; pinned Threads:884-915 + MarkWeak:260-263,404-436)
+recorded for the fork-integration decision (enumerate retained DONE vs
+explicit target-defined deviation). Six Haskell discriminators UNRUN;
+review preserved verbatim at `oracle/0024/` (oracle preservation).
+Confirmed: label ByteArray ref/length alias is pinned behavior
+(ThreadLabels:24-61, no NUL); never snapshot via `ByteArray.payload()`.
+
+Compact correction delta review
+`/tmp/ROOT-COMPACT-CORRECTION-DELTA-REVIEW.md` (9857B, sha256
+`58807d15…b2840d`) consumed. Correction makes REAL progress (acyclic
+transitive copies, explicit-stack thunkSession; no longer
+identity-only/WHNF-only — do not describe it so). Full 11 stay HOLD:
+D1 sharing constructor cycles `<<loop>>`, D2 fake-C0
+`CompactionFailed` (typed catches fault), D3 suspended-ApStack refusal
++ unbounded pump (INV-STACK-004), D4 OWNERS→region→copies immortal
+cycle + missing HRP, D5 resize/Addr/import unchanged, D6 lifted
+admission owed, D7 guest static provenance wrong. Coordinator seams
+owned: constructor publication, static provenance, exception roots,
+resume/fuel, Addr storage, serialization, HRP edges, lifted Admission.
+No blanket-11 or narrowed completion. Compact rework waits on seams;
+not dispatched. Binds correction delta 102621B `9603abba…` + original
+`03b0a525…` (unchanged).
+
+Fork writer REPORTED done (isolated worktree retained; base
+`51b515e7`): 7 new-only files (ConcurrencyForkFamily, Check,
+ThreadId, ThreadOps, family JSON, fixtures, emitrun test); family 116
+green, registered red pre-wiring (expected), emitrun 2/2. Evidence
+`/tmp/ka9-fork/`. Coordinator peeked (read-only) to freeze the
+allocator contract: writer uses `newFiber` + post-publish `finishSpawn`
+(H2 pattern — integration swaps to `forkConfigured`), a `Fiber.bound`
+field that no longer exists (H1 rewrite to capabilityLocked/osBound at
+integration), floorMod forkOn (negative-cpu native differential owed),
+MVar-read→1 with 14 unimplementable ohne coordinator MVar signal
+(recorded), listThreads DONE-exclusion (M1 decision at integration).
+Integration after the freeze lands; no writer churn.
+
+Etc trace trio writer spawned under the coordinator's own Muse
+workflow (task label root-luna-etc-trace; ONE joint NEW-only vertical
+per the freeze above; no Root/Luna actors started here — Root holds 0
+writers, no duplicate). R-TRACE-1 scope BUILD-authorized; the exact
+sink policy is the coordinator's frozen choice. Sink freeze CORRECTED
+same-day per trace source review (EventLog.c:1046-1077,
+EventLogFormat.h:145): binary oversize/negative drops before read
+(never crash-equivalent), strings drop past 65535, single 65535 cap,
+scoped fault negatives, Fiber-slot-1 check shape, class-only Loader
+visibility rule. Root readers all complete, 0 writers, no heavy. Other
+writer slots stay open pending coordinator staging (P8 Spec, spark
+decisions, X1 staging); shared gates run once per assembled accepted
+batch.
+
+## Evidence 2026-10-14 (ThreadId freeze landed green; H1/Main covered)
+
+Coordinator freeze for H2/H3/H4 + H1-startup honesty is implemented and
+green. Files: new `jvm/rts/src/ghcjvm/rts/ThreadId.java` (O1 holder,
+private ctor, `forFiber` canonical factory: volatile memo + RtsLock
+double-check, foreign-memo fail-closed, owner rule, scoped Ord, pinned
+Show); `Fiber.java` (memo/label narrowed to volatile ThreadId/ByteArray
++ H3/H4 classification rows; honest osBound doc, D-STARTUP-BIND cited);
+`Scheduler.java` (shared `allocIdLocked` with MAX refusal, id under
+guard at all 3 sites, frozen `forkConfigured` with validate-before +
+single-release publish, `newRoot` explicit osBound); `Main.java` (H1
+startup passes false + deviation comment); 9 test call sites;
+`RootSnapshot.java` (FiberRoots.label by reference, memo never read,
+U-THREADID resolved); `WeakTrace.java` (TraceCtx + typed holder edge:
+live marked, DONE label-only, uncaptured aborts, keeps path intact);
+`WeakSnapshotTaker.java` (production keeps stay empty, documented);
+new `ThreadIdSeamCheck.java` (98 checks) + `rts-threadid-check` leaf.
+
+Failing-first: /tmp id hammer vs pre-freeze jar reproduced dup ids
+(16000 forks, 15995 unique, dups=5); the Check reported 38 compile
+errors against the pre-freeze jar (missing API). Post-freeze: seam
+98/98 PASS (timeout 120, -Xmx1g, -Xverify:all). Test-design trap found
+and fixed during implementation: RUNNING children are STRONG, which
+made holder-edge tests pass trivially — E-children now park
+CONDITIONAL on private unreached MVars (E1-control/E3/E5 discriminate
+only with the park; they fail-then-passed through the fix).
+
+Neighbors green: WeakCheck 227 (exit 0), StartupCheck, StartupEventsCheck,
+WeakSnapshotTakerCheck, SelfCheck, MainAttachCheck (all exit 0, zero
+FAIL), rts-iface-check leaf MAKE_EXIT=0 (the 4 FAIL-grep hits are the
+script's own offline-Nix STOPGAP notices, not test failures), new
+rts-threadid-check leaf PASS. Trace shape `spawn <id> cap=<cap>`
+unchanged (StartupCheck pins it).
+
+H1 e2e (`test_h1_hello_io.py`): SKIPPED in this sandbox (jsonschema
+missing; `nix develop` fetcher-blocked) — baseline-identical,
+pre-existing environmental, not a regression. The Main delta (one
+behavior-preserving arg + comment) is covered by the green build,
+StartupCheck (incl. trace shape), and MainAttachCheck. Full `make
+check`/`ready` deferred to batch assembly per operator (shared gates
+once per assembled accepted batch); fork integration is next in the
+batch after its M1/neg-cpu/signal triage.
+
+## Evidence 2026-10-14 (trace review consumed; C1/C2/C3 resolved)
+
+Final trace source review `/tmp/ROOT-TRACE-CONTRACT-REVIEW.md` (8960B,
+sha256 `ea0cfcb7…e43193e3`) consumed (no full historical re-review).
+Disposition: one confirmed false native claim (crash rationale —
+already corrected and sent to the author before this review landed);
+memory sink viable as target-defined; implementation absent (no
+verdict); 8 acceptance cases ALL UNRUN (future oracles, not
+qualification — native cases 2/3 need the coordinator heavy lease).
+Review confirms: binary >65535/negative reject before Addr read;
+Fiber-local-1 emitter shape with real-generated-block tests; Loader
+class-only visibility rule; caps/counters are coordinator-frozen
+target choices (no operator misattribution). No duplicate Root trace
+writer exists; the coordinator's own author stays through fixes.
+
+C1/C2/C3 coordinator resolutions (frozen, sent to the author):
+C1 admitted emits may complete after disable (no quiescence claim;
+latched interleaving test required). C2 seq counts admitted records
+only, long (no wrap); drains individually atomic; drain transfers
+byte[] ownership (no live-queued exposure, no peek); copy before lock;
+ring-full validates first (invalid faults even when full) then drops
+valid-newest + counts. C3 STATIC virtual-NUL terminates; enabled PURE
+refused via existing profile refusal; NATIVE checked FFM; checked
+base/length arithmetic (never wrapping token addition); scanner reads
+at most 0..65535 (65536 non-NUL drops even if a terminator follows);
+disabled performs zero validation (disabled + len=-1 + invalid Addr is
+silent); close races fault safely without partial records; records
+never retain Addr/owner. Strings exclude NUL from emitted bytes;
+binaries preserve embedded NULs; zero-length emits (binary-0 touches
+no Addr). Claim ceiling recorded: trio lowering + bounded memory
+observations in named pure/native profiles only.
+
+## Evidence 2026-10-14 (D1/D2/D3 landed; no criteria change)
+
+Correction-delta review `/tmp/ROOT-THREADID-CORRECTION-DELTA-REVIEW.md`
+(11374B, sha256 `01af8d63…7f8aa`) preserved verbatim at
+`oracle/0024/` (README updated); ADR 0023 round-2 amendment records
+the supersessions. Source: `RootSnapshot` freezes an administrative
+exact-Fiber-owner list (non-semantic, never traced); `WeakTrace`
+resolves holders/keys BY IDENTITY + frozen-id validation (D1),
+expands holder edges iteratively onto the current deque (D2), and
+resolves `ThreadId`-key liveness to semantic TSO retention with a
+retention-dirty fixed-point extension (D3); `Weak.isHeapValue`
+accepts `ThreadId` (native mkWeakThreadId parity). `ThreadIdSeamCheck`
+grows 98 -> 124: E8a (foreign-holder abort, zero claims), E8b
+(same-owner control), E8c (duplicate-id exact resolution),
+E8d (mismatch abort), E9 (4096-chain on a 256 KiB Java stack),
+E9b (cycle), E9c (unrooted control), E10a (STRONG holder-key alive),
+E10b (CONDITIONAL death), E10c (timer-waker control), E10d
+(retained-DONE pin), E10e (wait-edged key + unedged control), plus
+H2 consumer/dequeue first-observation probe, race cardinality/join
+hardening, and the H4 label-publication litmus.
+(Committed `b78d719e`; Makefile/goal/Admission leaves carried
+separately — see the decode unit below.)
+
+## Evidence 2026-10-14 (Hello205 decode lowering green; no criteria change)
+
+Coordinator-owned shared lowering for the 13
+`GHC.Internal.Stack.Decode` primcalls is implemented and green.
+`Codegen.emitStackDecode` (+9 `MT_DECODE_*` descriptors, dispatch
+branch): per-label backstops mirroring Admission, WORD-literal
+offset materialization, 9 facade reads under inline
+`CloneFailedException` catches (fault+ireturn), 4 never-emit faults
+with pinned per-label messages (`stack-decode never-emit: <label>
+(BCO/RET_FUN out of scope)`), no capture block, tuple bank reads in
+result order. `Loader` gains exactly `StackDecodeFacade`.
+`Admission.stackDecodePrimcall` (+decodeUnary/decodeBinary) is the
+admit side (committed in this unit). Never-emit wording is the
+coordinator pick (planner unresolved #2 closed).
+
+Tests: 20 fixtures (`fixtures/decode/`: 13 ok + literal-0 +
+bad label/unit/arity/result/lane + aToWord), `CompilerAbiCheck`
+DECODE rows (manifest-kind + class-bytes descriptor pins +
+link per entry + no-aliasing pins), new `StackDecodeExecCheck`
+(6 emitted-vs-facade differential legs on a real snapshot:
+fields/word/closure/small-tuple/advance-3-tuple/never-fault),
+s2b live-only allowlist +20 (golden untouched), `rts-decode-check`
+Makefile leaf for the 4 RTS checks.
+
+Results: CompilerAbiCheck 1828 ok exit 0 (timeout 120, -Xmx1g,
+-Xverify:all); StackDecodeExecCheck 18/18; RTS Facade 3391 +
+Walk 59 + Itbl 338 + BitmapPool 102 (frozen counts match);
+s2b 9 tests OK. Same-205 relink (`/tmp/hello-keepalive1-docs.txt`,
+205/205 docs present): compile exit 0 with ZERO Stack.Decode
+primcall refusals (624 remaining refusals are all non-Decode:
+other primcalls/primops/foreign); link moved past
+`$wdecodeStackWithIpe`/`unpackStackFrameWithIpe#0` to the next
+frontier surface: `GHC.Internal.Stack.Decode.$wunpackStackFrameTo`
+(a lifted worker with a trailing void `reps:[]` arg, called from
+an unknown/surplus application) — "zero-width argument in an
+unknown/surplus application is not lowered (void arity, ADR
+pending)". Link exit 3 on that surface, honestly recorded; the
+void-arity surplus decision is the next Hello frontier item
+(requires an ADR, out of the decode-lowering scope).
+
+This commit also carries the Makefile leaves (`rts-contents-check`,
+`rts-startup-check`, `rts-threadid-check` from earlier units) and
+the goal evidence log appends, all coordinator-owned.
+
+Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
+source edits mechanically inverted; new legs use no new API so they
+compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
+wrong-fiber retention (D1's hazard), E8c inverted retention, E8d
+wrong abort reason, E9 honest StackOverflowError, E10a-mk refusal,
+E10b/E10e-unedged zero-death. Post-fix: seam 124/124 PASS
+(timeout 120, -Xmx1g, -Xverify:all, exit 0; log
+`/tmp/tidprobe/seam-d1d3.log` sha256 `f53ccfc6…32b22c`).
+Neighbors green with round counts stable: WeakCheck 227 (rounds pins
+intact), WeakSnapshotTakerCheck 6, StartupCheck 81,
+StartupEventsCheck 28, SelfCheck 300, MainAttachCheck 29 (all exit 0,
+zero FAIL; logs `/tmp/tidprobe/neighbor-*.log`). H1 e2e still
+environment-skipped (unchanged). M1 + six Haskell discriminators stay
+OPEN for fork integration; re-review scope is the D1-D3 delta only.

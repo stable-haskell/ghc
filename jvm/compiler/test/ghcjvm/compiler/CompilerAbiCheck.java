@@ -135,6 +135,7 @@ public final class CompilerAbiCheck {
     md5Foreign();
     libdwDisabled();
     cloneStackSeam();
+    decodeStackSeam();
     failClosedZeroWidth();
     s1VoidArityProofs();
     cs10FormalArityGate();
@@ -2680,6 +2681,133 @@ public final class CompilerAbiCheck {
   }
 
   /**
+   * Hello StackDecode seam proofs: the 13 admitted {@code
+   * GHC.Internal.Stack.Decode} primcalls lower to pure facade reads (9
+   * live entries with exact JVM descriptors) or checked never-emit
+   * faults (4 BCO/RET_FUN getters, link-green, no aliasing to the
+   * same-shape real entries); every other label, unit, arity, result,
+   * or lane stays refused, and {@code aToWordzh} stays out of scope.
+   * The literal-0 offset fixture mirrors the real Decode call sites.
+   */
+  private static void decodeStackSeam() {
+    // Live entries: module, facade method, JVM descriptor, arg lanes, result lanes.
+    String[][] live = {
+      {"DecodeFields", "getStackFields", "(Ljava/lang/Object;)J", "unlifted", "word32"},
+      {"DecodeItblAddr", "getStackInfoTableAddr", "(Ljava/lang/Object;)Lghcjvm/rts/Addr;",
+          "unlifted", "addr"},
+      {"DecodeClosure", "getStackClosure", "(Ljava/lang/Object;J)Ljava/lang/Object;",
+          "unlifted,word", "lifted"},
+      {"DecodeWord", "getWord", "(Ljava/lang/Object;J)J", "unlifted,word", "word"},
+      {"DecodeUnderflow", "getUnderflowFrameNextChunk", "(Ljava/lang/Object;J)Ljava/lang/Object;",
+          "unlifted,word", "unlifted"},
+      {"DecodeAdvance", "advanceStackFrameLocation",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)V", "unlifted,word", "unlifted,word,int"},
+      {"DecodeSmall", "getSmallBitmap", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)V",
+          "unlifted,word", "word,word"},
+      {"DecodeItbls", "getInfoTableAddrs", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)V",
+          "unlifted,word", "addr,addr"},
+      {"DecodeLarge", "getLargeBitmap", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)V",
+          "unlifted,word", "addr,word"},
+    };
+    for (String[] row : live) {
+      decodeOk(row[0], row[1], row[2], List.of(row[3].split(",")), List.of(row[4].split(",")));
+    }
+    decodeOk("DecodeWordLit0", "getWord", "(Ljava/lang/Object;J)J",
+        List.of("unlifted"), List.of("word"));
+    // Never-emit: link-green fault pins + no-aliasing pins.
+    decodeNever("DecodeRetFunSmall", "getRetFunSmallBitmapzh", "getSmallBitmap",
+        List.of("unlifted", "word"), List.of("word", "word"));
+    decodeNever("DecodeBcoLarge", "getBCOLargeBitmapzh", "getLargeBitmap",
+        List.of("unlifted", "word"), List.of("addr", "word"));
+    decodeNever("DecodeRetFunLarge", "getRetFunLargeBitmapzh", "getLargeBitmap",
+        List.of("unlifted", "word"), List.of("addr", "word"));
+    decodeNever("DecodeIsArgGen", "isArgGenBigRetFunTypezh", null,
+        List.of("unlifted", "word"), List.of("int"));
+    refuseLink("DecodeBadLabel.jstg.json", "DecodeBadLabel",
+        "primcall operation stg_bogusDecodezh", "DECODE: label");
+    refuseLink("DecodeBadUnit.jstg.json", "DecodeBadUnit", "primcall operation getWordzh",
+        "DECODE: unit");
+    refuseLink("DecodeBadArity.jstg.json", "DecodeBadArity", "primcall operation getWordzh",
+        "DECODE: arity");
+    refuseLink("DecodeBadResult.jstg.json", "DecodeBadResult", "primcall operation getWordzh",
+        "DECODE: result");
+    refuseLink("DecodeBadLane.jstg.json", "DecodeBadLane", "primcall operation getWordzh",
+        "DECODE: lane");
+    refuseLink("DecodeAToWord.jstg.json", "DecodeAToWord", "primcall operation aToWordzh",
+        "DECODE: atoword");
+  }
+
+  /** One live decode entry: manifest-kind + descriptor pin + link. */
+  private static void decodeOk(String module, String method, String descriptor,
+      List<String> argLanes, List<String> resultLanes) {
+    String tag = "DECODE: " + module;
+    try {
+      Path src = decodeFixture(module + ".jstg.json");
+      if (src == null) {
+        check(tag + " fixture", false, module);
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, tag + "-");
+      String manifest = "";
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".link.json")) {
+          manifest = new String(e.getValue(), StandardCharsets.UTF_8);
+        }
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      check(tag + " manifest has no primcall refusal", !manifest.contains("primcall operation"),
+          manifest);
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check(tag + " names StackDecodeFacade", text.contains("ghcjvm/rts/StackDecodeFacade"), "");
+      check(tag + " descriptor " + method, text.contains(method) && text.contains(descriptor), "");
+      Info entry = new Linker(jarFiles)
+          .link(module, "entry", argLanes.size(), argLanes, resultLanes);
+      check(tag + " links", entry != null, "");
+    } catch (Throwable t) {
+      check(tag + " admits", false, t.toString());
+    }
+  }
+
+  /** One never-emit getter: link-green fault message + no-aliasing pin. */
+  private static void decodeNever(String module, String label, String aliasedMethod,
+      List<String> argLanes, List<String> resultLanes) {
+    String tag = "DECODE: " + module;
+    try {
+      Path src = decodeFixture(module + ".jstg.json");
+      if (src == null) {
+        check(tag + " fixture", false, module);
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, tag + "-");
+      String manifest = "";
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".link.json")) {
+          manifest = new String(e.getValue(), StandardCharsets.UTF_8);
+        }
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      check(tag + " manifest has no primcall refusal", !manifest.contains("primcall operation"),
+          manifest);
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check(tag + " never-emit message", text.contains("stack-decode never-emit: " + label), "");
+      if (aliasedMethod != null) {
+        check(tag + " no alias to " + aliasedMethod, !text.contains(aliasedMethod), "");
+      }
+      Info entry = new Linker(jarFiles)
+          .link(module, "entry", argLanes.size(), argLanes, resultLanes);
+      check(tag + " links", entry != null, "");
+    } catch (Throwable t) {
+      check(tag + " admits", false, t.toString());
+    }
+  }
+
+  /**
    * S1 void-arity compiler proofs (ADR 0018 §5): the {@code ek} admitted
    * control (known saturated call with a trailing void actual — the native
    * -O0 shape per VD-4b — runs 7) and the kept end-to-end refusals for
@@ -3524,7 +3652,11 @@ public final class CompilerAbiCheck {
       return p;
     }
     p = libdwFixture(name);
-    return p != null ? p : cloneFixture(name);
+    if (p != null) {
+      return p;
+    }
+    p = cloneFixture(name);
+    return p != null ? p : decodeFixture(name);
   }
 
   private static Path cloneFixture(String name) {
@@ -3533,6 +3665,15 @@ public final class CompilerAbiCheck {
       return src;
     }
     Path alt = Path.of("test/ghcjvm/compiler/fixtures/clone/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Path decodeFixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/decode/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/decode/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
