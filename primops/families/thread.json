@@ -1,5 +1,10 @@
 {
   "claims": {
+    "KillThreadOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    },
     "MyThreadIdOp": {
       "codegen_owned": false,
       "control_effect": false,

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 945. Implemented: 868. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
+Rows: 945. Implemented: 869. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -669,7 +669,7 @@ Rows: 945. Implemented: 868. CanFail: 172. can_fail_warning: 310. Target-defined
 | 660 | `waitWrite#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
 | 661 | `fork#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #)), State# RealWorld` | `State# RealWorld, ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
 | 662 | `forkOn#` | `Int#, (State# RealWorld -> (# State# RealWorld, a_reppoly #)), State# RealWorld` | `State# RealWorld, ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
-| 663 | `killThread#` | `ThreadId#, a, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
+| 663 | `killThread#` | `ThreadId#, a, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 664 | `yield#` | `State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 665 | `myThreadId#` | `State# RealWorld` | `State# RealWorld, ThreadId#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 666 | `labelThread#` | `ThreadId#, ByteArray#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Concurrency primitives |

@@ -223,6 +223,7 @@ public final class Primops {
       case "raise#" -> i == 0;
       case "raiseIO#" -> i == 0;
       case "catch#" -> false; // concrete LIFTED / VOID
+      case "killThread#" -> false; // concrete LIFTED exception / VOID
       case "newArray#", "newSmallArray#" -> i == 1; // a_levpoly init
       case "writeArray#", "writeSmallArray#" -> i == 2; // a_levpoly value
       case "casArray#", "casSmallArray#" -> i == 2 || i == 3; // old/new
@@ -2582,6 +2583,11 @@ public final class Primops {
     SPECS.put("threadStatus#", new Spec(2, 4,
         List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT),
         need(e, "threadStatus#")));
+    // killThread#: ThreadId# -> a -> State# s -> State# s (codegen-owned
+    // blocking handler; the emitter entry is the REFUSING stub only).
+    SPECS.put("killThread#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "killThread#")));
   }
 
   /**

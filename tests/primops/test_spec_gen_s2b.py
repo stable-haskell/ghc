@@ -1129,7 +1129,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # (six index/read/write templates over the pinned 30 vector
         # shapes) via VecByteArrayCheck direct emit/verify/run (1449) +
         # VecByteArrayEmitCheck (5920 family + 1610 refusals + 180
-        # registered) + spec/baseline gate.
+        # registered) + spec/baseline gate, + one Goal-0024 THREAD
+        # name (killThread#, codegen-owned blocking handler) via
+        # KillThreadCheck (108) + KillThreadResumeCheck emitted
+        # BLOCK/CONTINUE/RAISE + Loader + scheduler-driven resume proof
+        # + fixtures + spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1311,6 +1315,7 @@ class SpecGenS2bTests(unittest.TestCase):
                             "readWord8OffAddrAsStablePtr#",
                             "writeWord8OffAddrAsStablePtr#"}
                          | {"myThreadId#", "threadStatus#"}
+                         | {"killThread#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
@@ -1426,6 +1431,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # positive + 7 refusals), admitted through ordinary primop
         # admission (VecByteArrayFamily emitters + VecByteArrayCheck
         # 1449 + VecByteArrayEmitCheck 5920/1610/180), never through
+        # this golden. Exact explicit allowlist.
+        # THREAD-KILL accounting: the four thread/KillThread docs (2
+        # positives incl. non-tail coverage + 2 refusals), admitted
+        # through ordinary primop admission (ThreadFamily handler +
+        # KillThreadCheck 108 + KillThreadResumeCheck), never through
         # this golden. Exact explicit allowlist.
         # F-A2 accounting: the three addrpointer docs (1 positive + 2
         # refusals), admitted through ordinary primop admission
@@ -1552,6 +1562,10 @@ class SpecGenS2bTests(unittest.TestCase):
             "thread/TRefuseArity.jstg.json",
             "thread/TRefuseArity2.jstg.json",
             "thread/TRefuseResult.jstg.json",
+            "thread/KillThreadPositive.jstg.json",
+            "thread/KillThreadNonTail.jstg.json",
+            "thread/KillThreadRefuseArity.jstg.json",
+            "thread/KillThreadRefuseResult.jstg.json",
             "vec-bytearray/VbaPositive.jstg.json",
             "vec-bytearray/VbaRefuseArity.jstg.json",
             "vec-bytearray/VbaRefuseCount.jstg.json",

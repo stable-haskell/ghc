@@ -356,6 +356,18 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["ADDR"]},
         )
 
+    def test_killthread_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed killThread# row carries the
+        independently pinned declaration 3|1|UNLIFTED,LIFTED,VOID|VOID
+        (blocking codegen-owned handler)."""
+        self.assertIn("killThread#", self.live)
+        self.assertEqual(
+            self.live["killThread#"],
+            {"arity": 3, "results": 1,
+             "arg_reps": ["UNLIFTED", "LIFTED", "VOID"],
+             "result_reps": ["VOID"]},
+        )
+
     def test_vecbytearray_index_declaration_pinned(self) -> None:
         """Additive scope: indexInt8X16Array# carries 2|1|UNLIFTED,INT|
         vec:16:int8. Pins one ordinary index lane of the MEM180 set."""

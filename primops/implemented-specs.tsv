@@ -333,6 +333,7 @@ isEmptyMVar#	2	2
 isMutableByteArrayPinned#	1	1
 isMutableByteArrayWeaklyPinned#	1	1
 keepAlive#	3	1
+killThread#	3	1
 leAddr#	2	1
 leChar#	2	1
 leFloat#	2	1

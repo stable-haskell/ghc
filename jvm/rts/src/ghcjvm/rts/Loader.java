@@ -87,6 +87,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StablePtrCells",
       "ghcjvm/rts/ThreadId",
       "ghcjvm/rts/ThreadOps",
+      "ghcjvm/rts/KillThreadOps",
       "ghcjvm/rts/VecByteArrayOps",
       "ghcjvm/rts/VecCarrier",
       "ghcjvm/rts/VecCarrier$Kind",

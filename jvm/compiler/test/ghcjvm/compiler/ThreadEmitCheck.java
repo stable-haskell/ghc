@@ -52,7 +52,8 @@ public final class ThreadEmitCheck {
     check(name, refusal != null && refusal.contains(op) && refusal.contains(diagnostic));
   }
 
-  private static final Set<String> NAMES = Set.of("myThreadId#", "threadStatus#");
+  private static final Set<String> NAMES =
+      Set.of("myThreadId#", "threadStatus#", "killThread#");
 
   /** Frozen Spec shapes: arity, results, argument reps, result reps. */
   private record Shape(int arity, int results, List<Rep> args, List<Rep> res) {}
@@ -61,7 +62,9 @@ public final class ThreadEmitCheck {
       Map.entry("myThreadId#", new Shape(1, 2,
           List.of(Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED))),
       Map.entry("threadStatus#", new Shape(2, 4,
-          List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT))));
+          List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT))),
+      Map.entry("killThread#", new Shape(3, 1,
+          List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID))));
 
   private static Primops.Spec localSpec(String name) {
     Shape shape = SHAPES.get(name);
@@ -95,9 +98,9 @@ public final class ThreadEmitCheck {
           && s.argSlots() == argSlots && s.resultSlots() == resultSlots);
     }
     check("family-id", new ThreadFamily().id().equals("thread"));
-    check("family-sets-empty", new ThreadFamily().handlers().isEmpty()
-        && new ThreadFamily().codegenOwned().isEmpty()
-        && new ThreadFamily().controlEffects().isEmpty());
+    check("family-sets-owned", new ThreadFamily().handlers().keySet().equals(Set.of("killThread#"))
+        && new ThreadFamily().codegenOwned().equals(Set.of("killThread#"))
+        && new ThreadFamily().controlEffects().equals(Set.of("killThread#")));
   }
 
   private static String admit(String op, List<Rep> argReps, List<Rep> docResults) {
@@ -153,15 +156,19 @@ public final class ThreadEmitCheck {
       noState.remove(noState.size() - 1);
       checkRefused(tag + "-missing-state", op, admit(op, noState, docRes), "arity");
     }
-    List<Rep> shortRes = new ArrayList<>(docRes);
-    shortRes.remove(shortRes.size() - 1);
-    checkRefused(tag + "-short-results", op, admit(op, shape.args(), shortRes), "results");
+    if (!docRes.isEmpty()) {
+      List<Rep> shortRes = new ArrayList<>(docRes);
+      shortRes.remove(shortRes.size() - 1);
+      checkRefused(tag + "-short-results", op, admit(op, shape.args(), shortRes), "results");
+    }
     List<Rep> longRes = new ArrayList<>(docRes);
     longRes.add(Rep.INT);
     checkRefused(tag + "-long-results", op, admit(op, shape.args(), longRes), "results");
-    List<Rep> wrongRes = new ArrayList<>(docRes);
-    wrongRes.set(0, docRes.get(0) == Rep.INT ? Rep.UNLIFTED : Rep.INT);
-    checkRefused(tag + "-wrong-result-lane", op, admit(op, shape.args(), wrongRes), "expects");
+    if (!docRes.isEmpty()) {
+      List<Rep> wrongRes = new ArrayList<>(docRes);
+      wrongRes.set(0, docRes.get(0) == Rep.INT ? Rep.UNLIFTED : Rep.INT);
+      checkRefused(tag + "-wrong-result-lane", op, admit(op, shape.args(), wrongRes), "expects");
+    }
   }
 
   private static Path fixture(String name) {
@@ -192,10 +199,24 @@ public final class ThreadEmitCheck {
         seen.put(op.op().name(), SHAPES.get(op.op().name()));
       }
     }
-    check("positive-covers-both-ops", seen.keySet().equals(NAMES));
+    check("positive-covers-both-ops",
+        seen.keySet().equals(Set.of("myThreadId#", "threadStatus#")));
+    Doc kpos = readFixture("KillThreadPositive.jstg.json");
+    for (Item item : kpos.bindings()) {
+      BindGroup group = (BindGroup) item;
+      for (Bind bind : group.binds()) {
+        String refusal =
+            new Admission(Map.of("MThreadKill", kpos)).admitBind(kpos, bind).refusal();
+        check("kill-positive-admits-" + bind.binder().id().name(), refusal == null);
+        OpE op = (OpE) ((Closure) bind.rhs()).body();
+        seen.put(op.op().name(), SHAPES.get(op.op().name()));
+      }
+    }
+    check("positive-covers-killthread", seen.containsKey("killThread#"));
     int files = 0;
     for (String name : List.of("TRefuseArity.jstg.json", "TRefuseArity2.jstg.json",
-        "TRefuseResult.jstg.json")) {
+        "TRefuseResult.jstg.json", "KillThreadRefuseArity.jstg.json",
+        "KillThreadRefuseResult.jstg.json")) {
       Doc doc = readFixture(name);
       check(name + "-single-bind-group", doc.bindings().size() == 1);
       for (Item item : doc.bindings()) {
@@ -205,13 +226,15 @@ public final class ThreadEmitCheck {
               new Admission(Map.of("MThread", doc)).admitBind(doc, bind).refusal();
           Expr body = ((Closure) bind.rhs()).body();
           String op = ((OpE) body).op().name();
-          String diagnostic = name.contains("Result") ? "expects" : "arity";
+          // "expect" covers both result-shape diagnostics ("expects" lane
+          // mismatch and "expected N non-void" count mismatch).
+          String diagnostic = name.contains("Result") ? "expect" : "arity";
           checkRefused("fixture-" + name + "-" + op, op, refusal, diagnostic);
           files++;
         }
       }
     }
-    check("three-refusal-fixtures-consumed", files == 3);
+    check("five-refusal-fixtures-consumed", files == 5);
   }
 
   private static long countInvokes(Map<String, byte[]> classes, String owner, String method) {
@@ -239,6 +262,11 @@ public final class ThreadEmitCheck {
         countInvokes(classes, "ghcjvm/rts/ThreadId", "forFiber") == 1);
     check("emission-status-once",
         countInvokes(classes, "ghcjvm/rts/ThreadOps", "status") == 1);
+    Map<String, byte[]> kill = Main.compile(List.of(fixture("KillThreadPositive.jstg.json")));
+    check("emission-kill-once",
+        countInvokes(kill, "ghcjvm/rts/KillThreadOps", "killThread") == 1);
+    check("emission-clear-twice",
+        countInvokes(kill, "ghcjvm/rts/Fiber", "clearResultBank") == 2);
   }
 
   private static void registered() {

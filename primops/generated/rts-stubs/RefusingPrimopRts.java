@@ -30,7 +30,6 @@ public final class RefusingPrimopRts {
     s.add("waitWrite#");
     s.add("fork#");
     s.add("forkOn#");
-    s.add("killThread#");
     s.add("labelThread#");
     s.add("isCurrentThreadBound#");
     s.add("threadLabel#");

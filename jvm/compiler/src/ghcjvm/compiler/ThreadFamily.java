@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * The {@code thread} family (Goal 0024 fork slice, first residents): {@code
- * myThreadId#} and {@code threadStatus#} over the ADR 0023 holder seam.
+ * myThreadId#} and {@code threadStatus#} over the ADR 0023 holder seam, plus
+ * the blocking {@code killThread#} handler over {@link ghcjvm.rts.KillThreadOps}.
  * {@code Primops} keeps the {@code Spec} shapes. Claims: {@code
  * primops/families/thread.json}.
  */
@@ -22,6 +28,15 @@ public final class ThreadFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_THREADID = ClassDesc.of("ghcjvm.rts.ThreadId");
   private static final ClassDesc CD_THREADOPS = ClassDesc.of("ghcjvm.rts.ThreadOps");
+  private static final ClassDesc CD_KILLTHREADOPS = ClassDesc.of("ghcjvm.rts.KillThreadOps");
+  // Assembled via of(), not parsed: in a fresh JVM that loads this family
+  // first, the ofDescriptor form threw during class init; the of() form
+  // does not. No root-cause claim beyond that observation.
+  private static final MethodTypeDesc MT_KILLTHREAD = MethodTypeDesc.of(
+      java.lang.constant.ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber"),
+      ClassDesc.of("java.lang.Object"), ClassDesc.of("java.lang.Object"));
+  private static final MethodTypeDesc MT_CLEAR_BANK =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void);
   private static final MethodTypeDesc MT_FOR_FIBER = MethodTypeDesc.ofDescriptor(
       "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/ThreadId;");
   private static final MethodTypeDesc MT_STATUS = MethodTypeDesc.ofDescriptor(
@@ -56,7 +71,20 @@ public final class ThreadFamily implements PrimopFamilySpi {
       unpack(cb, r[1], 1, true);
       unpack(cb, r[2], 2, false);
     });
+    // killThread# is codegen-owned: the blocking handler above lowers it
+    // (continuation install + status dispatch need Cont/Ctx). This stub
+    // exists only so Primops.spec finds an emitter entry; the s2b probe
+    // records its REFUSING payload like the MVar blocking stubs.
+    out.put("killThread#", (cb, a, r) -> {
+      throw new IllegalStateException("blocking killThread# must be emitted by Codegen");
+    });
     return Map.copyOf(out);
+  }
+
+  /** Null every reference register: the VOID-result extent invariant. */
+  private static void clearResultBank(CodeBuilder cb) {
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
   }
 
   private static void unpack(CodeBuilder cb, int slot, int index, boolean dup) {
@@ -76,16 +104,88 @@ public final class ThreadFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return Map.of("killThread#", ThreadFamily::emitKillThreadBlocking);
   }
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return Set.of("killThread#");
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    // Self-kill returns RAISE, unwinding the caller through the trampoline.
+    return Set.of("killThread#");
+  }
+
+  /**
+   * Blocking {@code killThread#}: ThreadId# → lifted exception → State# →
+   * State#. Mirrors the MVar blocking shape (INV-STACK-003): non-tail
+   * continuations push a return frame carrying live free variables before
+   * the RTS call, and {@code f.next} is installed <em>before</em> {@link
+   * ghcjvm.rts.KillThreadOps#killThread} runs (it requires the sender
+   * continuation for every cross call, including fast/dead paths). The
+   * returned dispatcher status is consumed exactly once: BLOCK bounces to
+   * the scheduler (ContinueResume resumes into the frame or caller),
+   * RAISE unwinds now (self-kill already armed), CONTINUE proceeds. The
+   * kill is never reissued on resume.
+   */
+  private static void emitKillThreadBlocking(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    String name = "killThread#";
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+
+    Codegen.Val tid = ctx.argVal(args.get(0), m);
+    if (!tid.ref() || tid.local() == null) {
+      throw new Codegen.Failure(name + " expects a ThreadId# reference local");
+    }
+    Codegen.Val exc = ctx.argVal(args.get(1), m);
+    if (!exc.ref() || exc.local() == null) {
+      throw new Codegen.Failure(name + " expects a lifted exception local");
+    }
+
+    boolean nonTail = !(k instanceof Codegen.Tail);
+    ctx.pushReturnFrameIfNeeded(k, m);
+
+    CodeBuilder cb = m.cb;
+    // Normalize the VOID result extent: live values are already preserved
+    // in the return frame above, so stale references (e.g. a preceding
+    // tryReadMVar# result in r[0]) are cleared before the handshake.
+    // Otherwise a BLOCK resume or CONTINUE into the VOID continuation
+    // faults in liveExtentViolation on the stale slot.
+    clearResultBank(cb);
+    // f.next = ContinueResume.frame() before the handshake.
+    cb.aload(1);
+    cb.invokestatic(Codegen.CD_CONTINUE_RESUME, "frame", Codegen.MT_CONTINUE_FRAME);
+    cb.putfield(Codegen.CD_FIBER, "next", Codegen.CD_INFO);
+    cb.aload(1);
+    cb.aload(tid.local().slot());
+    cb.aload(exc.local().slot());
+    cb.invokestatic(CD_KILLTHREADOPS, "killThread", MT_KILLTHREAD);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — sender parked; ContinueResume resumes once
+    cb.labelBinding(cont);
+    Label raised = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.RAISE);
+    cb.if_icmpne(raised);
+    cb.ireturn(); // RAISE — unwind now; the raise is already armed
+    cb.labelBinding(raised);
+    cb.pop(); // CONTINUE
+    // Re-normalize before returning into the VOID continuation.
+    clearResultBank(cb);
+
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+
+    // Tail: killThread# results are all VOID (no lanes); deliver nothing.
+    ctx.deliver(List.of(), k, m);
   }
 }

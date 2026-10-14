@@ -744,6 +744,20 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Null every reference register, establishing the VOID-result extent
+   * invariant ({@link #liveExtentViolation} accepts an all-null bank under
+   * any continuation). Called by emitted code for VOID-returning blocking
+   * primops (killThread#) after live values are preserved in the return
+   * frame and before the handshake/return, so stale references left by
+   * earlier result-producing operations cannot fault a later extent
+   * check. Word registers are untouched (the invariant does not cover
+   * them).
+   */
+  public void clearResultBank() {
+    java.util.Arrays.fill(r, null);
+  }
+
+  /**
    * The live-extent rule at a safe point, for the Info about to run: no
    * reference register at or above its reference arguments, and no reference
    * slot above the stack pointer, holds a value. Returns null when it holds.

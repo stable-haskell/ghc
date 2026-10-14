@@ -2187,6 +2187,7 @@ final class Codegen {
         new StmFamily(),
         new TagFamily(),
         new TagToEnumFamily(),
+        new ThreadFamily(),
         new WeakFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {

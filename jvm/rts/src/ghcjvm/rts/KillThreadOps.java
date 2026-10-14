@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * {@code killThread#} seam: synchronous delivery through the existing
+ * {@code throwTo} handshake ({@link Scheduler#throwTo} plus {@link
+ * ThrowToBlocker} acknowledgement).
+ *
+ * <p>Pinned shape ({@code GHC.Internal.Prim}): {@code killThread# :: ThreadId#
+ * -> a -> State# s -> State# s}. The Hello witness ({@code
+ * GHC.Internal.IO.Handle.Internals}, {@code $wdo_operation} augments an IO
+ * error then kills the calling thread) calls it as {@code op killThread#}
+ * with args {@code [ThreadId# ipv3, lifted $wdo_operation_sat, State#
+ * void#]} and {@code result_reps []}: the target arrives as the O1 direct
+ * holder on the ref lane, the exception as a lifted closure (a {@code
+ * SomeException} application), the state token as void.
+ *
+ * <p>Pinned contract (stable-ghc-9.14): {@code throwTo} <em>is</em> {@code
+ * killThread#} ({@code GHC.Internal.Conc.Sync.throwTo} applies {@code
+ * killThread#} directly; {@code killThread tid = throwTo tid ThreadKilled})
+ * and does not return until the exception has been raised in the target.
+ * {@code stg_killThreadzh} calls C {@code throwTo} and, on a non-null
+ * message, records the blocker and jumps to {@code stg_block_throwto}
+ * ({@code BlockedOnMsgThrowTo}); a null message returns at once. A target
+ * that is already dead ({@code ThreadComplete}/{@code ThreadKilled}) yields
+ * {@code THROWTO_SUCCESS}: killing a finished thread is an immediate no-op
+ * success — no block, no error.
+ *
+ * <p>This seam therefore delegates every live-target decision to {@link
+ * Scheduler#throwTo} and maps its acknowledgement to the dispatcher status:
+ *
+ * <ul>
+ *   <li>self-kill arms the raise at once under every mask (the bounce) and
+ *       returns {@link Abi#RAISE} so generated code unwinds immediately;
+ *   <li>cross-fiber {@code delivered} (owner synchronous raise) returns
+ *       {@link Abi#CONTINUE} — the pinned null-message fast path, sender
+ *       never parked;
+ *   <li>cross-fiber {@code blocked} parks the sender on a {@link
+ *       ThrowToBlocker} until the target's owner acknowledges the raise (or
+ *       the target's death) and returns {@link Abi#BLOCK} — the scheduler
+ *       transition bounce; the sender resumes at its explicit-stack
+ *       continuation;
+ *   <li>{@code dead} (DONE or faulted at any point) returns {@link
+ *       Abi#CONTINUE}: the pinned {@code THROWTO_SUCCESS} no-op. There is
+ *       deliberately no DONE pre-check of our own — every dead interleaving
+ *       (already finished, finished mid-call, died before the owner applies
+ *       the posted message) funnels through the same {@code targetDone} /
+ *       owner-drop rule, so the outcome is success in all timings, never a
+ *       throw in one timing and a return in another. The only timing-visible
+ *       difference is the transient one pinned itself has: immediate {@code
+ *       CONTINUE} versus {@code BLOCK} followed by a {@code dead}
+ *       acknowledgement wake.
+ * </ul>
+ *
+ * <p>Masking and interruptibility are preserved (INV-RTS-002): this seam adds
+ * no mask bypass and no delivery predicate of its own — a masked target
+ * queues the request (delivered at an interruptible wait while still
+ * masked under MaskedInterruptible, otherwise when it unmasks), exactly
+ * as for {@code throwTo}, and the sender stays parked meanwhile.
+ *
+ * <p>No Java-stack-held Haskell state at safe points (INV-STACK-001..004):
+ * a cross-fiber kill requires the sender's explicit-stack continuation
+ * (a {@code ResumePoint} in {@code sender.next}) <em>before</em> the
+ * handshake runs, so a {@link Abi#BLOCK} return always preserves a runnable
+ * {@code f.next} for the release wake; direct calls stay bounded and every
+ * scheduler transition bounces through {@link Abi#BLOCK}/{@link Abi#RAISE}.
+ *
+ * <p>Loud refusals (protocol tripwires, never quiet defaults): null sender /
+ * holder / exception; a {@code ThreadId#} arg that is not the fiber's
+ * canonical {@link ThreadId} holder (resolved via {@link ThreadId#forFiber},
+ * the sole creation site — a forged or foreign holder fails closed);
+ * scheduler-unknown or cross-scheduler parties; a cross-fiber kill with no
+ * sender continuation installed; an unexpected handshake acknowledgement.
+ * A dead target is <em>not</em> a refusal: it is pinned no-op success.
+ */
+public final class KillThreadOps {
+  private KillThreadOps() {}
+
+  /**
+   * Deliver {@code exceptionClosure} to the thread named by {@code tidArg},
+   * blocking the sender until the target raises it (pinned {@code throwTo}
+   * synchrony).
+   *
+   * @param sender the calling fiber; parks on a {@link ThrowToBlocker} while
+   *     delivery is pending and resumes at {@code sender.next}
+   * @param tidArg the {@code ThreadId#} holder (ref lane)
+   * @param exceptionClosure the lifted exception closure (becomes the {@link
+   *     HsException#USER} payload)
+   * @return {@link Abi#RAISE} when a self-kill armed the raise (unwind now),
+   *     {@link Abi#BLOCK} when the sender parked for the delivery
+   *     acknowledgement (resume at the continuation when woken), {@link
+   *     Abi#CONTINUE} when delivery completed synchronously or the target
+   *     is dead (sender proceeds)
+   * @throws NullPointerException when any argument is null
+   * @throws IllegalArgumentException for a non-holder {@code ThreadId#} arg,
+   *     an unknown thread, or a cross-scheduler kill
+   * @throws IllegalStateException for a non-canonical holder, a cross-fiber
+   *     kill with no sender continuation, or an unexpected acknowledgement
+   */
+  public static int killThread(Fiber sender, Object tidArg, Object exceptionClosure) {
+    if (sender == null) {
+      throw new NullPointerException("killThread#: sender fiber");
+    }
+    if (tidArg == null) {
+      throw new NullPointerException("killThread#: ThreadId#");
+    }
+    if (exceptionClosure == null) {
+      throw new NullPointerException("killThread#: exception");
+    }
+    if (!(tidArg instanceof ThreadId tid)) {
+      throw new IllegalArgumentException(
+          "killThread#: ThreadId# arg is " + tidArg.getClass().getName() + ", not a ThreadId holder");
+    }
+    Fiber target = tid.fiber;
+    ThreadId canon;
+    try {
+      canon = ThreadId.forFiber(target);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("killThread#: unknown thread (" + e.getMessage() + ")", e);
+    }
+    if (canon != tid) {
+      throw new IllegalStateException("killThread#: non-canonical ThreadId# holder");
+    }
+    Scheduler senderSched = sender.scheduler;
+    Scheduler targetSched = target.scheduler;
+    if (senderSched == null || targetSched == null) {
+      throw new IllegalArgumentException("killThread#: scheduler-unknown sender or target");
+    }
+    if (senderSched != targetSched) {
+      throw new IllegalArgumentException("killThread#: cross-scheduler kill refused");
+    }
+    HsException ex = new HsException(HsException.USER, exceptionClosure);
+    if (sender == target) {
+      String ack = senderSched.throwTo(sender, target, ex);
+      if ("dead".equals(ack)) {
+        // Self already finished (test-only: DONE fibers never run code).
+        return Abi.CONTINUE;
+      }
+      if ("delivered".equals(ack) || "blocked".equals(ack)) {
+        // "delivered", or "blocked" when a different raise is already committed
+        // (refuse-overwrite): either way a raise is pending, so unwind now.
+        return Abi.RAISE;
+      }
+      throw new IllegalStateException("killThread#: unexpected self throwTo ack " + ack);
+    }
+    if (!Dispatcher.hasResumeNext(sender.next)) {
+      throw new IllegalStateException(
+          "killThread#: sender continuation missing (park requires ResumePoint in f.next)");
+    }
+    String ack = senderSched.throwTo(sender, target, ex);
+    if ("delivered".equals(ack)) {
+      return Abi.CONTINUE;
+    }
+    if ("blocked".equals(ack)) {
+      return Abi.BLOCK;
+    }
+    if ("dead".equals(ack)) {
+      // Pinned THROWTO_SUCCESS: dead target is immediate no-op success.
+      return Abi.CONTINUE;
+    }
+    throw new IllegalStateException("killThread#: unexpected throwTo ack " + ack);
+  }
+}
