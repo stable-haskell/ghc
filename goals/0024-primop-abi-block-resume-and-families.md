@@ -3274,6 +3274,16 @@ exact rows each level, independently confirmed by Root (JSTG AST
 survival receipt 23acb9fd…). Durable reg_suite case + per-leg
 native-access runner seam follow in the cases commit.
 
+Cases COMMITTED: runner `native_access` per-leg grant (default
+deny; FAMILIES +nativemath); case nativemath (direct27 + native +
+2xFEB + 2xDIFF, grant on direct+diffs) signal 6/6; Luna trace3
+adopted (SHAs verified) + case etctrace-haskell (native + 2xFEB +
+2xDIFF, no grant) signal 5/5. Diff legs are kind:java with
+--haskell + summary match (checks assert inside; byte-compare
+haskell-diff kind would fail by design). No eventlog qualification
+claimed. Root granted sandboxed --case etctrace-haskell interval;
+broader batch check (NativeMath/minmax/trace) after minmax lands.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

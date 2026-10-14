@@ -69,7 +69,7 @@ FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk",
             "delay", "bytearrayatomic", "stableptr", "offaddr64", "offaddr32byte",
             "offaddr16", "concurrency", "offaddratomic",
-            "addrcopy", "bytearrayaddrcopy", "etctrace")
+            "addrcopy", "bytearrayaddrcopy", "etctrace", "nativemath")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.
@@ -154,12 +154,12 @@ def strict(obj: dict, keys: set[str], where: str) -> None:
 CASE_KEYS = {"schema_version", "id", "families", "title", "status", "evidence", "modules", "legs"}
 LEG_COMMON = {"name", "kind", "heavy", "timeout", "cpu_seconds"}
 LEG_KEYS = {
-    "java": LEG_COMMON | {"class", "args", "inputs", "modules", "heap_mb", "expect_stdout_has"},
+    "java": LEG_COMMON | {"class", "args", "inputs", "modules", "heap_mb", "expect_stdout_has", "native_access"},
     "native": LEG_COMMON | {"sources", "main", "ghc_opt", "ghc_extra"},
     "febuild": LEG_COMMON | {"sources", "entry", "opt", "io"},
 
-    "haskell-diff": LEG_COMMON | {"class", "program", "native", "undef", "oracle_defect", "modules", "heap_mb"},
-    "program-diff": LEG_COMMON | {"class", "program", "modules", "heap_mb"},
+    "haskell-diff": LEG_COMMON | {"class", "program", "native", "undef", "oracle_defect", "modules", "heap_mb", "native_access"},
+    "program-diff": LEG_COMMON | {"class", "program", "modules", "heap_mb", "native_access"},
     "pending": {"name", "kind", "reason"},
 }
 
@@ -306,10 +306,14 @@ class Runner:
 
     # -- java legs ------------------------------------------------------
     def run_java(self, cp: list[Path], cls: str, args: list[str], inputs: list[Path],
-                 heap_mb: int, timeout: float, cpu_seconds: int):
+                 heap_mb: int, timeout: float, cpu_seconds: int, native_access: bool = False):
         # java.io.tmpdir must point at the owned sandbox work dir: TMPDIR={work}
         # alone does not move it (macOS JVM defaults outside the sandbox).
+        # native_access grants FFM native access to THIS leg only; default deny
+        # preserves pure/denied qualification meaning everywhere else.
         jvm_opts = [f"-Xmx{heap_mb}m", "-Djava.io.tmpdir={work}", *JAVA_VERIFY_OPTS]
+        if native_access:
+            jvm_opts.append("--enable-native-access=ALL-UNNAMED")
         argv = [str(self.java), *jvm_opts, "-cp", os.pathsep.join(map(str, cp)), cls, *args]
         return self.sandbox.launch(argv, readable=[*cp, *inputs], timeout=timeout,
                                    cpu_seconds=cpu_seconds, jdk=self.java.parent.parent,
@@ -341,7 +345,8 @@ class Runner:
         cpu = int(leg.get("cpu_seconds", JAVA_CPU_SECONDS))
         t0 = datetime.datetime.now(datetime.timezone.utc)
         try:
-            record = self.run_java(cp, leg["class"], args, inputs, heap, timeout, cpu)
+            record = self.run_java(cp, leg["class"], args, inputs, heap, timeout, cpu,
+                                    native_access=bool(leg.get("native_access", False)))
         except self.sandbox.UnsafePath as e:
             return self.fail(leg, started, f"unsafe sandbox path: {e}", casedir)
         wall = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds()
@@ -482,7 +487,8 @@ class Runner:
         started = utcnow()
         t0 = datetime.datetime.now(datetime.timezone.utc)
         record = self.run_java(cp, leg["class"], ["--haskell", str(prog), str(nat)], [prog, nat],
-                               heap, timeout, cpu)
+                               heap, timeout, cpu,
+                               native_access=bool(leg.get("native_access", False)))
         wall = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds()
         out_p, err_p = casedir / f"{leg['name']}.stdout", casedir / f"{leg['name']}.stderr"
         out_p.write_bytes(record.stdout)
@@ -628,8 +634,11 @@ class Runner:
         cpu = int(leg.get("cpu_seconds", JAVA_CPU_SECONDS))
         started = utcnow()
         t0 = datetime.datetime.now(datetime.timezone.utc)
-        ref = self.run_java(cp, leg["class"], ["--native-corpus"], [], heap, timeout, cpu)
-        got = self.run_java(cp, leg["class"], ["--program", str(prog)], [prog], heap, timeout, cpu)
+        grant = bool(leg.get("native_access", False))
+        ref = self.run_java(cp, leg["class"], ["--native-corpus"], [], heap, timeout, cpu,
+                            native_access=grant)
+        got = self.run_java(cp, leg["class"], ["--program", str(prog)], [prog], heap, timeout, cpu,
+                            native_access=grant)
         wall = (datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds()
         ref_p = casedir / f"{leg['name']}.ref.stdout"
         got_p = casedir / f"{leg['name']}.got.stdout"
