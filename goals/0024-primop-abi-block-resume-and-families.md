@@ -3547,6 +3547,12 @@ SHA 9f25b80d, O1 STG survival 4+4, Root OUTROOT retained);
 closes with the F-STAB guard-fix cherry-pick (Root authoring
 2-file Ops+Check on seam 9738aed6: checkedLane lifted-guard +
 intersect/partial/disjoint tests; 64 inherits via casWord).
+CAS CLOSED 90b7c18d (SHAs 8f7c6a28/bd40d5dc verified): guard
+calls in both lanes; 44/44 narrow reproduced; parent-failure
+proven (new check + old helper FAILS word32-lifted-exact,
+PARENT-FAIL.json retained by Root). O1 FE 4+4 survival +
+JVM16 byte-exact vs native16 SHA 9f25b80d; O0 FE 4+4
+survival + JVM16 byte-exact. No native rerun (oracle reused).
 
 SIMD-S1 DECIDED (slice STRUCT dispatched; decides draft
 simd/207 with corrections: true template span is 719-748, not

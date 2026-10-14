@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -215,6 +216,93 @@ public final class NarrowAddrCasCheck {
     }
   }
 
+  private static void liftedCellIntersections() {
+    liftedCellCas32("word32-lifted-exact", 8);
+    liftedCellCas32("word32-lifted-partial", 11);
+    liftedCellCas32EndAdjacent();
+    liftedCellCas64("word64-lifted-exact", 8);
+    liftedCellCas64("word64-lifted-partial", 15);
+    liftedCellCas64EndAdjacent();
+  }
+
+  private static void liftedCellCas32(String name, long cellAt) {
+    try (NativeSegment segment = new NativeSegment(32)) {
+      var memory = segment.segment();
+      var layout = ValueLayout.JAVA_INT.withOrder(ByteOrder.nativeOrder());
+      memory.set(layout, 8, 0x12345678);
+      StableTable.StablePtr carrier = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        segment.setLiftedCells(new NativeSegment.StablePtrCellTable(
+            Map.of(cellAt, new NativeSegment.StablePtrCell(carrier))));
+        refuses(name, () -> NarrowAddrCasOps.casWord32(segment.addr(8),
+            0x12345678L, 0x76543210L), IllegalStateException.class);
+        check(name + "-raw-bytes-unchanged", memory.get(layout, 8) == 0x12345678);
+      } finally {
+        segment.setLiftedCells(null);
+        StableTable.RUNTIME.free(carrier.id);
+      }
+    }
+  }
+
+  private static void liftedCellCas32EndAdjacent() {
+    try (NativeSegment segment = new NativeSegment(16)) {
+      var memory = segment.segment();
+      var layout = ValueLayout.JAVA_INT.withOrder(ByteOrder.nativeOrder());
+      memory.set(layout, 8, 0x12345678);
+      StableTable.StablePtr carrier = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        segment.setLiftedCells(new NativeSegment.StablePtrCellTable(
+            Map.of(0L, new NativeSegment.StablePtrCell(carrier))));
+        check("word32-lifted-end-adjacent-witness",
+            NarrowAddrCasOps.casWord32(segment.addr(8), 0x12345678L, 0x76543210L)
+                == 0x12345678L);
+        check("word32-lifted-end-adjacent-store", memory.get(layout, 8) == 0x76543210);
+      } finally {
+        segment.setLiftedCells(null);
+        StableTable.RUNTIME.free(carrier.id);
+      }
+    }
+  }
+
+  private static void liftedCellCas64(String name, long cellAt) {
+    try (NativeSegment segment = new NativeSegment(32)) {
+      var memory = segment.segment();
+      memory.set(ValueLayout.JAVA_LONG, 8, 0x123456789abcdef0L);
+      StableTable.StablePtr carrier = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        segment.setLiftedCells(new NativeSegment.StablePtrCellTable(
+            Map.of(cellAt, new NativeSegment.StablePtrCell(carrier))));
+        refuses(name, () -> NarrowAddrCasOps.casWord64(segment.addr(8),
+            0x123456789abcdef0L, 0x0fedcba987654321L), IllegalStateException.class);
+        check(name + "-raw-bytes-unchanged",
+            memory.get(ValueLayout.JAVA_LONG, 8) == 0x123456789abcdef0L);
+      } finally {
+        segment.setLiftedCells(null);
+        StableTable.RUNTIME.free(carrier.id);
+      }
+    }
+  }
+
+  private static void liftedCellCas64EndAdjacent() {
+    try (NativeSegment segment = new NativeSegment(24)) {
+      var memory = segment.segment();
+      memory.set(ValueLayout.JAVA_LONG, 8, 0x123456789abcdef0L);
+      StableTable.StablePtr carrier = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        segment.setLiftedCells(new NativeSegment.StablePtrCellTable(
+            Map.of(0L, new NativeSegment.StablePtrCell(carrier))));
+        check("word64-lifted-end-adjacent-witness",
+            NarrowAddrCasOps.casWord64(segment.addr(8),
+                0x123456789abcdef0L, 0x0fedcba987654321L) == 0x123456789abcdef0L);
+        check("word64-lifted-end-adjacent-store",
+            memory.get(ValueLayout.JAVA_LONG, 8) == 0x0fedcba987654321L);
+      } finally {
+        segment.setLiftedCells(null);
+        StableTable.RUNTIME.free(carrier.id);
+      }
+    }
+  }
+
   private static boolean closeRefused(NativeSegment segment) {
     try {
       segment.close();
@@ -229,6 +317,7 @@ public final class NarrowAddrCasCheck {
     cas64();
     cas32Contention();
     refusals();
+    liftedCellIntersections();
     System.out.println("narrowaddrcas-checks " + checks);
   }
 }

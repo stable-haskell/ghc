@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Goal-0005-Category: none
 package ghcjvm.rts;
 
 import java.lang.foreign.ValueLayout;
@@ -15,6 +16,7 @@ public final class NarrowAddrCasOps {
   /** One strong 32-bit compare-and-exchange; the returned witness is unsigned. */
   public static long casWord32(Addr address, long expected, long update) {
     NativeSegment segment = checkedLane(address, 4, "atomicCasWord32Addr#");
+    address.refuseIfLiftedIntersect("atomicCasWord32Addr#", address.token, 4);
     int witness = (int) VH_WORD32_ATOMIC.compareAndExchange(
         segment.segment(), address.token, (int) expected, (int) update);
     return Integer.toUnsignedLong(witness);
@@ -23,6 +25,7 @@ public final class NarrowAddrCasOps {
   /** One strong 64-bit compare-and-exchange, delegated to the frozen word lane. */
   public static long casWord64(Addr address, long expected, long update) {
     checkedLane(address, 8, "atomicCasWord64Addr#");
+    address.refuseIfLiftedIntersect("atomicCasWord64Addr#", address.token, 8);
     return address.casWord(expected, update);
   }
 
