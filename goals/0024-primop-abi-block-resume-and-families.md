@@ -3333,6 +3333,35 @@ Durable case minmax (direct + native + 2xFEB + 2xDIFF, exit-0
 verdict on assert-inside checks) signal 6/6. Sandboxed
 acceptance via broader batch check, owed.
 
+IPE-META-001 FROZEN (Hello critical path; evidence: pinned
+rev 2c2ebfa8 Types.hsc + rts/IPE.h + hello-closure-fd2 JSTG).
+Native contract: `bool lookupIPE(StgInfoTable*, InfoProvEnt*)`;
+ent = {info@0, prov@8} (72B); prov = 7 CStrings + u32 desc at
+0/8/16/24/32/40/48/56 (64B). JSTG exact form: foreign ccall
+safe static is_function label=lookupIPE args [ADDR,ADDR,VOID]
+result [WORD8]. Downstream: 7× readAddrOffAddr# + 1×
+readWord32OffAddr# + indexCharOffAddr# bytes (CString module);
+whereFrom# unreachable from $wlookupIPE (getIPE1 only) — stays
+HELD. Registry: IpeRegistry keyed by IPE-key owner identity
+(token-16 NATIVE over StackDecodeItbl images, via
+lookupImageByKey); storage-only entries (7 encodeCString bytes
++ desc); miss → return 0, out untouched. Materialization:
+strings → readOnlyCString snapshots; 72B image into caller
+outBuf; installPointerCells AFTER word writes (F-A2 release);
+info field echoes input, NO cell (fail-closed on load).
+Publication at link time before Main; entries immutable after.
+Provenance honesty (target-defined): table_name/module/unit_id
+from binder id; label/ty_desc/src_file/src_span EMPTY (JSTG
+carries no srcspans; never fabricate paths); desc from
+Info→native-tag map. readCharOff EXTENSION (shared, mine):
+accept NATIVE read-only segments with identical NUL rule
+(immutable-native ≡ static for pure indexing); MUTABLE native
+still refused; indexchar checks updated. Admission feature
+`ipe` for the EXACT form only; Codegen lowers to
+IpeOps.lookupIPE (mine). F-A2 registration 658→659 required +
+native differential owed (heavy, mine). Helper (NEW-only):
+IpeRegistry/IpeOps/IpeCheck + fixtures; no shared edits.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
