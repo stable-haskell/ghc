@@ -3421,6 +3421,16 @@ NEW family/ops/checks/fixtures/JSON + Specs + inventory + regen
 EmitCheck 246 + registered 7/7 (pre-reg failing mode now
 passes). L2b (bytearray-carrier 6) still offered to Root.
 
+F-A2-BA FROZEN (unblocks L2b): As-pointer cells over ByteArray
+carriers reuse the carrier's pinned NativeSegment table
+(`pin.nativeOwner` via the validated contents path; frozen
+`installPointerCells`, same stale/unregistered/closed rules;
+migration/close refuses). Carriers without a pinned segment
+refuse As-loads (no fabricated addresses from managed bytes).
+No new table kinds, no shared edits. (L2b offer converted:
+dispatched in-house on idle pool capacity; Root keeps NAND-fix
+standby + next ready slices: L-StablePtr/SIMD-1 after freezes.)
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
