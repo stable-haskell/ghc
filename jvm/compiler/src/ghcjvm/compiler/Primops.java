@@ -857,6 +857,10 @@ public final class Primops {
     // the frozen owner-scoped lifted-cell contract, over
     // StablePtrCellFamily emitters into ghcjvm.rts.StablePtrCells.
     registerStablePtrCellFamily();
+    // Thread 2 (Goal 0024 fork slice, first residents): myThreadId# over
+    // the ADR 0023 holder seam (slot-1 fiber into ThreadId.forFiber) and
+    // threadStatus# over ThreadOps.status, over ThreadFamily emitters.
+    registerThreadFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2557,5 +2561,22 @@ public final class Primops {
     SPECS.put("writeWord8OffAddrAsStablePtr#", new Spec(4, 1,
         List.of(Rep.ADDR, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
         need(e, "writeWord8OffAddrAsStablePtr#")));
+  }
+
+  /**
+   * Thread 2 (Goal 0024 fork slice, first residents): {@code myThreadId#
+   * :: State# RealWorld -> (# State# RealWorld, ThreadId# #)} reads the
+   * running fiber's holder; {@code threadStatus# :: ThreadId# -> State#
+   * RealWorld -> (# State# RealWorld, Int#, Int#, Int# #)} snapshots
+   * (status, cap, locked). Over {@code ThreadFamily} emitters.
+   */
+  private static void registerThreadFamily() {
+    Map<String, Emitter> e = new ThreadFamily().emitters();
+    SPECS.put("myThreadId#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "myThreadId#")));
+    SPECS.put("threadStatus#", new Spec(2, 4,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT),
+        need(e, "threadStatus#")));
   }
 }

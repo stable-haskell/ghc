@@ -31,11 +31,9 @@ public final class RefusingPrimopRts {
     s.add("fork#");
     s.add("forkOn#");
     s.add("killThread#");
-    s.add("myThreadId#");
     s.add("labelThread#");
     s.add("isCurrentThreadBound#");
     s.add("threadLabel#");
-    s.add("threadStatus#");
     s.add("listThreads#");
     s.add("compactNew#");
     s.add("compactResize#");

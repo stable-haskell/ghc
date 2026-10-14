@@ -316,6 +316,7 @@ mkWeak#	4	2
 mkWeakNoFinalizer#	3	2
 mulIntMayOflo#	2	1
 mutableByteArrayContents#	1	1
+myThreadId#	1	2
 narrow16Int#	1	1
 narrow16Word#	1	1
 narrow32Int#	1	1
@@ -547,6 +548,7 @@ tanhDouble#	1	1
 tanhFloat#	1	1
 thawArray#	4	2
 thawSmallArray#	4	2
+threadStatus#	2	4
 timesFloat#	2	1
 timesInt16#	2	1
 timesInt2#	2	3

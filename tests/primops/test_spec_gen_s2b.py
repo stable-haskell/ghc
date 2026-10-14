@@ -1305,7 +1305,8 @@ class SpecGenS2bTests(unittest.TestCase):
                             "writeStablePtrOffAddr#",
                             "indexWord8OffAddrAsStablePtr#",
                             "readWord8OffAddrAsStablePtr#",
-                            "writeWord8OffAddrAsStablePtr#"})
+                            "writeWord8OffAddrAsStablePtr#"}
+                         | {"myThreadId#", "threadStatus#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1477,7 +1478,11 @@ class SpecGenS2bTests(unittest.TestCase):
             "stableptrcell/SpcRefuseArity.jstg.json",
             "stableptrcell/SpcRefuseLane.jstg.json",
             "stableptrcell/SpcRefuseResult.jstg.json",
-            "stableptrcell/SpcRefuseState.jstg.json"})
+            "stableptrcell/SpcRefuseState.jstg.json",
+            "thread/TPositive.jstg.json",
+            "thread/TRefuseArity.jstg.json",
+            "thread/TRefuseArity2.jstg.json",
+            "thread/TRefuseResult.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

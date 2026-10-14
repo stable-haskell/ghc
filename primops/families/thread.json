@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "MyThreadIdOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ThreadStatusOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "thread",
+  "java_class": "ThreadFamily",
+  "schema_version": 1
+}

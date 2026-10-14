@@ -52,11 +52,9 @@ public final class RefusingPrimopTable {
     m.put("ForkOp", new Row("ForkOp", "fork#", new String[] {"(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("ForkOnOp", new Row("ForkOnOp", "forkOn#", new String[] {"Int#", "(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("KillThreadOp", new Row("KillThreadOp", "killThread#", new String[] {"ThreadId#", "a", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
-    m.put("MyThreadIdOp", new Row("MyThreadIdOp", "myThreadId#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("LabelThreadOp", new Row("LabelThreadOp", "labelThread#", new String[] {"ThreadId#", "ByteArray#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("IsCurrentThreadBoundOp", new Row("IsCurrentThreadBoundOp", "isCurrentThreadBound#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "ReadWriteEffect", false));
     m.put("GetThreadLabelOp", new Row("GetThreadLabelOp", "threadLabel#", new String[] {"ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "ByteArray#"}, false, "NoEffect", false));
-    m.put("ThreadStatusOp", new Row("ThreadStatusOp", "threadStatus#", new String[] {"ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#", "Int#", "Int#"}, false, "ReadWriteEffect", false));
     m.put("ListThreadsOp", new Row("ListThreadsOp", "listThreads#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Array# ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("CompactNewOp", new Row("CompactNewOp", "compactNew#", new String[] {"Word#", "State# RealWorld"}, new String[] {"State# RealWorld", "Compact#"}, false, "ReadWriteEffect", false));
     m.put("CompactResizeOp", new Row("CompactResizeOp", "compactResize#", new String[] {"Compact#", "Word#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));

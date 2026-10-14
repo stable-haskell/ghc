@@ -316,6 +316,7 @@ mkWeak#
 mkWeakNoFinalizer#
 mulIntMayOflo#
 mutableByteArrayContents#
+myThreadId#
 narrow16Int#
 narrow16Word#
 narrow32Int#
@@ -547,6 +548,7 @@ tanhDouble#
 tanhFloat#
 thawArray#
 thawSmallArray#
+threadStatus#
 timesFloat#
 timesInt16#
 timesInt2#
