@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_void;
+
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code offaddrpointer} family (Goal 0024 Q2 memory/pointer lane, L2a):
+ * 5 offaddr-carrier Addr-target pointer ops on the frozen F-A2
+ * source-scoped trusted-cell contract plus the 2 pure Addr/Int coercions.
+ * Pinned-table evidence: {@code primops/generated/table.tsv} rows {@code
+ * AddrToIntOp} (508), {@code IntToAddrOp} (509), {@code
+ * IndexOffAddrOp_Addr} (520), {@code IndexOffAddrOp_Word8AsAddr} (536),
+ * {@code ReadOffAddrOp_Word8AsAddr} (566), {@code WriteOffAddrOp_Addr}
+ * (580), {@code WriteOffAddrOp_Word8AsAddr} (596). Claims: {@code
+ * primops/families/offaddrpointer.json}. {@code Primops} keeps the Spec
+ * shapes (coordinator wires at READY); {@code readAddrOffAddr#} (row 550)
+ * is coordinator-owned registration, not this family.
+ *
+ * <p>Per-name emitter paths (all single-block, no control effect, no park):
+ *
+ * <ul>
+ *   <li>{@code indexAddrOffAddr#} {@code (2,1,[ADDR,INT],[ADDR])}: pure
+ *   element read, the F-P1 same load as the stateful sibling — {@code
+ *   invokevirtual Addr.readAddrOff(J)LAddr;} (volatile acquire before the
+ *   raw load, zero rule, registered-bits equality).</li>
+ *   <li>{@code readWord8OffAddrAsAddr#} {@code (3,2,[ADDR,INT,VOID],
+ *   [VOID,ADDR])} and {@code indexWord8OffAddrAsAddr#} {@code
+ *   (2,1,[ADDR,INT],[ADDR])}: byte-offset views — {@code invokestatic
+ *   OffAddrPointerOps.readAddrOffAt(LAddr;J)LAddr;}, which delegates to
+ *   the same F-A2 load on 8-aligned offsets and loudly refuses unaligned
+ *   offsets (target-defined restriction of the frozen contract).</li>
+ *   <li>{@code writeAddrOffAddr#} and {@code writeWord8OffAddrAsAddr#}
+ *   {@code (4,1,[ADDR,INT,ADDR,VOID],[VOID])}: raw-word stores — {@code
+ *   invokestatic OffAddrPointerOps.writeAddrOff/writeAddrOffAt}, which
+ *   store the value's machine word through the existing {@code
+ *   Addr.writeInt64Off/writeInt64OffAt} primitives, so a later F-A2 load
+ *   stale-refuses honestly unless the trusted producer registered the
+ *   cell.</li>
+ *   <li>{@code addr2Int#} {@code (1,1,[ADDR],[INT])}: bit-preserving
+ *   coercion with no RTS call — {@code checkcast Addr} + {@code getfield
+ *   Addr.token J}. Yields the identity token exactly; for native/static
+ *   addresses that token is the relocation-independent offset, not a
+ *   machine address (target-defined; the machine word needs a call this
+ *   emitter deliberately omits).</li>
+ *   <li>{@code int2Addr#} {@code (1,1,[INT],[ADDR])}: bit-preserving
+ *   coercion — {@code invokestatic Addr.pure(J)LAddr;} (existing pure
+ *   factory only; no trusted-cell call). Every long maps to the pure
+ *   token with identical bits.</li>
+ * </ul>
+ */
+public final class OffAddrPointerFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "offaddrpointer";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.OffAddrPointerOps");
+  private static final MethodTypeDesc MT_READ_ADDR =
+      MethodTypeDesc.of(CD_ADDR, CD_long);
+  private static final MethodTypeDesc MT_READ_AT =
+      MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_long);
+  private static final MethodTypeDesc MT_WRITE =
+      MethodTypeDesc.of(CD_void, CD_ADDR, CD_long, CD_ADDR);
+  private static final MethodTypeDesc MT_PURE =
+      MethodTypeDesc.of(CD_ADDR, CD_long);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // indexAddrOffAddr#: Addr# -> Int# -> Addr# (2, 1); F-P1 same F-A2 load
+    // as the stateful element sibling.
+    Primops.Emitter elemIndex = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.invokevirtual(CD_ADDR, "readAddrOff", MT_READ_ADDR);
+      cb.astore(r[0]);
+    };
+    // readWord8OffAddrAsAddr# / indexWord8OffAddrAsAddr#: byte-offset views
+    // (F-P1: index issues the same load as read).
+    Primops.Emitter atRead = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.invokestatic(CD_OPS, "readAddrOffAt", MT_READ_AT);
+      cb.astore(r[0]);
+    };
+    // writeAddrOffAddr#: Addr# -> Int# -> Addr# -> State# s -> State# s
+    // (4, 1); raw-word store at token + index*8.
+    Primops.Emitter elemWrite = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.aload(a[2]);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_OPS, "writeAddrOff", MT_WRITE);
+    };
+    // writeWord8OffAddrAsAddr#: raw-word store at token + byteOffset.
+    Primops.Emitter atWrite = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(a[1]);
+      cb.aload(a[2]);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_OPS, "writeAddrOffAt", MT_WRITE);
+    };
+    // addr2Int#: Addr# -> Int# (1, 1); bit-preserving token read, no call.
+    Primops.Emitter addr2Int = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_ADDR);
+      cb.getfield(CD_ADDR, "token", CD_long);
+      cb.lstore(r[0]);
+    };
+    // int2Addr#: Int# -> Addr# (1, 1); bit-preserving pure token factory.
+    Primops.Emitter int2Addr = (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_ADDR, "pure", MT_PURE);
+      cb.astore(r[0]);
+    };
+    out.put("indexAddrOffAddr#", elemIndex);
+    out.put("writeAddrOffAddr#", elemWrite);
+    out.put("indexWord8OffAddrAsAddr#", atRead);
+    out.put("readWord8OffAddrAsAddr#", atRead);
+    out.put("writeWord8OffAddrAsAddr#", atWrite);
+    out.put("addr2Int#", addr2Int);
+    out.put("int2Addr#", int2Addr);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

@@ -3413,6 +3413,14 @@ D5 (sub-word REFUTED; w32/emulation bounded), concurrency (M1+
 scheduler brief), compact (options), heapbytecode (0 ready,
 1 permanent-refuse, 7 design).
 
+L2a INTEGRATED 659->666: 7 offaddr-pointer names on the frozen
+F-A2 contract (5 Addr-target loads/stores incl. word8 views with
+aligned-only/refuse discipline + 2 Addr<->Int coercions);
+NEW family/ops/checks/fixtures/JSON + Specs + inventory + regen
++ s2b; check_primops/A1-30/s2b-9 green. OffAddrPointerCheck 88,
+EmitCheck 246 + registered 7/7 (pre-reg failing mode now
+passes). L2b (bytearray-carrier 6) still offered to Root.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

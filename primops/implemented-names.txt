@@ -25,6 +25,7 @@ acoshFloat#
 addCFinalizerToWeak#
 addIntC#
 addWordC#
+addr2Int#
 and#
 and64#
 andI#
@@ -186,6 +187,7 @@ gtWord16#
 gtWord32#
 gtWord64#
 gtWord8#
+indexAddrOffAddr#
 indexArray#
 indexCharArray#
 indexCharOffAddr#
@@ -226,6 +228,7 @@ indexWord8ArrayAsWord16#
 indexWord8ArrayAsWord32#
 indexWord8ArrayAsWord64#
 indexWord8OffAddr#
+indexWord8OffAddrAsAddr#
 indexWord8OffAddrAsChar#
 indexWord8OffAddrAsDouble#
 indexWord8OffAddrAsFloat#
@@ -242,6 +245,7 @@ indexWordArray#
 indexWordOffAddr#
 int16ToInt#
 int16ToWord16#
+int2Addr#
 int2Double#
 int2Float#
 int2Word#
@@ -465,6 +469,7 @@ readWord8ArrayAsWord16#
 readWord8ArrayAsWord32#
 readWord8ArrayAsWord64#
 readWord8OffAddr#
+readWord8OffAddrAsAddr#
 readWord8OffAddrAsChar#
 readWord8OffAddrAsDouble#
 readWord8OffAddrAsFloat#
@@ -594,6 +599,7 @@ wordToWord16#
 wordToWord32#
 wordToWord64#
 wordToWord8#
+writeAddrOffAddr#
 writeArray#
 writeCharArray#
 writeCharOffAddr#
@@ -636,6 +642,7 @@ writeWord8ArrayAsWord16#
 writeWord8ArrayAsWord32#
 writeWord8ArrayAsWord64#
 writeWord8OffAddr#
+writeWord8OffAddrAsAddr#
 writeWord8OffAddrAsChar#
 writeWord8OffAddrAsDouble#
 writeWord8OffAddrAsFloat#

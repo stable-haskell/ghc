@@ -1,0 +1,42 @@
+{
+  "claims": {
+    "AddrToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "offaddrpointer",
+  "java_class": "OffAddrPointerFamily",
+  "schema_version": 1
+}

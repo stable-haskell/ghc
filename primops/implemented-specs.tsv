@@ -25,6 +25,7 @@ acoshFloat#	1	1
 addCFinalizerToWeak#	6	2
 addIntC#	2	2
 addWordC#	2	2
+addr2Int#	1	1
 and#	2	1
 and64#	2	1
 andI#	2	1
@@ -186,6 +187,7 @@ gtWord16#	2	1
 gtWord32#	2	1
 gtWord64#	2	1
 gtWord8#	2	1
+indexAddrOffAddr#	2	1
 indexArray#	2	1
 indexCharArray#	2	1
 indexCharOffAddr#	2	1
@@ -226,6 +228,7 @@ indexWord8ArrayAsWord16#	2	1
 indexWord8ArrayAsWord32#	2	1
 indexWord8ArrayAsWord64#	2	1
 indexWord8OffAddr#	2	1
+indexWord8OffAddrAsAddr#	2	1
 indexWord8OffAddrAsChar#	2	1
 indexWord8OffAddrAsDouble#	2	1
 indexWord8OffAddrAsFloat#	2	1
@@ -242,6 +245,7 @@ indexWordArray#	2	1
 indexWordOffAddr#	2	1
 int16ToInt#	1	1
 int16ToWord16#	1	1
+int2Addr#	1	1
 int2Double#	1	1
 int2Float#	1	1
 int2Word#	1	1
@@ -465,6 +469,7 @@ readWord8ArrayAsWord16#	3	2
 readWord8ArrayAsWord32#	3	2
 readWord8ArrayAsWord64#	3	2
 readWord8OffAddr#	3	2
+readWord8OffAddrAsAddr#	3	2
 readWord8OffAddrAsChar#	3	2
 readWord8OffAddrAsDouble#	3	2
 readWord8OffAddrAsFloat#	3	2
@@ -594,6 +599,7 @@ wordToWord16#	1	1
 wordToWord32#	1	1
 wordToWord64#	1	1
 wordToWord8#	1	1
+writeAddrOffAddr#	4	1
 writeArray#	4	1
 writeCharArray#	4	1
 writeCharOffAddr#	4	1
@@ -636,6 +642,7 @@ writeWord8ArrayAsWord16#	4	1
 writeWord8ArrayAsWord32#	4	1
 writeWord8ArrayAsWord64#	4	1
 writeWord8OffAddr#	4	1
+writeWord8OffAddrAsAddr#	4	1
 writeWord8OffAddrAsChar#	4	1
 writeWord8OffAddrAsDouble#	4	1
 writeWord8OffAddrAsFloat#	4	1

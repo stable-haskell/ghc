@@ -29,18 +29,11 @@ public final class RefusingPrimopRts {
     s.add("casInt8Array#");
     s.add("casInt16Array#");
     s.add("fetchNandIntArray#");
-    s.add("addr2Int#");
-    s.add("int2Addr#");
-    s.add("indexAddrOffAddr#");
     s.add("indexStablePtrOffAddr#");
-    s.add("indexWord8OffAddrAsAddr#");
     s.add("indexWord8OffAddrAsStablePtr#");
     s.add("readStablePtrOffAddr#");
-    s.add("readWord8OffAddrAsAddr#");
     s.add("readWord8OffAddrAsStablePtr#");
-    s.add("writeAddrOffAddr#");
     s.add("writeStablePtrOffAddr#");
-    s.add("writeWord8OffAddrAsAddr#");
     s.add("writeWord8OffAddrAsStablePtr#");
     s.add("atomicExchangeAddrAddr#");
     s.add("atomicCasAddrAddr#");

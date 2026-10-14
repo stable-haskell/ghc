@@ -839,6 +839,10 @@ public final class Primops {
     // F-A2 readAddrOffAddr# (Goal 0024 native pointer-cell bridge):
     // trusted-cell load over AddrPointerFamily emitter (IPE link path).
     registerAddrPointerFamily();
+    // L2a offaddr-pointer 7 (Goal 0024 full campaign): F-A2-pattern
+    // pointer loads/stores + Addr<->Int coercions over
+    // OffAddrPointerFamily emitters.
+    registerOffAddrPointerFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2416,5 +2420,34 @@ public final class Primops {
     SPECS.put("readAddrOffAddr#", new Spec(3, 2,
         List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
         need(e, "readAddrOffAddr#")));
+  }
+
+  /**
+   * L2a offaddr-pointer 7 (Goal 0024 full campaign): offaddr-carrier
+   * Addr-target pointer loads/stores on the frozen F-A2 trusted-cell
+   * contract plus bit-preserving Addr&lt;-&gt;Int coercions, over
+   * {@code OffAddrPointerFamily} emitters.
+   */
+  private static void registerOffAddrPointerFamily() {
+    Map<String, Emitter> e = new OffAddrPointerFamily().emitters();
+    SPECS.put("indexAddrOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexAddrOffAddr#")));
+    SPECS.put("writeAddrOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeAddrOffAddr#")));
+    SPECS.put("indexWord8OffAddrAsAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexWord8OffAddrAsAddr#")));
+    SPECS.put("readWord8OffAddrAsAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readWord8OffAddrAsAddr#")));
+    SPECS.put("writeWord8OffAddrAsAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsAddr#")));
+    SPECS.put("addr2Int#", new Spec(1, 1,
+        List.of(Rep.ADDR), List.of(Rep.INT), need(e, "addr2Int#")));
+    SPECS.put("int2Addr#", new Spec(1, 1,
+        List.of(Rep.INT), List.of(Rep.ADDR), need(e, "int2Addr#")));
   }
 }

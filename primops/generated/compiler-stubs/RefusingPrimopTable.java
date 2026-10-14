@@ -50,18 +50,11 @@ public final class RefusingPrimopTable {
     m.put("CasByteArrayOp_Int8", new Row("CasByteArrayOp_Int8", "casInt8Array#", new String[] {"MutableByteArray# s", "Int#", "Int8#", "Int8#", "State# s"}, new String[] {"State# s", "Int8#"}, false, "ReadWriteEffect", false));
     m.put("CasByteArrayOp_Int16", new Row("CasByteArrayOp_Int16", "casInt16Array#", new String[] {"MutableByteArray# s", "Int#", "Int16#", "Int16#", "State# s"}, new String[] {"State# s", "Int16#"}, false, "ReadWriteEffect", false));
     m.put("FetchNandByteArrayOp_Int", new Row("FetchNandByteArrayOp_Int", "fetchNandIntArray#", new String[] {"MutableByteArray# s", "Int#", "Int#", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
-    m.put("AddrToIntOp", new Row("AddrToIntOp", "addr2Int#", new String[] {"Addr#"}, new String[] {"Int#"}, false, "NoEffect", false));
-    m.put("IntToAddrOp", new Row("IntToAddrOp", "int2Addr#", new String[] {"Int#"}, new String[] {"Addr#"}, false, "NoEffect", false));
-    m.put("IndexOffAddrOp_Addr", new Row("IndexOffAddrOp_Addr", "indexAddrOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));
     m.put("IndexOffAddrOp_StablePtr", new Row("IndexOffAddrOp_StablePtr", "indexStablePtrOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
-    m.put("IndexOffAddrOp_Word8AsAddr", new Row("IndexOffAddrOp_Word8AsAddr", "indexWord8OffAddrAsAddr#", new String[] {"Addr#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));
     m.put("IndexOffAddrOp_Word8AsStablePtr", new Row("IndexOffAddrOp_Word8AsStablePtr", "indexWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
     m.put("ReadOffAddrOp_StablePtr", new Row("ReadOffAddrOp_StablePtr", "readStablePtrOffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("ReadOffAddrOp_Word8AsAddr", new Row("ReadOffAddrOp_Word8AsAddr", "readWord8OffAddrAsAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
     m.put("ReadOffAddrOp_Word8AsStablePtr", new Row("ReadOffAddrOp_Word8AsStablePtr", "readWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "StablePtr# a"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_Addr", new Row("WriteOffAddrOp_Addr", "writeAddrOffAddr#", new String[] {"Addr#", "Int#", "Addr#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_StablePtr", new Row("WriteOffAddrOp_StablePtr", "writeStablePtrOffAddr#", new String[] {"Addr#", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("WriteOffAddrOp_Word8AsAddr", new Row("WriteOffAddrOp_Word8AsAddr", "writeWord8OffAddrAsAddr#", new String[] {"Addr#", "Int#", "Addr#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WriteOffAddrOp_Word8AsStablePtr", new Row("WriteOffAddrOp_Word8AsStablePtr", "writeWord8OffAddrAsStablePtr#", new String[] {"Addr#", "Int#", "StablePtr# a", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("InterlockedExchange_Addr", new Row("InterlockedExchange_Addr", "atomicExchangeAddrAddr#", new String[] {"Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
     m.put("CasAddrOp_Addr", new Row("CasAddrOp_Addr", "atomicCasAddrAddr#", new String[] {"Addr#", "Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));

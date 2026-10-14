@@ -1117,7 +1117,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # differential + spec gate, + four Goal-0024 MINMAX names
         # via MinMaxCheck (92) direct emit/verify/run + spec gate,
         # + one Goal-0024 F-A2 name via AddrPointerCheck (93) runtime
-        # bridge checks + AP fixtures + spec gate).
+        # bridge checks + AP fixtures + spec gate, + seven Goal-0024
+        # L2a names via OffAddrPointerCheck (88) + EmitCheck (246)
+        # + fixtures + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1276,7 +1278,12 @@ class SpecGenS2bTests(unittest.TestCase):
                             "powerFloat#"}
                          | {"minDouble#", "maxDouble#",
                             "minFloat#", "maxFloat#"}
-                         | {"readAddrOffAddr#"})
+                         | {"readAddrOffAddr#"}
+                         | {"indexAddrOffAddr#", "writeAddrOffAddr#",
+                            "indexWord8OffAddrAsAddr#",
+                            "readWord8OffAddrAsAddr#",
+                            "writeWord8OffAddrAsAddr#", "addr2Int#",
+                            "int2Addr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1327,6 +1334,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # F-A2 accounting: the three addrpointer docs (1 positive + 2
         # refusals), admitted through ordinary primop admission
         # (AddrPointerFamily emitter + AddrPointerCheck runtime),
+        # never through this golden. Exact explicit allowlist.
+        # L2a accounting: the five offaddrpointer docs (1 positive + 4
+        # refusals), admitted through ordinary primop admission
+        # (OffAddrPointerFamily emitters + EmitCheck/Runtime checks),
         # never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
@@ -1403,7 +1414,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "minmax/MmRefuseResult.jstg.json",
             "addrpointer/APBadOffsetRep.jstg.json",
             "addrpointer/APBadResultWord.jstg.json",
-            "addrpointer/APReadOk.jstg.json"})
+            "addrpointer/APReadOk.jstg.json",
+            "offaddrpointer/OapPositive.jstg.json",
+            "offaddrpointer/OapRefuseArity.jstg.json",
+            "offaddrpointer/OapRefuseLane.jstg.json",
+            "offaddrpointer/OapRefuseResult.jstg.json",
+            "offaddrpointer/OapRefuseState.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
