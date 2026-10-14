@@ -668,29 +668,54 @@ public final class Addr {
   }
 
   /**
-   * Static {@code indexCharOffAddr#} at {@code this + offset} (H2a). The
-   * stored bytes are the literal payload exactly; the NUL terminator is a
-   * read rule, so the read at one past the end yields {@code '\0'} while the
-   * payload bytes read back unchanged. Reads before the base or past the
-   * terminator are REFUSED: GHC would read adjacent object bytes there, which
-   * this runtime cannot observe honestly. Non-static addresses stay refused;
-   * a native/pinned extension is a later work package, not this one.
+   * {@code indexCharOffAddr#} at {@code this + offset} (H2a, extended by
+   * IPE-META-001). Two immutable carriers read with the identical NUL
+   * rule: STATIC literals (payload exactly, terminator synthesized) and
+   * NATIVE read-only segments (e.g. IPE {@code readOnlyCString} snapshots;
+   * pure indexing over immutable memory is observably static). Reads
+   * before the base or past the terminator are REFUSED: GHC would read
+   * adjacent object bytes there, which this runtime cannot observe
+   * honestly. Pure and MUTABLE native addresses stay refused: pure loads
+   * have no ordering over memory that can change.
    */
   public char readCharOff(long offset) {
-    if (profile != Profile.STATIC) {
-      throw new IllegalStateException(
-          "REFUSED: indexCharOffAddr# on a " + profile + " Addr (static literals only)");
+    if (profile == Profile.STATIC && owner instanceof byte[] bytes) {
+      long i = token + offset;
+      if (i < 0 || i > bytes.length) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+      }
+      if (i == bytes.length) {
+        return '\0';
+      }
+      return (char) (bytes[(int) i] & 0xff);
     }
-    byte[] bytes = (byte[]) owner;
-    long i = token + offset;
-    if (i < 0 || i > bytes.length) {
-      throw new IllegalStateException(
-          "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+    if (profile == Profile.NATIVE && owner instanceof NativeSegment seg) {
+      if (seg.isClosed()) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
+      }
+      if (!seg.segment().isReadOnly()) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
+      }
+      long i;
+      try {
+        i = Math.addExact(token, offset);
+      } catch (ArithmeticException overflow) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
+      }
+      long size = seg.byteSize();
+      if (i < 0 || i > size) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# at " + i + " over a read-only NATIVE span of " + size + " bytes");
+      }
+      if (i == size) {
+        return '\0';
+      }
+      return (char) (seg.getByte(i) & 0xff);
     }
-    if (i == bytes.length) {
-      return '\0';
-    }
-    return (char) (bytes[(int) i] & 0xff);
+    throw new IllegalStateException(
+        "REFUSED: indexCharOffAddr# on a " + profile + " Addr (STATIC literal or read-only NATIVE only)");
   }
 
   private void refuseIfStatic(String op) {

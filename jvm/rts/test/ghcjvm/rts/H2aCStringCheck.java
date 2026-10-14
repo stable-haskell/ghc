@@ -75,6 +75,11 @@ public final class H2aCStringCheck {
       check("h2a-terminator-ran", false, t.toString());
     }
     try {
+      readonlyNative();
+    } catch (Throwable t) {
+      check("h2a-readonly-native-ran", false, t.toString());
+    }
+    try {
       staticOffset();
     } catch (Throwable t) {
       check("h2a-static-offset-ran", false, t.toString());
@@ -194,6 +199,40 @@ public final class H2aCStringCheck {
     expectRefused(() -> hello.readCharOff(-1), "h2a-read-negative-refused");
     expectRefused(() -> hello.plus(1).readCharOff(L_HELLO.length), "h2a-read-past-end-via-plus-refused");
     expectRefused(() -> empty.readCharOff(1), "h2a-read-empty-past-end-refused");
+  }
+
+  // ============================================ read-only NATIVE (IPE-META-001)
+
+  /** Immutable-native reads share the static NUL rule; mutable/closed/OOB refuse. */
+  private static void readonlyNative() {
+    byte[] nulHello = Arrays.copyOf(L_HELLO, L_HELLO.length + 1);
+    Addr ro = NativeSegment.readOnlyCString(nulHello).addr(0);
+    long size = nulHello.length;
+    boolean payload = true;
+    for (int i = 0; i < size; i++) {
+      payload &= ro.readCharOff(i) == (char) (nulHello[i] & 0xff);
+    }
+    check("h2a-ro-payload-bytes", payload, "stored bytes incl. NUL read back");
+    check("h2a-ro-terminator-at-size", ro.readCharOff(size) == '\0', "rule NUL one past the span");
+    check("h2a-ro-via-plus", ro.plus(1).readCharOff(0) == (char) (nulHello[1] & 0xff), "plus then read");
+    check("h2a-ro-negative-after-plus", ro.plus(2).readCharOff(-1) == (char) (nulHello[1] & 0xff), "negative past base");
+    Addr roEmpty = NativeSegment.readOnlyCString(new byte[] {0}).addr(0);
+    check("h2a-ro-terminator-empty", roEmpty.readCharOff(0) == '\0' && roEmpty.readCharOff(1) == '\0',
+        "single NUL + rule NUL");
+    Addr roHigh = NativeSegment.readOnlyCString(new byte[] {(byte) 0xFF, (byte) 0x80, 0}).addr(0);
+    check("h2a-ro-highbyte-zero-extended",
+        roHigh.readCharOff(0) == (char) 0xFF && roHigh.readCharOff(1) == (char) 0x80,
+        "no sign extension");
+    expectRefused(() -> ro.readCharOff(size + 1), "h2a-ro-past-end-refused");
+    expectRefused(() -> ro.readCharOff(-1), "h2a-ro-negative-refused");
+    expectRefused(() -> ro.plus(1).readCharOff(size), "h2a-ro-past-end-via-plus-refused");
+    expectRefused(() -> ro.readCharOff(Long.MAX_VALUE), "h2a-ro-huge-offset-refused");
+    expectRefused(() -> ro.plus(size - 1).readCharOff(Long.MAX_VALUE), "h2a-ro-overflow-refused");
+    NativeSegment mutable = new NativeSegment(16);
+    Addr m = mutable.addr(0);
+    expectRefused(() -> m.readCharOff(0), "h2a-ro-mutable-refused");
+    mutable.close();
+    expectRefused(() -> m.readCharOff(0), "h2a-ro-closed-refused");
   }
 
   // ================================================= static offset (H2-1)
