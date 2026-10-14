@@ -58,8 +58,10 @@ public final class ReaderFe235Harness {
   /**
    * J9R-1: spec-legal {@code vec:} counts above {@code Integer.MAX_VALUE} must
    * be a typed {@link Refused} (V8.1), not {@link NumberFormatException}. Tip
-   * 3c2a072b crashed with exit 1. Goal 0024 wires vec, so the boundary count
-   * reads and admits; only the overflow counts refuse.
+   * 3c2a072b crashed with exit 1. The boundary count reads; a coherent
+   * max-count opaque identity binding admits (exact bind verdict); the
+   * intentionally inconsistent scalar original still refuses for the
+   * scalar/vector operand mismatch (never vec-unsupported).
    */
   private static int j9r1VecCountOverflow(Path fixtures) throws Exception {
     int failures = 0;
@@ -82,30 +84,27 @@ public final class ReaderFe235Harness {
         System.err.println("FAIL J9R-1 (+) vec:2147483647:int32 not modelled: " + r);
         failures++;
       } else {
-        // Goal 0024 wires vec as an opaque reference rep: the boundary
-        // count reads and the binding admits (no Admission count bound;
-        // non-catalog shapes fail at runtime Kind validation, not here).
+        // The mutated original is intentionally inconsistent (a max-count
+        // vector formal used by a scalar +#): it must refuse for the
+        // operand mismatch, and never for vec-unsupported. Opaque
+        // transport itself admits spec-legal counts (no Admission count
+        // bound); only the 30 catalog shapes have vector-primop support,
+        // whose Specs require exact vec:N:E reps - there is no runtime
+        // Kind check on the pure-transport path.
         Admission admission = new Admission(Map.of(d.module(), d));
-        boolean admitted = false;
-        boolean vecRefused = false;
-        for (Item item : d.bindings()) {
-          if (item instanceof BindGroup g) {
-            for (Bind b : g.binds()) {
-              Admission.Verdict v = admission.admitBind(d, b);
-              if (v.refusal() == null) {
-                admitted = true;
-              } else if (v.refusal().contains("representation vec is not supported")) {
-                vecRefused = true;
-              }
-            }
-          }
-        }
-        if (!admitted || vecRefused) {
-          System.err.println("FAIL J9R-1 (+) boundary vec must admit without a vec refusal");
+        String addPrim = verdictFor(admission, d, "addPrim");
+        String want = "primop +# argument 0 expects INT, got [vec:2147483647:int32]";
+        if (addPrim == null || !addPrim.contains(want)) {
+          System.err.println("FAIL J9R-1 (+) addPrim must refuse for the mismatch, got: " + addPrim);
+          failures++;
+        } else if (addPrim.contains("representation vec is not supported")) {
+          System.err.println("FAIL J9R-1 (+) addPrim refused for vec-unsupported: " + addPrim);
           failures++;
         } else {
-          System.out.println("ok J9R-1 (+) vec:2147483647:int32 read; admission admits binding");
+          System.out.println("ok J9R-1 (+) max-count formal refuses for scalar/vector mismatch");
         }
+        failures += expectIdentityAdmits("vec:2147483647:int32",
+            "ok J9R-1 (+) max-count opaque vector identity admits");
       }
     } catch (Refused e) {
       System.err.println("FAIL J9R-1 (+) boundary refused at read: " + e.getMessage());
@@ -145,35 +144,89 @@ public final class ReaderFe235Harness {
     vec.put("requires", List.of("vec"));
     injectBinderRep(vec, "vec:4:int32");
     Doc vecDoc = Reader.read(render(vec));
-    // Goal 0024 wires vec: negotiation reports no unsupported feature and
-    // the vec-binder binding admits (opaque reference rep, F-VEC-REF-001).
+    // Negotiation reports no unsupported feature for a vec requirement.
     List<String> unsupported = Features.unsupportedDeclared(vecDoc.requires());
     if (!unsupported.equals(List.of())) {
       System.err.println("FAIL FE-3: unsupportedDeclared(vec) => " + unsupported);
       failures++;
+    } else {
+      System.out.println("ok FE-3 (+) Features negotiation reports vec supported");
     }
+    // The mutated original is intentionally inconsistent (a pinned-shape
+    // vector formal used by a scalar +#): that exact binding must refuse
+    // for the operand mismatch, never for vec-unsupported. Unrelated
+    // static bindings admitting must not satisfy this leg.
     Admission admission = new Admission(Map.of(vecDoc.module(), vecDoc));
-    boolean admittedVec = false;
-    boolean refusedVec = false;
-    for (Item item : vecDoc.bindings()) {
+    String addPrim = verdictFor(admission, vecDoc, "addPrim");
+    String want = "primop +# argument 0 expects INT, got [vec:4:int32]";
+    if (addPrim == null || !addPrim.contains(want)) {
+      System.err.println("FAIL FE-3: addPrim must refuse for the mismatch, got: " + addPrim);
+      failures++;
+    } else if (addPrim.contains("representation vec is not supported")) {
+      System.err.println("FAIL FE-3: addPrim refused for vec-unsupported: " + addPrim);
+      failures++;
+    } else {
+      System.out.println("ok FE-3 (+) inconsistent vec formal refuses for scalar/vector mismatch");
+    }
+    // Actual supported-VEC admission is demonstrated by a coherent opaque
+    // vector identity binding with a pinned shape (exact bind verdict).
+    failures += expectIdentityAdmits("vec:4:int32",
+        "ok FE-3 (+) pinned-shape opaque vector identity admits");
+    return failures;
+  }
+
+  /** Verdict refusal (null when admitted) for one exact binding name. */
+  private static String verdictFor(Admission admission, Doc doc, String name) {
+    for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          Admission.Verdict v = admission.admitBind(vecDoc, b);
-          if (v.refusal() == null) {
-            admittedVec = true;
-          } else if (v.refusal().contains("representation vec is not supported")) {
-            refusedVec = true;
+          if (b.binder().id().name().equals(name)) {
+            return admission.admitBind(doc, b).refusal();
           }
         }
       }
     }
-    if (!admittedVec || refusedVec) {
-      System.err.println("FAIL FE-3: admitBind must admit wired vec without a vec refusal");
-      failures++;
-    } else {
-      System.out.println("ok FE-3 (+) Features negotiation admits wired vec per binding");
+    return "BINDING NOT FOUND: " + name;
+  }
+
+  /**
+   * A coherent opaque vector identity binding (one vector parameter
+   * returned as-is) must admit with the given rep. Compact single-line
+   * JSON document built inline; no other bindings to blur the verdict.
+   */
+  private static int expectIdentityAdmits(String rep, String ok) {
+    String id = "{\"entity\":\"binding\",\"module\":\"MVecId\",\"name\":\"idVec\","
+        + "\"ns\":\"v\",\"unit\":\"main\"}";
+    String param = "{\"entity\":\"binding\",\"name\":\"v\",\"ns\":\"v\",\"ord\":0}";
+    String json = "{\"bindings\":[{\"binds\":[{\"binder\":{\"exported\":true,"
+        + "\"id\":" + id + ",\"reps\":[\"" + rep + "\"]},\"rhs\":{"
+        + "\"args\":[{\"id\":" + param + ",\"reps\":[\"" + rep + "\"]}],"
+        + "\"body\":{\"args\":[],\"e\":\"app\",\"fun\":" + param + "},"
+        + "\"ccs\":\"dont-care\",\"free\":[],\"kind\":\"closure\","
+        + "\"type_reps\":[\"" + rep + "\"],\"update\":\"reentrant\"}}],"
+        + "\"kind\":\"bind\",\"rec\":false}],\"constructors\":[],"
+        + "\"externals\":[],\"format\":\"jstg\","
+        + "\"interface\":{\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"imports\":[]},"
+        + "\"module\":{\"name\":\"MVecId\",\"unit\":\"main\"},\"opt\":\"-O1\","
+        + "\"opt_flags\":[\"Opt_ForceRecomp\"],"
+        + "\"producer\":{\"frontend\":\"vec-identity-probe\",\"ghc\":\"9.14\"},"
+        + "\"profile\":{\"jstg_abi\":\"jstg-2.0-draft\",\"machine_model\":\"jvm64\","
+        + "\"profile_id\":\"stable-ghc-9.14\",\"source_profile\":\"stable-ghc-9.14\","
+        + "\"word_bits\":64},\"requires\":[\"vec\"],\"tycons\":[],"
+        + "\"version\":\"2.0-draft\"}";
+    try {
+      Doc doc = Reader.read(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      String verdict = verdictFor(new Admission(Map.of(doc.module(), doc)), doc, "idVec");
+      if (verdict != null) {
+        System.err.println("FAIL " + rep + " identity refused: " + verdict);
+        return 1;
+      }
+    } catch (Refused e) {
+      System.err.println("FAIL " + rep + " identity refused at read: " + e.getMessage());
+      return 1;
     }
-    return failures;
+    System.out.println(ok);
+    return 0;
   }
 
   /** FE-3: unknown feature → V2.4 document refusal; known-but-unsupported → read. */

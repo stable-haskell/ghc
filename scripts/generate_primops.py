@@ -94,15 +94,17 @@ VBA_HELPER_TEMPLATE = {
 }
 
 
-def load_vba_catalog() -> list[dict[str, object]]:
+def load_vba_catalog(path: Path | None = None) -> list[dict[str, object]]:
     """Validated MEM180-ByteArray concrete catalog (single source).
 
     Fails closed unless the catalog pins the review-bound revision,
     carries exactly the six templates, and holds 180 unique,
     self-consistent operations covering all 30 shapes per template.
+    The optional path override exists only for mutant tests.
     """
+    catalog = VBA_CATALOG_PATH if path is None else path
     try:
-        raw = VBA_CATALOG_PATH.read_bytes()
+        raw = catalog.read_bytes()
     except OSError:
         die(f"missing vecbytearray catalog {VBA_CATALOG_PATH}")
         raise AssertionError("unreachable")

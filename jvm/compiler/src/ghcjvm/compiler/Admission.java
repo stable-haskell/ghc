@@ -695,12 +695,14 @@ public final class Admission {
             default -> refuse("alternative type " + c.altType().t());
           }
           // F-VEC-REF-001: a vector scrutinee is an opaque strict ref. prim
-          // dispatch would word-load it and alg dispatch would checkcast it
-          // to Con; refuse per binding instead of miscompiling. multi/poly
-          // only bind the value and stay admitted.
+          // dispatch would word-load a REF slot and alg dispatch would
+          // checkcast a VecCarrier to Con; refuse per binding instead of
+          // miscompiling. The scrutinee shape is known through direct OpE
+          // results, VEC-typed locals/callees, and tick/let/case wrappers;
+          // unknown shapes stay admitted (no new false positives).
+          // multi/poly only bind the value and stay admitted.
           if ((c.altType().t().equals("prim") || c.altType().t().equals("alg"))
-              && c.scrut() instanceof OpE sop && sop.resultReps().size() == 1
-              && sop.resultReps().get(0).kind() == Rep.Kind.VEC) {
+              && (isSingleVec(c.binder().reps()) || knownVecScrutinee(c.scrut()))) {
             refuse("case " + c.altType().t() + " alternatives over a vector scrutinee");
           }
           if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
@@ -1402,6 +1404,43 @@ public final class Admission {
         case TickE tick -> results(tick.body(), tail);
         default -> {}
       }
+    }
+
+    private static boolean isSingleVec(List<Rep> reps) {
+      return reps != null && reps.size() == 1 && reps.get(0).kind() == Rep.Kind.VEC;
+    }
+
+    /**
+     * F-VEC-REF-001: whether the scrutinee is known to be exactly one
+     * vector value. Covers direct primop results, zero-arg uses of
+     * VEC-typed locals, saturated calls of VEC-typed callees, and
+     * tick/let/case wrappers around any of those. Anything else
+     * (literals, constructors, unsaturated/unknown calls) is not a
+     * known vector and stays admitted.
+     */
+    private boolean knownVecScrutinee(Expr scrut) {
+      return switch (scrut) {
+        case OpE op -> isSingleVec(op.resultReps());
+        case App app -> {
+          if (app.args().isEmpty() && app.fun().isLocal()) {
+            yield isSingleVec(localReps.get(app.fun().key()));
+          }
+          if (app.fun().isLocal()) {
+            yield false;
+          }
+          Top t = top(app.fun());
+          if (t == null || t.kind() != TopKind.FUNCTION
+              || app.args().size() != t.arity()
+              || !(t.bind().rhs() instanceof Closure cl)) {
+            yield false;
+          }
+          yield concrete(cl.typeReps()) && isSingleVec(cl.typeReps());
+        }
+        case TickE tick -> knownVecScrutinee(tick.body());
+        case LetE let -> knownVecScrutinee(let.body());
+        case CaseE inner -> isSingleVec(continuationReps(inner));
+        default -> false;
+      };
     }
 
     private List<Rep> continuationReps(CaseE c) {

@@ -3,6 +3,7 @@
 """W0.5 primop table: regeneration gate and implemented-name mapping."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -102,6 +103,39 @@ class PrimopTableTests(unittest.TestCase):
         tmpl = next(r for r in rows if r["internal_name"] == "VecReadByteArrayOp")
         self.assertNotEqual(tmpl["vector"], "[]")
         self.assertFalse(tmpl["implemented"])
+
+    def test_vba_catalog_mutants_fail_closed(self) -> None:
+        """Catalog validation branch discriminators: bad name/formula/
+        geometry each die instead of generating rows."""
+        catalog_path = (
+            ROOT / "tests" / "primops" / "fixtures" / "vec-bytearray"
+            / "concrete-shapes.json"
+        )
+        good = json.loads(catalog_path.read_text(encoding="utf-8"))
+
+        def mutate(fn):
+            doc = copy.deepcopy(good)
+            fn(doc)
+            with tempfile.NamedTemporaryFile(
+                    mode="w", suffix=".json", delete=False) as handle:
+                json.dump(doc, handle)
+                path = Path(handle.name)
+            self.addCleanup(os.unlink, path)
+            return path
+
+        dup = mutate(lambda d: d["operations"].append(
+            dict(d["operations"][0])))
+        with self.assertRaises(SystemExit):
+            gen.load_vba_catalog(dup)
+        rep = mutate(lambda d: d["operations"][0].update(
+            {"rep": "vec:16:int16"}))
+        with self.assertRaises(SystemExit):
+            gen.load_vba_catalog(rep)
+        shape = mutate(lambda d: d["operations"][0].update(
+            {"element": "Int8", "lanes": 3,
+             "rep": "vec:3:int8"}))
+        with self.assertRaises(SystemExit):
+            gen.load_vba_catalog(shape)
 
     def test_unknown_toplevel_token_fails_closed(self) -> None:
         """P5-1: future bare directives must not be swallowed."""
