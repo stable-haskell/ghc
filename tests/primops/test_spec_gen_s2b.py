@@ -1107,7 +1107,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # ConcurrencyCheck direct emit/verify/run (29 family + 12
         # registered) + spec gate, + nine Goal-0024 OFFADDRATOMIC
         # names via OffAddrAtomicCheck direct emit/verify/run (239
-        # family + 9 registered) + spec gate).
+        # family + 9 registered) + spec gate, + five Goal-0024 W5
+        # names via AddrCopyCheck (95) + ByteArrayAddrCopyCheck (126)
+        # direct emit/verify/run + spec gate, + three Goal-0024
+        # ETCTRACE names via EtcTraceCheck (47) direct emit/verify/run
+        # + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1244,7 +1248,14 @@ class SpecGenS2bTests(unittest.TestCase):
                             "atomicExchangeWordAddr#",
                             "fetchAddWordAddr#", "fetchSubWordAddr#",
                             "fetchAndWordAddr#", "fetchOrWordAddr#",
-                            "fetchXorWordAddr#"})
+                            "fetchXorWordAddr#"}
+                         | {"copyAddrToAddr#",
+                            "copyAddrToAddrNonOverlapping#",
+                            "copyByteArrayToAddr#",
+                            "copyMutableByteArrayToAddr#",
+                            "copyAddrToByteArray#"}
+                         | {"traceEvent#", "traceBinaryEvent#",
+                            "traceMarker#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

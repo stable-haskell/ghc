@@ -822,6 +822,14 @@ public final class Primops {
     registerConcurrencyFamily();
     // OFFADDRATOMIC nine Addr word-atomic lanes (Goal 0024 W6).
     registerOffAddrAtomicFamily();
+    // ADDRCOPY two Addr copies + BYTEARRAYADDRCOPY three ByteArray<->Addr
+    // copies (Goal 0024 W5, S2+S3): ordinary emitters over the adopted
+    // AddrCopyOps/ByteArrayAddrCopyOps seam (H1 locked staging in source,
+    // H2 owner barriers in the slice corpora).
+    registerAddrCopyFamily();
+    registerByteArrayAddrCopyFamily();
+    // ETCTRACE trio (Goal 0024): event/binary/marker over TraceSink.
+    registerEtcTraceFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2245,5 +2253,54 @@ public final class Primops {
     SPECS.put("fetchXorWordAddr#", new Spec(3, 2,
         List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         need(e, "fetchXorWordAddr#")));
+  }
+
+  /**
+   * ADDRCOPY two Addr copies (Goal 0024 W5, S2): overlapping and
+   * non-overlapping Addr-to-Addr copies over {@code AddrCopyOps}.
+   */
+  private static void registerAddrCopyFamily() {
+    Map<String, Emitter> e = new AddrCopyFamily().emitters();
+    SPECS.put("copyAddrToAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "copyAddrToAddr#")));
+    SPECS.put("copyAddrToAddrNonOverlapping#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "copyAddrToAddrNonOverlapping#")));
+  }
+
+  /**
+   * BYTEARRAYADDRCOPY three ByteArray&lt;-&gt;Addr copies (Goal 0024 W5,
+   * S3): array element lanes are UNLIFTED carriers (copyByteArray#
+   * precedent) over {@code ByteArrayAddrCopyOps}.
+   */
+  private static void registerByteArrayAddrCopyFamily() {
+    Map<String, Emitter> e = new ByteArrayAddrCopyFamily().emitters();
+    SPECS.put("copyByteArrayToAddr#", new Spec(5, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "copyByteArrayToAddr#")));
+    SPECS.put("copyMutableByteArrayToAddr#", new Spec(5, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "copyMutableByteArrayToAddr#")));
+    SPECS.put("copyAddrToByteArray#", new Spec(5, 1,
+        List.of(Rep.ADDR, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "copyAddrToByteArray#")));
+  }
+
+  /**
+   * ETCTRACE trio (Goal 0024): event/binary/marker out-of-line primcalls
+   * over {@code TraceSink} (trio-only; M1 saturation/refusal in source).
+   */
+  private static void registerEtcTraceFamily() {
+    Map<String, Emitter> e = new EtcTraceFamily().emitters();
+    SPECS.put("traceEvent#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "traceEvent#")));
+    SPECS.put("traceBinaryEvent#", new Spec(3, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "traceBinaryEvent#")));
+    SPECS.put("traceMarker#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "traceMarker#")));
   }
 }

@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "CopyAddrToByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyByteArrayToAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyMutableByteArrayToAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bytearrayaddrcopy",
+  "java_class": "ByteArrayAddrCopyFamily",
+  "schema_version": 1
+}

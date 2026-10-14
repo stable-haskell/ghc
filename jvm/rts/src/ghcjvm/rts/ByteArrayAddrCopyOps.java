@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.MemorySegment;
+
+/**
+ * S3 ByteArray↔Addr copies (Goal 0024 W5): {@code copyByteArrayToAddr#},
+ * {@code copyMutableByteArrayToAddr#}, and {@code copyAddrToByteArray#} over
+ * the frozen S2/S3 copy-profile binding: native destinations; STATIC source
+ * including the NUL terminator lawful; PURE refused; closed/bounds refused;
+ * zero-length end-exact OK and past-end refused; cross-owner lawful; ByteArray
+ * sources snapshot under the Pin monitor; no unlocked destination writes.
+ *
+ * <p>Pinned vendor shapes ({@code primops/vendor/primops.txt.pp}:2164-2198):
+ * {@code ByteArray# -> Int# -> Addr# -> Int# -> State# s -> State# s},
+ * {@code MutableByteArray# s -> Int# -> Addr# -> Int# -> State# s -> State# s},
+ * and {@code Addr# -> MutableByteArray# s -> Int# -> Int# -> State# s ->
+ * State# s}. Each Spec has five args and one {@code VOID} result; no poly;
+ * ordinary emitters; no control effect; parks false (source keeps its
+ * {@code ReadWriteEffect}).
+ *
+ * <p>{@link #toAddr(Object, long, Object, long)} serves both frozen and
+ * mutable source rows: it stages the requested source range through a
+ * fresh private {@code ByteArray} via {@link ByteArray#copy}, which
+ * validates the span against the logical length and snapshots the bytes
+ * under ONE source-Pin acquisition (ADR 0022 D2: no separate {@code
+ * payload()} + {@code length()} acquisitions, whose bound could cover a
+ * different state than the snapshot). The staged bytes then move to
+ * checked native storage. {@link #fromAddr(Object, Object, long, long)}
+ * stages the checked native/STATIC bytes in a temporary {@code ByteArray}
+ * and routes the destination write through {@link ByteArray#copy}, so
+ * destination bounds, the mutable-only rule (frozen destinations refuse),
+ * and the Pin discipline stay owned by {@code ByteArray}. No shared
+ * {@code ByteArray} edit or ordering change; direct unlocked
+ * destination-segment writes are never performed. Both spans are
+ * validated before any mutation. The vendor "Addr must not point into
+ * the ByteArray" precondition stays unchecked, per vendor.
+ *
+ * <p>Bounds follow the S2/F-B1 precedent: negative offsets and lengths
+ * refuse, zero-length ranges accept end-exact bases and refuse past-end
+ * ones, arithmetic is overflow-checked, and overruns refuse before any
+ * write. FFM span faults surface as {@code IndexOutOfBoundsException};
+ * profile/carrier/closed violations surface as loud {@code REFUSED}
+ * diagnostics ({@code IllegalStateException}, wrong carrier type as {@code
+ * IllegalArgumentException}).
+ */
+public final class ByteArrayAddrCopyOps {
+  private ByteArrayAddrCopyOps() {}
+
+  /**
+   * {@code copyByteArrayToAddr#} / {@code copyMutableByteArrayToAddr#}: copy
+   * {@code len} bytes from {@code src[srcOff, srcOff+len)} to the native
+   * span at {@code dst} (JVM descriptor
+   * {@code (Ljava/lang/Object;JLjava/lang/Object;J)V}).
+   */
+  public static void toAddr(Object src, long srcOff, Object dst, long len) {
+    ByteArray s = asBA(src);
+    Addr d = asAddr(dst);
+    int off = checkedSize(srcOff);
+    if (len < 0) {
+      throw new IndexOutOfBoundsException("toAddr negative length: " + len);
+    }
+    int n = checkedLen(len);
+    NativeSegment seg = checkedNativeDst(d, n);
+    // Capacity pre-refusal (no Pin needed: capacity is final and always
+    // covers the logical length, so off+n past capacity is definitely out
+    // of span). This only ever refuses; the authoritative logical-length
+    // bound stays inside ByteArray.copy below. It keeps absurd lengths
+    // from sizing the stage before the span is proven.
+    if (n > s.capacity() - off) {
+      throw new IndexOutOfBoundsException("toAddr src range overruns span");
+    }
+    // ADR 0022 D2: ByteArray.copy binds the source span bound and the
+    // source snapshot under ONE source-Pin acquisition; the fresh stage
+    // is thread-private, so stage.payload() observes exactly those bytes.
+    ByteArray stage = new ByteArray(n);
+    ByteArray.copy(s, off, stage, 0, n);
+    if (n == 0) {
+      return;
+    }
+    byte[] snap = stage.payload();
+    MemorySegment.copy(MemorySegment.ofArray(snap), 0, seg.segment(), d.token, n);
+  }
+
+  /**
+   * {@code copyAddrToByteArray#}: copy {@code len} bytes from the native or
+   * STATIC span at {@code src} to {@code dst[dstOff, dstOff+len)} (JVM
+   * descriptor {@code (Ljava/lang/Object;Ljava/lang/Object;JJ)V}).
+   */
+  public static void fromAddr(Object src, Object dst, long dstOff, long len) {
+    Addr s = asAddr(src);
+    ByteArray d = asBA(dst);
+    int off = checkedSize(dstOff);
+    if (len < 0) {
+      throw new IndexOutOfBoundsException("fromAddr negative length: " + len);
+    }
+    int n = checkedLen(len);
+    byte[] snap = snapshotAddr(s, n);
+    ByteArray stage = new ByteArray(n);
+    for (int i = 0; i < n; i++) {
+      stage.writeInt8(i, snap[i]);
+    }
+    ByteArray.copy(stage, 0, d, off, n);
+  }
+
+  /**
+   * Validated Addr snapshot: NATIVE reads the live segment span, STATIC
+   * reads the payload plus the NUL terminator, PURE refuses.
+   */
+  private static byte[] snapshotAddr(Addr s, int n) {
+    if (s.profile == Addr.Profile.PURE) {
+      throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
+    }
+    if (s.profile == Addr.Profile.STATIC) {
+      byte[] payload = (byte[]) s.owner;
+      long start = s.token;
+      if (start < 0) {
+        throw new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
+      }
+      long end;
+      try {
+        end = Math.addExact(start, (long) n);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
+      }
+      if (end > (long) payload.length + 1) {
+        throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
+      }
+      byte[] out = new byte[n];
+      for (int i = 0; i < n; i++) {
+        long at = start + i;
+        out[i] = at == payload.length ? (byte) 0 : payload[(int) at];
+      }
+      return out;
+    }
+    if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: fromAddr src owner closed or missing");
+    }
+    long size = seg.byteSize();
+    if (s.token < 0 || s.token > size) {
+      throw new IndexOutOfBoundsException("fromAddr src base out of span: " + s.token);
+    }
+    if ((long) n > size - s.token) {
+      throw new IndexOutOfBoundsException("fromAddr src range overruns span");
+    }
+    byte[] out = new byte[n];
+    if (n > 0) {
+      MemorySegment.copy(seg.segment(), s.token, MemorySegment.ofArray(out), 0, n);
+    }
+    return out;
+  }
+
+  /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */
+  private static NativeSegment checkedNativeDst(Addr d, int n) {
+    if (d.profile == Addr.Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: toAddr on a static Addr# byte region");
+    }
+    if (d.profile != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: wrong-profile Addr op: have " + d.profile + " want NATIVE");
+    }
+    if (!(d.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: toAddr dst owner closed or missing");
+    }
+    long size = seg.byteSize();
+    if (d.token < 0 || d.token > size) {
+      throw new IndexOutOfBoundsException("toAddr dst base out of span: " + d.token);
+    }
+    if ((long) n > size - d.token) {
+      throw new IndexOutOfBoundsException("toAddr dst range overruns span");
+    }
+    return seg;
+  }
+
+  private static ByteArray asBA(Object o) {
+    if (!(o instanceof ByteArray ba)) {
+      throw new IllegalArgumentException("not a ByteArray: " + o);
+    }
+    return ba;
+  }
+
+  private static Addr asAddr(Object o) {
+    if (!(o instanceof Addr a)) {
+      throw new IllegalArgumentException("not an Addr: " + o);
+    }
+    return a;
+  }
+
+  /** Int-sized offsets ({@code ByteArrayOps.checkSize} precedent). */
+  private static int checkedSize(long n) {
+    if (n < 0) {
+      throw new IndexOutOfBoundsException("size " + n);
+    }
+    try {
+      return Math.toIntExact(n);
+    } catch (ArithmeticException e) {
+      throw new ArithmeticException("size " + n);
+    }
+  }
+
+  /** Snapshot lengths are int-sized ({@code ByteArrayOps.checkSize} precedent). */
+  private static int checkedLen(long len) {
+    try {
+      return Math.toIntExact(len);
+    } catch (ArithmeticException e) {
+      throw new ArithmeticException("length " + len);
+    }
+  }
+}

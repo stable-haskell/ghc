@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "CopyAddrToAddrNonOverlappingOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyAddrToAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "addrcopy",
+  "java_class": "AddrCopyFamily",
+  "schema_version": 1
+}

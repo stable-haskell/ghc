@@ -68,7 +68,8 @@ FAILCLOSED = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtu
 FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk",
             "delay", "bytearrayatomic", "stableptr", "offaddr64", "offaddr32byte",
-            "offaddr16", "concurrency", "offaddratomic")
+            "offaddr16", "concurrency", "offaddratomic",
+            "addrcopy", "bytearrayaddrcopy", "etctrace")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.
@@ -306,7 +307,9 @@ class Runner:
     # -- java legs ------------------------------------------------------
     def run_java(self, cp: list[Path], cls: str, args: list[str], inputs: list[Path],
                  heap_mb: int, timeout: float, cpu_seconds: int):
-        jvm_opts = [f"-Xmx{heap_mb}m", *JAVA_VERIFY_OPTS]
+        # java.io.tmpdir must point at the owned sandbox work dir: TMPDIR={work}
+        # alone does not move it (macOS JVM defaults outside the sandbox).
+        jvm_opts = [f"-Xmx{heap_mb}m", "-Djava.io.tmpdir={work}", *JAVA_VERIFY_OPTS]
         argv = [str(self.java), *jvm_opts, "-cp", os.pathsep.join(map(str, cp)), cls, *args]
         return self.sandbox.launch(argv, readable=[*cp, *inputs], timeout=timeout,
                                    cpu_seconds=cpu_seconds, jdk=self.java.parent.parent,

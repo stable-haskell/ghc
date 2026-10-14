@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "TraceEventBinaryOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "TraceEventOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "TraceMarkerOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "etctrace",
+  "java_class": "EtcTraceFamily",
+  "schema_version": 1
+}

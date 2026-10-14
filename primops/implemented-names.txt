@@ -70,11 +70,16 @@ clz32#
 clz64#
 clz8#
 compareByteArrays#
+copyAddrToAddr#
+copyAddrToAddrNonOverlapping#
+copyAddrToByteArray#
 copyArray#
 copyByteArray#
+copyByteArrayToAddr#
 copyMutableArray#
 copyMutableByteArray#
 copyMutableByteArrayNonOverlapping#
+copyMutableByteArrayToAddr#
 copySmallArray#
 copySmallMutableArray#
 ctz#
@@ -497,6 +502,9 @@ timesWord32#
 timesWord64#
 timesWord8#
 touch#
+traceBinaryEvent#
+traceEvent#
+traceMarker#
 tryPutMVar#
 tryReadMVar#
 tryTakeMVar#

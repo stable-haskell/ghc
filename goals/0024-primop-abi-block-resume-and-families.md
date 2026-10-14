@@ -3215,6 +3215,37 @@ from Haskell source is open-ended, while the S6X run legs pin
 void-last + lane order directly against the RTS's own pinned
 apply/frame/void machinery.
 
+## Note 2026-10-14 (assembly batch A in flight; W5 matrix leased to Root)
+
+Batch A: W1 runtime (String route + cleanup) + trace (A+B+M1) + W5
+(H1+H2) adopted; 8 names registered 612->620 (Primops Specs,
+inventory, generated regen, `check_primops` PASS); `--haskell`
+drivers added to both W5 checks; reg_cases addrcopy /
+bytearrayaddrcopy / etctrace + FAMILIES entries written; Loader
++3 rows. My `--no-sandbox` addrcopy differential passed (signal
+only, superseded). Root runs the sandboxed acceptance matrix now
+(3 families, provisioned 3.12 JSON closure); tree frozen for the
+run. Nativemath 34 held out of tree pending Batch B (native
+366-row corpus `c79f1bd6…` verified; Haskell differential files
+adopted). F-A2 bridge writer delivered (77/77), then 2
+consequential reader findings (lock/load order, static-map
+cycles) sent to a FRESH author-lane adopter (completed-child
+followup avoided per the W5 lesson). IPE writer held for the
+corrected F-A2 API + my Info-policy wiring.
+
+Matrix COMPLETE 2026-10-14 (Root, sandbox ON, no skips, no
+source mutations, cleanup proven): addrcopy 7/7 PASS 9.807496s
+caseSHA 91233a01…; bytearrayaddrcopy 7/7 PASS 10.312575s caseSHA
+6e7fe372… (both bound, evidence filled in reg_cases, reused, not
+rerun); etctrace direct 47 PASS / registered FAIL environmentally
+(java.io.tmpdir outside sandbox; caseSHA ddea157c…). Fix committed
+in this batch: `-Djava.io.tmpdir={work}` in reg_suite run_java
+(single launch site; probe-verified the property lands in the
+owned work dir; restrictions/expectations unchanged). Sandboxed
+etctrace-rerun owed to Root (affected family only). F-A2 final
+delta added AP-D3 + 2 literal test fixes to the same author scope
+(queued to the running fix lane).
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

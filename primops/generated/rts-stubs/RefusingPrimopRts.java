@@ -64,11 +64,6 @@ public final class RefusingPrimopRts {
     s.add("writeStablePtrArray#");
     s.add("writeWord8ArrayAsAddr#");
     s.add("writeWord8ArrayAsStablePtr#");
-    s.add("copyByteArrayToAddr#");
-    s.add("copyMutableByteArrayToAddr#");
-    s.add("copyAddrToByteArray#");
-    s.add("copyAddrToAddr#");
-    s.add("copyAddrToAddrNonOverlapping#");
     s.add("casInt8Array#");
     s.add("casInt16Array#");
     s.add("fetchNandIntArray#");
@@ -132,9 +127,6 @@ public final class RefusingPrimopRts {
     s.add("getApStackVal#");
     s.add("annotateStack#");
     s.add("whereFrom#");
-    s.add("traceEvent#");
-    s.add("traceBinaryEvent#");
-    s.add("traceMarker#");
     s.add("setThreadAllocationCounter#");
     s.add("setOtherThreadAllocationCounter#");
     s.add("broadcast#");

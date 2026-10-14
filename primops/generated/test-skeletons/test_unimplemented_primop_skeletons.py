@@ -62,11 +62,6 @@ UNIMPLEMENTED = [
     "writeStablePtrArray#",
     "writeWord8ArrayAsAddr#",
     "writeWord8ArrayAsStablePtr#",
-    "copyByteArrayToAddr#",
-    "copyMutableByteArrayToAddr#",
-    "copyAddrToByteArray#",
-    "copyAddrToAddr#",
-    "copyAddrToAddrNonOverlapping#",
     "casInt8Array#",
     "casInt16Array#",
     "fetchNandIntArray#",
@@ -130,9 +125,6 @@ UNIMPLEMENTED = [
     "getApStackVal#",
     "annotateStack#",
     "whereFrom#",
-    "traceEvent#",
-    "traceBinaryEvent#",
-    "traceMarker#",
     "setThreadAllocationCounter#",
     "setOtherThreadAllocationCounter#",
     "broadcast#",
@@ -170,7 +162,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 153)
+        self.assertEqual(len(UNIMPLEMENTED), 145)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -469,36 +461,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeWord8ArrayAsStablePtr_(self) -> None:
         self.fail(
             'primop writeWord8ArrayAsStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyByteArrayToAddr_(self) -> None:
-        self.fail(
-            'primop copyByteArrayToAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyMutableByteArrayToAddr_(self) -> None:
-        self.fail(
-            'primop copyMutableByteArrayToAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyAddrToByteArray_(self) -> None:
-        self.fail(
-            'primop copyAddrToByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyAddrToAddr_(self) -> None:
-        self.fail(
-            'primop copyAddrToAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyAddrToAddrNonOverlapping_(self) -> None:
-        self.fail(
-            'primop copyAddrToAddrNonOverlapping# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -877,24 +839,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_whereFrom_(self) -> None:
         self.fail(
             'primop whereFrom# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_traceEvent_(self) -> None:
-        self.fail(
-            'primop traceEvent# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_traceBinaryEvent_(self) -> None:
-        self.fail(
-            'primop traceBinaryEvent# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_traceMarker_(self) -> None:
-        self.fail(
-            'primop traceMarker# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

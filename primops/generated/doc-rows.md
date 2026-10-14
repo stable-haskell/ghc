@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 612. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 620. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -491,11 +491,11 @@ Rows: 765. Implemented: 612. CanFail: 112. can_fail_warning: 190. Target-defined
 | 482 | `copyByteArray#` | `ByteArray#, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 483 | `copyMutableByteArray#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 484 | `copyMutableByteArrayNonOverlapping#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 485 | `copyByteArrayToAddr#` | `ByteArray#, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 486 | `copyMutableByteArrayToAddr#` | `MutableByteArray# s, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 487 | `copyAddrToByteArray#` | `Addr#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 488 | `copyAddrToAddr#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 489 | `copyAddrToAddrNonOverlapping#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 485 | `copyByteArrayToAddr#` | `ByteArray#, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 486 | `copyMutableByteArrayToAddr#` | `MutableByteArray# s, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 487 | `copyAddrToByteArray#` | `Addr#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 488 | `copyAddrToAddr#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 489 | `copyAddrToAddrNonOverlapping#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 490 | `setByteArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 491 | `setAddrRange#` | `Addr#, Int#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
@@ -721,9 +721,9 @@ Rows: 765. Implemented: 612. CanFail: 112. can_fail_warning: 190. Target-defined
 | 712 | `clearCCS#` | `(State# s -> (# State# s, a #)), State# s` | `State# s, a` | N | — | NoEffect | N | Y | Misc |
 | 713 | `annotateStack#` | `b, (State# s -> (# State# s, a_reppoly #)), State# s` | `State# s, a_reppoly` | N | — | NoEffect | N | N | Annotating call stacks |
 | 714 | `whereFrom#` | `a, Addr#, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Info Table Origin |
-| 715 | `traceEvent#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Etc |
-| 716 | `traceBinaryEvent#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Etc |
-| 717 | `traceMarker#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Etc |
+| 715 | `traceEvent#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
+| 716 | `traceBinaryEvent#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
+| 717 | `traceMarker#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
 | 718 | `setThreadAllocationCounter#` | `Int64#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Etc |
 | 719 | `setOtherThreadAllocationCounter#` | `Int64#, ThreadId#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Etc |
 | 720 | `broadcast#` | `SCALAR` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
