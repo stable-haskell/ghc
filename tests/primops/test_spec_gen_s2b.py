@@ -1285,6 +1285,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # Codegen.emitStackDecode + CompilerAbiCheck DECODE rows +
         # StackDecodeExecCheck), never through this golden. Exact
         # explicit allowlist — any twenty-first new doc still fails.
+        # S6X void-arity accounting: the one multi-ref-void doc,
+        # admitted through the extended S6 opt-in in genericApply
+        # (CompilerAbiCheck S6X rows), never through this golden.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1351,7 +1354,8 @@ class SpecGenS2bTests(unittest.TestCase):
             "decode/DecodeSmall.jstg.json",
             "decode/DecodeUnderflow.jstg.json",
             "decode/DecodeWord.jstg.json",
-            "decode/DecodeWordLit0.jstg.json"})
+            "decode/DecodeWordLit0.jstg.json",
+            "failclosed/FMultiVoid.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

@@ -3176,6 +3176,45 @@ This commit also carries the Makefile leaves (`rts-contents-check`,
 `rts-startup-check`, `rts-threadid-check` from earlier units) and
 the goal evidence log appends, all coordinator-owned.
 
+## Evidence 2026-10-14 (S6X void-arity Option A green; no criteria change)
+
+Decision (coordinator, on the read-only void-arity planner report
+`/tmp/voidarity-plan.txt`, 8931B): adopt narrow S3-partial Option A
+for the `$wunpackStackFrameTo` surface — extend the S6 opt-in in
+`genericApply` from exact `[REF, VOID]` to `[REF×(1..k), VOID]`
+(k>=1, REF lanes only, exactly one trailing VOID). Precision
+correction from the report: the worker itself is never called from
+unknown/surplus position (its 3 calls are saturated known,
+admitted); the refusal fires on 12 unknown applications of lifted
+continuations *within* the body (`[R,R,V]` ×11, `[R,R,R,V]` ×1),
+refusing the binding as a whole. Option C (unreachable) is dead:
+the link log proves reachability from `Main.main`. Full S3 flip
+deferred (no WORD lanes on this surface; keeps `mvE`/mixed pins
+committed). The stale "ADR pending" refusal string is kept
+byte-identical (pinned needles; no weakening); its staleness vs
+accepted ADR 0018 is noted here, not reworded.
+
+Emission: void frame deepest (void runs last), lane APPLY frames
+rightmost-first via shared `pushApplyFrame`, head `applyRef`
+immediate; exact `[R,V]` emits byte-identically. Tests:
+`FMultiVoid` fixture (m2/m3 positives + w1/v1/rvv/v2 kept
+negatives), 18 S6X rows (manifest + link + RUN legs that bottom
+the void at a Pap and record positional saturation order),
+s2b allowlist +1. Failing-first: pre-fix run refuses m2/m3 with
+the exact production message (log `/tmp/decode205/abi-s6x-ff3.log`).
+Post-fix: CompilerAbiCheck 1846 ok exit 0 (timeout 120, -Xmx1g,
+-Xverify:all); s2b 9 OK. Same-205 relink: compile exit 0 with
+ZERO `Stack.Decode` refusals (the `$wlookupIPE` import path in
+the same body resolves cleanly); link advances past
+`$wunpackStackFrameTo` to the next surface —
+`GHC.Internal.InfoProv.Types.$wlookupIPE` refused as `foreign
+operation lookupIPE` (IPE registry, held by design per the decode
+plan). The planner's step-4 9.14 differential is recorded
+open-but-unneeded: constructing the unknown `[R,R,V]` STG shape
+from Haskell source is open-ended, while the S6X run legs pin
+void-last + lane order directly against the RTS's own pinned
+apply/frame/void machinery.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

@@ -40,6 +40,7 @@ import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.MVar;
 import ghcjvm.rts.NativeSegment;
+import ghcjvm.rts.Pap;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Stm;
@@ -137,6 +138,7 @@ public final class CompilerAbiCheck {
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
+    s6ExtendedMultiRefVoid();
     s1VoidArityProofs();
     cs10FormalArityGate();
     emptyAltsTailLowering();
@@ -3106,6 +3108,141 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check("FC-6: token module present but not binding", false, t.toString());
     }
+  }
+
+  /**
+   * S6 extension (Hello void-arity surplus Option A): unknown applications
+   * with REF lanes plus exactly one trailing VOID — {@code [R,R,V]} and
+   * {@code [R,R,R,V]} — lower through the marker-only void frame under the
+   * lane APPLY frames (rightmost first) with the head {@code applyRef}
+   * immediate. Run legs bottom the void step at a Pap and record positional
+   * refs, pinning both void-last order and lane order. Every other mixed
+   * shape keeps its owned refusal.
+   */
+  private static void s6ExtendedMultiRefVoid() {
+    try {
+      Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FMultiVoid.jstg.json"), "fc-multivoid-");
+      String manifest =
+          new String(jarFiles.get("hs/main/FMultiVoid.link.json"), StandardCharsets.UTF_8);
+      for (String b : List.of("m2", "m3")) {
+        check("S6X: " + b + " migrates to admitted",
+            manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+            manifest);
+      }
+      Info m2 = new Linker(jarFiles).link("FMultiVoid", "m2", 3,
+          List.of("lifted", "lifted", "lifted"), List.of("lifted"));
+      check("S6X: m2 links", m2 != null, "");
+      Info m3 = new Linker(jarFiles).link("FMultiVoid", "m3", 4,
+          List.of("lifted", "lifted", "lifted", "lifted"), List.of("lifted"));
+      check("S6X: m3 links", m3 != null, "");
+      runM2Order(m2);
+      runM3Order(m3);
+      for (String b : List.of("w1", "v1", "rvv")) {
+        check("S6X: " + b + " keeps the void-arity refusal",
+            manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+                && manifest.contains("is not lowered (void arity, ADR pending)"),
+            manifest);
+      }
+      check("S6X: v2 keeps the all-void refusal",
+          manifest.contains("\"name\":\"v2\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
+              && manifest.contains("unknown apply passes only zero-width arguments"),
+          manifest);
+      checkLinkRefused(jarFiles, "FMultiVoid", "w1", 2, List.of("lifted", "word"),
+          List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: w1 link refused");
+      checkLinkRefused(jarFiles, "FMultiVoid", "v1", 2, List.of("lifted", "lifted"),
+          List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: v1 link refused");
+      checkLinkRefused(jarFiles, "FMultiVoid", "rvv", 2, List.of("lifted", "lifted"),
+          List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: rvv link refused");
+      checkLinkRefused(jarFiles, "FMultiVoid", "v2", 1, List.of("lifted"),
+          List.of("lifted"), "unknown apply passes only zero-width arguments",
+          "S6X: v2 link refused");
+    } catch (Throwable t) {
+      check("S6X: multi-ref void applications", false, t.toString());
+    }
+  }
+
+  /** Nullary bottom for the void step: answers 42, touches no lane. */
+  private static final class S6XK3 extends Code {
+    final int answer;
+    final Info self;
+    S6XK3(int answer) {
+      this.answer = answer;
+      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "s6x-k3", 0, 1, 1, 0, 0);
+    }
+    @Override public int run(int label, Fiber f) {
+      f.w[0] = answer;
+      return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
+
+  /** Records positional refs on saturation, then bottoms the void at a Pap. */
+  private static final class S6XK2 extends Code {
+    final Object[] seen;
+    final Info bottom;
+    final Info self;
+    S6XK2(int arity, Info bottom) {
+      this.seen = new Object[arity];
+      this.bottom = bottom;
+      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "s6x-k2", 0, arity, arity, 0, 0);
+    }
+    @Override public int run(int label, Fiber f) {
+      for (int i = 0; i < seen.length; i++) {
+        seen[i] = f.r[i];
+      }
+      f.r[0] = Pap.ofFunction(bottom);
+      return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
+
+  private static void runM2Order(Info m2) {
+    S6XK3 k3 = new S6XK3(42);
+    S6XK2 k2 = new S6XK2(2, k3.self);
+    Object a = new Object();
+    Object b = new Object();
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check("S6X: m2 reserve", false, f.faultMessage());
+      return;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = Pap.ofFunction(k2.self);
+    f.r[1] = a;
+    f.r[2] = b;
+    f.next = m2;
+    int status = Dispatcher.run(f);
+    check("S6X: m2 DONE", status == Abi.DONE,
+        "status=" + status + " fault=" + f.faultMessage());
+    check("S6X: m2 answers 42", f.w[0] == 42, "w0=" + f.w[0]);
+    check("S6X: m2 lane order", k2.seen[0] == a && k2.seen[1] == b, "misordered saturation");
+  }
+
+  private static void runM3Order(Info m3) {
+    S6XK3 k3 = new S6XK3(43);
+    S6XK2 k2 = new S6XK2(3, k3.self);
+    Object a = new Object();
+    Object b = new Object();
+    Object c = new Object();
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check("S6X: m3 reserve", false, f.faultMessage());
+      return;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = Pap.ofFunction(k2.self);
+    f.r[1] = a;
+    f.r[2] = b;
+    f.r[3] = c;
+    f.next = m3;
+    int status = Dispatcher.run(f);
+    check("S6X: m3 DONE", status == Abi.DONE,
+        "status=" + status + " fault=" + f.faultMessage());
+    check("S6X: m3 answers 43", f.w[0] == 43, "w0=" + f.w[0]);
+    check("S6X: m3 lane order", k2.seen[0] == a && k2.seen[1] == b && k2.seen[2] == c,
+        "misordered saturation");
   }
 
   private static void checkLinkRefused(Map<String, byte[]> jarFiles, String module, String name,

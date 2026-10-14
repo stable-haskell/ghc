@@ -1899,23 +1899,38 @@ final class Codegen {
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
     }
     if (passing.size() != args.size()) {
-      // S6 (ka6 collectExceptionAnnotation1): exact unknown REF+VOID —
-      // two actuals [nonzero ref, zero-width] — lowers through the
-      // marker-only void frame under Apply.applyRef: return frame first
-      // (tail no-op), reserve(0,1) + voidFrame, then applyRef of the ref
-      // actual; the void frame applies the void step to the result. The
+      // S6 (ka6 collectExceptionAnnotation1), extended (Hello void-arity
+      // surplus Option A): unknown [REF×(1..k), VOID] — one or more
+      // nonzero ref actuals plus exactly one trailing zero-width actual —
+      // lowers through the marker-only void frame under the lane APPLY
+      // frames: return frame first (tail no-op), reserve(0,1) + voidFrame
+      // deepest (the void step runs last), lane frames rightmost-first via
+      // the shared pushApplyFrame, then the head applyRef immediate. The
       // void frame sits below any REF frame Apply adds for a thunk and
-      // above the saved continuation. Formal-2 REF+VOID legitimately
-      // returns INT, so there is no immediate-result guard. Every other
-      // mixed shape (VOID+REF, WORD+VOID, extra/lone VOID) keeps the
+      // above the saved continuation. The exact [REF, VOID] pair emits
+      // byte-identically to before (no lane frames). Every other mixed
+      // shape (VOID-first/middle, WORD lanes, extra/lone VOID) keeps the
       // owned refusal, as do known-local oversaturation (never routed
       // here) and the default pushApplyFrames path.
-      if (args.size() == 2 && target.ref()
-          && !zeroWidthArg(args.get(0), m) && zeroWidthArg(args.get(1), m)) {
+      if (target.ref() && args.size() >= 2 && zeroWidthArg(args.get(args.size() - 1), m)) {
         // Width first (S4 order): a zero-width local takes no slot, so
-        // argVal must only run on the proven nonzero first actual.
-        Val first = argVal(args.get(0), m);
-        if (first.ref()) {
+        // argVal runs only on width-proven leading actuals, each of which
+        // must also be a ref lane (WORD lanes stay refused).
+        List<Val> lanes = new ArrayList<>(args.size() - 1);
+        boolean lanesOk = true;
+        for (int i = 0; i < args.size() - 1 && lanesOk; i++) {
+          if (zeroWidthArg(args.get(i), m)) {
+            lanesOk = false;
+          } else {
+            Val v = argVal(args.get(i), m);
+            if (v.ref()) {
+              lanes.add(v);
+            } else {
+              lanesOk = false;
+            }
+          }
+        }
+        if (lanesOk && !lanes.isEmpty()) {
           pushReturnFrameIfNeeded(k, m);
           CodeBuilder cb = m.cb;
           cb.aload(1);
@@ -1931,9 +1946,12 @@ final class Codegen {
           cb.aload(1);
           cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
           cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+          for (int i = lanes.size() - 1; i >= 1; i--) {
+            pushApplyFrame(lanes.get(i), m);
+          }
           cb.aload(1);
           load(target, cb);
-          load(first, cb);
+          load(lanes.get(0), cb);
           cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
           cb.ireturn();
           return;
