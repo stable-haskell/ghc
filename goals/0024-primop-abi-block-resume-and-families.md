@@ -3294,6 +3294,24 @@ wired-unproven until sandboxed acceptance. Artifact naming
 verified from runner ({case_dir}/*.program.jar +
 *.native.out resolved in passing runs).
 
+D5 two-name NAND ADOPTED (contract /tmp/ROOT-NAND-TWO-NEXT-CONTRACT.md
+SHA224ab467; source prep only, not qualification): ONLY
+fetchNandWordAddr# (3|2 [ADDR,WORD,VOID]->[VOID,WORD], w[0]) and
+fetchNandIntArray# (4|2 [UNLIFTED,INT,INT,VOID]->[VOID,INT],
+w[0]) as handler-owned non-parking resumable SC RMW. Frozen seam:
+AtomicNandOps.addr/array single strong CX per entry, 3W/1R
+RETURN_POINT (r[0] carrier, w[0] operand, w[1] index, w[2]
+witness), fail=YIELD+retain, success=RETURN old witness once, no
+contention FAULT/replay; emitter refuses entry; codegen_owned,
+no parks; existing casWord seams, SC row, reselect storage per
+attempt, never hold Pin/segment across YIELD. Luna implements
+NEW-only (AtomicNandOps/Resume/Check, NandFamily, nand.json,
+fixtures); coordinator owns Specs/registration/handler/Loader/
+inventory/Make/memory-order row at integration. Retained holds:
+narrow 8/16 CAS, other Addr/carrier ops, native-pointer interop,
+mixed native/Pin UNQUALIFIED, Goal0013 blocked. Sequencing: Hello
+IPE path first; NAND integration does not displace it.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
