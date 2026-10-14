@@ -3926,3 +3926,46 @@ owed. FMA memo correction pointer recorded above. NATIVE MEM180
 awaits the Muse Addr full-span freeze. STRUCT harness fixes +
 Root NAND2 remain queued. NO new launches before restart
 (operator freeze).
+
+MEM180-BYTEARRAY ADOPTED (Muse integration 081aea28): Root runtime
+257d0363 (Ops f4c32fab, Check 139a703a incl the 900266cd migration
+fix) + family 5861b52d (22 files, manifest-verified, familyID
+vecbytearray); reviews 7c6f77d6/c2722cfc/900266cd + seam memo
+2c75e692 carried. Shared VEC wiring: isRef VEC (F-VEC-REF-001),
+strict no-ENTER, vec feature, prim/alg-over-vector refusal, 180
+concrete Specs, Loader rows, deterministic template expansion
+(SG16-3 preserved), inventory 688->868 / rows 765->945.
+Evidence (temurin-25.0.3+9): RTS 1449, Emit 5920/1610/180
+registered (was exit1), reg narrow partial, native-scalar legs
+pass, check_primops/baseline 14/s2b 9/compiler-test green.
+vecbytearray.json canonical reformat e93ea55a (whitespace-only).
+Hello has no vec reps: relink frontier unchanged. Open toolchain
+blocker: febuild-O0/O1 fail, pinned GHC 9.14 AArch64 backend
+panics (Invalid Reg W128) on all three worker modules; -fno-code
+yields no JSTG. Downstream diffs skip. Operator call.
+MEM-NATIVE-SPAN-001 Addr freeze also landed (066f36a9,
+NativeSpanCheck 22/22). ByteArray span freeze confirmed already
+committed (6ab16bcd); no duplicate landed.
+FIX BATCH VERIFIED (coordinator re-runs): FFI-A IconvCheck 131/0
++ PosixFdCheck 97/0 (lane ...-bee7; IconvOps 7512b847, Check
+5966eeac, FdCheck 4cd08a9f; A4 Ops/Table identical); FFI-B
+posix-term 111/0 file-redirect (lane ...-da0c; Ops 1c33133c,
+Check 617d4fbb; x86_64 runtime + piped-stdout instability stay
+open per lane notes); ARITH VecArithCheck 837 + Format selftest
+76 (lane ...-eee4; heavy GHC/febuild/diffs coordinator-owned,
+not run). KillThread blocking correction verified (lane1 tree;
+Ops 071552c4, Check 419e5a3a; 108 cases incl distinct-owner
+ack/masked/dead-target legs; never-parks narrowed to
+dead/self/sync-inline). Native-MEM180 harness correction
+verified (EmitCheck 605d726c only; 997/refusals/RTS1422 green,
+registered red by design). A4 kernel-ordering discrimination
+follow-up dispatched (bee7 tree; must fail old-Ops+new-Table,
+pass new-Ops+new-Table).
+GATE NOTES: spec_gen.check was red at HEAD (ThreadId# SG16-5);
+mapped ThreadId#->UNLIFTED per live Thread2 Specs. Baseline
+mutant arms made stale-proof (dynamic unclaimed pick; the
+Int8QuotRemOp assumption died at fcfa3643). Full discover still
+carries pre-existing/environmental reds (exec status-3 via
+frontend symlink/nix denial, stale admission-message
+expectations, jsonschema/JAVA_HOME env) proven unrelated (VEC
+appears in no other path; wiring diffs additive).
