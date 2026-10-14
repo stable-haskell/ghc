@@ -225,6 +225,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 1);
+      refuseIfLiftedIntersect("writeInt8", i, 1);
       store8Locked(i, v);
     }
   }
@@ -243,6 +244,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 2);
+      refuseIfLiftedIntersect("writeInt16", i, 2);
       if (usePinViewLocked()) {
         pin.nativeView.putShort(i, v);
         return;
@@ -265,6 +267,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 4);
+      refuseIfLiftedIntersect("writeInt32", i, 4);
       if (usePinViewLocked()) {
         pin.nativeView.putInt(i, v);
         return;
@@ -287,6 +290,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 8);
+      refuseIfLiftedIntersect("writeInt64", i, 8);
       if (usePinViewLocked()) {
         pin.nativeView.putLong(i, v);
         return;
@@ -309,6 +313,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 4);
+      refuseIfLiftedIntersect("writeFloat", i, 4);
       if (usePinViewLocked()) {
         pin.nativeView.putFloat(i, v);
         return;
@@ -331,6 +336,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 8);
+      refuseIfLiftedIntersect("writeDouble", i, 8);
       if (usePinViewLocked()) {
         pin.nativeView.putDouble(i, v);
         return;
@@ -356,6 +362,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 4);
+      refuseIfLiftedIntersect("writeInt32", i, 4);
       if (usePinViewLocked()) {
         pin.nativeView.duplicate().order(order).putInt(i, v);
         return;
@@ -382,6 +389,7 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 8);
+      refuseIfLiftedIntersect("writeInt64", i, 8);
       if (usePinViewLocked()) {
         pin.nativeView.duplicate().order(order).putLong(i, v);
         return;
@@ -413,6 +421,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("atomicWriteWord", i, 8);
       VH_I64_ATOMIC.setVolatile(selectAtomicLocked(), (long) i, v);
     }
   }
@@ -426,6 +435,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("casWord", i, 8);
       return (long)
           VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
     }
@@ -437,6 +447,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 4);
       align(i, 4);
+      refuseIfLiftedIntersect("casInt32", i, 4);
       return (int)
           VH_I32_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
     }
@@ -448,6 +459,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("casInt64", i, 8);
       return (long)
           VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
     }
@@ -459,6 +471,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("fetchAddWord", i, 8);
       return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, operand);
     }
   }
@@ -472,6 +485,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("fetchSubWord", i, 8);
       return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, -operand);
     }
   }
@@ -482,6 +496,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("fetchAndWord", i, 8);
       return (long) VH_I64_ATOMIC.getAndBitwiseAnd(selectAtomicLocked(), (long) i, operand);
     }
   }
@@ -492,6 +507,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("fetchOrWord", i, 8);
       return (long) VH_I64_ATOMIC.getAndBitwiseOr(selectAtomicLocked(), (long) i, operand);
     }
   }
@@ -502,6 +518,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
+      refuseIfLiftedIntersect("fetchXorWord", i, 8);
       return (long) VH_I64_ATOMIC.getAndBitwiseXor(selectAtomicLocked(), (long) i, operand);
     }
   }
@@ -518,6 +535,7 @@ public final class ByteArray {
 
   private void shrinkLocked(int newLogical) {
     mutate();
+    refuseIfLiftedCells("shrinkByteArray#");
     if (newLogical < 0 || newLogical > logical.value) {
       throw new IndexOutOfBoundsException(
           "shrink " + newLogical + " of " + logical.value);
@@ -544,6 +562,7 @@ public final class ByteArray {
 
   private ByteArray resizeLocked(int newLogical) {
     mutate();
+    refuseIfLiftedCells("resizeMutableByteArray#");
     if (newLogical < 0) {
       throw new IndexOutOfBoundsException("resize " + newLogical);
     }
@@ -579,6 +598,7 @@ public final class ByteArray {
       if (len < 0 || offset > logical.value - len) {
         throw new IndexOutOfBoundsException("set " + offset + "+" + len);
       }
+      refuseIfLiftedIntersect("setByteArray#", offset, len);
       if (usePinViewLocked()) {
         for (int i = 0; i < len; i++) {
           pin.nativeView.put(offset + i, value);
@@ -607,6 +627,7 @@ public final class ByteArray {
         src.checkCopyRange(srcOff, n);
         dst.mutate();
         dst.checkCopyRange(dstOff, n);
+        src.refuseIfLiftedCells("copyByteArray#");
         if (n == 0) {
           return;
         }
@@ -623,6 +644,7 @@ public final class ByteArray {
     byte[] snap;
     synchronized (src.pin) {
       src.checkCopyRange(srcOff, n);
+      src.refuseIfLiftedCells("copyByteArray#");
       snap = new byte[n];
       for (int i = 0; i < n; i++) {
         snap[i] = src.load8Locked(srcOff + i);
@@ -631,6 +653,7 @@ public final class ByteArray {
     synchronized (dst.pin) {
       dst.mutate();
       dst.checkCopyRange(dstOff, n);
+      dst.refuseIfLiftedCells("copyByteArray#");
       for (int i = 0; i < n; i++) {
         dst.store8Locked(dstOff + i, snap[i]);
       }
@@ -703,6 +726,7 @@ public final class ByteArray {
 
   public ByteArray freezeCopy() {
     synchronized (pin) {
+      refuseIfLiftedCells("cloneByteArray#");
       int len = logical.value;
       ByteArray out = new ByteArray(len);
       if (len > 0) {
@@ -964,6 +988,54 @@ public final class ByteArray {
   private void mutate() {
     if (frozen) {
       throw new IllegalStateException("frozen");
+    }
+  }
+
+  /**
+   * F-STAB: the pinned owner's lifted table, or null when unpinned or no
+   * table installed. Requires the Pin monitor. Unpinned storage carries no
+   * cells (cells live only on pinned segments), so heap-only arrays pass
+   * every lifted guard trivially.
+   */
+  private NativeSegment.StablePtrCellTable liftedLocked() {
+    NativeSegment owner = pin.nativeOwner;
+    return owner == null ? null : owner.liftedCells();
+  }
+
+  /**
+   * F-STAB: refuse restructuring storage that carries lifted cells
+   * (fail-closed; never silently release semantic roots or drop
+   * GHC-visible words). Requires the Pin monitor.
+   */
+  private void refuseIfLiftedCells(String op) {
+    NativeSegment.StablePtrCellTable t = liftedLocked();
+    if (t != null && !t.cells().isEmpty()) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " over a ByteArray with registered lifted cells");
+    }
+  }
+
+  /**
+   * F-STAB: refuse a byte write whose range intersects a registered lifted
+   * cell (the cell's bytes are non-authoritative, so an overlapping write
+   * would leave a ghost carrier where GHC observes the new bytes).
+   * Requires the Pin monitor. Empty ranges touch nothing and pass; a null
+   * or empty table is one volatile read on the fast path.
+   */
+  private void refuseIfLiftedIntersect(String op, int offset, int len) {
+    if (len <= 0) {
+      return;
+    }
+    NativeSegment.StablePtrCellTable t = liftedLocked();
+    if (t == null || t.cells().isEmpty()) {
+      return;
+    }
+    long end = (long) offset + (long) len;
+    for (long at : t.cells().keySet()) {
+      if (at < end && (long) offset < at + 8) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " range intersects a registered lifted cell at " + at);
+      }
     }
   }
 

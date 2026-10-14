@@ -446,12 +446,28 @@ public final class Addr {
       throw new IllegalStateException("REFUSED: installPointerCells with null cells");
     }
     long srcSize = source.byteSize();
+    NativeSegment.StablePtrCellTable lifted = source.liftedCells();
     Map<Long, NativeSegment.PointerCell> built = new LinkedHashMap<>();
     for (Map.Entry<Long, PointerTarget> entry : cells.entrySet()) {
       Long cellOff = entry.getKey();
       if (cellOff == null || cellOff < 0 || cellOff > srcSize - 8) {
         throw new IndexOutOfBoundsException(
             "installPointerCells source cell out of span: " + cellOff);
+      }
+      // F-STAB install-time disjointness: an F-A2 cell must not overlap
+      // any lifted cell's full 8-byte range (one memory cell holds one
+      // value; overlapping tables would disagree silently). The lifted
+      // installer mirrors this guard in the other direction.
+      if (lifted != null) {
+        for (long other : lifted.cells().keySet()) {
+          if (cellOff < other + 8 && other < cellOff + 8) {
+            throw new IllegalStateException(
+                "REFUSED: installPointerCells F-A2 cell at "
+                    + cellOff
+                    + " overlaps a lifted StablePtr cell at "
+                    + other);
+          }
+        }
       }
       PointerTarget target = entry.getValue();
       if (target == null || target.owner() == null || target.owner().isClosed()) {
@@ -506,6 +522,16 @@ public final class Addr {
     long size = src.byteSize();
     if (at < 0 || at > size - 8) {
       throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
+    }
+    // F-STAB cross-kind guard BEFORE the zero rule: a lifted cell owns
+    // this offset's meaning (its bytes are non-authoritative and may be
+    // zero), so an Addr-typed load here refuses instead of returning null
+    // or consulting the F-A2 table. Separate tables alone do not refuse;
+    // this explicit kind check does.
+    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
+    if (lifted != null && lifted.cells().containsKey(at)) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# over a lifted StablePtr cell at " + at);
     }
     // Acquire the published table BEFORE the raw load on every path: the
     // volatile read synchronizes-with the install's release, so the load

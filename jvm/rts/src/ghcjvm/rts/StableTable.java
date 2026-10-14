@@ -104,6 +104,20 @@ public final class StableTable {
   }
 
   /**
+   * Non-throwing ownership + identity + liveness probe for F-STAB load-time
+   * stale refusal: true only when {@code carrier} is the still-registered
+   * carrier for its id. Lifted loads check this first and refuse with cell
+   * context instead of surfacing a bare deRef failure later. A null
+   * carrier (never installed by the trusted installer) reads as absent.
+   */
+  boolean contains(StablePtr carrier) {
+    if (carrier == null) {
+      return false;
+    }
+    return ptrs.get(carrier.id) == carrier;
+  }
+
+  /**
    * GC-trace accessor (Goal 0024 weak family, U-STABLE-ENUM). Copy of
    * the live stable pointers (freed ids are already removed from the
    * map). Weakly consistent; safe at a GC safe point. Stable names

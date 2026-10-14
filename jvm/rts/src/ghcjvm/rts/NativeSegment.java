@@ -104,6 +104,35 @@ public final class NativeSegment implements AutoCloseable {
     pointerCells = table;
   }
 
+  /** One immutable registered lifted cell: the stored StablePtr carrier. */
+  static record StablePtrCell(StableTable.StablePtr carrier) {}
+
+  /** Immutable completed lifted table for one source owner, keyed by cell byte offset. */
+  static record StablePtrCellTable(Map<Long, StablePtrCell> cells) {}
+
+  /**
+   * F-STAB source-owner-scoped immutable lifted-cell table (null when none
+   * installed). Separate from {@link #pointerCells} (Option B): the F-A2
+   * table stays storage-only while this table's cell-to-carrier edges are
+   * classified SEMANTIC-ROOT (Goal 0027 reachability enumerates them).
+   * Same publication discipline: the trusted producer release-publishes a
+   * completed immutable table, and lifted loads acquire it before
+   * observing. Cross-kind reads refuse structurally (each load consults
+   * only its own table). No static registry: dropping the source releases
+   * the cell retention.
+   */
+  private volatile StablePtrCellTable liftedCells;
+
+  /** Acquire the published lifted table (null when none installed). */
+  StablePtrCellTable liftedCells() {
+    return liftedCells;
+  }
+
+  /** Release-publish a completed immutable lifted table for this source owner. */
+  void setLiftedCells(StablePtrCellTable table) {
+    liftedCells = table;
+  }
+
   public MemorySegment segment() {
     requireOpen();
     return segment;
