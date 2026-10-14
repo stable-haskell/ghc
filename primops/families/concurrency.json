@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "YieldOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "concurrency",
+  "java_class": "ConcurrencyFamily",
+  "schema_version": 1
+}

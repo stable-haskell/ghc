@@ -818,6 +818,8 @@ public final class Primops {
     registerOffAddr32ByteFamily();
     // OFFADDR16 twelve 16-bit lanes (Goal 0024 Root16): ordinary emitters.
     registerOffAddr16Family();
+    // CONCURRENCY yield# (Goal 0024): handler-owned emission.
+    registerConcurrencyFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2193,5 +2195,16 @@ public final class Primops {
     SPECS.put("indexWord8OffAddrAsWord16#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD16),
         need(e, "indexWord8OffAddrAsWord16#")));
+  }
+
+  /**
+   * CONCURRENCY yield# (Goal 0024): State# only, both lanes zero-width.
+   * Codegen-owned {@code ConcurrencyFamily} handler; the Spec emitter
+   * refuses (DelayFamily precedent). Not a control effect.
+   */
+  private static void registerConcurrencyFamily() {
+    Map<String, Emitter> e = new ConcurrencyFamily().emitters();
+    SPECS.put("yield#", new Spec(1, 1,
+        List.of(Rep.VOID), List.of(Rep.VOID), need(e, "yield#")));
   }
 }

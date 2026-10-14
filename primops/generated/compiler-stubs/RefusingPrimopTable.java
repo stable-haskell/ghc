@@ -132,7 +132,6 @@ public final class RefusingPrimopTable {
     m.put("ForkOp", new Row("ForkOp", "fork#", new String[] {"(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("ForkOnOp", new Row("ForkOnOp", "forkOn#", new String[] {"Int#", "(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("KillThreadOp", new Row("KillThreadOp", "killThread#", new String[] {"ThreadId#", "a", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
-    m.put("YieldOp", new Row("YieldOp", "yield#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("MyThreadIdOp", new Row("MyThreadIdOp", "myThreadId#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("LabelThreadOp", new Row("LabelThreadOp", "labelThread#", new String[] {"ThreadId#", "ByteArray#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("IsCurrentThreadBoundOp", new Row("IsCurrentThreadBoundOp", "isCurrentThreadBound#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "ReadWriteEffect", false));

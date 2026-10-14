@@ -600,3 +600,4 @@ xorI#	2	1
 xorWord16#	2	1
 xorWord32#	2	1
 xorWord8#	2	1
+yield#	1	1

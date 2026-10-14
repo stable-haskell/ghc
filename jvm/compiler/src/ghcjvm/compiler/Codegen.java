@@ -2130,6 +2130,7 @@ final class Codegen {
         new ByteArrayFamily(),
         new CcsFamily(),
         new CharFamily(),
+        new ConcurrencyFamily(),
         new DelayFamily(),
         new DoubleFamily(),
         new ExceptionFamily(),

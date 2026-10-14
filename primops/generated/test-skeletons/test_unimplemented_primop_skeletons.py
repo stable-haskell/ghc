@@ -109,7 +109,6 @@ UNIMPLEMENTED = [
     "fork#",
     "forkOn#",
     "killThread#",
-    "yield#",
     "myThreadId#",
     "labelThread#",
     "isCurrentThreadBound#",
@@ -180,7 +179,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 163)
+        self.assertEqual(len(UNIMPLEMENTED), 162)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -761,12 +760,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_killThread_(self) -> None:
         self.fail(
             'primop killThread# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_yield_(self) -> None:
-        self.fail(
-            'primop yield# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

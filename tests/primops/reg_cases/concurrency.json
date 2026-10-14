@@ -1,0 +1,84 @@
+{
+  "evidence": "yield# T0 slice 602->603: ConcurrencyCheck family 29 + registered 12 green; entry corpus 4 arms (N=0/1/2/7) JVM O0==O1==native f35aa032 4/4 with yield-aware driver resume loop; 1/1 survival both levels. Coordinator Spec registration + Codegen handler-table entry + paired entry + --haskell driver + s2b exclusion + SG37 tail/nontail coverage docs (1-arg void form; zero-param entries refused). Worker Positive runs natively O0==O1 83c02ac2 (1000 trips). OUTROOT /tmp/yld-diff-own. jstg2 via provisioned jsonschema-4.26.0 closure; sandbox-exec owed suite-wide.",
+  "families": [
+    "concurrency"
+  ],
+  "id": "concurrency",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.ConcurrencyCheck",
+      "expect_stdout_has": "concurrency-checks 29",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.ConcurrencyCheck",
+      "expect_stdout_has": "concurrency-registered 12",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "YieldNativeMain.hs",
+      "name": "native-concurrency",
+      "sources": [
+        "{fixtures}/concurrency/YieldEntry.hs",
+        "{fixtures}/concurrency/YieldNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "YieldEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/concurrency/YieldEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "YieldEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/concurrency/YieldEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.ConcurrencyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-concurrency",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.ConcurrencyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-concurrency",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "Concurrency yield# handler: T0 slice, 4-arm resume differential"
+}

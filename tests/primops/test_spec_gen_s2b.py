@@ -551,6 +551,56 @@ def generate_delay_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-concurrency: yield# tail / non-tail docs (coverage-only, never golden).
+# ---------------------------------------------------------------------------
+
+def generate_concurrency_coverage(outdir: Path) -> list[str]:
+    """Write the two yield# coverage docs (tail + non-tail) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. yield# has no non-void lanes (1 void arg, 1
+    void result), so the tail doc is a minimal single-closure module
+    with void type reps, and the non-tail doc scrutinizes the op under
+    a multi-arity-0 case with one binderless default alt (PR-3: zero
+    binders match zero result slots). Mirrors generate_delay_coverage.
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    mod = "S2bYieldT"
+    d = _gen_base_doc(mod, skeleton)
+    # yield# takes exactly one (void State#) actual, unlike delay#'s two.
+    # The entry keeps one dummy int param: zero-param top-level closures
+    # are refused as function values/CAFs.
+    op = _gen_op("yield#", [None], {}, [])
+    d["bindings"] = [_gen_entry(mod, [("us", "int")], op, [])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    mod = "S2bYieldNT"
+    d = _gen_base_doc(mod, skeleton)
+    op = {"args": [_void_var()],
+          "e": "op", "op": {"k": "primop", "name": "yield#"},
+          "result_reps": []}
+    plus = {"args": [{"var": {"entity": "binding", "name": "n", "ns": "v",
+                              "ord": 0}},
+                     {"lit": {"l": "number", "type": "int", "value": "100"}}],
+            "e": "op", "op": {"k": "primop", "name": "+#"},
+            "result_reps": ["int"]}
+    body = {"alt_type": {"arity": 0, "t": "multi"},
+            "alts": [{"binders": [], "con": {"c": "default"}, "rhs": plus}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": []},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(mod, [("n", "int")],
+                                body, ["int"])]
+    _write_doc(outdir / f"{mod}.jstg.json", d)
+    names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Coverage-CCS: clearCCS tail / non-tail docs (coverage-only, never golden).
 # ---------------------------------------------------------------------------
 
@@ -1053,7 +1103,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # emit/verify/run (155 family + 13 registered) + spec gate, +
         # twelve Goal-0024 OFFADDR16 names via OffAddr16Check direct
         # emit/verify/run (90 family + registered/Admission) + spec
-        # gate).
+        # gate, + one Goal-0024 CONCURRENCY name (yield#) via
+        # ConcurrencyCheck direct emit/verify/run (29 family + 12
+        # registered) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1183,7 +1235,8 @@ class SpecGenS2bTests(unittest.TestCase):
                             "indexWord8OffAddrAsInt16#",
                             "readWord8OffAddrAsWord16#",
                             "writeWord8OffAddrAsWord16#",
-                            "indexWord8OffAddrAsWord16#"})
+                            "indexWord8OffAddrAsWord16#"}
+                         | {"yield#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1303,6 +1356,9 @@ class SpecGenS2bTests(unittest.TestCase):
         self.assertEqual(
             generate_delay_coverage(both),
             ["S2bDelayNT.jstg.json", "S2bDelayT.jstg.json"])
+        self.assertEqual(
+            generate_concurrency_coverage(both),
+            ["S2bYieldNT.jstg.json", "S2bYieldT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")
