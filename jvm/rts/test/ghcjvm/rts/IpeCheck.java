@@ -4,6 +4,8 @@ package ghcjvm.rts;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Focused IPE registry + materialization + lookup checks (Goal 0024,
@@ -457,6 +459,57 @@ public final class IpeCheck {
     }
   }
 
+  /**
+   * IPE-D1: a hit must not invalidate unrelated pointer cells on the
+   * owner. Two lookups into disjoint records on one owner keep both
+   * records loadable; same-record retarget still replaces; an
+   * unrelated manually installed cell outside both records survives.
+   */
+  private static void twoRecordIsolation() {
+    try (NativeSegment out = new NativeSegment(2 * IpeOps.ENT_BYTES)) {
+      Addr r0 = out.addr(0);
+      Addr r1 = out.addr(IpeOps.ENT_BYTES);
+      check("d1-first-hits", IpeOps.lookup(k1, r0));
+      byte[] before = snapBytes(out);
+      check("d1-second-hits", IpeOps.lookup(k2, r1));
+      byte[] after = snapBytes(out);
+      boolean intact = true;
+      for (int i = 0; i < IpeOps.ENT_BYTES; i++) {
+        intact &= before[i] == after[i];
+      }
+      check("d1-first-bytes-intact", intact);
+      String firstTable;
+      try {
+        Addr t1 = r0.readAddrOff(IpeOps.OFF_TABLE_NAME / 8);
+        firstTable = new String(cBytes(t1, 64), StandardCharsets.UTF_8);
+      } catch (Throwable t) {
+        firstTable = "THREW:" + t;
+      }
+      check("d1-first-cells-survive", K1_FIELDS[0].equals(firstTable));
+      Addr t2 = r1.readAddrOff(IpeOps.OFF_TABLE_NAME / 8);
+      check(
+          "d1-second-loads",
+          K2_FIELDS[0].equals(new String(cBytes(t2, 64), StandardCharsets.UTF_8)));
+    }
+    try (NativeSegment out = new NativeSegment(3 * IpeOps.ENT_BYTES)) {
+      NativeSegment keep = NativeSegment.readOnlyCString(new byte[] {'z', 0});
+      long keepOff = 2L * IpeOps.ENT_BYTES;
+      out.setLong(keepOff, keep.baseAddress());
+      Map<Long, Addr.PointerTarget> extra = new LinkedHashMap<>();
+      extra.put(keepOff, new Addr.PointerTarget(keep, 0));
+      Addr.installPointerCells(out, extra);
+      check("d1-unrelated-hits", IpeOps.lookup(k1, out.addr(0)));
+      String keptStr;
+      try {
+        Addr kept = out.addr(0).readAddrOff(keepOff / 8);
+        keptStr = new String(cBytes(kept, 8), StandardCharsets.UTF_8);
+      } catch (Throwable t) {
+        keptStr = "THREW:" + t;
+      }
+      check("d1-unrelated-survives", "z".equals(keptStr));
+    }
+  }
+
   private static void run() throws Throwable {
     descriptorShape();
     storageOnlyShape();
@@ -464,6 +517,7 @@ public final class IpeCheck {
     missLegs();
     publishLegs();
     hitLegs();
+    twoRecordIsolation();
     hitNegatives();
     System.out.println("ipe-checks " + checks);
   }

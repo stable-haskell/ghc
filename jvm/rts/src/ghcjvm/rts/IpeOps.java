@@ -144,7 +144,30 @@ public final class IpeOps {
     // Cell install strictly AFTER the word writes (F-A2 release edge). The
     // info cell at offset 0 is deliberately never registered: loading it
     // faults closed instead of forging a key address.
+    //
+    // IPE-D1: installPointerCells replaces the owner's WHOLE table, so a
+    // bare seven-cell install would delete unrelated registrations on a
+    // shared owner. Carry every prior cell whose FULL 8-byte range does
+    // not overlap this record [base, end); overlapping cells (including
+    // any prior info-word registration) are replaced, never merged.
+    // Carried cells keep their targets; a carried cell whose target has
+    // since closed is dropped (it refuses at load either way, and
+    // carrying it would fail this unrelated lookup at install).
     Map<Long, Addr.PointerTarget> cells = new LinkedHashMap<>();
+    NativeSegment.PointerCellTable prior = out.pointerCells();
+    if (prior != null) {
+      for (Map.Entry<Long, NativeSegment.PointerCell> kept : prior.cells().entrySet()) {
+        long at = kept.getKey();
+        NativeSegment.PointerCell cell = kept.getValue();
+        if (cell.target() == null || cell.target().isClosed()) {
+          continue;
+        }
+        // Full-range disjointness; at+8 cannot overflow (at <= size-8).
+        if (at + 8 <= base || at >= end) {
+          cells.put(at, new Addr.PointerTarget(cell.target(), cell.targetOffset()));
+        }
+      }
+    }
     cells.put(base + OFF_TABLE_NAME, new Addr.PointerTarget(tableName, 0));
     cells.put(base + OFF_TY_DESC, new Addr.PointerTarget(tyDesc, 0));
     cells.put(base + OFF_LABEL, new Addr.PointerTarget(label, 0));
