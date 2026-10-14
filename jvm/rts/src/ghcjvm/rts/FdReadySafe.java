@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.Objects;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.LockSupport;
@@ -77,14 +78,31 @@ import java.util.concurrent.locks.LockSupport;
  * probes.
  *
  * <h2>Deferred async delivery</h2>
- * <p>No Haskell-side suspension is involved: the call performs no park and
- * keeps no continuation, and the worker observes, binds, and delivers no
+ * <p>No Haskell-side suspension is involved: the call parks only the carrier
+ * and keeps no continuation, and the worker observes, binds, and delivers no
  * {@link Fiber} state. Asynchronous delivery ({@code throwTo}, masking,
  * black-hole update) is scheduler business at the next safe point after
  * return, never on the poll lane. Consequence: the inline row's
  * EINTR-on-caller-flag leg does not fire through this helper — a set caller
  * flag yields a normal {@code 1}/{@code 0} answer with the flag still set and
  * errno preserved. The flag is opaque data here, never consumed or reported.
+ *
+ * <h2>Split submit/take and carrier parking</h2>
+ * <p>{@link #submitPoll} enqueues without waiting and returns a {@link
+ * PollHandle}; {@link #tryTake} polls without waiting (null until complete)
+ * and {@link #awaitPermit} parks the caller until the permit arrives. {@link
+ * #call} is {@code awaitPermit(submitPoll(...))}.
+ * <p>Carrier parking is <em>not</em> Haskell suspension: {@link #awaitPermit}
+ * (and hence {@link #call} and {@link #ready}) parks the calling carrier
+ * thread, holds no Haskell continuation, yields no capability, and runs no
+ * scheduler. A future fiber-suspension seam must suspend through the
+ * scheduler and re-poll with {@link #tryTake}; it must never treat parking
+ * the carrier as suspending the fiber.
+ * <p>Submit closes the death window with a post-enqueue recheck: if the lane
+ * died between the pre-check and the enqueue, the submitter removes its own
+ * task when still queued and fails loudly; when already taken, the task was
+ * released with the death error and the take observes it. No submitter hangs
+ * on a dead lane.
  */
 public final class FdReadySafe {
   private FdReadySafe() {}
@@ -97,8 +115,103 @@ public final class FdReadySafe {
   public record Outcome(long answer, int errno) {}
 
   /**
+   * Opaque handle for one split poll submitted with {@link #submitPoll}.
+   *
+   * <p>Single-shot: after {@link #tryTake} returns non-null or {@link
+   * #awaitPermit} returns or throws, the handle is consumed and must not be
+   * reused. Null takes (incomplete) may be retried freely. Handles are owned
+   * by their submitter until taken; sharing a handle across threads needs
+   * external coordination.
+   */
+  public static final class PollHandle {
+    private final PollTask task;
+
+    /** Package-visible for deterministic tests; production uses {@link FdReadySafe#submitPoll}. */
+    PollHandle(PollTask task) {
+      this.task = task;
+    }
+  }
+
+  /**
+   * Enqueue one scalar poll without waiting.
+   *
+   * <p>Non-blocking: never parks. The returned handle completes when the lane
+   * worker releases its permit; poll it with {@link #tryTake} or wait with
+   * {@link #awaitPermit}. A post-enqueue recheck closes the submit-vs-death
+   * window: a death landing between the pre-check and the enqueue removes the
+   * task when still queued (throwing below) or leaves an already-released
+   * task whose take observes the death error. No submitter hangs.
+   *
+   * @param fd file descriptor; only 0, 1 and 2 are this row
+   * @param write nonzero to poll for writing, zero to poll for reading
+   * @param msecs wait budget; 0 polls once, negative waits until ready
+   * @param isSock ignored (the POSIX C branch ignores it too)
+   * @return the handle for {@link #tryTake}/{@link #awaitPermit}
+   * @throws IllegalStateException("fdready worker died") when the lane is
+   *     dead at submit or a raced death removed the task
+   */
+  public static PollHandle submitPoll(long fd, long write, long msecs, long isSock) {
+    PollTask t = new PollTask(fd, write, msecs, isSock);
+    POLL_LANE.submitTask(t);
+    return new PollHandle(t);
+  }
+
+  /**
+   * Poll one handle without waiting.
+   *
+   * <p>Non-blocking: never parks. Returns the explicit outcome when the
+   * permit has arrived (throwing transferred faults loudly), else null; the
+   * caller retains the handle and may retry or {@link #awaitPermit}. Null
+   * takes preserve caller errno and the interrupt flag.
+   *
+   * @param h the handle from {@link #submitPoll}
+   * @return the outcome when complete, else null
+   * @throws IllegalStateException with the inline row's {@code REFUSED}
+   *     message or {@code fdready worker died} when the task failed
+   */
+  public static Outcome tryTake(PollHandle h) {
+    Objects.requireNonNull(h, "poll handle");
+    PollTask t = h.task;
+    if (!t.gate.tryAcquire()) {
+      return null;
+    }
+    return outcomeOf(t);
+  }
+
+  /**
+   * Wait parked for one handle's permit, then take its outcome.
+   *
+   * <p>Carrier parking is <em>not</em> Haskell suspension: this parks the
+   * calling carrier thread (uninterruptibly, never spinning), holds no
+   * Haskell continuation, yields no capability, and runs no scheduler. A
+   * future fiber-suspension seam must suspend through the scheduler and
+   * re-poll with {@link #tryTake}; it must never treat parking the carrier
+   * as suspending the fiber.
+   *
+   * @param h the handle from {@link #submitPoll}
+   * @return the answer and, on {@code -1} only, the transferred errno
+   * @throws IllegalStateException with the inline row's {@code REFUSED}
+   *     message or {@code fdready worker died} when the task failed
+   */
+  public static Outcome awaitPermit(PollHandle h) {
+    Objects.requireNonNull(h, "poll handle");
+    PollTask t = h.task;
+    t.gate.acquireUninterruptibly();
+    return outcomeOf(t);
+  }
+
+  /** Checked outcome: rethrow a task failure, else the answer plus errno on {@code -1} only. */
+  private static Outcome outcomeOf(PollTask t) {
+    checked(t);
+    return new Outcome(t.answer, t.answer == -1L ? t.errno : 0);
+  }
+
+  /**
    * One scalar poll through the private poll lane, without touching the
    * caller's errno cell.
+   *
+   * <p>Implemented on the split API ({@link #submitPoll} plus {@link
+   * #awaitPermit}); it parks the carrier, which is not Haskell suspension.
    *
    * @param fd file descriptor; only 0, 1 and 2 are this row
    * @param write nonzero to poll for writing, zero to poll for reading
@@ -109,10 +222,7 @@ public final class FdReadySafe {
    *     message when the cell is not this row
    */
   public static Outcome call(long fd, long write, long msecs, long isSock) {
-    PollTask t = new PollTask(fd, write, msecs, isSock);
-    POLL_LANE.submitAndAwait(t);
-    checked(t);
-    return new Outcome(t.answer, t.answer == -1L ? t.errno : 0);
+    return awaitPermit(submitPoll(fd, write, msecs, isSock));
   }
 
   /**
@@ -140,8 +250,8 @@ public final class FdReadySafe {
   /** The private poll lane: one FIFO plus one daemon worker. */
   private static final WorkerLane POLL_LANE = new WorkerLane("device-fdready-poll");
 
-  /** A lane's FIFO queue and its owning daemon worker. */
-  private static final class WorkerLane {
+  /** A lane's FIFO queue and its owning daemon worker. Package-visible for deterministic tests. */
+  static final class WorkerLane {
     /** Lock-free FIFO of pending tasks for this lane. */
     final ConcurrentLinkedQueue<PollTask> queue = new ConcurrentLinkedQueue<>();
 
@@ -155,6 +265,28 @@ public final class FdReadySafe {
     volatile Throwable death;
 
     WorkerLane(String name) {
+      this(name, true);
+    }
+
+    /**
+     * Test seam: with {@code startWorker} false the worker is an alive
+     * daemon that parks forever and never dequeues, so an injected death
+     * plus enqueue plus recheck is deterministic with no sleeps. Production
+     * always passes true.
+     */
+    WorkerLane(String name, boolean startWorker) {
+      if (!startWorker) {
+        Thread w = new Thread(() -> {
+          while (true) {
+            LockSupport.park();
+          }
+        }, name);
+        w.setDaemon(true);
+        w.setUncaughtExceptionHandler((t, e) -> workerDied(e));
+        w.start();
+        worker = w;
+        return;
+      }
       Thread w = new Thread(this::loop, name);
       w.setDaemon(true);
       w.setUncaughtExceptionHandler((t, e) -> workerDied(e));
@@ -187,23 +319,72 @@ public final class FdReadySafe {
       t.gate.release();
     }
 
-    /** Enqueue a task and wait parked (never spinning) for its permit. */
-    void submitAndAwait(PollTask t) {
+    /**
+     * Post-enqueue recheck closing the submit-vs-death window. When the lane
+     * died between the pre-check and the enqueue, remove the task when still
+     * queued and fail loudly; when already taken, the task was released with
+     * the death error and the take (or await) observes it. No path hangs.
+     *
+     * @throws IllegalStateException("fdready worker died") when the task was
+     *     still queued and removed
+     */
+    void recheckAfterEnqueue(PollTask t) {
+      if (death != null || !worker.isAlive()) {
+        if (queue.remove(t)) {
+          throw new IllegalStateException("fdready worker died");
+        }
+      }
+    }
+
+    /** Enqueue a task without waiting. */
+    void submitTask(PollTask t) {
+      submitTask(t, null);
+    }
+
+    /**
+     * Enqueue a task without waiting. The hook, when non-null, runs on the
+     * submitter between the pre-check and the enqueue; tests use it to inject
+     * a death and force the window deterministically with no sleeps.
+     */
+    void submitTask(PollTask t, Runnable betweenCheckAndEnqueue) {
       if (death != null || !worker.isAlive()) {
         throw new IllegalStateException("fdready worker died");
       }
       if (Thread.currentThread() == worker) {
         // Defensive: the worker never submits, but running inline avoids a
-        // self-deadlock if it ever does; the flag is still pristine here.
+        // self-deadlock if it ever does; the released permit marks the split
+        // handle done and the flag is still pristine here.
         try {
           t.runOnWorker();
         } catch (Throwable th) {
           t.error = th;
+        } finally {
+          t.gate.release();
         }
         return;
       }
+      if (betweenCheckAndEnqueue != null) {
+        betweenCheckAndEnqueue.run();
+      }
       queue.add(t);
       LockSupport.unpark(worker);
+      recheckAfterEnqueue(t);
+    }
+
+    /** Enqueue a task and wait parked (never spinning) for its permit. */
+    void submitAndAwait(PollTask t) {
+      submitAndAwait(t, null);
+    }
+
+    /**
+     * Enqueue a task and wait parked (never spinning) for its permit. The
+     * hook, when non-null, runs between the pre-check and the enqueue (see
+     * {@link #submitTask(PollTask, Runnable)}). The post-enqueue recheck
+     * removes a still-queued task on a raced death; otherwise the await below
+     * takes the released task.
+     */
+    void submitAndAwait(PollTask t, Runnable betweenCheckAndEnqueue) {
+      submitTask(t, betweenCheckAndEnqueue);
       t.gate.acquireUninterruptibly();
     }
 
@@ -236,8 +417,8 @@ public final class FdReadySafe {
     }
   }
 
-  /** One scalar poll task: inputs from the caller, answer plus errno back. */
-  private static final class PollTask {
+  /** One scalar poll task: inputs from the caller, answer plus errno back. Package-visible for tests. */
+  static final class PollTask {
     /** Zero permits; the worker releases one after {@link #runOnWorker}. */
     final Semaphore gate = new Semaphore(0);
     /** A worker-side failure, including the inline row's REFUSED faults. */

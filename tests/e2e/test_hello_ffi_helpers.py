@@ -4,7 +4,8 @@
 Direct-java precedent (H1): each RTS helper ships a plain-main Check;
 this driver runs the three harnesses out-of-process with bounded
 timeouts and pins their exact verdicts. Counts measured at adoption
-(cc7ea055): FdRouteWaitCheck 32 ok, FdReadySafeCheck 20 ok,
+(4112e063; FdReadySafe refix 33): FdRouteWaitCheck 32 ok,
+FdReadySafeCheck 33 ok (20 base + death-race/split-API),
 LocaleIconvOwnerCheck "23 passed, 0 failed". No suspension,
 pending-probe, or call-site claim: sync carrier parking is not safe
 suspension; those seams stay owed integration prerequisites.
@@ -59,7 +60,7 @@ class HelloFfiHelpers(unittest.TestCase):
         r = run_check("FdReadySafeCheck", 120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
-        self.assertEqual(len([ln for ln in lines if ln.startswith("ok ")]), 20, r.stdout)
+        self.assertEqual(len([ln for ln in lines if ln.startswith("ok ")]), 33, r.stdout)
         self.assertFalse(any(ln.startswith("FAIL ") for ln in lines), r.stdout)
 
 
