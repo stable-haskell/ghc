@@ -5,6 +5,8 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Address profiles (Goal 0011 / W1.14). Native addresses wrap a segment offset;
@@ -48,6 +50,11 @@ public final class Addr {
   /** Aligned little-endian long handle: Addr word atomics (ADR 0022 D1 sibling). */
   private static final VarHandle VH_WORD_ATOMIC =
       ValueLayout.JAVA_LONG.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
+
+  // F-A2 pointer-cell tables live ON the source NativeSegment owner as a
+  // volatile immutable-table reference (see NativeSegment): per-owner
+  // release/acquire publication, no static registry, nothing here to root.
+  // Entries hold only target segments, offsets, and expected bits.
 
   public final Profile profile;
   public final long token; // pure identity or native offset
@@ -404,6 +411,137 @@ public final class Addr {
     require(Profile.NATIVE);
     requireOpenOwner();
     ((NativeSegment) owner).setLong(byteAddress(offset), value);
+  }
+
+  /**
+   * Trusted install-time pointer target: a native segment plus a byte
+   * offset. Only the trusted in-package RTS producer (and its checks) call
+   * {@link #installPointerCells}; there is no PURE/STATIC/StablePtr target
+   * form, and guest values cannot be named here.
+   */
+  static record PointerTarget(NativeSegment owner, long offset) {}
+
+  /**
+   * Trusted package-private install of one source owner's completed
+   * immutable pointer-cell table (F-A2). The producer writes all pointer
+   * words first, then release-publishes the table once onto the source
+   * owner; the load path acquires it (volatile read) before the raw load
+   * on every path, including the zero path. Source cells must be full
+   * 8-byte in-span cells; targets must be open native segments with
+   * offsets in {@code [0, size]} (end-exact offsets may be transported;
+   * byte dereference of one faults). Expected bits are derived here from
+   * the live target address — never supplied by the caller — so a later
+   * raw-word change refuses at load. A replacement table cannot retarget
+   * an already returned Addr (those retain their own owner independently).
+   * Concurrent unsynchronized raw-native mutation versus this table, close
+   * races, and ByteArray Pin/atomics interactions stay UNQUALIFIED (ADR
+   * 0022 D5 holds).
+   */
+  static void installPointerCells(NativeSegment source, Map<Long, PointerTarget> cells) {
+    if (source == null || source.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: installPointerCells on a closed or missing source owner");
+    }
+    if (cells == null) {
+      throw new IllegalStateException("REFUSED: installPointerCells with null cells");
+    }
+    long srcSize = source.byteSize();
+    Map<Long, NativeSegment.PointerCell> built = new LinkedHashMap<>();
+    for (Map.Entry<Long, PointerTarget> entry : cells.entrySet()) {
+      Long cellOff = entry.getKey();
+      if (cellOff == null || cellOff < 0 || cellOff > srcSize - 8) {
+        throw new IndexOutOfBoundsException(
+            "installPointerCells source cell out of span: " + cellOff);
+      }
+      PointerTarget target = entry.getValue();
+      if (target == null || target.owner() == null || target.owner().isClosed()) {
+        throw new IllegalStateException(
+            "REFUSED: installPointerCells with a closed or missing target owner");
+      }
+      long targetSize = target.owner().byteSize();
+      long targetOff = target.offset();
+      if (targetOff < 0 || targetOff > targetSize) {
+        throw new IndexOutOfBoundsException(
+            "installPointerCells target offset out of span: " + targetOff);
+      }
+      long bits;
+      try {
+        bits = Math.addExact(target.owner().baseAddress(), targetOff);
+      } catch (ArithmeticException e) {
+        throw new IllegalStateException(
+            "REFUSED: installPointerCells target address overflow");
+      }
+      built.put(cellOff, new NativeSegment.PointerCell(target.owner(), targetOff, bits));
+    }
+    NativeSegment.PointerCellTable table =
+        new NativeSegment.PointerCellTable(Map.copyOf(built));
+    source.setPointerCells(table);
+  }
+
+  /**
+   * Native {@code readAddrOffAddr#} at element {@code index} (F-A2 bounded
+   * bridge). NATIVE source required; checked signed {@code index*8} and
+   * token addition, then an explicit full-8-byte source-span check —
+   * negative indices are legal when the cell stays in span. The published
+   * table is acquired before the raw load on every path, including the
+   * zero path, so the load observes the registered words. Stored bytes
+   * are the actual absolute 64-bit native pointer word (LE unaligned load,
+   * reusing the existing primitive); no tag decoding and no low-bit
+   * clearing. Zero returns {@link #nullAddr()} after the span checks.
+   * Nonzero succeeds only for a trusted-registered cell whose loaded bits
+   * exactly equal the registered target address; unknown, changed,
+   * unregistered, or closed-target words refuse loudly. There is no
+   * address-range search, no same-owner assumption, and never an arbitrary
+   * {@code long} to {@code Addr} reinterpretation. The source owner
+   * retains registered targets while the table entry is live; the
+   * returned Addr retains its target independently, so dropping the
+   * source/record never invalidates it.
+   */
+  public Addr readAddrOff(long index) {
+    refuseIfStatic("readAddrOffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    long at = elementAddress(index, 8);
+    NativeSegment src = (NativeSegment) owner;
+    long size = src.byteSize();
+    if (at < 0 || at > size - 8) {
+      throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
+    }
+    // Acquire the published table BEFORE the raw load on every path: the
+    // volatile read synchronizes-with the install's release, so the load
+    // below observes the registered words. A stale pre-acquire zero must
+    // not bypass publication and return null.
+    NativeSegment.PointerCellTable table = src.pointerCells();
+    long bits = src.getLong(at);
+    if (bits == 0L) {
+      return nullAddr();
+    }
+    NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
+    if (cell == null) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
+    }
+    NativeSegment target = cell.target();
+    if (target.isClosed()) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
+    }
+    long targetSize = target.byteSize();
+    long targetOff = cell.targetOffset();
+    if (targetOff < 0 || targetOff > targetSize) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# target offset out of span: " + targetOff);
+    }
+    long current;
+    try {
+      current = Math.addExact(target.baseAddress(), targetOff);
+    } catch (ArithmeticException e) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
+    }
+    if (bits != cell.expectedBits() || bits != current) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# stale or unregistered pointer word at " + at);
+    }
+    return nativeAddr(target, targetOff);
   }
 
   /**

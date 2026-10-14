@@ -3254,6 +3254,16 @@ smoke + arena close/borrowed-storage in cycle tests). O1-sources
 setup-text finding STALE: bound O1 run wrote Entry+Slice (2 docs),
 identical to O0 — no fix needed.
 
+F-A2 runtime bridge COMMITTED (Addr.readAddrOff + owner-scoped
+volatile PointerCellTable + AddrPointerCheck 93/93 + RTS fixtures;
+fixture .hs int8ToInt# + JVM-refusal header repaired by coordinator
+after round-3 terminal, Haskell compile UNVERIFIED — heavy slot
+held by Batch B). Compiler side HELD for the registration commit
+with the native differential: AddrPointerFamily.java + compiler
+fixtures + addrpointer.json (SG16-6/A1 requires declared families;
+claiming 621 without the differential would overstate). IPE-facing
+API stable per final delta c56fe2ff; IPE helper + lookupIPE next.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

@@ -6,6 +6,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -46,6 +47,61 @@ public final class NativeSegment implements AutoCloseable {
       throw new IllegalArgumentException("borrowed pinned storage must be a writable direct buffer");
     }
     return new NativeSegment(MemorySegment.ofBuffer(buffer.duplicate().clear()));
+  }
+
+  /**
+   * Trusted narrow factory (F-A2): a private automatic-lifetime native
+   * copy of {@code bytes}, exposed only through the public FFM read-only
+   * view. The trusted in-package producer passes finished CString bytes
+   * (typically NUL-terminated UTF-8); the copy keeps this owner
+   * independent of the caller's array. Automatic scope means no
+   * manual close (close refuses, as for borrowed storage) and no
+   * close-leak; guest stores fail closed through the FFM read-only
+   * guard. There is no guest-closure, ByteArray, Pin, snapshot, or
+   * guest-identity metadata on this owner.
+   */
+  static NativeSegment readOnlyCString(byte[] bytes) {
+    if (bytes == null) {
+      throw new IllegalArgumentException("read-only CString bytes must not be null");
+    }
+    Arena arena = Arena.ofAuto();
+    MemorySegment mem = arena.allocate(bytes.length, 1);
+    if (bytes.length > 0) {
+      mem.asSlice(0, bytes.length).copyFrom(MemorySegment.ofArray(bytes));
+    }
+    return new NativeSegment(mem.asReadOnly());
+  }
+
+  /** One immutable registered cell: target storage, offset, expected raw bits. */
+  static record PointerCell(NativeSegment target, long targetOffset, long expectedBits) {}
+
+  /** Immutable completed table for one source owner, keyed by cell byte offset. */
+  static record PointerCellTable(Map<Long, PointerCell> cells) {}
+
+  /**
+   * F-A2 source-owner-scoped immutable pointer-cell table (null when none
+   * installed). The table lives ON this source owner — never in a static
+   * registry — so self-pointer and cross-owner cycles are ordinary unrooted
+   * object graphs that collect once the owners are dropped; there is no
+   * global strong raw-pointer map and no weak-key map whose strong values
+   * could retain their own keys. The volatile reference is the
+   * release/acquire publication edge: the trusted producer release-publishes
+   * a completed immutable table after writing the raw words, and the load
+   * path acquires it before the raw load on every path (including the zero
+   * path), so the load observes the registered words. Entries hold only
+   * target segments, offsets, and expected bits — never guest closures,
+   * ByteArrays, Pins, snapshots, or guest Addr identity objects.
+   */
+  private volatile PointerCellTable pointerCells;
+
+  /** Acquire the published table (null when none installed). */
+  PointerCellTable pointerCells() {
+    return pointerCells;
+  }
+
+  /** Release-publish a completed immutable table for this source owner. */
+  void setPointerCells(PointerCellTable table) {
+    pointerCells = table;
   }
 
   public MemorySegment segment() {
