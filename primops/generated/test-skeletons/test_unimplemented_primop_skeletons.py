@@ -14,42 +14,8 @@ import unittest
 UNIMPLEMENTED = [
     "minDouble#",
     "maxDouble#",
-    "expDouble#",
-    "expm1Double#",
-    "logDouble#",
-    "log1pDouble#",
-    "sinDouble#",
-    "cosDouble#",
-    "tanDouble#",
-    "asinDouble#",
-    "acosDouble#",
-    "atanDouble#",
-    "sinhDouble#",
-    "coshDouble#",
-    "tanhDouble#",
-    "asinhDouble#",
-    "acoshDouble#",
-    "atanhDouble#",
-    "**##",
     "minFloat#",
     "maxFloat#",
-    "expFloat#",
-    "expm1Float#",
-    "logFloat#",
-    "log1pFloat#",
-    "sinFloat#",
-    "cosFloat#",
-    "tanFloat#",
-    "asinFloat#",
-    "acosFloat#",
-    "atanFloat#",
-    "sinhFloat#",
-    "coshFloat#",
-    "tanhFloat#",
-    "asinhFloat#",
-    "acoshFloat#",
-    "atanhFloat#",
-    "powerFloat#",
     "indexAddrArray#",
     "indexStablePtrArray#",
     "indexWord8ArrayAsAddr#",
@@ -162,7 +128,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 145)
+        self.assertEqual(len(UNIMPLEMENTED), 111)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -176,108 +142,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_expDouble_(self) -> None:
-        self.fail(
-            'primop expDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_expm1Double_(self) -> None:
-        self.fail(
-            'primop expm1Double# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_logDouble_(self) -> None:
-        self.fail(
-            'primop logDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_log1pDouble_(self) -> None:
-        self.fail(
-            'primop log1pDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sinDouble_(self) -> None:
-        self.fail(
-            'primop sinDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_cosDouble_(self) -> None:
-        self.fail(
-            'primop cosDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tanDouble_(self) -> None:
-        self.fail(
-            'primop tanDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_asinDouble_(self) -> None:
-        self.fail(
-            'primop asinDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_acosDouble_(self) -> None:
-        self.fail(
-            'primop acosDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atanDouble_(self) -> None:
-        self.fail(
-            'primop atanDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sinhDouble_(self) -> None:
-        self.fail(
-            'primop sinhDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_coshDouble_(self) -> None:
-        self.fail(
-            'primop coshDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tanhDouble_(self) -> None:
-        self.fail(
-            'primop tanhDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_asinhDouble_(self) -> None:
-        self.fail(
-            'primop asinhDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_acoshDouble_(self) -> None:
-        self.fail(
-            'primop acoshDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atanhDouble_(self) -> None:
-        self.fail(
-            'primop atanhDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_____(self) -> None:
-        self.fail(
-            'primop **## still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_minFloat_(self) -> None:
         self.fail(
             'primop minFloat# still lacks differential evidence; '
@@ -287,108 +151,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_maxFloat_(self) -> None:
         self.fail(
             'primop maxFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_expFloat_(self) -> None:
-        self.fail(
-            'primop expFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_expm1Float_(self) -> None:
-        self.fail(
-            'primop expm1Float# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_logFloat_(self) -> None:
-        self.fail(
-            'primop logFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_log1pFloat_(self) -> None:
-        self.fail(
-            'primop log1pFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sinFloat_(self) -> None:
-        self.fail(
-            'primop sinFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_cosFloat_(self) -> None:
-        self.fail(
-            'primop cosFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tanFloat_(self) -> None:
-        self.fail(
-            'primop tanFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_asinFloat_(self) -> None:
-        self.fail(
-            'primop asinFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_acosFloat_(self) -> None:
-        self.fail(
-            'primop acosFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atanFloat_(self) -> None:
-        self.fail(
-            'primop atanFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sinhFloat_(self) -> None:
-        self.fail(
-            'primop sinhFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_coshFloat_(self) -> None:
-        self.fail(
-            'primop coshFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tanhFloat_(self) -> None:
-        self.fail(
-            'primop tanhFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_asinhFloat_(self) -> None:
-        self.fail(
-            'primop asinhFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_acoshFloat_(self) -> None:
-        self.fail(
-            'primop acoshFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atanhFloat_(self) -> None:
-        self.fail(
-            'primop atanhFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_powerFloat_(self) -> None:
-        self.fail(
-            'primop powerFloat# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

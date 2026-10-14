@@ -1,5 +1,6 @@
 *#	2	1
 *##	2	1
+**##	2	1
 +#	2	1
 +##	2	1
 -#	2	1
@@ -17,6 +18,10 @@
 >##	2	1
 >=#	2	1
 >=##	2	1
+acosDouble#	1	1
+acosFloat#	1	1
+acoshDouble#	1	1
+acoshFloat#	1	1
 addCFinalizerToWeak#	6	2
 addIntC#	2	2
 addWordC#	2	2
@@ -26,6 +31,14 @@ andI#	2	1
 andWord16#	2	1
 andWord32#	2	1
 andWord8#	2	1
+asinDouble#	1	1
+asinFloat#	1	1
+asinhDouble#	1	1
+asinhFloat#	1	1
+atanDouble#	1	1
+atanFloat#	1	1
+atanhDouble#	1	1
+atanhFloat#	1	1
 atomicCasWordAddr#	4	2
 atomicExchangeWordAddr#	3	2
 atomicModifyMutVar2#	3	3
@@ -82,6 +95,10 @@ copyMutableByteArrayNonOverlapping#	6	1
 copyMutableByteArrayToAddr#	5	1
 copySmallArray#	6	1
 copySmallMutableArray#	6	1
+cosDouble#	1	1
+cosFloat#	1	1
+coshDouble#	1	1
+coshFloat#	1	1
 ctz#	1	1
 ctz16#	1	1
 ctz32#	1	1
@@ -111,6 +128,10 @@ eqWord16#	2	1
 eqWord32#	2	1
 eqWord64#	2	1
 eqWord8#	2	1
+expDouble#	1	1
+expFloat#	1	1
+expm1Double#	1	1
+expm1Float#	1	1
 fabsDouble#	1	1
 fabsFloat#	1	1
 fetchAddIntArray#	4	2
@@ -252,6 +273,10 @@ leWord16#	2	1
 leWord32#	2	1
 leWord64#	2	1
 leWord8#	2	1
+log1pDouble#	1	1
+log1pFloat#	1	1
+logDouble#	1	1
+logFloat#	1	1
 ltAddr#	2	1
 ltChar#	2	1
 ltFloat#	2	1
@@ -349,6 +374,7 @@ popCnt16#	1	1
 popCnt32#	1	1
 popCnt64#	1	1
 popCnt8#	1	1
+powerFloat#	2	1
 prefetchAddr0#	3	1
 prefetchAddr1#	3	1
 prefetchAddr2#	3	1
@@ -466,6 +492,10 @@ setAddrRange#	4	1
 setByteArray#	5	1
 shrinkMutableByteArray#	3	1
 shrinkSmallMutableArray#	3	1
+sinDouble#	1	1
+sinFloat#	1	1
+sinhDouble#	1	1
+sinhFloat#	1	1
 sizeofArray#	1	1
 sizeofByteArray#	1	1
 sizeofMutableArray#	1	1
@@ -487,6 +517,10 @@ subWord8#	2	1
 subWordC#	2	2
 tagToEnum#	1	1
 takeMVar#	2	2
+tanDouble#	1	1
+tanFloat#	1	1
+tanhDouble#	1	1
+tanhFloat#	1	1
 thawArray#	4	2
 thawSmallArray#	4	2
 timesFloat#	2	1

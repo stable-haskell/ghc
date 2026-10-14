@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_long;
+
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code nativemath} family (Goal 0024 W1, Batch B): the 34 foreign
+ * math primops over the frozen {@code ghcjvm.rts.NativeMath} libm seam.
+ *
+ * <p>THIRTY-FOUR rows: the sixteen {@code Double#} unary ops
+ * ({@code expDouble#}, {@code expm1Double#}, {@code logDouble#},
+ * {@code log1pDouble#}, {@code sinDouble#}, {@code cosDouble#},
+ * {@code tanDouble#}, {@code asinDouble#}, {@code acosDouble#},
+ * {@code atanDouble#}, {@code sinhDouble#}, {@code coshDouble#},
+ * {@code tanhDouble#}, {@code asinhDouble#}, {@code acoshDouble#},
+ * {@code atanhDouble#}; pinned {@code primops/vendor/primops.txt.pp}
+ * Double section from line 1178), the sixteen matching {@code Float#}
+ * unary ops (Float section from line 1354), plus {@code **##}
+ * ({@code DoublePowerOp}, line 1267) and {@code powerFloat#}
+ * ({@code FloatPowerOp}, line 1443). Unary Specs are {@code (1,1,
+ * [DOUBLE],[DOUBLE])} / {@code (1,1,[FLOAT],[FLOAT])}; powers are
+ * {@code (2,1,[DOUBLE,DOUBLE],[DOUBLE])} /
+ * {@code (2,1,[FLOAT,FLOAT],[FLOAT])}. No poly, no control effect, parks
+ * false.
+ *
+ * <p>Both lanes are raw-bit word lanes, so the emitters are direct
+ * {@code invokestatic} edges with no conversion: {@code Double#} travels
+ * as the full 64 bits, {@code Float#} in the low 32 bits with the high 32
+ * zero, exactly the {@code NativeMath} lane contract. Unary lanes use JVM
+ * descriptor {@code (J)J}; powers use {@code (J,J)J}. Every emitter loads
+ * all argument lanes before the call and stores after, satisfying the
+ * seam's aliasing rule for aliased result slots. PURE profile refuses in
+ * the RTS (no fallback); profile selection is trusted in-package code
+ * only and unreachable from the emitted call sites.
+ *
+ * <p>Claims: {@code primops/families/nativemath.json}. {@code Primops}
+ * keeps the Spec shapes.
+ */
+public final class NativeMathFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "nativemath";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NativeMath");
+  private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
+
+  private static Primops.Emitter lane(String method) {
+    return EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, J_J));
+  }
+
+  private static Primops.Emitter lane2(String method) {
+    return EmitterSupport.binary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.JJ_J));
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    out.put("expDouble#", lane("expDouble"));
+    out.put("expm1Double#", lane("expm1Double"));
+    out.put("logDouble#", lane("logDouble"));
+    out.put("log1pDouble#", lane("log1pDouble"));
+    out.put("sinDouble#", lane("sinDouble"));
+    out.put("cosDouble#", lane("cosDouble"));
+    out.put("tanDouble#", lane("tanDouble"));
+    out.put("asinDouble#", lane("asinDouble"));
+    out.put("acosDouble#", lane("acosDouble"));
+    out.put("atanDouble#", lane("atanDouble"));
+    out.put("sinhDouble#", lane("sinhDouble"));
+    out.put("coshDouble#", lane("coshDouble"));
+    out.put("tanhDouble#", lane("tanhDouble"));
+    out.put("asinhDouble#", lane("asinhDouble"));
+    out.put("acoshDouble#", lane("acoshDouble"));
+    out.put("atanhDouble#", lane("atanhDouble"));
+    out.put("**##", lane2("powerDouble"));
+    out.put("expFloat#", lane("expFloat"));
+    out.put("expm1Float#", lane("expm1Float"));
+    out.put("logFloat#", lane("logFloat"));
+    out.put("log1pFloat#", lane("log1pFloat"));
+    out.put("sinFloat#", lane("sinFloat"));
+    out.put("cosFloat#", lane("cosFloat"));
+    out.put("tanFloat#", lane("tanFloat"));
+    out.put("asinFloat#", lane("asinFloat"));
+    out.put("acosFloat#", lane("acosFloat"));
+    out.put("atanFloat#", lane("atanFloat"));
+    out.put("sinhFloat#", lane("sinhFloat"));
+    out.put("coshFloat#", lane("coshFloat"));
+    out.put("tanhFloat#", lane("tanhFloat"));
+    out.put("asinhFloat#", lane("asinhFloat"));
+    out.put("acoshFloat#", lane("acoshFloat"));
+    out.put("atanhFloat#", lane("atanhFloat"));
+    out.put("powerFloat#", lane2("powerFloat"));
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}

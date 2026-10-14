@@ -1,5 +1,6 @@
 *#
 *##
+**##
 +#
 +##
 -#
@@ -17,6 +18,10 @@
 >##
 >=#
 >=##
+acosDouble#
+acosFloat#
+acoshDouble#
+acoshFloat#
 addCFinalizerToWeak#
 addIntC#
 addWordC#
@@ -26,6 +31,14 @@ andI#
 andWord16#
 andWord32#
 andWord8#
+asinDouble#
+asinFloat#
+asinhDouble#
+asinhFloat#
+atanDouble#
+atanFloat#
+atanhDouble#
+atanhFloat#
 atomicCasWordAddr#
 atomicExchangeWordAddr#
 atomicModifyMutVar2#
@@ -82,6 +95,10 @@ copyMutableByteArrayNonOverlapping#
 copyMutableByteArrayToAddr#
 copySmallArray#
 copySmallMutableArray#
+cosDouble#
+cosFloat#
+coshDouble#
+coshFloat#
 ctz#
 ctz16#
 ctz32#
@@ -111,6 +128,10 @@ eqWord16#
 eqWord32#
 eqWord64#
 eqWord8#
+expDouble#
+expFloat#
+expm1Double#
+expm1Float#
 fabsDouble#
 fabsFloat#
 fetchAddIntArray#
@@ -252,6 +273,10 @@ leWord16#
 leWord32#
 leWord64#
 leWord8#
+log1pDouble#
+log1pFloat#
+logDouble#
+logFloat#
 ltAddr#
 ltChar#
 ltFloat#
@@ -349,6 +374,7 @@ popCnt16#
 popCnt32#
 popCnt64#
 popCnt8#
+powerFloat#
 prefetchAddr0#
 prefetchAddr1#
 prefetchAddr2#
@@ -466,6 +492,10 @@ setAddrRange#
 setByteArray#
 shrinkMutableByteArray#
 shrinkSmallMutableArray#
+sinDouble#
+sinFloat#
+sinhDouble#
+sinhFloat#
 sizeofArray#
 sizeofByteArray#
 sizeofMutableArray#
@@ -487,6 +517,10 @@ subWord8#
 subWordC#
 tagToEnum#
 takeMVar#
+tanDouble#
+tanFloat#
+tanhDouble#
+tanhFloat#
 thawArray#
 thawSmallArray#
 timesFloat#

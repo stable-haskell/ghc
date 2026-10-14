@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 620. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 654. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -282,24 +282,24 @@ Rows: 765. Implemented: 620. CanFail: 112. can_fail_warning: 190. Target-defined
 | 273 | `fabsDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 274 | `double2Int#` | `Double#` | `Int#` | N | — | NoEffect | Y | Y | Double# |
 | 275 | `double2Float#` | `Double#` | `Float#` | N | — | NoEffect | N | Y | Double# |
-| 276 | `expDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 277 | `expm1Double#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 278 | `logDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | N | Double# |
-| 279 | `log1pDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | N | Double# |
+| 276 | `expDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 277 | `expm1Double#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 278 | `logDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | Y | Double# |
+| 279 | `log1pDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | Y | Double# |
 | 280 | `sqrtDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
-| 281 | `sinDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 282 | `cosDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 283 | `tanDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 284 | `asinDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | N | Double# |
-| 285 | `acosDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | N | Double# |
-| 286 | `atanDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 287 | `sinhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 288 | `coshDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 289 | `tanhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 290 | `asinhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 291 | `acoshDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 292 | `atanhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 293 | `**##` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
+| 281 | `sinDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 282 | `cosDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 283 | `tanDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 284 | `asinDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | Y | Double# |
+| 285 | `acosDouble#` | `Double#` | `Double#` | Y | — | CanFail | N | Y | Double# |
+| 286 | `atanDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 287 | `sinhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 288 | `coshDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 289 | `tanhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 290 | `asinhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 291 | `acoshDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 292 | `atanhDouble#` | `Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 293 | `**##` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 294 | `decodeDouble_2Int#` | `Double#` | `Int#, Word#, Word#, Int#` | N | — | NoEffect | N | Y | Double# |
 | 295 | `decodeDouble_Int64#` | `Double#` | `Int64#, Int#` | N | — | NoEffect | N | Y | Double# |
 | 296 | `castDoubleToWord64#` | `Double#` | `Word64#` | N | — | NoEffect | N | Y | Double# |
@@ -319,24 +319,24 @@ Rows: 765. Implemented: 620. CanFail: 112. can_fail_warning: 190. Target-defined
 | 310 | `negateFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 311 | `fabsFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 312 | `float2Int#` | `Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
-| 313 | `expFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 314 | `expm1Float#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 315 | `logFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
-| 316 | `log1pFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
+| 313 | `expFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 314 | `expm1Float#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 315 | `logFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | Y | Float# |
+| 316 | `log1pFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | Y | Float# |
 | 317 | `sqrtFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
-| 318 | `sinFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 319 | `cosFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 320 | `tanFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 321 | `asinFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
-| 322 | `acosFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | N | Float# |
-| 323 | `atanFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 324 | `sinhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 325 | `coshFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 326 | `tanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 327 | `asinhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 328 | `acoshFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 329 | `atanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 330 | `powerFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
+| 318 | `sinFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 319 | `cosFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 320 | `tanFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 321 | `asinFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | Y | Float# |
+| 322 | `acosFloat#` | `Float#` | `Float#` | Y | — | CanFail | N | Y | Float# |
+| 323 | `atanFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 324 | `sinhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 325 | `coshFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 326 | `tanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 327 | `asinhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 328 | `acoshFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 329 | `atanhFloat#` | `Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 330 | `powerFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 331 | `float2Double#` | `Float#` | `Double#` | N | — | NoEffect | N | Y | Float# |
 | 332 | `decodeFloat_Int#` | `Float#` | `Int#, Int#` | N | — | NoEffect | N | Y | Float# |
 | 333 | `castFloatToWord32#` | `Float#` | `Word32#` | N | — | NoEffect | N | Y | Float# |

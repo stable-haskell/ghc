@@ -830,6 +830,9 @@ public final class Primops {
     registerByteArrayAddrCopyFamily();
     // ETCTRACE trio (Goal 0024): event/binary/marker over TraceSink.
     registerEtcTraceFamily();
+    // NATIVEMATH 34 foreign math primops (Goal 0024 W1, Batch B):
+    // raw-bit word-lane invokestatic edges over ghcjvm.rts.NativeMath.
+    registerNativeMathFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2302,5 +2305,84 @@ public final class Primops {
     SPECS.put("traceMarker#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
         need(e, "traceMarker#")));
+  }
+
+  /**
+   * NATIVEMATH 34 foreign math primops (Goal 0024 W1, Batch B): sixteen
+   * unary {@code Double#}, sixteen unary {@code Float#}, plus {@code **##}
+   * and {@code powerFloat#}, over the frozen {@code NativeMath} libm seam.
+   * Raw-bit word lanes both sides; ordinary emitters on
+   * {@code NativeMathFamily}, no handlers, no control effect.
+   */
+  private static void registerNativeMathFamily() {
+    Map<String, Emitter> e = new NativeMathFamily().emitters();
+    SPECS.put("expDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "expDouble#")));
+    SPECS.put("expm1Double#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "expm1Double#")));
+    SPECS.put("logDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "logDouble#")));
+    SPECS.put("log1pDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "log1pDouble#")));
+    SPECS.put("sinDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "sinDouble#")));
+    SPECS.put("cosDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "cosDouble#")));
+    SPECS.put("tanDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "tanDouble#")));
+    SPECS.put("asinDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "asinDouble#")));
+    SPECS.put("acosDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "acosDouble#")));
+    SPECS.put("atanDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "atanDouble#")));
+    SPECS.put("sinhDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "sinhDouble#")));
+    SPECS.put("coshDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "coshDouble#")));
+    SPECS.put("tanhDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "tanhDouble#")));
+    SPECS.put("asinhDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "asinhDouble#")));
+    SPECS.put("acoshDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "acoshDouble#")));
+    SPECS.put("atanhDouble#", new Spec(1, 1,
+        List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "atanhDouble#")));
+    SPECS.put("**##", new Spec(2, 1,
+        List.of(Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), need(e, "**##")));
+    SPECS.put("expFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "expFloat#")));
+    SPECS.put("expm1Float#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "expm1Float#")));
+    SPECS.put("logFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "logFloat#")));
+    SPECS.put("log1pFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "log1pFloat#")));
+    SPECS.put("sinFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "sinFloat#")));
+    SPECS.put("cosFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "cosFloat#")));
+    SPECS.put("tanFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "tanFloat#")));
+    SPECS.put("asinFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "asinFloat#")));
+    SPECS.put("acosFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "acosFloat#")));
+    SPECS.put("atanFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "atanFloat#")));
+    SPECS.put("sinhFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "sinhFloat#")));
+    SPECS.put("coshFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "coshFloat#")));
+    SPECS.put("tanhFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "tanhFloat#")));
+    SPECS.put("asinhFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "asinhFloat#")));
+    SPECS.put("acoshFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "acoshFloat#")));
+    SPECS.put("atanhFloat#", new Spec(1, 1,
+        List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "atanhFloat#")));
+    SPECS.put("powerFloat#", new Spec(2, 1,
+        List.of(Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(e, "powerFloat#")));
   }
 }

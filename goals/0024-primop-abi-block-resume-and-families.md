@@ -3264,6 +3264,16 @@ fixtures + addrpointer.json (SG16-6/A1 requires declared families;
 claiming 621 without the differential would overstate). IPE-facing
 API stable per final delta c56fe2ff; IPE helper + lookupIPE next.
 
+Batch B COMMITTED (NativeMath/W1 620->654): 34 foreign math
+primops (16 Double + 16 Float unary + `**##` + powerFloat#; sqrt
+pair pre-existing) over the frozen libm seam with Phase-G gate;
+check_primops/A1-30/s2b-9 green. Native oracle reproduced
+byte-exact in my tree (366 rows SHA c79f1bd6…, matches bound
+corpus); FE O0/O1 all-34 survival; JVM/native differentials 366
+exact rows each level, independently confirmed by Root (JSTG AST
+survival receipt 23acb9fd…). Durable reg_suite case + per-leg
+native-access runner seam follow in the cases commit.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

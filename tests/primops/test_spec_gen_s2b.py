@@ -1111,7 +1111,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # names via AddrCopyCheck (95) + ByteArrayAddrCopyCheck (126)
         # direct emit/verify/run + spec gate, + three Goal-0024
         # ETCTRACE names via EtcTraceCheck (47) direct emit/verify/run
-        # + spec gate).
+        # + spec gate, + thirty-four Goal-0024 W1 NATIVEMATH names
+        # via NativeMathCheck (27) direct emit/verify/run +
+        # NativeMathHaskellCheck 366-row compiled-Haskell/native
+        # differential + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1255,7 +1258,19 @@ class SpecGenS2bTests(unittest.TestCase):
                             "copyMutableByteArrayToAddr#",
                             "copyAddrToByteArray#"}
                          | {"traceEvent#", "traceBinaryEvent#",
-                            "traceMarker#"})
+                            "traceMarker#"}
+                         | {"expDouble#", "expm1Double#", "logDouble#",
+                            "log1pDouble#", "sinDouble#", "cosDouble#",
+                            "tanDouble#", "asinDouble#", "acosDouble#",
+                            "atanDouble#", "sinhDouble#", "coshDouble#",
+                            "tanhDouble#", "asinhDouble#", "acoshDouble#",
+                            "atanhDouble#", "**##", "expFloat#",
+                            "expm1Float#", "logFloat#", "log1pFloat#",
+                            "sinFloat#", "cosFloat#", "tanFloat#",
+                            "asinFloat#", "acosFloat#", "atanFloat#",
+                            "sinhFloat#", "coshFloat#", "tanhFloat#",
+                            "asinhFloat#", "acoshFloat#", "atanhFloat#",
+                            "powerFloat#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

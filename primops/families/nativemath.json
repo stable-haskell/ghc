@@ -1,0 +1,177 @@
+{
+  "claims": {
+    "DoubleAcosOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAcoshOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAsinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAsinhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAtanOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAtanhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleCosOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleCoshOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleExpM1Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleExpOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleLog1POp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleLogOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoublePowerOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleSinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleSinhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleTanOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleTanhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAcosOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAcoshOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAsinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAsinhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAtanOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatAtanhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatCosOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatCoshOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatExpM1Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatExpOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatLog1POp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatLogOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatPowerOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatSinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatSinhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatTanOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatTanhOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "nativemath",
+  "java_class": "NativeMathFamily",
+  "schema_version": 1
+}
