@@ -52,9 +52,17 @@ public final class KnownOversatVoidCheck {
     overflowVoid(svTail, 1);
     overflowVoid(svCase, 3);
 
-    for (String shape : List.of("void-ref", "ref-void-void", "word-void")) {
+    for (String shape : List.of("void-ref", "ref-void-void")) {
       refused("residual boundary " + shape, compile(work, document("Bad" + shape.replace("-", ""), false, "lifted", shape, false)), "entry");
     }
+    // Hello205 uniform rule: known surplus [W,V] migrates refused ->
+    // admitted (lane-kind agnostic, same void-deepest discipline).
+    Map<String, byte[]> wvTailFiles = compile(work, document("WVtail", false, "lifted", "word-void", false));
+    admitted("migrated residual word-void tail", wvTailFiles, "entry");
+    executeWordVoid("word-void tail", entry(wvTailFiles, "WVtail"), 32, 107);
+    Map<String, byte[]> wvCaseFiles = compile(work, document("WVcase", true, "lifted", "word-void", false));
+    admitted("migrated residual word-void non-tail", wvCaseFiles, "entry");
+    executeWordVoid("word-void non-tail continuation", entry(wvCaseFiles, "WVcase"), 32, 110);
     for (String result : List.of("int", "unlifted", "missing", "multiple")) {
       refused("immediate result boundary " + result, compile(work, document("Result" + result, false, result, "ref-void", false)), "entry");
     }
@@ -141,6 +149,17 @@ public final class KnownOversatVoidCheck {
     Fiber f = new Fiber(1000, limit, true); f.pushInfo(Stop.frame(1, 0));
     f.r[0] = new Object(); f.r[1] = function; f.r[2] = payload; f.next = entry;
     return f;
+  }
+
+  private static void executeWordVoid(String name, Info entry, int limit, long expected) {
+    Object payload = new Object(); List<String> order = new ArrayList<>();
+    Effect effect = new Effect(order); WordStage stage = new WordStage(effect, order);
+    Fiber f = start(entry, limit, payload, stage.self);
+    int status = Dispatcher.run(f);
+    check(name + " returns expected word with checked extents status=" + status + " fault=" + f.faultMessage(), status == Abi.DONE && f.w[0] == expected);
+    check(name + " applies WORD then VOID", order.equals(List.of("word", "void")));
+    check(name + " word stage and effect each run once", stage.calls == 1 && effect.calls == 1);
+    check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
   private static Fiber startVoid(Info entry, int limit, Object payload, Info function) {
@@ -255,9 +274,33 @@ public final class KnownOversatVoidCheck {
     s6overflowCase(kase, 3);
     executeS6InitialData("S6 initial DATA named fault", tail);
     executeS6ReturnedData("S6 returned DATA named fault", tail);
-    for (String kind : List.of("voidref", "wordvoid", "extra3", "extravv", "lone", "knownlocal")) {
+    for (String kind : List.of("voidref", "extravv", "knownlocal")) {
       refused("S6 preserved refusal " + kind, compile(work, s6doc("S6bad" + kind, kind, List.of("lifted"))), "entry");
     }
+    // Stale pre-Q2 pin: exact unknown single-VOID was admitted by Q2
+    // (7cebe1ed; S1-VK thE proves the adopted behavior) without updating
+    // this check, so it already failed before the Hello205 uniform rule.
+    // Migrated to admitted with a saturation leg (no behavior change).
+    Map<String, byte[]> loneFiles = compile(work, s6doc("S6lone", "lone", List.of("lifted")));
+    admitted("migrated S6 lone single-VOID (stale pre-Q2 pin)", loneFiles, "entry");
+    executeS6Lone("S6 lone single void saturates",
+        s6entry(loneFiles, "S6lone", 3, List.of("lifted", "lifted"), List.of("lifted")), 32);
+    // Hello205 uniform rule: unknown [W,V], [R,R,V], and [W,R,V] migrate
+    // refused -> admitted (lane-kind agnostic, same void-deepest
+    // discipline). The [W,R,V] leg pins the production $witerFrames
+    // shape with positional sentinels.
+    Map<String, byte[]> wvFiles = compile(work, s6doc("S6wv", "wordvoid", List.of("lifted")));
+    admitted("migrated S6 wordvoid [W,V]", wvFiles, "entry");
+    executeS6WordVoid("S6 wordvoid word then void",
+        s6entry(wvFiles, "S6wv", 3, List.of("lifted", "lifted"), List.of("lifted")), 32);
+    Map<String, byte[]> e3Files = compile(work, s6doc("S6e3", "extra3", List.of("lifted")));
+    admitted("migrated S6 extra3 [R,R,V]", e3Files, "entry");
+    executeS6Extra3("S6 extra3 both refs then void",
+        s6entry(e3Files, "S6e3", 3, List.of("lifted", "lifted"), List.of("lifted")), 32);
+    Map<String, byte[]> wrvFiles = compile(work, s6doc("S6wrv", "wordrefvoid", List.of("lifted")));
+    admitted("migrated S6 wordrefvoid [W,R,V]", wrvFiles, "entry");
+    executeS6WordRefVoid("S6 wordrefvoid word ref then void",
+        s6entry(wrvFiles, "S6wrv", 3, List.of("lifted", "lifted"), List.of("lifted")), 32);
   }
 
   private static Map<String, Object> s6doc(String module, String kind, List<String> results) {
@@ -266,6 +309,7 @@ public final class KnownOversatVoidCheck {
       case "tail", "intres" -> body = app(id(null, "fun"), List.of(var("payload"), var("state")));
       case "voidref" -> body = app(id(null, "fun"), List.of(var("state"), var("payload")));
       case "wordvoid" -> body = app(id(null, "fun"), List.of(number("9"), var("state")));
+      case "wordrefvoid" -> body = app(id(null, "fun"), List.of(number("9"), var("payload"), var("state")));
       case "extra3" -> body = app(id(null, "fun"), List.of(var("payload"), var("payload"), var("state")));
       case "extravv" -> body = app(id(null, "fun"), List.of(var("payload"), var("state"), var("state")));
       case "lone" -> body = app(id(null, "fun"), List.of(var("state")));
@@ -378,6 +422,52 @@ public final class KnownOversatVoidCheck {
     check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
+  private static void executeS6Lone(String name, Info entry, int limit) {
+    Object payload = new Object(); List<String> order = new ArrayList<>();
+    Dummy1 dummy = new Dummy1(order);
+    Fiber f = s6start(entry, limit, dummy.self, payload);
+    int status = Dispatcher.run(f);
+    check(name + " saturates and runs status=" + status + " fault=" + f.faultMessage(), status == Abi.DONE && f.r[0] == Dummy1.SENTINEL);
+    check(name + " dummy runs once", dummy.calls == 1 && order.equals(List.of("dummy1")));
+    check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
+  private static void executeS6WordVoid(String name, Info entry, int limit) {
+    Object payload = new Object(); List<String> order = new ArrayList<>();
+    Dummy1W dummy = new Dummy1W(order);
+    Fiber f = s6start(entry, limit, dummy.self, payload);
+    int status = Dispatcher.run(f);
+    check(name + " saturates and runs status=" + status + " fault=" + f.faultMessage(), status == Abi.DONE && f.r[0] == Dummy1W.SENTINEL);
+    check(name + " dummy runs once on the word 9", dummy.calls == 1 && order.equals(List.of("dummy1w")) && dummy.received == 9);
+    check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
+  private static void executeS6Extra3(String name, Info entry, int limit) {
+    // Same-var double application: both lanes must deliver (else the
+    // formal-3 target never saturates and no action runs); lane ORDER is
+    // unobservable with identical sentinels and stays pinned by rrvE in
+    // CompilerAbiCheck with distinct sentinels.
+    Object payload = new Object(); List<String> order = new ArrayList<>();
+    ActionFun action = new ActionFun(order);
+    RefRet2 refret = new RefRet2(payload, action, order);
+    Fiber f = s6start(entry, limit, refret.self, payload);
+    int status = Dispatcher.run(f);
+    check(name + " runs the returned action status=" + status + " fault=" + f.faultMessage(), status == Abi.DONE && f.r[0] == ActionFun.SENTINEL);
+    check(name + " both refs delivered then action runs once each", refret.calls == 1 && action.calls == 1 && order.equals(List.of("refret2", "action")) && refret.received0 == payload && refret.received1 == payload);
+    check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
+  private static void executeS6WordRefVoid(String name, Info entry, int limit) {
+    Object payload = new Object(); List<String> order = new ArrayList<>();
+    ActionFun action = new ActionFun(order);
+    WordRefRet stage = new WordRefRet(payload, action, order);
+    Fiber f = s6start(entry, limit, stage.self, payload);
+    int status = Dispatcher.run(f);
+    check(name + " runs the returned action status=" + status + " fault=" + f.faultMessage(), status == Abi.DONE && f.r[0] == ActionFun.SENTINEL);
+    check(name + " word 9 and ref delivered positionally then action runs once each", stage.calls == 1 && action.calls == 1 && order.equals(List.of("wordrefret", "action")) && stage.receivedW == 9 && stage.receivedR == payload);
+    check(name + " empties explicit stack", f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
   private static void executeS6Int(String name, Info entry, int limit) {
     Object payload = new Object(); List<String> order = new ArrayList<>();
     IntRet2 dummy = new IntRet2(order);
@@ -477,6 +567,17 @@ public final class KnownOversatVoidCheck {
     }
     @Override public Info info(int label) { return self; }
   }
+  private static final class WordStage extends Code {
+    private final Effect effect; private final List<String> order; int calls;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "word-stage", 1, 0, 1, 0, 0);
+    WordStage(Effect effect, List<String> order) { this.effect = effect; this.order = order; }
+    @Override public int run(int label, Fiber f) {
+      calls++;
+      if (f.w[0] != 9) { return f.fault("WORD stage received wrong word/application order"); }
+      order.add("word"); f.r[0] = effect.self; return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
   private static final class Dummy1 extends Code {
     static final Object SENTINEL = new Object();
     private final List<String> order; int calls;
@@ -520,6 +621,45 @@ public final class KnownOversatVoidCheck {
       calls++;
       if (f.r[0] != payload) { return f.fault("REF stage received wrong payload"); }
       order.add("refret"); f.r[0] = action.self; return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
+  private static final class Dummy1W extends Code {
+    static final Object SENTINEL = new Object();
+    private final List<String> order; int calls; long received = -1;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "dummy1w", 1, 0, 2, 0, 0);
+    Dummy1W(List<String> order) { this.order = order; }
+    @Override public int run(int label, Fiber f) { calls++; order.add("dummy1w"); received = f.w[0]; f.r[0] = SENTINEL; return Abi.RETURN; }
+    @Override public Info info(int label) { return self; }
+  }
+  private static final class RefRet2 extends Code {
+    // Formal-2: saturates on the two refs, records them, and returns a Pap
+    // over the action; the trailing void then enters that Pap (mirrors
+    // S6XK2/m2). A formal-3 would consume the void in saturation and
+    // return the action unentered instead.
+    private final Object payload; private final ActionFun action; private final List<String> order; int calls;
+    Object received0; Object received1;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "refret2", 0, 2, 2, 0, 0);
+    RefRet2(Object payload, ActionFun action, List<String> order) { this.payload = payload; this.action = action; this.order = order; }
+    @Override public int run(int label, Fiber f) {
+      calls++; received0 = f.r[0]; received1 = f.r[1];
+      if (received0 != payload || received1 != payload) { return f.fault("REFRET2 received wrong payloads"); }
+      order.add("refret2"); f.r[0] = Pap.ofFunction(action.self); f.r[1] = null; return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
+  private static final class WordRefRet extends Code {
+    // Formal-2 (W,R): saturates on word+ref, records both lanes, and
+    // returns a Pap over the action; the trailing void then enters that
+    // Pap (mirrors S6XK2/m2 for the production $witerFrames shape).
+    private final Object payload; private final ActionFun action; private final List<String> order; int calls;
+    long receivedW = -1; Object receivedR;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "wordrefret", 1, 1, 2, 0, 0);
+    WordRefRet(Object payload, ActionFun action, List<String> order) { this.payload = payload; this.action = action; this.order = order; }
+    @Override public int run(int label, Fiber f) {
+      calls++; receivedW = f.w[0]; receivedR = f.r[0];
+      if (receivedW != 9 || receivedR != payload) { return f.fault("WORDREFRET received wrong lanes"); }
+      order.add("wordrefret"); f.r[0] = Pap.ofFunction(action.self); return Abi.RETURN;
     }
     @Override public Info info(int label) { return self; }
   }

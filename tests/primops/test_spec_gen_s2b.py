@@ -1303,9 +1303,13 @@ class SpecGenS2bTests(unittest.TestCase):
         # surplus admission migrates failclosed/ZUser g refused->function,
         # so its class/link rows pin the newly lowered bytes. The S6
         # unknown REF+VOID admission likewise migrates failclosed/FAct u
-        # refused->function. All other fixture rows keep their S2b bytes;
-        # the migrations are evidenced by KnownOversatVoidCheck (S5: 66,
-        # S6: 108) + CompilerAbiCheck FC-5/CF-1.
+        # refused->function. The Hello205 rrvE binder addition migrates
+        # failclosed/FVoidKeep's link row (standalone import-missing
+        # refusal for rrvE, same reason as puE/mvE; class bytes
+        # unchanged). All other fixture rows keep their S2b bytes; the
+        # migrations are evidenced by KnownOversatVoidCheck (S5: 66,
+        # S6: 108) + CompilerAbiCheck FC-5/CF-1 + S1-VK (mvE/rrvE
+        # admit/link/run) + CS1-10.
         # Root accounting 2026-10-13: the scan also sees exactly the nine
         # post-freeze MD5 foreign-fixture docs, admitted through the
         # dedicated MD5 admission path (docs/adr/0015-allowlist-v4.json +

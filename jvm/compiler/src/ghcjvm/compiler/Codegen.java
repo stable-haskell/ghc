@@ -1767,36 +1767,36 @@ final class Codegen {
     localCall(f, fn, formal, new Tail(), m);
   }
 
-  /** Only the admitted top-level LIFTED -> REF -> VOID residual shape opts in. */
+  /**
+   * Known top-level oversaturation with a void surplus (ka5, generalized for
+   * Hello205 {@code flushWriteBuffer/newBuffer/seek [R,R(,R),V]}): a known
+   * call returning lifted with surplus {@code [lane×k, VOID]} — zero or more
+   * nonzero surplus actuals of any lane kind plus exactly one trailing
+   * zero-width actual (stg_ap_v "apply now": enter the returned value after
+   * the lane applications). The void-enter marker goes deepest, then the
+   * lane APPLY frames rightmost-first via the shared {@link #pushApplyFrame}
+   * (which already handles word lanes); the caller transfers with the
+   * formal arity. The {@code [V]} and {@code [R,V]} shapes emit
+   * byte-identically to before. The frame structure and left-to-right order
+   * argument are lane-kind agnostic, matching the {@link #genericApply}
+   * uniform rule. Surplus with VOID-first/middle, extra/lone VOID, or a
+   * non-lifted callee result keeps the owned refusal below.
+   */
   private void pushKnownOversatFrames(Closure callee, List<Arg> surplus, Method m) throws Failure {
-    if (List.of(Rep.LIFTED).equals(callee.typeReps()) && surplus.size() == 1
-        && zeroWidthArg(surplus.get(0), m)) {
-      // ka5 shape (errorCallWithCallStackException): a known call returning
-      // lifted with a single surplus VOID (stg_ap_v "apply now": enter the
-      // returned value). No payload frame exists (the void has no runtime
-      // value); push only the void-enter marker. Formal arity was already
-      // sliced by the caller; same reserve/fault protocol as S4 below.
-      CodeBuilder cb = m.cb;
-      cb.aload(1);
-      cb.ldc(0);
-      cb.ldc(1);
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-      Label ok = cb.newLabel();
-      cb.ifne(ok);
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-      cb.ireturn();
-      cb.labelBinding(ok);
-      cb.aload(1);
-      cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-      return;
-    }
-    if (List.of(Rep.LIFTED).equals(callee.typeReps()) && surplus.size() == 2
-        && !zeroWidthArg(surplus.get(0), m) && zeroWidthArg(surplus.get(1), m)) {
-      Val ref = argVal(surplus.get(0), m);
-      if (ref.ref()) {
-        // Rightmost first: REF executes before the pending VOID step.
+    if (List.of(Rep.LIFTED).equals(callee.typeReps()) && !surplus.isEmpty()
+        && zeroWidthArg(surplus.get(surplus.size() - 1), m)) {
+      List<Val> lanes = new ArrayList<>(surplus.size());
+      boolean lanesOk = true;
+      for (int i = 0; i < surplus.size() - 1 && lanesOk; i++) {
+        if (zeroWidthArg(surplus.get(i), m)) {
+          lanesOk = false;
+        } else {
+          lanes.add(argVal(surplus.get(i), m));
+        }
+      }
+      if (lanesOk) {
+        // Rightmost first: lanes execute left-to-right before the pending
+        // VOID step, which enters the final value last.
         CodeBuilder cb = m.cb;
         cb.aload(1);
         cb.ldc(0);
@@ -1811,7 +1811,9 @@ final class Codegen {
         cb.aload(1);
         cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
         cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-        pushApplyFrame(ref, m);
+        for (int i = lanes.size() - 1; i >= 0; i--) {
+          pushApplyFrame(lanes.get(i), m);
+        }
         return;
       }
     }
@@ -1903,34 +1905,33 @@ final class Codegen {
     }
     if (passing.size() != args.size()) {
       // S6 (ka6 collectExceptionAnnotation1), extended (Hello void-arity
-      // surplus Option A): unknown [REF×(1..k), VOID] — one or more
-      // nonzero ref actuals plus exactly one trailing zero-width actual —
-      // lowers through the marker-only void frame under the lane APPLY
-      // frames: return frame first (tail no-op), reserve(0,1) + voidFrame
-      // deepest (the void step runs last), lane frames rightmost-first via
-      // the shared pushApplyFrame, then the head applyRef immediate. The
-      // void frame sits below any REF frame Apply adds for a thunk and
-      // above the saved continuation. The exact [REF, VOID] pair emits
-      // byte-identically to before (no lane frames). Every other mixed
-      // shape (VOID-first/middle, WORD lanes, extra/lone VOID) keeps the
-      // owned refusal, as do known-local oversaturation (never routed
-      // here) and the default pushApplyFrames path.
+      // surplus Option A), generalized (Hello205 $witerFrames [W,R,V]):
+      // unknown [lane×(1..k), VOID] — one or more nonzero actuals of any
+      // lane kind plus exactly one trailing zero-width actual — lowers
+      // through the marker-only void frame under the lane APPLY frames:
+      // return frame first (tail no-op), reserve(0,1) + voidFrame deepest
+      // (the void step runs last), lane frames rightmost-first via the
+      // shared pushApplyFrame (which already handles word lanes with
+      // pushW + word frames), then the head applyRef/applyWord immediate
+      // by the head lane kind. The void frame sits below any frame Apply
+      // adds for a thunk and above the saved continuation. The exact
+      // [REF, VOID] pair emits byte-identically to before (no lane
+      // frames); all-REF shapes emit byte-identically to S6X. The frame
+      // structure and left-to-right order argument are lane-kind
+      // agnostic, so WORD lanes need no separate rule. Every other mixed
+      // shape (VOID-first/middle, extra/lone VOID) keeps the owned
+      // refusal, as do known-local oversaturation (never routed here)
+      // and the default pushApplyFrames path.
       if (target.ref() && args.size() >= 2 && zeroWidthArg(args.get(args.size() - 1), m)) {
         // Width first (S4 order): a zero-width local takes no slot, so
-        // argVal runs only on width-proven leading actuals, each of which
-        // must also be a ref lane (WORD lanes stay refused).
+        // argVal runs only on width-proven leading actuals of any lane.
         List<Val> lanes = new ArrayList<>(args.size() - 1);
         boolean lanesOk = true;
         for (int i = 0; i < args.size() - 1 && lanesOk; i++) {
           if (zeroWidthArg(args.get(i), m)) {
             lanesOk = false;
           } else {
-            Val v = argVal(args.get(i), m);
-            if (v.ref()) {
-              lanes.add(v);
-            } else {
-              lanesOk = false;
-            }
+            lanes.add(argVal(args.get(i), m));
           }
         }
         if (lanesOk && !lanes.isEmpty()) {
@@ -1955,7 +1956,11 @@ final class Codegen {
           cb.aload(1);
           load(target, cb);
           load(lanes.get(0), cb);
-          cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+          if (lanes.get(0).ref()) {
+            cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+          } else {
+            cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+          }
           cb.ireturn();
           return;
         }

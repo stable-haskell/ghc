@@ -2859,8 +2859,15 @@ public final class CompilerAbiCheck {
    * admitted through {@code Queue2VoidApply}; the single-void surplus
    * migration flips {@code pu}/{@code gu} (known call, one zero-width
    * surplus) and keeps {@code mv} (word plus void surplus) refused.
-   * Multi all-void unknown apply keeps the owned refusal (Queue2VoidCheck
-   * {@code entryTwo} pins it).
+   * The Hello205 known-oversaturation generalization migrates {@code mvE}
+   * (known surplus {@code [W,V]}) to admitted with an echo run leg, and
+   * adds {@code rrvE} (known surplus {@code [R,R,V]}) with a recorder run
+   * leg: the void-deepest plus rightmost-first frame structure and the
+   * left-to-right order argument are lane-kind agnostic, matching the
+   * uniform {@code genericApply} rule, and Hello205 production (Handle
+   * {@code flushWriteBuffer/newBuffer/seek}) requires it. Multi all-void
+   * unknown apply keeps the owned refusal (Queue2VoidCheck {@code entryTwo}
+   * pins it).
    */
   private static void s1VoidArityProofs() {
     try {
@@ -2881,17 +2888,23 @@ public final class CompilerAbiCheck {
             manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
             manifest);
       }
-      check("S1-VK: mvE keeps the void-arity refusal",
-          manifest.contains("\"name\":\"mvE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
-              && manifest.contains("is not lowered (void arity, ADR pending)"),
-          manifest);
+      for (String b : List.of("mvE", "rrvE")) {
+        check("S1-VK: " + b + " migrates to admitted (known void-trailing surplus)",
+            manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
+            manifest);
+      }
       Info puLink = new Linker(jarFiles).link("FVoidKeep", "puE", 1, List.of("int"), List.of("int"));
       check("S1-VK: puE links", puLink != null, "");
       Info guLink = new Linker(jarFiles).link("FVoidKeep", "guE", 1, List.of("lifted"), List.of("lifted"));
       check("S1-VK: guE links", guLink != null, "");
-      checkLinkRefused(jarFiles, "FVoidKeep", "mvE", 1,
-          List.of("int"), List.of("int"),
-          "is not lowered (void arity, ADR pending)", "S1-VK: mvE link refused");
+      Info mvLink = new Linker(jarFiles).link("FVoidKeep", "mvE", 1, List.of("int"), List.of("int"));
+      check("S1-VK: mvE links", mvLink != null, "");
+      Fiber mvFiber = runIntEntry(mvLink, 7, "S1-VK: mvE echo");
+      check("S1-VK: mvE echoes 7 through [W,V]", mvFiber.w[0] == 7, "w0=" + mvFiber.w[0]);
+      Info rrvLink = new Linker(jarFiles).link("FVoidKeep", "rrvE", 3,
+          List.of("lifted", "lifted", "lifted"), List.of("lifted"));
+      check("S1-VK: rrvE links", rrvLink != null, "");
+      runRrvOrder(rrvLink);
       check("S1-VK: no all-void unknown-apply refusal remains for thE",
           !manifest.contains("\"name\":\"thE\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\""),
           manifest);
@@ -2926,6 +2939,8 @@ public final class CompilerAbiCheck {
     expected.put("FVoidKeep.puE", new int[] {1, 1});
     expected.put("FVoidKeep.guE", new int[] {1, 1});
     expected.put("FVoidKeep.thE", new int[] {1, 1});
+    expected.put("FVoidKeep.mvE", new int[] {1, 1});
+    expected.put("FVoidKeep.rrvE", new int[] {3, 3});
     try {
       Map<String, byte[]> jarFiles =
           compileJarMulti(List.of("FCallee.jstg.json", "FVoidKeep.jstg.json"), "cs1-10-");
@@ -3147,20 +3162,26 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * S6 extension (Hello void-arity surplus Option A): unknown applications
-   * with REF lanes plus exactly one trailing VOID — {@code [R,R,V]} and
-   * {@code [R,R,R,V]} — lower through the marker-only void frame under the
-   * lane APPLY frames (rightmost first) with the head {@code applyRef}
-   * immediate. Run legs bottom the void step at a Pap and record positional
-   * refs, pinning both void-last order and lane order. Every other mixed
-   * shape keeps its owned refusal.
+   * S6 extension (Hello void-arity surplus Option A), generalized (Hello205
+   * {@code $witerFrames [W,R,V]}): unknown applications with nonzero lanes
+   * of any kind plus exactly one trailing VOID — {@code [R,R,V]}, {@code
+   * [R,R,R,V]}, {@code [W,V]} — lower through the marker-only void frame
+   * under the lane APPLY frames (rightmost first) with the head {@code
+   * applyRef}/{@code applyWord} immediate by head lane kind. Run legs
+   * bottom the void step at a Pap and record positional lanes, pinning
+   * both void-last order and lane order (the word leg pins word-lane
+   * delivery plus void-last). The {@code [W,V]} scope pin (S6X {@code w1})
+   * migrates to admitted: the frame structure and left-to-right order
+   * argument are lane-kind agnostic, and Hello205 production requires the
+   * uniform rule. Every other mixed shape (VOID-first/middle, extra/lone
+   * VOID, all-VOID) keeps its owned refusal.
    */
   private static void s6ExtendedMultiRefVoid() {
     try {
       Map<String, byte[]> jarFiles = compileJarMulti(List.of("FCallee.jstg.json", "FMultiVoid.jstg.json"), "fc-multivoid-");
       String manifest =
           new String(jarFiles.get("hs/main/FMultiVoid.link.json"), StandardCharsets.UTF_8);
-      for (String b : List.of("m2", "m3")) {
+      for (String b : List.of("m2", "m3", "w1")) {
         check("S6X: " + b + " migrates to admitted",
             manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
             manifest);
@@ -3171,9 +3192,13 @@ public final class CompilerAbiCheck {
       Info m3 = new Linker(jarFiles).link("FMultiVoid", "m3", 4,
           List.of("lifted", "lifted", "lifted", "lifted"), List.of("lifted"));
       check("S6X: m3 links", m3 != null, "");
+      Info w1 = new Linker(jarFiles).link("FMultiVoid", "w1", 2,
+          List.of("lifted", "word"), List.of("lifted"));
+      check("S6X: w1 links", w1 != null, "");
       runM2Order(m2);
       runM3Order(m3);
-      for (String b : List.of("w1", "v1", "rvv")) {
+      runW1Order(w1);
+      for (String b : List.of("v1", "rvv")) {
         check("S6X: " + b + " keeps the void-arity refusal",
             manifest.contains("\"name\":\"" + b + "\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
                 && manifest.contains("is not lowered (void arity, ADR pending)"),
@@ -3183,8 +3208,6 @@ public final class CompilerAbiCheck {
           manifest.contains("\"name\":\"v2\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
               && manifest.contains("unknown apply passes only zero-width arguments"),
           manifest);
-      checkLinkRefused(jarFiles, "FMultiVoid", "w1", 2, List.of("lifted", "word"),
-          List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: w1 link refused");
       checkLinkRefused(jarFiles, "FMultiVoid", "v1", 2, List.of("lifted", "lifted"),
           List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: v1 link refused");
       checkLinkRefused(jarFiles, "FMultiVoid", "rvv", 2, List.of("lifted", "lifted"),
@@ -3278,6 +3301,67 @@ public final class CompilerAbiCheck {
         "status=" + status + " fault=" + f.faultMessage());
     check("S6X: m3 answers 43", f.w[0] == 43, "w0=" + f.w[0]);
     check("S6X: m3 lane order", k2.seen[0] == a && k2.seen[1] == b && k2.seen[2] == c,
+        "misordered saturation");
+  }
+
+  /** Records the word lane on saturation, then bottoms the void at a Pap. */
+  private static final class S6XK2W extends Code {
+    long seenW = 0xDEADL;
+    final Info bottom;
+    final Info self;
+    S6XK2W(Info bottom) {
+      this.bottom = bottom;
+      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "s6xw-k2", 1, 0, 1, 0, 0);
+    }
+    @Override public int run(int label, Fiber f) {
+      seenW = f.w[0];
+      f.r[0] = Pap.ofFunction(bottom);
+      return Abi.RETURN;
+    }
+    @Override public Info info(int label) { return self; }
+  }
+
+  private static void runW1Order(Info w1) {
+    S6XK3 k3 = new S6XK3(44);
+    S6XK2W k2 = new S6XK2W(k3.self);
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check("S6X: w1 reserve", false, f.faultMessage());
+      return;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = Pap.ofFunction(k2.self);
+    f.w[0] = 0x12345678L;
+    f.next = w1;
+    int status = Dispatcher.run(f);
+    check("S6X: w1 DONE", status == Abi.DONE,
+        "status=" + status + " fault=" + f.faultMessage());
+    check("S6X: w1 answers 44", f.w[0] == 44, "w0=" + f.w[0]);
+    check("S6X: w1 word lane", k2.seenW == 0x12345678L, "seenW=" + k2.seenW);
+  }
+
+  private static void runRrvOrder(Info rrv) {
+    S6XK3 k3 = new S6XK3(45);
+    S6XK2 k2 = new S6XK2(2, k3.self);
+    Object a = new Object();
+    Object b = new Object();
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check("S1-VK: rrvE reserve", false, f.faultMessage());
+      return;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = Pap.ofFunction(k2.self);
+    f.r[1] = a;
+    f.r[2] = b;
+    f.next = rrv;
+    int status = Dispatcher.run(f);
+    check("S1-VK: rrvE DONE", status == Abi.DONE,
+        "status=" + status + " fault=" + f.faultMessage());
+    check("S1-VK: rrvE answers 45", f.w[0] == 45, "w0=" + f.w[0]);
+    check("S1-VK: rrvE lane order", k2.seen[0] == a && k2.seen[1] == b,
         "misordered saturation");
   }
 
