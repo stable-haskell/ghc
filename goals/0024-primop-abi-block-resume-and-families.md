@@ -3668,3 +3668,51 @@ positives; new [W,R,V] positional sentinel leg (production
 $witerFrames shape); stale pre-Q2 lone pin migrated (check
 was red since 7cebe1ed); void-first/extra-VOID/known-local/
 result-boundary negatives stand. Queue2VoidCheck 78/78.
+
+ARITH-FP-EDGE-001 ADOPTED (Muse Q1, pre-qualification; implements
+/tmp/ROOT-SIMD-ARITH-IMPLEMENTATION-REVIEW.md e3d84d1b fix 4):
+non-NaN arithmetic outputs are exact raw bits (signed zero,
+infinities, subnormals included); NaN outputs are
+classification-only (payload/sign not promised); negation
+claims no all-backend raw-bit NaN parity (pinned x86 XOR-sign
+vs LLVM -0 documented difference; non-NaN negation exact).
+Vector differential rule: the JVM driver classifies the ACTUAL
+VecArithVector.entry result bits per element width; imported
+scalar isNanEntry NEVER labels a vector output. No tolerances,
+no silent normalization, no post-failure policy change. Raw
+STORAGE exactness is separate from arithmetic observation.
+
+ICONV-OWN-001 DECIDED (Muse Q1; reconciles the iconv ownership edge;
+unblocks FFI-A/B except the held Iconv.hs end-to-end path): pinned
+Iconv.hs builds 4 alloca cells via `with` (2 pointer + 2 count;
+iconvRecode:177-182), init pokes compile to RAW writeAddrOffAddr#
+(OffAddrPointerOps.writeAddrOff installs NO F-A2 metadata by
+contract), so Haskell-created cells carry no pointee ownership and
+readAddrOff refuses them (verified, not inferred). Decision:
+(1) IconvOps.convert REQUIRES F-A2-registered pointer cells
+(readAddrOff validates owner-open/span/staleness; absent/stale ->
+LOUD refusal, no native call, errno untouched). (2) Trusted
+registration: NEW same-package IconvOps.registerCells (validates
+pointee Addrs NATIVE+open+offset-in-span, calls
+Addr.installPointerCells; F-STAB disjointness enforced) for
+RTS-constructed sessions + checks NOW. (3) Prologue pins both
+pointee segments; retains cell owners (args) + pointee owners +
+cd session in locals (hs_iconv is UNSAFE: no safe point, locals
+suffice per INV-STACK-003). (4) FFM iconv(3) on validated state.
+(5) Epilogue on ALL outcomes incl -1: DeviceErrno from native
+errno; ALWAYS publish advanced pointer bits (raw word store) +
+REINSTALL F-A2 entries same-owner/new-offset (span-validated
+first; read-modify-install under cd-session lock; any order
+fails closed); store updated counts; return native status word.
+(6) cd = IconvOps-private HANDLE table (iconv_t + tocode/fromcode),
+bounded by open/close; NOT an address registry. FORBIDDEN:
+global raw-address registry, unbounded ofAddress/reinterpret,
+Charset substitution, silent raw-store change, address-range
+search. HELD (explicitly out of scope): trusted creation path
+for Iconv.hs `with`-poked cells (future decision iff needed).
+INFERENCE (falsifiable by the 205 run): Hello stdout never calls
+iconv at runtime (DeviceLocale pins UTF-8 -> pure UTF8 codec).
+FFI-A relay: direct send to the running lane is mechanically
+impossible (subagent_send rejected invalid_input; no peer
+session); correction ships as a bounded post-delivery delta
+(campaign pattern); FD/errno/locale/poll/tty rows proceed.
