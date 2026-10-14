@@ -3362,6 +3362,41 @@ IpeOps.lookupIPE (mine). F-A2 registration 658→659 required +
 native differential owed (heavy, mine). Helper (NEW-only):
 IpeRegistry/IpeOps/IpeCheck + fixtures; no shared edits.
 
+FULL-CAMPAIGN (operator steering: all remaining primops, max
+parallel; 658/762 names, 107 rows = 77 scalar + 30 SIMD
+templates; NO compatibility claim from registration; Goal0013
+stays outcome-tied). Readiness per section (R=implement now on
+frozen seam, P=contract prep first, M=coordinator-owned):
+Addr#21: R addr2Int#/int2Addr# + 5 offaddr Addr-target pointer
+ops (F-A2 pattern); M readAddrOffAddr# reg + NAND1 integration;
+P 5 CAS-Addr/exchange (D5) + 6 StablePtr-target (lifted-cell).
+ByteArrays15: R 6 array Addr-target pointer ops (F-A2 pattern);
+M NAND1 integration; P 2 casInt (D5) + 6 StablePtr-target.
+Concurrency9: M fork#2/myThreadId# integration; P kill/label/
+status/listThreads (M1+throwTo) + isCurrentThreadBound.
+Continuations3 + Delay/wait2: P (delimited-control + event
+designs). STMcatch1: M (blocked on coordinator Spec/unwind).
+Sparks4: M (kernel delivered; audit+policy+integration).
+Compact11: P (JVM-heap options). Bytecode7: P (BCO/closure/
+inspection triage; addrToAny#/anyToAddr# need identity policy).
+stackannot1/whereFrom1: P (profiling design; IPE extension after
+lookupIPE). alloccounters2: P (accounting policy). SIMD30: P
+(concrete catalog) then small disjoint slices.
+Queues (≤6 writers incl Muse+Root, 1 heavy): Q1 Muse
+(Main/Hello/IPE + ALL shared Spec/Codegen/Loader/ABI/inventory);
+Q2 memory/pointer (L2a dispatched; L2b scoped for Root);
+Q3/Q4/Q5 prep researchers (concurrency/compact/heapbytecode);
+Q6 SIMD catalog researcher; D5 + lifted-cell researchers feed
+Q2 next wave. Genuine deps: F-A2 reg → IPE link → Hello;
+bridge design → StablePtr lane; SIMD catalog → slices; D5
+review → narrow CAS; M1 → listThreads; NAND verdict →
+integration; spark policy → integration. Owners/paths/waits:
+Muse owns shared + F-A2/NAND/spark/fork integration;
+ipe-helper (Ipe* NEW-only); L2a (OffAddrPointer* NEW-only);
+researchers read-only; Root offered L2b (ByteArrayPointer*
+NEW-only) + NAND-fix standby. Replenish on completion; never
+fake/no-op ops.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with
