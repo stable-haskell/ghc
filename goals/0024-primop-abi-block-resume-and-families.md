@@ -3536,6 +3536,18 @@ serialize same-owner copy/merge/publish on the owner monitor,
 mirror the range-overlap guard, check array logical length
 (not just owner span) on the array side.
 
+F-CAS32/64 WIRED 672->674 (tip 758ad009, 8 NEW SHA-verified):
+exact WORD32/WORD64 Specs (4,2) per table rows 612/613 (Goal24
+WORD shorthand was bank-only) + inventory + regen + s2b + 3
+Loader rows (NarrowAddrCasOps + backfill OffAddrPointerOps/
+ByteArrayPointerOps; AddrPointer needs none — Addr-only).
+NarrowAddrCasCheck 32 + FamilyCheck 18 reproduced. FE/JSTG +
+registered JVM diff OWED (native16 oracle PASS bound: stdout
+SHA 9f25b80d, O1 STG survival 4+4, Root OUTROOT retained);
+closes with the F-STAB guard-fix cherry-pick (Root authoring
+2-file Ops+Check on seam 9738aed6: checkedLane lifted-guard +
+intersect/partial/disjoint tests; 64 inherits via casWord).
+
 SIMD-S1 DECIDED (slice STRUCT dispatched; decides draft
 simd/207 with corrections: true template span is 719-748, not
 720-749; scalar D12 rows are 343/344/347; vector 730/731/732).

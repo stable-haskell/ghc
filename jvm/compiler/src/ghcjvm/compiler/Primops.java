@@ -847,6 +847,11 @@ public final class Primops {
     // bytearray-carrier Addr-target pointer loads/stores over
     // ByteArrayPointerFamily emitters.
     registerByteArrayPointerFamily();
+    // F-CAS32/64 narrow-Addr CAS 2 (Goal 0024 full campaign): single
+    // strong witness CAS over NarrowAddrCasFamily emitters. Logical
+    // reps are exactly WORD32/WORD64 (table/vendor); the emitters
+    // carry them on long lanes.
+    registerNarrowAddrCasFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2481,5 +2486,22 @@ public final class Primops {
     SPECS.put("writeWord8ArrayAsAddr#", new Spec(4, 1,
         List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
         need(e, "writeWord8ArrayAsAddr#")));
+  }
+
+  /**
+   * F-CAS32/64 narrow-Addr CAS 2 (Goal 0024 full campaign): single strong
+   * witness compare-and-exchange over {@code NarrowAddrCasFamily} emitters.
+   * Logical reps exactly WORD32/WORD64 per table/vendor rows 612/613.
+   */
+  private static void registerNarrowAddrCasFamily() {
+    Map<String, Emitter> e = new NarrowAddrCasFamily().emitters();
+    SPECS.put("atomicCasWord32Addr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.WORD32, Rep.WORD32, Rep.VOID),
+        List.of(Rep.VOID, Rep.WORD32),
+        need(e, "atomicCasWord32Addr#")));
+    SPECS.put("atomicCasWord64Addr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.WORD64, Rep.WORD64, Rep.VOID),
+        List.of(Rep.VOID, Rep.WORD64),
+        need(e, "atomicCasWord64Addr#")));
   }
 }

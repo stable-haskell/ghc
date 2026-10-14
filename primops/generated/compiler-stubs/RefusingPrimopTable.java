@@ -54,8 +54,6 @@ public final class RefusingPrimopTable {
     m.put("CasAddrOp_Addr", new Row("CasAddrOp_Addr", "atomicCasAddrAddr#", new String[] {"Addr#", "Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
     m.put("CasAddrOp_Word8", new Row("CasAddrOp_Word8", "atomicCasWord8Addr#", new String[] {"Addr#", "Word8#", "Word8#", "State# s"}, new String[] {"State# s", "Word8#"}, false, "ReadWriteEffect", false));
     m.put("CasAddrOp_Word16", new Row("CasAddrOp_Word16", "atomicCasWord16Addr#", new String[] {"Addr#", "Word16#", "Word16#", "State# s"}, new String[] {"State# s", "Word16#"}, false, "ReadWriteEffect", false));
-    m.put("CasAddrOp_Word32", new Row("CasAddrOp_Word32", "atomicCasWord32Addr#", new String[] {"Addr#", "Word32#", "Word32#", "State# s"}, new String[] {"State# s", "Word32#"}, false, "ReadWriteEffect", false));
-    m.put("CasAddrOp_Word64", new Row("CasAddrOp_Word64", "atomicCasWord64Addr#", new String[] {"Addr#", "Word64#", "Word64#", "State# s"}, new String[] {"State# s", "Word64#"}, false, "ReadWriteEffect", false));
     m.put("FetchNandAddrOp_Word", new Row("FetchNandAddrOp_Word", "fetchNandWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("NewPromptTagOp", new Row("NewPromptTagOp", "newPromptTag#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "PromptTag# a"}, false, "ReadWriteEffect", false));
     m.put("PromptOp", new Row("PromptOp", "prompt#", new String[] {"PromptTag# a", "(State# RealWorld -> (# State# RealWorld, a #))", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));

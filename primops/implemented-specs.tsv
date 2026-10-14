@@ -40,6 +40,8 @@ atanDouble#	1	1
 atanFloat#	1	1
 atanhDouble#	1	1
 atanhFloat#	1	1
+atomicCasWord32Addr#	4	2
+atomicCasWord64Addr#	4	2
 atomicCasWordAddr#	4	2
 atomicExchangeWordAddr#	3	2
 atomicModifyMutVar2#	3	3

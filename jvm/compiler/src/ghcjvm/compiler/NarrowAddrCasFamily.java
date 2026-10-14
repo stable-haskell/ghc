@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_long;
+
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.Map;
+import java.util.Set;
+
+/** Emitters for the width-specific native address CAS operations. */
+public final class NarrowAddrCasFamily implements PrimopFamilySpi {
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NarrowAddrCasOps");
+  private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  private static final MethodTypeDesc MT_CAS =
+      MethodTypeDesc.of(CD_long, CD_ADDR, CD_long, CD_long);
+  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
+      "atomicCasWord32Addr#", emitter("casWord32"),
+      "atomicCasWord64Addr#", emitter("casWord64"));
+
+  private static Primops.Emitter emitter(String method) {
+    return (cb, args, results) -> {
+      cb.aload(args[0]);
+      cb.checkcast(CD_ADDR);
+      cb.lload(args[1]);
+      cb.lload(args[2]);
+      cb.invokestatic(CD_OPS, method, MT_CAS);
+      cb.lstore(results[0]);
+    };
+  }
+
+  @Override public String id() { return "narrowaddrcas"; }
+  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
+  @Override public Set<String> codegenOwned() { return Set.of(); }
+  @Override public Set<String> controlEffects() { return Set.of(); }
+}

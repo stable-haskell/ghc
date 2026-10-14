@@ -31,8 +31,6 @@ UNIMPLEMENTED = [
     "atomicCasAddrAddr#",
     "atomicCasWord8Addr#",
     "atomicCasWord16Addr#",
-    "atomicCasWord32Addr#",
-    "atomicCasWord64Addr#",
     "fetchNandWordAddr#",
     "newPromptTag#",
     "prompt#",
@@ -110,7 +108,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 93)
+        self.assertEqual(len(UNIMPLEMENTED), 91)
 
     def test_unimplemented_indexStablePtrArray_(self) -> None:
         self.fail(
@@ -223,18 +221,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_atomicCasWord16Addr_(self) -> None:
         self.fail(
             'primop atomicCasWord16Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasWord32Addr_(self) -> None:
-        self.fail(
-            'primop atomicCasWord32Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasWord64Addr_(self) -> None:
-        self.fail(
-            'primop atomicCasWord64Addr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

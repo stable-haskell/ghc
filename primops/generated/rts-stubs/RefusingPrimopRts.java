@@ -33,8 +33,6 @@ public final class RefusingPrimopRts {
     s.add("atomicCasAddrAddr#");
     s.add("atomicCasWord8Addr#");
     s.add("atomicCasWord16Addr#");
-    s.add("atomicCasWord32Addr#");
-    s.add("atomicCasWord64Addr#");
     s.add("fetchNandWordAddr#");
     s.add("newPromptTag#");
     s.add("prompt#");

@@ -1121,7 +1121,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # L2a names via OffAddrPointerCheck (88) + EmitCheck (246)
         # + fixtures + spec gate, + six Goal-0024 L2b names via
         # ByteArrayPointerCheck (127) + EmitCheck (76+123+14)
-        # + fixtures + spec gate).
+        # + fixtures + spec gate, + two Goal-0024 F-CAS32/64 names
+        # via NarrowAddrCasCheck (32) + FamilyCheck (18) + Haskell
+        # fixtures + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1289,7 +1291,9 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"indexAddrArray#", "readAddrArray#",
                             "writeAddrArray#", "indexWord8ArrayAsAddr#",
                             "readWord8ArrayAsAddr#",
-                            "writeWord8ArrayAsAddr#"})
+                            "writeWord8ArrayAsAddr#"}
+                         | {"atomicCasWord32Addr#",
+                            "atomicCasWord64Addr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 672. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 674. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -618,8 +618,8 @@ Rows: 765. Implemented: 672. CanFail: 112. can_fail_warning: 190. Target-defined
 | 609 | `atomicCasWordAddr#` | `Addr#, Word#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 610 | `atomicCasWord8Addr#` | `Addr#, Word8#, Word8#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 611 | `atomicCasWord16Addr#` | `Addr#, Word16#, Word16#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 612 | `atomicCasWord32Addr#` | `Addr#, Word32#, Word32#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 613 | `atomicCasWord64Addr#` | `Addr#, Word64#, Word64#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 612 | `atomicCasWord32Addr#` | `Addr#, Word32#, Word32#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 613 | `atomicCasWord64Addr#` | `Addr#, Word64#, Word64#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 614 | `fetchAddWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 615 | `fetchSubWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 616 | `fetchAndWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |

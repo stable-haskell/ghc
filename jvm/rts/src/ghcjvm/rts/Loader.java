@@ -94,7 +94,10 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Queue2VoidApply",
       "ghcjvm/rts/Weak",
       "ghcjvm/rts/WeakResume",
-      "ghcjvm/rts/NativeMath");
+      "ghcjvm/rts/NativeMath",
+      "ghcjvm/rts/OffAddrPointerOps",
+      "ghcjvm/rts/ByteArrayPointerOps",
+      "ghcjvm/rts/NarrowAddrCasOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
