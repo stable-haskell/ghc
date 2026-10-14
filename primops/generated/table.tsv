@@ -515,7 +515,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 514	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 515	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false		NoEffect	false	true	[]	Addr# -> Addr# -> Int#
 516	IndexOffAddrOp_Char	indexCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
-517	IndexOffAddrOp_WideChar	indexWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Char#
+517	IndexOffAddrOp_WideChar	indexWideCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
 518	IndexOffAddrOp_Int	indexIntOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Int#
 519	IndexOffAddrOp_Word	indexWordOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Word#
 520	IndexOffAddrOp_Addr	indexAddrOffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Addr#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Addr#
@@ -531,17 +531,17 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 530	IndexOffAddrOp_Int64	indexInt64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int64#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Int64#
 531	IndexOffAddrOp_Word64	indexWord64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word64#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Word64#
 532	IndexOffAddrOp_Word8AsChar	indexWord8OffAddrAsChar#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
-533	IndexOffAddrOp_Word8AsWideChar	indexWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Char#
+533	IndexOffAddrOp_Word8AsWideChar	indexWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#"]	["Char#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Char#
 534	IndexOffAddrOp_Word8AsInt	indexWord8OffAddrAsInt#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Int#
 535	IndexOffAddrOp_Word8AsWord	indexWord8OffAddrAsWord#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Word#
 536	IndexOffAddrOp_Word8AsAddr	indexWord8OffAddrAsAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Addr#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Addr#
-537	IndexOffAddrOp_Word8AsFloat	indexWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#"]	["Float#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Float#
+537	IndexOffAddrOp_Word8AsFloat	indexWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#"]	["Float#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Float#
 538	IndexOffAddrOp_Word8AsDouble	indexWord8OffAddrAsDouble#	GenPrimOp	Addr#	["Addr#","Int#"]	["Double#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Double#
 539	IndexOffAddrOp_Word8AsStablePtr	indexWord8OffAddrAsStablePtr#	GenPrimOp	Addr#	["Addr#","Int#"]	["StablePtr# a"]	true		CanFail	false	false	[]	Addr# -> Int# -> StablePtr# a
 540	IndexOffAddrOp_Word8AsInt16	indexWord8OffAddrAsInt16#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int16#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Int16#
 541	IndexOffAddrOp_Word8AsWord16	indexWord8OffAddrAsWord16#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word16#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Word16#
-542	IndexOffAddrOp_Word8AsInt32	indexWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int32#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Int32#
-543	IndexOffAddrOp_Word8AsWord32	indexWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word32#"]	true		CanFail	false	false	[]	Addr# -> Int# -> Word32#
+542	IndexOffAddrOp_Word8AsInt32	indexWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int32#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Int32#
+543	IndexOffAddrOp_Word8AsWord32	indexWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word32#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Word32#
 544	IndexOffAddrOp_Word8AsInt64	indexWord8OffAddrAsInt64#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int64#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Int64#
 545	IndexOffAddrOp_Word8AsWord64	indexWord8OffAddrAsWord64#	GenPrimOp	Addr#	["Addr#","Int#"]	["Word64#"]	true		CanFail	false	true	[]	Addr# -> Int# -> Word64#
 546	ReadOffAddrOp_Char	readCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
@@ -561,17 +561,17 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 560	ReadOffAddrOp_Int64	readInt64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int64#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Int64# #)
 561	ReadOffAddrOp_Word64	readWord64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word64#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Word64# #)
 562	ReadOffAddrOp_Word8AsChar	readWord8OffAddrAsChar#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
-563	ReadOffAddrOp_Word8AsWideChar	readWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
+563	ReadOffAddrOp_Word8AsWideChar	readWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Char#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Char# #)
 564	ReadOffAddrOp_Word8AsInt	readWord8OffAddrAsInt#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Int# #)
 565	ReadOffAddrOp_Word8AsWord	readWord8OffAddrAsWord#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Word# #)
 566	ReadOffAddrOp_Word8AsAddr	readWord8OffAddrAsAddr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Addr#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Addr# #)
-567	ReadOffAddrOp_Word8AsFloat	readWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Float#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Float# #)
+567	ReadOffAddrOp_Word8AsFloat	readWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Float#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Float# #)
 568	ReadOffAddrOp_Word8AsDouble	readWord8OffAddrAsDouble#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Double#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Double# #)
 569	ReadOffAddrOp_Word8AsStablePtr	readWord8OffAddrAsStablePtr#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","StablePtr# a"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, StablePtr# a #)
 570	ReadOffAddrOp_Word8AsInt16	readWord8OffAddrAsInt16#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int16#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Int16# #)
 571	ReadOffAddrOp_Word8AsWord16	readWord8OffAddrAsWord16#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word16#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Word16# #)
-572	ReadOffAddrOp_Word8AsInt32	readWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int32#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Int32# #)
-573	ReadOffAddrOp_Word8AsWord32	readWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word32#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> (# State# s, Word32# #)
+572	ReadOffAddrOp_Word8AsInt32	readWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int32#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Int32# #)
+573	ReadOffAddrOp_Word8AsWord32	readWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word32#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Word32# #)
 574	ReadOffAddrOp_Word8AsInt64	readWord8OffAddrAsInt64#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Int64#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Int64# #)
 575	ReadOffAddrOp_Word8AsWord64	readWord8OffAddrAsWord64#	GenPrimOp	Addr#	["Addr#","Int#","State# s"]	["State# s","Word64#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> (# State# s, Word64# #)
 576	WriteOffAddrOp_Char	writeCharOffAddr#	GenPrimOp	Addr#	["Addr#","Int#","Char#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Char# -> State# s -> State# s
@@ -591,17 +591,17 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 590	WriteOffAddrOp_Int64	writeInt64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#","Int64#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Int64# -> State# s -> State# s
 591	WriteOffAddrOp_Word64	writeWord64OffAddr#	GenPrimOp	Addr#	["Addr#","Int#","Word64#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Word64# -> State# s -> State# s
 592	WriteOffAddrOp_Word8AsChar	writeWord8OffAddrAsChar#	GenPrimOp	Addr#	["Addr#","Int#","Char#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Char# -> State# s -> State# s
-593	WriteOffAddrOp_Word8AsWideChar	writeWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#","Char#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Char# -> State# s -> State# s
+593	WriteOffAddrOp_Word8AsWideChar	writeWord8OffAddrAsWideChar#	GenPrimOp	Addr#	["Addr#","Int#","Char#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Char# -> State# s -> State# s
 594	WriteOffAddrOp_Word8AsInt	writeWord8OffAddrAsInt#	GenPrimOp	Addr#	["Addr#","Int#","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Int# -> State# s -> State# s
 595	WriteOffAddrOp_Word8AsWord	writeWord8OffAddrAsWord#	GenPrimOp	Addr#	["Addr#","Int#","Word#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Word# -> State# s -> State# s
 596	WriteOffAddrOp_Word8AsAddr	writeWord8OffAddrAsAddr#	GenPrimOp	Addr#	["Addr#","Int#","Addr#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Addr# -> State# s -> State# s
-597	WriteOffAddrOp_Word8AsFloat	writeWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#","Float#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Float# -> State# s -> State# s
+597	WriteOffAddrOp_Word8AsFloat	writeWord8OffAddrAsFloat#	GenPrimOp	Addr#	["Addr#","Int#","Float#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Float# -> State# s -> State# s
 598	WriteOffAddrOp_Word8AsDouble	writeWord8OffAddrAsDouble#	GenPrimOp	Addr#	["Addr#","Int#","Double#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Double# -> State# s -> State# s
 599	WriteOffAddrOp_Word8AsStablePtr	writeWord8OffAddrAsStablePtr#	GenPrimOp	Addr#	["Addr#","Int#","StablePtr# a","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> StablePtr# a -> State# s -> State# s
 600	WriteOffAddrOp_Word8AsInt16	writeWord8OffAddrAsInt16#	GenPrimOp	Addr#	["Addr#","Int#","Int16#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Int16# -> State# s -> State# s
 601	WriteOffAddrOp_Word8AsWord16	writeWord8OffAddrAsWord16#	GenPrimOp	Addr#	["Addr#","Int#","Word16#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Word16# -> State# s -> State# s
-602	WriteOffAddrOp_Word8AsInt32	writeWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#","Int32#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Int32# -> State# s -> State# s
-603	WriteOffAddrOp_Word8AsWord32	writeWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#","Word32#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Word32# -> State# s -> State# s
+602	WriteOffAddrOp_Word8AsInt32	writeWord8OffAddrAsInt32#	GenPrimOp	Addr#	["Addr#","Int#","Int32#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Int32# -> State# s -> State# s
+603	WriteOffAddrOp_Word8AsWord32	writeWord8OffAddrAsWord32#	GenPrimOp	Addr#	["Addr#","Int#","Word32#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Word32# -> State# s -> State# s
 604	WriteOffAddrOp_Word8AsInt64	writeWord8OffAddrAsInt64#	GenPrimOp	Addr#	["Addr#","Int#","Int64#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Int64# -> State# s -> State# s
 605	WriteOffAddrOp_Word8AsWord64	writeWord8OffAddrAsWord64#	GenPrimOp	Addr#	["Addr#","Int#","Word64#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Addr# -> Int# -> Word64# -> State# s -> State# s
 606	InterlockedExchange_Addr	atomicExchangeAddrAddr#	GenPrimOp	Addr#	["Addr#","Addr#","State# s"]	["State# s","Addr#"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> State# s -> (# State# s, Addr# #)

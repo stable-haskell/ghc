@@ -1048,7 +1048,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # (14 runtime + 25 family + 6 registered, poly flags pinned)
         # + spec gate, + thirty Goal-0024 OFFADDR64 names via
         # OffAddr64Check direct emit/verify/run (198 family +
-        # 30 registered) + spec gate).
+        # 30 registered) + spec gate, + thirteen Goal-0024
+        # OFFADDR32BYTE names via OffAddr32ByteCheck direct
+        # emit/verify/run (155 family + 13 registered) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1155,7 +1157,20 @@ class SpecGenS2bTests(unittest.TestCase):
                             "indexWord8OffAddrAsWord64#",
                             "readWord8OffAddrAsDouble#",
                             "writeWord8OffAddrAsDouble#",
-                            "indexWord8OffAddrAsDouble#"})
+                            "indexWord8OffAddrAsDouble#"}
+                         | {"readWord8OffAddrAsWideChar#",
+                            "writeWord8OffAddrAsWideChar#",
+                            "indexWord8OffAddrAsWideChar#",
+                            "readWord8OffAddrAsInt32#",
+                            "writeWord8OffAddrAsInt32#",
+                            "indexWord8OffAddrAsInt32#",
+                            "readWord8OffAddrAsWord32#",
+                            "writeWord8OffAddrAsWord32#",
+                            "indexWord8OffAddrAsWord32#",
+                            "readWord8OffAddrAsFloat#",
+                            "writeWord8OffAddrAsFloat#",
+                            "indexWord8OffAddrAsFloat#",
+                            "indexWideCharOffAddr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

@@ -1,0 +1,87 @@
+{
+  "evidence": "P7 OffAddr32Byte 13-op slice 577->590 (branch 07455ec9): OffAddr32ByteCheck family 155 + registered 13 green; entry corpus 16 arms JVM O0==O1==native dfeda0a5 16/16; 13/13 primop survival both levels. Coordinator Spec registration (registerOffAddr32ByteFamily) + entry wiring (Slice+Entry+NativeMain) + --haskell diff driver. Worker Positive runs natively O0==O1 9ebd7890 (alias evb 0x11223344, elem e0 0x1F600). OUTROOT /tmp/oa32-diff-own. jstg2 validated via provisioned jsonschema-4.26.0 closure; sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "offaddr32byte"
+  ],
+  "id": "offaddr32byte",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.OffAddr32ByteCheck",
+      "expect_stdout_has": "offaddr32byte-checks 155",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.OffAddr32ByteCheck",
+      "expect_stdout_has": "offaddr32byte-registered 13",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "OffAddr32ByteNativeMain.hs",
+      "name": "native-offaddr32byte",
+      "sources": [
+        "{fixtures}/offaddr32byte/OffAddr32ByteSlice.hs",
+        "{fixtures}/offaddr32byte/OffAddr32ByteEntry.hs",
+        "{fixtures}/offaddr32byte/OffAddr32ByteNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr32ByteEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/offaddr32byte/OffAddr32ByteSlice.hs",
+        "{fixtures}/offaddr32byte/OffAddr32ByteEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr32ByteEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/offaddr32byte/OffAddr32ByteSlice.hs",
+        "{fixtures}/offaddr32byte/OffAddr32ByteEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr32ByteCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-offaddr32byte",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr32ByteCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-offaddr32byte",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "OffAddr32Byte 32-bit byte-offset + WideChar elem: 13 rows, 16-arm entry differential"
+}

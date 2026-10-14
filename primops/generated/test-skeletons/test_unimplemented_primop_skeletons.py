@@ -72,43 +72,30 @@ UNIMPLEMENTED = [
     "fetchNandIntArray#",
     "addr2Int#",
     "int2Addr#",
-    "indexWideCharOffAddr#",
     "indexAddrOffAddr#",
     "indexStablePtrOffAddr#",
     "indexInt16OffAddr#",
     "indexWord16OffAddr#",
-    "indexWord8OffAddrAsWideChar#",
     "indexWord8OffAddrAsAddr#",
-    "indexWord8OffAddrAsFloat#",
     "indexWord8OffAddrAsStablePtr#",
     "indexWord8OffAddrAsInt16#",
     "indexWord8OffAddrAsWord16#",
-    "indexWord8OffAddrAsInt32#",
-    "indexWord8OffAddrAsWord32#",
     "readAddrOffAddr#",
     "readStablePtrOffAddr#",
     "readInt16OffAddr#",
     "readWord16OffAddr#",
-    "readWord8OffAddrAsWideChar#",
     "readWord8OffAddrAsAddr#",
-    "readWord8OffAddrAsFloat#",
     "readWord8OffAddrAsStablePtr#",
     "readWord8OffAddrAsInt16#",
     "readWord8OffAddrAsWord16#",
-    "readWord8OffAddrAsInt32#",
-    "readWord8OffAddrAsWord32#",
     "writeAddrOffAddr#",
     "writeStablePtrOffAddr#",
     "writeInt16OffAddr#",
     "writeWord16OffAddr#",
-    "writeWord8OffAddrAsWideChar#",
     "writeWord8OffAddrAsAddr#",
-    "writeWord8OffAddrAsFloat#",
     "writeWord8OffAddrAsStablePtr#",
     "writeWord8OffAddrAsInt16#",
     "writeWord8OffAddrAsWord16#",
-    "writeWord8OffAddrAsInt32#",
-    "writeWord8OffAddrAsWord32#",
     "atomicExchangeAddrAddr#",
     "atomicExchangeWordAddr#",
     "atomicCasAddrAddr#",
@@ -205,7 +192,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 188)
+        self.assertEqual(len(UNIMPLEMENTED), 175)
 
     def test_unimplemented_minDouble_(self) -> None:
         self.fail(
@@ -567,12 +554,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexWideCharOffAddr_(self) -> None:
-        self.fail(
-            'primop indexWideCharOffAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexAddrOffAddr_(self) -> None:
         self.fail(
             'primop indexAddrOffAddr# still lacks differential evidence; '
@@ -597,21 +578,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexWord8OffAddrAsWideChar_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddrAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexWord8OffAddrAsAddr_(self) -> None:
         self.fail(
             'primop indexWord8OffAddrAsAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8OffAddrAsFloat_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddrAsFloat# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -630,18 +599,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_indexWord8OffAddrAsWord16_(self) -> None:
         self.fail(
             'primop indexWord8OffAddrAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8OffAddrAsInt32_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddrAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8OffAddrAsWord32_(self) -> None:
-        self.fail(
-            'primop indexWord8OffAddrAsWord32# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -669,21 +626,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readWord8OffAddrAsWideChar_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddrAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readWord8OffAddrAsAddr_(self) -> None:
         self.fail(
             'primop readWord8OffAddrAsAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8OffAddrAsFloat_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddrAsFloat# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -702,18 +647,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_readWord8OffAddrAsWord16_(self) -> None:
         self.fail(
             'primop readWord8OffAddrAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8OffAddrAsInt32_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddrAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8OffAddrAsWord32_(self) -> None:
-        self.fail(
-            'primop readWord8OffAddrAsWord32# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -741,21 +674,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeWord8OffAddrAsWideChar_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddrAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeWord8OffAddrAsAddr_(self) -> None:
         self.fail(
             'primop writeWord8OffAddrAsAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddrAsFloat_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddrAsFloat# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -774,18 +695,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeWord8OffAddrAsWord16_(self) -> None:
         self.fail(
             'primop writeWord8OffAddrAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddrAsInt32_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddrAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8OffAddrAsWord32_(self) -> None:
-        self.fail(
-            'primop writeWord8OffAddrAsWord32# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

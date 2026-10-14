@@ -1,0 +1,72 @@
+{
+  "claims": {
+    "IndexOffAddrOp_WideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "offaddr32byte",
+  "java_class": "OffAddr32ByteFamily",
+  "schema_version": 1
+}
