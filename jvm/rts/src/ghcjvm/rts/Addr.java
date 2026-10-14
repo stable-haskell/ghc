@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -423,6 +424,82 @@ public final class Addr {
     long at = byteAddress(offset);
     refuseIfLiftedIntersect("writeInt64OffAddr#", at, 8);
     ((NativeSegment) owner).setLong(at, value);
+  }
+
+  /**
+   * Whole-span native byte read (MEM-NATIVE-SPAN-001, SIMD native MEM freeze).
+   *
+   * <p>Frozen edge policy, in order: STATIC refused, then PURE refused
+   * (including {@code nullAddr#}; profile refusals precede argument
+   * validation), then the owner must be open. {@code start =
+   * addExact(token, byteOffset)}; overflow, negative length, {@code start}
+   * outside {@code [0, size]}, or {@code length > size - start} throw
+   * {@link IndexOutOfBoundsException}. Negative offsets are legal exactly
+   * when the full span lies inside the same NATIVE owner.
+   *
+   * <p>Reads succeed on read-only native owners and return a fresh raw byte
+   * array; no lifted cell is decoded or followed (reads overlapping lifted
+   * bytes stay UNQUALIFIED per F-STAB), and no Java owner escapes. Byte
+   * order is irrelevant at this layer; vector bit (de)serialization in the
+   * frozen LE order is the caller's job. One bulk transfer; no atomicity
+   * versus concurrent native readers/writers, and close races stay
+   * UNQUALIFIED.
+   */
+  byte[] readNativeBytes(long byteOffset, int byteLength) {
+    refuseIfStatic("readNativeBytes");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    if (byteLength < 0) {
+      throw new IndexOutOfBoundsException("readNativeBytes negative length: " + byteLength);
+    }
+    long start = byteAddress(byteOffset);
+    NativeSegment seg = (NativeSegment) owner;
+    long size = seg.byteSize();
+    if (start < 0 || start > size || byteLength > size - start) {
+      throw new IndexOutOfBoundsException(
+          "readNativeBytes span [" + start + " +" + byteLength + ") over " + size);
+    }
+    byte[] out = new byte[byteLength];
+    MemorySegment.ofArray(out).copyFrom(seg.segment().asSlice(start, byteLength));
+    return out;
+  }
+
+  /**
+   * Whole-span native byte write (MEM-NATIVE-SPAN-001, SIMD native MEM freeze).
+   *
+   * <p>Frozen edge policy, in order: STATIC refused, then PURE refused
+   * (including {@code nullAddr#}), then the owner must be open, then null
+   * bytes refused, then the full span is validated exactly as in
+   * {@link #readNativeBytes(long, int)}. Read-only native owners refuse
+   * before any byte changes. The input is snapshotted into a private staged
+   * array, the entire span is checked with
+   * {@link #refuseIfLiftedIntersect(String, long, long)}, and only then one
+   * bounded full-span copy runs: no validation failure occurs after the
+   * first destination byte changes. Disjoint lifted cells permit the write,
+   * per scalar-write intersect-only semantics. One bulk transfer; no
+   * atomicity versus concurrent native readers/writers, and close races
+   * stay UNQUALIFIED.
+   */
+  void writeNativeBytes(long byteOffset, byte[] bytes) {
+    refuseIfStatic("writeNativeBytes");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    if (bytes == null) {
+      throw new IllegalStateException("REFUSED: writeNativeBytes with null bytes");
+    }
+    long start = byteAddress(byteOffset);
+    NativeSegment seg = (NativeSegment) owner;
+    long size = seg.byteSize();
+    if (start < 0 || start > size || bytes.length > size - start) {
+      throw new IndexOutOfBoundsException(
+          "writeNativeBytes span [" + start + " +" + bytes.length + ") over " + size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw new IllegalStateException("REFUSED: writeNativeBytes on a read-only NATIVE owner");
+    }
+    byte[] staged = bytes.clone();
+    refuseIfLiftedIntersect("writeNativeBytes", start, staged.length);
+    seg.segment().asSlice(start, staged.length).copyFrom(MemorySegment.ofArray(staged));
   }
 
   /**
