@@ -73,7 +73,13 @@ class OffAddr64EmitRun(unittest.TestCase):
                 raise AssertionError(f"missing slice input: {p}")
         for jar in (PARENT_COMPILER, PARENT_RTS):
             if not jar.is_file():
-                raise AssertionError(f"missing fixed parent jar: {jar}")
+                # Environmental precondition (Root R16 review): the
+                # historical pre-wiring RED proof needs the pinned parent
+                # jars; absent them the class skips with reason instead of
+                # erroring a clean checkout. The integrated
+                # registered-GREEN proof is the reg_suite registered leg.
+                # Present-but-wrong jars still fail below (hash skew).
+                raise unittest.SkipTest(f"pinned parent jar absent: {jar}")
         for name, want in EXPECTED_HASHES.items():
             p = PARENT_DIR / name
             if p.is_file():
