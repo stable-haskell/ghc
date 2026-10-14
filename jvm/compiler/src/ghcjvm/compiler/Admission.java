@@ -110,6 +110,15 @@ public final class Admission {
   static final String IPE_LABEL = "lookupIPE";
 
   /**
+   * HELLO-FFI iconv row: the exact {@code foreign ccall unsafe static}
+   * function shape {@code localeEncoding(void#) -> addr} observed in
+   * pinned Hello JSTG ({@code GHC.Internal.IO.Encoding.Iconv.
+   * localeEncodingName}). Lowers to an owned STATIC codeset Addr; every
+   * other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String ICONV_LOCALE_LABEL = "localeEncoding";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -603,7 +612,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -927,6 +936,27 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI iconv row: exact {@code foreign ccall unsafe static}
+     * {@code localeEncoding} with the VOID token only and an ADDR
+     * result. Any other label, conv, safety, target, function flag,
+     * arity, or result rep stays refused.
+     */
+    boolean iconvLocaleEncoding(OpE op) {
+      Op o = op.op();
+      if (!ICONV_LOCALE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

@@ -38,7 +38,12 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # verdict's 293 was measured against master pre-X-cycle; +1 here.
 # keepAlive loader: + 3 (KeepAlive positive + Linker/Loader negatives).
 # Measured, not carried.
-EXPECTED_CHECKS = 297
+# HELLO-FFI localeEncoding row: + 1 (LocaleIconvOwner allowlist positive).
+# Pre-existing drift absorbed with attribution (all passing, none renamed):
+# + 3 from 98baa195 v5 label rows (its message: SelfCheck 300),
+# + 13 from 3f11daef H2a readCharOff cases (its message: grows 13).
+# 297 + 3 + 13 + 1 = 314, measured.
+EXPECTED_CHECKS = 314
 
 
 def java() -> str:

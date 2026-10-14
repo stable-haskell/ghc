@@ -231,6 +231,12 @@ public final class SelfCheck {
     check("loader: W1.4 STM classes are on the runtime allowlist", stmOk, stmBad.toString());
     String fdWrite = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.FdWrite")));
     check("loader: FdWrite is on the runtime allowlist", fdWrite == null, String.valueOf(fdWrite));
+    String localeOwner =
+        rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.LocaleIconvOwner")));
+    check(
+        "loader: LocaleIconvOwner is on the runtime allowlist",
+        localeOwner == null,
+        String.valueOf(localeOwner));
   }
 
   private static boolean refused(String text) {

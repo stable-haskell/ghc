@@ -113,6 +113,8 @@ final class Codegen {
   static final MethodTypeDesc MT_LIBDW_ADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
+  static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
+  static final MethodTypeDesc MT_ICONVOWNER_LOCALE = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3872,6 +3874,8 @@ final class Codegen {
       emitLibdw(op, k, m);
     } else if (Admission.IPE_LABEL.equals(label)) {
       emitIpe(op, k, m);
+    } else if (Admission.ICONV_LOCALE_LABEL.equals(label)) {
+      emitIconvLocale(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -3913,6 +3917,35 @@ final class Codegen {
     cb.i2l();
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI iconv row: the exact {@code localeEncoding(void#)} shape
+   * into {@code LocaleIconvOwner.localeEncodingAddr}, an owned STATIC
+   * codeset Addr on a ref lane. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitIconvLocale(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.ICONV_LOCALE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_ICONVOWNER, "localeEncodingAddr", MT_ICONVOWNER_LOCALE);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
   }
 
   /** The three MD5 rows: checked lanes into FingerprintMd5, void deliver. */

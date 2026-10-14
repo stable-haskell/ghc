@@ -136,6 +136,9 @@ public final class CompilerAbiCheck {
     md5Foreign();
     libdwDisabled();
     ipeForeign();
+    if (FFIAdmissionCheck.run() != 0) {
+      FAILURES.add("FFIAdmissionCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
