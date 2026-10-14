@@ -1,7 +1,4 @@
 {
-  "family": "narrowaddrcas",
-  "java_class": "NarrowAddrCasFamily",
-  "schema_version": 1,
   "claims": {
     "CasAddrOp_Word32": {
       "codegen_owned": false,
@@ -13,5 +10,8 @@
       "control_effect": false,
       "parks": false
     }
-  }
+  },
+  "family": "narrowaddrcas",
+  "java_class": "NarrowAddrCasFamily",
+  "schema_version": 1
 }
