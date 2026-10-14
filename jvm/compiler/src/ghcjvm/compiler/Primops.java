@@ -811,6 +811,8 @@ public final class Primops {
     // STABLEPTR trio (Goal 0024 S1): StableTable-backed carriers on the
     // ADDR lane; levpoly payload positions via argRepPoly/resultRepPoly.
     registerStablePtrFamily();
+    // OFFADDR64 thirty 64-bit lanes (Goal 0024 P6): ordinary emitters.
+    registerOffAddr64Family();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2001,5 +2003,97 @@ public final class Primops {
         need(e, "deRefStablePtr#")));
     SPECS.put("eqStablePtr#", new Spec(2, 1,
         List.of(Rep.ADDR, Rep.ADDR), List.of(Rep.INT), need(e, "eqStablePtr#")));
+  }
+
+  /**
+   * Goal 0024 P6 offaddr64: thirty 64-bit OffAddr read/write/index
+   * lanes (Int/Word/Int64/Word64/Double element + Word8As). Int/Word
+   * are 64-bit on this profile; Double is raw-bits identity (rides
+   * the long lane). Ordinary emitters on {@code OffAddr64Family}.
+   */
+  private static void registerOffAddr64Family() {
+    Map<String, Emitter> e = new OffAddr64Family().emitters();
+    SPECS.put("readIntOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "readIntOffAddr#")));
+    SPECS.put("writeIntOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeIntOffAddr#")));
+    SPECS.put("indexIntOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT), need(e, "indexIntOffAddr#")));
+    SPECS.put("readWordOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readWordOffAddr#")));
+    SPECS.put("writeWordOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWordOffAddr#")));
+    SPECS.put("indexWordOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD), need(e, "indexWordOffAddr#")));
+    SPECS.put("readInt64OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
+        need(e, "readInt64OffAddr#")));
+    SPECS.put("writeInt64OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeInt64OffAddr#")));
+    SPECS.put("indexInt64OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT64), need(e, "indexInt64OffAddr#")));
+    SPECS.put("readWord64OffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
+        need(e, "readWord64OffAddr#")));
+    SPECS.put("writeWord64OffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord64OffAddr#")));
+    SPECS.put("indexWord64OffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD64), need(e, "indexWord64OffAddr#")));
+    SPECS.put("readDoubleOffAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
+        need(e, "readDoubleOffAddr#")));
+    SPECS.put("writeDoubleOffAddr#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeDoubleOffAddr#")));
+    SPECS.put("indexDoubleOffAddr#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.DOUBLE), need(e, "indexDoubleOffAddr#")));
+    SPECS.put("readWord8OffAddrAsInt#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "readWord8OffAddrAsInt#")));
+    SPECS.put("writeWord8OffAddrAsInt#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsInt#")));
+    SPECS.put("indexWord8OffAddrAsInt#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT), need(e, "indexWord8OffAddrAsInt#")));
+    SPECS.put("readWord8OffAddrAsWord#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "readWord8OffAddrAsWord#")));
+    SPECS.put("writeWord8OffAddrAsWord#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsWord#")));
+    SPECS.put("indexWord8OffAddrAsWord#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD), need(e, "indexWord8OffAddrAsWord#")));
+    SPECS.put("readWord8OffAddrAsInt64#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
+        need(e, "readWord8OffAddrAsInt64#")));
+    SPECS.put("writeWord8OffAddrAsInt64#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsInt64#")));
+    SPECS.put("indexWord8OffAddrAsInt64#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.INT64), need(e, "indexWord8OffAddrAsInt64#")));
+    SPECS.put("readWord8OffAddrAsWord64#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
+        need(e, "readWord8OffAddrAsWord64#")));
+    SPECS.put("writeWord8OffAddrAsWord64#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsWord64#")));
+    SPECS.put("indexWord8OffAddrAsWord64#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.WORD64),
+        need(e, "indexWord8OffAddrAsWord64#")));
+    SPECS.put("readWord8OffAddrAsDouble#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
+        need(e, "readWord8OffAddrAsDouble#")));
+    SPECS.put("writeWord8OffAddrAsDouble#", new Spec(4, 1,
+        List.of(Rep.ADDR, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8OffAddrAsDouble#")));
+    SPECS.put("indexWord8OffAddrAsDouble#", new Spec(2, 1,
+        List.of(Rep.ADDR, Rep.INT), List.of(Rep.DOUBLE),
+        need(e, "indexWord8OffAddrAsDouble#")));
   }
 }

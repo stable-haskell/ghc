@@ -1046,7 +1046,9 @@ class SpecGenS2bTests(unittest.TestCase):
         # witnesses + 10 registered) + spec gate, + three Goal-0024
         # STABLEPTR names via StablePtrCheck direct emit/verify/run
         # (14 runtime + 25 family + 6 registered, poly flags pinned)
-        # + spec gate).
+        # + spec gate, + thirty Goal-0024 OFFADDR64 names via
+        # OffAddr64Check direct emit/verify/run (198 family +
+        # 30 registered) + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1130,7 +1132,30 @@ class SpecGenS2bTests(unittest.TestCase):
                             "fetchSubIntArray#", "fetchAndIntArray#",
                             "fetchOrIntArray#", "fetchXorIntArray#"}
                          | {"makeStablePtr#", "deRefStablePtr#",
-                            "eqStablePtr#"})
+                            "eqStablePtr#"}
+                         | {"readIntOffAddr#", "writeIntOffAddr#",
+                            "indexIntOffAddr#", "readWordOffAddr#",
+                            "writeWordOffAddr#", "indexWordOffAddr#",
+                            "readInt64OffAddr#", "writeInt64OffAddr#",
+                            "indexInt64OffAddr#", "readWord64OffAddr#",
+                            "writeWord64OffAddr#", "indexWord64OffAddr#",
+                            "readDoubleOffAddr#", "writeDoubleOffAddr#",
+                            "indexDoubleOffAddr#",
+                            "readWord8OffAddrAsInt#",
+                            "writeWord8OffAddrAsInt#",
+                            "indexWord8OffAddrAsInt#",
+                            "readWord8OffAddrAsWord#",
+                            "writeWord8OffAddrAsWord#",
+                            "indexWord8OffAddrAsWord#",
+                            "readWord8OffAddrAsInt64#",
+                            "writeWord8OffAddrAsInt64#",
+                            "indexWord8OffAddrAsInt64#",
+                            "readWord8OffAddrAsWord64#",
+                            "writeWord8OffAddrAsWord64#",
+                            "indexWord8OffAddrAsWord64#",
+                            "readWord8OffAddrAsDouble#",
+                            "writeWord8OffAddrAsDouble#",
+                            "indexWord8OffAddrAsDouble#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

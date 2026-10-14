@@ -1,0 +1,157 @@
+{
+  "claims": {
+    "IndexOffAddrOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "offaddr64",
+  "java_class": "OffAddr64Family",
+  "schema_version": 1
+}

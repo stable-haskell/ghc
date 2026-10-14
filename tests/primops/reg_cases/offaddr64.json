@@ -1,0 +1,87 @@
+{
+  "evidence": "P6 OffAddr64 30-op slice 547->577: OffAddr64Check family 198 + registered 30 green; entry corpus 32 arms JVM O0==O1==native e45bdec3 32/32; 30/30 primop survival both levels. Coordinator entry wiring (Slice+Entry+NativeMain, P3 shape); worker Positive/Negative/README restored byte-exact from worker session log after coordinator overwrite (seq 980+1013+1054); worker Positive runs natively O0==O1 500505ba. Coordinator fixes: native-leg Entry source, --haskell diff driver in Check, OOB Word8As offsets (full-width 8-byte at byte offsets, natively proven). OUTROOT /tmp/oa64-diff-own. jstg2 validated via provisioned jsonschema-4.26.0 closure; sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "offaddr64"
+  ],
+  "id": "offaddr64",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.OffAddr64Check",
+      "expect_stdout_has": "offaddr64-checks 198",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.OffAddr64Check",
+      "expect_stdout_has": "offaddr64-registered 30",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "OffAddr64NativeMain.hs",
+      "name": "native-offaddr64",
+      "sources": [
+        "{fixtures}/offaddr64/OffAddr64Slice.hs",
+        "{fixtures}/offaddr64/OffAddr64Entry.hs",
+        "{fixtures}/offaddr64/OffAddr64NativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr64Entry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/offaddr64/OffAddr64Slice.hs",
+        "{fixtures}/offaddr64/OffAddr64Entry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr64Entry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/offaddr64/OffAddr64Slice.hs",
+        "{fixtures}/offaddr64/OffAddr64Entry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr64Check",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-offaddr64",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr64Check",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-offaddr64",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "OffAddr64 64-bit + Word8As: 30 index/read/write rows, 32-arm entry differential"
+}
