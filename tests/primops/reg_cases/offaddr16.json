@@ -1,0 +1,84 @@
+{
+  "evidence": "Root16 OffAddr16 12-op slice 590->602 (branch agent/grok/0024-root-luna-offaddr16): OffAddr16Check family 90 + registered Specs/Admission PASS; entry corpus 4 arms JVM O0==O1==native 6c5647fb 4/4; 12/12 primop survival both levels. Coordinator Spec registration (registerOffAddr16Family) + paired NativeMain + --haskell diff driver. All three native drivers agree on Root pinned values (-65536/131070/-65536/65538); Positive O0==O1 b738c159. OUTROOT /tmp/oa16-diff-own. jstg2 validated via provisioned jsonschema-4.26.0 closure; sandbox-exec owed environmentally (suite-wide).",
+  "families": [
+    "offaddr16"
+  ],
+  "id": "offaddr16",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.OffAddr16Check",
+      "expect_stdout_has": "OffAddr16Check PASS checks=90",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "--registered"
+      ],
+      "class": "ghcjvm.compiler.OffAddr16Check",
+      "expect_stdout_has": "OffAddr16 registered Specs and Admission PASS",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "OffAddr16NativeMain.hs",
+      "name": "native-offaddr16",
+      "sources": [
+        "{fixtures}/offaddr16/OffAddr16Entry.hs",
+        "{fixtures}/offaddr16/OffAddr16NativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr16Entry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/offaddr16/OffAddr16Entry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "OffAddr16Entry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/offaddr16/OffAddr16Entry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr16Check",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-offaddr16",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.OffAddr16Check",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-offaddr16",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "accepted",
+  "title": "OffAddr16 16-bit element + byte-offset: 12 rows, 4-arm entry differential"
+}

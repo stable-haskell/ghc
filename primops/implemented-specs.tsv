@@ -159,6 +159,7 @@ indexDoubleOffAddr#	2	1
 indexFloatArray#	2	1
 indexFloatOffAddr#	2	1
 indexInt16Array#	2	1
+indexInt16OffAddr#	2	1
 indexInt32Array#	2	1
 indexInt32OffAddr#	2	1
 indexInt64Array#	2	1
@@ -171,6 +172,7 @@ indexSmallArray#	2	1
 indexWideCharArray#	2	1
 indexWideCharOffAddr#	2	1
 indexWord16Array#	2	1
+indexWord16OffAddr#	2	1
 indexWord32Array#	2	1
 indexWord32OffAddr#	2	1
 indexWord64Array#	2	1
@@ -193,10 +195,12 @@ indexWord8OffAddrAsChar#	2	1
 indexWord8OffAddrAsDouble#	2	1
 indexWord8OffAddrAsFloat#	2	1
 indexWord8OffAddrAsInt#	2	1
+indexWord8OffAddrAsInt16#	2	1
 indexWord8OffAddrAsInt32#	2	1
 indexWord8OffAddrAsInt64#	2	1
 indexWord8OffAddrAsWideChar#	2	1
 indexWord8OffAddrAsWord#	2	1
+indexWord8OffAddrAsWord16#	2	1
 indexWord8OffAddrAsWord32#	2	1
 indexWord8OffAddrAsWord64#	2	1
 indexWordArray#	2	1
@@ -380,6 +384,7 @@ readDoubleOffAddr#	3	2
 readFloatArray#	3	2
 readFloatOffAddr#	3	2
 readInt16Array#	3	2
+readInt16OffAddr#	3	2
 readInt32Array#	3	2
 readInt32OffAddr#	3	2
 readInt64Array#	3	2
@@ -396,6 +401,7 @@ readTVarIO#	2	2
 readWideCharArray#	3	2
 readWideCharOffAddr#	3	2
 readWord16Array#	3	2
+readWord16OffAddr#	3	2
 readWord32Array#	3	2
 readWord32OffAddr#	3	2
 readWord64Array#	3	2
@@ -418,10 +424,12 @@ readWord8OffAddrAsChar#	3	2
 readWord8OffAddrAsDouble#	3	2
 readWord8OffAddrAsFloat#	3	2
 readWord8OffAddrAsInt#	3	2
+readWord8OffAddrAsInt16#	3	2
 readWord8OffAddrAsInt32#	3	2
 readWord8OffAddrAsInt64#	3	2
 readWord8OffAddrAsWideChar#	3	2
 readWord8OffAddrAsWord#	3	2
+readWord8OffAddrAsWord16#	3	2
 readWord8OffAddrAsWord32#	3	2
 readWord8OffAddrAsWord64#	3	2
 readWordArray#	3	2
@@ -538,6 +546,7 @@ writeDoubleOffAddr#	4	1
 writeFloatArray#	4	1
 writeFloatOffAddr#	4	1
 writeInt16Array#	4	1
+writeInt16OffAddr#	4	1
 writeInt32Array#	4	1
 writeInt32OffAddr#	4	1
 writeInt64Array#	4	1
@@ -552,6 +561,7 @@ writeTVar#	3	1
 writeWideCharArray#	4	1
 writeWideCharOffAddr#	4	1
 writeWord16Array#	4	1
+writeWord16OffAddr#	4	1
 writeWord32Array#	4	1
 writeWord32OffAddr#	4	1
 writeWord64Array#	4	1
@@ -574,10 +584,12 @@ writeWord8OffAddrAsChar#	4	1
 writeWord8OffAddrAsDouble#	4	1
 writeWord8OffAddrAsFloat#	4	1
 writeWord8OffAddrAsInt#	4	1
+writeWord8OffAddrAsInt16#	4	1
 writeWord8OffAddrAsInt32#	4	1
 writeWord8OffAddrAsInt64#	4	1
 writeWord8OffAddrAsWideChar#	4	1
 writeWord8OffAddrAsWord#	4	1
+writeWord8OffAddrAsWord16#	4	1
 writeWord8OffAddrAsWord32#	4	1
 writeWord8OffAddrAsWord64#	4	1
 writeWordArray#	4	1

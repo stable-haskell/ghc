@@ -1,0 +1,67 @@
+{
+  "claims": {
+    "IndexOffAddrOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexOffAddrOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadOffAddrOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteOffAddrOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "offaddr16",
+  "java_class": "OffAddr16Family",
+  "schema_version": 1
+}

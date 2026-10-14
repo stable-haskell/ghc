@@ -159,6 +159,7 @@ indexDoubleOffAddr#
 indexFloatArray#
 indexFloatOffAddr#
 indexInt16Array#
+indexInt16OffAddr#
 indexInt32Array#
 indexInt32OffAddr#
 indexInt64Array#
@@ -171,6 +172,7 @@ indexSmallArray#
 indexWideCharArray#
 indexWideCharOffAddr#
 indexWord16Array#
+indexWord16OffAddr#
 indexWord32Array#
 indexWord32OffAddr#
 indexWord64Array#
@@ -193,10 +195,12 @@ indexWord8OffAddrAsChar#
 indexWord8OffAddrAsDouble#
 indexWord8OffAddrAsFloat#
 indexWord8OffAddrAsInt#
+indexWord8OffAddrAsInt16#
 indexWord8OffAddrAsInt32#
 indexWord8OffAddrAsInt64#
 indexWord8OffAddrAsWideChar#
 indexWord8OffAddrAsWord#
+indexWord8OffAddrAsWord16#
 indexWord8OffAddrAsWord32#
 indexWord8OffAddrAsWord64#
 indexWordArray#
@@ -380,6 +384,7 @@ readDoubleOffAddr#
 readFloatArray#
 readFloatOffAddr#
 readInt16Array#
+readInt16OffAddr#
 readInt32Array#
 readInt32OffAddr#
 readInt64Array#
@@ -396,6 +401,7 @@ readTVarIO#
 readWideCharArray#
 readWideCharOffAddr#
 readWord16Array#
+readWord16OffAddr#
 readWord32Array#
 readWord32OffAddr#
 readWord64Array#
@@ -418,10 +424,12 @@ readWord8OffAddrAsChar#
 readWord8OffAddrAsDouble#
 readWord8OffAddrAsFloat#
 readWord8OffAddrAsInt#
+readWord8OffAddrAsInt16#
 readWord8OffAddrAsInt32#
 readWord8OffAddrAsInt64#
 readWord8OffAddrAsWideChar#
 readWord8OffAddrAsWord#
+readWord8OffAddrAsWord16#
 readWord8OffAddrAsWord32#
 readWord8OffAddrAsWord64#
 readWordArray#
@@ -538,6 +546,7 @@ writeDoubleOffAddr#
 writeFloatArray#
 writeFloatOffAddr#
 writeInt16Array#
+writeInt16OffAddr#
 writeInt32Array#
 writeInt32OffAddr#
 writeInt64Array#
@@ -552,6 +561,7 @@ writeTVar#
 writeWideCharArray#
 writeWideCharOffAddr#
 writeWord16Array#
+writeWord16OffAddr#
 writeWord32Array#
 writeWord32OffAddr#
 writeWord64Array#
@@ -574,10 +584,12 @@ writeWord8OffAddrAsChar#
 writeWord8OffAddrAsDouble#
 writeWord8OffAddrAsFloat#
 writeWord8OffAddrAsInt#
+writeWord8OffAddrAsInt16#
 writeWord8OffAddrAsInt32#
 writeWord8OffAddrAsInt64#
 writeWord8OffAddrAsWideChar#
 writeWord8OffAddrAsWord#
+writeWord8OffAddrAsWord16#
 writeWord8OffAddrAsWord32#
 writeWord8OffAddrAsWord64#
 writeWordArray#
