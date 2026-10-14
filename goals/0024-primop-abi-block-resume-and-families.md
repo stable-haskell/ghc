@@ -3445,3 +3445,20 @@ StartupEventsCheck 28, SelfCheck 300, MainAttachCheck 29 (all exit 0,
 zero FAIL; logs `/tmp/tidprobe/neighbor-*.log`). H1 e2e still
 environment-skipped (unchanged). M1 + six Haskell discriminators stay
 OPEN for fork integration; re-review scope is the D1-D3 delta only.
+
+L2b INTEGRATED 666->672: 6 bytearray-carrier Addr-target pointer
+ops on the frozen F-A2-BA contract (index/read/write element forms
+over the validated immutable/mutable-contents path + aligned-only
+Word8As views delegating to readAddrOff/8 with loud unaligned
+refusal + raw-word stores that later stale-refuse honestly); NEW
+family/ops/checks/fixtures/JSON + Specs + inventory + regen + s2b;
+check_primops/A1-30/s2b-9 green. ByteArrayPointerCheck 127,
+EmitCheck family 76 + refusals 123 + registered 6/6. Full
+tests/primops discover triaged: remaining 36 failures + 7 errors
+are all pre-existing-or-environmental (30 exec legs need the
+missing jsonschema module, 2 guard mutants + 2 void_arg admission
+failures reproduce at BASE 3f11daef with base jars, tmpdir-sibling
+is sandbox-denied, rts_roots needs jsonschema) — none touch the
+L2b slice. Wave-2 unblock drafts filed (SIMD ADR, lifted-cell
+freeze, D5 narrow-CAS ADR) + spark-kernel audit ACCEPT (81/81 +
+17/17 litmus, StmCheck 224 intact); coordinator decisions owed.

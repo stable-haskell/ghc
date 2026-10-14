@@ -14,17 +14,11 @@ public final class RefusingPrimopRts {
   private static final Set<String> REFUSED;
   static {
     Set<String> s = new LinkedHashSet<>();
-    s.add("indexAddrArray#");
     s.add("indexStablePtrArray#");
-    s.add("indexWord8ArrayAsAddr#");
     s.add("indexWord8ArrayAsStablePtr#");
-    s.add("readAddrArray#");
     s.add("readStablePtrArray#");
-    s.add("readWord8ArrayAsAddr#");
     s.add("readWord8ArrayAsStablePtr#");
-    s.add("writeAddrArray#");
     s.add("writeStablePtrArray#");
-    s.add("writeWord8ArrayAsAddr#");
     s.add("writeWord8ArrayAsStablePtr#");
     s.add("casInt8Array#");
     s.add("casInt16Array#");

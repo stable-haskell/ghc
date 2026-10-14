@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * F-A2-BA source-scoped trusted-cell helpers for the Goal 0024 Q2
+ * bytearray-pointer lane (L2b): {@code indexAddrArray#}, {@code
+ * readAddrArray#}, {@code writeAddrArray#}, {@code
+ * indexWord8ArrayAsAddr#}, {@code readWord8ArrayAsAddr#}, {@code
+ * writeWord8ArrayAsAddr#} (bytearray-carrier, Addr-target pointer ops).
+ *
+ * <p>This class adds no cell kinds, no table storage, and no ordering change:
+ * every load resolves the carrier through the validated pinned-contents path
+ * ({@link ByteArray#immutableContents} for the {@code index} pair, {@link
+ * ByteArray#mutableContents} for the {@code read}/{@code write} pairs) and
+ * then goes through {@link Addr#readAddrOff(long)} (volatile acquire before
+ * the raw load, zero rule, registered-bits equality), and every store goes
+ * through the existing {@code Addr.writeInt64Off}/{@code writeInt64OffAt}
+ * raw-word primitives on that same resolved base. Pointer-cell tables live
+ * on the carrier's pinned segment owner via the frozen {@link
+ * Addr#installPointerCells}; carriers without a pinned segment refuse
+ * through the contents path, and no address is ever fabricated for a heap
+ * carrier.
+ *
+ * <p>There is deliberately no byte-offset load implementation here beyond an
+ * alignment pre-check: duplicating the acquire/zero/stale guards would fork
+ * the frozen F-A2 discipline. Instead the Word8As views delegate to the
+ * element discipline exactly when the byte offset names an 8-byte cell, and
+ * refuse loudly otherwise (the L2a aligned-only restriction):
+ *
+ * <ul>
+ *   <li>Aligned byte offsets ({@code off % 8 == 0}) delegate to {@code
+ *   readAddrOff(off / 8)}. The delegation is exact: {@code
+ *   multiplyExact(off / 8, 8)} cannot overflow (its magnitude is at most
+ *   {@code |off|}), so the element path computes the identical {@code
+ *   addExact(token, off)} cell, span check, table acquire, and stale
+ *   comparison as a native byte-offset F-A2 load would.</li>
+ *   <li>Unaligned byte offsets refuse with {@link IllegalStateException}
+ *   before any load, including before the zero rule. Shape checks precede
+ *   the zero rule throughout the F-A2 paths (span checks behave the same
+ *   way in {@link Addr#readAddrOff(long)}), so a zero unaligned word
+ *   refuses rather than returning null. This is a loud target-defined
+ *   restriction of the frozen contract, never a silent reinterpretation:
+ *   there is no arbitrary {@code long} to {@code Addr} conversion on any
+ *   path.</li>
+ * </ul>
+ *
+ * <p>Writes store the value's machine word ({@link Addr#wordBits}:
+ * absolute address for native values, identity token for pure values) as a
+ * raw 64-bit word. A later F-A2 load of that cell succeeds only when the
+ * trusted producer registered the identical cell and target; otherwise it
+ * stale-refuses honestly ({@code unregistered pointer cell} or {@code
+ * stale or unregistered pointer word}). Writing {@code nullAddr#} stores
+ * zero, which the zero rule maps back to null. Static-literal and
+ * closed-owner values refuse inside {@code wordBits}. Pin migration drops
+ * the table with the old owner: after {@code unpin} + {@code pin} the new
+ * owner carries no table, so later loads of the (copied-back) words refuse
+ * as unregistered. Carrier, span, overflow, alignment, and value failures
+ * all refuse before any memory is changed.
+ */
+public final class ByteArrayPointerOps {
+  private ByteArrayPointerOps() {}
+
+  /**
+   * Element pointer load for {@code indexAddrArray#}: frozen pinned carrier
+   * only, resolved through the validated immutable-contents path, then the
+   * frozen F-A2 element load.
+   */
+  public static Addr indexAddrArray(Object carrier, long index) {
+    return immutableBase(carrier, "indexAddrArray#").readAddrOff(index);
+  }
+
+  /**
+   * Element pointer load for {@code readAddrArray#}: mutable pinned carrier
+   * only, resolved through the validated mutable-contents path, then the
+   * frozen F-A2 element load.
+   */
+  public static Addr readAddrArray(Object carrier, long index) {
+    return mutableBase(carrier, "readAddrArray#").readAddrOff(index);
+  }
+
+  /**
+   * Element pointer store for {@code writeAddrArray#}: raw-word store of the
+   * value's machine word at {@code base + index*8}, so a later F-A2 load
+   * stale-refuses unless the trusted producer registered the cell.
+   */
+  public static void writeAddrArray(Object carrier, long index, Addr value) {
+    Addr base = mutableBase(carrier, "writeAddrArray#");
+    if (value == null) {
+      throw new IllegalStateException(
+          "REFUSED: writeAddrArray# with null value Addr");
+    }
+    base.writeInt64Off(index, value.wordBits());
+  }
+
+  /**
+   * Byte-offset trusted pointer load for {@code indexWord8ArrayAsAddr#}:
+   * exact F-A2 delegation on aligned offsets, loud refusal on unaligned ones.
+   */
+  public static Addr indexWord8ArrayAsAddr(Object carrier, long byteOffset) {
+    Addr base = immutableBase(carrier, "indexWord8ArrayAsAddr#");
+    return readAt(base, byteOffset, "indexWord8ArrayAsAddr#");
+  }
+
+  /**
+   * Byte-offset trusted pointer load for {@code readWord8ArrayAsAddr#}:
+   * exact F-A2 delegation on aligned offsets, loud refusal on unaligned ones.
+   */
+  public static Addr readWord8ArrayAsAddr(Object carrier, long byteOffset) {
+    Addr base = mutableBase(carrier, "readWord8ArrayAsAddr#");
+    return readAt(base, byteOffset, "readWord8ArrayAsAddr#");
+  }
+
+  /**
+   * Byte-offset pointer store for {@code writeWord8ArrayAsAddr#}: raw-word
+   * store of the value's machine word at {@code base + byteOffset}.
+   */
+  public static void writeWord8ArrayAsAddr(Object carrier, long byteOffset, Addr value) {
+    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
+    if (value == null) {
+      throw new IllegalStateException(
+          "REFUSED: writeWord8ArrayAsAddr# with null value Addr");
+    }
+    base.writeInt64OffAt(byteOffset, value.wordBits());
+  }
+
+  /** Aligned-only Word8As delegation; unaligned offsets refuse before any load. */
+  private static Addr readAt(Addr base, long byteOffset, String op) {
+    if ((byteOffset & 7L) != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " at unaligned byte offset "
+              + byteOffset
+              + " (F-A2 element discipline addresses 8-byte cells;"
+              + " no silent unaligned pointer reinterpretation)");
+    }
+    return base.readAddrOff(byteOffset / 8);
+  }
+
+  /** Frozen pinned carrier only; unpinned/mutable carriers refuse here. */
+  private static Addr immutableBase(Object carrier, String op) {
+    return asBA(carrier, op).immutableContents();
+  }
+
+  /** Mutable pinned carrier only; unpinned/frozen carriers refuse here. */
+  private static Addr mutableBase(Object carrier, String op) {
+    return asBA(carrier, op).mutableContents();
+  }
+
+  private static ByteArray asBA(Object carrier, String op) {
+    if (carrier == null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " with null carrier");
+    }
+    if (!(carrier instanceof ByteArray ba)) {
+      throw new IllegalArgumentException("not a ByteArray: " + carrier);
+    }
+    return ba;
+  }
+}

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 672. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -401,7 +401,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 392 | `indexWideCharArray#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 393 | `indexIntArray#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 394 | `indexWordArray#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | Y | Byte Arrays |
-| 395 | `indexAddrArray#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | N | Byte Arrays |
+| 395 | `indexAddrArray#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 396 | `indexFloatArray#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 397 | `indexDoubleArray#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 398 | `indexStablePtrArray#` | `ByteArray#, Int#` | `StablePtr# a` | Y | — | CanFail | N | N | Byte Arrays |
@@ -417,7 +417,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 408 | `indexWord8ArrayAsWideChar#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 409 | `indexWord8ArrayAsInt#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 410 | `indexWord8ArrayAsWord#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | Y | Byte Arrays |
-| 411 | `indexWord8ArrayAsAddr#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | N | Byte Arrays |
+| 411 | `indexWord8ArrayAsAddr#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 412 | `indexWord8ArrayAsFloat#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 413 | `indexWord8ArrayAsDouble#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 414 | `indexWord8ArrayAsStablePtr#` | `ByteArray#, Int#` | `StablePtr# a` | Y | — | CanFail | N | N | Byte Arrays |
@@ -431,7 +431,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 422 | `readWideCharArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 423 | `readIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 424 | `readWordArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 425 | `readAddrArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 425 | `readAddrArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 426 | `readFloatArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 427 | `readDoubleArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 428 | `readStablePtrArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
@@ -447,7 +447,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 438 | `readWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 439 | `readWord8ArrayAsInt#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 440 | `readWord8ArrayAsWord#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 441 | `readWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 441 | `readWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 442 | `readWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 443 | `readWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 444 | `readWord8ArrayAsStablePtr#` | `MutableByteArray# s, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
@@ -461,7 +461,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 452 | `writeWideCharArray#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 453 | `writeIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 454 | `writeWordArray#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 455 | `writeAddrArray#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 455 | `writeAddrArray#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 456 | `writeFloatArray#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 457 | `writeDoubleArray#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 458 | `writeStablePtrArray#` | `MutableByteArray# s, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
@@ -477,7 +477,7 @@ Rows: 765. Implemented: 666. CanFail: 112. can_fail_warning: 190. Target-defined
 | 468 | `writeWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 469 | `writeWord8ArrayAsInt#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 470 | `writeWord8ArrayAsWord#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 471 | `writeWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 471 | `writeWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 472 | `writeWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 473 | `writeWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 474 | `writeWord8ArrayAsStablePtr#` | `MutableByteArray# s, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |

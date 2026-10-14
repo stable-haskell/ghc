@@ -1,0 +1,37 @@
+{
+  "claims": {
+    "IndexByteArrayOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsAddr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bytearraypointer",
+  "java_class": "ByteArrayPointerFamily",
+  "schema_version": 1
+}

@@ -843,6 +843,10 @@ public final class Primops {
     // pointer loads/stores + Addr<->Int coercions over
     // OffAddrPointerFamily emitters.
     registerOffAddrPointerFamily();
+    // L2b bytearray-pointer 6 (Goal 0024 full campaign): F-A2-BA
+    // bytearray-carrier Addr-target pointer loads/stores over
+    // ByteArrayPointerFamily emitters.
+    registerByteArrayPointerFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2449,5 +2453,33 @@ public final class Primops {
         List.of(Rep.ADDR), List.of(Rep.INT), need(e, "addr2Int#")));
     SPECS.put("int2Addr#", new Spec(1, 1,
         List.of(Rep.INT), List.of(Rep.ADDR), need(e, "int2Addr#")));
+  }
+
+  /**
+   * L2b bytearray-pointer 6 (Goal 0024 full campaign):
+   * bytearray-carrier Addr-target pointer loads/stores on the frozen
+   * F-A2-BA source-scoped trusted-cell contract, over {@code
+   * ByteArrayPointerFamily} emitters.
+   */
+  private static void registerByteArrayPointerFamily() {
+    Map<String, Emitter> e = new ByteArrayPointerFamily().emitters();
+    SPECS.put("indexAddrArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexAddrArray#")));
+    SPECS.put("readAddrArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readAddrArray#")));
+    SPECS.put("writeAddrArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeAddrArray#")));
+    SPECS.put("indexWord8ArrayAsAddr#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.ADDR),
+        need(e, "indexWord8ArrayAsAddr#")));
+    SPECS.put("readWord8ArrayAsAddr#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "readWord8ArrayAsAddr#")));
+    SPECS.put("writeWord8ArrayAsAddr#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.ADDR, Rep.VOID), List.of(Rep.VOID),
+        need(e, "writeWord8ArrayAsAddr#")));
   }
 }

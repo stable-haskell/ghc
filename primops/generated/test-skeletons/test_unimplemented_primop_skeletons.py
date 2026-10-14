@@ -12,17 +12,11 @@ from __future__ import annotations
 import unittest
 
 UNIMPLEMENTED = [
-    "indexAddrArray#",
     "indexStablePtrArray#",
-    "indexWord8ArrayAsAddr#",
     "indexWord8ArrayAsStablePtr#",
-    "readAddrArray#",
     "readStablePtrArray#",
-    "readWord8ArrayAsAddr#",
     "readWord8ArrayAsStablePtr#",
-    "writeAddrArray#",
     "writeStablePtrArray#",
-    "writeWord8ArrayAsAddr#",
     "writeWord8ArrayAsStablePtr#",
     "casInt8Array#",
     "casInt16Array#",
@@ -116,23 +110,11 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 99)
-
-    def test_unimplemented_indexAddrArray_(self) -> None:
-        self.fail(
-            'primop indexAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
+        self.assertEqual(len(UNIMPLEMENTED), 93)
 
     def test_unimplemented_indexStablePtrArray_(self) -> None:
         self.fail(
             'primop indexStablePtrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsAddr_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -142,21 +124,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readAddrArray_(self) -> None:
-        self.fail(
-            'primop readAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readStablePtrArray_(self) -> None:
         self.fail(
             'primop readStablePtrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsAddr_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -166,21 +136,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeAddrArray_(self) -> None:
-        self.fail(
-            'primop writeAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeStablePtrArray_(self) -> None:
         self.fail(
             'primop writeStablePtrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsAddr_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

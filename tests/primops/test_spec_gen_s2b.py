@@ -1119,6 +1119,8 @@ class SpecGenS2bTests(unittest.TestCase):
         # + one Goal-0024 F-A2 name via AddrPointerCheck (93) runtime
         # bridge checks + AP fixtures + spec gate, + seven Goal-0024
         # L2a names via OffAddrPointerCheck (88) + EmitCheck (246)
+        # + fixtures + spec gate, + six Goal-0024 L2b names via
+        # ByteArrayPointerCheck (127) + EmitCheck (76+123+14)
         # + fixtures + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
@@ -1283,7 +1285,11 @@ class SpecGenS2bTests(unittest.TestCase):
                             "indexWord8OffAddrAsAddr#",
                             "readWord8OffAddrAsAddr#",
                             "writeWord8OffAddrAsAddr#", "addr2Int#",
-                            "int2Addr#"})
+                            "int2Addr#"}
+                         | {"indexAddrArray#", "readAddrArray#",
+                            "writeAddrArray#", "indexWord8ArrayAsAddr#",
+                            "readWord8ArrayAsAddr#",
+                            "writeWord8ArrayAsAddr#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1338,6 +1344,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # L2a accounting: the five offaddrpointer docs (1 positive + 4
         # refusals), admitted through ordinary primop admission
         # (OffAddrPointerFamily emitters + EmitCheck/Runtime checks),
+        # never through this golden. Exact explicit allowlist.
+        # L2b accounting: the five bytearraypointer docs (1 positive + 4
+        # refusals), admitted through ordinary primop admission
+        # (ByteArrayPointerFamily emitters + EmitCheck/Runtime checks),
         # never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
@@ -1419,7 +1429,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "offaddrpointer/OapRefuseArity.jstg.json",
             "offaddrpointer/OapRefuseLane.jstg.json",
             "offaddrpointer/OapRefuseResult.jstg.json",
-            "offaddrpointer/OapRefuseState.jstg.json"})
+            "offaddrpointer/OapRefuseState.jstg.json",
+            "bytearraypointer/BapPositive.jstg.json",
+            "bytearraypointer/BapRefuseArity.jstg.json",
+            "bytearraypointer/BapRefuseLane.jstg.json",
+            "bytearraypointer/BapRefuseResult.jstg.json",
+            "bytearraypointer/BapRefuseState.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

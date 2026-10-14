@@ -187,6 +187,7 @@ gtWord16#
 gtWord32#
 gtWord64#
 gtWord8#
+indexAddrArray#
 indexAddrOffAddr#
 indexArray#
 indexCharArray#
@@ -215,6 +216,7 @@ indexWord32OffAddr#
 indexWord64Array#
 indexWord64OffAddr#
 indexWord8Array#
+indexWord8ArrayAsAddr#
 indexWord8ArrayAsChar#
 indexWord8ArrayAsDouble#
 indexWord8ArrayAsFloat#
@@ -424,6 +426,7 @@ raiseDivZero#
 raiseIO#
 raiseOverflow#
 raiseUnderflow#
+readAddrArray#
 readAddrOffAddr#
 readArray#
 readCharArray#
@@ -456,6 +459,7 @@ readWord32OffAddr#
 readWord64Array#
 readWord64OffAddr#
 readWord8Array#
+readWord8ArrayAsAddr#
 readWord8ArrayAsChar#
 readWord8ArrayAsDouble#
 readWord8ArrayAsFloat#
@@ -599,6 +603,7 @@ wordToWord16#
 wordToWord32#
 wordToWord64#
 wordToWord8#
+writeAddrArray#
 writeAddrOffAddr#
 writeArray#
 writeCharArray#
@@ -629,6 +634,7 @@ writeWord32OffAddr#
 writeWord64Array#
 writeWord64OffAddr#
 writeWord8Array#
+writeWord8ArrayAsAddr#
 writeWord8ArrayAsChar#
 writeWord8ArrayAsDouble#
 writeWord8ArrayAsFloat#
