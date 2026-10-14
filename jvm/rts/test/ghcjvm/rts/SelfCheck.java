@@ -237,6 +237,11 @@ public final class SelfCheck {
         "loader: LocaleIconvOwner is on the runtime allowlist",
         localeOwner == null,
         String.valueOf(localeOwner));
+    String iconvOps = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.IconvOps")));
+    check(
+        "loader: IconvOps is on the runtime allowlist",
+        iconvOps == null,
+        String.valueOf(iconvOps));
   }
 
   private static boolean refused(String text) {

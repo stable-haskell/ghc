@@ -43,7 +43,8 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # + 3 from 98baa195 v5 label rows (its message: SelfCheck 300),
 # + 13 from 3f11daef H2a readCharOff cases (its message: grows 13).
 # 297 + 3 + 13 + 1 = 314, measured.
-EXPECTED_CHECKS = 314
+# HELLO-FFI iconv open/close rows: + 1 (IconvOps allowlist positive).
+EXPECTED_CHECKS = 315
 
 
 def java() -> str:

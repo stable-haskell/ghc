@@ -119,6 +119,18 @@ public final class Admission {
   static final String ICONV_LOCALE_LABEL = "localeEncoding";
 
   /**
+   * HELLO-FFI iconv rows: the exact {@code foreign ccall unsafe static}
+   * function shapes {@code hs_iconv_open(addr,addr,void#) -> int64} and
+   * {@code hs_iconv_close(int64,void#) -> int32} observed in pinned Hello
+   * JSTG ({@code GHC.Internal.IO.Encoding.Iconv.iconvEncoding9} and the
+   * close sites). Open lowers to a numeric session id (only {@code -1}
+   * and positive ids cross the lane); close takes the id. Every other
+   * conv/safety/target/label/arity/lane/rep stays refused.
+   */
+  static final String ICONV_OPEN_LABEL = "hs_iconv_open";
+  static final String ICONV_CLOSE_LABEL = "hs_iconv_close";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -612,7 +624,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -958,6 +970,56 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI iconv rows: exact {@code foreign ccall unsafe static}
+     * {@code hs_iconv_open} with two ADDR codesets plus the VOID token
+     * and an INT64 result, and {@code hs_iconv_close} with the INT64
+     * session id plus the VOID token and an INT32 result. Any other
+     * label, conv, safety, target, function flag, arity, lane, or result
+     * rep stays refused. The runtime validates NATIVE/open/NUL for open
+     * and fails closed otherwise; no F-A2 state is involved in either.
+     */
+    boolean iconvOpen(OpE op) {
+      Op o = op.op();
+      if (!ICONV_OPEN_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT64).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> to = argReps(op.args().get(0));
+      List<Rep> from = argReps(op.args().get(1));
+      List<Rep> token = argReps(op.args().get(2));
+      return to != null
+          && List.of(Rep.ADDR).equals(to)
+          && from != null
+          && List.of(Rep.ADDR).equals(from)
+          && token != null
+          && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    boolean iconvClose(OpE op) {
+      Op o = op.op();
+      if (!ICONV_CLOSE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> cd = argReps(op.args().get(0));
+      List<Rep> token = argReps(op.args().get(1));
+      return cd != null
+          && List.of(Rep.INT64).equals(cd)
+          && token != null
+          && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /**

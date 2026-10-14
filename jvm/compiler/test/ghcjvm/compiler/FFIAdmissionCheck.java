@@ -132,10 +132,7 @@ public final class FFIAdmissionCheck {
         new Linker(jar).link("IconvLocaleEncodingOk", "entry", 1, List.of("int"), List.of("lifted"));
     check("iconv-locale ok links", entry != null, "entry is null");
 
-    refuseLink("IconvOpenOk.jstg.json", "IconvOpenOk", 2, List.of("addr", "addr"), "foreign operation hs_iconv_open", "iconv-open unwired");
     refuseLink("IconvConvertOk.jstg.json", "IconvConvertOk", 5, List.of("int64", "addr", "addr", "addr", "addr"), "foreign operation hs_iconv", "iconv-convert unwired");
-    refuseLink("IconvCloseOk.jstg.json", "IconvCloseOk", 1, List.of("int64"), "foreign operation hs_iconv_close", "iconv-close unwired");
-    refuseLink("IconvOpenArity.jstg.json", "IconvOpenArity", 1, List.of("addr"), "foreign operation hs_iconv_open", "iconv-open-arity");
     refuseLink("IconvConvertResult.jstg.json", "IconvConvertResult", 5, List.of("int64", "addr", "addr", "addr", "addr"), "foreign operation hs_iconv", "iconv-convert-result");
 
     String base =
@@ -170,6 +167,154 @@ public final class FFIAdmissionCheck {
         "iconv-locale empty arity");
   }
 
+  static void iconvOpen() throws Exception {
+    Map<String, byte[]> jar = compileJar(iconvFixture("IconvOpenOk.jstg.json"), "ffi-open-ok-");
+    String manifest = manifestOf(jar, "IconvOpenOk");
+    check(
+        "iconv-open ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/IconvOpenOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "iconv-open ok lowers to IconvOps.open",
+        blob.contains("ghcjvm/rts/IconvOps")
+            && blob.contains("open")
+            && blob.contains("(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)J"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("IconvOpenOk", "entry", 2, List.of("addr", "addr"), List.of("lifted"));
+    check("iconv-open ok links", entry != null, "entry is null");
+
+    refuseLink("IconvOpenArity.jstg.json", "IconvOpenArity", 1, List.of("addr"), "foreign operation hs_iconv_open", "iconv-open-arity");
+
+    String base = Files.readString(iconvFixture("IconvOpenOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedOpen(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation hs_iconv_open",
+        "iconv-open capi conv");
+    refuseMutatedOpen(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation hs_iconv_open",
+        "iconv-open safe safety");
+    refuseMutatedOpen(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation hs_iconv_open",
+        "iconv-open non-function");
+    refuseMutatedOpen(
+        mutate(base, "\"label\":\"hs_iconv_open\"", "\"label\":\"hs_iconv_openBogus\"", "label"),
+        "foreign operation hs_iconv_openBogus",
+        "iconv-open bogus label");
+    refuseMutatedOpen(
+        mutate(base, "\"result_reps\":[\"int64\"]", "\"result_reps\":[\"int32\"]", "result rep"),
+        "foreign operation hs_iconv_open",
+        "iconv-open int32 result");
+    refuseMutatedOpen(
+        mutate(
+            base,
+            "\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"tocode\",\"ns\":\"v\",\"ord\":0}},",
+            "\"args\":[",
+            "arity"),
+        "foreign operation hs_iconv_open",
+        "iconv-open dropped tocode");
+    refuseMutatedOpen(
+        mutate(
+            base,
+            "\"name\":\"tocode\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"addr\"]",
+            "\"name\":\"tocode\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"int64\"]",
+            "tocode lane"),
+        "foreign operation hs_iconv_open",
+        "iconv-open int64 tocode lane");
+  }
+
+  static void refuseMutatedOpen(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "IconvOpenOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("IconvOpenOk", "entry", 2, List.of("addr", "addr"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void iconvClose() throws Exception {
+    Map<String, byte[]> jar = compileJar(iconvFixture("IconvCloseOk.jstg.json"), "ffi-close-ok-");
+    String manifest = manifestOf(jar, "IconvCloseOk");
+    check(
+        "iconv-close ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/IconvCloseOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "iconv-close ok lowers to IconvOps.close",
+        blob.contains("ghcjvm/rts/IconvOps")
+            && blob.contains("close")
+            && blob.contains("(J)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("IconvCloseOk", "entry", 1, List.of("int64"), List.of("lifted"));
+    check("iconv-close ok links", entry != null, "entry is null");
+
+    String base = Files.readString(iconvFixture("IconvCloseOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedClose(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation hs_iconv_close",
+        "iconv-close capi conv");
+    refuseMutatedClose(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation hs_iconv_close",
+        "iconv-close safe safety");
+    refuseMutatedClose(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation hs_iconv_close",
+        "iconv-close non-function");
+    refuseMutatedClose(
+        mutate(base, "\"label\":\"hs_iconv_close\"", "\"label\":\"hs_iconv_closeBogus\"", "label"),
+        "foreign operation hs_iconv_closeBogus",
+        "iconv-close bogus label");
+    refuseMutatedClose(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation hs_iconv_close",
+        "iconv-close int64 result");
+    refuseMutatedClose(
+        mutate(
+            base,
+            "\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"cd\",\"ns\":\"v\",\"ord\":0}},",
+            "\"args\":[",
+            "arity"),
+        "foreign operation hs_iconv_close",
+        "iconv-close dropped cd");
+    refuseMutatedClose(
+        mutate(
+            base,
+            "\"name\":\"cd\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"int64\"]",
+            "\"name\":\"cd\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"addr\"]",
+            "cd lane"),
+        "foreign operation hs_iconv_close",
+        "iconv-close addr cd lane");
+  }
+
+  static void refuseMutatedClose(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "IconvCloseOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("IconvCloseOk", "entry", 1, List.of("int64"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   /** Runs every wired-row section. Returns the failure count. */
   public static int run() {
     FAILURES.clear();
@@ -177,6 +322,16 @@ public final class FFIAdmissionCheck {
       iconvLocaleEncoding();
     } catch (Exception e) {
       check("iconv-locale section runs", false, String.valueOf(e));
+    }
+    try {
+      iconvOpen();
+    } catch (Exception e) {
+      check("iconv-open section runs", false, String.valueOf(e));
+    }
+    try {
+      iconvClose();
+    } catch (Exception e) {
+      check("iconv-close section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

@@ -115,6 +115,9 @@ final class Codegen {
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
   static final MethodTypeDesc MT_ICONVOWNER_LOCALE = MethodTypeDesc.of(CD_ADDR);
+  static final ClassDesc CD_ICONVOPS = ClassDesc.of("ghcjvm.rts.IconvOps");
+  static final MethodTypeDesc MT_ICONVOPS_OPEN = MethodTypeDesc.of(CD_long, CD_ADDR, CD_ADDR);
+  static final MethodTypeDesc MT_ICONVOPS_CLOSE = MethodTypeDesc.of(CD_int, CD_long);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3876,6 +3879,10 @@ final class Codegen {
       emitIpe(op, k, m);
     } else if (Admission.ICONV_LOCALE_LABEL.equals(label)) {
       emitIconvLocale(op, k, m);
+    } else if (Admission.ICONV_OPEN_LABEL.equals(label)) {
+      emitIconvOpen(op, k, m);
+    } else if (Admission.ICONV_CLOSE_LABEL.equals(label)) {
+      emitIconvClose(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -3946,6 +3953,70 @@ final class Codegen {
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI iconv rows: the exact {@code hs_iconv_open(addr,addr,void#)}
+   * shape into {@code IconvOps.open} (numeric session id, only {@code -1}
+   * and positive ids cross the lane) and {@code hs_iconv_close(int64,
+   * void#)} into {@code IconvOps.close} (INT32 rides the long lane).
+   * Admission has already refused every other shape; the guards below
+   * stay as backstops. No F-A2 state is involved in either leg.
+   */
+  private void emitIconvOpen(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.ICONV_OPEN_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val to = argVal(op.args().get(0), m);
+    Val from = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!to.ref() || !from.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(to, cb);
+    cb.checkcast(CD_ADDR);
+    load(from, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_ICONVOPS, "open", MT_ICONVOPS_OPEN);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  private void emitIconvClose(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.ICONV_CLOSE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val cd = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (cd.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(cd, cb);
+    cb.invokestatic(CD_ICONVOPS, "close", MT_ICONVOPS_CLOSE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /** The three MD5 rows: checked lanes into FingerprintMd5, void deliver. */
