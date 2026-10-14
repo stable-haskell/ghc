@@ -3581,3 +3581,90 @@ frontend/module/full gate); coordinator runs no heavy
 concurrently; result returns for CAS16 qualification (tip
 758ad009; FE/registered + rep-verified Specs owned by
 coordinator at integration).
+
+IPE PRODUCTION WIRING (Muse Q1; UNCOMMITTED): Admission.ipeForeign
+(EXACT form: ccall safe static is_function label=lookupIPE args
+[ADDR,ADDR,VOID] result [WORD8]) + Codegen.emitIpe (lowers to
+IpeOps.lookup; rejects dynamic/non-function/label/conv/safety/
+arity/lane/result deviations) + Loader IpeOps dispatch row
+(IpeOps already in RTS_ALLOWLIST) + 9 ipe-foreign fixtures
+(compact sorted-keys, void# externals-matched without ord) +
+CompilerAbiCheck IPE rows. CompilerAbiCheck green; s2b allowlist
+extended (exact 9). Void-token lesson: void# resolves via
+externals reps [] ONLY when the var key matches byte-exact
+(extra ord breaks the lookup -> [lifted]).
+HELLO205 RELINK (Muse Q1; OUTROOT /tmp/h205-relink1): 205 docs
+compile exit 0 (5.1MB jar); $wlookupIPE admitted (no longer
+refused), getIPE1 (whereFrom#) stays held + unreachable (freeze
+prediction confirmed). Link iterated: stackFrames void-arity
+($witerFrames [W,R,V] unknown) -> generalized S6 uniform rule
+(any nonzero lanes + single trailing VOID; w1 [W,V] migrates
+with word-lane run leg; v1/rvv/v2 negatives stand) -> 6 Handle
+void-arity (known-oversat [R,R,V]/[R,R,R,V] seek/
+flushWriteBuffer/newBuffer) -> generalized pushKnownOversatFrames
+uniform rule ([LIFTED] gate kept; [V]/[R,V] byte-identical;
+mvE [W,V] migrates with echo run leg; new rrvE [R,R,V]
+admit/link/recorder leg; cs10 closed world extended; s2b
+FVoidKeep link row migrated surgically, class bytes unchanged,
+standalone import-missing reason verified identical to
+puE/mvE). CompilerAbiCheck 2006 ok / 0 failed; s2b 9/9;
+check_primops PASS (674). FFI FRONTIER (link RC=3): 23
+reachable-refused = myThreadId# x1 ($wdo_operation, fork
+integration owned-pending) + 22 foreign across 14 labels
+(iconv trio, FD dup/dup2/isatty/fdReady/unlockFile/
+rtsSupportsBoundThreads x2/errno/ftruncate/read-write-lseek-
+SEEK_CUR wrappers, __hscore_sizeof_stat x2/lflag x3/
+sizeof_termios). No new FFI surface implemented (Root
+schedules); $wlookupIPE reachable+admitted = IPE link proven.
+E1 EVIDENCE PACKET FILED (read-only workflow
+e1-narrow-cas-evidence COMPLETE, 1 agent, 37 tool calls):
+D5 8/16 refutation re-confirmed (MemoryLayout spec + UOE
+contract); pinned native = single MO_Cmpxchg W8/W16 full
+barrier, casInt8 byte-offset / casInt16 16-bit-unit; E1
+masking/witness-lane + heap-vs-pinned-Pin coverage still
+decisions; 209 draft body unreadable to child (grant), owed
+via coordinator read. Decision owed, no implementation.
+STABLEPTR 211 STATUS: Root review 29957fe8 (18 NEW files, 3
+MEDIUM all relayed); author fixes 1+2+3 fully specified by
+211 handoff (verbatim hunks retained /tmp/211-handoff.md +
+/tmp/211-fix3.md) but 211 successor has no work tools
+(verified) -> coordinator does NOT touch 211 files; Root
+runs the fresh isolated corrective writer (1 writer 0
+heavy) and delivers a coherent Human commit for Main
+integration. stab12 consumer coverage already authored by
+211 (stableptrcell 12 ops); no separate consumer writer.
+SIMD 210/212 DELIVERED NEW-only, review + shared seams owed
+by coordinator (generator expansion, VEC seams, PolyAlt,
+bounce test) after IPE/MEM.
+
+MEM BYTEARRAY SEAM FROZEN (Muse Q1; UNCOMMITTED; adopts
+/tmp/ROOT-SIMD-BYTEARRAY-MEMORY-SEAM.md SHA
+2c75e692 verbatim): package-private ByteArray.snapshotBytes
+(int,int) + writeBytes(int,byte[]) — Pin held once,
+full-logical-span bounds before effects, mutate +
+whole-span refuseIfLiftedIntersect before first byte change
+(intersect-only; copy's any-cell restriction NOT imported),
+load8Locked/store8Locked transfer, logical length only,
+defensive input copy, frozen write refuses / frozen snapshot
+allowed, monitor-exclusion only (no hardware vector-atomicity
+claim). Focused ByteArrayVecMemSeamCheck 45/45 (heap+pinned
+16/32/64 + unaligned roundtrips, overrun/negative/wrap/
+capacity-vs-logical refusals with bytes-unchanged pins,
+frozen rules, intersect/abut/disjoint + cell-intact,
+freeze-alias, defensive copy; NO read-overlap value pin —
+UNQUALIFIED carried). Neighbors green: IpeCheck 122,
+StablePtrSeamCheck 33, ByteArrayPointerCheck 127,
+OffAddrPointerCheck 88. Geometry adopted: normal
+index/read/write<E>X<N>Array# scale whole-vector B
+(16/32/64); As family scales scalar S (1/2/4/8), full span
+N*elemBytes, vector-unaligned starts valid; ScalarFloat via
+integer bytes only. Root VecByteArray NEW-only lane
+UNBLOCKED (helper/family/check/fixtures); native Addr/FFI
+half stays HELD on its own seam. Coordinator keeps
+Specs/concrete expansion/Loader/shared + integration.
+KnownOversatVoidCheck MIGRATED 130/130: known word-void ->
+positive (tail+non-tail order legs); S6 wordvoid/extra3 ->
+positives; new [W,R,V] positional sentinel leg (production
+$witerFrames shape); stale pre-Q2 lone pin migrated (check
+was red since 7cebe1ed); void-first/extra-VOID/known-local/
+result-boundary negatives stand. Queue2VoidCheck 78/78.

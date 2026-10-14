@@ -400,6 +400,57 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * SIMD ByteArray memory seam, coordinator-frozen (Goal 0024 MEM): a
+   * whole-span byte snapshot under one Pin hold. Validates the entire
+   * logical span with {@link #bounds} before copying, then copies with
+   * {@link #load8Locked} into a fresh array, so representation selection
+   * stays inside the existing Pin discipline and a late failure cannot
+   * leave a partial result. Uses logical length, never capacity. Reads
+   * overlapping lifted-cell bytes return the stored bytes without any
+   * lifted-cell interpretation (UNQUALIFIED, carried from F-STAB).
+   * Package-private: callable only by the vector helper in this package.
+   */
+  byte[] snapshotBytes(int byteOffset, int byteLength) {
+    synchronized (pin) {
+      bounds(byteOffset, byteLength);
+      byte[] out = new byte[byteLength];
+      for (int i = 0; i < byteLength; i++) {
+        out[i] = load8Locked(byteOffset + i);
+      }
+      return out;
+    }
+  }
+
+  /**
+   * SIMD ByteArray memory seam, coordinator-frozen (Goal 0024 MEM): a
+   * whole-span byte write under one Pin hold. Defensively copies the
+   * input, then under the monitor runs {@link #mutate}, validates the
+   * entire logical span, refuses a whole-span lifted-cell intersection
+   * (scalar {@code writeInt8/16/32/64} intersect-only rule; disjoint
+   * cells pass — the {@link #copy} any-cell restructuring restriction
+   * is deliberately NOT imported), and only then writes through {@link
+   * #store8Locked}. No validation failure occurs after the first
+   * destination byte changes. Uses logical length, never
+   * capacity/padding. Mutual exclusion is the Pin monitor only; this
+   * makes no hardware atomic vector-access claim. Package-private:
+   * callable only by the vector helper in this package.
+   */
+  void writeBytes(int byteOffset, byte[] encoded) {
+    if (encoded == null) {
+      throw new NullPointerException("null SIMD vector encoding");
+    }
+    byte[] staged = encoded.clone();
+    synchronized (pin) {
+      mutate();
+      bounds(byteOffset, staged.length);
+      refuseIfLiftedIntersect("writeBytes", byteOffset, staged.length);
+      for (int i = 0; i < staged.length; i++) {
+        store8Locked(byteOffset + i, staged[i]);
+      }
+    }
+  }
+
   // --- Word/32/64 atomics (ADR 0022 D4; int BYTE offsets, SC + Pin). ---
 
   /**
