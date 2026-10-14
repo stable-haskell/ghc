@@ -72,9 +72,12 @@ import java.util.List;
  *   <li>U-STABLE-ENUM / U-CAF-ENUM: neither {@link StableTable} nor
  *       {@link CafRegistry} enumerates its entries, so the coordinator
  *       supplies those roots explicitly.
- *   <li>U-THREADID: no {@code ThreadId} RTS type exists, so S-6 handle tracing
- *       is not automatic; the coordinator supplies kept fibers via
- *       {@link Builder#threadIdKeeps} until that type and its edge land.
+ *   <li>U-THREADID (RESOLVED by the ThreadId freeze): the {@code ThreadId}
+ *       type exists and the pass carries a typed reached-holder to
+ *       captured-fiber edge. {@link Builder#threadIdKeeps} remains as an
+ *       explicit coordinator supply; production passes supply empty —
+ *       retention flows only from reached holders, never the registry or
+ *       the fiber's memo (which is never captured).
  * </ul>
  */
 public final class RootSnapshot {
@@ -138,6 +141,14 @@ public final class RootSnapshot {
     public final Object blockedOn;
     /** Park token reference (edge source, never a strong root). */
     public final Object waitToken;
+    /**
+     * Aliased label carrier (ADR 0023 L1), captured by REFERENCE (never
+     * payload-copied), null when unset. Traced exactly when the fiber is
+     * marked (live contents) or retained-DONE through a reached holder: a
+     * conditional edge source, never a pass root. The {@code threadId} memo
+     * is deliberately NOT captured (non-root).
+     */
+    public final ByteArray label;
 
     FiberRoots(
         int fiberId,
@@ -158,7 +169,8 @@ public final class RootSnapshot {
         Object stmResumeBody,
         Object stmResumeTrace,
         Object blockedOn,
-        Object waitToken) {
+        Object waitToken,
+        ByteArray label) {
       this.fiberId = fiberId;
       this.state = state;
       this.park = park;
@@ -178,6 +190,7 @@ public final class RootSnapshot {
       this.stmResumeTrace = stmResumeTrace;
       this.blockedOn = blockedOn;
       this.waitToken = waitToken;
+      this.label = label;
     }
   }
 
@@ -228,8 +241,17 @@ public final class RootSnapshot {
   private final List<Integer> inboxLiveFibers;
   /** In-flight handoff slots traced as strong roots (ADR 0019 §2). */
   private final List<Handoff> handoffs;
-  /** Snapshot indices kept by reachable ThreadIds (S-6 interim supply). */
+  /** Snapshot indices kept by reachable ThreadIds (S-6 explicit supply; production empty). */
   private final List<Integer> threadIdLiveFibers;
+  /**
+   * Administrative capture owners, parallel to {@link #fibers} (same order
+   * and length). Identity-resolution ONLY for the pass's typed {@link
+   * ThreadId} holder/key edges (D1): a holder resolves its exact captured
+   * fiber by identity, never by numeric id (id domains restart per
+   * scheduler). Explicitly NON-SEMANTIC (INV-HEAP-002): never traced as
+   * roots, never confers liveness; a short-lived per-pass bundle reference.
+   */
+  private final List<Fiber> fiberOwners;
   private final List<Object> nativeFrames;
   /**
    * Recorded sparks ({@code SparkPool.Spark.thunk} payloads). Stored for
@@ -249,7 +271,8 @@ public final class RootSnapshot {
       List<Handoff> handoffs,
       List<Integer> threadIdLiveFibers,
       List<Object> nativeFrames,
-      List<Object> sparks) {
+      List<Object> sparks,
+      List<Fiber> fiberOwners) {
     this.fibers = fibers;
     this.waits = waits;
     this.stablePtrs = stablePtrs;
@@ -262,6 +285,7 @@ public final class RootSnapshot {
     this.threadIdLiveFibers = threadIdLiveFibers;
     this.nativeFrames = nativeFrames;
     this.sparks = sparks;
+    this.fiberOwners = fiberOwners;
   }
 
   /** Frozen per-fiber roots, in capture order. */
@@ -304,7 +328,7 @@ public final class RootSnapshot {
     return handoffs;
   }
 
-  /** Snapshot indices kept by reachable ThreadIds (S-6 interim supply). */
+  /** Snapshot indices kept by reachable ThreadIds (S-6 explicit supply; production empty). */
   List<Integer> threadIdLiveFibers() {
     return threadIdLiveFibers;
   }
@@ -316,6 +340,14 @@ public final class RootSnapshot {
   /** Recorded spark payloads, never traced (sparks are weak). */
   public List<Object> sparks() {
     return sparks;
+  }
+
+  /**
+   * Administrative capture owners, parallel to {@link #fibers}. Pass-only
+   * identity resolution for {@link ThreadId} holder/key edges; never roots.
+   */
+  List<Fiber> fiberOwners() {
+    return fiberOwners;
   }
 
   /** Builder: fibers are captured, coordinator lists are copied. */
@@ -391,12 +423,12 @@ public final class RootSnapshot {
     }
 
     /**
-     * Fibers kept by reachable {@code ThreadId}s (S-6 interim supply). No
-     * {@code ThreadId} RTS type exists yet, so automatic handle tracing is
-     * coordinator-owned future work; until then the coordinator states which
-     * captured fibers a reachable handle keeps. Resolved to indices at build;
-     * an uncaptured fiber blocks the snapshot. The pass marks them live
-     * (DONE fibers still contribute nothing).
+     * Fibers kept by reachable {@code ThreadId}s (S-6 explicit supply). The
+     * pass's typed holder edge now covers reached holders dynamically, so
+     * production passes supply empty; this list remains for explicit
+     * coordinator-stated keeps. Resolved to indices at build; an uncaptured
+     * fiber blocks the snapshot. The pass marks them live (DONE fibers still
+     * contribute nothing).
      */
     public Builder threadIdKeeps(List<Fiber> kept) {
       threadIdKeeps.addAll(requireList(kept));
@@ -486,7 +518,8 @@ public final class RootSnapshot {
           List.copyOf(handoffs),
           List.copyOf(threadIdLive),
           copyObjects(nativeFrames, "native frame"),
-          copyObjects(sparks, "spark"));
+          copyObjects(sparks, "spark"),
+          List.copyOf(fibers));
     }
 
     private static List<Object> copyObjects(List<Object> in, String what)
@@ -589,6 +622,9 @@ public final class RootSnapshot {
       }
       List<StmTxn.StmWatch> watches =
           f.stmWatchTokens == null ? List.of() : List.copyOf(f.stmWatchTokens);
+      // Label by reference only (volatile read; never payload-copied). The
+      // threadId memo is never read here (non-root by construction).
+      ByteArray lab = f.label;
       ParkClass park = classify(f, self, index, waits, watches);
       return new FiberRoots(
           f.id,
@@ -609,7 +645,8 @@ public final class RootSnapshot {
           f.stmResumeBody,
           f.stmResumeTrace,
           f.blockedOn,
-          f.waitToken);
+          f.waitToken,
+          lab);
     }
 
     /**

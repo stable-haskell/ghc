@@ -263,7 +263,11 @@ public final class Main {
     s.attachProgram(linker);
     Fiber f;
     try {
-      f = s.newRoot(0, fuel, stackLimit, checking, entryInfo);
+      // Explicit startup binding (H1-startup honesty): no bound-task
+      // machinery exists yet, so the startup root is unbound. Recorded
+      // deviation D-STARTUP-BIND: a native threaded main IS bound
+      // (RtsMain:74-77, RtsAPI:563-564, Schedule:2696-2705).
+      f = s.newRoot(0, fuel, stackLimit, checking, entryInfo, false);
     } catch (IllegalArgumentException e) {
       return usage(e.getMessage());
     }

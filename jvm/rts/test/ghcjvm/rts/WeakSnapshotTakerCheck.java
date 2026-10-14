@@ -48,7 +48,7 @@ public final class WeakSnapshotTakerCheck {
     Scheduler s = new Scheduler(1);
     s.attachProgram(new Linker(Map.of()));
     Info entry = Info.block(new NeverCode(), 0, Abi.FUNCTION, "taker-root", 0, 0, 0, 0);
-    Fiber f = s.newRoot(0, 1000, 64, false, entry);
+    Fiber f = s.newRoot(0, 1000, 64, false, entry, false);
     Object key = new Object();
     f.r[0] = key;
     HsException pe = new HsException("pend", new Object());
@@ -80,7 +80,7 @@ public final class WeakSnapshotTakerCheck {
   private static void noProgramAborts() throws Exception {
     Scheduler s = new Scheduler(1);
     Info entry = Info.block(new NeverCode(), 0, Abi.FUNCTION, "taker-noprog", 0, 0, 0, 0);
-    s.newRoot(0, 1000, 64, false, entry);
+    s.newRoot(0, 1000, 64, false, entry, false);
     boolean aborted = false;
     String msg = "";
     try {

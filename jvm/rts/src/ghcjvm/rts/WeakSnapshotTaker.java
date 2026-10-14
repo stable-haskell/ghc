@@ -63,6 +63,8 @@ public final class WeakSnapshotTaker {
     b.statics(program.staticsSnapshot());
     b.rtsRoots(List.of());
     b.inbox(inbox);
+    // Production keeps stay empty: retention flows only from reached holders
+    // through the pass's typed holder edge, never the registry or memos (H3).
     b.threadIdKeeps(List.of());
     b.nativeFrames(List.of());
     b.sparks(s.sparks.thunksSnapshot());

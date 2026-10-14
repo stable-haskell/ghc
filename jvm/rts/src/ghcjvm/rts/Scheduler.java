@@ -157,9 +157,29 @@ public final class Scheduler implements Waker {
     this.nio = wait;
   }
 
+  /**
+   * Allocate one fiber id from the int domain (from 1) under the shared
+   * allocation guard. Caller MUST hold {@link RtsLock#LOCK}. Refuses with
+   * {@link IllegalStateException} at {@link Integer#MAX_VALUE} instead of
+   * wrapping (H2 exhaustion guard): ids are never reused and never negative.
+   */
+  private int allocIdLocked() {
+    if (nextId == Integer.MAX_VALUE) {
+      throw new IllegalStateException("thread id space exhausted");
+    }
+    return nextId++;
+  }
+
+  /**
+   * Lower-level fiber spawn for tests and scaffolding: a bare RUNNING fiber
+   * with {@code Stop.frame(0, 0)} and no entry. The id is allocated under
+   * {@link RtsLock#LOCK} together with publication (H2). Production fork
+   * paths must use {@link #forkConfigured}, which configures entry, apply
+   * state, mask, affinity, and the canonical handle BEFORE the fiber becomes
+   * visible to dequeuing carriers.
+   */
   public Fiber newFiber(int cap) {
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-    f.id = nextId++;
     f.capId = cap;
     f.yieldToScheduler = true;
     f.asyncHarness = caps.get(cap).async;
@@ -167,6 +187,90 @@ public final class Scheduler implements Waker {
     f.state = FiberState.RUNNING;
     f.pushInfo(Stop.frame(0, 0));
     synchronized (RtsLock.LOCK) {
+      f.id = allocIdLocked();
+      registry.add(f);
+      enqueueLocked(f);
+      trace.add("spawn " + f.id + " cap=" + cap);
+    }
+    return f;
+  }
+
+  /**
+   * Frozen configured fork allocator (H2; ADR 0023 decision 8 as corrected).
+   * Spawns a child of {@code parent} that is fully configured BEFORE
+   * publication, so no dequeuing carrier can observe a half-built child
+   * (a null {@code next} would otherwise become {@code Stop} under
+   * {@link #runOne} and finish the child before its body is installed).
+   *
+   * <p>Validates BEFORE id assignment and before ANY registry/queue/trace
+   * mutation (all {@link IllegalArgumentException}, no observable mutation):
+   * null or foreign {@code parent} (owner check: {@code parent.scheduler}
+   * must be this scheduler); a parent mask outside {@link Abi#UNMASKED},
+   * {@link Abi#MASKED_UNINTERRUPTIBLE}, {@link Abi#MASKED_INTERRUPTIBLE};
+   * null {@code entry}; an entry whose {@code refArgs} is not exactly 1
+   * (the allocator installs exactly one ref arg; 0 would leave the action
+   * untraced, more would leave null lanes); null {@code action} (a
+   * non-closure action is allowed and faults the CHILD at dispatch,
+   * native-faithful — the parent must not fail for it); {@code cap} outside
+   * {@code [0, caps.size())}.
+   *
+   * <p>Configures pre-publish: fresh stack + {@code Stop.frame(0, 0)};
+   * RUNNING; empty async queue; {@code blockedOn}/{@code waitToken} null
+   * (fresh fibers carry no park/wait tokens); mask copied from the parent
+   * (local 0/1/2 encoding IS the inherited BLOCKEX|INTERRUPTIBLE state,
+   * never fresh); {@code deviceErrno} 0; label null; {@code capabilityLocked}
+   * from the flag and {@code osBound} false (plain and forkOn# children are
+   * always unbound — H1); entry via {@code next} with the action rooted in
+   * {@code r[0]} (explicit apply state; entry code runs first at dispatch);
+   * cap ownership + harness; deferred switch ({@code yieldToScheduler}).
+   * Then, in ONE {@link RtsLock#LOCK} release: id allocation (shared
+   * exhaustion-guarded domain), canonical handle installation ({@link
+   * ThreadId#forFiber}; reentrant), registry add, run-queue-end enqueue,
+   * and the {@code spawn <id> cap=<cap>} trace line.
+   *
+   * @return the published child; its canonical holder is {@code child.threadId}
+   */
+  Fiber forkConfigured(Fiber parent, Info entry, Object action, int cap,
+      boolean capabilityLocked) {
+    if (parent == null) {
+      throw new IllegalArgumentException("forkConfigured: null parent");
+    }
+    if (parent.scheduler == null || parent.scheduler != this) {
+      throw new IllegalArgumentException("forkConfigured: parent not owned by this scheduler");
+    }
+    if (parent.mask != Abi.UNMASKED
+        && parent.mask != Abi.MASKED_UNINTERRUPTIBLE
+        && parent.mask != Abi.MASKED_INTERRUPTIBLE) {
+      throw new IllegalArgumentException("forkConfigured: parent mask " + parent.mask);
+    }
+    if (entry == null) {
+      throw new IllegalArgumentException("forkConfigured: null entry");
+    }
+    if (entry.refArgs != 1) {
+      throw new IllegalArgumentException("forkConfigured: entry refArgs " + entry.refArgs
+          + " (need exactly 1)");
+    }
+    if (action == null) {
+      throw new IllegalArgumentException("forkConfigured: null action");
+    }
+    if (cap < 0 || cap >= caps.size()) {
+      throw new IllegalArgumentException("forkConfigured: cap " + cap);
+    }
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.capId = cap;
+    f.mask = parent.mask;
+    f.scheduler = this;
+    f.asyncHarness = caps.get(cap).async;
+    f.state = FiberState.RUNNING;
+    f.yieldToScheduler = true;
+    f.pushInfo(Stop.frame(0, 0));
+    f.next = entry;
+    f.r[0] = action;
+    f.capabilityLocked = capabilityLocked;
+    f.osBound = false;
+    synchronized (RtsLock.LOCK) {
+      f.id = allocIdLocked();
+      f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       enqueueLocked(f);
       trace.add("spawn " + f.id + " cap=" + cap);
@@ -181,11 +285,16 @@ public final class Scheduler implements Waker {
    * stackLimit <= 0}, or null {@code entry} throw {@link
    * IllegalArgumentException} with no observable mutation. Otherwise
    * configures fuel/stack/checking, {@code Stop.frame(0, 1)}, entry, cap-0
-   * ownership, and yield-to-scheduler, then publishes atomically (registry,
-   * run queue, trace, status {@link Abi#CONTINUE}) under {@link
-   * RtsLock#LOCK}.
+   * ownership, explicit OS binding ({@code osBound}), and
+   * yield-to-scheduler, then publishes atomically (id from the shared
+   * exhaustion-guarded domain, registry, run queue, trace, status {@link
+   * Abi#CONTINUE}) under {@link RtsLock#LOCK}. The binding is an explicit
+   * startup-path decision (H1-startup honesty): no bound-task machinery
+   * exists yet, so current startup passes false (recorded deviation
+   * D-STARTUP-BIND from a native threaded main, which is bound).
    */
-  Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry) {
+  Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry,
+      boolean osBound) {
     if (cap != 0) {
       throw new IllegalArgumentException("newRoot: single-capability scope requires cap 0");
     }
@@ -196,7 +305,6 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("newRoot entry");
     }
     Fiber f = new Fiber(fuel, stackLimit, checking);
-    f.id = nextId++;
     f.capId = cap;
     f.yieldToScheduler = true;
     f.asyncHarness = caps.get(cap).async;
@@ -204,7 +312,9 @@ public final class Scheduler implements Waker {
     f.state = FiberState.RUNNING;
     f.pushInfo(Stop.frame(0, 1));
     f.next = entry;
+    f.osBound = osBound;
     synchronized (RtsLock.LOCK) {
+      f.id = allocIdLocked();
       registry.add(f);
       enqueueLocked(f);
       trace.add("spawn " + f.id + " cap=" + cap);

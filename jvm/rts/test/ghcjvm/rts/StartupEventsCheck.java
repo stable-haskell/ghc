@@ -145,7 +145,7 @@ public final class StartupEventsCheck {
     try {
       StartupEvents.attach(s);
       Info entry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-      Fiber root = s.newRoot(0, 100, 100, false, entry);
+      Fiber root = s.newRoot(0, 100, 100, false, entry, false);
       boolean step1 = s.stepCapability(0);
       boolean step2 = s.stepCapability(0);
       boolean idleEnd = !s.stepCapability(0);

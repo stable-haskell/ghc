@@ -105,30 +105,41 @@ public final class Fiber implements Stack {
   public Scheduler scheduler;
 
   /**
-   * Memoized ThreadId# holder (ADR 0023 O1). Null until first
-   * {@code myThreadId#} or fork return; the fast path stays a field load.
-   * Inert storage until the fork-family slice lands.
+   * Canonical ThreadId# holder (ADR 0023 O1; H4 factory rule). Null until
+   * first {@code myThreadId#} or fork return. Volatile: the fast path stays
+   * a field load (acquire against the publication write); the miss path
+   * allocates through {@link ThreadId#forFiber} under {@link RtsLock#LOCK}.
+   * HRP NON-ROOT: the snapshot never captures this field and the pass never
+   * traces from fiber to memo — retention flows only from a reached holder
+   * to its fiber, so rooting a memo can never immortalize a blocked fiber.
    */
-  public Object threadId;
+  public volatile ThreadId threadId;
   /**
    * Thread label carrier (ADR 0023 L1): the caller's ByteArray# by
-   * reference, null when unset. Set is a release-store. Inert storage
-   * until the fork-family slice lands.
+   * reference (no copy — pinned ThreadLabels aliases; observable
+   * post-label mutation of the array is native-faithful), null when unset.
+   * Volatile: set is release-or-stronger, get is acquire (H4 label row).
+   * Captured by REFERENCE into the snapshot and traced exactly when the
+   * fiber is marked (live) or retained-DONE through a reached holder — a
+   * conditional edge source, never a pass root. The pass never copies the
+   * payload ({@code ByteArray.payload()} is not a snapshot path).
    */
-  public Object label;
+  public volatile ByteArray label;
   /**
    * Capability-affinity flag (ADR 0023): set by forkOn#, read by the
    * threadStatus# locked column (pinned TSO_LOCKED). Distinct from OS
-   * binding: forkOn# must never make a thread report OS-bound. Inert
-   * storage until the fork-family slice lands.
+   * binding: forkOn# must never make a thread report OS-bound.
    */
   public boolean capabilityLocked;
   /**
    * OS-bound flag (ADR 0023): mirrors pinned {@code tso->bound != NULL}
-   * ({@code isThreadBound}, Threads.c). No local API sets it yet (bound-
-   * thread creation is future work), so isCurrentThreadBound# is correctly
-   * false everywhere for now, including forkOn# children. Inert storage
-   * until the fork-family slice lands.
+   * ({@code isThreadBound}, Threads.c). Fork children (plain and forkOn#)
+   * are always unbound. The startup root's binding is explicit per
+   * construction path ({@link Scheduler#newRoot}): no bound-task machinery
+   * exists yet, so current startup passes false — which DIFFERS from a
+   * native threaded main (bound task per RtsMain:74-77, RtsAPI:563-564,
+   * Schedule:2696-2705). That gap is recorded target-defined behavior
+   * (D-STARTUP-BIND), not a universal "false everywhere" claim.
    */
   public boolean osBound;
 

@@ -384,15 +384,72 @@ public final class WeakTrace {
     n += snap.nativeFrames().size();
     n += snap.waits().size();
     n += 4L * candidates;
+    // Labels and holder edges are loop-budgeted (offer/dequeue/mark), like
+    // the other fixed per-fiber refs (next/raised): not pre-counted here.
     return n;
+  }
+
+  /**
+   * Per-pass trace context: the frozen snapshot, the fiber-liveness flags
+   * (the S-6 conditional-fiber fixed point), the semantic TSO-retention
+   * flags (D3: execution-live implies retained; a reached DONE holder
+   * retains without reviving execution), and the holder-edge index (exact
+   * captured-fiber identity to snapshot index, D1: numeric ids restart per
+   * scheduler and must never resolve retention). Built once in {@link
+   * #drive}; the identity map is administrative (INV-HEAP-002), never a
+   * semantic root.
+   */
+  private static final class TraceCtx {
+    final RootSnapshot snap;
+    final boolean[] fiberLive;
+    final boolean[] fiberRetained;
+    final IdentityHashMap<Fiber, Integer> fiberOwnerIndex;
+    boolean retainedDirty;
+
+    TraceCtx(
+        RootSnapshot snap,
+        boolean[] fiberLive,
+        boolean[] fiberRetained,
+        IdentityHashMap<Fiber, Integer> fiberOwnerIndex) {
+      this.snap = snap;
+      this.fiberLive = fiberLive;
+      this.fiberRetained = fiberRetained;
+      this.fiberOwnerIndex = fiberOwnerIndex;
+    }
+
+    /** Drain the retention-delta flag into the fixed-point loop. */
+    boolean takeRetainedDirty() {
+      boolean d = retainedDirty;
+      retainedDirty = false;
+      return d;
+    }
+  }
+
+  /** Mark semantic TSO retention once; a fresh flip extends the fixed point. */
+  private static void setRetained(TraceCtx ctx, int at) {
+    if (!ctx.fiberRetained[at]) {
+      ctx.fiberRetained[at] = true;
+      ctx.retainedDirty = true;
+    }
   }
 
   private static PassResult drive(List<Weak> weaks, RootSnapshot snap, Budget budget) {
     IdentityHashMap<Object, Boolean> marked = new IdentityHashMap<>();
     Ledger ledger = new Ledger(budget);
     boolean[] fiberLive = new boolean[snap.fibers().size()];
+    boolean[] fiberRetained = new boolean[snap.fibers().size()];
+    IdentityHashMap<Fiber, Integer> fiberOwnerIndex =
+        new IdentityHashMap<>(snap.fibers().size() * 2 + 1);
+    for (int i = 0; i < snap.fibers().size(); i++) {
+      fiberOwnerIndex.putIfAbsent(snap.fiberOwners().get(i), i);
+    }
+    TraceCtx ctx = new TraceCtx(snap, fiberLive, fiberRetained, fiberOwnerIndex);
     try {
-      traceRoots(snap, marked, fiberLive, ledger);
+      traceRoots(ctx, marked, ledger);
+      // Root-phase retention is visible to the mandatory first round; only
+      // retention flipped DURING rounds extends the fixed point (stable
+      // round counts for retention-free scenarios).
+      ctx.takeRetainedDirty();
       int rounds = 0;
       boolean changed = true;
       while (changed) {
@@ -414,17 +471,18 @@ public final class WeakTrace {
               return abort(weaks, "wait edge with an unknown fiber target index");
             }
             if (fiberLive[w.fiberTarget]) {
-              markFiber(snap, w.waiter, marked, fiberLive, ledger);
+              markFiber(ctx, w.waiter, marked, ledger);
               changed = true;
             }
             continue;
           }
           if (marked.containsKey(w.resource)) {
-            markFiber(snap, w.waiter, marked, fiberLive, ledger);
+            markFiber(ctx, w.waiter, marked, ledger);
             changed = true;
           }
         }
-        changed |= activateWeaksAgainst(weaks, marked, ledger);
+        changed |= activateWeaksAgainst(weaks, marked, ledger, ctx);
+        changed |= ctx.takeRetainedDirty();
       }
       ArrayList<Weak> deaths = new ArrayList<>();
       for (Weak w : weaks) {
@@ -434,7 +492,7 @@ public final class WeakTrace {
         // R3-R1: the selection budget gate runs before the key test, so an
         // exhausted budget aborts before any claim or clear.
         ledger.beforeSelect();
-        if (!isKeyLive(w.key(), marked, ledger)) {
+        if (!isKeyLive(w.key(), marked, ledger, ctx)) {
           deaths.add(w);
         }
       }
@@ -487,7 +545,23 @@ public final class WeakTrace {
    * pass with zero deaths instead of walking unbilled.
    */
   static boolean isKeyLive(
-      Object key, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+      Object key, IdentityHashMap<Object, Boolean> marked, Ledger ledger, TraceCtx ctx) {
+    if (key instanceof ThreadId t) {
+      // D3: a ThreadId# key IS the TSO pointer (native parity): live exactly
+      // when its captured fiber is semantically retained, whether
+      // execution-live or retained-DONE. Uncaptured resolves to death (no
+      // retention was ever established); a frozen id/identity mismatch
+      // aborts fail-closed like the holder edge.
+      Integer at = ctx.fiberOwnerIndex.get(t.fiber);
+      if (at == null) {
+        return false;
+      }
+      if (ctx.snap.fibers().get(at).fiberId != t.id) {
+        throw new UnsupportedRootException(
+            "ThreadId key id/fiber mismatch for captured fiber id " + t.id);
+      }
+      return ctx.fiberRetained[at];
+    }
     Object cur = key;
     IdentityHashMap<Object, Boolean> seen = null;
     while (true) {
@@ -519,77 +593,73 @@ public final class WeakTrace {
   }
 
   private static void traceRoots(
-      RootSnapshot snap,
-      IdentityHashMap<Object, Boolean> marked,
-      boolean[] fiberLive,
-      Ledger ledger) {
-    for (StableTable.StablePtr sp : snap.stablePtrs()) {
+      TraceCtx ctx, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+    for (StableTable.StablePtr sp : ctx.snap.stablePtrs()) {
       if (sp == null) {
         throw new UnsupportedRootException("null StablePtr entry");
       }
       if (sp.referent == null) {
         throw new UnsupportedRootException("StablePtr with a null referent");
       }
-      traceStrong(sp.referent, marked, ledger);
+      traceStrong(sp.referent, marked, ledger, ctx);
     }
-    for (Object o : snap.cafs()) {
-      traceStrong(o, marked, ledger);
+    for (Object o : ctx.snap.cafs()) {
+      traceStrong(o, marked, ledger, ctx);
     }
-    for (Object o : snap.statics()) {
-      traceStrong(o, marked, ledger);
+    for (Object o : ctx.snap.statics()) {
+      traceStrong(o, marked, ledger, ctx);
     }
-    for (Object o : snap.rtsRoots()) {
-      traceStrong(o, marked, ledger);
+    for (Object o : ctx.snap.rtsRoots()) {
+      traceStrong(o, marked, ledger, ctx);
     }
-    for (HsException e : snap.inboxExceptions()) {
-      traceStrong(e, marked, ledger);
+    for (HsException e : ctx.snap.inboxExceptions()) {
+      traceStrong(e, marked, ledger, ctx);
     }
-    for (Object o : snap.nativeFrames()) {
-      traceStrong(o, marked, ledger);
+    for (Object o : ctx.snap.nativeFrames()) {
+      traceStrong(o, marked, ledger, ctx);
     }
-    for (int i = 0; i < snap.fibers().size(); i++) {
-      RootSnapshot.FiberRoots fr = snap.fibers().get(i);
+    for (int i = 0; i < ctx.snap.fibers().size(); i++) {
+      RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(i);
       if (fr.park == RootSnapshot.ParkClass.STRONG
           || fr.park == RootSnapshot.ParkClass.ALWAYS_LIVE) {
-        markFiber(snap, i, marked, fiberLive, ledger);
+        markFiber(ctx, i, marked, ledger);
       }
     }
     // In-flight inbox roots (ADR 0019 §2): targets/senders and S-6
     // ThreadId-kept fibers are live; handoff slots are strong roots even
     // outside the live prefix or when the target is not otherwise live.
     // DONE fibers still contribute nothing.
-    for (int at : snap.inboxLiveFibers()) {
-      markInboxFiber(snap, at, marked, fiberLive, "inbox", ledger);
+    for (int at : ctx.snap.inboxLiveFibers()) {
+      markInboxFiber(ctx, at, marked, "inbox", ledger);
     }
-    for (int at : snap.threadIdLiveFibers()) {
-      markInboxFiber(snap, at, marked, fiberLive, "threadId", ledger);
+    for (int at : ctx.snap.threadIdLiveFibers()) {
+      markInboxFiber(ctx, at, marked, "threadId", ledger);
     }
-    for (RootSnapshot.Handoff h : snap.handoffs()) {
-      if (h.fiber < 0 || h.fiber >= snap.fibers().size()) {
+    for (RootSnapshot.Handoff h : ctx.snap.handoffs()) {
+      if (h.fiber < 0 || h.fiber >= ctx.snap.fibers().size()) {
         throw new UnsupportedRootException("handoff with an unknown fiber index");
       }
-      Object[] lane = snap.fibers().get(h.fiber).rRegs;
+      Object[] lane = ctx.snap.fibers().get(h.fiber).rRegs;
       if (h.slot < 0 || h.slot >= lane.length) {
         throw new UnsupportedRootException("handoff slot outside the frozen lane");
       }
-      traceStrong(lane[h.slot], marked, ledger);
+      traceStrong(lane[h.slot], marked, ledger, ctx);
     }
   }
 
   private static void markInboxFiber(
-      RootSnapshot snap,
+      TraceCtx ctx,
       int at,
       IdentityHashMap<Object, Boolean> marked,
-      boolean[] fiberLive,
       String what,
       Ledger ledger) {
-    if (at < 0 || at >= fiberLive.length) {
+    if (at < 0 || at >= ctx.fiberLive.length) {
       throw new UnsupportedRootException(what + " root with an unknown fiber index");
     }
-    if (snap.fibers().get(at).state == FiberState.DONE) {
+    if (ctx.snap.fibers().get(at).state == FiberState.DONE) {
       return;
     }
-    markFiber(snap, at, marked, fiberLive, ledger);
+    markFiber(ctx, at, marked, ledger);
   }
 
   /**
@@ -597,42 +667,93 @@ public final class WeakTrace {
    * stack slot, the resume copy, and the delivery exceptions. Wait resources,
    * tokens, and STM side queues are edge sources, never roots. A live
    * transaction or harness resume defeats stack accounting and aborts.
+   * Execution-live implies semantically retained (D3).
    */
   private static void markFiber(
-      RootSnapshot snap,
+      TraceCtx ctx,
       int i,
       IdentityHashMap<Object, Boolean> marked,
-      boolean[] fiberLive,
       Ledger ledger) {
-    RootSnapshot.FiberRoots fr = snap.fibers().get(i);
-    if (fiberLive[i]) {
+    RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(i);
+    if (ctx.fiberLive[i]) {
       return;
     }
+    checkFiberTraceable(fr);
+    ctx.fiberLive[i] = true;
+    setRetained(ctx, i);
+    for (int r = 0; r < fr.liveRefArgs && r < fr.rRegs.length; r++) {
+      traceStrong(fr.rRegs[r], marked, ledger, ctx);
+    }
+    for (Object[] seg : fr.refSegments) {
+      for (Object slot : seg) {
+        traceStrong(slot, marked, ledger, ctx);
+      }
+    }
+    if (fr.resume != null) {
+      for (Object slot : fr.resume.refs) {
+        traceStrong(slot, marked, ledger, ctx);
+      }
+    }
+    traceStrong(fr.raised, marked, ledger, ctx);
+    traceStrong(fr.deferredAsyncException, marked, ledger, ctx);
+    for (HsException e : fr.pendingAsyncExceptions) {
+      traceStrong(e, marked, ledger, ctx);
+    }
+    // Aliased label (L1): kept exactly when the fiber is marked.
+    traceStrong(fr.label, marked, ledger, ctx);
+  }
+
+  /** Shared traceability gate: STM/harness state the pass cannot account. */
+  private static void checkFiberTraceable(RootSnapshot.FiberRoots fr) {
     if (fr.currentTxn != null) {
       throw new UnsupportedRootException("live STM transaction log (U-STM-TXN)");
     }
     if (fr.stmResumeBody != null || fr.stmResumeTrace != null) {
       throw new UnsupportedRootException("harness STM resume state");
     }
-    fiberLive[i] = true;
+  }
+
+  /**
+   * D2 iterative holder-edge expansion: the same frozen references {@link
+   * #markFiber} traces, enqueued onto the pass's CURRENT work deque instead
+   * of a fresh per-fiber trace. Holder chains of any length therefore stay
+   * flat on one explicit worklist under the existing ledger guards; the
+   * Java stack is never load-bearing (INV-STACK-001). The fiber is marked
+   * once (fiberLive once-guard) and retained (D3).
+   */
+  private static void markFiberOnto(
+      TraceCtx ctx,
+      int i,
+      ArrayDeque<Object> work,
+      IdentityHashMap<Object, Boolean> marked,
+      Ledger ledger) {
+    RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(i);
+    if (ctx.fiberLive[i]) {
+      return;
+    }
+    checkFiberTraceable(fr);
+    ctx.fiberLive[i] = true;
+    setRetained(ctx, i);
     for (int r = 0; r < fr.liveRefArgs && r < fr.rRegs.length; r++) {
-      traceStrong(fr.rRegs[r], marked, ledger);
+      offer(work, fr.rRegs[r], marked, ledger);
     }
     for (Object[] seg : fr.refSegments) {
       for (Object slot : seg) {
-        traceStrong(slot, marked, ledger);
+        offer(work, slot, marked, ledger);
       }
     }
     if (fr.resume != null) {
       for (Object slot : fr.resume.refs) {
-        traceStrong(slot, marked, ledger);
+        offer(work, slot, marked, ledger);
       }
     }
-    traceStrong(fr.raised, marked, ledger);
-    traceStrong(fr.deferredAsyncException, marked, ledger);
+    offer(work, fr.raised, marked, ledger);
+    offer(work, fr.deferredAsyncException, marked, ledger);
     for (HsException e : fr.pendingAsyncExceptions) {
-      traceStrong(e, marked, ledger);
+      offer(work, e, marked, ledger);
     }
+    // Aliased label (L1): kept exactly when the fiber is marked.
+    offer(work, fr.label, marked, ledger);
   }
 
   /**
@@ -641,19 +762,19 @@ public final class WeakTrace {
    * Returns whether anything new was marked.
    */
   private static boolean activateWeaksAgainst(
-      List<Weak> weaks, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+      List<Weak> weaks, IdentityHashMap<Object, Boolean> marked, Ledger ledger, TraceCtx ctx) {
     boolean changed = false;
     for (Weak w : weaks) {
       if (w.stateAcquire() != Weak.LIVE) {
         continue;
       }
-      if (!isKeyLive(w.key(), marked, ledger)) {
+      if (!isKeyLive(w.key(), marked, ledger, ctx)) {
         continue;
       }
       int before = marked.size();
-      traceStrong(w.value(), marked, ledger);
+      traceStrong(w.value(), marked, ledger, ctx);
       if (w.action() != null) {
-        traceStrong(w.action(), marked, ledger);
+        traceStrong(w.action(), marked, ledger, ctx);
       }
       changed |= marked.size() > before;
     }
@@ -668,7 +789,7 @@ public final class WeakTrace {
    * explicitly (M3); valid absent edges are skipped.
    */
   private static void traceStrong(
-      Object start, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+      Object start, IdentityHashMap<Object, Boolean> marked, Ledger ledger, TraceCtx ctx) {
     if (start == null) {
       return;
     }
@@ -683,7 +804,7 @@ public final class WeakTrace {
       }
       ledger.beforeMark(marked.size());
       marked.put(o, Boolean.TRUE);
-      pushEdges(o, work, marked, ledger);
+      pushEdges(o, work, marked, ledger, ctx);
     }
   }
 
@@ -709,8 +830,60 @@ public final class WeakTrace {
     work.add(o);
   }
 
+  /**
+   * D1 exact holder resolution: the holder's fiber resolves by captured
+   * identity through the snapshot's administrative owner list, and the
+   * handle's frozen numeric id must match the captured fiber's id. A
+   * holder for an uncaptured fiber, or a frozen id/identity mismatch,
+   * aborts fail-closed. Numeric ids restart per scheduler and never
+   * resolve retention on their own.
+   */
+  private static int resolveHolder(ThreadId t, TraceCtx ctx) {
+    Integer at = ctx.fiberOwnerIndex.get(t.fiber);
+    if (at == null) {
+      throw new UnsupportedRootException(
+          "ThreadId holder for uncaptured fiber id " + t.id);
+    }
+    if (ctx.snap.fibers().get(at).fiberId != t.id) {
+      throw new UnsupportedRootException(
+          "ThreadId holder id/fiber mismatch for captured fiber id " + t.id);
+    }
+    return at;
+  }
+
+  /**
+   * H3 typed holder edge: a reached {@link ThreadId} keeps its captured
+   * fiber's semantic state. A live fiber is marked (its label is traced as
+   * part of its contents, enqueued onto the current work deque — D2, never
+   * a fresh recursive trace); a retained DONE fiber contributes ONLY its
+   * label (pinned Scav.c:137-138) — never stack, resume, exceptions, or
+   * execution liveness ({@code fiberLive} is untouched for DONE,
+   * preserving the S-6 conditional-fiber fixed point; only the D3
+   * semantic-retention flag is set). No edge fires from the registry or
+   * the memo: retention flows only from reached holders.
+   */
+  private static void traceHolderEdge(
+      ThreadId t,
+      TraceCtx ctx,
+      ArrayDeque<Object> work,
+      IdentityHashMap<Object, Boolean> marked,
+      Ledger ledger) {
+    int at = resolveHolder(t, ctx);
+    RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(at);
+    if (fr.state == FiberState.DONE) {
+      setRetained(ctx, at);
+      offer(work, fr.label, marked, ledger);
+      return;
+    }
+    markFiberOnto(ctx, at, work, marked, ledger);
+  }
+
   private static void pushEdges(
-      Object o, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
+      Object o,
+      ArrayDeque<Object> work,
+      IdentityHashMap<Object, Boolean> marked,
+      Ledger ledger,
+      TraceCtx ctx) {
     if (o == Weak.DUMMY) {
       return;
     }
@@ -736,6 +909,15 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Weak || o instanceof ByteArray || o instanceof NativeSegment) {
+      return;
+    }
+    if (o instanceof ThreadId t) {
+      // Typed holder edge (H3), ahead of the administrative-capture guard:
+      // the holder's fiber reference resolves through the snapshot's
+      // administrative owner index by identity (D1), never as a live object
+      // edge (which the guard below must keep refusing); expansion stays
+      // on this deque (D2), never a recursive trace.
+      traceHolderEdge(t, ctx, work, marked, ledger);
       return;
     }
     if (o instanceof Fiber

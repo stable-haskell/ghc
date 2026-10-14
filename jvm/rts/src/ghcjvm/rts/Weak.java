@@ -242,7 +242,12 @@ public final class Weak {
         || o instanceof Addr
         || o instanceof HsException
         || o instanceof Weak
-        || o instanceof ApStack;
+        || o instanceof ApStack
+        // Pinned native parity (D3): mkWeakThreadId keys the TSO itself
+        // (Conc/Sync.hs:662-665), so the ThreadId# holder is a legal weak
+        // key/value here; its liveness resolves to captured-fiber retention
+        // in the pass, never to holder markedness.
+        || o instanceof ThreadId;
   }
 
   /**

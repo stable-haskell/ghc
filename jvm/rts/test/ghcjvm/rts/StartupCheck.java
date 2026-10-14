@@ -440,22 +440,22 @@ public final class StartupCheck {
     Info dummy = Stop.frame(0, 1);
     int threw = 0;
     try {
-      s.newRoot(1, 10, 10, false, dummy);
+      s.newRoot(1, 10, 10, false, dummy, false);
     } catch (IllegalArgumentException e) {
       threw++;
     }
     try {
-      s.newRoot(0, 0, 10, false, dummy);
+      s.newRoot(0, 0, 10, false, dummy, false);
     } catch (IllegalArgumentException e) {
       threw++;
     }
     try {
-      s.newRoot(0, 10, 0, false, dummy);
+      s.newRoot(0, 10, 0, false, dummy, false);
     } catch (IllegalArgumentException e) {
       threw++;
     }
     try {
-      s.newRoot(0, 10, 10, false, null);
+      s.newRoot(0, 10, 10, false, null, false);
     } catch (IllegalArgumentException e) {
       threw++;
     }
@@ -463,7 +463,7 @@ public final class StartupCheck {
     check("matrix: failed roots leave no trace", s.trace.isEmpty(), "trace=" + s.trace);
     check("matrix: failed roots leave runq empty",
         s.caps.get(0).runq.isEmpty(), "runq nonempty");
-    Fiber root = s.newRoot(0, 10, 10, false, dummy);
+    Fiber root = s.newRoot(0, 10, 10, false, dummy, false);
     check("matrix: valid root takes id 1", root.id == 1, "id=" + root.id);
     check("matrix: valid root starts CONTINUE",
         rootStatusIs(s, root, Abi.CONTINUE), rootStatusDetail(s, root));
@@ -511,7 +511,7 @@ public final class StartupCheck {
   private static void statusSeries() {
     Scheduler s = new Scheduler(1);
     Info entry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-    Fiber root = s.newRoot(0, 100, 100, false, entry);
+    Fiber root = s.newRoot(0, 100, 100, false, entry, false);
     boolean c0 = rootStatusIs(s, root, Abi.CONTINUE);
     boolean step1 = s.stepCapability(0);
     boolean cy = rootStatusIs(s, root, Abi.YIELD);

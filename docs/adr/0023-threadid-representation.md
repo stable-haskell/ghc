@@ -71,7 +71,8 @@ equality, Ord is pointer-eq then numeric id (`rts/Threads.c:153-177`).
 - Writer slice `fork-family` (8 names, excluding `killThread#`) is unblocked:
   new RTS carrier + ops files only, against the four `Fiber` fields added
   here. `Scheduler.java` needs no changes (entry/mask via post-construction
-  field sets from the same package).
+  field sets from the same package). (SUPERSEDED by Corrections 2026-10-14
+  H2: the frozen `forkConfigured` allocator configures before publish.)
 - Fiber gains four fields (`threadId`, `label`, `capabilityLocked`, `osBound`); no behavior change
   until the fork slice lands.
 - Test collateral: the fork slice's family Check (per-op units + child-init
@@ -82,4 +83,95 @@ equality, Ord is pointer-eq then numeric id (`rts/Threads.c:153-177`).
 
 O2/O3 holders (rejected above); copying label arrays (rejected: contradicts
 pinned aliasing); enumerating DONE fibers in `listThreads#` (rejected:
-nondeterministic, untestable).
+nondeterministic, untestable — SUPERSEDED, see Corrections 2026-10-14 M1).
+
+## Corrections 2026-10-14 (Root ThreadId contract review `229ec7e4`)
+
+Binding review: `/tmp/ROOT-THREADID-CONTRACT-REVIEW.md` (9813B, sha256
+`229ec7e4…f0348e3c`), preserved verbatim at `oracle/0024/`
+(discriminators UNRUN). H1 affinity split accepted as corrected; the
+seam below lands H2/H3/H4. Conventions: `D-STARTUP-BIND` is recorded
+target-defined behavior (startup binding gap).
+
+- **H1-startup (open part):** the "correctly false everywhere" claim for
+  `osBound` is WITHDRAWN. Fork children (plain and forkOn#) are always
+  unbound; the startup root's binding is explicit per construction path
+  (`Scheduler.newRoot` takes `osBound`). No bound-task machinery exists
+  yet, so current startup passes false — a RECORDED deviation from a
+  native threaded main, which IS bound (RtsMain:74-77, RtsAPI:563-564,
+  Schedule:2696-2705), not a universal claim.
+- **H2 (landed):** "Scheduler.java needs no changes" is SUPERSEDED. The
+  frozen `Scheduler.forkConfigured(parent, entry, action, cap,
+  capabilityLocked)` validates (owner, mask 0/1/2, entry non-null with
+  refArgs exactly 1, action non-null, cap in range) and configures
+  (entry, `r[0]` apply state, inherited mask, affinity, owner, canonical
+  handle) BEFORE publication, then publishes (guarded id, memo,
+  registry, run-queue end, `spawn` trace) in one `RtsLock` release. All
+  three alloc sites share `allocIdLocked`, which refuses with
+  `IllegalStateException` at `Integer.MAX_VALUE` instead of wrapping.
+- **H3 (landed):** U-THREADID is RESOLVED. The pass carries a typed
+  reached-holder to captured-fiber edge (id-to-index resolve; live
+  fibers marked with their label; retained DONE fibers contribute ONLY
+  the label per Scav.c:137-138 — no stack/resume/exceptions, no
+  `fiberLive`; uncaptured ids abort fail-closed). `threadIdKeeps`
+  production passes supply empty; the memo is never captured (non-root);
+  the label is captured by reference and never payload-copied.
+- **H4 (landed):** `ThreadId.forFiber` is the SOLE creation site
+  (private constructor; no forged second holder). Memo rule: `volatile`
+  field (fast path stays a field load, acquire) + `RtsLock`
+  double-checked miss path; foreign memos fail closed. Owner rule:
+  non-null scheduler, id >= 1. Ord is numeric and scoped to one
+  scheduler (cross-scheduler results are meaningless target-defined).
+  Label row: `volatile` (release-or-stronger set, acquire get,
+  volatile capture read). Status row: `threadStatus#` performs plain
+  relaxed reads of state/blockedOn/capId/capabilityLocked/fault; torn
+  snapshots are native-faithful; reads never mutate and invent no
+  composite kinds (7/13 never produced); MVar put maps to status 1.
+  KNOWN GAP (fork integration): MVar *read* vs take has no outside
+  signal, so pinned 14 needs a coordinator-owned additive MVar signal;
+  until then read reports 1 (recorded, not silent).
+- **M1 (OPEN, fork-integration decision):** excluding every DONE fiber
+  from `listThreads#` is a challenged target divergence (pinned
+  Threads.c:884-915 enumerates heap-retained TSOs; MarkWeak keeps
+  finished/killed until garbage). Decide at fork integration: enumerate
+  at least semantically retained completed TSOs (the H3 DONE-label edge
+  is the prerequisite) OR record an explicit target-defined deviation
+  with native observations kept distinct. The six Haskell discriminators
+  stay UNRUN until then.
+- **Fork-slice consequence:** the fork writer built pre-freeze (base
+  `51b515e7`); integration adapts its output onto this seam (H1
+  `bound`-to-split rewrite, `newFiber`+post-publish-sets to
+  `forkConfigured`, factory adoption, M1, negative-cpu native
+  differential, MVar-read-14 signal) rather than adopting its pre-freeze
+  patterns.
+
+## Corrections 2026-10-14, round 2 (correction-delta review)
+
+Binding review: `/tmp/ROOT-THREADID-CORRECTION-DELTA-REVIEW.md`
+(preserved verbatim at `oracle/0024/`). H1/H2/memo/label source
+conclusions carried; D1/D2/D3 below supersede the round-1 H3
+resolution/expansion/key rules.
+
+- **D1 (landed):** numeric id-to-index resolution is SUPERSEDED. The
+  snapshot freezes an administrative exact-Fiber-owner list (parallel to
+  the fiber bundle, explicitly non-semantic per INV-HEAP-002, never
+  traced as roots); holder/key edges resolve the handle's fiber BY
+  IDENTITY and validate the frozen numeric id against the captured
+  fiber's id. Uncaptured or mismatched handles abort fail-closed.
+  Duplicate ids across schedulers resolve exactly per holder.
+- **D2 (landed):** per-fiber recursive holder expansion is SUPERSEDED.
+  Reached-holder expansion enqueues the fiber's frozen references onto
+  the pass's CURRENT work deque under the existing ledger guards; the
+  fiber is marked once. Holder chains/cycles of any length stay flat;
+  the Java stack is never load-bearing (INV-STACK-001).
+- **D3 (landed):** holder-markedness key liveness is SUPERSEDED for
+  `ThreadId` keys. A `ThreadId#` weak key IS the TSO pointer (native
+  `mkWeakThreadId` parity, Conc/Sync.hs:662-665): `Weak` accepts
+  `ThreadId` holders as keys/values, and key liveness resolves
+  exact captured-fiber identity + semantic TSO retention.
+  Execution-live implies retained; a reached DONE holder retains
+  without reviving execution (`fiberLive` untouched). Retention flips
+  during rounds extend the fixed point; root-phase flips are visible
+  to the mandatory first round (round counts stable for
+  retention-free scenarios). Uncaptured keys die (no retention ever
+  established); mismatched keys abort.
