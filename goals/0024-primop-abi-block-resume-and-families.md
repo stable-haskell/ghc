@@ -3312,6 +3312,17 @@ narrow 8/16 CAS, other Addr/carrier ops, native-pointer interop,
 mixed native/Pin UNQUALIFIED, Goal0013 blocked. Sequencing: Hello
 IPE path first; NAND integration does not displace it.
 
+Trace/Math matrix COMPLETE (sandbox ON): etctrace-haskell 5/5
+PASS (caseSHA 2aa60532; ACCEPTED); math 5/5 functional PASS
+(native c79f1bd6, JARs d71b0f75/57f69629, both 366 exact) with
+direct failing ONLY on nested posix_spawn under deny-fork
+(caseSHA 9887e076; comparisonSHA a5d931c5, 38 bindings
+unchanged). Partition fix COMMITTED: --assert-denied (exit 0,
+exact REFUSED/no-leak criteria) + --no-denied-spawn suite (26);
+default combined 27 unchanged; case now 7 legs (direct26 +
+denied + 5 functional), re-signalled 7/7. Sandboxed direct+denied
+rerun owed; no native/FE/diff rerun needed.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

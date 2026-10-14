@@ -28,6 +28,11 @@ import java.util.concurrent.TimeUnit;
  * prints {@code ACCESS-GRANTED} and exits 0 when native access is granted,
  * or {@code ACCESS-DENIED: REFUSED...} and exits 2 on denial.
  *
+ * <p>Partition modes for deny-fork sandboxes (identical criteria, no
+ * spawn): {@code --assert-denied} asserts denial in-process and exits 0
+ * ({@code denied-asserted}); {@code --no-denied-spawn} runs the suite
+ * minus the nested spawn (26 cases).
+ *
  * <p>Every expected value is a hardcoded bit pattern; this probe consults
  * no oracle file and invents no tolerance. Run narrow:
  * {@code javac --release 25 -Xlint:all -Werror} and
@@ -157,7 +162,16 @@ public final class NativeMathCheck {
       probeNativeAccessChild();
       return;
     }
-    nativeAccessGate();
+    if (args.length > 0 && "--assert-denied".equals(args[0])) {
+      assertDenied();
+      return;
+    }
+    // Partitioned-suite mode: the full suite minus the nested denied-child
+    // spawn (deny-fork sandboxes prohibit ProcessBuilder launches; the
+    // denied leg covers gate.child-denied separately with identical
+    // criteria). Default (no args) keeps the combined 27-case meaning.
+    boolean allowSpawn = !(args.length > 0 && "--no-denied-spawn".equals(args[0]));
+    nativeAccessGate(allowSpawn);
     pureRefusal();
     selectNative();
     bindings();
@@ -199,12 +213,39 @@ public final class NativeMathCheck {
   }
 
   /**
+   * Standalone denied-assertion mode (no spawn): requires denial with the
+   * exact child criteria ({@code REFUSED} detail, no environment-leak
+   * grant) and exits 0 after asserting, so the runner needs no exit-2
+   * policy machinery. Run WITHOUT the native-access flag.
+   */
+  private static void assertDenied() {
+    try {
+      NativeMath.requireNativeAccess();
+    } catch (IllegalStateException e) {
+      String detail = String.valueOf(e.getMessage());
+      if (!detail.contains("REFUSED")) {
+        System.out.println("DENIED-WRONG-CAUSE: " + detail);
+        System.exit(1);
+        return;
+      }
+      System.out.println("ACCESS-DENIED: " + detail);
+      System.out.println("denied-asserted");
+      System.exit(0);
+      return;
+    }
+    System.out.println("DENIED-LEAK: gate granted without the flag");
+    System.exit(1);
+  }
+
+  /**
    * Phase G: the native-access gate fails closed. In-process it must pass
    * under the required flag; a subprocess deliberately launched without
    * the flag must refuse loudly (exit 2, {@code REFUSED} on stdout).
-   * Neither leg loads the native library, so both run in any sandbox.
+   * Neither leg loads the native library. When {@code allowSpawn} is
+   * false the nested spawn (and only it) is omitted for deny-fork
+   * sandboxes; the denied leg then carries the identical criteria.
    */
-  private static void nativeAccessGate() {
+  private static void nativeAccessGate(boolean allowSpawn) {
     boolean granted = false;
     String grantDetail = "";
     try {
@@ -215,6 +256,9 @@ public final class NativeMathCheck {
     }
     check("gate.inprocess-granted", granted,
         "gate refused despite --enable-native-access: " + grantDetail);
+    if (!allowSpawn) {
+      return;
+    }
 
     String javaBin = System.getProperty("java.home") + "/bin/java";
     String classpath = System.getProperty("java.class.path");
