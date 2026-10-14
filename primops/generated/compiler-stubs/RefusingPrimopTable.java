@@ -35,10 +35,6 @@ public final class RefusingPrimopTable {
   private static final Map<String, Row> BY_INTERNAL;
   static {
     Map<String, Row> m = new LinkedHashMap<>();
-    m.put("DoubleMinOp", new Row("DoubleMinOp", "minDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
-    m.put("DoubleMaxOp", new Row("DoubleMaxOp", "maxDouble#", new String[] {"Double#", "Double#"}, new String[] {"Double#"}, false, "NoEffect", false));
-    m.put("FloatMinOp", new Row("FloatMinOp", "minFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
-    m.put("FloatMaxOp", new Row("FloatMaxOp", "maxFloat#", new String[] {"Float#", "Float#"}, new String[] {"Float#"}, false, "NoEffect", false));
     m.put("IndexByteArrayOp_Addr", new Row("IndexByteArrayOp_Addr", "indexAddrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_StablePtr", new Row("IndexByteArrayOp_StablePtr", "indexStablePtrArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"StablePtr# a"}, true, "CanFail", false));
     m.put("IndexByteArrayOp_Word8AsAddr", new Row("IndexByteArrayOp_Word8AsAddr", "indexWord8ArrayAsAddr#", new String[] {"ByteArray#", "Int#"}, new String[] {"Addr#"}, true, "CanFail", false));

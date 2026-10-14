@@ -3323,6 +3323,16 @@ default combined 27 unchanged; case now 7 legs (direct26 +
 denied + 5 functional), re-signalled 7/7. Sandboxed direct+denied
 rerun owed; no native/FE/diff rerun needed.
 
+Minmax4 INTEGRATED 654->658 (Q4-YES JVM facet): 4 emitters
+extracted byte-identical from the 7-op author, decode rows
+untouched (P2b-owned); Specs + inventory + regen + s2b names +
+fixture allowlist; check_primops/A1-30/s2b-9 green. MinMaxCheck
+92 edges clean; native corpus e182b863 (196 rows); O0/O1
+differentials 68 exact + 24 frozen UNDEF each, zero mismatches.
+Durable case minmax (direct + native + 2xFEB + 2xDIFF, exit-0
+verdict on assert-inside checks) signal 6/6. Sandboxed
+acceptance via broader batch check, owed.
+
 Failing-first (behavioral, /tmp/ff-probe scratch OUTROOT with the D1-D3
 source edits mechanically inverted; new legs use no new API so they
 compile pre-fix): 7 FAILs exactly as predicted — E8a no-abort with

@@ -264,8 +264,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 263	DoubleNeOp	/=##	Compare	Double#	["Double#","Double#"]	["Int#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Int#
 264	DoubleLtOp	<##	Compare	Double#	["Double#","Double#"]	["Int#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Int#
 265	DoubleLeOp	<=##	Compare	Double#	["Double#","Double#"]	["Int#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Int#
-266	DoubleMinOp	minDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double#
-267	DoubleMaxOp	maxDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double#
+266	DoubleMinOp	minDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double#
+267	DoubleMaxOp	maxDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double#
 268	DoubleAddOp	+##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	true	true	[]	Double# -> Double# -> Double#
 269	DoubleSubOp	-##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double#
 270	DoubleMulOp	*##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false		NoEffect	false	true	[]	Double# -> Double# -> Double#
@@ -302,8 +302,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 301	FloatNeOp	neFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Int#
 302	FloatLtOp	ltFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Int#
 303	FloatLeOp	leFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Int#
-304	FloatMinOp	minFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float#
-305	FloatMaxOp	maxFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	false	[]	Float# -> Float# -> Float#
+304	FloatMinOp	minFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float#
+305	FloatMaxOp	maxFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float#
 306	FloatAddOp	plusFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float#
 307	FloatSubOp	minusFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float#
 308	FloatMulOp	timesFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false		NoEffect	false	true	[]	Float# -> Float# -> Float#

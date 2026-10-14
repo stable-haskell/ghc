@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 654. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 658. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -272,8 +272,8 @@ Rows: 765. Implemented: 654. CanFail: 112. can_fail_warning: 190. Target-defined
 | 263 | `/=##` | `Double#, Double#` | `Int#` | N | — | NoEffect | N | Y | Double# |
 | 264 | `<##` | `Double#, Double#` | `Int#` | N | — | NoEffect | N | Y | Double# |
 | 265 | `<=##` | `Double#, Double#` | `Int#` | N | — | NoEffect | N | Y | Double# |
-| 266 | `minDouble#` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
-| 267 | `maxDouble#` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | N | Double# |
+| 266 | `minDouble#` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
+| 267 | `maxDouble#` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 268 | `+##` | `Double#, Double#` | `Double#` | N | — | NoEffect | Y | Y | Double# |
 | 269 | `-##` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
 | 270 | `*##` | `Double#, Double#` | `Double#` | N | — | NoEffect | N | Y | Double# |
@@ -310,8 +310,8 @@ Rows: 765. Implemented: 654. CanFail: 112. can_fail_warning: 190. Target-defined
 | 301 | `neFloat#` | `Float#, Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
 | 302 | `ltFloat#` | `Float#, Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
 | 303 | `leFloat#` | `Float#, Float#` | `Int#` | N | — | NoEffect | N | Y | Float# |
-| 304 | `minFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
-| 305 | `maxFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | N | Float# |
+| 304 | `minFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
+| 305 | `maxFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 306 | `plusFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 307 | `minusFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |
 | 308 | `timesFloat#` | `Float#, Float#` | `Float#` | N | — | NoEffect | N | Y | Float# |

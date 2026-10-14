@@ -293,6 +293,10 @@ makeStableName#
 makeStablePtr#
 maskAsyncExceptions#
 maskUninterruptible#
+maxDouble#
+maxFloat#
+minDouble#
+minFloat#
 minusAddr#
 minusFloat#
 minusWord#

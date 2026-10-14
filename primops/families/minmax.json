@@ -1,0 +1,27 @@
+{
+  "claims": {
+    "DoubleMaxOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleMinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatMaxOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FloatMinOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "minmax",
+  "java_class": "MinMaxFamily",
+  "schema_version": 1
+}

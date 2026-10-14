@@ -14,10 +14,6 @@ public final class RefusingPrimopRts {
   private static final Set<String> REFUSED;
   static {
     Set<String> s = new LinkedHashSet<>();
-    s.add("minDouble#");
-    s.add("maxDouble#");
-    s.add("minFloat#");
-    s.add("maxFloat#");
     s.add("indexAddrArray#");
     s.add("indexStablePtrArray#");
     s.add("indexWord8ArrayAsAddr#");

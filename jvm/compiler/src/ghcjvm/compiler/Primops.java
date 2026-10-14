@@ -833,6 +833,9 @@ public final class Primops {
     // NATIVEMATH 34 foreign math primops (Goal 0024 W1, Batch B):
     // raw-bit word-lane invokestatic edges over ghcjvm.rts.NativeMath.
     registerNativeMathFamily();
+    // MINMAX 4 float min/max (Goal 0024 fp-exact slice, Q4-YES):
+    // JVM Math facet over MinMaxFamily emitters (decode rows P2b-owned).
+    registerMinMaxFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2384,5 +2387,18 @@ public final class Primops {
         List.of(Rep.FLOAT), List.of(Rep.FLOAT), need(e, "atanhFloat#")));
     SPECS.put("powerFloat#", new Spec(2, 1,
         List.of(Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), need(e, "powerFloat#")));
+  }
+
+  /**
+   * MINMAX 4 float min/max (Goal 0024 fp-exact slice, Q4-YES adopted
+   * JVM-Math facet): binary Double/Float emitters over
+   * {@code MinMaxFamily}. Decode rows stay P2b-owned (not duplicated).
+   */
+  private static void registerMinMaxFamily() {
+    Map<String, Emitter> e = new MinMaxFamily().emitters();
+    doubleBinarySpec(e, "minDouble#");
+    doubleBinarySpec(e, "maxDouble#");
+    floatBinarySpec(e, "minFloat#");
+    floatBinarySpec(e, "maxFloat#");
   }
 }

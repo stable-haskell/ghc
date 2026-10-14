@@ -1114,7 +1114,8 @@ class SpecGenS2bTests(unittest.TestCase):
         # + spec gate, + thirty-four Goal-0024 W1 NATIVEMATH names
         # via NativeMathCheck (27) direct emit/verify/run +
         # NativeMathHaskellCheck 366-row compiled-Haskell/native
-        # differential + spec gate).
+        # differential + spec gate, + four Goal-0024 MINMAX names
+        # via MinMaxCheck (92) direct emit/verify/run + spec gate).
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1270,7 +1271,9 @@ class SpecGenS2bTests(unittest.TestCase):
                             "asinFloat#", "acosFloat#", "atanFloat#",
                             "sinhFloat#", "coshFloat#", "tanhFloat#",
                             "asinhFloat#", "acoshFloat#", "atanhFloat#",
-                            "powerFloat#"})
+                            "powerFloat#"}
+                         | {"minDouble#", "maxDouble#",
+                            "minFloat#", "maxFloat#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1314,6 +1317,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # S6X void-arity accounting: the one multi-ref-void doc,
         # admitted through the extended S6 opt-in in genericApply
         # (CompilerAbiCheck S6X rows), never through this golden.
+        # MINMAX accounting: the five minmax docs (1 positive + 4
+        # refusals), admitted through ordinary primop admission
+        # (MinMaxFamily emitters + MinMaxCheck emit/verify/run),
+        # never through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1381,7 +1388,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "decode/DecodeUnderflow.jstg.json",
             "decode/DecodeWord.jstg.json",
             "decode/DecodeWordLit0.jstg.json",
-            "failclosed/FMultiVoid.jstg.json"})
+            "failclosed/FMultiVoid.jstg.json",
+            "minmax/MmPositive.jstg.json",
+            "minmax/MmRefuseArity.jstg.json",
+            "minmax/MmRefuseArity3.jstg.json",
+            "minmax/MmRefuseLane.jstg.json",
+            "minmax/MmRefuseResult.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)

@@ -12,10 +12,6 @@ from __future__ import annotations
 import unittest
 
 UNIMPLEMENTED = [
-    "minDouble#",
-    "maxDouble#",
-    "minFloat#",
-    "maxFloat#",
     "indexAddrArray#",
     "indexStablePtrArray#",
     "indexWord8ArrayAsAddr#",
@@ -128,31 +124,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 111)
-
-    def test_unimplemented_minDouble_(self) -> None:
-        self.fail(
-            'primop minDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_maxDouble_(self) -> None:
-        self.fail(
-            'primop maxDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_minFloat_(self) -> None:
-        self.fail(
-            'primop minFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_maxFloat_(self) -> None:
-        self.fail(
-            'primop maxFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
+        self.assertEqual(len(UNIMPLEMENTED), 107)
 
     def test_unimplemented_indexAddrArray_(self) -> None:
         self.fail(
