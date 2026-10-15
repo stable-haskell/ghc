@@ -4055,3 +4055,59 @@ mechanical adoption (10 new paths, verification by
 integrator). Returned awaiting intake: NAND2 proof, spark-primop
 4 names, F-A2 researcher report. NEXT: rtsSupportsBoundThreads
 row; adopt ready batches with verification; no push.
+INTEGRATION BURST (Muse; 5910e0d1, 0ab075b4, 5af4b99c,
+ae5e6983, b13b7b7d): NAND2 22/22; fork#/forkOn# wired (874
+names; ForkOpsCheck 57, ForkEmitCheck 12 + --haskell 5-row
+O0/O1 native match; ForkOpsCheck byte-moved to compiler/test
+per KT precedent) + spark seam staged (52 checks); INTDIV tag
+fixtures staged (GHC 9.14 -Wall -Werror + TAG-DISCRIMINATES,
+limits explicit); spark doc honesty; FMA-edge corpus staged
+(33 OK, 1 skipped; packed names match accepted vecfmaminmax
+direction). Iconv consumer first attempt: open(UTF-16LE,UTF-8)
+returned -1 pre-worker (Root diagnosing binding/sandbox; F-A2
+gap not yet reproduced).
+ROSTER (6 writers, at ceiling): Muse (Hello/shared); Root
+iconv consumer (0 heavy); INTDIV selected-scalar (vecintdiv
+lineage); atomics-NAND legs (8 names, new files); offaddr-as
+legs (9 names, new files); spark family prep (4 names, new
+files). Next runnable: selected-scalar ABI; atomic/offaddr
+ops+checks; SparkFamily+EmitCheck; then rtsSupportsBoundThreads
+relink. Missing: 68 names (874/942 union). NEXT: adopt lane
+outputs with verification; no push.
+RETURNS (2): INTDIV expectEdgeLane (+44, pure addition, total
+spine, documented preconditions); offaddr-as VecOffAddrOps +
+663-line check (6 OffAddr SIMD legs mirror VecByteArrayOps,
+delegate to Addr span-checked transfers; array-as trio
+correctly deferred to existing ops). Both queued for
+post-release verification (GHC typecheck + javac/run). Active:
+Muse (bound-threads row source-done, build queued) + Root
+iconv continuation (holds heavy) + atomics-NAND + spark-family
+= 4 writers; INTDIV/offaddr authors retained for fixes.
+ICONV-OWN-001 PRODUCER AMENDMENT (once; amends the raw-store-only
+hold at ~3685, keeps the consumer strict): the actual O1 worker
+reproduces "REFUSED: readAddrOffAddr# unregistered pointer cell
+at 0" (Root charset-corrected run; open now passes, preflight
+correctly refuses). The `with` poke path is real, so the HELD
+trusted-creation decision is now taken: typed NATIVE Addr
+stores at the producer (OffAddrPointerOps.writeAddrOff) retain
+validated owner/offset/expectedBits; word-to-address recovery
+and consumer registration stay forbidden. Contract (frozen):
+validate target open/offset-in-[0,size]/checked base+offset
+AND destination full-8B/writable/lifted BEFORE any byte
+changes; prebuild the immutable per-cell table update; write
+bytes then release-publish under source-owner serialization;
+preserve unrelated PointerCell records VERBATIM (no
+installMerged/installPointerCells rebuild: no failing on
+closed neighbors, no reauthorizing stale ones); invalidate
+partial overlaps; NULL-word zero rule; PURE-nonzero never
+registers; STATIC refused; raw word stores/copies NEVER create
+ownership. Existing unsynchronized native mutation/close races
+stay explicit. Probes: retargeting, multiple cells, stale/
+closed neighbor preservation, raw refusal, out-of-span and
+nonmutating guards, actual frozen Iconv18. Seam owner: Root
+isolated lane (NEW NativePointerStoreOps.java + NEW targeted
+test; OffAddrPointerOps.java routing/docs ONLY; no
+Addr/NativeSegment/Spec/Codegen/Loader/registration edits).
+Existing raw-store-only test pins update at adoption (mine).
+Consumer (convert requires registered cells, loud refusal,
+errno untouched) UNCHANGED.
