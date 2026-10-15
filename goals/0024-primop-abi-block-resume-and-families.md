@@ -4391,3 +4391,30 @@ decisions. Deps: Spec/Codegen/ABI/carriers/inventory/
 manifests/general64/CAS-publication/collection-hook mine.
 Catalog 930/990 integrated-names; 756 source-only planning;
 qual = Root15 + owned checks only. No push.
+
+ROSTER 20261015T16:00:36Z (tip d96b18e8; 5 writers incl self):
+ACTIVE: self (Hello const rows/link; next sizeof slice + SIMD
+intake). R5fix2 round-3 (retained R5; lease 0028-r5fix2-unwind;
+full-ancestor validation + semantic-unwind restart; Scheduler/
+Dispatcher/STM frozen to it). W2 FP acceptance (0028-w2-haskell;
+post-delivery docs-fix QUEUED: checker e6bb6f86 must bind
+expected bytes to pinned ModelMain f3e99483, keep 601-row
+comparison, vector differential pending). W3 struct acceptance
+(0028-w3-haskell; 248 rows + bounce). W5 narrow 56-row consumer
+(0028-w5narrow-haskell; NO helper rebuild). RESEARCH (not a
+writer): narrow envelope RO (proposal corrections recorded:
+real padded envelope, cover-CX retry, pin-serialized ByteArray
+casInt8/16 pair first after consumer; Addr mixed-width stays
+open; D5 UNQUALIFIED, not UB).
+DELIVERED: W5PTR INTAKED e77495e6 (4 files only, 45+96+litmus
+green, review clean; pointer paths released). R5fix round-2
+(159+224+45+28, 9.14 O0/O1 byte-identical to 9.8.4 rows)
+SUPERSEDED by round-3 findings. Catalog 930 unchanged.
+SELF: icanon slice d96b18e8 (legs+rows x5; Darwin values host-
+probed, Linux glibc-2.42-pinned; PosixTerm 117, ABI 2793 +21).
+HELLO: compile exit 0; link past $wsetCooked; now $wtcSetAttr/
+sizeof_termios. NEXT: sizeof-family rows (termiosSize/
+statStructSize/sigsetBytes legs exist; siginfo/bufsiz TBD) ->
+relink -> native stdout; SIMD shared intake batch (W1 waits
+registration/STRUCT/general64, not fixtures). QUEUED: o_*/f_*
+consts, syscall rows, saved_termios lifetime. No push.
