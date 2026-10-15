@@ -1634,6 +1634,7 @@ class SpecGenS2bTests(unittest.TestCase):
             "vecintdiv/IntDivWord64Ok.jstg.json",
             "vecintdiv/IntDivWord8Ok.jstg.json",
             "posix-fd/FdBoundThreadsOk.jstg.json",
+            "posix-fd/FdBoundThreadsResult.jstg.json",
             "posix-fd/FdCloseCapi.jstg.json",
             "posix-fd/FdCloseOk.jstg.json",
             "posix-fd/FdDup2Ok.jstg.json",

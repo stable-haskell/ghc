@@ -121,6 +121,8 @@ final class Codegen {
   static final MethodTypeDesc MT_ICONVOPS_CONVERT =
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_ADDR, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_DEVICE_ERRNO = ClassDesc.of("ghcjvm.rts.DeviceErrno");
+  static final ClassDesc CD_THREADLABELOPS = ClassDesc.of("ghcjvm.rts.ThreadLabelOps");
+  static final MethodTypeDesc MT_THREADLABELOPS_BOUND = MethodTypeDesc.of(CD_long);
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
   static final MethodTypeDesc MT_STRERROROPS_REQUEST =
@@ -3895,6 +3897,8 @@ final class Codegen {
       emitIconvConvert(op, k, m);
     } else if (Admission.FD_ERRNO_LABEL.equals(label)) {
       emitFdGetErrno(op, k, m);
+    } else if (Admission.FD_BOUND_LABEL.equals(label)) {
+      emitFdBoundThreads(op, k, m);
     } else if (Admission.FD_STRERROR_LABEL.equals(label)) {
       emitFdStrerror(op, k, m);
     } else {
@@ -4111,6 +4115,35 @@ final class Codegen {
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code rtsSupportsBoundThreads(void#)}
+   * shape into {@code ThreadLabelOps.rtsSupportsBoundThreads}
+   * (target-defined 0 on the long lane). Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitFdBoundThreads(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_BOUND_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_THREADLABELOPS, "rtsSupportsBoundThreads", MT_THREADLABELOPS_BOUND);
+    Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }

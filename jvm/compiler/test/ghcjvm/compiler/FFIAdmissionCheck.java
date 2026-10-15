@@ -456,6 +456,89 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void fdBoundThreads() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdBoundThreadsOk.jstg.json"), "ffi-bound-ok-");
+    String manifest = manifestOf(jar, "FdBoundThreadsOk");
+    check(
+        "fd-bound ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdBoundThreadsOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-bound ok lowers to ThreadLabelOps.rtsSupportsBoundThreads",
+        blob.contains("ghcjvm/rts/ThreadLabelOps")
+            && blob.contains("rtsSupportsBoundThreads")
+            && blob.contains("()J"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("FdBoundThreadsOk", "entry", 1, List.of("int"), List.of("lifted"));
+    check("fd-bound ok links", entry != null, "entry is null");
+
+    Map<String, byte[]> negJar = compileJar(posixFdFixture("FdBoundThreadsResult.jstg.json"), "ffi-bound-neg-");
+    String negManifest = manifestOf(negJar, "FdBoundThreadsResult");
+    check(
+        "fd-bound-result refusal is recorded",
+        negManifest != null && negManifest.contains("foreign operation rtsSupportsBoundThreads"),
+        String.valueOf(negManifest));
+    String negRejected;
+    try {
+      new Linker(negJar).link("FdBoundThreadsResult", "entry", 1, List.of("int"), List.of("lifted"));
+      negRejected = null;
+    } catch (Linker.Refused bad) {
+      negRejected = bad.getMessage();
+    }
+    check(
+        "fd-bound-result link is refused",
+        negRejected != null && negRejected.contains("foreign operation rtsSupportsBoundThreads"),
+        String.valueOf(negRejected));
+
+    String base = Files.readString(posixFdFixture("FdBoundThreadsOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedBound(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation rtsSupportsBoundThreads",
+        "fd-bound capi conv");
+    refuseMutatedBound(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation rtsSupportsBoundThreads",
+        "fd-bound safe safety");
+    refuseMutatedBound(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation rtsSupportsBoundThreads",
+        "fd-bound non-function");
+    refuseMutatedBound(
+        mutate(base, "\"label\":\"rtsSupportsBoundThreads\"", "\"label\":\"rtsSupportsBoundThreadsBogus\"", "label"),
+        "foreign operation rtsSupportsBoundThreadsBogus",
+        "fd-bound bogus label");
+    refuseMutatedBound(
+        mutate(base, "\"result_reps\":[\"int\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation rtsSupportsBoundThreads",
+        "fd-bound int64 result");
+    refuseMutatedBound(
+        mutate(
+            base,
+            "\"scrut\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"realWorld#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}]",
+            "\"scrut\":{\"args\":[]",
+            "arity"),
+        "foreign operation rtsSupportsBoundThreads",
+        "fd-bound dropped token");
+  }
+
+  static void refuseMutatedBound(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "FdBoundThreadsOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("FdBoundThreadsOk", "entry", 1, List.of("int"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void fdStrerror() throws Exception {
     Map<String, byte[]> jar = compileJar(posixFdFixture("FdStrerrorOk.jstg.json"), "ffi-strerror-ok-");
     String manifest = manifestOf(jar, "FdStrerrorOk");
@@ -565,6 +648,11 @@ public final class FFIAdmissionCheck {
       fdStrerror();
     } catch (Exception e) {
       check("fd-strerror section runs", false, String.valueOf(e));
+    }
+    try {
+      fdBoundThreads();
+    } catch (Exception e) {
+      check("fd-bound section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

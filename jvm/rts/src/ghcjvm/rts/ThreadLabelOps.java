@@ -94,4 +94,18 @@ public final class ThreadLabelOps {
     }
     return current.osBound ? 1L : 0L;
   }
+
+  /**
+   * {@code rtsSupportsBoundThreads} (foreign, nullary over the state
+   * token): target-defined {@code 0} (false). No bound-task machinery
+   * exists yet (D-STARTUP-BIND: startup passes unbound, fork children
+   * are always unbound, forkOS is unimplemented), so claiming support
+   * would invite bound-thread paths the RTS cannot honor; GHC callers
+   * take the non-bound path. Revisit if bound-task machinery lands.
+   * Native GHC (threaded RTS) returns true: the divergence is the
+   * recorded target-defined gap, not an oracle mismatch.
+   */
+  public static long rtsSupportsBoundThreads() {
+    return 0L;
+  }
 }
