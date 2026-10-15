@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "fdwait",
+  "families": ["delay"],
+  "title": "waitRead#/waitWrite#: compiled stdio fd-wait differential",
+  "status": "wired-unproven",
+  "evidence": "Consumer authored source-only (no execution in this lane): FdWaitHaskellCheck/Bridge drive compiled FdWaitEntry.entry selectors 0-2 on one owned checking Scheduler with BLOCKED tolerated (park-and-resume is a legal path; the inline timeout-0 fast path may skip parking) against the native oracle rows. Fixture-declared rows 0->1 (waitWrite# fd 1), 1->0 (waitRead# fd 0), 2->987654321 (default probe) retained as the 3-row contract. Oracle requires the NON-THREADED profile with stdin at EOF (closed pipe or </dev/null; EOF-ready rule); threaded exercises a different path. Native oracle capture, fd-wait service registration, O0/O1 JVM runs, and case-level regression qualification are owed to the integrator (Main). Full pipe-matrix coverage stays in the Java FdWaitCheck lane.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-fdwait",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "main": "FdWaitNativeMain.hs",
+      "sources": [
+        "{fixtures}/fdwait/FdWaitEntry.hs",
+        "{fixtures}/fdwait/FdWaitNativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "FdWaitEntry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/fdwait/FdWaitEntry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "FdWaitEntry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/fdwait/FdWaitEntry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.FdWaitHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-fdwait",
+      "undef": null,
+      "native_access": true
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.FdWaitHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-fdwait",
+      "undef": null,
+      "native_access": true
+    }
+  ]
+}

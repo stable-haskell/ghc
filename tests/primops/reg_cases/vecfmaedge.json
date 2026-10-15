@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "vecfmaedge",
+  "families": ["float", "double"],
+  "title": "Vector FMA edge cases: 24 workers x 4 edge classes x 2 observations via selectedEntry",
+  "status": "wired-unproven",
+  "evidence": "STAGED blocked-on-producer: vector lowering route under test in a parallel window; entry/consumer authored for review and capture, never compiled or executed in the authoring lane. Do NOT claim runnable. Oracle contract on capture: 193-line 'n value' native bytes (cases 0-191 plus default-arm probe 192), exact Int# match, undef null.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-vecfmaedge",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": ["-mfma"],
+      "main": "VecFmaEdgeSliceNativeMain.hs",
+      "sources": [
+        "{fixtures}/vecfmaedge/VecFmaEdgeSlice.hs",
+        "{fixtures}/vecfmaedge/VecFmaEdgeSliceNativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "VecFmaEdgeEntry.selectedEntry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/vecfmaedge/VecFmaEdgeEntry.hs",
+        "{fixtures}/vecfmaedge/VecFmaEdgeSlice.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "VecFmaEdgeEntry.selectedEntry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/vecfmaedge/VecFmaEdgeEntry.hs",
+        "{fixtures}/vecfmaedge/VecFmaEdgeSlice.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.VecFmaEdgeHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-vecfmaedge",
+      "undef": null
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.VecFmaEdgeHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-vecfmaedge",
+      "undef": null
+    }
+  ]
+}
