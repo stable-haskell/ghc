@@ -4268,3 +4268,24 @@ adoptions, VecIntegral48, NAND26 run, prompttag/close/reserve
 adoption, MaskFrame/catch-pop/spill fixes, listThreads/
 compact/BCO decisions. Hello: c_read committed (f26119d6),
 fdReady next, stdout milestone after.
+ROSTER 20261015T13:57Z (supersedes above; tip 540c7356):
+Active writers (3): Main=self (shared Spec/registration/Codegen/
+carriers/inventory/manifests, Scheduler/iface, Hello relink, intake;
+leases 0028-lane-*); B-fix (VecIntDivDenseSelect.hs pinned-9.14 parse
+fix, seed 928e9d8b/deff4438); startup-bootstrap (NEW
+NativeBootstrap.java + NativeBootstrapCheck.java; CLI/runIo wiring
+stays Main). Delivered-pending-intake: D-OffAddr byte consumer (2
+files, 18/18 structural, javac clean); safeIO v2 (NativeOpLease/
+SafeIoOps/MessageSafeIoComplete/SafeIoCheck 123/123 in-lane).
+Research (not writers): RO-narrowCAS, RO-threadcompact (contract
+texts only). Retained-for-fixes: stat/A/B/C/D/safeIO authors.
+Integrated: stat-fields a8821963 (31/31), ContinuationHaskellCheck
+3c18657a (27 EXPECTED==retained native SHA 23f5d25f), MinMaxExact
+lib 540c7356 (8064 summary). Carried: Root15/15 cf9b1976 unchanged;
+catalog 930/990 (+48 INTDIV); general64 transport hold explicit.
+Blocked: C .hs + committed FMA slice (60 vector min/max names
+ungrounded in pinned GHC; scalar-only min/max exist; grounding
+decision owed); INTDIV dense capture (producer route/scope);
+Hello stdout (needs safeIO intake + native startup + relink).
+Hello: SAFE read22/write20 bodies; next runnable = safeIO intake,
+--profile native startup run, relink past safe read/write.
