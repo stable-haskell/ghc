@@ -247,6 +247,11 @@ public final class SelfCheck {
         "loader: DeviceErrno is on the runtime allowlist",
         deviceErrno == null,
         String.valueOf(deviceErrno));
+    String strerrorOps = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.StrerrorOps")));
+    check(
+        "loader: StrerrorOps is on the runtime allowlist",
+        strerrorOps == null,
+        String.valueOf(strerrorOps));
   }
 
   private static boolean refused(String text) {

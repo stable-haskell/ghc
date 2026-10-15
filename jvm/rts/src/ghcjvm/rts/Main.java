@@ -6,6 +6,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -287,6 +288,16 @@ public final class Main {
           while (steps < 100000 && (more = s.stepCapability(0))) {
             steps++;
           }
+          // SAFE-foreign rootdrive: the step loop ends when no run-queue
+          // work remains, but the root may be BLOCKED on a live foreign
+          // lane whose completion re-enqueues it. Wait (drain + re-step)
+          // until the root is terminal; any other idle-nonterminal root
+          // still faults at mapping below.
+          while (steps < 100000 && !more && waitForeignRoot(s, f)) {
+            while (steps < 100000 && (more = s.stepCapability(0))) {
+              steps++;
+            }
+          }
           if (steps >= 100000 && more && !s.caps.get(0).runq.isEmpty()) {
             // 100000 successes executed with work still pending: breach without
             // executing step 100001 (SR1; frozen cap is exactly 100000).
@@ -333,6 +344,31 @@ public final class Main {
     } finally {
       s.unbindCarrier(0);
     }
+  }
+
+  /**
+   * One foreign-wait beat for a run-queue-idle root. Returns true when
+   * the root is BLOCKED on a live foreign lane (row-specific until a
+   * generic pending registry exists) after draining the owner inbox,
+   * so the caller re-steps; false otherwise. The wait ends when the
+   * lane completes (re-enqueue), faults (DONE via owner cleanup), or
+   * dies (DONE via owner cleanup): the lane worker is strictly
+   * bounded (one non-blocking libc call per task), which is the
+   * termination argument — no arbitrary timeout second-guesses a
+   * live call. Runs on the bound carrier; the drain is owner-legal.
+   */
+  private static boolean waitForeignRoot(Scheduler s, Fiber f) {
+    boolean waiting;
+    synchronized (RtsLock.LOCK) {
+      waiting =
+          f.state == FiberState.BLOCKED && f.blockedOn instanceof StrerrorOps.StrerrorLane;
+    }
+    if (!waiting) {
+      return false;
+    }
+    LockSupport.parkNanos(1_000_000L);
+    s.drainOwnerInbox(s.caps.get(0));
+    return true;
   }
 
   /** D2 snapshot: raw status + state + fault + uncaught evidence, pre-cleanup. */

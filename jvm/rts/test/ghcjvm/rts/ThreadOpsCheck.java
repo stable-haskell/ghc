@@ -62,6 +62,7 @@ public final class ThreadOpsCheck {
       case STM_RETRY -> new TVar(null, new ArrayList<>());
       case THROWTO_SENDER -> new ThrowToBlocker(s,
           new MessageThrowTo(f, f, new HsException(HsException.USER, "x"), true), null, false);
+      case SAFE_STRERROR -> StrerrorOps.LANE;
       case BOUND_PARK, STABLE_PTR -> new Object();
     };
   }
@@ -109,6 +110,7 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.TIMER, 5},
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
+      {WaitEdge.Kind.SAFE_STRERROR, 10},
     };
     for (Object[] row : rows) {
       WaitEdge.Kind kind = (WaitEdge.Kind) row[0];
@@ -130,6 +132,7 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.TIMER, 5},
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
+      {WaitEdge.Kind.SAFE_STRERROR, 10},
     };
     for (Object[] row : rows) {
       WaitEdge.Kind kind = (WaitEdge.Kind) row[0];

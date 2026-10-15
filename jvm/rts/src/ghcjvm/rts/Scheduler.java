@@ -792,6 +792,26 @@ public final class Scheduler implements Waker {
    * drain (FAULT in the Exception arm); Error propagates unrecorded.
    */
   void runOne(Capability c, Fiber f) {
+    String foreignFault = f.faultMessage();
+    if (foreignFault != null) {
+      // Owner-applied foreign-lane fault: the lane worker recorded the
+      // message as data and woke the fiber through the normal handoff;
+      // the owner applies the standard fault cleanup here. No other
+      // path dispatches a faulted fiber: dispatch-path faults return
+      // FAULT and go DONE in the arm below, and carrier-loop faults go
+      // DONE in the Exception arm.
+      System.err.println("ghc-jvm: fault: " + foreignFault);
+      exitStatus = Abi.EXIT_FAULT;
+      recordRootStatus(f, Abi.FAULT);
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        trace.add("fault " + f.id);
+      }
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+      return;
+    }
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
     int st;
     try {

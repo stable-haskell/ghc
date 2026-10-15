@@ -21,7 +21,8 @@ package ghcjvm.rts;
  * {@code what_next} over {@code why_blocked}); RUNNING and READY read
  * {@code 0}; BLOCKED classifies the fiber's {@link WaitEdge} kind ({@code
  * MVAR→1}, {@code BLACK_HOLE→2}, {@code NIO→3}, {@code TIMER→5}, {@code
- * STM_RETRY→6}, {@code THROWTO_SENDER→12}). {@code NIO} maps to read ({@code
+ * STM_RETRY→6}, {@code THROWTO_SENDER→12}, {@code SAFE_STRERROR→10}).
+ * {@code NIO} maps to read ({@code
  * 3}) because {@link NioWait#waitReadable} is the only NIO entry
  * (read-side); a write-side NIO wait must extend this mapping. {@code
  * BOUND_PARK} and {@code STABLE_PTR} have no pinned analogue and refuse
@@ -37,9 +38,9 @@ package ghcjvm.rts;
  * and torn-window fallback); missing both means no wait resource is
  * attached and reads {@code 0} (the settled not-blocked direction). A
  * non-edge token or an unknown resource type refuses loudly (protocol
- * tripwires, not quiet defaults). FFI {@code 10/11} has no producer yet
- * (ADR 0023 §6 records the decision); the arm lands with the first FFI
- * wait.
+ * tripwires, not quiet defaults). FFI {@code 10} is produced by the
+ * first FFI wait (SAFE strerror, ADR 0023 §6); {@code 11} still has no
+ * producer.
  *
  * <p>Known gap (ADR 0023 H4): MVar <em>read</em> vs take has no outside
  * signal, so read reports {@code 1} until the coordinator-owned additive
@@ -65,6 +66,8 @@ public final class ThreadOps {
   public static final int BLOCKED_ON_STM = 6;
   /** Pinned {@code BlockedOnMsgThrowTo}: throwTo sender wait. */
   public static final int BLOCKED_ON_MSG_THROWTO = 12;
+  /** Pinned {@code BlockedOnCCall}: SAFE foreign call in flight. */
+  public static final int BLOCKED_ON_C_CALL = 10;
   /** Finished cleanly ({@code PrimOps.cmm} row). */
   public static final int FINISHED = 16;
   /** Finished faulted ({@code PrimOps.cmm} row). */
@@ -103,7 +106,7 @@ public final class ThreadOps {
       throw new IllegalStateException(
           "ThreadOps.status: waitToken is not a WaitEdge");
     }
-    // Switch expression: a future ninth Kind fails compilation until mapped.
+    // Switch expression: a future tenth Kind fails compilation until mapped.
     return switch (edge.kind) {
       case MVAR -> BLOCKED_ON_MVAR;
       case BLACK_HOLE -> BLOCKED_ON_BLACK_HOLE;
@@ -111,6 +114,7 @@ public final class ThreadOps {
       case TIMER -> BLOCKED_ON_DELAY;
       case STM_RETRY -> BLOCKED_ON_STM;
       case THROWTO_SENDER -> BLOCKED_ON_MSG_THROWTO;
+      case SAFE_STRERROR -> BLOCKED_ON_C_CALL;
       case BOUND_PARK, STABLE_PTR -> throw new IllegalStateException(
           "ThreadOps.status: no pinned status for " + edge.kind);
     };
@@ -143,6 +147,9 @@ public final class ThreadOps {
     }
     if (b instanceof ThrowToBlocker) {
       return BLOCKED_ON_MSG_THROWTO;
+    }
+    if (b instanceof StrerrorOps.StrerrorLane) {
+      return BLOCKED_ON_C_CALL;
     }
     throw new IllegalStateException(
         "ThreadOps.status: unmapped blockedOn " + b.getClass().getName());

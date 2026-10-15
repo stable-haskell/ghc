@@ -384,6 +384,83 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void fdStrerror() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdStrerrorOk.jstg.json"), "ffi-strerror-ok-");
+    String manifest = manifestOf(jar, "FdStrerrorOk");
+    check(
+        "fd-strerror ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdStrerrorOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-strerror ok lowers to StrerrorOps.request",
+        blob.contains("ghcjvm/rts/StrerrorOps")
+            && blob.contains("request")
+            && blob.contains("(Lghcjvm/rts/Fiber;ILghcjvm/rts/Addr;J)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("FdStrerrorOk", "entry", 2, List.of("int32", "addr"), List.of("lifted"));
+    check("fd-strerror ok links", entry != null, "entry is null");
+
+    String base = Files.readString(posixFdFixture("FdStrerrorOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedStrerror(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation base_strerror_r",
+        "fd-strerror capi conv");
+    refuseMutatedStrerror(
+        mutate(base, "\"safety\":\"safe\"", "\"safety\":\"unsafe\"", "safety"),
+        "foreign operation base_strerror_r",
+        "fd-strerror unsafe safety");
+    refuseMutatedStrerror(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation base_strerror_r",
+        "fd-strerror non-function");
+    refuseMutatedStrerror(
+        mutate(base, "\"label\":\"base_strerror_r\"", "\"label\":\"base_strerror_rBogus\"", "label"),
+        "foreign operation base_strerror_rBogus",
+        "fd-strerror bogus label");
+    refuseMutatedStrerror(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation base_strerror_r",
+        "fd-strerror int64 result");
+    refuseMutatedStrerror(
+        mutate(
+            base,
+            ",{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}",
+            "",
+            "arity"),
+        "foreign operation base_strerror_r",
+        "fd-strerror missing token");
+    refuseMutatedStrerror(
+        mutate(base, "\"value\":\"512\"", "\"value\":\"511\"", "literal"),
+        "foreign operation base_strerror_r",
+        "fd-strerror 511 literal");
+    refuseMutatedStrerror(
+        mutate(
+            base,
+            "\"name\":\"err\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"int32\"]",
+            "\"name\":\"err\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"int64\"]",
+            "errno rep"),
+        "foreign operation base_strerror_r",
+        "fd-strerror int64 errno");
+  }
+
+  static void refuseMutatedStrerror(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "FdStrerrorOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("FdStrerrorOk", "entry", 2, List.of("int32", "addr"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   /** Runs every wired-row section. Returns the failure count. */
   public static int run() {
     FAILURES.clear();
@@ -406,6 +483,11 @@ public final class FFIAdmissionCheck {
       fdGetErrno();
     } catch (Exception e) {
       check("fd-errno section runs", false, String.valueOf(e));
+    }
+    try {
+      fdStrerror();
+    } catch (Exception e) {
+      check("fd-strerror section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

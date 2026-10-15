@@ -108,7 +108,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/IpeOps",
       "ghcjvm/rts/LocaleIconvOwner",
       "ghcjvm/rts/IconvOps",
-      "ghcjvm/rts/DeviceErrno");
+      "ghcjvm/rts/DeviceErrno",
+      "ghcjvm/rts/StrerrorOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

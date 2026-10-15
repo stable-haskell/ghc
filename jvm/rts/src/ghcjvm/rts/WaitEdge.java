@@ -18,7 +18,9 @@ public final class WaitEdge {
     /** Black-hole update wait (WE-9 / W1.7). */
     BLACK_HOLE,
     /** throwTo sender blocked until the target acknowledges (WE-9 / W1.6). */
-    THROWTO_SENDER
+    THROWTO_SENDER,
+    /** Row-specific SAFE strerror wait: rooted request on the strerror lane. */
+    SAFE_STRERROR
   }
 
   public enum EdgeClass {

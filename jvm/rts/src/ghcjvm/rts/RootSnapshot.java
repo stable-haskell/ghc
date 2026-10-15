@@ -99,7 +99,7 @@ public final class RootSnapshot {
   public enum ParkClass {
     /** {@code RUNNING}/{@code READY}: stacks are strong roots. */
     STRONG,
-    /** {@code BLOCKED} on a timer/nio park: stacks are strong roots. */
+    /** {@code BLOCKED} on a timer/nio/SAFE-foreign park: stacks are strong roots. */
     ALWAYS_LIVE,
     /** {@code BLOCKED} behind conditional wait edges. */
     CONDITIONAL,
@@ -730,6 +730,7 @@ public final class RootSnapshot {
       }
       boolean timerPark = f.blockedOn instanceof TimerService.Handle;
       boolean nioPark = f.blockedOn instanceof NioWait.Registration;
+      boolean strerrorPark = f.blockedOn instanceof StrerrorOps.StrerrorLane;
       WaitEdge.Kind tokenKind =
           f.waitToken instanceof WaitEdge e ? e.kind : null;
       if (timerPark || nioPark) {
@@ -740,7 +741,33 @@ public final class RootSnapshot {
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (tokenKind == WaitEdge.Kind.TIMER || tokenKind == WaitEdge.Kind.NIO) {
+      if (strerrorPark) {
+        // SAFE-foreign ingress: the caller's continuation stays a
+        // semantic root while native work is active (never CONDITIONAL
+        // on the private lane). Typed verification: the token must be
+        // this fiber's SAFE_STRERROR edge on this lane with a live
+        // request; anything else fails the snapshot, loudly.
+        if (tokenKind != WaitEdge.Kind.SAFE_STRERROR
+            || !(f.waitToken instanceof WaitEdge e)
+            || e.waiter != f
+            || e.resource != f.blockedOn) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " unpaired strerror park (blockedOn/waitToken disagree)");
+        }
+        StrerrorOps.StrerrorLane lane = (StrerrorOps.StrerrorLane) f.blockedOn;
+        boolean active;
+        synchronized (RtsLock.LOCK) {
+          active = StrerrorOps.hasWaiter(lane, f, e);
+        }
+        if (!active) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " strerror park without an active request");
+        }
+        return ParkClass.ALWAYS_LIVE;
+      }
+      if (tokenKind == WaitEdge.Kind.TIMER
+          || tokenKind == WaitEdge.Kind.NIO
+          || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
         throw new SnapshotFailedException(
             "fiber " + f.id + " unpaired ingress token (blockedOn/waitToken disagree)");
       }

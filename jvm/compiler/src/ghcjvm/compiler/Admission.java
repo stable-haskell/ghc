@@ -140,6 +140,16 @@ public final class Admission {
   static final String FD_ERRNO_LABEL = "__hscore_get_errno";
 
   /**
+   * HELLO-FFI fd row: the exact {@code foreign ccall safe static}
+   * function shape {@code base_strerror_r(int32, addr, word64-lit 512,
+   * void#) -> int32} from {@code GHC.Internal.Foreign.C.Error} (the
+   * fixed 512-byte alloca caller beneath the errno row). Lowers to
+   * the XSI strerror leg; every other conv/safety/target/label/
+   * arity/rep/literal stays refused.
+   */
+  static final String FD_STRERROR_LABEL = "base_strerror_r";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -633,7 +643,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || fdGetErrno(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || fdGetErrno(op) || fdStrerror(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1049,6 +1059,38 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall safe static}
+     * {@code base_strerror_r} with an INT32 errno, an ADDR buffer, the
+     * observed word64 literal 512, and the VOID token only, with an
+     * INT32 result. Any other label, conv, safety, target, function
+     * flag, arity, rep, or literal stays refused.
+     */
+    boolean fdStrerror(OpE op) {
+      Op o = op.op();
+      if (!FD_STRERROR_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      if (!(op.args().get(2) instanceof LitArg la)
+          || !"number".equals(la.lit().kind())
+          || !"word64".equals(la.lit().type())
+          || !"512".equals(la.lit().value())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

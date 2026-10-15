@@ -59,7 +59,7 @@ public final class RtsIfaceCheck {
           + "Stack.pushW(long)=void;Stack.reserve(int,int)=boolean;Stack.summary()=java.lang.String;"
           + "Stack.topInfo()=ghcjvm.rts.Info;"
           + "WaitEdge.EdgeClass.values=[RESOURCE_TO_WAITER, ADMIN_ONLY];"
-          + "WaitEdge.Kind.values=[STM_RETRY, TIMER, NIO, BOUND_PARK, STABLE_PTR, MVAR, BLACK_HOLE, THROWTO_SENDER];"
+          + "WaitEdge.Kind.values=[STM_RETRY, TIMER, NIO, BOUND_PARK, STABLE_PTR, MVAR, BLACK_HOLE, THROWTO_SENDER, SAFE_STRERROR];"
           + "WaitEdge.State.values=[BLOCKED, AWAKE, CANCELLED];"
           + "Waker.postToOwner(ghcjvm.rts.Fiber,ghcjvm.rts.Message)=void;";
 
@@ -379,8 +379,10 @@ public final class RtsIfaceCheck {
     check("waker: blockedIndef", inbox.get(4) instanceof MessageBlockedIndefinitely, "");
     check("waker: shutdown", inbox.get(5) instanceof MessageShutdown, "");
     check(
-        "WaitEdge.Kind BLACK_HOLE/THROWTO_SENDER",
-        WaitEdge.Kind.BLACK_HOLE != null && WaitEdge.Kind.THROWTO_SENDER != null,
+        "WaitEdge.Kind BLACK_HOLE/THROWTO_SENDER/SAFE_STRERROR",
+        WaitEdge.Kind.BLACK_HOLE != null
+            && WaitEdge.Kind.THROWTO_SENDER != null
+            && WaitEdge.Kind.SAFE_STRERROR != null,
         "");
     boolean mismatch = false;
     try {

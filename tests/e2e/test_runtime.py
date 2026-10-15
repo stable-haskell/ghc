@@ -45,7 +45,8 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # 297 + 3 + 13 + 1 = 314, measured.
 # HELLO-FFI iconv open/close rows: + 1 (IconvOps allowlist positive).
 # HELLO-FFI fd errno row: + 1 (DeviceErrno allowlist positive).
-EXPECTED_CHECKS = 316
+# HELLO-FFI fd strerror row: + 1 (StrerrorOps allowlist positive).
+EXPECTED_CHECKS = 317
 
 
 def java() -> str:

@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.util.ArrayDeque;
+import java.util.NoSuchElementException;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+
+/**
+ * FFI-A {@code base_strerror_r} leg (Goal 0028): the exact Hello row
+ * {@code (int32, addr, word64-lit, void#) -> int32} over the real libc
+ * XSI {@code strerror_r} through the pinned JDK Foreign Function &amp;
+ * Memory API (INV-FFI-001): no JNI, no {@code Unsafe}, no private APIs.
+ *
+ * <p>Semantics replicate the pinned GHC shim
+ * ({@code libraries/ghc-internal/cbits/strerror.c}, which selects
+ * POSIX/XSI via {@code _POSIX_C_SOURCE 200112L}): the libc call runs
+ * against the caller's span; on {@code ERANGE} the leg writes
+ * {@code '.'} at {@code buflen-4/-3/-2} and returns 0; every other
+ * return (0, {@code EINVAL}) passes through with libc's bytes
+ * untouched. Ground truth for the replication is the native-oracle
+ * probe ({@code /tmp/shimprobe-20261015}): normal
+ * {@code "No such file or directory"}, ERANGE-8
+ * {@code "No s..."} with {@code '.'} at 4/5/6 and NUL at 7, invalid
+ * errnum {@code rc=22} with {@code "Unknown error: N"}. The leg writes
+ * nothing except the libc call's own bytes plus the three shim dots;
+ * the trailing NUL rides from the same underlying XSI call, so output
+ * is byte-identical to the shim by construction.
+ *
+ * <p>Binding discipline follows {@link NativeMath}: frozen absolute
+ * libc candidates, one-way idempotent selection, fail-closed. Two
+ * bind-time self-checks run against a private scratch span before any
+ * session can use the handle: (a) a normal call must return 0 with a
+ * NUL-terminated message (this also discriminates the XSI variant: a
+ * GNU {@code char*} return reads back nonzero); (b) a tiny-span call
+ * must return {@link #ERANGE}, pinning the value empirically on every
+ * platform instead of trusting a compiled-in constant. Either check
+ * failing refuses the binding loudly.
+ *
+ * <p>Call contract: {@code buf} must be a NATIVE {@link Addr} with an
+ * open owner over writable, non-lifted storage (read-only segments
+ * and lifted-intersecting spans refuse before any native call, as in
+ * {@code PosixFdOps.storageSlice}); {@code buflen} must satisfy
+ * {@code 4 <= buflen <= size - offset} (below 4 the C shim is
+ * undefined — a negative index write — so the leg refuses rather
+ * than replicate UB; the observed Hello row always passes literal
+ * 512). All validation precedes binding: refusal paths perform no
+ * native activity. The call itself performs no I/O and never blocks
+ * on a wait, with errno untouched (XSI returns errors; it never sets
+ * errno).
+ *
+ * <p>SAFE path: generated code never calls {@link #strerror} directly.
+ * It calls {@link #request}, which validates, enqueues one rooted
+ * request on the private lane, and parks the fiber, releasing the
+ * capability per ADR 0005 ('safe releases'). The lane worker binds on
+ * first use and runs the validated leg off the capability; completion
+ * hands the single INT32 answer back through the scheduler. There is
+ * no synchronous fast path. {@link #strerror} stays as the worker
+ * leg and the directly tested contract.
+ */
+public final class StrerrorOps {
+  private StrerrorOps() {}
+
+  /** Range error; the bind-time ERANGE check verifies this value on every platform. */
+  static final int ERANGE = 34;
+
+  /**
+   * Frozen (library, symbols) pairs. FFM {@code dlsym} does not apply C
+   * source {@code _POSIX} macros, so glibc libraries offer ONLY
+   * {@code __xpg_strerror_r} (glibc {@code string.h} redirects POSIX
+   * {@code strerror_r} there): a failed {@code __xpg} validation must
+   * never fall through to a bare {@code strerror_r} resolved through
+   * the {@code int}-return descriptor, which on glibc may be the GNU
+   * {@code char*} variant. The bare {@code strerror_r} symbol appears
+   * only on the Darwin row, where the XSI profile is established. Every
+   * pair still runs the full self-check before acceptance.
+   */
+  static final String[][] LIBRARY_SYMBOL_PAIRS = {
+    {"/usr/lib/libSystem.B.dylib", "__xpg_strerror_r", "strerror_r"},
+    {"/lib/x86_64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
+    {"/usr/lib/x86_64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
+    {"/lib/aarch64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
+    {"/usr/lib/aarch64-linux-gnu/libc.so.6", "__xpg_strerror_r"},
+    {"/lib64/libc.so.6", "__xpg_strerror_r"},
+  };
+
+  private static final Object BIND_LOCK = new Object();
+  private static volatile MethodHandle BOUND = null;
+  private static volatile String BOUND_LIBRARY = null;
+
+  static String boundLibrary() {
+    String bound = BOUND_LIBRARY;
+    if (bound == null) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps boundLibrary requires a bound strerror_r");
+    }
+    return bound;
+  }
+
+  static void requireNativeAccess() {
+    if (!StrerrorOps.class.getModule().isNativeAccessEnabled()) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps requires JVM native access for this module"
+              + " (--enable-native-access=ALL-UNNAMED)");
+    }
+  }
+
+  private static MethodHandle handle() {
+    MethodHandle h = BOUND;
+    if (h != null) {
+      return h;
+    }
+    synchronized (BIND_LOCK) {
+      h = BOUND;
+      if (h == null) {
+        requireNativeAccess();
+        h = bind();
+        BOUND = h;
+      }
+      return h;
+    }
+  }
+
+  private static volatile String BOUND_SYMBOL = null;
+
+  static String boundSymbol() {
+    String bound = BOUND_SYMBOL;
+    if (bound == null) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps boundSymbol requires a bound strerror_r");
+    }
+    return bound;
+  }
+
+  // The two restricted calls below (explicit library load + downcall
+  // link) are the entire native surface of this seam; the suppression
+  // is scoped to this method only, and the JVM still requires
+  // --enable-native-access at run time.
+  @SuppressWarnings("restricted")
+  private static MethodHandle bind() {
+    Linker linker = Linker.nativeLinker();
+    FunctionDescriptor desc =
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG);
+    for (String[] row : LIBRARY_SYMBOL_PAIRS) {
+      String candidate = row[0];
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      for (int i = 1; i < row.length; i++) {
+        String symbol = row[i];
+        MethodHandle h;
+        try {
+          h = linker.downcallHandle(lookup.findOrThrow(symbol), desc);
+        } catch (NoSuchElementException | IllegalArgumentException e) {
+          continue;
+        }
+        try {
+          selfCheck(h);
+        } catch (IllegalStateException e) {
+          continue;
+        }
+        BOUND_LIBRARY = candidate;
+        BOUND_SYMBOL = symbol;
+        return h;
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: StrerrorOps selection failed: no frozen libc pair provides a checked XSI strerror_r");
+  }
+
+  private static void selfCheck(MethodHandle h) {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment probe = arena.allocate(512, 1);
+      probe.fill((byte) 0xA5);
+      int rc = (int) h.invokeExact(2, probe, 512L);
+      boolean nul = false;
+      for (long i = 0; i < 512L; i++) {
+        if (probe.get(ValueLayout.JAVA_BYTE, i) == 0) {
+          nul = true;
+          break;
+        }
+      }
+      if (rc != 0 || !nul) {
+        throw new IllegalStateException(
+            "REFUSED: StrerrorOps variant check: strerror_r(ENOENT, 512) returned "
+                + rc
+                + " nul="
+                + nul
+                + " (not XSI)");
+      }
+      MemorySegment tiny = arena.allocate(8, 1);
+      int tinyRc = (int) h.invokeExact(2, tiny, 8L);
+      if (tinyRc != ERANGE) {
+        throw new IllegalStateException(
+            "REFUSED: StrerrorOps ERANGE check: strerror_r(ENOENT, 8) returned "
+                + tinyRc
+                + ", want "
+                + ERANGE);
+      }
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new IllegalStateException("REFUSED: StrerrorOps self-check failed: " + t, t);
+    }
+  }
+
+  /**
+   * {@code int base_strerror_r(int errnum, char *buf, size_t buflen)}:
+   * the libc XSI call plus the exact shim ellipsis rule.
+   *
+   * @param errnum platform errno value
+   * @param buf NATIVE {@link Addr} of the caller span (base + offset)
+   * @param buflen usable length; must satisfy {@code 4 <= buflen <= size - offset}
+   * @return 0 (or 0 after the ellipsis rule), or the libc error ({@code EINVAL})
+   */
+  public static int strerror(int errnum, Addr buf, long buflen) {
+    Validated v = validated(buf, buflen);
+    int rc = invoke(handle(), errnum, v.slice(), buflen);
+    return applyShim(rc, v.slice(), buflen);
+  }
+
+  /** A validated caller span: the root segment, offset, and writable slice. */
+  private record Validated(NativeSegment seg, long offset, MemorySegment slice) {}
+
+  /**
+   * Shared validation for the direct leg and the fiber request path.
+   * Refusals precede binding and any native activity, so the fiber
+   * path calls this before parking and never parks on a caller error.
+   */
+  private static Validated validated(Addr buf, long buflen) {
+    if (buf == null) {
+      throw new IllegalStateException("REFUSED: StrerrorOps strerror with null Addr");
+    }
+    if (buf.profile != Addr.Profile.NATIVE) {
+      throw new IllegalStateException("REFUSED: StrerrorOps strerror address is not a NATIVE Addr");
+    }
+    if (!(buf.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: StrerrorOps strerror owner closed or missing");
+    }
+    long offset = buf.token;
+    long size = seg.byteSize();
+    if (offset < 0L
+        || Long.compareUnsigned(offset, size) > 0
+        || buflen < 4L
+        || Long.compareUnsigned(buflen, size - offset) > 0) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerror span "
+              + Long.toUnsignedString(offset)
+              + "+"
+              + Long.toUnsignedString(buflen)
+              + " over segment of "
+              + size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerror on read-only native storage");
+    }
+    buf.refuseIfLiftedIntersect("StrerrorOps strerror", offset, buflen);
+    return new Validated(seg, offset, seg.segment().asSlice(offset, buflen));
+  }
+
+  /** One XSI downcall against an already-validated slice. */
+  private static int invoke(MethodHandle h, int errnum, MemorySegment slice, long buflen) {
+    try {
+      return (int) h.invokeExact(errnum, slice, buflen);
+    } catch (Throwable t) {
+      throw new IllegalStateException("StrerrorOps downcall failed: strerror_r: " + t, t);
+    }
+  }
+
+  /** The exact shim ellipsis rule on the libc return. */
+  private static int applyShim(int rc, MemorySegment slice, long buflen) {
+    if (rc == ERANGE) {
+      slice.set(ValueLayout.JAVA_BYTE, buflen - 4, (byte) '.');
+      slice.set(ValueLayout.JAVA_BYTE, buflen - 3, (byte) '.');
+      slice.set(ValueLayout.JAVA_BYTE, buflen - 2, (byte) '.');
+      return 0;
+    }
+    return rc;
+  }
+
+  // ---------------------------------------------------------------
+  // SAFE row: rooted request/completion through the scheduler.
+  // ---------------------------------------------------------------
+
+  /**
+   * Fiber entry for the captured SAFE row. Validates first (a caller
+   * error throws before any wait state exists), then enqueues one
+   * rooted request on the private strerror lane and parks the fiber
+   * on it, releasing the capability per ADR 0005 ('safe releases').
+   * The lane worker binds on first use and runs the call off the
+   * capability; completion writes the INT32 answer to {@code f.w[0]}
+   * and wakes the fiber through {@link MessageHandOffComplete}, and
+   * the {@code ContinueResume} return point delivers it. Always
+   * returns {@link Abi#BLOCK}: there is no synchronous fast path.
+   *
+   * <p>Rooting: the request holds the {@link NativeSegment} root from
+   * enqueue until completion, so the caller span stays alive across
+   * the hop; nothing else crosses (scalar errnum/offset/buflen only).
+   * Cancel is {@link Interruptibility#DEFERRED_TO_CALL_RETURN}: an
+   * in-flight native call is never unlinked, and a request that
+   * already completed reports {@link CancelResult#LOST} so the value
+   * delivers first.
+   *
+   * @return {@link Abi#BLOCK} with the fiber parked off the run queue
+   */
+  public static int request(Fiber f, int errnum, Addr buf, long buflen) {
+    Validated v = validated(buf, buflen);
+    if (Thread.currentThread() == LANE.worker) {
+      throw new IllegalStateException("REFUSED: StrerrorOps request from the strerror worker");
+    }
+    StrerrorTask task = new StrerrorTask(f, errnum, v.seg(), v.offset(), buflen);
+    synchronized (RtsLock.LOCK) {
+      LANE.submitTask(task);
+      WaitEdge edge =
+          new WaitEdge(
+              WaitEdge.Kind.SAFE_STRERROR,
+              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+              LANE,
+              f,
+              LANE.nextEdge.getAndIncrement());
+      LANE.linkingTask = task;
+      try {
+        Fiber.park(f, LANE, edge);
+      } finally {
+        LANE.linkingTask = null;
+      }
+      if (f.state != FiberState.BLOCKED) {
+        throw new IllegalStateException("park must BLOCK without wakeCredits");
+      }
+      if (f.scheduler != null) {
+        f.scheduler.block(f);
+      }
+      return Abi.BLOCK;
+    }
+  }
+
+  /** The private strerror lane: one FIFO, one daemon worker, the waiter set. */
+  static final StrerrorLane LANE = new StrerrorLane("device-strerror", true);
+
+  /**
+   * Row-specific lane and {@link Blocker}. Mirrors the {@link FdReadySafe}
+   * lane shape (FIFO, daemon worker, dead-lane loud failure, post-enqueue
+   * recheck) but completes through the scheduler: no carrier parking, no
+   * continuation held here — the parked fiber's return point is the only
+   * continuation. Package-visible for deterministic tests.
+   */
+  static final class StrerrorLane implements Blocker {
+    /** Lock-free FIFO of pending requests for this lane. */
+    final ConcurrentLinkedQueue<StrerrorTask> queue = new ConcurrentLinkedQueue<>();
+
+    /** The lane's daemon worker, never interrupted, owning its FFM calls. */
+    final Thread worker;
+
+    /** The dequeued task whose completion is not yet posted, if any. */
+    volatile StrerrorTask current;
+
+    /** Non-null once the lane is dead; read by every submitter. */
+    volatile Throwable death;
+
+    /** In-flight waiters, linked at park, removed at completion/fault. Guard: RtsLock. */
+    final ArrayDeque<Waiter> waiters = new ArrayDeque<>();
+
+    /** Task being linked by the current park; read by {@link #link}. Guard: RtsLock. */
+    StrerrorTask linkingTask;
+
+    final AtomicLong nextEdge = new AtomicLong();
+
+    StrerrorLane(String name, boolean startWorker) {
+      if (!startWorker) {
+        Thread w = new Thread(() -> {
+          while (true) {
+            LockSupport.park();
+          }
+        }, name);
+        w.setDaemon(true);
+        w.setUncaughtExceptionHandler((t, e) -> workerDied(e));
+        w.start();
+        worker = w;
+        return;
+      }
+      Thread w = new Thread(this::loop, name);
+      w.setDaemon(true);
+      w.setUncaughtExceptionHandler((t, e) -> workerDied(e));
+      w.start();
+      worker = w;
+    }
+
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.DEFERRED_TO_CALL_RETURN;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {
+      waiters.addLast(new Waiter(linkingTask, fiber, edge));
+    }
+
+    /**
+     * Deferred cancel: an in-flight request is never unlinked (the
+     * native call cannot be recalled), so a linked waiter reports
+     * {@link CancelResult#NOT_INTERRUPTIBLE} and the delivery retries
+     * after completion. A fiber with no linked waiter already
+     * completed and reports {@link CancelResult#LOST}, so the handed
+     * value delivers first. Removal happens only at worker
+     * completion/fault, never here.
+     */
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      synchronized (RtsLock.LOCK) {
+        for (Waiter w : waiters) {
+          if (w.fiber == fiber && w.edge == token) {
+            return CancelResult.NOT_INTERRUPTIBLE;
+          }
+        }
+        return CancelResult.LOST;
+      }
+    }
+
+    /**
+     * Mark the lane dead and fault every outstanding fiber loudly.
+     * Runs as the worker's uncaught handler when the thread dies
+     * outside its task try block. Later callers fail at submit.
+     */
+    void workerDied(Throwable cause) {
+      death = cause;
+      StrerrorTask c = current;
+      if (c != null) {
+        failTask(c, cause);
+      }
+      StrerrorTask q;
+      while ((q = queue.poll()) != null) {
+        failTask(q, cause);
+      }
+    }
+
+    /** Fault one task's fiber; the waiter is removed, never completed. */
+    void failTask(StrerrorTask t, Throwable cause) {
+      faultTask(this, t, "strerror worker died: " + cause);
+    }
+
+    /** Post-enqueue recheck closing the submit-vs-death window. */
+    void recheckAfterEnqueue(StrerrorTask t) {
+      if (death != null || !worker.isAlive()) {
+        if (queue.remove(t)) {
+          throw new IllegalStateException("strerror worker died");
+        }
+      }
+    }
+
+    /** Enqueue a task without waiting. */
+    void submitTask(StrerrorTask t) {
+      submitTask(t, null);
+    }
+
+    /**
+     * Enqueue a task without waiting. The hook, when non-null, runs on
+     * the submitter between the pre-check and the enqueue; tests use it
+     * to inject a death and force the window deterministically.
+     */
+    void submitTask(StrerrorTask t, Runnable betweenCheckAndEnqueue) {
+      if (death != null || !worker.isAlive()) {
+        throw new IllegalStateException("strerror worker died");
+      }
+      if (betweenCheckAndEnqueue != null) {
+        betweenCheckAndEnqueue.run();
+      }
+      queue.add(t);
+      LockSupport.unpark(worker);
+      recheckAfterEnqueue(t);
+    }
+
+    /** The worker loop: bind on first use, run one call, post completion. */
+    void loop() {
+      while (true) {
+        StrerrorTask t = queue.poll();
+        if (t == null) {
+          LockSupport.park();
+          continue;
+        }
+        current = t;
+        try {
+          int rc = invoke(handle(), t.errnum, t.slice(), t.buflen);
+          complete(t, applyShim(rc, t.slice(), t.buflen));
+        } catch (Throwable th) {
+          faultTask(this, t, "strerror worker: " + th);
+        } finally {
+          current = null;
+        }
+      }
+    }
+
+    /**
+     * Foreign completion: write the INT32 answer to {@code w[0]} under
+     * the lock, remove the waiter, and post with the link-time token.
+     * Owner applyWake clears blockedOn and unlinks.
+     */
+    private void complete(StrerrorTask t, int rc) {
+      Waiter waiter;
+      synchronized (RtsLock.LOCK) {
+        waiter = null;
+        for (var it = waiters.iterator(); it.hasNext(); ) {
+          Waiter w = it.next();
+          if (w.task == t) {
+            it.remove();
+            waiter = w;
+            break;
+          }
+        }
+        if (waiter == null) {
+          // Already failed: the fault path owns this task; a stale
+          // completion must neither fault again nor complete. Drop.
+          return;
+        }
+        Fiber fiber = waiter.fiber;
+        fiber.w[0] = rc;
+        if (fiber.scheduler != null) {
+          // Null handoff slot: the answer is the word in w[0], not r[0].
+          fiber.scheduler.postToOwner(
+              fiber, new MessageHandOffComplete(fiber, waiter.edge, null));
+        } else {
+          fiber.blockedOn = null;
+          fiber.waitToken = null;
+          if (fiber.state == FiberState.BLOCKED) {
+            fiber.state = FiberState.READY;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Owner-applied fault for a task the lane cannot complete (worker
+   * death or a task fault such as bind failure). Removes the waiter
+   * and records the fault message as pure data; the normal handoff
+   * then wakes the fiber, and the owner's {@code runOne} pre-dispatch
+   * check applies the standard fault cleanup (blackhole revert,
+   * throwTo acks, root status, exit status). The worker never
+   * transitions the fiber itself. A task with no active waiter is
+   * stale (already completed) and is dropped, never faulted. With no
+   * scheduler (tests only) the transition is direct, loud on stderr.
+   */
+  private static void faultTask(StrerrorLane lane, StrerrorTask t, String message) {
+    Fiber fiber = t.fiber;
+    WaitEdge edge = null;
+    synchronized (RtsLock.LOCK) {
+      for (var it = lane.waiters.iterator(); it.hasNext(); ) {
+        Waiter w = it.next();
+        if (w.task == t) {
+          it.remove();
+          edge = w.edge;
+          break;
+        }
+      }
+      if (edge == null) {
+        return;
+      }
+      fiber.fault(message);
+      if (fiber.scheduler != null) {
+        fiber.scheduler.postToOwner(fiber, new MessageHandOffComplete(fiber, edge, null));
+      } else {
+        System.err.println("ghc-jvm: fault: " + message);
+        fiber.blockedOn = null;
+        fiber.waitToken = null;
+        if (fiber.state == FiberState.BLOCKED) {
+          fiber.state = FiberState.DONE;
+        }
+      }
+    }
+  }
+
+  /** Typed active-request check for the snapshot park classifier. Guard: RtsLock. */
+  static boolean hasWaiter(StrerrorLane lane, Fiber fiber, WaitEdge edge) {
+    for (Waiter w : lane.waiters) {
+      if (w.fiber == fiber && w.edge == edge) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** One rooted call: the segment root keeps the span alive across the hop. */
+  static final class StrerrorTask {
+    final Fiber fiber;
+    final int errnum;
+    final NativeSegment seg;
+    final long offset;
+    final long buflen;
+
+    StrerrorTask(Fiber fiber, int errnum, NativeSegment seg, long offset, long buflen) {
+      this.fiber = fiber;
+      this.errnum = errnum;
+      this.seg = seg;
+      this.offset = offset;
+      this.buflen = buflen;
+    }
+
+    MemorySegment slice() {
+      return seg.segment().asSlice(offset, buflen);
+    }
+  }
+
+  /** Guard: RtsLock. Package-visible for the no-leak assertion. */
+  record Waiter(StrerrorTask task, Fiber fiber, WaitEdge edge) {}
+}

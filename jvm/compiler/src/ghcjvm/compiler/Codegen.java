@@ -120,6 +120,9 @@ final class Codegen {
   static final MethodTypeDesc MT_ICONVOPS_CLOSE = MethodTypeDesc.of(CD_int, CD_long);
   static final ClassDesc CD_DEVICE_ERRNO = ClassDesc.of("ghcjvm.rts.DeviceErrno");
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
+  static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
+  static final MethodTypeDesc MT_STRERROROPS_REQUEST =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_int, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3887,6 +3890,8 @@ final class Codegen {
       emitIconvClose(op, k, m);
     } else if (Admission.FD_ERRNO_LABEL.equals(label)) {
       emitFdGetErrno(op, k, m);
+    } else if (Admission.FD_STRERROR_LABEL.equals(label)) {
+      emitFdStrerror(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -4050,6 +4055,83 @@ final class Codegen {
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code base_strerror_r(int32, addr,
+   * word64-lit 512, void#)} shape into the row-specific SAFE
+   * request/completion path, mirroring the blocking MVar emitters.
+   * The INT32 errno rides a long lane and narrows with {@code l2i},
+   * which is exact here (admission pinned INT32, so the lane holds a
+   * widened 32-bit value — no AR-7 truncation); the buffer is a
+   * checked ADDR lane; the 512 literal flows through the long lane.
+   * Admission has already refused every other shape; the guards below
+   * stay as backstops. The fiber parks with a {@code ContinueResume}
+   * return point and {@code StrerrorOps.request} always returns
+   * BLOCK; the single INT32 answer arrives in {@code w[0]} after the
+   * capability is released and the lane worker completes. There is no
+   * synchronous fast path.
+   */
+  private void emitFdStrerror(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_STRERROR_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!(op.args().get(2) instanceof LitArg la)
+        || !"number".equals(la.lit().kind())
+        || !"word64".equals(la.lit().type())
+        || !"512".equals(la.lit().value())) {
+      throw new Failure(label + " buflen is not the word64 literal 512");
+    }
+    Val err = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val buflen = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (err.ref() || !buf.ref() || buflen.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 192);
+    boolean nonTail = !(k instanceof Tail);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    // f.next = ContinueResume.frame()
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.aload(1);
+    load(err, cb);
+    cb.l2i();
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(buflen, cb);
+    cb.invokestatic(CD_STRERROROPS, "request", MT_STRERROROPS_REQUEST);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(cont);
+    cb.pop(); // CONTINUE (unreachable: request always BLOCKs; kept for shape)
+    if (nonTail) {
+      // Results already in fiber registers (w[0]). Enter return frame.
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    // Tail: deliver the INT32 answer from w[0] into caller registers.
+    Local result = m.alloc(false);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.laload();
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }
