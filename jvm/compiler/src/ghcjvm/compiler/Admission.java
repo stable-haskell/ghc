@@ -594,7 +594,25 @@ public final class Admission {
           }
           refs.add(exprLiteralKey(doc.unit(), doc.module(), l.bytes()));
         }
-        case "rubbish" -> needFeature("rubbish", "literal rubbish is not supported");
+        case "rubbish" -> {
+          // Narrow supported row: rubbish is dead by construction (GHC
+          // plants it only where the value is never inspected), so a
+          // single word-lane rubbish lowers to the lane zero. Exactly
+          // one rep of int/word width is admitted; lifted, unlifted,
+          // and any other shape stay refused through the unchanged
+          // feature gate (same message, same path).
+          List<Rep> reps = l.rubbishReps();
+          boolean wordLane =
+              reps != null
+                  && reps.size() == 1
+                  && switch (reps.get(0).kind()) {
+                    case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+                    default -> false;
+                  };
+          if (!wordLane) {
+            needFeature("rubbish", "literal rubbish is not supported");
+          }
+        }
         case "label" -> {
           // ADR 0015 v5: the two no-libdw finalizer function labels admit as
           // ADDR-valued literals (expression and static positions alike).

@@ -4778,6 +4778,23 @@ final class Codegen {
       case "char" -> new Val(null, Long.parseLong(l.value()));
       case "float" -> new Val(null, Long.parseLong(l.bits(), 16));
       case "double" -> new Val(null, Long.parseUnsignedLong(l.bits(), 16));
+      // Backstop mirror of the admission row: only single word-lane
+      // rubbish reaches lowering, as the lane zero (dead by
+      // construction; GHC never inspects the value).
+      case "rubbish" -> {
+        List<Rep> reps = l.rubbishReps();
+        boolean wordLane =
+            reps != null
+                && reps.size() == 1
+                && switch (reps.get(0).kind()) {
+                  case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+                  default -> false;
+                };
+        if (!wordLane) {
+          throw new Failure("literal rubbish " + reps);
+        }
+        yield new Val(null, 0L);
+      }
       default -> throw new Failure("literal " + l.kind());
     };
   }
