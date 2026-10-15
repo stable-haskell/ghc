@@ -493,7 +493,7 @@ public final class NarrowByteArrayCasCheck {
       check("migrate-" + tag + "-shape",
           array.length() == 5 && array.capacity() == 5 && array.readInt8(4) == 0x44);
     }
-    // Shrink-pin-grow reuses the envelope padding; tail lanes keep working.
+    // Shrink-pin-grow reallocates a new envelope+view and copies; tail lanes keep working.
     ByteArray grown = fresh(true, 8);
     grown.shrink(5);
     grown.pin();
@@ -506,6 +506,52 @@ public final class NarrowByteArrayCasCheck {
     check("migrate-reuse-16-tail",
         NarrowByteArrayCasOps.casInt16(grown, 2, 0x6655, 0x1234) == (short) 0x6655);
     check("migrate-reuse-shape", grown.length() == 6 && grown.capacity() == 8);
+  }
+
+  private static void contentsSpanNarrow() {
+    // Contents borrows the exact logical view, never the padded CAS envelope.
+    for (int cap : new int[] {1, 2, 5}) {
+      ByteArray array = fresh(true, cap);
+      array.writeInt8(0, (byte) 0x5A);
+      array.writeInt8(cap - 1, (byte) 0xA5);
+      Addr addr = ByteArrayOps.mutableByteArrayContents(array);
+      NativeSegment owner = (NativeSegment) addr.owner;
+      check("contents-span-" + cap, owner.byteSize() == cap);
+      check("contents-span-" + cap + "-last",
+          addr.readInt8Off(cap - 1) == (byte) 0xA5 && array.readInt8(cap - 1) == (byte) 0xA5);
+      final int atCap = cap;
+      refuses("contents-span-" + cap + "-at-cap",
+          () -> addr.readInt8Off(atCap), IndexOutOfBoundsException.class);
+      int padProbe = cap == 5 ? 7 : 3;
+      final int probe = padProbe;
+      refuses("contents-span-" + cap + "-pad",
+          () -> addr.readInt8Off(probe), IndexOutOfBoundsException.class);
+      refuses("contents-span-" + cap + "-write-pad",
+          () -> addr.writeInt8Off(probe, (byte) 1), IndexOutOfBoundsException.class);
+      if (cap == 5) {
+        array.shrink(2);
+        Addr shrunk = ByteArrayOps.mutableByteArrayContents(array);
+        check("contents-span-5-shrunk-owner",
+            shrunk.owner == addr.owner && ((NativeSegment) shrunk.owner).byteSize() == 5);
+        refuses("contents-span-5-shrunk-pad",
+            () -> shrunk.readInt8Off(5), IndexOutOfBoundsException.class);
+      }
+    }
+    // Pin transition keeps the exact span: shrink-pin-contents is view-sized.
+    ByteArray pinned = fresh(true, 8);
+    pinned.shrink(2);
+    pinned.pin();
+    Addr pinAddr = ByteArrayOps.mutableByteArrayContents(pinned);
+    check("contents-span-pin2", ((NativeSegment) pinAddr.owner).byteSize() == 2);
+    refuses("contents-span-pin2-pad",
+        () -> pinAddr.readInt8Off(2), IndexOutOfBoundsException.class);
+    ByteArray pinned5 = fresh(true, 8);
+    pinned5.shrink(5);
+    pinned5.pin();
+    Addr pin5 = ByteArrayOps.mutableByteArrayContents(pinned5);
+    check("contents-span-pin5", ((NativeSegment) pin5.owner).byteSize() == 5);
+    refuses("contents-span-pin5-pad",
+        () -> pin5.readInt8Off(5), IndexOutOfBoundsException.class);
   }
 
   private static void detachedOwner() {
@@ -536,6 +582,51 @@ public final class NarrowByteArrayCasCheck {
     before.writeInt8Off(4, (byte) 0x44);
     check("detached-unpin-diverged",
         before.readInt8Off(4) == 0x44 && pun.readInt8(4) == 0x43);
+    // Hidden-padding growth still detaches (prior 4->8 missed 1->2, 5->6).
+    ByteArray one = fresh(true, 8);
+    one.shrink(1);
+    Addr oldOne = ByteArrayOps.mutableByteArrayContents(one);
+    check("detached-1-old-span", ((NativeSegment) oldOne.owner).byteSize() == 1);
+    refuses("detached-1-old-pad",
+        () -> oldOne.readInt8Off(1), IndexOutOfBoundsException.class);
+    oldOne.writeInt8Off(0, (byte) 0x51);
+    check("detached-1-same", one.resize(2) == one);
+    Addr curOne = ByteArrayOps.mutableByteArrayContents(one);
+    check("detached-1-new-owner", curOne.owner != oldOne.owner);
+    check("detached-1-new-span", ((NativeSegment) curOne.owner).byteSize() == 2);
+    check("detached-1-prefix", one.readInt8(0) == 0x51);
+    refuses("detached-1-old-still-1",
+        () -> oldOne.readInt8Off(1), IndexOutOfBoundsException.class);
+    refuses("detached-1-new-pad",
+        () -> curOne.readInt8Off(2), IndexOutOfBoundsException.class);
+    curOne.writeInt8Off(0, (byte) 0x52);
+    oldOne.writeInt8Off(0, (byte) 0x53);
+    check("detached-1-diverged",
+        oldOne.readInt8Off(0) == 0x53 && one.readInt8(0) == 0x52);
+    check("detached-1-cas",
+        NarrowByteArrayCasOps.casInt8(one, 0, 0x52, 0x54) == 0x52
+            && oldOne.readInt8Off(0) == 0x53);
+    ByteArray five = fresh(true, 8);
+    five.shrink(5);
+    five.pin();
+    Addr oldFive = ByteArrayOps.mutableByteArrayContents(five);
+    check("detached-5-old-span", ((NativeSegment) oldFive.owner).byteSize() == 5);
+    refuses("detached-5-old-pad",
+        () -> oldFive.readInt8Off(5), IndexOutOfBoundsException.class);
+    oldFive.writeInt8Off(4, (byte) 0x61);
+    check("detached-5-same", five.resize(6) == five);
+    Addr curFive = ByteArrayOps.mutableByteArrayContents(five);
+    check("detached-5-new-owner", curFive.owner != oldFive.owner);
+    check("detached-5-new-span", ((NativeSegment) curFive.owner).byteSize() == 6);
+    check("detached-5-prefix", five.readInt8(4) == 0x61);
+    refuses("detached-5-old-still-5",
+        () -> oldFive.readInt8Off(5), IndexOutOfBoundsException.class);
+    refuses("detached-5-new-pad",
+        () -> curFive.readInt8Off(6), IndexOutOfBoundsException.class);
+    curFive.writeInt8Off(4, (byte) 0x62);
+    oldFive.writeInt8Off(4, (byte) 0x63);
+    check("detached-5-diverged",
+        oldFive.readInt8Off(4) == 0x63 && five.readInt8(4) == 0x62);
   }
 
   private static void tailLitmus() throws InterruptedException {
@@ -618,6 +709,7 @@ public final class NarrowByteArrayCasCheck {
     overrunRefusal();
     neighborTail();
     pinMigration();
+    contentsSpanNarrow();
     detachedOwner();
     tailLitmus();
     System.out.println("narrowbacas-checks " + checks);

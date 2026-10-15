@@ -113,8 +113,9 @@ public final class ByteArray {
     MemorySegment atomicEnvelope;
     /**
      * Storage-only leaf reference (ADR 0019), not a guest ByteArray/closure
-     * edge. The owner belongs to this exact nativeEnvelope allocation, never a
-     * duplicate returned by pin(). Replacing/dropping the view clears it.
+     * edge. The owner belongs to this exact nativeView allocation (exact
+     * logical span), never a duplicate returned by pin() nor the padded
+     * CAS-only envelope. Replacing/dropping the view clears it.
      */
     NativeSegment nativeOwner;
 
@@ -969,7 +970,9 @@ public final class ByteArray {
   private Addr contentsAddressLocked() {
     materializeNativeViewLocked();
     if (pin.nativeOwner == null) {
-      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeEnvelope);
+      // Exact logical/allocation-capacity view span; the padded envelope stays
+      // private to narrow cover CX (atomicEnvelope) and never leaks via Addr.
+      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
     }
     return pin.nativeOwner.addr(0);
   }
@@ -996,7 +999,7 @@ public final class ByteArray {
       }
       pin.pinned = false;
       // Do not close the borrowed owner: existing Addr values retain the exact
-      // old envelope allocation, while this wrapper returns to heap words.
+      // old view allocation, while this wrapper returns to heap words.
       pin.installNativeView(null, null);
     }
   }
@@ -1013,22 +1016,16 @@ public final class ByteArray {
 
   /**
    * Ensure the pinned native view can address {@code [0, need)} for absolute
-   * R/W and {@link #pin()} limit. Reallocates and copies when the envelope is
-   * too small (shrink → pin → in-place grow); reuses the envelope when its
-   * padding already covers {@code need}, retaining the owner. Requires the Pin
-   * monitor.
+   * R/W and {@link #pin()} limit. Reallocates and copies when the public
+   * view capacity is too small (shrink → pin → in-place grow), binding a
+   * new padded envelope plus exact logical view and detaching the old
+   * owner; hidden envelope padding never extends the public view.
+   * Requires the Pin monitor.
    */
   private void ensureNativeViewCapacity(int need) {
     ByteBuffer cur = pin.nativeView;
-    ByteBuffer curEnv = pin.nativeEnvelope;
-    if (roundUp4(need) <= curEnv.capacity()) {
-      if (need <= cur.capacity()) {
-        cur.clear().limit(need);
-        return;
-      }
-      ByteBuffer wider = sliceExact(curEnv, need);
-      pin.nativeView = wider;
-      pin.atomicView = MemorySegment.ofBuffer(wider.duplicate().clear());
+    if (need <= cur.capacity()) {
+      cur.clear().limit(need);
       return;
     }
     ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need));
