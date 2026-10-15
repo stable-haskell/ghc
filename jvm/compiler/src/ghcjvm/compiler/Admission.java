@@ -168,6 +168,21 @@ public final class Admission {
   static final String FD_BOUND_LABEL = "rtsSupportsBoundThreads";
 
   /**
+   * HELLO-FFI fd row: the exact {@code foreign capi unsafe static}
+   * function shape {@code ghczuwrapperZC23...read(int32, addr,
+   * word64, void#) -> int64} observed in pinned Hello JSTG (the
+   * typed {@code read(fd, buf, count)} call beneath {@code
+   * FD.$wreadRawBufferPtr}; pinned {@code Internals.hs:747-748}
+   * {@code capi unsafe "HsBase.h read"}). Lowers to the synchronous
+   * {@code PosixFdOps.read} leg (unsafe read may block and retains
+   * the capability). The safe wrapper22 shape is a DISTINCT row
+   * and stays refused here; every other conv/safety/target/label/
+   * arity/rep stays refused.
+   */
+  static final String FD_READ_UNSAFE_LABEL =
+      "ghczuwrapperZC23ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCread";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -661,7 +676,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1128,6 +1143,33 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign capi unsafe static}
+     * wrapper23 {@code read} with INT32 fd, ADDR buf, WORD64 count,
+     * the VOID token, and an INT64 result. Wrapper22 (safe),
+     * non-function, and any other label/conv/safety/target/arity/
+     * rep stays refused.
+     */
+    boolean fdReadUnsafe(OpE op) {
+      Op o = op.op();
+      if (!FD_READ_UNSAFE_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT64).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

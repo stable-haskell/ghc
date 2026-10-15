@@ -97,6 +97,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/SparkPrimopOps",
       "ghcjvm/rts/FdWaitOps",
       "ghcjvm/rts/NandResume",
+      "ghcjvm/rts/PosixFdOps",
       "ghcjvm/rts/VecByteArrayOps",
       "ghcjvm/rts/VecCarrier",
       "ghcjvm/rts/VecCarrier$Kind",

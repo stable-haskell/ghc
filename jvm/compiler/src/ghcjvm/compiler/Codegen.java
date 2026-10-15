@@ -123,6 +123,9 @@ final class Codegen {
   static final ClassDesc CD_DEVICE_ERRNO = ClassDesc.of("ghcjvm.rts.DeviceErrno");
   static final ClassDesc CD_THREADLABELOPS = ClassDesc.of("ghcjvm.rts.ThreadLabelOps");
   static final MethodTypeDesc MT_THREADLABELOPS_BOUND = MethodTypeDesc.of(CD_long);
+  static final ClassDesc CD_POSIXFDOPS = ClassDesc.of("ghcjvm.rts.PosixFdOps");
+  static final MethodTypeDesc MT_POSIXFDOPS_READ =
+      MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
   static final MethodTypeDesc MT_STRERROROPS_REQUEST =
@@ -3904,6 +3907,8 @@ final class Codegen {
       emitFdBoundThreads(op, k, m);
     } else if (Admission.FD_STRERROR_LABEL.equals(label)) {
       emitFdStrerror(op, k, m);
+    } else if (Admission.FD_READ_UNSAFE_LABEL.equals(label)) {
+      emitFdReadUnsafe(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -4146,6 +4151,47 @@ final class Codegen {
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
     cb.invokestatic(CD_THREADLABELOPS, "rtsSupportsBoundThreads", MT_THREADLABELOPS_BOUND);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact wrapper23 {@code read(int32, addr,
+   * word64, void#)} shape into {@code PosixFdOps.read} (ssize_t on
+   * the long lane, errno captured on negative). The INT32 fd rides
+   * a long lane widened (no narrowing: the callee takes long); the
+   * buffer is a checked ADDR lane; the count flows through the long
+   * lane. Admission has already refused every other shape
+   * (including the safe wrapper22); the guards below stay as
+   * backstops. Synchronous unsafe call: may block and retains
+   * the capability, exactly like the native {@code read(2)}.
+   */
+  private void emitFdReadUnsafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_READ_UNSAFE_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || !buf.ref() || count.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(count, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "read", MT_POSIXFDOPS_READ);
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);

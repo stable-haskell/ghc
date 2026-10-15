@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+
+/**
+ * FFI-A POSIX fd operations (Goal 0024): narrow libc lanes for the Hello205
+ * {@code read}/{@code lseek}/{@code close}/{@code dup}/{@code dup2}/
+ * {@code ftruncate} foreign rows.
+ *
+ * <p>Each method is one synchronous libc call through the pinned JDK Foreign
+ * Function &amp; Memory API (INV-FFI-001): no JNI, no {@code Unsafe}, no
+ * private APIs, no generated shim. Binding discipline follows
+ * {@link NativeMath}: explicit {@code libraryLookup} against frozen absolute
+ * paths only (no {@code defaultLookup}, no loader search), a fail-closed
+ * native-access gate, one-way idempotent profile selection, and downcalls
+ * with errno capture as the only {@link Linker.Option} (no {@code critical}:
+ * {@code read} may block, exactly like C).
+ *
+ * <p>Covered JSTG rows (205-corpus census, exact labels, no prefix rule):
+ * <ul>
+ *   <li>{@code capi} {@code read}, safe {@code ...ZC22...ZCread} and unsafe
+ *   {@code ...ZC23...ZCread}: {@code (int32,addr,word64,void#)->int64}.</li>
+ *   <li>{@code capi} {@code lseek}, unsafe {@code ...ZC19...ZClseek} only
+ *   (no safe variant in the corpus):
+ *   {@code (int32,int64,int32,void#)->int64}.</li>
+ *   <li>{@code ccall} {@code close}/{@code dup}/{@code dup2}, unsafe,
+ *   {@code (int32..)->int32}; {@code ccall __hscore_ftruncate}, unsafe,
+ *   {@code (int32,int64,void#)->int32} (the label is the {@code __hscore_}
+ *   wrapper, HsBase.h:281, which calls {@code ftruncate(2)}).</li>
+ * </ul>
+ * Safe and unsafe {@code read} share this implementation (the
+ * {@code fdReady} precedent): the capability-release distinction of safe
+ * calls lives in the emitter, not here.
+ *
+ * <p>Descriptor rule: every C-string/pointer/count storage argument is an
+ * owned {@link Addr} reusing the frozen physical REF route. The
+ * {@code read} buffer must be a NATIVE {@code Addr} with a live owner and
+ * {@code offset + count} inside the segment (unsigned); anything else
+ * (STATIC, PURE, null, closed owner, overrun) refuses loudly before any
+ * syscall. The buffer is an output: read-only targets and output spans
+ * intersecting a registered lifted cell refuse before any syscall (with
+ * target bytes preserved and errno untouched); read-only storage stays
+ * legal wherever a lane only reads it. Raw scalar addresses are forbidden
+ * for storage. FD, size, offset, and whence stay scalar ({@code long}
+ * lanes carrying the int32 / int64 JSTG reps; out-of-{@code int}
+ * fd/whence values refuse rather than truncate, since codegen can only
+ * produce the int32 lane).
+ *
+ * <p>Errno: every method sets the {@link DeviceErrno} cell exactly like C
+ * sets {@code errno}, read from the downcall's captured call state, and
+ * only when the return value reports failure ({@code -1}, or nonzero for
+ * {@code close}/{@code ftruncate}); success preserves the cell. No errno
+ * is invented: unvalidated-argument refusals throw before any capture.
+ *
+ * <p>{@code close} on an stdio fd really closes it, like C; the Haskell
+ * program owns its fds. {@link PosixFdTable} mirrors outcomes for the
+ * coordinator's closed-bit wiring into the existing fd helpers.
+ */
+public final class PosixFdOps {
+  private PosixFdOps() {}
+
+  /** Illegal seek (29 on Linux and Darwin). DeviceErrno is frozen; new pins live here. */
+  public static final int ESPIPE = 29;
+
+  /**
+   * Frozen libc candidates, absolute paths only, tried in order. First
+   * entry is Darwin libSystem (dyld-cache-resident; the String lookup
+   * passes the path verbatim to the loader, per the NativeMath note);
+   * the rest are glibc locations (Linux, predicted, unverified on this
+   * host). The first library providing every frozen symbol wins; none
+   * means selection fails closed.
+   */
+  static final String[] LIBRARY_CANDIDATES = {
+    "/usr/lib/libSystem.B.dylib",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+    "/usr/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+  };
+
+  /** Frozen symbol rows, dispatch order. */
+  private static final String[] NAMES = {
+    "read", "lseek", "close", "dup", "dup2", "ftruncate",
+  };
+
+  private static final int READ = 0;
+  private static final int LSEEK = 1;
+  private static final int CLOSE = 2;
+  private static final int DUP = 3;
+  private static final int DUP2 = 4;
+  private static final int FTRUNCATE = 5;
+
+  /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
+  private static final FunctionDescriptor[] DESCRIPTORS = {
+    // ssize_t read(int, void*, size_t)
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    // off_t lseek(int, off_t, int)
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    // int close(int)
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int dup(int)
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int dup2(int, int)
+    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int ftruncate(int, off_t)
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
+  };
+
+  /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
+  private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
+
+  /** All-or-nothing native binding: downcall handles plus the winning library path. */
+  private static final class Binding {
+    final MethodHandle[] handles;
+    final String library;
+
+    Binding(MethodHandle[] handles, String library) {
+      this.handles = handles;
+      this.library = library;
+    }
+  }
+
+  private static final Object SELECT_LOCK = new Object();
+
+  /** Null until {@link #selectNativeProfile} succeeds; never cleared. */
+  private static volatile Binding nativeBinding;
+
+  /**
+   * True once {@link #selectNativeProfile} has succeeded. Never unsets.
+   * Package-private: trusted in-package callers only.
+   */
+  static boolean isNativeProfile() {
+    return nativeBinding != null;
+  }
+
+  /**
+   * The bound libc path. Requires the native profile. Package-private:
+   * binding provenance for checks and review records.
+   */
+  static String boundLibrary() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps boundLibrary requires the native profile");
+    }
+    return binding.library;
+  }
+
+  /**
+   * Fail-closed native-access gate. Package-private: trusted in-package
+   * callers only.
+   */
+  static void requireNativeAccess() {
+    if (!PosixFdOps.class.getModule().isNativeAccessEnabled()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps requires JVM native access for this module"
+              + " (--enable-native-access=ALL-UNNAMED); refusing to bind libc"
+              + " without the grant");
+    }
+  }
+
+  /**
+   * One-way, idempotent native-profile selection. Passes the gate, then
+   * resolves every frozen symbol from the first winning candidate, or
+   * throws leaving the pure profile (and its refusal behavior) in force.
+   * Package-private: startup selection and same-package checks only.
+   */
+  static void selectNativeProfile() {
+    if (nativeBinding != null) {
+      return;
+    }
+    synchronized (SELECT_LOCK) {
+      if (nativeBinding != null) {
+        return;
+      }
+      requireNativeAccess();
+      nativeBinding = bind();
+    }
+  }
+
+  // The two restricted calls below (explicit library load + downcall link)
+  // are the entire native surface of this seam; the suppression is scoped
+  // to this method only, and the JVM still requires
+  // --enable-native-access at run time.
+  @SuppressWarnings("restricted")
+  private static Binding bind() {
+    Linker linker = Linker.nativeLinker();
+    RuntimeException last = null;
+    for (String candidate : LIBRARY_CANDIDATES) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (RuntimeException e) {
+        last = e;
+        continue;
+      }
+      MemorySegment[] addresses = new MemorySegment[NAMES.length];
+      boolean complete = true;
+      for (int i = 0; i < NAMES.length; i++) {
+        var found = lookup.find(NAMES[i]);
+        if (found.isEmpty()) {
+          complete = false;
+          break;
+        }
+        addresses[i] = found.get();
+      }
+      if (!complete) {
+        continue;
+      }
+      try {
+        MethodHandle[] handles = new MethodHandle[NAMES.length];
+        for (int i = 0; i < NAMES.length; i++) {
+          handles[i] =
+              linker.downcallHandle(
+                  addresses[i], DESCRIPTORS[i], Linker.Option.captureCallState("errno"));
+        }
+        return new Binding(handles, candidate);
+      } catch (IllegalCallerException e) {
+        throw new IllegalStateException(
+            "REFUSED: PosixFdOps native-profile selection denied while linking: " + e, e);
+      } catch (RuntimeException e) {
+        last = e;
+      }
+    }
+    throw new IllegalStateException(
+        "PosixFdOps native-profile selection failed: no frozen libc candidate"
+            + " provided every symbol"
+            + (last == null ? "" : ": " + last),
+        last);
+  }
+
+  private static MethodHandle handle(int index, String facade) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + facade + " requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    return binding.handles[index];
+  }
+
+  private static int checkedFd(long fd, String what) {
+    if (fd != (int) fd) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " fd " + fd + " outside the int32 lane");
+    }
+    return (int) fd;
+  }
+
+  /**
+   * A live NATIVE storage slice for {@code count} bytes at the address.
+   * Direction-aware output validation, all BEFORE any syscall: refuses
+   * null, non-NATIVE profiles, closed/missing owners, negative offsets,
+   * unsigned overruns, read-only targets (libc would write through the
+   * slice), and any FULL-range intersection of the output span with a
+   * registered lifted cell (F-STAB: a libc write must not clobber a
+   * lifted cell's non-authoritative bytes). On refusal there is no
+   * native call, the target bytes are preserved, and errno is untouched.
+   */
+  private static MemorySegment storageSlice(Addr buf, long count, String what) {
+    if (buf == null) {
+      throw new IllegalStateException("REFUSED: PosixFdOps " + what + " with null Addr");
+    }
+    if (buf.profile != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " address is not a NATIVE Addr");
+    }
+    if (!(buf.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " native Addr owner closed or missing");
+    }
+    long offset = buf.token;
+    long size = seg.byteSize();
+    if (offset < 0L
+        || Long.compareUnsigned(offset, size) > 0
+        || Long.compareUnsigned(count, size - offset) > 0) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps "
+              + what
+              + " span "
+              + Long.toUnsignedString(offset)
+              + "+"
+              + Long.toUnsignedString(count)
+              + " over segment of "
+              + size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " on read-only native storage");
+    }
+    buf.refuseIfLiftedIntersect("PosixFdOps " + what, offset, count);
+    return seg.segment().asSlice(offset, count);
+  }
+
+  private static int capturedErrno(MemorySegment state) {
+    return state.get(ValueLayout.JAVA_INT, 0);
+  }
+
+  private static IllegalStateException failed(String symbol, Throwable cause) {
+    return new IllegalStateException("PosixFdOps downcall failed: " + symbol + ": " + cause, cause);
+  }
+
+  /**
+   * {@code ssize_t read(int fd, void* buf, size_t count)}: bytes land
+   * directly in the NATIVE segment through its real address (zero-copy).
+   * Short counts and 0 at EOF preserve errno, like C; -1 sets the cell.
+   * The target is output-validated before the call: read-only and
+   * lifted-intersecting targets refuse with no call, bytes preserved,
+   * errno untouched.
+   *
+   * @param fd file descriptor (int32 lane)
+   * @param buf NATIVE {@link Addr} with {@code offset + count} in span
+   * @param count unsigned byte count
+   * @return bytes read, 0 at EOF/empty, or -1 with errno set
+   */
+  public static long read(long fd, Addr buf, long count) {
+    MethodHandle h = handle(READ, "read");
+    int ifd = checkedFd(fd, "read");
+    MemorySegment dst = storageSlice(buf, count, "read");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      long rc = (long) h.invokeExact(state, ifd, dst, count);
+      if (rc < 0L) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("read", t);
+    }
+  }
+
+  /**
+   * {@code off_t lseek(int fd, off_t offset, int whence)}: no
+   * pre-validation of {@code whence} (the kernel reports EINVAL, like C).
+   *
+   * @return new offset, or -1 with errno set
+   */
+  public static long lseek(long fd, long offset, long whence) {
+    MethodHandle h = handle(LSEEK, "lseek");
+    int ifd = checkedFd(fd, "lseek");
+    if (whence != (int) whence) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps lseek whence " + whence + " outside the int32 lane");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      long rc = (long) h.invokeExact(state, ifd, offset, (int) whence);
+      if (rc < 0L) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("lseek", t);
+    }
+  }
+
+  /**
+   * {@code int close(int fd)}: really closes, like C (including stdio
+   * fds; the Haskell program owns its fds). Success records the
+   * {@link PosixFdTable} close and preserves errno; failure sets the
+   * cell and records nothing. The syscall plus the mirror commit hold the
+   * owned {@link PosixFdTable} lifecycle lock as one transaction.
+   *
+   * @return 0, or -1 with errno set
+   */
+  public static int close(long fd) {
+    MethodHandle h = handle(CLOSE, "close");
+    int ifd = checkedFd(fd, "close");
+    synchronized (PosixFdTable.lifecycleLock()) {
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+        int rc = (int) h.invokeExact(state, ifd);
+        if (rc == 0) {
+          PosixFdTable.noteClosed(ifd);
+        } else {
+          DeviceErrno.set(capturedErrno(state));
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("close", t);
+      }
+    }
+  }
+
+  /**
+   * {@code int dup(int fd)}: success records the
+   * {@link PosixFdTable} alias and preserves errno; -1 sets the cell.
+   * The syscall plus the mirror commit hold the owned
+   * {@link PosixFdTable} lifecycle lock as one transaction.
+   *
+   * @return the new fd, or -1 with errno set
+   */
+  public static int dup(long fd) {
+    MethodHandle h = handle(DUP, "dup");
+    int ifd = checkedFd(fd, "dup");
+    synchronized (PosixFdTable.lifecycleLock()) {
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+        int rc = (int) h.invokeExact(state, ifd);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        } else {
+          PosixFdTable.noteAlias(rc, ifd);
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("dup", t);
+      }
+    }
+  }
+
+  /**
+   * {@code int dup2(int oldfd, int newfd)}: success records the
+   * {@link PosixFdTable} alias (replacing any prior entry, like the
+   * kernel, which closes the target first) and preserves errno; -1 sets
+   * the cell. The syscall plus the mirror commit hold the owned
+   * {@link PosixFdTable} lifecycle lock as one transaction.
+   *
+   * @return {@code newfd}, or -1 with errno set
+   */
+  public static int dup2(long oldfd, long newfd) {
+    MethodHandle h = handle(DUP2, "dup2");
+    int iold = checkedFd(oldfd, "dup2 oldfd");
+    int inew = checkedFd(newfd, "dup2 newfd");
+    synchronized (PosixFdTable.lifecycleLock()) {
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+        int rc = (int) h.invokeExact(state, iold, inew);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        } else {
+          PosixFdTable.noteAlias(inew, iold);
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("dup2", t);
+      }
+    }
+  }
+
+  /**
+   * {@code int ftruncate(int fd, off_t size)} (the
+   * {@code __hscore_ftruncate} row body on POSIX, HsBase.h:281-286).
+   * Negative sizes ride through to the kernel (EINVAL), like C.
+   *
+   * @return 0, or -1 with errno set
+   */
+  public static int ftruncate(long fd, long size) {
+    MethodHandle h = handle(FTRUNCATE, "ftruncate");
+    int ifd = checkedFd(fd, "ftruncate");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      int rc = (int) h.invokeExact(state, ifd, size);
+      if (rc != 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("ftruncate", t);
+    }
+  }
+}
