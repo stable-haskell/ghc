@@ -12,6 +12,7 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Loader;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.file.Files;
@@ -305,10 +306,37 @@ public final class VecIntegralEmitCheck {
       Path path = fixture(name);
       check("emission-fixture-present-" + name, path != null);
       Map<String, byte[]> classes = Main.compile(List.of(path));
+      // Every module class self-references (thisClass field access in <init>),
+      // which bare ClassFile.verify cannot resolve: it fails every module
+      // class, good or bad, with "Could not resolve class <Module>". The
+      // production gate is Loader (parse + superclass + resolver-aware
+      // verify + clinit/allowlist + defineClass through the JVM verifier),
+      // which already allowlists VecIntegralOps/VecCarrier/Kind; a mistyped
+      // helper call dies there. Same Loader.load idiom as
+      // KillThreadResumeCheck.
+      Map<String, byte[]> byInternal = new java.util.TreeMap<>();
       for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
         if (entry.getKey().endsWith(".class")) {
-          List<?> errors = ClassFile.of().verify(entry.getValue());
-          check("emission-verifies-" + name + "-" + entry.getKey(), errors.isEmpty());
+          String key = entry.getKey();
+          byInternal.put(key.substring(0, key.length() - ".class".length()), entry.getValue());
+        }
+      }
+      Loader loader = new Loader(byInternal);
+      for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+        if (entry.getKey().endsWith(".class")) {
+          String key = entry.getKey();
+          String internalName = key.substring(0, key.length() - ".class".length());
+          String rejection = null;
+          try {
+            loader.load(internalName, internalName);
+          } catch (Loader.Rejected bad) {
+            rejection = bad.getMessage();
+          }
+          if (rejection != null) {
+            throw new AssertionError(
+                "emission-verifies-" + name + "-" + key + ": " + rejection);
+          }
+          check("emission-verifies-" + name + "-" + key, true);
         }
       }
       List<InvokeInstruction> calls = vecOpsInvokes(classes);
