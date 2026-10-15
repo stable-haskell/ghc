@@ -48,9 +48,11 @@ import java.nio.ByteOrder;
  * lanes. CAS returns the single volatile witness, never a later get; no
  * retries. Fetch-subtract is {@code getAndAdd(-operand)} modulo 2^64.
  *
- * <p>ADR 0022 limits (D5): narrow 8/16-bit CAS and Nand stay refused on both
- * representations. Concurrent native-pointer (Addr/plain-native) sharing
- * against guest atomics/lifecycle is UNQUALIFIED, explicitly not language UB.
+ * <p>ADR 0022 limits (D5): Nand stays refused on both representations.
+ * Narrow 8/16-bit CAS succeeds via the W5 padded envelope (heap {@code
+ * roundUp8}, pinned {@code roundUp4}); the full-width cover CX stores padding.
+ * Concurrent native-pointer (Addr/plain-native) sharing against guest
+ * atomics/lifecycle is UNQUALIFIED, explicitly not language UB.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
@@ -98,8 +100,20 @@ public final class ByteArray {
      */
     MemorySegment atomicView;
     /**
+     * Padded physical envelope for narrow 8/16-bit CAS covers (W5): capacity
+     * {@code roundUp4(allocLogical)}, 8-aligned base, aliasing {@link
+     * #nativeView} over {@code [0, viewCapacity)}. The full-width cover CX
+     * stores all four bytes including preserved padding. Null iff no view.
+     */
+    ByteBuffer nativeEnvelope;
+    /**
+     * Canonical FFM view of {@link #nativeEnvelope} (padded span), for narrow
+     * cover CX only. Null iff no live view.
+     */
+    MemorySegment atomicEnvelope;
+    /**
      * Storage-only leaf reference (ADR 0019), not a guest ByteArray/closure
-     * edge. The owner belongs to this exact nativeView allocation, never a
+     * edge. The owner belongs to this exact nativeEnvelope allocation, never a
      * duplicate returned by pin(). Replacing/dropping the view clears it.
      */
     NativeSegment nativeOwner;
@@ -108,18 +122,28 @@ public final class ByteArray {
       this.pinned = pinned;
       this.nativeView = null;
       this.atomicView = null;
+      this.nativeEnvelope = null;
+      this.atomicEnvelope = null;
     }
 
     /** Requires this Pin's monitor. Old owners remain usable through Addr. */
-    void installNativeView(ByteBuffer view) {
+    void installNativeView(ByteBuffer view, ByteBuffer envelope) {
       nativeView = view;
-      atomicView = view == null ? null : MemorySegment.ofBuffer(view);
+      atomicView = view == null ? null : MemorySegment.ofBuffer(view.duplicate().clear());
+      nativeEnvelope = envelope;
+      atomicEnvelope =
+          envelope == null ? null : MemorySegment.ofBuffer(envelope.duplicate().clear());
       nativeOwner = null;
     }
   }
 
   /** Canonical heap backing (ADR 0022 D1); shared by freeze/thaw aliases. */
   private final long[] words;
+  /**
+   * Padded heap envelope: full {@code long[]} segment ({@code words.length*8}
+   * bytes) retaining real padding for narrow cover CX. Shared by aliases.
+   */
+  private final MemorySegment heapEnvelope;
   /** Exact-capacity heap view of {@link #words}; padding inaccessible. */
   private final MemorySegment heapView;
   /** Exact byte capacity; never changes (freeze/shrink keep storage). */
@@ -137,7 +161,8 @@ public final class ByteArray {
       throw new IllegalArgumentException("capacity " + capacity);
     }
     this.words = new long[ceilWords(capacity)];
-    this.heapView = MemorySegment.ofArray(this.words).asSlice(0, capacity);
+    this.heapEnvelope = MemorySegment.ofArray(this.words);
+    this.heapView = this.heapEnvelope.asSlice(0, capacity);
     this.capacity = capacity;
     this.logical = new Length(capacity);
     this.frozen = false;
@@ -145,9 +170,10 @@ public final class ByteArray {
   }
 
   private ByteArray(
-      long[] words, MemorySegment heapView, int capacity,
+      long[] words, MemorySegment heapEnvelope, MemorySegment heapView, int capacity,
       Length logical, boolean frozen, Pin pin) {
     this.words = words;
+    this.heapEnvelope = heapEnvelope;
     this.heapView = heapView;
     this.capacity = capacity;
     this.logical = logical;
@@ -574,6 +600,57 @@ public final class ByteArray {
     }
   }
 
+  // --- Narrow 8/16-bit cover CX (W5; package-private pin-serialized seam). ---
+
+  /**
+   * One pin-serialized 8-bit cover step at byte offset {@code o}: logical
+   * bounds ({@code o > len-1} refuses), frozen refusal, then ONE volatile
+   * 32-bit cover CX on the padded envelope. The RMW mask preserves neighbors
+   * and padding; the full-width CX stores all four bytes. Returns the single
+   * volatile cover witness. Cover contention retries in the caller, never a
+   * false narrow-mismatch witness.
+   */
+  int caxInt8(int o, int guess, int expected, int desired) {
+    synchronized (pin) {
+      mutate();
+      bounds(o, 1);
+      int cover = o & ~3;
+      refuseIfLiftedIntersect("caxInt8", cover, 4);
+      int shift = (o & 3) * 8;
+      int mask = 0xFF << shift;
+      int e = expected & 0xFF;
+      int d = desired & 0xFF;
+      int desiredCover =
+          (((guess >>> shift) & 0xFF) == e) ? ((guess & ~mask) | (d << shift)) : guess;
+      return (int)
+          VH_I32_ATOMIC.compareAndExchange(selectEnvelopeLocked(), (long) cover, guess, desiredCover);
+    }
+  }
+
+  /**
+   * One pin-serialized 16-bit cover step at byte offset {@code o} (even by
+   * construction): logical bounds ({@code o > len-2} refuses), frozen refusal,
+   * then ONE volatile 32-bit cover CX on the padded envelope. Neighbor and
+   * padding preservation and caller-retry discipline match {@link #caxInt8}.
+   * Returns the single volatile cover witness.
+   */
+  int caxInt16(int o, int guess, int expected, int desired) {
+    synchronized (pin) {
+      mutate();
+      bounds(o, 2);
+      int cover = o & ~3;
+      refuseIfLiftedIntersect("caxInt16", cover, 4);
+      int shift = (o & 2) * 8;
+      int mask = 0xFFFF << shift;
+      int e = expected & 0xFFFF;
+      int d = desired & 0xFFFF;
+      int desiredCover =
+          (((guess >>> shift) & 0xFFFF) == e) ? ((guess & ~mask) | (d << shift)) : guess;
+      return (int)
+          VH_I32_ATOMIC.compareAndExchange(selectEnvelopeLocked(), (long) cover, guess, desiredCover);
+    }
+  }
+
   /**
    * R-11: refuse sizes above the current logical length (no resurrect); zero
    * the dropped tail through capacity.
@@ -767,12 +844,12 @@ public final class ByteArray {
   }
 
   public ByteArray freeze() {
-    return new ByteArray(words, heapView, capacity, logical, true, pin);
+    return new ByteArray(words, heapEnvelope, heapView, capacity, logical, true, pin);
   }
 
   public ByteArray thaw() {
     // GHC unsafeThaw: same storage, mutable view.
-    return new ByteArray(words, heapView, capacity, logical, false, pin);
+    return new ByteArray(words, heapEnvelope, heapView, capacity, logical, false, pin);
   }
 
   public ByteArray freezeCopy() {
@@ -788,7 +865,7 @@ public final class ByteArray {
         }
       }
       return new ByteArray(
-          out.words, out.heapView, out.capacity,
+          out.words, out.heapEnvelope, out.heapView, out.capacity,
           new Length(len), true, new Pin(false));
     }
   }
@@ -837,12 +914,14 @@ public final class ByteArray {
     if (pin.nativeView != null) {
       return;
     }
-    ByteBuffer aligned = allocateAlignedNative(logical.value);
-    if (logical.value > 0) {
+    int need = logical.value;
+    ByteBuffer envelope = allocateAlignedNative(roundUp4(need));
+    ByteBuffer view = sliceExact(envelope, need);
+    if (need > 0) {
       MemorySegment.copy(
-          heapView, 0, MemorySegment.ofBuffer(aligned), 0, logical.value);
+          heapView, 0, MemorySegment.ofBuffer(view.duplicate().clear()), 0, need);
     }
-    pin.installNativeView(aligned);
+    pin.installNativeView(view, envelope);
   }
 
   /**
@@ -890,7 +969,7 @@ public final class ByteArray {
   private Addr contentsAddressLocked() {
     materializeNativeViewLocked();
     if (pin.nativeOwner == null) {
-      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
+      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeEnvelope);
     }
     return pin.nativeOwner.addr(0);
   }
@@ -917,8 +996,8 @@ public final class ByteArray {
       }
       pin.pinned = false;
       // Do not close the borrowed owner: existing Addr values retain the exact
-      // old buffer, while this wrapper returns to its copied-back heap words.
-      pin.installNativeView(null);
+      // old envelope allocation, while this wrapper returns to heap words.
+      pin.installNativeView(null, null);
     }
   }
 
@@ -934,22 +1013,63 @@ public final class ByteArray {
 
   /**
    * Ensure the pinned native view can address {@code [0, need)} for absolute
-   * R/W and {@link #pin()} limit. Reallocates and copies when capacity is
-   * too small (shrink → pin → in-place grow). Requires the Pin monitor.
+   * R/W and {@link #pin()} limit. Reallocates and copies when the envelope is
+   * too small (shrink → pin → in-place grow); reuses the envelope when its
+   * padding already covers {@code need}, retaining the owner. Requires the Pin
+   * monitor.
    */
   private void ensureNativeViewCapacity(int need) {
     ByteBuffer cur = pin.nativeView;
-    if (need <= cur.capacity()) {
-      cur.clear().limit(need);
+    ByteBuffer curEnv = pin.nativeEnvelope;
+    if (roundUp4(need) <= curEnv.capacity()) {
+      if (need <= cur.capacity()) {
+        cur.clear().limit(need);
+        return;
+      }
+      ByteBuffer wider = sliceExact(curEnv, need);
+      pin.nativeView = wider;
+      pin.atomicView = MemorySegment.ofBuffer(wider.duplicate().clear());
       return;
     }
-    ByteBuffer grown = allocateAlignedNative(need);
+    ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need));
+    ByteBuffer grown = sliceExact(grownEnv, need);
     int n = Math.min(logical.value, cur.capacity());
     for (int i = 0; i < n; i++) {
       grown.put(i, cur.get(i));
     }
     grown.clear().limit(need);
-    pin.installNativeView(grown);
+    pin.installNativeView(grown, grownEnv);
+  }
+
+  /** Checked {@code roundUp4}: padded envelope capacity covering one cover. */
+  private static int roundUp4(int need) {
+    if (need < 0) {
+      throw new IllegalArgumentException("native backing " + need);
+    }
+    long padded = ((long) need + 3) & ~3L;
+    if (padded > Integer.MAX_VALUE) {
+      throw new OutOfMemoryError("pinned ByteArray backing " + need);
+    }
+    return (int) padded;
+  }
+
+  /**
+   * Exact-capacity logical slice sharing {@code envelope[0, need)}. Requires
+   * {@code 0 <= need <= envelope.capacity()}. The slice keeps the envelope's
+   * 8-aligned base and native order; writes alias the envelope prefix.
+   */
+  private static ByteBuffer sliceExact(ByteBuffer envelope, int need) {
+    if (need < 0 || need > envelope.capacity()) {
+      throw new IllegalArgumentException("slice " + need + " of " + envelope.capacity());
+    }
+    ByteBuffer dup = envelope.duplicate();
+    dup.position(0);
+    dup.limit(need);
+    ByteBuffer view = dup.slice().order(NATIVE_ORDER);
+    if (view.capacity() != need) {
+      throw new AssertionError("pinned view capacity " + view.capacity() + " != " + need);
+    }
+    return view;
   }
 
   /**
@@ -993,6 +1113,20 @@ public final class ByteArray {
       return pin.atomicView;
     }
     return heapView;
+  }
+
+  /**
+   * Padded envelope for one narrow cover CX (W5): pinned arrays materialize
+   * under Pin before use; unpinned arrays use the heap envelope. The envelope
+   * always spans the final partial cover ({@code roundUp4} pinned, {@code
+   * roundUp8} heap). Requires the Pin monitor.
+   */
+  private MemorySegment selectEnvelopeLocked() {
+    if (pin.pinned) {
+      materializeNativeViewLocked();
+      return pin.atomicEnvelope;
+    }
+    return heapEnvelope;
   }
 
   /** Requires the shared Pin monitor. */
