@@ -295,14 +295,22 @@ public final class VecIntDivSelectCheck {
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
     Path oracle;
-    if (args.length == 3 && args[0].equals("--jstg")) {
-      files = Main.compile(List.of(Path.of(args[1])));
-      oracle = Path.of(args[2]);
+    if (args.length >= 3 && args[0].equals("--jstg")) {
+      // The entry reaches the NOINLINE EdgeVector probes, so every module
+      // document (SELECT plus its EdgeVector dependency) must be compiled
+      // together; the oracle is always the last argument.
+      List<Path> docs = new ArrayList<>();
+      for (int i = 1; i < args.length - 1; i++) {
+        docs.add(Path.of(args[i]));
+      }
+      files = Main.compile(List.copyOf(docs));
+      oracle = Path.of(args[args.length - 1]);
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       files = jarEntries(Path.of(args[1]));
       oracle = Path.of(args[2]);
     } else {
-      System.err.println("usage: VecIntDivSelectCheck --jstg SELECT.jstg.json EDGE.tsv"
+      System.err.println("usage: VecIntDivSelectCheck"
+          + " --jstg SELECT.jstg.json [EDGEVECTOR.jstg.json ...] EDGE.tsv"
           + " | --haskell PROGRAM.jar EDGE.tsv");
       System.exit(2);
       return;

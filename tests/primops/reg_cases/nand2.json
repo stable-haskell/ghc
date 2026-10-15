@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "nand2",
+  "families": ["bytearrayatomic", "offaddratomic"],
+  "title": "fetchNand entry differential: 25 arms plus default probe at O0 and O1",
+  "status": "wired-unproven",
+  "evidence": "Consumer staged, unexecuted: Nand2HaskellBridge drives the linked Nand2Entry.entry closure once per selector (0-24 plus the 987654321 default probe at 25) on an owned checking Scheduler, and Nand2HaskellCheck demands an exact 26-row match against the native oracle in both standalone JSTG (O0/O1 via Main.compile plus Linker) and program-JAR modes. Blocked on the coordinator-owned D5 NAND integration (Specs, registration, handler, Loader rows, inventory, Make leaf, memory-order row); the native oracle corpus has not been captured yet. No UNDEF expected: every span is in-bounds single-threaded success path by construction.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-nand2",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "main": "Nand2NativeMain.hs",
+      "sources": [
+        "{fixtures}/nand2-proof/Nand2Slice.hs",
+        "{fixtures}/nand2-proof/Nand2Entry.hs",
+        "{fixtures}/nand2-proof/Nand2NativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "Nand2Entry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/nand2-proof/Nand2Slice.hs",
+        "{fixtures}/nand2-proof/Nand2Entry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "Nand2Entry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/nand2-proof/Nand2Slice.hs",
+        "{fixtures}/nand2-proof/Nand2Entry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.Nand2HaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-nand2",
+      "undef": null
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.Nand2HaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-nand2",
+      "undef": null
+    }
+  ]
+}

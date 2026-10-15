@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "spark-primop",
+  "families": ["concurrency"],
+  "title": "par#/spark#/getSpark#/numSparks#: compiled empty-pool and return-value differential",
+  "status": "wired-unproven",
+  "evidence": "Consumer authored source-only (no execution in this lane): SparkHaskellCheck/Bridge drive compiled SparkPrimopEntry.entry selectors 0-5 on one owned checking Scheduler with a shared spark pool against the native oracle rows. Fixture-declared fingerprints 0->0, 1->0, 2->10, 3->1, 4->1, 5->42 retained as the 6-row contract. Native oracle capture, O0/O1 JVM runs, and case-level regression qualification are owed to the integrator.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-spark-primop",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": ["-threaded"],
+      "main": "SparkPrimopNativeMain.hs",
+      "sources": [
+        "{fixtures}/spark-primop/SparkPrimopEntry.hs",
+        "{fixtures}/spark-primop/SparkPrimopNativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "SparkPrimopEntry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/spark-primop/SparkPrimopEntry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "SparkPrimopEntry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/spark-primop/SparkPrimopEntry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.SparkHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-spark-primop",
+      "undef": null
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.SparkHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-spark-primop",
+      "undef": null
+    }
+  ]
+}

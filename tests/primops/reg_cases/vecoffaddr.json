@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "vecoffaddr",
+  "families": ["offaddr"],
+  "title": "Six SIMD OffAddr templates: 30-shape Haskell entry differential vs native oracle",
+  "status": "wired-unproven",
+  "evidence": "Proof fixtures authored (VecOffAddrEntry 30 arms in VecCarrier.Kind order, each exercising all six concrete index/read/write x ordinary/As primops with exact-end spans and F-P1 read/index folding; VecOffAddrNativeMain 31 stable oracle rows) with an owned-checking-Scheduler consumer (VecOffAddrHaskellCheck --haskell O0 O1 native plus generated-JAR mode). Staged RTS seam ghcjvm.rts.VecOffAddrOps implements all six legs (pinned by VecOffAddrCheck). Unproven: vec-offaddr emitter/Spec/family/Loader/ABI registration is Main-owned and pending, and no native capture exists yet; the febuild legs below require that registration.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-vecoffaddr",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "main": "VecOffAddrNativeMain.hs",
+      "sources": [
+        "{fixtures}/vecoffaddr/VecOffAddrEntry.hs",
+        "{fixtures}/vecoffaddr/VecOffAddrNativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "VecOffAddrEntry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/vecoffaddr/VecOffAddrEntry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "VecOffAddrEntry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/vecoffaddr/VecOffAddrEntry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.VecOffAddrHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-vecoffaddr",
+      "undef": null
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.VecOffAddrHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-vecoffaddr",
+      "undef": null
+    }
+  ]
+}

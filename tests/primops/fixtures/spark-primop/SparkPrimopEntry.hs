@@ -20,18 +20,18 @@ import GHC.Exts
 {-# NOINLINE entry #-}
 entry :: Int# -> Int#
 entry selector = case selector of
-  0# -> numSparksNow
-  1# -> getSparkFlag
-  2# -> getSparkPayloadIsFalse
-  3# -> parThunk
-  4# -> parValue
-  5# -> sparkIdentity
+  0# -> numSparksNow 0#
+  1# -> getSparkFlag 1#
+  2# -> getSparkPayloadIsFalse 2#
+  3# -> parThunk 3#
+  4# -> parValue 4#
+  5# -> sparkIdentity 5#
   _# -> (-987654321#)
 
 -- Fresh pool under any RTS: no sparks pushed yet, so 0.
 {-# NOINLINE numSparksNow #-}
-numSparksNow :: Int#
-numSparksNow =
+numSparksNow :: Int# -> Int#
+numSparksNow _ =
   case runRW# (\s0 -> case numSparks# s0 of
       (# s1, n #) -> (# s1, n #)) of
     (# _, n #) -> n
@@ -39,8 +39,8 @@ numSparksNow =
 -- Fresh pool: flag 0. The payload case instantiates the levpoly result
 -- at Bool; on an empty pool it is False (no-op scrutiny).
 {-# NOINLINE getSparkFlag #-}
-getSparkFlag :: Int#
-getSparkFlag =
+getSparkFlag :: Int# -> Int#
+getSparkFlag _ =
   case runRW# (\s0 -> case getSpark# s0 of
       (# s1, flag, x #) -> case x of
         False -> (# s1, flag #)
@@ -50,8 +50,8 @@ getSparkFlag =
 -- Fresh pool: payload is False, reported as 10 (True would be 11, so a
 -- mistyped payload fails loudly instead of colliding with the flag).
 {-# NOINLINE getSparkPayloadIsFalse #-}
-getSparkPayloadIsFalse :: Int#
-getSparkPayloadIsFalse =
+getSparkPayloadIsFalse :: Int# -> Int#
+getSparkPayloadIsFalse _ =
   case runRW# (\s0 -> case getSpark# s0 of
       (# s1, _flag, x #) -> case x of
         False -> (# s1, 10# #)
@@ -64,18 +64,18 @@ mkThunk x = I# (x +# 1#)
 
 -- par# on a live thunk: pinned to return 1.
 {-# NOINLINE parThunk #-}
-parThunk :: Int#
-parThunk = let t = mkThunk 41# in par# t
+parThunk :: Int# -> Int#
+parThunk _ = let t = mkThunk 41# in par# t
 
 -- par# on an already-evaluated value (a dud): still 1.
 {-# NOINLINE parValue #-}
-parValue :: Int#
-parValue = par# (I# 7#)
+parValue :: Int# -> Int#
+parValue _ = par# (I# 7#)
 
 -- spark# returns its argument (here 41 + 1 = 42).
 {-# NOINLINE sparkIdentity #-}
-sparkIdentity :: Int#
-sparkIdentity =
-  case runRW# (\s0 -> case spark# (I# 41#) s0 of
+sparkIdentity :: Int# -> Int#
+sparkIdentity _ =
+  case runRW# (\s0 -> case spark# (mkThunk 41#) s0 of
       (# s1, y #) -> case y of I# v -> (# s1, v #)) of
     (# _, v #) -> v
