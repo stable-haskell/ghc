@@ -4254,3 +4254,17 @@ transparency claim. VecIntegral48 integration + SelectCheck
 sweep queued behind Hello fd-wait (first critical path).
 ADR ERRATUM: LLVM21 output 0jq... IS realized (exact-lock
 eval + binary hashes); packaging missing-data unqualified.
+ROSTER 20261015 (3 live writers + 1 granted-heavy qualifier):
+Main = fdReady unsafe+safe rows + intakes + CAS/annotateStack
+decisions (heavy: held, nothing running); Root-posix-fdwrite =
+PosixFdOps.write + NEW check (transferred, isolated);
+fdready-proof lane (01a13e83-b2a5 follow-on 01a13f34-e5bb) =
+5 NEW fdReady proof files. Research terminal (apstack: no
+NEW-only mapping without shared AP_STACK decision; alloc:
+needs real accounting semantics). Delivered-pending-intake:
+fma84-follow, vecoffaddr-follow, fdwait-blocking-follow,
+fdready-check (cd1d96ee, 131 checks). Queued: FMA/CAS/intake
+adoptions, VecIntegral48, NAND26 run, prompttag/close/reserve
+adoption, MaskFrame/catch-pop/spill fixes, listThreads/
+compact/BCO decisions. Hello: c_read committed (f26119d6),
+fdReady next, stdout milestone after.
