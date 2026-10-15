@@ -352,10 +352,12 @@ public final class Main {
    * generic pending registry exists) after draining the owner inbox,
    * so the caller re-steps; false otherwise. The wait ends when the
    * lane completes (re-enqueue), faults (DONE via owner cleanup), or
-   * dies (DONE via owner cleanup): the lane worker is strictly
-   * bounded (one non-blocking libc call per task), which is the
-   * termination argument — no arbitrary timeout second-guesses a
-   * live call. Runs on the bound carrier; the drain is owner-legal.
+   * dies (DONE via owner cleanup). No product timeout is invented
+   * here: bounding a stuck launch is the external driver's job
+   * (process timeouts, supervision caps), not product semantics, and
+   * the first-use bind path (library load plus probes) is cold work
+   * the product must not pretend is bounded. Runs on the bound
+   * carrier; the drain is owner-legal.
    */
   private static boolean waitForeignRoot(Scheduler s, Fiber f) {
     boolean waiting;

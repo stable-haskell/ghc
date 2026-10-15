@@ -370,7 +370,10 @@ public final class StrerrorOps {
     /** Non-null once the lane is dead; read by every submitter. */
     volatile Throwable death;
 
-    /** In-flight waiters, linked at park, removed at completion/fault. Guard: RtsLock. */
+    /**
+     * In-flight waiters, linked at park, settled at completion/fault,
+     * removed at owner unlink. Guard: RtsLock.
+     */
     final ArrayDeque<Waiter> waiters = new ArrayDeque<>();
 
     /** Task being linked by the current park; read by {@link #link}. Guard: RtsLock. */
@@ -409,19 +412,25 @@ public final class StrerrorOps {
     }
 
     /**
-     * Deferred cancel: an in-flight request is never unlinked (the
-     * native call cannot be recalled), so a linked waiter reports
+     * Deferred cancel with owner unlink: a live linked waiter is never
+     * unlinked (the native call cannot be recalled), so it reports
      * {@link CancelResult#NOT_INTERRUPTIBLE} and the delivery retries
-     * after completion. A fiber with no linked waiter already
-     * completed and reports {@link CancelResult#LOST}, so the handed
-     * value delivers first. Removal happens only at worker
-     * completion/fault, never here.
+     * after completion. A settled waiter (completion/fault posted,
+     * owner has not applied the wake yet) is removed here — this is
+     * the owner unlink — and reports {@link CancelResult#LOST}, so
+     * the handed value delivers first. A fiber with no linked waiter
+     * already completed and likewise reports {@link CancelResult#LOST}.
      */
     @Override
     public CancelResult cancel(Fiber fiber, Object token) {
       synchronized (RtsLock.LOCK) {
-        for (Waiter w : waiters) {
+        for (var it = waiters.iterator(); it.hasNext(); ) {
+          Waiter w = it.next();
           if (w.fiber == fiber && w.edge == token) {
+            if (w.settled) {
+              it.remove();
+              return CancelResult.LOST;
+            }
             return CancelResult.NOT_INTERRUPTIBLE;
           }
         }
@@ -504,33 +513,35 @@ public final class StrerrorOps {
 
     /**
      * Foreign completion: write the INT32 answer to {@code w[0]} under
-     * the lock, remove the waiter, and post with the link-time token.
-     * Owner applyWake clears blockedOn and unlinks.
+     * the lock, settle the waiter, and post with the link-time token.
+     * The settled waiter stays until the owner unlinks it in {@link
+     * #cancel} at wake-apply time, so the completion-in-flight
+     * interval keeps its typed request. Owner applyWake clears
+     * blockedOn. Package-visible for the deterministic settle test.
      */
-    private void complete(StrerrorTask t, int rc) {
-      Waiter waiter;
+    void complete(StrerrorTask t, int rc) {
       synchronized (RtsLock.LOCK) {
-        waiter = null;
-        for (var it = waiters.iterator(); it.hasNext(); ) {
-          Waiter w = it.next();
+        Waiter waiter = null;
+        for (Waiter w : waiters) {
           if (w.task == t) {
-            it.remove();
             waiter = w;
             break;
           }
         }
-        if (waiter == null) {
-          // Already failed: the fault path owns this task; a stale
-          // completion must neither fault again nor complete. Drop.
+        if (waiter == null || waiter.settled) {
+          // Already failed or completed: the winning path owns this
+          // task; a stale completion must not complete twice. Drop.
           return;
         }
         Fiber fiber = waiter.fiber;
         fiber.w[0] = rc;
         if (fiber.scheduler != null) {
+          waiter.settled = true;
           // Null handoff slot: the answer is the word in w[0], not r[0].
           fiber.scheduler.postToOwner(
               fiber, new MessageHandOffComplete(fiber, waiter.edge, null));
         } else {
+          waiters.remove(waiter);
           fiber.blockedOn = null;
           fiber.waitToken = null;
           if (fiber.state == FiberState.BLOCKED) {
@@ -543,34 +554,36 @@ public final class StrerrorOps {
 
   /**
    * Owner-applied fault for a task the lane cannot complete (worker
-   * death or a task fault such as bind failure). Removes the waiter
+   * death or a task fault such as bind failure). Settles the waiter
    * and records the fault message as pure data; the normal handoff
-   * then wakes the fiber, and the owner's {@code runOne} pre-dispatch
+   * then wakes the fiber, the owner unlinks the settled waiter at
+   * wake-apply time, and the owner's {@code runOne} pre-dispatch
    * check applies the standard fault cleanup (blackhole revert,
    * throwTo acks, root status, exit status). The worker never
-   * transitions the fiber itself. A task with no active waiter is
-   * stale (already completed) and is dropped, never faulted. With no
-   * scheduler (tests only) the transition is direct, loud on stderr.
+   * transitions the fiber itself. A task with no live waiter is
+   * stale (already completed or faulted) and is dropped, never
+   * faulted twice. With no scheduler (tests only) the waiter is
+   * removed and the transition is direct, loud on stderr.
    */
   private static void faultTask(StrerrorLane lane, StrerrorTask t, String message) {
     Fiber fiber = t.fiber;
-    WaitEdge edge = null;
     synchronized (RtsLock.LOCK) {
-      for (var it = lane.waiters.iterator(); it.hasNext(); ) {
-        Waiter w = it.next();
+      Waiter waiter = null;
+      for (Waiter w : lane.waiters) {
         if (w.task == t) {
-          it.remove();
-          edge = w.edge;
+          waiter = w;
           break;
         }
       }
-      if (edge == null) {
+      if (waiter == null || waiter.settled) {
         return;
       }
+      waiter.settled = true;
       fiber.fault(message);
       if (fiber.scheduler != null) {
-        fiber.scheduler.postToOwner(fiber, new MessageHandOffComplete(fiber, edge, null));
+        fiber.scheduler.postToOwner(fiber, new MessageHandOffComplete(fiber, waiter.edge, null));
       } else {
+        lane.waiters.remove(waiter);
         System.err.println("ghc-jvm: fault: " + message);
         fiber.blockedOn = null;
         fiber.waitToken = null;
@@ -581,7 +594,12 @@ public final class StrerrorOps {
     }
   }
 
-  /** Typed active-request check for the snapshot park classifier. Guard: RtsLock. */
+  /**
+   * Typed active-or-settled-request check for the snapshot park
+   * classifier: a live waiter is running natively, a settled one has
+   * its handoff posted but not yet applied. Both keep the parked
+   * fiber's continuation a semantic root. Guard: RtsLock.
+   */
   static boolean hasWaiter(StrerrorLane lane, Fiber fiber, WaitEdge edge) {
     for (Waiter w : lane.waiters) {
       if (w.fiber == fiber && w.edge == edge) {
@@ -612,6 +630,22 @@ public final class StrerrorOps {
     }
   }
 
-  /** Guard: RtsLock. Package-visible for the no-leak assertion. */
-  record Waiter(StrerrorTask task, Fiber fiber, WaitEdge edge) {}
+  /**
+   * Guard: RtsLock. Package-visible for test assertions. {@code
+   * settled} marks a completed/faulted request whose handoff is
+   * posted but not yet applied by the owner; the owner unlinks it in
+   * {@link StrerrorLane#cancel} at wake-apply time.
+   */
+  static final class Waiter {
+    final StrerrorTask task;
+    final Fiber fiber;
+    final WaitEdge edge;
+    boolean settled;
+
+    Waiter(StrerrorTask task, Fiber fiber, WaitEdge edge) {
+      this.task = task;
+      this.fiber = fiber;
+      this.edge = edge;
+    }
+  }
 }

@@ -86,6 +86,7 @@ public final class StrerrorCheck {
     nativeRows();
     requestRefusals();
     laneMechanics();
+    snapshotInflight();
     fiberRoundtrip();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
@@ -332,7 +333,7 @@ public final class StrerrorCheck {
             "state=" + f.state);
         boolean leaked;
         synchronized (RtsLock.LOCK) {
-          leaked = StrerrorOps.LANE.waiters.stream().anyMatch(w -> w.fiber() == f);
+          leaked = StrerrorOps.LANE.waiters.stream().anyMatch(w -> w.fiber == f);
         }
         check("request.no-waiter", !leaked, "waiter leaked");
       } finally {
@@ -390,16 +391,20 @@ public final class StrerrorCheck {
             "wait undone by cancel");
         RuntimeException injected = new RuntimeException("injected death");
         lane.workerDied(injected);
-        // Owner-applied fault: the worker records the message and posts
-        // the normal handoff; it never transitions the fiber itself.
+        // Owner-applied fault: the worker settles the waiter, records
+        // the message, and posts the normal handoff; it never
+        // transitions the fiber itself, and the settled waiter stays
+        // until the owner unlinks it at wake-apply time.
         check("lane.death-records",
             f.faultMessage() != null && f.faultMessage().contains("strerror worker died"),
             "fault=" + f.faultMessage());
-        boolean waiterGone;
+        boolean settledKept;
         synchronized (RtsLock.LOCK) {
-          waiterGone = lane.waiters.isEmpty();
+          settledKept = lane.waiters.size() == 1
+              && lane.waiters.getFirst().fiber == f
+              && lane.waiters.getFirst().settled;
         }
-        check("lane.death-unlinks-waiter", waiterGone, "waiter remains");
+        check("lane.death-settles-kept", settledKept, "waiter unlinked pre-owner");
         check("lane.death-stays-blocked", f.state == FiberState.BLOCKED,
             "worker transitioned the fiber: " + f.state);
         boolean handoffPosted;
@@ -409,9 +414,26 @@ public final class StrerrorCheck {
                   && ho.target() == f && ho.payloadSlot() == null);
         }
         check("lane.death-posts-handoff", handoffPosted, "no null-slot handoff");
+        // Fault-path completion-in-flight: BLOCKED with the handoff
+        // posted but not yet applied — the settled waiter must keep
+        // the snapshot ALWAYS_LIVE.
+        String deathFlightDetail = "";
+        RootSnapshot.ParkClass deathFlightPark = null;
+        try {
+          deathFlightPark = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+        } catch (RootSnapshot.SnapshotFailedException e) {
+          deathFlightDetail = String.valueOf(e.getMessage());
+        }
+        check("lane.death-inflight-always-live",
+            deathFlightPark == RootSnapshot.ParkClass.ALWAYS_LIVE, deathFlightDetail);
         s.caps.get(0).drainInbox();
         check("lane.death-wakes-ready", f.state == FiberState.READY
             && f.blockedOn == null && f.waitToken == null, "state=" + f.state);
+        boolean unlinkedAtApply;
+        synchronized (RtsLock.LOCK) {
+          unlinkedAtApply = lane.waiters.isEmpty();
+        }
+        check("lane.death-owner-unlinks", unlinkedAtApply, "settled waiter leaked");
         s.stepCapability(0);
         check("lane.death-owner-done",
             f.state == FiberState.DONE && f.faultMessage() != null,
@@ -431,6 +453,145 @@ public final class StrerrorCheck {
         seg.close();
       }
     } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // Never bound.
+      }
+      s.shutdown();
+    }
+  }
+
+  /** Simulated park on a scratch lane: link plus BLOCKED state under the lock. */
+  private static void linkSimulated(
+      StrerrorOps.StrerrorLane lane, Fiber f, StrerrorOps.StrerrorTask task, WaitEdge edge) {
+    synchronized (RtsLock.LOCK) {
+      lane.linkingTask = task;
+      try {
+        lane.link(f, edge);
+      } finally {
+        lane.linkingTask = null;
+      }
+      f.blockedOn = lane;
+      f.waitToken = edge;
+      f.state = FiberState.BLOCKED;
+    }
+  }
+
+  private static RootSnapshot.ParkClass parkOf(RootSnapshot snap, Fiber f) {
+    for (RootSnapshot.FiberRoots roots : snap.fibers()) {
+      if (roots.fiberId == f.id) {
+        return roots.park;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Snapshot regression for the completion-in-flight interval: the
+   * settled waiter stays until the owner unlinks it, so a snapshot
+   * taken after the handoff posts but before the owner applies it
+   * still classifies the parked fiber ALWAYS_LIVE. Deterministic on
+   * a scratch non-starting lane (no worker): link, snapshot live,
+   * complete directly, snapshot the interval, then drain and step to
+   * DONE. An unpaired park (lane without the typed token) still
+   * fails the snapshot loudly.
+   */
+  private static void snapshotInflight() {
+    Scheduler s = new Scheduler(1);
+    NativeSegment seg = new NativeSegment(512);
+    try {
+      Fiber f = s.newFiber(0);
+      f.next = ContinueResume.frame();
+      StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerror-snap-test", false);
+      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 512);
+      lane.submitTask(task);
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.SAFE_STRERROR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          lane,
+          f,
+          11L);
+      linkSimulated(lane, f, task, edge);
+      s.block(f);
+      String liveDetail = "";
+      RootSnapshot.ParkClass livePark = null;
+      try {
+        livePark = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        liveDetail = String.valueOf(e.getMessage());
+      }
+      check("snap.live-always-live",
+          livePark == RootSnapshot.ParkClass.ALWAYS_LIVE, liveDetail);
+      lane.complete(task, 0);
+      boolean inFlight;
+      synchronized (RtsLock.LOCK) {
+        inFlight = f.state == FiberState.BLOCKED
+            && lane.waiters.size() == 1
+            && lane.waiters.getFirst().settled;
+      }
+      check("snap.interval-frozen", inFlight, "handoff applied early or waiter lost");
+      String flightDetail = "";
+      RootSnapshot.ParkClass flightPark = null;
+      try {
+        flightPark = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        flightDetail = String.valueOf(e.getMessage());
+      }
+      check("snap.inflight-always-live",
+          flightPark == RootSnapshot.ParkClass.ALWAYS_LIVE, flightDetail);
+      // Failing-first proxy for the pre-fix removal: a BLOCKED fiber
+      // whose waiter was dropped before the owner applied the wake
+      // (exactly the old complete/fault order) must fail the
+      // snapshot. The waiter is restored by re-linking so the
+      // lifecycle below still exercises the real unlink path.
+      synchronized (RtsLock.LOCK) {
+        lane.waiters.clear();
+      }
+      boolean staleThrew = false;
+      String staleDetail = "";
+      try {
+        new RootSnapshot.Builder().addFiber(f).build();
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        staleThrew = String.valueOf(e.getMessage()).contains("without an active request");
+        staleDetail = String.valueOf(e.getMessage());
+      }
+      check("snap.stale-refuses", staleThrew, staleDetail);
+      linkSimulated(lane, f, task, edge);
+      synchronized (RtsLock.LOCK) {
+        lane.waiters.getFirst().settled = true;
+      }
+      Fiber g = s.newFiber(0);
+      g.next = ContinueResume.frame();
+      synchronized (RtsLock.LOCK) {
+        g.blockedOn = lane;
+        g.waitToken = null;
+        g.state = FiberState.BLOCKED;
+      }
+      s.block(g);
+      boolean threw = false;
+      String negDetail = "";
+      try {
+        new RootSnapshot.Builder().addFiber(g).build();
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        threw = String.valueOf(e.getMessage()).contains("unpaired strerror park");
+        negDetail = String.valueOf(e.getMessage());
+      }
+      check("snap.unpaired-refuses", threw, negDetail);
+      synchronized (RtsLock.LOCK) {
+        g.blockedOn = null;
+        g.state = FiberState.DONE;
+      }
+      s.caps.get(0).drainInbox();
+      int guard = 10;
+      while (f.state != FiberState.DONE && guard-- > 0) {
+        s.stepCapability(0);
+      }
+      check("snap.settled-completes",
+          f.state == FiberState.DONE && f.w[0] == 0L,
+          "state=" + f.state + " w0=" + f.w[0]);
+    } finally {
+      seg.close();
       try {
         s.unbindCarrier(0);
       } catch (RuntimeException ignored) {
