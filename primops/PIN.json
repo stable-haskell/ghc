@@ -9,8 +9,8 @@
   "relative_path": "compiler/GHC/Builtin/primops.txt.pp",
   "vendor_path": "primops/vendor/primops.txt.pp",
   "sha256": "8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a",
-  "expected_primop_rows": 945,
-  "expected_distinct_names": 942,
+  "expected_primop_rows": 993,
+  "expected_distinct_names": 990,
   "license": "BSD-3-Clause",
   "obtain": [
     "Preferred: copy from a worktree that already has the pinned GHC tree at .cache/ghc-native/src/compiler/GHC/Builtin/primops.txt.pp (same rev as sources/manifest.json ghc-src).",

@@ -1267,7 +1267,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # + two Goal-0024 D5 NAND names (fetchNandWordAddr#/
         # fetchNandIntArray#, handler-owned non-parking resumable
         # SC RMW into NandResume 3W/1R frames) via NandResumeCheck
-        # + NandEmitCheck + fixtures + spec gate.
+        # + NandEmitCheck + fixtures + spec gate, + 48 Goal-0024
+        # INTDIV names (quot/rem over the pinned 24 integral vector
+        # shapes, ordinary emitters into VecIntegralOps) via
+        # VecIntegralCheck + VecIntegralEmitCheck + fixtures +
+        # spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1514,7 +1518,23 @@ class SpecGenS2bTests(unittest.TestCase):
                             "writeWord64ArrayAsWord64X2#", "writeWord64ArrayAsWord64X4#", "writeWord64ArrayAsWord64X8#",
                             "writeWord64X2Array#", "writeWord64X4Array#", "writeWord64X8Array#",
                             "writeWord8ArrayAsWord8X16#", "writeWord8ArrayAsWord8X32#", "writeWord8ArrayAsWord8X64#",
-                            "writeWord8X16Array#", "writeWord8X32Array#", "writeWord8X64Array#"})
+                            "writeWord8X16Array#", "writeWord8X32Array#", "writeWord8X64Array#"}
+                         | {"quotInt16X16#", "quotInt16X32#", "quotInt16X8#",
+                            "quotInt32X16#", "quotInt32X4#", "quotInt32X8#",
+                            "quotInt64X2#", "quotInt64X4#", "quotInt64X8#",
+                            "quotInt8X16#", "quotInt8X32#", "quotInt8X64#",
+                            "quotWord16X16#", "quotWord16X32#", "quotWord16X8#",
+                            "quotWord32X16#", "quotWord32X4#", "quotWord32X8#",
+                            "quotWord64X2#", "quotWord64X4#", "quotWord64X8#",
+                            "quotWord8X16#", "quotWord8X32#", "quotWord8X64#",
+                            "remInt16X16#", "remInt16X32#", "remInt16X8#",
+                            "remInt32X16#", "remInt32X4#", "remInt32X8#",
+                            "remInt64X2#", "remInt64X4#", "remInt64X8#",
+                            "remInt8X16#", "remInt8X32#", "remInt8X64#",
+                            "remWord16X16#", "remWord16X32#", "remWord16X8#",
+                            "remWord32X16#", "remWord32X4#", "remWord32X8#",
+                            "remWord64X2#", "remWord64X4#", "remWord64X8#",
+                            "remWord8X16#", "remWord8X32#", "remWord8X64#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)

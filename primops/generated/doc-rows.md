@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 945. Implemented: 882. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
+Rows: 993. Implemented: 930. CanFail: 220. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -952,3 +952,51 @@ Rows: 945. Implemented: 882. CanFail: 172. can_fail_warning: 310. Target-defined
 | 943 | `indexDoubleArrayAsDoubleX8#` | `ByteArray#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
 | 944 | `readDoubleArrayAsDoubleX8#` | `MutableByteArray# s, Int#, State# s` | `State# s, DoubleX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
 | 945 | `writeDoubleArrayAsDoubleX8#` | `MutableByteArray# s, Int#, DoubleX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 946 | `quotInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 947 | `remInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 948 | `quotInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 949 | `remInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 950 | `quotInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 951 | `remInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 952 | `quotInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 953 | `remInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 954 | `quotInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 955 | `remInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 956 | `quotInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 957 | `remInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 958 | `quotInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 959 | `remInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 960 | `quotInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 961 | `remInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 962 | `quotInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 963 | `remInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 964 | `quotInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 965 | `remInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 966 | `quotInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 967 | `remInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 968 | `quotInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 969 | `remInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 970 | `quotWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 971 | `remWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 972 | `quotWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 973 | `remWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 974 | `quotWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 975 | `remWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 976 | `quotWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 977 | `remWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 978 | `quotWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 979 | `remWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 980 | `quotWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 981 | `remWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 982 | `quotWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 983 | `remWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 984 | `quotWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 985 | `remWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 986 | `quotWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 987 | `remWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 988 | `quotWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 989 | `remWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 990 | `quotWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 991 | `remWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 992 | `quotWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 993 | `remWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |

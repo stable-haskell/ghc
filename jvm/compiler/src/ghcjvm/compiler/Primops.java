@@ -882,6 +882,10 @@ public final class Primops {
     // pinned 30 vector shapes, 180 concrete index/read/write names over
     // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
     registerVecByteArrayFamily();
+    // INTDIV48 (Goal 0024 SIMD integer): two templates over the pinned
+    // 24 integral vector shapes, 48 concrete quot/rem names over
+    // VecIntegralFamily emitters into ghcjvm.rts.VecIntegralOps.
+    registerVecIntegralFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2745,6 +2749,42 @@ public final class Primops {
               need(e, asForm)));
         }
       }
+    }
+  }
+
+  /**
+   * INTDIV48 (Goal 0024 SIMD integer): two pinned templates over the
+   * pinned 24 integral vector shapes, 48 concrete names. Specs per
+   * the integral-division seam memo: {@code (2,1,[V,V],[V])} with
+   * exact count and element on every rep and no State#/VOID
+   * position; the vector lane is one exact {@code vec:N:E} reference
+   * (F-VEC-REF-001). Name formulas and shape order mirror {@link
+   * VecIntegralFamily#emitters()}; {@link #need} fails class init
+   * loudly on any drift.
+   */
+  private static void registerVecIntegralFamily() {
+    Map<String, Emitter> e = new VecIntegralFamily().emitters();
+    String[][] shapes = {
+      {"Int8", "16"}, {"Int8", "32"}, {"Int8", "64"},
+      {"Int16", "8"}, {"Int16", "16"}, {"Int16", "32"},
+      {"Int32", "4"}, {"Int32", "8"}, {"Int32", "16"},
+      {"Int64", "2"}, {"Int64", "4"}, {"Int64", "8"},
+      {"Word8", "16"}, {"Word8", "32"}, {"Word8", "64"},
+      {"Word16", "8"}, {"Word16", "16"}, {"Word16", "32"},
+      {"Word32", "4"}, {"Word32", "8"}, {"Word32", "16"},
+      {"Word64", "2"}, {"Word64", "4"}, {"Word64", "8"},
+    };
+    for (String[] shape : shapes) {
+      String element = shape[0];
+      int lanes = Integer.parseInt(shape[1]);
+      String vector = element + "X" + lanes;
+      Rep vec = Rep.vec(lanes, element.toLowerCase(java.util.Locale.ROOT));
+      SPECS.put("quot" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "quot" + vector + "#")));
+      SPECS.put("rem" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "rem" + vector + "#")));
     }
   }
 }

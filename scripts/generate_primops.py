@@ -166,6 +166,115 @@ def vba_template_of(op: dict[str, object]) -> str:
     return VBA_HELPER_TEMPLATE[str(op["helper"])]
 
 
+# INTDIV48 template expansion (Goal 0024 SIMD integer). The two pinned
+# vector templates expand deterministically to 48 concrete rows from
+# the reviewed catalog. Every other vector-row claim still fails
+# closed (SG16-3 / AR-6 trap preserved).
+VINT_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vecintdiv" / "concrete-shapes.json"
+)
+VINT_TEMPLATES = (
+    "VecQuotOp",
+    "VecRemOp",
+)
+VINT_PINNED_SHAPES = frozenset(
+    {
+        ("Int8", 16), ("Int8", 32), ("Int8", 64),
+        ("Int16", 8), ("Int16", 16), ("Int16", 32),
+        ("Int32", 4), ("Int32", 8), ("Int32", 16),
+        ("Int64", 2), ("Int64", 4), ("Int64", 8),
+        ("Word8", 16), ("Word8", 32), ("Word8", 64),
+        ("Word16", 8), ("Word16", 16), ("Word16", 32),
+        ("Word32", 4), ("Word32", 8), ("Word32", 16),
+        ("Word64", 2), ("Word64", 4), ("Word64", 8),
+    }
+)
+VINT_HELPER_ARITY = {
+    "quot": (2, 1),
+    "rem": (2, 1),
+}
+VINT_HELPER_TEMPLATE = {
+    "quot": "VecQuotOp",
+    "rem": "VecRemOp",
+}
+
+
+def load_vint_catalog(path: Path | None = None) -> list[dict[str, object]]:
+    """Validated INTDIV48 concrete catalog (single source).
+
+    Fails closed unless the catalog pins the review-bound revision,
+    carries exactly the two templates, and holds 48 unique,
+    self-consistent operations covering all 24 shapes per template.
+    The optional path override exists only for mutant tests.
+    """
+    catalog = VINT_CATALOG_PATH if path is None else path
+    try:
+        raw = catalog.read_bytes()
+    except OSError:
+        die(f"missing vecintegral catalog {VINT_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecintegral catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecintegral catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecintegral catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VINT_TEMPLATES):
+        die("vecintegral catalog templates != pinned two")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 48:
+        die(f"vecintegral catalog: expected 48 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VINT_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecintegral catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "element_bits"):
+            if key not in op:
+                die(f"vecintegral catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecintegral catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecintegral catalog: duplicate name {name!r}")
+        seen[name] = name
+        rep = f"vec:{lanes}:{element.lower()}"
+        if str(op["rep"]) != rep:
+            die(f"vecintegral catalog {name}: rep inconsistent with shape")
+        if list(op["arg_reps"] or []) != [rep, rep]:
+            die(f"vecintegral catalog {name}: arg_reps != [V, V]")
+        if list(op["result_reps"] or []) != [rep]:
+            die(f"vecintegral catalog {name}: result_reps != [V]")
+        helper = str(op["helper"])
+        if helper not in VINT_HELPER_ARITY:
+            die(f"vecintegral catalog {name}: unknown helper {helper!r}")
+        want_arity = VINT_HELPER_ARITY[helper]
+        if (op["arity"], op["results"]) != want_arity:
+            die(f"vecintegral catalog {name}: arity != {want_arity}")
+        template = VINT_HELPER_TEMPLATE[helper]
+        if not name.startswith(helper):
+            die(f"vecintegral catalog {name}: helper/name mismatch")
+        if (element, lanes) not in VINT_PINNED_SHAPES:
+            die(f"vecintegral catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VINT_PINNED_SHAPES:
+            die(f"vecintegral catalog {template}: covers {len(shapes)} shapes, want 24")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def vint_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VINT_HELPER_TEMPLATE[str(op["helper"])]
+
+
 @dataclass(frozen=True)
 class PrimopRow:
     index: int
@@ -884,6 +993,11 @@ def family_claimed_names(
                 if fam_path.stem == "vecbytearray" and internal in VBA_TEMPLATES:
                     for op in load_vba_catalog():
                         if vba_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
+                if fam_path.stem == "vecintegral" and internal in VINT_TEMPLATES:
+                    for op in load_vint_catalog():
+                        if vint_template_of(op) == internal:
                             externals.append(str(op["name"]))
                     continue
                 die(
@@ -1638,20 +1752,86 @@ def expand_vba_table_rows(
     return out
 
 
+def expand_vint_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic INTDIV48 concrete rows from the pinned catalog.
+
+    Validates the two template rows are present as unexpanded vector rows
+    with the pinned operand/result shapes, then appends one scalar-shaped
+    (``vector="[]"``) concrete row per catalog operation. Concrete rows
+    inherit effect/can_fail/warning/section from their template; the
+    vector-lane rep uses the GHC ``ElementXlanes#`` spelling.
+    """
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecQuotOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecRemOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecintegral expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecintegral expansion: template {template} shape drifted")
+    catalog = load_vint_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        template = vint_template_of(op)
+        trow = by_internal[template]
+        vec = f"{element}X{lanes}#"
+        operands = [vec, vec]
+        results = [vec]
+        type_sig = f"{vec} -> {vec} -> {vec}"
+        if name in table_names:
+            die(f"vecintegral expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
 def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     target_defined = load_target_defined()
     implemented = load_implemented()
     text = source.read_text(encoding="utf-8")
     vba_rows = len(load_vba_catalog())
-    expected_independent = independent_expected_row_count(text) + vba_rows
+    vint_rows = len(load_vint_catalog())
+    expected_independent = independent_expected_row_count(text) + vba_rows + vint_rows
     if expected_independent != pin["expected_primop_rows"]:
         die(
             f"PIN expected_primop_rows={pin['expected_primop_rows']} drifts from "
             f"independent count {expected_independent} "
-            f"(primop lines + AccessOps expansions + {vba_rows} vecbytearray)"
+            f"(primop lines + AccessOps expansions + {vba_rows} vecbytearray"
+            f" + {vint_rows} vecintegral)"
         )
     rows = parse_primops(text, target_defined=target_defined, implemented=implemented)
     rows = rows + expand_vba_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
+    rows = rows + expand_vint_table_rows(
         rows, target_defined=target_defined, implemented=implemented
     )
     expected = pin["expected_primop_rows"]

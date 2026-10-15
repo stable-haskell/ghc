@@ -46,8 +46,8 @@ class PrimopTableTests(unittest.TestCase):
         self.assertEqual(pin["ghc_source_id"], ghc["id"])
 
     def test_row_count_matches_independent_count(self) -> None:
-        """P5-1: rows == primop lines + AccessOps expansions + VBA concrete;
-        corrupt reps gone."""
+        """P5-1: rows == primop lines + AccessOps expansions + VBA + VINT
+        concrete; corrupt reps gone."""
         pin = json.loads(PIN.read_text(encoding="utf-8"))
         text = VENDOR.read_text(encoding="utf-8")
         independent = gen.independent_expected_row_count(text)
@@ -58,13 +58,20 @@ class PrimopTableTests(unittest.TestCase):
         )
         vba_rows = len(catalog["operations"])
         self.assertEqual(vba_rows, 180)
-        self.assertEqual(pin["expected_primop_rows"], independent + vba_rows)
+        vint_catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vecintdiv"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        vint_rows = len(vint_catalog["operations"])
+        self.assertEqual(vint_rows, 48)
+        self.assertEqual(
+            pin["expected_primop_rows"], independent + vba_rows + vint_rows)
         self.assertEqual(gen.access_ops_expansion_count(), 90)
         self.assertEqual(len(gen.bytearray_access_ops()), 90)
         self.assertEqual(len(gen.addr_access_ops()), 90)
 
         rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(len(rows), independent + vba_rows)
+        self.assertEqual(len(rows), independent + vba_rows + vint_rows)
         by_name = {r["name"]: r for r in rows}
         sizeof = by_name["getSizeofMutableByteArray#"]
         self.assertEqual(
@@ -87,9 +94,15 @@ class PrimopTableTests(unittest.TestCase):
             "unaligned bytearray AccessOps missing",
         )
         # Spot-check MEM180-ByteArray concrete expansion.
+        vint_prefixes = ("VecQuotOp_", "VecRemOp_")
         vba = [r for r in rows if r["internal_name"].startswith("Vec")
-               and r["vector"] == "[]"]
+               and r["vector"] == "[]"
+               and not r["internal_name"].startswith(vint_prefixes)]
         self.assertEqual(len(vba), 180)
+        # Spot-check INTDIV48 concrete expansion.
+        vint = [r for r in rows if r["internal_name"].startswith(vint_prefixes)
+                and r["vector"] == "[]"]
+        self.assertEqual(len(vint), 48)
         idx = by_name["indexInt8X16Array#"]
         self.assertEqual(idx["operand_reps"], ["ByteArray#", "Int#"])
         self.assertEqual(idx["result_reps"], ["Int8X16#"])
@@ -103,6 +116,17 @@ class PrimopTableTests(unittest.TestCase):
         tmpl = next(r for r in rows if r["internal_name"] == "VecReadByteArrayOp")
         self.assertNotEqual(tmpl["vector"], "[]")
         self.assertFalse(tmpl["implemented"])
+        quot = by_name["quotInt8X16#"]
+        self.assertEqual(quot["operand_reps"], ["Int8X16#", "Int8X16#"])
+        self.assertEqual(quot["result_reps"], ["Int8X16#"])
+        self.assertEqual(quot["effect_class"], "CanFail")
+        self.assertTrue(quot["can_fail"])
+        rem = by_name["remWord64X2#"]
+        self.assertEqual(rem["operand_reps"], ["Word64X2#", "Word64X2#"])
+        self.assertEqual(rem["result_reps"], ["Word64X2#"])
+        qtmpl = next(r for r in rows if r["internal_name"] == "VecQuotOp")
+        self.assertNotEqual(qtmpl["vector"], "[]")
+        self.assertFalse(qtmpl["implemented"])
 
     def test_vba_catalog_mutants_fail_closed(self) -> None:
         """Catalog validation branch discriminators: bad name/formula/

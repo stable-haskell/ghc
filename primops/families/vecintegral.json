@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "VecQuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecRemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "vecintegral",
+  "java_class": "VecIntegralFamily",
+  "schema_version": 1
+}

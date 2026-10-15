@@ -447,6 +447,28 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["vec:16:int8"]},
         )
 
+    def test_vecintegral_quot_declaration_pinned(self) -> None:
+        """Additive scope: quotInt8X16# carries 2|1|vec:16:int8,
+        vec:16:int8|vec:16:int8. Pins one quot lane of INTDIV48."""
+        self.assertIn("quotInt8X16#", self.live)
+        self.assertEqual(
+            self.live["quotInt8X16#"],
+            {"arity": 2, "results": 1,
+             "arg_reps": ["vec:16:int8", "vec:16:int8"],
+             "result_reps": ["vec:16:int8"]},
+        )
+
+    def test_vecintegral_rem_declaration_pinned(self) -> None:
+        """Additive scope: remWord64X2# carries 2|1|vec:2:word64,
+        vec:2:word64|vec:2:word64. Pins one rem lane of INTDIV48."""
+        self.assertIn("remWord64X2#", self.live)
+        self.assertEqual(
+            self.live["remWord64X2#"],
+            {"arity": 2, "results": 1,
+             "arg_reps": ["vec:2:word64", "vec:2:word64"],
+             "result_reps": ["vec:2:word64"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)
