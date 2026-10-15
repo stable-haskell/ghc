@@ -33,6 +33,19 @@
 module VecFmaEdgeSlice (entry, caseCount) where
 
 import GHC.Exts
+-- Pinned GHC.Exts hides all 24 vector FMA names (base GHC/Exts.hs);
+-- import them explicitly from GHC.Prim (pack/unpack/types stay via
+-- GHC.Exts above).
+import GHC.Prim
+  ( fmaddDoubleX2#, fmaddDoubleX4#, fmaddDoubleX8#
+  , fmaddFloatX16#, fmaddFloatX4#, fmaddFloatX8#
+  , fmsubDoubleX2#, fmsubDoubleX4#, fmsubDoubleX8#
+  , fmsubFloatX16#, fmsubFloatX4#, fmsubFloatX8#
+  , fnmaddDoubleX2#, fnmaddDoubleX4#, fnmaddDoubleX8#
+  , fnmaddFloatX16#, fnmaddFloatX4#, fnmaddFloatX8#
+  , fnmsubDoubleX2#, fnmsubDoubleX4#, fnmsubDoubleX8#
+  , fnmsubFloatX16#, fnmsubFloatX4#, fnmsubFloatX8#
+  )
 
 caseCount :: Int
 caseCount = 192
