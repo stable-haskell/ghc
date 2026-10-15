@@ -63,6 +63,7 @@ public final class ThreadOpsCheck {
       case THROWTO_SENDER -> new ThrowToBlocker(s,
           new MessageThrowTo(f, f, new HsException(HsException.USER, "x"), true), null, false);
       case SAFE_STRERROR -> StrerrorOps.LANE;
+      case FD_READ, FD_WRITE -> FdWaitOps.LANE;
       case BOUND_PARK, STABLE_PTR -> new Object();
     };
   }
@@ -111,6 +112,8 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
       {WaitEdge.Kind.SAFE_STRERROR, 10},
+      {WaitEdge.Kind.FD_READ, 3},
+      {WaitEdge.Kind.FD_WRITE, 4},
     };
     for (Object[] row : rows) {
       WaitEdge.Kind kind = (WaitEdge.Kind) row[0];
@@ -133,6 +136,10 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
       {WaitEdge.Kind.SAFE_STRERROR, 10},
+      // Unlinked fiber on the fd lane: wake in flight, settled
+      // direction reads NOT_BLOCKED (detached convention).
+      {WaitEdge.Kind.FD_READ, 0},
+      {WaitEdge.Kind.FD_WRITE, 0},
     };
     for (Object[] row : rows) {
       WaitEdge.Kind kind = (WaitEdge.Kind) row[0];

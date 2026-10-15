@@ -20,7 +20,11 @@ public final class WaitEdge {
     /** throwTo sender blocked until the target acknowledges (WE-9 / W1.6). */
     THROWTO_SENDER,
     /** Row-specific SAFE strerror wait: rooted request on the strerror lane. */
-    SAFE_STRERROR
+    SAFE_STRERROR,
+    /** waitRead# park on the fd-wait service (direction: read). */
+    FD_READ,
+    /** waitWrite# park on the fd-wait service (direction: write). */
+    FD_WRITE
   }
 
   public enum EdgeClass {

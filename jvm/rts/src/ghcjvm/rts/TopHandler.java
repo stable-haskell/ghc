@@ -91,6 +91,16 @@ public final class TopHandler {
       return "ghc-internal:GHC.Internal.Exception.Type.ArithException:\n\n"
           + "divide by zero";
     }
+    if (payload == RtsExceptions.awaitEventBadFd()) {
+      // Goal 0024 fd-wait row: PINNED Show text "awaitEvent: invalid
+      // argument (Bad file descriptor)" (pinned GHC 9.14 non-threaded
+      // oracle probe, /tmp/badfd-probe). Type line is the defining
+      // IOError module; coordinator verifies the full uncaught top
+      // rendering differentially. Interim CP-2 placeholder; typed
+      // IOError matching HELD for XU-D5. No typed catchability.
+      return "ghc-internal:GHC.Internal.IO.Exception.IOError:\n\n"
+          + "awaitEvent: invalid argument (Bad file descriptor)";
+    }
     if (payload instanceof Con con) {
       return con.info.name;
     }

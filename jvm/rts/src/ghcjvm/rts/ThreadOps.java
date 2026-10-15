@@ -60,6 +60,8 @@ public final class ThreadOps {
   public static final int BLOCKED_ON_BLACK_HOLE = 2;
   /** Pinned {@code BlockedOnRead}: every NIO wait is read-side. */
   public static final int BLOCKED_ON_READ = 3;
+  /** Pinned {@code BlockedOnWrite}: fd-wait write-side parks. */
+  public static final int BLOCKED_ON_WRITE = 4;
   /** Pinned {@code BlockedOnDelay} (timer). */
   public static final int BLOCKED_ON_DELAY = 5;
   /** Pinned {@code BlockedOnSTM}. */
@@ -115,6 +117,8 @@ public final class ThreadOps {
       case STM_RETRY -> BLOCKED_ON_STM;
       case THROWTO_SENDER -> BLOCKED_ON_MSG_THROWTO;
       case SAFE_STRERROR -> BLOCKED_ON_C_CALL;
+      case FD_READ -> BLOCKED_ON_READ;
+      case FD_WRITE -> BLOCKED_ON_WRITE;
       case BOUND_PARK, STABLE_PTR -> throw new IllegalStateException(
           "ThreadOps.status: no pinned status for " + edge.kind);
     };
@@ -150,6 +154,9 @@ public final class ThreadOps {
     }
     if (b instanceof StrerrorOps.StrerrorLane) {
       return BLOCKED_ON_C_CALL;
+    }
+    if (b instanceof FdWaitOps.FdWaitLane lane) {
+      return lane.statusOf(f);
     }
     throw new IllegalStateException(
         "ThreadOps.status: unmapped blockedOn " + b.getClass().getName());

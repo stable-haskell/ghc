@@ -730,6 +730,8 @@ unsafeFreezeSmallArray#	2	2
 unsafeThawArray#	2	2
 unsafeThawByteArray#	2	2
 unsafeThawSmallArray#	2	2
+waitRead#	2	1
+waitWrite#	2	1
 word16ToInt16#	1	1
 word16ToWord#	1	1
 word2Double#	1	1

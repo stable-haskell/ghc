@@ -43,11 +43,12 @@ public final class RtsIfaceCheck {
           + "FiberState.values=[RUNNING, BLOCKED, READY, DONE];"
           + "Info.reEnter()=ghcjvm.rts.Info;"
           + "Interruptibility.values=[UNINTERRUPTIBLE, INTERRUPTIBLE, DEFERRED_TO_CALL_RETURN];"
-          + "Message.permits=[MessageBlackHoleWake, MessageBlockedIndefinitely, MessageHandOffComplete,"
-          + " MessageShutdown, MessageThrowTo, MessageWakeup];"
+          + "Message.permits=[MessageBlackHoleWake, MessageBlockedIndefinitely, MessageFdComplete,"
+          + " MessageHandOffComplete, MessageShutdown, MessageThrowTo, MessageWakeup];"
           + "Message.target()=ghcjvm.rts.Fiber;"
           + "MessageBlackHoleWake.record=[target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageBlockedIndefinitely.record=[exception:ghcjvm.rts.HsException,target:ghcjvm.rts.Fiber];"
+          + "MessageFdComplete.record=[outcome:ghcjvm.rts.MessageFdComplete$Outcome,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageHandOffComplete.record=[payloadSlot:java.lang.Object,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageShutdown.record=[target:ghcjvm.rts.Fiber];"
           + "MessageThrowTo.record=[exception:ghcjvm.rts.HsException,maskAware:boolean,sender:ghcjvm.rts.Fiber,target:ghcjvm.rts.Fiber];"
@@ -60,7 +61,7 @@ public final class RtsIfaceCheck {
           + "Stack.pushW(long)=void;Stack.reserve(int,int)=boolean;Stack.summary()=java.lang.String;"
           + "Stack.topInfo()=ghcjvm.rts.Info;"
           + "WaitEdge.EdgeClass.values=[RESOURCE_TO_WAITER, ADMIN_ONLY];"
-          + "WaitEdge.Kind.values=[STM_RETRY, TIMER, NIO, BOUND_PARK, STABLE_PTR, MVAR, BLACK_HOLE, THROWTO_SENDER, SAFE_STRERROR];"
+          + "WaitEdge.Kind.values=[STM_RETRY, TIMER, NIO, BOUND_PARK, STABLE_PTR, MVAR, BLACK_HOLE, THROWTO_SENDER, SAFE_STRERROR, FD_READ, FD_WRITE];"
           + "WaitEdge.State.values=[BLOCKED, AWAKE, CANCELLED];"
           + "Waker.postToOwner(ghcjvm.rts.Fiber,ghcjvm.rts.Message)=void;";
 

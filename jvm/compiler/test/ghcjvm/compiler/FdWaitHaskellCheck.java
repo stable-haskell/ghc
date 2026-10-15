@@ -16,7 +16,7 @@ public final class FdWaitHaskellCheck {
   private FdWaitHaskellCheck() {}
 
   private static final List<String> EXPECTED = List.of(
-      "0 1", "1 0", "2 987654321");
+      "0 1", "1 0", "2 987654321", "3 103", "4 204", "5 42", "6 8", "7 987654321", "8 6");
 
   private static List<String> run(Path document) throws Exception {
     Map<String, byte[]> entries = Main.compile(List.of(document));
@@ -79,6 +79,6 @@ public final class FdWaitHaskellCheck {
       }
       actual.forEach(System.out::println);
     }
-    System.out.println("fdwait-haskell PASS 3x2");
+    System.out.println("fdwait-haskell PASS 9x2");
   }
 }

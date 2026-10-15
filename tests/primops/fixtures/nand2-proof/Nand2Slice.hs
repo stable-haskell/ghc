@@ -49,10 +49,15 @@
 -- Sequential workers chain two NANDs; sentinel workers additionally fold
 -- @==#@ checks over adjacent-cell sentinels (each 1 when intact).
 -- All inits and operands are in-bounds, 8-aligned, single-threaded heap or
--- pinned cells: the CX succeeds on the first attempt, so no YIELD is
--- observable here (the JVM profile is fail-closed on invalid storage while
--- native bounds are unchecked, so faulting arms would diverge by design
--- and are absent; negatives stay with the RTS legs per D5).
+-- pinned cells. Resume control path (JVM, from the frozen emitter
+-- seed): the compiler seeds the witness slot @w[2]@ with 0, so
+-- zero-init arms succeed on the first strong CX while nonzero-init
+-- arms lose once, YIELD, and succeed on the witnessed retry — all
+-- deterministic single-threaded. The fold observes old/new values
+-- only, so both paths agree; the JVM profile is fail-closed on
+-- invalid storage while native bounds are unchecked, so faulting
+-- arms would diverge by design and are absent; negatives stay with
+-- the RTS legs per D5.
 --
 -- Claim boundary: sequential success-path old/new exactness plus
 -- generated return-continuation delivery. Retry/YIELD/resume-continuation

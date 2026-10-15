@@ -581,6 +581,8 @@ public final class RootSnapshot {
           handoffs.add(new Handoff(at, boxed));
         }
         case MessageWakeup wu -> liveFibers.add(requireFiber(wu.target(), "wakeup target", index));
+        case MessageFdComplete fc ->
+            liveFibers.add(requireFiber(fc.target(), "fdwait target", index));
         case MessageBlackHoleWake bh ->
             liveFibers.add(requireFiber(bh.target(), "black-hole target", index));
         case MessageShutdown sd ->
@@ -765,8 +767,33 @@ public final class RootSnapshot {
         }
         return ParkClass.ALWAYS_LIVE;
       }
+      if (f.blockedOn instanceof FdWaitOps.FdWaitLane) {
+        // fd-wait ingress: the caller's continuation stays a semantic
+        // root while the poll worker owns the wait. Typed verification
+        // mirrors the strerror arm: direction edge on this fiber and
+        // lane with a live waiter; anything else fails loudly.
+        if ((tokenKind != WaitEdge.Kind.FD_READ && tokenKind != WaitEdge.Kind.FD_WRITE)
+            || !(f.waitToken instanceof WaitEdge e)
+            || e.waiter != f
+            || e.resource != f.blockedOn) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " unpaired fdwait park (blockedOn/waitToken disagree)");
+        }
+        FdWaitOps.FdWaitLane lane = (FdWaitOps.FdWaitLane) f.blockedOn;
+        boolean active;
+        synchronized (RtsLock.LOCK) {
+          active = FdWaitOps.hasWaiter(lane, f, e);
+        }
+        if (!active) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " fdwait park without an active request");
+        }
+        return ParkClass.ALWAYS_LIVE;
+      }
       if (tokenKind == WaitEdge.Kind.TIMER
           || tokenKind == WaitEdge.Kind.NIO
+          || tokenKind == WaitEdge.Kind.FD_READ
+          || tokenKind == WaitEdge.Kind.FD_WRITE
           || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
         throw new SnapshotFailedException(
             "fiber " + f.id + " unpaired ingress token (blockedOn/waitToken disagree)");

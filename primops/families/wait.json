@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "WaitReadOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "WaitWriteOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    }
+  },
+  "family": "wait",
+  "java_class": "FdWaitFamily",
+  "schema_version": 1
+}

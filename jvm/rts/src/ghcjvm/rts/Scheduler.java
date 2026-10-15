@@ -535,6 +535,7 @@ public final class Scheduler implements Waker {
       case MessageBlackHoleWake b -> applyWake(b.target(), b.token(), "bh-wake");
       case MessageThrowTo th -> applyThrowToMessage(th);
       case MessageBlockedIndefinitely bi -> applyBlockedIndefinitely(bi);
+      case MessageFdComplete fc -> applyFdComplete(fc);
       case MessageShutdown sh -> applyShutdownMessage(sh);
     }
   }
@@ -659,6 +660,71 @@ public final class Scheduler implements Waker {
       target.enqueueAsync(new AsyncReq(0L, msg.exception(), "blocked-indefinitely", null));
       enqueueLocked(target);
       trace.add("blocked-indef " + target.id);
+    }
+  }
+
+  /**
+   * Owner-side fd-wait completion (Goal 0024 fd-wait row). Mirrors
+   * {@link #applyWake} token discipline (DONE refuses, non-BLOCKED
+   * no-ops, stale token is refused and counted). {@code READY}
+   * requeues plainly. {@code BAD_FD} requeues with the synchronous
+   * {@code awaitEvent} IOError in {@code raised} and {@link
+   * RaiseResume} in {@code next}, so the dispatcher unwinds at the
+   * resume point regardless of mask — the native primop outcome,
+   * not an async request. {@code FAILED} requeues with worker-set
+   * fault text ({@code runOne} diverts to DONE). {@code CLOSED}
+   * requeues with an async {@code RESOURCE_CLOSED} raise (NioWait
+   * close shape).
+   */
+  private void applyFdComplete(MessageFdComplete msg) {
+    Fiber target = msg.target();
+    Object token = msg.token();
+    synchronized (RtsLock.LOCK) {
+      if (target.state == FiberState.DONE) {
+        trace.add("fd-refuse-done " + target.id);
+        return;
+      }
+      if (target.state != FiberState.BLOCKED) {
+        trace.add("fd-noop " + target.id + " state=" + target.state);
+        return;
+      }
+      if (target.waitToken == null || target.waitToken != token) {
+        staleWakeRefused++;
+        trace.add("fd-stale " + target.id);
+        return;
+      }
+      Object blocker = target.blockedOn;
+      if (blocker instanceof Blocker b) {
+        b.cancel(target, token);
+      }
+      if (token instanceof WaitEdge edge) {
+        edge.tryAwake();
+      }
+      target.blockedOn = null;
+      target.waitToken = null;
+      switch (msg.outcome()) {
+        case READY -> {}
+        case BAD_FD -> {
+          target.raised =
+              new HsException(HsException.USER, RtsExceptions.awaitEventBadFd());
+          target.next = RaiseResume.frame();
+          // The sync raise is committed: skip ONE async poll so a
+          // pending throwTo cannot fault "overwrite committed raise"
+          // before RaiseResume runs (CatchFrame precedent). The
+          // pending async stays queued for the next safe point.
+          target.skipAsyncPoll = true;
+        }
+        case FAILED -> {}
+        case CLOSED ->
+            target.enqueueAsync(new AsyncReq(0L,
+                new HsException(HsException.RESOURCE_CLOSED, null), "fdwait-closed", null));
+      }
+      target.state = FiberState.READY;
+      enqueueLocked(target);
+      if (blocker instanceof Blocker b2) {
+        b2.afterWake(target, token);
+      }
+      trace.add("fd-" + msg.outcome().name().toLowerCase() + " " + target.id);
     }
   }
 
@@ -1184,6 +1250,7 @@ public final class Scheduler implements Waker {
    */
   public void shutdown() {
     stopped = true;
+    FdWaitOps.LANE.detach(this);
     if (timers != null) {
       timers.shutdown();
     }

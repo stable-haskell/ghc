@@ -23,6 +23,7 @@ public sealed interface Message
         MessageHandOffComplete,
         MessageBlackHoleWake,
         MessageBlockedIndefinitely,
+        MessageFdComplete,
         MessageShutdown {
   /** Fiber the owner must apply this message to. */
   Fiber target();

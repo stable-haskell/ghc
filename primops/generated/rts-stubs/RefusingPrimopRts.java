@@ -26,8 +26,6 @@ public final class RefusingPrimopRts {
     s.add("prompt#");
     s.add("control0#");
     s.add("catchSTM#");
-    s.add("waitRead#");
-    s.add("waitWrite#");
     s.add("listThreads#");
     s.add("compactNew#");
     s.add("compactResize#");

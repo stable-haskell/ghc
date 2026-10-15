@@ -869,6 +869,10 @@ public final class Primops {
     // numSparks# over SparkFamily emitters into SparkPrimopOps on
     // the calling fiber's shared scheduler pool.
     registerSparkFamily();
+    // waitRead#/waitWrite# (Goal 0024 fd-wait row): (Int#, State#)
+    // -> State# over Codegen-owned FdWaitFamily handlers into the
+    // FdWaitOps poll service (delay# precedent). Not control effects.
+    registerWaitFamily();
     // MEM180-ByteArray (Goal 0024 SIMD memory): six templates over the
     // pinned 30 vector shapes, 180 concrete index/read/write names over
     // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
@@ -2648,6 +2652,22 @@ public final class Primops {
     SPECS.put("numSparks#", new Spec(1, 2,
         List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT),
         need(e, "numSparks#")));
+  }
+
+  /**
+   * waitRead#/waitWrite# (Goal 0024 fd-wait row): saturated shape
+   * (2, 1). The blocking lowering lives in the Codegen-owned
+   * {@code FdWaitFamily} handlers (delay# precedent); the Spec
+   * emitters refuse. Not control effects.
+   */
+  private static void registerWaitFamily() {
+    Map<String, Emitter> e = new FdWaitFamily().emitters();
+    SPECS.put("waitRead#", new Spec(2, 1,
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "waitRead#")));
+    SPECS.put("waitWrite#", new Spec(2, 1,
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        need(e, "waitWrite#")));
   }
 
   /**

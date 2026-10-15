@@ -551,6 +551,56 @@ def generate_delay_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-wait: waitRead#/waitWrite# tail / non-tail docs (coverage-only).
+# ---------------------------------------------------------------------------
+
+def generate_wait_coverage(outdir: Path) -> list[str]:
+    """Write the four wait coverage docs (tail + non-tail each) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. waitRead#/waitWrite# have the delay# shape
+    ((Int#, State#) -> State#, no non-void results), so both builders
+    mirror generate_delay_coverage exactly (minimal void tail module;
+    non-tail scrutinizes the op under a multi-arity-0 case with one
+    binderless default alt).
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    names: list[str] = []
+    for opname, tag in (("waitRead#", "WaitRead"), ("waitWrite#", "WaitWrite")):
+        mod = f"S2b{tag}T"
+        d = _gen_base_doc(mod, skeleton)
+        op = _gen_op(opname, ["fd", None], {"fd": 0}, [])
+        d["bindings"] = [_gen_entry(mod, [("fd", "int")], op, [])]
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+        mod = f"S2b{tag}NT"
+        d = _gen_base_doc(mod, skeleton)
+        op = {"args": [{"var": {"entity": "binding", "name": "fd", "ns": "v",
+                                "ord": 0}},
+                       _void_var()],
+              "e": "op", "op": {"k": "primop", "name": opname},
+              "result_reps": []}
+        plus = {"args": [{"var": {"entity": "binding", "name": "n", "ns": "v",
+                                  "ord": 1}},
+                         {"lit": {"l": "number", "type": "int", "value": "100"}}],
+                "e": "op", "op": {"k": "primop", "name": "+#"},
+                "result_reps": ["int"]}
+        body = {"alt_type": {"arity": 0, "t": "multi"},
+                "alts": [{"binders": [], "con": {"c": "default"}, "rhs": plus}],
+                "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                                  "ord": 0},
+                           "reps": []},
+                "e": "case", "scrut": op}
+        d["bindings"] = [_gen_entry(mod, [("fd", "int"), ("n", "int")],
+                                    body, ["int"])]
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Coverage-concurrency: yield# tail / non-tail docs (coverage-only, never golden).
 # ---------------------------------------------------------------------------
 
@@ -1144,7 +1194,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # names (par#/spark#/getSpark#/numSparks#, ordinary emitters
         # into the calling fiber's shared scheduler pool) via
         # SparkPrimopCheck (52) + SparkEmitCheck + fixtures +
-        # spec/baseline gate.
+        # spec/baseline gate, + two Goal-0024 WAIT names
+        # (waitRead#/waitWrite#, Codegen-owned blocking handlers
+        # into the FdWaitOps poll service, delay# precedent) via
+        # FdWaitCheck + FdWaitHaskellCheck + fixtures + spec gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1330,6 +1383,7 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"labelThread#", "threadLabel#", "isCurrentThreadBound#"}
                          | {"fork#", "forkOn#"}
                          | {"par#", "spark#", "getSpark#", "numSparks#"}
+                         | {"waitRead#", "waitWrite#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
@@ -1735,6 +1789,10 @@ class SpecGenS2bTests(unittest.TestCase):
         self.assertEqual(
             generate_concurrency_coverage(both),
             ["S2bYieldNT.jstg.json", "S2bYieldT.jstg.json"])
+        self.assertEqual(
+            generate_wait_coverage(both),
+            ["S2bWaitReadNT.jstg.json", "S2bWaitReadT.jstg.json",
+             "S2bWaitWriteNT.jstg.json", "S2bWaitWriteT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")

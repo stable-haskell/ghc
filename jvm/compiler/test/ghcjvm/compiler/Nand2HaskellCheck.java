@@ -6,6 +6,7 @@ import ghcjvm.rts.Linker;
 import ghcjvm.rts.Nand2HaskellBridge;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,8 +52,11 @@ public final class Nand2HaskellCheck {
     return new Linker(files).link("Nand2Entry", "entry", 1, List.of("int"), List.of("int"));
   }
 
-  private static List<String> runDoc(Path document) throws Exception {
-    return Nand2HaskellBridge.run(link(Main.compile(List.of(document))));
+  private static List<String> runDocs(List<Path> documents) throws Exception {
+    // Nand2Entry imports Nand2Slice: every home-module document
+    // (Entry plus its Slice dependency) compiles together. The
+    // single-document form silently drops the Slice import.
+    return Nand2HaskellBridge.run(link(Main.compile(List.copyOf(documents))));
   }
 
   private static List<String> runJar(Path program) throws Exception {
@@ -89,20 +93,24 @@ public final class Nand2HaskellCheck {
       actual.forEach(System.out::println);
       return;
     }
-    if (args.length == 4 && args[0].equals("--haskell")) {
-      List<String> oracle = readOracle(Path.of(args[3]));
-      for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-        List<String> actual = runDoc(document);
-        if (!actual.equals(oracle)) {
-          throw new AssertionError(document.getFileName() + " compiled JVM rows differ: "
-              + actual);
-        }
-        actual.forEach(System.out::println);
+    if (args.length >= 4 && args[0].equals("--haskell")) {
+      // Optimization levels stay paired per invocation: pass all
+      // same-level home docs (Entry + Slice) plus the oracle, e.g.
+      // --haskell O1Entry.json O1Slice.json native.out, once per
+      // level. Each level prints its 26 rows on match.
+      List<Path> documents = new ArrayList<>();
+      for (int i = 1; i < args.length - 1; i++) {
+        documents.add(Path.of(args[i]));
       }
-      System.out.println("nand2-haskell PASS 26x2");
+      List<String> oracle = readOracle(Path.of(args[args.length - 1]));
+      List<String> actual = runDocs(documents);
+      if (!actual.equals(oracle)) {
+        throw new AssertionError("compiled JVM rows differ from the native oracle: " + actual);
+      }
+      actual.forEach(System.out::println);
       return;
     }
     throw new IllegalArgumentException("usage: Nand2HaskellCheck "
-        + "--haskell program.jar native.out | --haskell O0.jstg.json O1.jstg.json native.out");
+        + "--haskell program.jar native.out | --haskell ENTRY.jstg.json [SLICE.jstg.json ...] native.out");
   }
 }

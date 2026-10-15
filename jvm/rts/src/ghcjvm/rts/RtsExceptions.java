@@ -187,4 +187,22 @@ public final class RtsExceptions {
   public static Con divZero() {
     return DIV_ZERO;
   }
+
+  private static final Info AWAIT_EVENT_BAD_FD_INFO =
+      Info.constructor("rts-placeholder:awaitEventBadFd", 1, new byte[0]);
+
+  private static final Con AWAIT_EVENT_BAD_FD = new Con.C0(AWAIT_EVENT_BAD_FD_INFO);
+
+  /**
+   * Placeholder at WHNF for a {@code waitRead#}/{@code waitWrite#} on an
+   * invalid fd (Goal 0024 fd-wait row; pinned native text {@code
+   * awaitEvent: invalid argument (Bad file descriptor)}). Interim CP-2
+   * placeholder like its siblings: only the top-handler rendering
+   * carries the exact native text; a typed {@code SomeException}/
+   * {@code IOError} match faults until the exception-roots slice
+   * retires the placeholders (XU-D5). No typed catchability claimed.
+   */
+  public static Con awaitEventBadFd() {
+    return AWAIT_EVENT_BAD_FD;
+  }
 }

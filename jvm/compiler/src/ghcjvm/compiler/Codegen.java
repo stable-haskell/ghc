@@ -2192,6 +2192,7 @@ final class Codegen {
         new DelayFamily(),
         new DoubleFamily(),
         new ExceptionFamily(),
+        new FdWaitFamily(),
         new FloatFamily(),
         new ForkFamily(),
         new IntFamily(),

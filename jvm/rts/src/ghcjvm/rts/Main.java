@@ -357,13 +357,21 @@ public final class Main {
    * (process timeouts, supervision caps), not product semantics, and
    * the first-use bind path (library load plus probes) is cold work
    * the product must not pretend is bounded. Runs on the bound
-   * carrier; the drain is owner-legal.
+   * carrier; the drain is owner-legal. Package-visible test seam.
    */
-  private static boolean waitForeignRoot(Scheduler s, Fiber f) {
+  static boolean waitForeignRoot(Scheduler s, Fiber f) {
+    // Scheduler-owned fd pending holds an idle NONTERMINAL root only:
+    // a DONE root with a never-ready forked child must still complete
+    // (shutdown detaches the children); otherwise Main would wait
+    // forever past main completion. Unrelated schedulers' requests
+    // never hold this root (hasPendingFor is scheduler-scoped).
     boolean waiting;
     synchronized (RtsLock.LOCK) {
       waiting =
-          f.state == FiberState.BLOCKED && f.blockedOn instanceof StrerrorOps.StrerrorLane;
+          (f.state == FiberState.BLOCKED
+                  && (f.blockedOn instanceof StrerrorOps.StrerrorLane
+                      || f.blockedOn instanceof FdWaitOps.FdWaitLane))
+              || (f.state != FiberState.DONE && FdWaitOps.LANE.hasPendingFor(s));
     }
     if (!waiting) {
       return false;

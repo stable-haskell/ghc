@@ -24,8 +24,6 @@ UNIMPLEMENTED = [
     "prompt#",
     "control0#",
     "catchSTM#",
-    "waitRead#",
-    "waitWrite#",
     "listThreads#",
     "compactNew#",
     "compactResize#",
@@ -84,7 +82,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 67)
+        self.assertEqual(len(UNIMPLEMENTED), 65)
 
     def test_unimplemented_casInt8Array_(self) -> None:
         self.fail(
@@ -155,18 +153,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_catchSTM_(self) -> None:
         self.fail(
             'primop catchSTM# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_waitRead_(self) -> None:
-        self.fail(
-            'primop waitRead# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_waitWrite_(self) -> None:
-        self.fail(
-            'primop waitWrite# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

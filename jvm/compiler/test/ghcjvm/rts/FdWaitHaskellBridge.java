@@ -31,8 +31,8 @@ public final class FdWaitHaskellBridge {
     Scheduler scheduler = new Scheduler(1);
     boolean bound = false;
     try {
-      List<String> rows = new ArrayList<>(3);
-      for (int selector = 0; selector <= 2; selector++) {
+      List<String> rows = new ArrayList<>(9);
+      for (int selector = 0; selector <= 8; selector++) {
         Fiber fiber = scheduler.newRoot(0, 100_000, 1024, true, entry, false);
         fiber.popR();
         fiber.pushInfo(Stop.frame(1, 0));

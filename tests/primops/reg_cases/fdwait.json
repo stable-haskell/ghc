@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "fdwait",
-  "families": ["delay"],
+  "families": ["wait"],
   "title": "waitRead#/waitWrite#: compiled stdio fd-wait differential",
   "status": "wired-unproven",
   "evidence": "Consumer authored source-only (no execution in this lane): FdWaitHaskellCheck/Bridge drive compiled FdWaitEntry.entry selectors 0-2 on one owned checking Scheduler with BLOCKED tolerated (park-and-resume is a legal path; the inline timeout-0 fast path may skip parking) against the native oracle rows. Fixture-declared rows 0->1 (waitWrite# fd 1), 1->0 (waitRead# fd 0), 2->987654321 (default probe) retained as the 3-row contract. Oracle requires the NON-THREADED profile with stdin at EOF (closed pipe or </dev/null; EOF-ready rule); threaded exercises a different path. Native oracle capture, fd-wait service registration, O0/O1 JVM runs, and case-level regression qualification are owed to the integrator (Main). Full pipe-matrix coverage stays in the Java FdWaitCheck lane.",
