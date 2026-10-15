@@ -1,0 +1,8 @@
+mask-async-return 1
+mask-uninterruptible-return 1
+unmask-return 1
+mask-async-catch 1
+mask-uninterruptible-catch 1
+unmask-catch 1
+negative-default 1
+unknown-default 1
