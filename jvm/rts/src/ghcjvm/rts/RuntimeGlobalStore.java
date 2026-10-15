@@ -2,7 +2,8 @@
 package ghcjvm.rts;
 
 /**
- * Program-wide single-winner global slots for the RTS event-manager and timer threads.
+ * Program-wide single-winner global slots: the RTS event-manager and timer threads,
+ * plus the GHC.Conc.Signal handler-table store (Goal 0028 signal CAF).
  *
  * <p>Mirrors the pinned native semantics of {@code rts/Globals.c} (rev {@code 2c2ebfa8},
  * lines 75-102): {@code getOrSet} installs the FIRST NONZERO pointer, returns the WINNER
@@ -21,6 +22,7 @@ package ghcjvm.rts;
 public final class RuntimeGlobalStore {
   private static final RuntimeGlobalStore EVENT = new RuntimeGlobalStore();
   private static final RuntimeGlobalStore TIMER = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore SIGNAL = new RuntimeGlobalStore();
 
   /** The system event-manager thread slot. */
   public static RuntimeGlobalStore systemEventThread() {
@@ -30,6 +32,18 @@ public final class RuntimeGlobalStore {
   /** The system timer thread slot. */
   public static RuntimeGlobalStore systemTimerThread() {
     return TIMER;
+  }
+
+  /**
+   * The GHC.Conc.Signal handler-table slot (third first-winner slot).
+   *
+   * <p>This is the {@code StablePtr} first-winner slot behind the {@code
+   * getOrSetGHCConcSignalSignalHandlerStore} FFI leg: it is NOT the
+   * integer-SPI {@link SignalHandlerStore} (the signo-to-SPI table), which
+   * stores plain ints and never takes part in sharedCAF.
+   */
+  public static RuntimeGlobalStore systemSignalHandlerStore() {
+    return SIGNAL;
   }
 
   private StableTable.StablePtr winner;

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "slice": "0028-boundproof",
+  "status": "acceptance-prep-constructed; native capture and JVM proofs QUEUED, not run",
+  "base_commit": "92367ec5c9728b9c74e62ab3318b6a3a507539f5",
+  "overlay_freeze": "state/leases/0028-overlay-freeze.json (218 paths, list sha 3d35ebcdeae8)",
+  "seam": [
+    "goals/0024-primop-abi-block-resume-and-families.md (BOUND-TASK SEAM ADOPTED note)",
+    "notes/evidence/boundtask/0028-boundtask-seam.md"
+  ],
+  "files": [
+    {
+      "path": "tests/primops/fixtures/boundtask-proof/btproof_probe.h",
+      "sha256": "7b12887d3ddd4e84fc8820edb91ec5a830489e5e58aa85ed4c20a3a2659251c0"
+    },
+    {
+      "path": "tests/primops/fixtures/boundtask-proof/btproof_probe.c",
+      "sha256": "5310e04442bc5396f6e42119cb1e2a8edb0c7beb19ed67308d5ae217c325a7aa"
+    },
+    {
+      "path": "tests/primops/fixtures/boundtask-proof/BtProofEntry.hs",
+      "sha256": "a3ea99ed8cb0d54fdb40dbb4f7a5716d799f545b75623b3d70eff94b9fde9bb5"
+    },
+    {
+      "path": "tests/primops/fixtures/boundtask-proof/BtProofNativeMain.hs",
+      "sha256": "d10f11b8c381a434b1ff1926359a09d4e4ef2489c6a3e921cbc735f36a960cba"
+    }
+  ],
+  "c_build": {
+    "cc": "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc",
+    "cc_version": "clang 21.1.8, aarch64-apple-darwin",
+    "cflags": ["-std=c11", "-Werror=vla", "-pedantic", "-Wall", "-Wextra"],
+    "extra_verified": ["-Werror"],
+    "runtime_compilation": false
+  },
+  "haskell_static": {
+    "pinned_ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "pinned_ghc_version": "9.14 (Stable Haskell Edition)",
+    "check": "-fno-code (exit 0, zero warnings); -fno-code -Wall (exit 0, zero warnings)",
+    "cross_check": "bootstrap ghc 9.8.4 -fno-code exit 0"
+  },
+  "phase_N_native_capture": {
+    "status": "QUEUED",
+    "serial_after": "structcap heavy window frees (coordinator signal)",
+    "profile": "threaded RTS (-threaded), pinned GHC 9.14 oracle, C file linked in, no network",
+    "missing_inputs": [
+      "N1: coordinator signal that the structcap heavy window is free (serial-only rule)",
+      "N2: capture runner owning the build+run commands below",
+      "N3: protected recording of emitted outputs as oracle expectations (INV-TEST-001)"
+    ],
+    "commands": [
+      "<pinned-ghc> -threaded -O1 -o /tmp/btproof-native/BtProofNative tests/primops/fixtures/boundtask-proof/BtProofNativeMain.hs tests/primops/fixtures/boundtask-proof/BtProofEntry.hs tests/primops/fixtures/boundtask-proof/btproof_probe.c",
+      "/tmp/btproof-native/BtProofNative > <oracle-output> 2> <oracle-stderr>; echo rc=$?",
+      "repeat run 3x; diff runs; record variance for leg 8 unbound.* fields"
+    ]
+  },
+  "phase_J_jvm_proofs": {
+    "status": "QUEUED",
+    "after": "coordinator wiring lands (10 staged needs in 0028-boundtask-seam.md)",
+    "missing_inputs": [
+      "J1: staged integration wiring (Main/Scheduler/SafeIo/RootSnapshot/Strerror/NativeSegment; integrator-owned)",
+      "J2: documented FFI emission path for unsafe/safe/interruptible (codegen/carrier/registration; integrator-owned)",
+      "J3: differential harness invocation (JVM output vs Phase N oracle, line-for-line + leg 8 variance note)"
+    ]
+  },
+  "legs": [
+    {"name": "roundtrip", "prefix": "btproof.roundtrip.", "kind": "pinned"},
+    {"name": "forkProgress", "prefix": "btproof.forkProgress.", "kind": "pinned"},
+    {"name": "errno", "prefix": "btproof.errno.", "kind": "pinned"},
+    {"name": "maskMatrix", "prefix": "btproof.maskMatrix.", "kind": "pinned-with-alternatives", "note": "Intr-cell inner shapes have EINTR alternatives; capture pins exact shape"},
+    {"name": "leases", "prefix": "btproof.leases.", "kind": "pinned"},
+    {"name": "repeatFlush", "prefix": "btproof.repeatFlush.", "kind": "pinned"},
+    {"name": "commonWorker", "prefix": "btproof.commonWorker.", "kind": "pinned"},
+    {"name": "tlsIsolation", "prefix": "btproof.tlsIsolation.", "kind": "mixed", "note": "main/child/cellsDiffer pinned; unbound.* variance-tolerant (3x capture)"},
+    {"name": "returnBeforeBind", "prefix": "btproof.returnBeforeBind.", "kind": "pinned"},
+    {"name": "cap0", "prefix": "btproof.cap0.", "kind": "pinned"}
+  ],
+  "integrity_trips_not_verdicts": [
+    "btproof ABI != 1",
+    "any gate rc == 1 (C hang-guard timeout)",
+    "spin-fuel exhaustion"
+  ]
+}

@@ -4508,3 +4508,309 @@ intake next), W5NARROWFAM (family+consumer; intake next),
 R5CONSUMER (intaked 328c4446; prepared/refusing). QUEUED:
 producer capture + 64/128 target execution; my intakes +
 narrow-Addr gate decision. No push.
+ROSTER 2026-10-15T19:09Z (SELF + 5 writers; sole integrator; no push):
+HELLO MILESTONE (mine): native --io stdout7 = b'Hello JVM!' 10B
+(SHA ea775664), stderr 0B, exit 0, jar 6fe11cea; union pre-execution
+link (main+flushStdHandles, one plan/fill) + Tarjan per-root DFS fix;
+bytes identical pre/post fix; empty-stdout reproducer preserved.
+LIVE: SELF (Hello union/flush/Linker/Main + shared 330/narrow Spec/
+regen/inventory + batch commit next). W1timer (sched timer-pump/wakeup
+closure; W1 tree). W2fpedge (FP edge SKIP + minmax gaps; W2 tree).
+W3abirej (ABI64 version-gate acceptance; W3 tree). W5consol (narrow
+consumer consolidation, no duplicate; W5 tree). R5port (prompttag
+adc626f2+b25b7426 + continuation 9c799006+ec0d8ce4 control port;
+R5 tree; catchreg fixes preempt).
+ROSTER-CORRECTION 2026-10-15T19:30Z (SELF + 2 writers; the 19:09 row
+mixed the old six-writer snapshot with refills): SELF (same). R5port
+(control port; R5 tree; ACTIVE). W3resultcap (Admission result-bank
+repair proposal; W3 tree; ACTIVE; my Admission frozen until return).
+DELIVERED since 19:09: W1timer (pending triage), W2fpedge (pending
+triage), W3abirej (pending triage), W5consol (gate folded; WT duplicate
+delete sandbox-blocked for author AND me, stays untracked in W5 WT
+only, never intaken), R5catchreg (pending apply: json+mirror+family
+re-intake+dispatch prereqs).
+NARROW-ADDR DECISION ADOPTED 2026-10-15T20:07Z (integrator; closes the
+Word8/16 gate/envelope/JMM hold; INV-RTS-004): one storage-only gate
+per physical allocation covers ALL participating guest atomics (8/16/
+32/64 CAS, word atomic read/write/fetch/exchange, typed pointer
+stores/CAS/exchange). Documented added monitor acquire/release
+ordering; volatile VarHandles, full-barrier CAS, and existing pointer
+publication retained. Pointer RMWs acquire the pre-RMW table, do one
+raw RMW, publish only on a win, decode the old witness against that
+original table inside the gate; numeric writes never invent pointer
+ownership. Existing source-owner synchronization kept; lock order
+Pin/source-owner monitor -> storage gate, never reverse, never a
+target-owner monitor. Public logical extents stay exact; proven
+aligned physical envelopes + identical allocation gate pass through
+trusted ByteArray borrowing with no Pin/ByteArray backreference;
+matching bases, sufficient cover, overflow-safe padding/allocation,
+existing caps incl padding checked. Replacement/unpin gets fresh
+allocation state; old Addr keeps old state/lifetime. Narrow CAS
+checks logical 1/2-byte lane, alignment, full-cover lifted-cell
+intersection; preserves neighbors/padding; gated participants use
+volatile cover read + one compareAndExchange; unexpected cover loss
+is excluded interference, never a false narrow mismatch. API freeze:
+package-private AtomicStorage(envelope, dedicated gate),
+NativeSegment.atomicStorage(),
+borrowPinnedBuffer(ByteBuffer exactView, AtomicStorage storage).
+W5-owned runtime set: NEW AtomicStorage.java + NativeSegment,
+ByteArray, Addr, NarrowAddrCasOps, SubwordAddrCasOps,
+NativePointerStoreOps, AddrPointerAtomicOps; compiler
+NarrowAddrCasFamily extends Word8/16 names only, retaining
+(Addr,long,long):long. UNQUALIFIED (not UB): raw/external writers,
+setup-time table replacement races, target-close races, native/Pin
+lifecycle sharing outside this contract. Verification: existing
+exact-span/subword/Haskell consumers + new NativeAtomicStorageGateCheck
+(overlapping participants + publication). Shared Spec/admission/Loader/
+inventory stay integrator-owned; SubwordAddr registration stays HELD
+until the gate lands green.
+DELIVERED-INTAKEN: STRUCT150+OffAddr180+narrow4 = 1462/1491
+committed-base 1128 +334; W1 VOID fixes+sched; W2 parsefix/reg/
+jstgctl-port; W3 emitters/lanes/re-pins; W5 exactspan/chain/narrowreg;
+R5 fileio/timer/catchreg-pending-apply; producer Main.hs port;
+golden rts-0.4 stamp migration (56 link.json-only, classes identical).
+NEXT: R5catchreg apply+regen (1463) resolving SG16-6 hold (staged-D
+CatchStm revert was mine, loan-path freeing); W5consol; Hello union
+discriminator; batch commit. HELD: Subword Word8/16 (gate/envelope);
+listThreads M1; compact/BCO decisions; captures (leased window).
+SUITE: 42 = 5 pre-existing base-verified (forktwo/effect/poly/voidx2)
++ 37 environmental (sandbox-exec/nix); check_primops 1462 PASS.
+ROSTER 2026-10-15T20:37Z observed clock (SELF + 5 writers = 6
+at ceiling; sole integrator; Root 0W0H; no push; supersedes the
+20:40Z row whose stamp was future-dated). SELF (Hello production
+chase + shared Spec/regen/inventory + intakes; narrow builds only
+while the SIMD heavy window runs). ACTIVE-OLD (retained host,
+parent failed, children live): W5gate (AtomicStorage gate/envelope,
+lease 0028-w5gate, sub 01a14131-196a); R5confix (3 continuation
+fixes, lease 0028-r5confix, sub 01a14139-6215). ACTIVE-MINE
+(isolated, base 92367ec5): W4M1census (ADOPTED M1 census/
+PassResult-evidence/STW-epoch/collection-caller; LOANED
+Scheduler+WeakTrace staging; lease 0028-w4m1-census, sub
+01a14146-4216) + annotstack (pinned row 713 NEW-only
+frame/helper/family/tests; lease 0028-annotstack, sub 01a14146-4e63)
++ simdqual (delivered SIMD compiled-Haskell qual + owned
+VecFma/MinMax fixes; holds the ONE supervised heavy lease;
+lease 0028-simdqual, sub 01a14148-4ff1; Hello heavy waits for its
+release). COMPLETED (separate; pending intake): W1 TopHandlerOps
+(53 cases, done 20:26:37Z, sha 1cbafeef/167ab160) + W2simdedge
+(edge tables 53+33, sha 45f2ca6b/d629f34f) + W3resultcap (Admission
+hunks, delivered-pending-triage) + Root MainStartupCheck 1f41cc81.
+HELD: Subword Word8/16 (W5 gate); compact/BCO; other captures.
+M1 ADOPTED; annotation trace glue waits for M1 return.
+ROSTER 2026-10-15T20:45Z observed (SELF + 4 writers = 5; ONE slot
+held; sole integrator; Root 0W0H; no push). ACTIVE-MINE (isolated,
+base 92367ec5): W4M1census (sub 01a14146-4216) + simdqual (ONE
+heavy lease; sub 01a14148-4ff1; Hello heavy waits for release) +
+r5corr (correction continuation; CatchFrame/MaskFrame/Fiber/
+AsyncUnwind + discriminator checks; Codegen proposal staged to me;
+lease 0028-r5corr, sub 01a1414f-2833) + w5corr (mismatch-CAX +
+emitters 2->4 + tail-positive; lease 0028-w5corr, sub 01a1414f-328f).
+Old host: ZERO active (W1/W2 intaken; W5gate/R5confix
+delivered-correction-required). COMPLETED pending intake:
+annotstack (c2e00e71, 9 NEW files, 57+32 claimed, unresolved none).
+HELD: R5 22-file port registration (waits r5corr return); Subword
+Word8/16 (w5corr); compact/BCO; other captures. SELF: Hello
+rts_setMainThread row + wrapper selection (narrow now; heavy run
+after simdqual release). One slot held: no proven-ready disjoint
+slice; next refills ride M1/simdqual/r5corr returns.
+ROSTER 2026-10-15T20:51Z observed (SELF + 3 = 4; TWO slots free;
+heavy FREE). ACTIVE-MINE: r5corr (sub 01a1414f-2833) + w5corr (sub
+01a1414f-328f) + annotcorr (geometry fix, NEW-files-only, lease
+0028-annotcorr, sub 01a14154-51a5). CLOSED/INTAKEN: w4m1 (72+30
+green, registered red by design; production STW hook -> my Weak.java
+wiring) + simdqual (divergence-free, 0 fixes, 7 records intaken,
+window released 20:50:39Z; vector transport platform-blocked
+standing AArch64 limit). annotstack base: delivered-correction-
+required (intake after annotcorr). SELF: setMainThread row LANDED
+(Admission+Codegen+Loader+11/11 check); next = production wrapper
+selection + Hello run (heavy now mine). R5 port registration waits
+r5corr. Two slots held for return-driven refills.
+ROSTER 2026-10-15T20:59Z observed (SELF + 2 = 3; FOUR slots held;
+heavy FREE). ACTIVE-MINE: r5corr (sub 01a1414f-2833) + annotcorr (sub
+01a14154-51a5). INTAKEN this session: W1 TopHandler (55/55) + W3resultcap (10/10 +
+4/4) + Root MainStartupCheck (42/42) + W2 tables (53+33) + M1 census
+(72+30, registered red by design) + simdqual records (divergence-free,
+window released) + w5corr gate (201+127+55/18+549+56). SELF LANDED:
+setMainThread (unlifted,Weak#) Admission+Codegen+Loader row with
+13/13 wrapper check; real 205 recompile admits runMainIO1 past FIRST
+refusal. PRODUCTION BOUNDARY: Main.main4 link now refuses runMainIO1
+on stg_sig_install(2,-5,NULL)->int32 (pinned: SIGINT/SA_RESETHAND
+install; needs signal-subsystem ADR, not a quiet leg). Raw Hello
+re-verified byte-identical (ea775664, exit 0, stderr 0). QUEUED MINE:
+M1 STW pass-service hook (Weak.java; BLOCK-boundary design, not a
+5-line call) + Subword/ThreadObserve/Annotate registrations +
+Spec/Loader/inventory + R5 port intake (waits r5corr) + annotstack
+intake (waits annotcorr). Old host ZERO active. No push.
+ROSTER 2026-10-15T21:01Z observed (SELF + 3 = 4; TWO slots free;
+heavy HELD by simdprod). ACTIVE-MINE: r5corr (sub 01a1414f-2833) +
+simdprod (producer/corpus/JVM qual; LOANED frontend/app/Main.hs;
+holds ONE heavy lease post-Hello-release; sub 01a1415e-4ac8) +
+m1hook (BLOCK-boundary pass-service caller + performGC + 4-program
+consumer; LOANED Weak/WeakResume/Scheduler/WeakTrace hooks; Fiber
+read-only frozen; sub 01a1415e-53d9). Old host CLOSED by operator
+(all 4 terminals complete; idle shells only; nothing deleted).
+INTAKEN: annotstack via annotcorr (98+58 dispatcher-green; legs
+owed). SELF: hello-prod1 window CLOSED/RELEASED (no live procs);
+narrow-only while simdprod heavy runs. QUEUED MINE: registrations
+(Subword/ThreadObserve/Annotate) + R5 port intake (waits r5corr) +
+signal ADR. No push.
+SIGNAL-INSTALL ROUTE (RO source assessment, NOT implementation
+qualification; reviewer /root/signal_install_route completed, no
+edits/tests/builds): ADR0005:8 already accepts ordinary C ABI via
+public pinned JDK FFM, so a hand-authored fixed POSIX helper alone
+needs NO JNI/Unsafe/generated-code exception ADR. Pinned contract:
+TopHandler128-141 calls unsafe stg_sig_install(SIGINT,STG_SIG_RST=-5,
+NULL), SA_RESETHAND|SA_SIGINFO, empty mask, no SA_RESTART; prior
+logical SPI returned; second SIGINT = OS default;
+--install-signal-handlers=no does NOT gate this unconditional call.
+Required shape (not yet built): minimal ordinary-C nonblocking pipe
+handler (errno preserved, async-safe write only) -> regular-thread
+owner ingress -> compiled GHC.Conc.Signal.runHandlers shared-CAF
+handler table -> Haskell fork -> existing throwTo; signal-store
+binding required; no production bridge exists now. NioWait.signal is
+Java allocation/monitor, unsuitable in-handler; use Scheduler owner
+ingress + managed StablePtr-store patterns. Lifetime/overflow and
+quiescence-before-fd-close essential. Deliberate JVM signal
+ownership: JDK25 SIGINT etc unchainable; -Xrs launch/profile
+implications must be recorded. Native memory/code kept alive; no raw
+GHC objects escape. Acceptance when built: full-production Hello
+stdout; catch UserInterrupt + continue; masked pending delivery;
+second-SIGINT default termination; SPI/mask/cleanup/reopen
+regressions; no host signals. Sources: pinned
+/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source rts/posix/
+Signals.c374-462, Conc/Signal.hs42-83, JDK25 signal-chaining/-Xrs
+docs. Hello technical dependency stays explicit; SIMD work proceeds
+independently.
+ROSTER 2026-10-15T21:07Z observed (SELF + 5 = 6 AT CEILING; heavy
+HELD by simdprod). ACTIVE-MINE: r5corr (sub 01a1414f-2833) +
+simdprod (heavy; sub 01a1415e-4ac8) + m1hook (sub 01a1415e-53d9) +
+simdint (quot/rem consumers+fixtures; as-needed VecIntegral/VecArith;
+lease 0028-simdint, sub 01a14164-46c6) + simdstruct (per-lane/bounce
+consumers+fixtures; as-needed STRUCT/OffAddr; VecCarrier shared with
+me; lease 0028-simdstruct, sub 01a14164-5011). Seeded from overlay
+freeze 0028-overlay-freeze (182 paths, 979d580b4f96); retained
+W1/W3 bytes verified identical to parent. Narrow fixes now; heavy
+capture/export queued behind simdprod, waiting marked honestly. No
+push.
+PRIMOP-PREP PROPOSALS (Root RO dependency prep COMPLETE; PROPOSALS,
+not adopted architecture/qualification; completed agents, not
+writers; no new framework): (1) managed heap-address lane for
+anyToAddr#/addrToAny# WITHOUT BCO: HeapAddrOps.fromValue/toValue,
+private per-carrier anchor, no global registry/StablePtr/address
+fabrication; address not an HRP edge (caller keeps alive); Main owns
+Addr safeguards, writer owns NEW ops/family/checks/fixtures after API
+freeze. (2) ONE Info/Linker semantic-kind seam for compact+heap
+inspection: preserve manifest field_reps (Info.fieldIsClosure);
+native-pointer/static-noCAF classification must not use JVM ref
+count. (3) Compact seven graph/region ops: intrinsic owner/member
+maps, typed HRP edges, no static OWNERS registry; typed explicit-stack
+copy sessions; native compactResize accounting; NO constant16/logical
+divergence; 4 block import/address ops stay separate (never claim
+all11). (4) Heap view independent of BCO: getApStackVal# non-AP_STACK
+is (#0,original#); AP_STACK flag1 = TOP-FIRST word offset;
+unpackClosure#/closureSize# whole-bytes semantics; never force input;
+logical image/pointer-token decision still needed. (5) BCO = separate
+execution work (callable carrier + interpreter state + bitmap
+semantics; pinned PUSH_G0/ENTER fixtures first). Sources:
+ka7-r02-bco/contract.md; pinned Heap.c141, PrimOps.cmm2147/2208/2483,
+ClosureMacros407, CNF367-440, Bytecodes.h26, Interpreter2506. Old
+compact correction still binding. ADOPTED here: none of the five
+yet; each needs interface freeze + writer slot when genuinely ready.
+SIGNAL CONTRACT/RISKS (recorded, implementation in flight):
+ADR0005:8 covers ordinary-C/public-FFM helper (no exception ADR).
+Required: async-safe nonblocking self-pipe, errno preserved, prior
+SPI, SA_RESETHAND|SA_SIGINFO/empty-mask/no-restart, second-SIGINT OS
+default; DFL-restore is NOT the real-handler quiescence proof (stage
+or prove); owner-ingress/runHandlers/throwTo + store binding +
+row/leg = integrator; Make/Nix driver = integrator; C + FFM checks =
+signalhelper (extended scope). Risks: quiescence-before-close proof;
+overflow discipline; JDK25 unchainable/-Xrs launch implications;
+real delivery only to bounded owned children at integration. Full
+production Hello still owed; BoundSAFE/event-manager explicitly
+unqualified.
+ROSTER 2026-10-15T21:30Z observed (SELF + 4 = 5; ONE slot free;
+heavy HELD by casevec). ACTIVE-MINE: signalhelper (sub 01a14169-1cdb,
+C extension queued) + r5ufmask (sub 01a1416b-79e1) + m1budget (sub
+01a14172-48ec) + casevec (Admission-guard loan; heavy sweep;
+sub 01a14176-1bc6). INT consequence: m1budget WeakCheck 227-green
+fix intaken; intdivcap captures intaken, consumers staged on the
+casevec gap; simdprod pack gap SUPERSEDED by Root probe (parent
+already supports pack/unpack; no duplication; FMA leg batched).
+SELF: registration batch SOUND (Subword+Annotate+listThreads# SPECS,
+handler table, Loader, inventory 1467 PASS, discriminators green);
+committing one curated batch next. Admission.java FROZEN until
+casevec returns. No push.
+BOUND-TASK SEAM ADOPTED (Root signal_install_route RO review
+COMPLETE; corrections adopted verbatim, implementation dispatched):
+TWO-WAY task eligibility (bound main only its task; unbound children
+NEVER main's attached task incl. YIELD/BLOCK; helper searches
+eligible ready work without dropping/reordering or false idle);
+epoch/phase transfer + helper-finally RELEASED ACK (native return
+before bind revokes generation; carrier==null is not ACK; no waiting
+under RtsLock/segment/task monitor); same typed request/token/lease
+in task slot only (explicit BOUND vs POOL ownership;
+SafeIoOps.workerDied must not fail bound work); capture native
+result/errno outside cap/RTS locks AFTER errno unwind; keep
+waitToken through OWNER arbitration, exactly one completion; SAFE
+strerror stays non-interruptible (no global predicate expansion);
+SafeIo exact typed park classifier before RootSnapshot797-803
+(lane/fiber/direction/token + active-or-return-pending;
+continuation ALWAYS_LIVE; no blanket bound-root shortcut); Strerror
+span-only NativeOpLease blocks close through native return;
+helper-failures terminal handback in finally; shared 100000-step
+budget incl. helper steps. Writer owns NEW BoundTask/helper/test
+files; integrator owns Main/Scheduler/SafeIo/RootSnapshot/Codegen/
+carrier. Proof bar: pthread_equal/TLS equality, unsafe->SAFE->
+unsafe, forkIO+GC, errno, mask matrix, leases, repeat main/flush,
+common-worker negative, TLS isolation across yield/MVar,
+return-before-bind, bound-READY-while-helper-owns-cap0. Root42
+synthetic checks are NOT this proof.
+BOUND REQUEST SEAM ADOPTED (Root focused source review; recorded
+decision, no packet): BoundTask gains `public interface NativeRequest
+{ OwnerKind owner(); Fiber fiber(); WaitEdge token(); NativeOpLease
+lease(); boolean settled(); boolean trySettle(); }`, `Slot(
+NativeRequest)` storing ONLY the request (deletes separate
+owner/token/lease/settled fields; accessors delegate). Implement the
+view DIRECTLY on existing concrete request objects, NOT new
+per-slot wrappers; identity fixed before publication.
+Settlement/validation under RtsLock; arbitration order RtsLock ->
+task monitor; copy native metadata before dropping locks; never hold
+across downcall. trySettle = only the persistent false->true winner
+decision (no release/writes/messages/clearing inside). Validate
+before publication; do NOT require lease still active at OWNER
+arbitration (executor releases before post). Main adapters:
+SafeIoOps.Request adds final OwnerKind + delegates (keeps
+authoritative settled); StrerrorTask needs final edge + SAME lease +
+OwnerKind (MOVE Waiter.settled onto task; waiter aliases only);
+create edge BEFORE task/enqueue; BOUND->task slot, POOL->queue, no
+dual routing; exact lane/waiter/direction + fd/span/storage
+correspondence validated pre-publication; ALL paths use the SAME
+settled field; result recording + winning settlement share RtsLock.
+Regression bar: mismatched payload/token/lease refused; lane-then-
+Slot and reverse yield one winner; NEW Slot on settled SAME request
+loses; two-slot race one winner; postACK/revocation still allows
+unsettled. Foreign-Slot-only tests do NOT prove these.
+ROSTER 2026-10-15T23:07Z fresh-session recovery (SELF + 4 = 5 writers
++ 1 measurement; heavy HELD by oomdiag; no push): ALL old children
+terminal, four accidental duplicates locally cancelled, retained
+WTs/results intact, operator staging preserved. INTAKEN this turn:
+fmareg (Codegen RETURN-fallback hunk + FmaRegMaterializeCheck),
+boundspan (NativeOpLease acquireSpan + SpanCheck), signalcaf (third
+winner slot in both stores + SignalSharedCaf + Check), boundfix2
+(ALL four BoundTask*.java + both checks + completion record),
+boundproof prep (4 fixtures + matrix/plan; capture/proof QUEUED),
+llvmtrial records (2 files; W256+/struct/JVM QUEUED). SELF owns:
+Loader VecFmaOps$FmaOp enum (done pre-dispatch), SafeIoOps.Request
+typed adapter, signal CAF row + EventManagerStore leg, r5catchreg
+apply, runMainIO/Hello, assembled-batch checks/commit. ACTIVE:
+strerrorfix (drained-pin + construction + sync-gap correction, SAME
+lineage; StrerrorOps loaned, NOT intaken), catchgeom (compiled catch
+1W2REF geometry + isFrame x3 + handoff migration; frozen API in
+lease; Codegen half stays integrator), fpedge (FP-edge SKIP closure
++ minmax-exact consumer gaps). MEASUREMENT (no source writes):
+oomdiag (601 O0 --trace-phases + bounded JFR/GC/time profile at
+FIXED -Xmx1g; no fix/retry/raise). QUEUED behind returns: r5port
+triage (overlaps catchgeom loan), StrerrorTask typed adapter (behind
+strerrorfix), FMA Loader-next after enum verify. Loans frozen until
+return: StrerrorOps, CatchFrame, ExceptionFamily, ContinuationCapture,
+AsyncUnwind, StmCatchOps, StackDecodeItbl, FP-edge/minmax legs.

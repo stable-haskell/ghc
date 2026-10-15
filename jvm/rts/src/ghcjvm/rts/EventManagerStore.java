@@ -3,9 +3,12 @@ package ghcjvm.rts;
 
 /**
  * FFI legs for the pinned RTS global stores (Goal 0028 sharedCAF):
- * {@code getOrSetSystemEventThreadEventManagerStore} and {@code
+ * {@code getOrSetSystemEventThreadEventManagerStore}, {@code
  * getOrSetSystemTimerThreadEventManagerStore} (unsafe ccall Ptr -&gt;
- * IO Ptr, Thread.hs:259). Translates FFI carriers to {@link
+ * IO Ptr, Thread.hs:259), and {@code
+ * getOrSetGHCConcSignalSignalHandlerStore} (Goal 0028 signal CAF: the
+ * GHC.Conc.Signal handler-table store, same unsafe ccall Ptr -&gt; IO
+ * Ptr shape). Translates FFI carriers to {@link
  * RuntimeGlobalStore} first-winner mechanics: Java null and {@code
  * Addr.nullAddr()} (PURE token 0) are the zero-carrier (pure GET);
  * {@code StablePtr} carriers are set-candidates (registered-carrier
@@ -27,6 +30,20 @@ public final class EventManagerStore {
   public static Object getOrSetSystemTimerThread(Object carrier) {
     return getOrSet(RuntimeGlobalStore.systemTimerThread(), carrier,
         "getOrSetSystemTimerThreadEventManagerStore");
+  }
+
+  /**
+   * The GHC.Conc.Signal handler-table global (Goal 0028 signal CAF).
+   *
+   * <p>Same carrier contract as the event/timer legs: Java null and {@code
+   * Addr.nullAddr()} GET, {@code StablePtr} carriers SET through the third
+   * first-winner slot, every other carrier refuses loudly. This serves the
+   * {@code getOrSetGHCConcSignalSignalHandlerStore} row; the integer-SPI
+   * {@code SignalHandlerStore} is a different table and is NOT this store.
+   */
+  public static Object getOrSetGHCConcSignalSignalHandlerStore(Object carrier) {
+    return getOrSet(RuntimeGlobalStore.systemSignalHandlerStore(), carrier,
+        "getOrSetGHCConcSignalSignalHandlerStore");
   }
 
   private static Object getOrSet(RuntimeGlobalStore store, Object carrier, String what) {

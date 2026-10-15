@@ -171,7 +171,8 @@ public final class SafeIoOps {
           LANE,
           f,
           LANE.nextEdge.getAndIncrement());
-      Request req = new Request(f, edge, (int) fd, buf, count, write, lease);
+      Request req =
+          new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease);
       LANE.linking = req;
       try {
         Fiber.park(f, LANE, edge);
@@ -194,8 +195,17 @@ public final class SafeIoOps {
     }
   }
 
-  /** One queued or in-flight safe-io request. */
-  static final class Request {
+  /**
+   * One queued or in-flight safe-io request. Implements the adopted BOUND
+   * REQUEST seam view ({@link BoundTask.NativeRequest}) directly: identity
+   * (owner/fiber/token/lease) is fixed in final fields before park/enqueue,
+   * and the pre-existing {@link #settled} field stays the ONE authoritative
+   * latch (every path uses this same field; {@link #trySettle} is its guarded
+   * winner decision). The current submit path is POOL-owned (pool QUEUE);
+   * BOUND routing lands with Scheduler/Main integration.
+   */
+  static final class Request implements BoundTask.NativeRequest {
+    final BoundTask.OwnerKind owner;
     final Fiber fiber;
     final WaitEdge edge;
     final int fd;
@@ -216,7 +226,32 @@ public final class SafeIoOps {
     String failure;
 
     Request(
-        Fiber fiber, WaitEdge edge, int fd, Addr buf, long count, boolean write, NativeOpLease lease) {
+        BoundTask.OwnerKind owner,
+        Fiber fiber,
+        WaitEdge edge,
+        int fd,
+        Addr buf,
+        long count,
+        boolean write,
+        NativeOpLease lease) {
+      if (owner == null || fiber == null || edge == null || lease == null) {
+        throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
+      }
+      if (edge.waiter != fiber) {
+        throw new IllegalStateException("REFUSED: SafeIoOps.Request token waiter is not the fiber");
+      }
+      if (edge.kind != (write ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ)) {
+        throw new IllegalStateException(
+            "REFUSED: SafeIoOps.Request direction does not match the edge kind");
+      }
+      if (!lease.hasFd()) {
+        throw new IllegalStateException(
+            "REFUSED: SafeIoOps.Request fd lane carries a span-only lease");
+      }
+      if (lease.fd() != fd) {
+        throw new IllegalStateException("REFUSED: SafeIoOps.Request fd does not match the lease fd");
+      }
+      this.owner = owner;
       this.fiber = fiber;
       this.edge = edge;
       this.fd = fd;
@@ -224,6 +259,40 @@ public final class SafeIoOps {
       this.count = count;
       this.write = write;
       this.lease = lease;
+    }
+
+    @Override
+    public BoundTask.OwnerKind owner() {
+      return owner;
+    }
+
+    @Override
+    public Fiber fiber() {
+      return fiber;
+    }
+
+    @Override
+    public WaitEdge token() {
+      return edge;
+    }
+
+    @Override
+    public NativeOpLease lease() {
+      return lease;
+    }
+
+    @Override
+    public boolean settled() {
+      return settled;
+    }
+
+    @Override
+    public boolean trySettle() {
+      if (settled) {
+        return false;
+      }
+      settled = true;
+      return true;
     }
   }
 
@@ -357,8 +426,7 @@ public final class SafeIoOps {
     ArrayList<Request> owned = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (Request r : LANE.requests) {
-        if (!r.settled && !r.claimed) {
-          r.settled = true;
+        if (!r.claimed && r.trySettle()) {
           r.result = -1L;
           r.errno = 0;
           r.failure = failureText;
@@ -529,8 +597,7 @@ public final class SafeIoOps {
   static void complete(Request r, long rc, int errno, String failure) {
     boolean post = false;
     synchronized (RtsLock.LOCK) {
-      if (!r.settled && hasRequest(r.fiber, r.edge)) {
-        r.settled = true;
+      if (hasRequest(r.fiber, r.edge) && r.trySettle()) {
         r.result = rc;
         r.errno = errno;
         r.failure = failure;

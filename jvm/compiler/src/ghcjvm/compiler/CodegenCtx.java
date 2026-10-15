@@ -4,6 +4,7 @@ package ghcjvm.compiler;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import java.lang.classfile.CodeBuilder;
 import java.util.List;
 import java.util.Set;
@@ -88,6 +89,16 @@ public interface CodegenCtx {
    * {@code catch#} handler.
    */
   int catchPopFrame();
+
+  /**
+   * Compiled-frame {@code catch#} success path: the pop-catch
+   * {@code RETURN_POINT} declares {@code incoming} (the actual
+   * {@code op.resultReps()} lanes) and discards popFrameInfo,
+   * compiledCatchInfo, trampoline, handler, then savedMask, preserving
+   * the result registers. Used by the {@code catch#} handler with the
+   * compiled {@code CatchFrame.pushCompiled} layout.
+   */
+  int catchPopFrame(List<Rep> incoming);
 
   /**
    * Today's {@code Codegen.deliver} (Codegen.java:2011). Used by the MVar

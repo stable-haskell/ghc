@@ -36,9 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p><b>Acquire checks are in-memory only.</b> {@link #acquire} performs the
  * int32 fd range check, the {@link PosixFdTable} RECORDED lifecycle-bits
  * consult, and the Addr checks (NATIVE profile, live owner, unsigned span,
- * lifted-cell disjointness). No native call, no cold probe on capability. A
- * records-dead fd throws the nested {@link ErrnoFailure} (errno channel, not a
- * structural refusal); real OS truth (badfd and friends) comes ONLY from the
+ * lifted-cell disjointness). {@link #acquireSpan} performs exactly the Addr
+ * checks: a span lease carries no fd (never a fake one), so no fd lookup of
+ * any kind happens on that path. No native call, no cold probe on capability.
+ * A records-dead fd throws the nested {@link ErrnoFailure} (errno channel, not
+ * a structural refusal); real OS truth (badfd and friends) comes ONLY from the
  * worker downcall errno. Structural failures throw {@link IllegalStateException}
  * with a message starting {@code REFUSED:}.
  *
@@ -81,8 +83,12 @@ public final class NativeOpLease {
   private static final ConcurrentHashMap<NativeSegment, AtomicInteger> LEASED =
       new ConcurrentHashMap<>();
 
-  /** The fd lane this lease was acquired for (int32 value in a long lane). */
-  private final long fd;
+  /**
+   * The fd lane this lease was acquired for (int32 value in a long lane), or
+   * {@code null} for a span-only lease. Null is never a fake fd: {@link #fd()}
+   * refuses loudly on spans and {@link #hasFd()} reports the lane.
+   */
+  private final Long fd;
 
   /** The leased buffer address (NATIVE, span-validated at acquire). */
   private final Addr buf;
@@ -96,7 +102,7 @@ public final class NativeOpLease {
   /** Guarded by the segment monitor; makes {@link #release} idempotent. */
   private boolean released;
 
-  private NativeOpLease(long fd, Addr buf, long count, NativeSegment seg) {
+  private NativeOpLease(Long fd, Addr buf, long count, NativeSegment seg) {
     this.fd = fd;
     this.buf = buf;
     this.count = count;
@@ -124,10 +130,43 @@ public final class NativeOpLease {
     }
     int ifd = (int) fd;
     // Recorded-bits consult only: unknown fds proceed (the kernel decides via
-    // the worker downcall); records-dead fds take the errno channel.
+    // the worker downcall); records-dead fds take the errno channel. This is
+    // the ONLY fd lookup on the acquire path, and it runs before the segment
+    // monitor below (via acquireCommon), never inside it.
     if (PosixFdTable.isKnownClosed(ifd)) {
       throw new ErrnoFailure(DeviceErrno.EBADF, "NativeOpLease acquire fd " + ifd + " records-dead");
     }
+    return acquireCommon(Long.valueOf(ifd), buf, count);
+  }
+
+  /**
+   * Acquire a span-only lease pinning the buffer's segment. Identical storage
+   * semantics to {@link #acquire} (same registry, same close hook, same
+   * release), but with no fd lane: {@link #hasFd()} is false and {@link #fd()}
+   * refuses. No fd lookup of any kind happens on this path.
+   *
+   * @param buf NATIVE buffer with a live owner and {@code offset + count} in
+   *     span (unsigned), disjoint from every registered lifted cell
+   * @param count unsigned byte count
+   * @return the lease; the caller must {@link #release} it exactly once per
+   *     logical owner ({@code release} is idempotent)
+   * @throws IllegalStateException with a {@code REFUSED:}-prefixed message on
+   *     any structural failure
+   */
+  public static NativeOpLease acquireSpan(Addr buf, long count) {
+    return acquireCommon(null, buf, count);
+  }
+
+  /**
+   * Shared address validation plus authoritative closed-check and registry
+   * increment under the segment monitor (leaf; see the class note). The lease
+   * object is allocated BEFORE the monitor increment, so an allocation failure
+   * can never leave a registered pin behind. Callers perform their own fd
+   * checks first; none happen here.
+   *
+   * @param fd the fd lane, or {@code null} for a span-only lease
+   */
+  private static NativeOpLease acquireCommon(Long fd, Addr buf, long count) {
     if (buf == null) {
       throw new IllegalStateException("REFUSED: NativeOpLease acquire with null Addr");
     }
@@ -156,6 +195,10 @@ public final class NativeOpLease {
     // write source). The read row refuses read-only targets separately before
     // acquiring, since the lease carries no direction.
     buf.refuseIfLiftedIntersect("NativeOpLease acquire", offset, count);
+    // Allocate the lease BEFORE the registry increment: if this allocation
+    // throws, no pin was registered, so no entry can leak. (The AtomicInteger
+    // below is likewise allocated before its put for the same reason.)
+    NativeOpLease lease = new NativeOpLease(fd, buf, count, seg);
     synchronized (seg) {
       if (seg.isClosed()) {
         throw new IllegalStateException(
@@ -168,7 +211,7 @@ public final class NativeOpLease {
       }
       pins.incrementAndGet();
     }
-    return new NativeOpLease(fd, buf, count, seg);
+    return lease;
   }
 
   /**
@@ -211,8 +254,22 @@ public final class NativeOpLease {
     }
   }
 
-  /** The fd lane this lease was acquired for. */
+  /** Whether this lease carries an fd lane (false for span-only leases). */
+  public boolean hasFd() {
+    return fd != null;
+  }
+
+  /**
+   * The fd lane this lease was acquired for.
+   *
+   * @throws IllegalStateException with a {@code REFUSED:}-prefixed message when
+   *     called on a span-only lease, which has no fd (never a fake one)
+   */
   public long fd() {
+    if (fd == null) {
+      throw new IllegalStateException(
+          "REFUSED: NativeOpLease fd() on a span-only lease has no fd lane");
+    }
     return fd;
   }
 

@@ -154,6 +154,9 @@ final class Codegen {
   static final MethodTypeDesc MT_POSIXTERMOPS_TCSETATTR =
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_SIZEOF = MethodTypeDesc.of(CD_long);
+  static final ClassDesc CD_TOPHANDLEROPS = ClassDesc.of("ghcjvm.rts.TopHandlerOps");
+  static final MethodTypeDesc MT_TOPHANDLEROPS_INSTALL =
+      MethodTypeDesc.of(CD_Object, CD_Object);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
@@ -2279,9 +2282,11 @@ final class Codegen {
         new NandFamily(),
         new SizedFamily(),
         new StmFamily(),
+        new CatchStmFamily(),
         new SparkFamily(),
         new TagFamily(),
         new TagToEnumFamily(),
+        new AnnotateStackFamily(),
         new ThreadFamily(),
         new WeakFamily(),
         new WordFamily());
@@ -2329,6 +2334,11 @@ final class Codegen {
     @Override
     public int catchPopFrame() {
       return Codegen.this.catchPopFrame();
+    }
+
+    @Override
+    public int catchPopFrame(List<Rep> incoming) {
+      return Codegen.this.catchPopFrame(incoming);
     }
 
     @Override
@@ -2718,6 +2728,46 @@ final class Codegen {
   }
 
   /**
+   * Success path for {@code catch#} over a COMPILED frame: the pop-catch
+   * {@link Abi#RETURN_POINT} declares the actual incoming result lanes (so
+   * the live-extent rule keeps the in-flight results live), discards
+   * popFrameInfo, compiledCatchInfo, trampoline, handler, then savedMask,
+   * and {@link Abi#RETURN}s into the continuation frame below (or the
+   * caller when catch was tail). The body touches only the Haskell stack;
+   * the result registers pass through untouched.
+   *
+   * @param incoming the actual {@code op.resultReps()} incoming lanes
+   */
+  private int catchPopFrame(List<Rep> incoming) {
+    int[] lanes = laneCountsOfReps(incoming);
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<catch-pop>");
+    spec.wordArgs = lanes[0];
+    spec.refArgs = lanes[1];
+    spec.wordSlots = 0;
+    spec.refSlots = 0;
+    spec.body = cb -> {
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // pop-catch Info
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // compiledCatchInfo
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // trampoline
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // handlerClosure
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+      cb.pop2(); // savedMask
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    };
+    return spec.label;
+  }
+
+  /**
    * Success path for {@code catch#}: discard CatchFrame + handler, {@link Abi#RETURN}
    * into the continuation frame below (or the caller when catch was tail).
    */
@@ -2750,18 +2800,21 @@ final class Codegen {
   }
 
   /**
-   * Raise path trampoline: exception in {@code f.r[0]}; Haskell handler remains
-   * on the stack under the unwound CatchFrame.
+   * Raise path trampoline: exception in {@code f.r[0]}, Haskell handler
+   * closure in {@code f.r[1]} (both unwind-sent; no stack pop). Formal
+   * arity 2 over 0W2R.
    */
   private int catchHandlerTrampoline() {
     BlockSpec spec = newBlock(Abi.FUNCTION, "<catch-handler>");
     spec.wordArgs = 0;
-    spec.refArgs = 1;
-    spec.formalArity = 1;
+    spec.refArgs = 2;
+    spec.formalArity = 2;
     spec.body = cb -> {
       Method hm = new Method(cb, Map.of(), Map.of(), LocalFunctions.NONE);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_1();
+      cb.aaload();
       Local h = hm.alloc(true);
       cb.astore(h.slot());
       cb.aload(1);
@@ -3135,17 +3188,34 @@ final class Codegen {
     m.cb.ireturn();
   }
 
-  /** Turn a Scrut continuation into a join block and return a ToBlock to it. */
+  /**
+   * Turn a Scrut continuation into a join block and return a ToBlock to it.
+   * When the result set fits the banks but the combined result+capture width
+   * exceeds them, the continuation instead rides the existing explicit
+   * RETURN_POINT prologue: the free variables are captured once on the
+   * Haskell stack and the branches deliver only the result via RETURN (the
+   * inner case then continues with a tail continuation).
+   */
   private Cont materialize(Scrut s, Method m, CaseE inner) throws Failure {
     List<Ident> free = List.copyOf(freeCont(s, m));
     List<Rep> valueReps = valueReps(s);
-    BlockSpec spec = newBlock(Abi.JOIN, "<continuation of " + inner.binder().id().pretty() + ">");
-    List<Rep> paramReps = new ArrayList<>(valueReps);
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    List<Rep> freeReps = new ArrayList<>();
     for (Ident v : free) {
-      paramReps.add(repOf(v, outerLocals));
+      freeReps.add(repOf(v, outerLocals));
     }
+    List<Rep> paramReps = new ArrayList<>(valueReps);
+    paramReps.addAll(freeReps);
+    int[] resultLanes = laneCountsOfReps(valueReps);
+    int[] freeLanes = laneCountsOfReps(freeReps);
     int[] lanes = laneCountsOfReps(paramReps);
+    capacity(resultLanes, "continuation of " + inner.binder().id());
+    if (resultLanes[0] + freeLanes[0] > Abi.REGISTER_CAPACITY
+        || resultLanes[1] + freeLanes[1] > Abi.REGISTER_CAPACITY) {
+      pushReturnFrameIfNeeded(s, m);
+      return new Tail();
+    }
+    BlockSpec spec = newBlock(Abi.JOIN, "<continuation of " + inner.binder().id().pretty() + ">");
     capacity(lanes, "continuation of " + inner.binder().id());
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
@@ -4065,7 +4135,8 @@ final class Codegen {
         || Admission.S_ISSOCK_LABEL.equals(label)) {
       emitModeTest(op, k, m);
     } else if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
-        || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
+        || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
+        || Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
     } else if (Admission.HS_FREE_STABLE_PTR_LABEL.equals(label)) {
       emitHsFreeStablePtr(op, k, m);
@@ -4077,9 +4148,44 @@ final class Codegen {
       } else {
         emitFdReadyUnsafe(op, k, m);
       }
+    } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
+      emitSetMainThread(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
+  }
+
+  /**
+   * HELLO-FFI setMainThread row: the exact {@code (unlifted, void#)
+   * -> []} shape into the synchronous {@code
+   * TopHandlerOps.installMainThread} leg (Weak# ThreadId root install,
+   * opaque carrier popped, no park). The unlifted raw {@code Weak#}
+   * value rides the ref lane as a plain Object (no Addr cast: the
+   * callee takes Object and shape-gates it). Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitSetMainThread(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SET_MAIN_THREAD_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val weak = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!weak.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(weak, cb);
+    cb.invokestatic(CD_TOPHANDLEROPS, "installMainThread", MT_TOPHANDLEROPS_INSTALL);
+    cb.pop();
+    deliver(List.of(), k, m);
   }
 
   /**
@@ -5207,7 +5313,7 @@ final class Codegen {
   }
 
   /**
-   * HELLO-FFI store rows: the exact event/timer {@code (addr,
+   * HELLO-FFI store rows: the exact event/timer/signal {@code (addr,
    * void#)} shapes into the {@code EventManagerStore} legs
    * (synchronous first-winner get-or-set; the carrier lane is
    * Object, validated inside the legs).
@@ -5219,6 +5325,8 @@ final class Codegen {
       method = "getOrSetSystemEventThread";
     } else if (Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
       method = "getOrSetSystemTimerThread";
+    } else if (Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
+      method = "getOrSetGHCConcSignalSignalHandlerStore";
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }

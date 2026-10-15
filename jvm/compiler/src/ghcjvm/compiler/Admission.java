@@ -343,6 +343,7 @@ public final class Admission {
    */
   static final String EVENT_MANAGER_STORE_LABEL = "getOrSetSystemEventThreadEventManagerStore";
   static final String TIMER_MANAGER_STORE_LABEL = "getOrSetSystemTimerThreadEventManagerStore";
+  static final String SIGNAL_HANDLER_STORE_LABEL = "getOrSetGHCConcSignalSignalHandlerStore";
 
   /**
    * HELLO-FFI termios rows: exact labels for the pinned {@code
@@ -552,6 +553,19 @@ public final class Admission {
   static final String CLONE_STACK_UNIT = "ghc-internal";
 
   /**
+   * HELLO-FFI setMainThread row: exact {@code foreign ccall unsafe
+   * static} function label {@code rts_setMainThread} with shape
+   * {@code (unlifted, void#) -> []} observed in pinned Hello JSTG
+   * ({@code ipv3: unlifted} raw {@code Weak#} + {@code void#} token in
+   * {@code GHC.Internal.TopHandler.runMainIO1}; empty result reps).
+   * Lowers to the synchronous {@code TopHandlerOps.installMainThread}
+   * leg (Weak# ThreadId root via StableTable, free-then-root replace
+   * semantics, no park). Every other conv/safety/target/label/arity/
+   * rep stays refused.
+   */
+  static final String SET_MAIN_THREAD_LABEL = "rts_setMainThread";
+
+  /**
    * Identity of the static {@code Addr#} for one expression-level string.
    * The same bytes in one module share one address. The hex is the document
    * payload (GHC modified UTF-8), not a re-encoding and not a NUL-terminated copy.
@@ -686,6 +700,7 @@ public final class Admission {
         case Closure cl -> {
           if (isThunkShape(cl)) {
             c.ccs(cl.ccs());
+            c.resultCapacity(cl.typeReps());
             c.known = LocalFunctions.of(cl.body());
             c.expr(cl.body(), Map.of());
             c.results(cl.body(), cl.typeReps());
@@ -717,6 +732,7 @@ public final class Admission {
           if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
             c.refuse("more arguments than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
           }
+          c.resultCapacity(cl.typeReps());
           c.known = LocalFunctions.of(cl.body());
           c.expr(cl.body(), env);
           c.results(cl.body(), cl.typeReps());
@@ -1066,7 +1082,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1158,15 +1174,24 @@ public final class Admission {
             default -> refuse("alternative type " + c.altType().t());
           }
           // F-VEC-REF-001: a vector scrutinee is an opaque strict ref. prim
-          // dispatch would word-load a REF slot and alg dispatch would
-          // checkcast a VecCarrier to Con; refuse per binding instead of
-          // miscompiling. The scrutinee shape is known through direct OpE
-          // results, VEC-typed locals/callees, and tick/let/case wrappers;
-          // unknown shapes stay admitted (no new false positives).
-          // multi/poly only bind the value and stay admitted.
-          if ((c.altType().t().equals("prim") || c.altType().t().equals("alg"))
+          // literal dispatch would word-load a REF slot and alg dispatch
+          // would checkcast a VecCarrier to Con; refuse per binding instead
+          // of miscompiling. The scrutinee shape is known through direct
+          // OpE results, VEC-typed locals/callees, and tick/let/case
+          // wrappers; unknown shapes stay admitted (no new false
+          // positives). Narrow 0028-casevec exception: a prim case with
+          // ONLY DEFAULT, exact vec consistency (alt rep, binder, and
+          // scrutinee are one equal vec:N:E), and no default binders runs
+          // the default without compareLiteral/word-load and stays
+          // admitted. multi/poly only bind the value and stay admitted.
+          if (c.altType().t().equals("alg")
               && (isSingleVec(c.binder().reps()) || knownVecScrutinee(c.scrut()))) {
-            refuse("case " + c.altType().t() + " alternatives over a vector scrutinee");
+            refuse("case alg alternatives over a vector scrutinee");
+          }
+          if (c.altType().t().equals("prim")
+              && (isSingleVec(c.binder().reps()) || knownVecScrutinee(c.scrut()))
+              && !isLegitPrimVecDefault(c)) {
+            refuse("case prim alternatives over a vector scrutinee");
           }
           if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
               && Primops.supported(op.op().name())) {
@@ -1311,6 +1336,35 @@ public final class Admission {
       if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
         refuse("function value " + fn + " needs more than " + Abi.REGISTER_CAPACITY
             + " registers per lane for its free variables and arguments");
+      }
+    }
+
+    /**
+     * Entry-gate result-bank bound (profile-selected): a binding's
+     * results ride the same register banks as its arguments, so the
+     * word and reference lanes each fit {@code Abi.REGISTER_CAPACITY}.
+     * Zero-width void positions ride no lane. Mirrors the argument
+     * gate in admitBind; fires before the body
+     * (Spec/arity/result-count) checks.
+     */
+    void resultCapacity(List<Rep> typeReps) throws Refusal {
+      if (typeReps == null) {
+        return;
+      }
+      int words = 0;
+      int refs = 0;
+      for (Rep r : typeReps) {
+        if (r.isVoid()) {
+          continue;
+        }
+        if (r.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
+      }
+      if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
+        refuse("more results than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
       }
     }
 
@@ -2244,6 +2298,32 @@ public final class Admission {
     }
 
     /**
+     * HELLO-FFI setMainThread row: exact {@code foreign ccall unsafe
+     * static} function shape {@code (unlifted, void#) -> []}. The
+     * unlifted argument is the raw {@code Weak#} value (shape-gated to
+     * a {@code ThreadId} key at runtime by the leg); the empty result
+     * list is the observed state-only shape. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean setMainThread(OpE op) {
+      Op o = op.op();
+      if (!SET_MAIN_THREAD_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * HELLO-FFI store rows: exact {@code foreign ccall unsafe static}
      * event/timer manager stores with an ADDR carrier, the VOID
      * token, and an ADDR result. Any other label, conv, safety,
@@ -2251,7 +2331,9 @@ public final class Admission {
      */
     boolean eventManagerStore(OpE op) {
       Op o = op.op();
-      if ((!EVENT_MANAGER_STORE_LABEL.equals(o.name()) && !TIMER_MANAGER_STORE_LABEL.equals(o.name()))
+      if ((!EVENT_MANAGER_STORE_LABEL.equals(o.name())
+              && !TIMER_MANAGER_STORE_LABEL.equals(o.name())
+              && !SIGNAL_HANDLER_STORE_LABEL.equals(o.name()))
           || !"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())
@@ -2829,6 +2911,63 @@ public final class Admission {
 
     private static boolean isSingleVec(List<Rep> reps) {
       return reps != null && reps.size() == 1 && reps.get(0).kind() == Rep.Kind.VEC;
+    }
+
+    /**
+     * 0028-casevec narrow exception: a prim case with ONLY DEFAULT over a
+     * vector admits iff alt rep, binder, and scrutinee are one equal
+     * vec:N:E and the default carries no binders. The default runs
+     * without compareLiteral/word-load; any literal, binder, or rep
+     * mismatch stays refused.
+     */
+    private boolean isLegitPrimVecDefault(CaseE c) {
+      if (!c.altType().t().equals("prim")) {
+        return false;
+      }
+      if (c.alts().size() != 1 || !c.alts().get(0).c().equals("default")
+          || !c.alts().get(0).binders().isEmpty()) {
+        return false;
+      }
+      Rep alt = c.altType().rep();
+      List<Rep> breps = c.binder().reps();
+      if (alt == null || alt.kind() != Rep.Kind.VEC || breps == null
+          || breps.size() != 1 || !alt.equals(breps.get(0))) {
+        return false;
+      }
+      Rep scrut = knownVecRep(c.scrut());
+      return scrut != null && scrut.equals(alt);
+    }
+
+    /**
+     * Exact vector rep of a known scrutinee, or null. Mirrors
+     * knownVecScrutinee for direct results, locals, callees, and
+     * tick/let wrappers; case-wrapped scrutinees stay null (the inner
+     * binder does not prove the inner result), so they stay refused.
+     */
+    private Rep knownVecRep(Expr scrut) {
+      return switch (scrut) {
+        case OpE op -> isSingleVec(op.resultReps()) ? op.resultReps().get(0) : null;
+        case App app -> {
+          if (app.args().isEmpty() && app.fun().isLocal()) {
+            List<Rep> r = localReps.get(app.fun().key());
+            yield isSingleVec(r) ? r.get(0) : null;
+          }
+          if (app.fun().isLocal()) {
+            yield null;
+          }
+          Top t = top(app.fun());
+          if (t == null || t.kind() != TopKind.FUNCTION
+              || app.args().size() != t.arity()
+              || !(t.bind().rhs() instanceof Closure cl)) {
+            yield null;
+          }
+          yield concrete(cl.typeReps()) && isSingleVec(cl.typeReps())
+              ? cl.typeReps().get(0) : null;
+        }
+        case TickE tick -> knownVecRep(tick.body());
+        case LetE let -> knownVecRep(let.body());
+        default -> null;
+      };
     }
 
     /**

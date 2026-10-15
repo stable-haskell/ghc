@@ -227,8 +227,17 @@ public final class StrerrorOps {
    */
   public static int strerror(int errnum, Addr buf, long buflen) {
     Validated v = validated(buf, buflen);
-    int rc = invoke(handle(), errnum, v.slice(), buflen);
-    return applyShim(rc, v.slice(), buflen);
+    // Sync span lease: pins the caller segment across the downcall AND
+    // the ERANGE ellipsis writes, so a racing close cannot win between
+    // validation, invoke, and applyShim. Released in the finally; no
+    // handoff-gap claim is made beyond this call's own extent.
+    NativeOpLease lease = NativeOpLease.acquireSpan(buf, buflen);
+    try {
+      int rc = invoke(handle(), errnum, v.slice(), buflen);
+      return applyShim(rc, v.slice(), buflen);
+    } finally {
+      lease.release();
+    }
   }
 
   /** A validated caller span: the root segment, offset, and writable slice. */
@@ -309,6 +318,14 @@ public final class StrerrorOps {
    * <p>Rooting: the request holds the {@link NativeSegment} root from
    * enqueue until completion, so the caller span stays alive across
    * the hop; nothing else crosses (scalar errnum/offset/buflen only).
+   * A span-only {@link NativeOpLease} acquired after validation pins the
+   * segment against close across the hop; the worker releases it after
+   * the last buffer use, before publishing completion or fault. A task
+   * drained from the queue by lane death releases the SAME lease
+   * before its fault publishes; the claimed/current pin stays with
+   * the executor until its last use. Task-construction failure
+   * releases (construction-only cleanup); past enqueue the worker
+   * owns the lease.
    * Cancel is {@link Interruptibility#DEFERRED_TO_CALL_RETURN}: an
    * in-flight native call is never unlinked, and a request that
    * already completed reports {@link CancelResult#LOST} so the value
@@ -321,9 +338,31 @@ public final class StrerrorOps {
     if (Thread.currentThread() == LANE.worker) {
       throw new IllegalStateException("REFUSED: StrerrorOps request from the strerror worker");
     }
-    StrerrorTask task = new StrerrorTask(f, errnum, v.seg(), v.offset(), buflen);
+    // Span lease AFTER all validation: pins the caller segment against
+    // close while the request is queued or in flight. The SAME lease
+    // travels in the task; the worker releases it after the last buffer
+    // use, before publishing completion or fault.
+    NativeOpLease lease = NativeOpLease.acquireSpan(buf, buflen);
+    StrerrorTask task;
+    try {
+      task = new StrerrorTask(f, errnum, v.seg(), v.offset(), buflen, lease);
+    } catch (Throwable th) {
+      // Construction-only cleanup: the task never existed, so no
+      // worker can own the lease yet. Never release after
+      // enqueue/claim, where ownership is ambiguous.
+      lease.release();
+      throw th;
+    }
     synchronized (RtsLock.LOCK) {
-      LANE.submitTask(task);
+      try {
+        LANE.submitTask(task);
+      } catch (RuntimeException e) {
+        // Definitely-not-started: the pre-check refused before enqueue,
+        // or the recheck removed the task before any worker claim. The
+        // only early release; past this point the worker owns the lease.
+        lease.release();
+        throw e;
+      }
       WaitEdge edge =
           new WaitEdge(
               WaitEdge.Kind.SAFE_STRERROR,
@@ -456,15 +495,31 @@ public final class StrerrorOps {
       death = cause;
       StrerrorTask c = current;
       if (c != null) {
+        // Claimed by the executor: the pin stays with it until its
+        // last use releases it; fault publication never releases it here.
         failTask(c, cause);
       }
       StrerrorTask q;
       while ((q = queue.poll()) != null) {
+        // Definitely-drained: poll-removed, never claimed by the dead
+        // worker, so its worker-loop finally can never run. Release
+        // the SAME span lease BEFORE fault publication so no pin
+        // survives the drain. Null leases are mechanics-test tasks
+        // that never held a pin.
+        if (q.lease != null) {
+          q.lease.release();
+        }
         failTask(q, cause);
       }
     }
 
-    /** Fault one task's fiber; the waiter is removed, never completed. */
+    /**
+     * Fault one task's fiber; the waiter is removed, never completed.
+     * Never releases here: queue-drained tasks are released by the
+     * caller ({@link #workerDied}) BEFORE this fault publishes, and a
+     * claimed/current task's pin stays with the executor until its
+     * last use.
+     */
     void failTask(StrerrorTask t, Throwable cause) {
       faultTask(this, t, "strerror worker died: " + cause);
     }
@@ -510,8 +565,24 @@ public final class StrerrorOps {
         }
         current = t;
         try {
-          int rc = invoke(handle(), t.errnum, t.slice(), t.buflen);
-          complete(t, applyShim(rc, t.slice(), t.buflen));
+          // Mirrors SafeIoOps.runRequest: capture the call outcome, release
+          // the span lease in the finally after the last buffer use
+          // (applyShim writes the buffer), then publish completion/fault.
+          String failure = null;
+          int ans = 0;
+          try {
+            int rc = invoke(handle(), t.errnum, t.slice(), t.buflen);
+            ans = applyShim(rc, t.slice(), t.buflen);
+          } catch (Throwable th) {
+            failure = "strerror worker: " + th;
+          } finally {
+            t.lease.release();
+          }
+          if (failure == null) {
+            complete(t, ans);
+          } else {
+            faultTask(this, t, failure);
+          }
         } catch (Throwable th) {
           faultTask(this, t, "strerror worker: " + th);
         } finally {
@@ -618,20 +689,34 @@ public final class StrerrorOps {
     return false;
   }
 
-  /** One rooted call: the segment root keeps the span alive across the hop. */
+  /**
+   * One rooted call: the segment root keeps the span alive across the hop,
+   * and the span lease pins it against close until the worker releases it
+   * after the last buffer use. The production path always carries the SAME
+   * lease acquired in {@link #request}; the five-argument constructor leaves
+   * the lease null for direct complete/fault mechanics tests only (tasks
+   * that never run through the worker loop).
+   */
   static final class StrerrorTask {
     final Fiber fiber;
     final int errnum;
     final NativeSegment seg;
     final long offset;
     final long buflen;
+    final NativeOpLease lease;
 
     StrerrorTask(Fiber fiber, int errnum, NativeSegment seg, long offset, long buflen) {
+      this(fiber, errnum, seg, offset, buflen, null);
+    }
+
+    StrerrorTask(
+        Fiber fiber, int errnum, NativeSegment seg, long offset, long buflen, NativeOpLease lease) {
       this.fiber = fiber;
       this.errnum = errnum;
       this.seg = seg;
       this.offset = offset;
       this.buflen = buflen;
+      this.lease = lease;
     }
 
     MemorySegment slice() {
