@@ -4010,3 +4010,48 @@ seam); frontier 20 -> 19, nothing surfaced. NEXT: hs_iconv
 convert owner-capture seam is the blocker; independent lanes
 (thread-labels/STRUCT-MEM180/INTDIV-consumer) running, Root KT
 adapter closing.
+SAFE STRERROR LIFECYCLE (Muse; a8b65a74, 731b7105, 6e6f1824):
+completion-window settle retention (typed settled request to
+owner unlink; snapshotInflight interval regression), then
+nonmutating cancel + Blocker.afterWake exact-token unlink at
+owner wake (late async cancel through clearBlockForAsync keeps
+LOST + request), then shutdown-message exact-token cleanup
+(shut.* failing-first proven). StrerrorCheck 72 -> 80 -> 84 ->
+87; SelfCheck 317/317; helper pins 4/4.
+KT ADOPTION (Muse; 0bf43eb3): Root batch f40088d9 -> b75ff47b ->
+0ca74ff6 + native 6693444a, 4 in-tree reproduced proofs.
+LABELS ADOPTION (Muse; 88cd9284): labelThread/threadLabel/
+isCurrentThreadBound rows + shared wiring + goldens.
+STRERROR-HASKELL ADOPTION (Muse; 4b839768): Root fixture
+6c8d9700 + consumer 780a7f24, 6 new paths exact bytes (Java
+754fc67c/87c0cbe5, case 0a0594f4); O1 doc+JAR 8-row PASS carries
+(no rerun; only newer RTS delta is off-path). Reg case
+wired-unproven; O0 variable-length explicitly unclaimed. (First
+attempt 0a0e8052 swept 2 staged frontend-reuse drafts; repaired
+via soft-reset, drafts restored staged byte-identical.)
+HELLO-FFI CONVERT ROW (Muse; 98044147): exact
+hs_iconv(int64,addr x4,void#)->word64 (iconvEncoding6; corpus
+Iconv b11a9011) to IconvOps.convert; FFIAdmissionCheck convert
+section 19 pins. ABI 2491 -> 2506 (+15 net, stashed-rebuild
+verified). s2b 9/9, runtime OK. Relink: BUILD RC=0, run RC=3
+past convert to $wreadRawBufferPtr on rtsSupportsBoundThreads;
+frontier 19 -> 18 (hs_iconv exactly -1), reachable +2 admitted,
+0 missing, 0 surfaced. Link-time row only: convert execution at
+runtime is decided by the run; unregistered cells refuse loudly
+per ICONV-OWN-001; with-cell trusted creation stays HELD. Root
+iconv-haskell producer fixtures (2 new paths) in prep; no
+runtime/F-A2 decision change.
+RETENTION NOTE (honest, inherited): ordinary Scheduler.shutdown
+before native completion detaches bookkeeping while the queued/
+current worker retains storage to actual return; pre-existing,
+does not invalidate normal-return O1 qualification. Observed
+same-shape edge (scoped out, reviewer to confirm):
+applyBlockedIndefinitely cancels without afterWake.
+LANES (5 active writers): Muse (Hello/shared integration);
+FMA-edge fixtures (workflow, running); Root iconv-haskell
+fixtures (2 new paths, 0 heavy); INTDIV retained author
+(actual per-lane transport repair, redispatched); Fork2
+mechanical adoption (10 new paths, verification by
+integrator). Returned awaiting intake: NAND2 proof, spark-primop
+4 names, F-A2 researcher report. NEXT: rtsSupportsBoundThreads
+row; adopt ready batches with verification; no push.
