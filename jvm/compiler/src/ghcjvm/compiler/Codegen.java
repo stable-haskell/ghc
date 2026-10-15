@@ -100,6 +100,9 @@ final class Codegen {
   static final MethodTypeDesc MT_FD_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  static final ClassDesc CD_SCHEDULER = ClassDesc.of("ghcjvm.rts.Scheduler");
+  static final MethodTypeDesc MT_SCHEDULER_ENABLED_CAPABILITIES =
+      MethodTypeDesc.of(CD_ADDR, CD_FIBER);
   static final ClassDesc CD_MD5 = ClassDesc.of("ghcjvm.rts.FingerprintMd5");
   static final MethodTypeDesc MT_MD5_INIT = MethodTypeDesc.of(CD_void, CD_ADDR);
   static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
@@ -3547,17 +3550,28 @@ final class Codegen {
       return loadNullAddr(m);
     }
     if ("label".equals(l.kind())) {
-      return loadLibdwLabel(l, m);
+      return loadLabelLiteral(l, m);
     }
     return literal(l);
   }
 
   /**
-   * ADR 0015 v5 no-libdw function-label literal: the narrowly-recognized
-   * token address. Admission has already refused every other label; the
-   * guard below stays as a backstop.
+   * Label literals: the narrowly-recognized addresses. ADR 0015 v5
+   * no-libdw function labels lower to direct LibdwDisabled address
+   * calls; the {@code enabled_capabilities} data label lowers to the
+   * calling fiber's scheduler cell address (expression positions
+   * only; statics cannot name a scheduler). Admission has already
+   * refused every other label; the guards below stay as backstops.
    */
-  private Val loadLibdwLabel(Lit l, Method m) throws Failure {
+  private Val loadLabelLiteral(Lit l, Method m) throws Failure {
+    if (Admission.ENABLED_CAPABILITIES_LABEL.equals(l.labelName())
+        && "data".equals(l.labelWhat())) {
+      Local out = m.alloc(true);
+      m.cb.aload(1);
+      m.cb.invokestatic(CD_SCHEDULER, "enabledCapabilitiesOf", MT_SCHEDULER_ENABLED_CAPABILITIES);
+      m.cb.astore(out.slot());
+      return new Val(out, null);
+    }
     String method;
     if (Admission.LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
         && "function".equals(l.labelWhat())) {

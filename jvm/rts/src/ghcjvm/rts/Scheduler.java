@@ -118,6 +118,31 @@ public final class Scheduler implements Waker {
     return new ArrayList<>(throwToRequests.keySet());
   }
 
+  /**
+   * The {@code enabled_capabilities} data cell (Goal 0028): a stable
+   * 4-byte u32 LE holding this scheduler's capability count,
+   * readable at offset 0 through the compiled data label. Written
+   * once in the constructor (caps never grow after construction);
+   * the shared arena outlives every scheduler, so a stale address
+   * stays readable rather than faulting. 4 bytes per scheduler.
+   */
+  final Addr enabledCapabilitiesCell;
+
+  /**
+   * The calling fiber's scheduler's {@code enabled_capabilities}
+   * cell address. Explicitly scheduler-relative: no host GHC RTS
+   * symbol exists on the JVM and no count is hardcoded. Refuses
+   * loudly without a scheduler-bound fiber. Public because
+   * loader-hosted generated code calls it (same as the fd legs).
+   */
+  public static Addr enabledCapabilitiesOf(Fiber f) {
+    if (f == null || f.scheduler == null) {
+      throw new IllegalStateException(
+          "REFUSED: enabled_capabilities needs a scheduler-bound fiber");
+    }
+    return f.scheduler.enabledCapabilitiesCell;
+  }
+
   public Scheduler(int ncaps) {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
@@ -127,6 +152,9 @@ public final class Scheduler implements Waker {
       c.scheduler = this;
       caps.add(c);
     }
+    NativeSegment cell = new NativeSegment(4);
+    cell.setInt(0, ncaps);
+    this.enabledCapabilitiesCell = cell.addr(0);
     this.async = caps.get(0).async;
     this.sparks = new SparkPool(ncaps, trace);
     for (Capability c : caps) {

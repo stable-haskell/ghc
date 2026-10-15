@@ -101,6 +101,19 @@ public final class Admission {
   static final String LIBDW_BACKTRACE_FREE_LABEL = "backtraceFree";
 
   /**
+   * HELLO-RTS data row: the exact {@code enabled_capabilities} data
+   * label observed in pinned Hello JSTG (read as u32 at offset 0 by
+   * {@code readWord32OffAddr#} in {@code eventManager} and {@code
+   * ioManagerCapabilitiesChanged2}). Lowers to the calling fiber's
+   * scheduler's capability-count cell address (per-scheduler,
+   * write-once; no host GHC RTS symbol, no hardcoded count).
+   * Expression positions only: static positions stay refused (no
+   * fiber/scheduler in scope at static materialization). Every
+   * other data label stays refused.
+   */
+  static final String ENABLED_CAPABILITIES_LABEL = "enabled_capabilities";
+
+  /**
    * IPE-META-001 metadata row: the exact {@code foreign ccall safe static}
    * function shape {@code lookupIPE(addr, addr, void#) -> word8} observed
    * in pinned Hello JSTG ({@code $wlookupIPE}). Target-defined registry
@@ -617,13 +630,20 @@ public final class Admission {
           // ADR 0015 v5: the two no-libdw finalizer function labels admit as
           // ADDR-valued literals (expression and static positions alike).
           // They lower to direct LibdwDisabled address calls (no static
-          // slot, no ref edge, like null-addr). Data labels and every other
-          // label stay refused.
-          if (!"function".equals(l.labelWhat())
-              || (!LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
-                  && !LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName()))) {
-            needFeature("ffi", "literal label is not supported");
+          // slot, no ref edge, like null-addr). The enabled_capabilities
+          // data label admits in EXPRESSION positions only (it lowers to
+          // the calling fiber's scheduler cell, which needs a fiber in
+          // scope; statics stay refused below). Every other label stays
+          // refused.
+          if ("function".equals(l.labelWhat())
+              && (LIBDW_POOL_RELEASE_LABEL.equals(l.labelName())
+                  || LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName()))) {
+            return;
           }
+          if ("data".equals(l.labelWhat()) && ENABLED_CAPABILITIES_LABEL.equals(l.labelName())) {
+            return;
+          }
+          needFeature("ffi", "literal label is not supported");
         }
         default -> refuse("literal " + l.kind() + " is not supported");
       }
@@ -637,6 +657,12 @@ public final class Admission {
             // The census diagnostic verbatim: statics (nullPtr, nullFunPtr)
             // stay refused until the linker can materialize a PURE address.
             refuse("literal null-addr is not supported");
+          }
+          if ("label".equals(la.lit().kind()) && "data".equals(la.lit().labelWhat())) {
+            // Scheduler-relative data labels need a fiber in scope; no
+            // scheduler exists at static materialization. Function labels
+            // (global addresses) still flow to lit() below.
+            refuse("literal data label in static position needs a scheduler-bound fiber");
           }
           lit(la.lit());
         }
