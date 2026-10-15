@@ -4418,3 +4418,50 @@ statStructSize/sigsetBytes legs exist; siginfo/bufsiz TBD) ->
 relink -> native stdout; SIMD shared intake batch (W1 waits
 registration/STRUCT/general64, not fixtures). QUEUED: o_*/f_*
 consts, syscall rows, saved_termios lifetime. No push.
+
+ROSTER 20261015T16:47:13Z (tip 4fb108b8; 1 writer: self;
+all lanes delivered, intakes queued):
+REGISTRATION DONE: ARITH114+FMAMINMAX84 wired (Primops Specs,
+Loader, catalogs, generator branches, PIN 1191/1188, guards).
+check_primops 1128 PASS byte-identical; table 14, guard 24,
+s2b 9 (eqAddr golden updated for reviewed d2fe4da0 carrier
+change; 32 reviewed fixture allowlist entries; tmpdir test
+fixed to no-write sibling boundary); ABI 3205 (+396).
+W1 registered-mode 3/3 RUNS; W2 consumers past refuse-gate.
+PLANNING (concrete, operator-verified): 1128/1491 = 702
+scalar + 426 SIMD registered; remaining 33 scalar + 330 SIMD
+(STRUCT150+OffAddr180 source-delivered, adoption/qual
+pending). 1191 raw rows incl 30 generic templates (1128/1188
+would misstate). Pin 8ef00edb, tableTSV b7e1ca98. No compat
+inference from counts.
+COMPILED-LEG BLOCKERS (observed, not planned): pinned FE
+9.14 AArch64 PANICS on vector Slice (getRegister CmmVec) =
+native-vector hold confirmed; --jstg vector legs blocked.
+GHC macOS native link blocked (libiconv/arch mix). W2 601-row
+Entry module missing (author gap; probe 17-row parts exist).
+Scalar-model legs stand (W1 64, W2 11/11 re-verified Main).
+DELIVERED/QUEUED: R5R0SEED 264 (r0-seed fix; intake next;
+update-restart HELD until intake+review; ancestor/lock/mask
+carried). W3FIX (input-mode fix + 128/bounce accepts; intake
+next). W5SPAN2 intaked 8ac3814f + review-clean (549);
+contents HELD lifted. W5ARRAY ff24ac0c, W5PTR e77495e6,
+R5-round3 2c31f329 (HELD on update path) carried.
+HELLO: link past sizeof; frontier $wtcSetAttr/tcgetattr
+WRAPPER op (new category; legs exist; slice scoped next).
+ADOPTION (Goal24 decision, before dependent edits): select
+64-bank target-profile/RTS ABI revision for general64 wide
+unpack (ADR0012 permits profile-selected fixed bank cap;
+exactly64 suffices for unpackX64). Rationale: smallest route
+per fresh adversarial source review (no new spill channel);
+Fiber/PAP/AsyncResume/Codegen/Admission/root derive from
+cap/length; 65 refusal stays the profile bound, not permanent
+64 refusal. Seam (mine, serialized): Abi.REGISTER_CAPACITY +
+Abi.RTS_ABI, profiles/initial-profile.json register_capacity/
+rts_abi; rebuild ALL consumers (inlined constants),
+regenerate artifacts/manifests, relink; verify pins by
+changed contract. Captured JSTG profiles lack RTS_ABI/cap:
+Hello205 needs RECOMPILE/relink, never recapture; profile/
+JSTG ABI IDs preserved. After seam freeze: W3/W1 disjoint
+64-acceptance (tail/non-tail/yield/bounce, lane63 bits, 65
+refusal, old-ABI link rejection, root/bitmap restore; all64
+vs scalar oracle + bounded RSS). Full qual pending. No push.
