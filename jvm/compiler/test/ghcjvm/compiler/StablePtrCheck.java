@@ -88,6 +88,14 @@ public final class StablePtrCheck {
     StableTable.StablePtr stale = (StableTable.StablePtr) StablePtrOps.make(new Object());
     StableTable.RUNTIME.free(stale.id);
     refuses("stale-pointer-dereference", () -> StablePtrOps.deRef(stale), "stale StablePtr");
+
+    Object doomed = StablePtrOps.make(new Object());
+    StablePtrOps.free(doomed);
+    refuses("freed-pointer-dereference", () -> StablePtrOps.deRef(doomed), "stale StablePtr");
+    refuses("double-free", () -> StablePtrOps.free(doomed), "stale StablePtr");
+    refuses("null-free-carrier", () -> StablePtrOps.free(null), "non-StablePtr");
+    refuses("invalid-free-carrier", () -> StablePtrOps.free(new Object()), "non-StablePtr");
+    refuses("foreign-table-free", () -> StablePtrOps.free(foreignPtr), "not owned");
   }
 
   private static Primops.Spec localSpec(String name) {

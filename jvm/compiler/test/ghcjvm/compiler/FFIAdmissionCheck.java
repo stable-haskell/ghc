@@ -46,6 +46,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
   }
 
+  static Path stableFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stable/" + name);
+  }
+
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
     Path dir = Files.createTempDirectory(prefix);
     Path jstg = dir.resolve(src.getFileName());
@@ -658,6 +662,65 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void hsFreeStablePtr() throws Exception {
+    Map<String, byte[]> jar = compileJar(stableFixture("StableFreeOk.jstg.json"), "ffi-stablefree-ok-");
+    String manifest = manifestOf(jar, "StableFreeOk");
+    check(
+        "stablefree ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/StableFreeOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "stablefree ok lowers to StablePtrOps.free",
+        blob.contains("ghcjvm/rts/StablePtrOps")
+            && blob.contains("free")
+            && blob.contains("(Ljava/lang/Object;)V"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("StableFreeOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("stablefree ok links", entry != null, "entry is null");
+
+    String base = Files.readString(stableFixture("StableFreeOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "hs_free_stable_ptr";
+    refuseMutatedStableFree(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "stablefree safe safety");
+    refuseMutatedStableFree(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "stablefree capi conv");
+    refuseMutatedStableFree(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "stablefree non-function");
+    refuseMutatedStableFree(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "stablefree bogus label");
+    refuseMutatedStableFree(
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "stablefree int result");
+  }
+
+  static void refuseMutatedStableFree(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "StableFreeOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("StableFreeOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void fdReadSafe() throws Exception {
     Map<String, byte[]> jar = compileJar(posixFdFixture("FdReadSafeOk.jstg.json"), "ffi-read-safe-");
     String manifest = manifestOf(jar, "FdReadSafeOk");
@@ -1009,6 +1072,11 @@ public final class FFIAdmissionCheck {
       fdReadUnsafe();
     } catch (Exception e) {
       check("fd-read section runs", false, String.valueOf(e));
+    }
+    try {
+      hsFreeStablePtr();
+    } catch (Exception e) {
+      check("stablefree section runs", false, String.valueOf(e));
     }
     try {
       fdReadSafe();

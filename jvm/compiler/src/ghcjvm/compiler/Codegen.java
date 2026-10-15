@@ -114,6 +114,8 @@ final class Codegen {
   static final MethodTypeDesc MT_LIBDW_LOOKUP =
       MethodTypeDesc.of(CD_int, CD_Object, CD_Object, CD_Object);
   static final MethodTypeDesc MT_LIBDW_ADDR = MethodTypeDesc.of(CD_ADDR);
+  static final ClassDesc CD_STABLEPTROPS = ClassDesc.of("ghcjvm.rts.StablePtrOps");
+  static final MethodTypeDesc MT_STABLEPTROPS_FREE = MethodTypeDesc.of(CD_void, CD_Object);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
@@ -3940,6 +3942,8 @@ final class Codegen {
       emitFdWriteUnsafe(op, k, m);
     } else if (Admission.FD_READ_SAFE_LABEL.equals(label)) {
       emitFdReadSafe(op, k, m);
+    } else if (Admission.HS_FREE_STABLE_PTR_LABEL.equals(label)) {
+      emitHsFreeStablePtr(op, k, m);
     } else if (Admission.FD_WRITE_SAFE_LABEL.equals(label)) {
       emitFdWriteSafe(op, k, m);
     } else if (Admission.FD_READY_LABEL.equals(label)) {
@@ -4193,6 +4197,38 @@ final class Codegen {
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI stable row: the exact {@code hs_free_stable_ptr(addr,
+   * void#)} shape into {@code StablePtrOps.free} (synchronous table
+   * release; the carrier lane is Object, validated inside the leg).
+   */
+  private void emitHsFreeStablePtr(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.HS_FREE_STABLE_PTR_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of().equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(1);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    Val v = argVal(op.args().get(0), m);
+    if (!v.ref()) {
+      throw new Failure(label + " carrier lane");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(v, cb);
+    cb.checkcast(CD_Object);
+    cb.invokestatic(CD_STABLEPTROPS, "free", MT_STABLEPTROPS_FREE);
+    deliver(List.of(), k, m);
   }
 
   /**

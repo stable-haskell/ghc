@@ -31,6 +31,18 @@ public final class StablePtrOps {
   }
 
   /**
+   * Pinned {@code hs_free_stable_ptr} (Goal 0028 sharedCAF loser-free):
+   * release a runtime-owned carrier. Null, non-carrier, and
+   * foreign-table inputs refuse loudly via the ownership check; an
+   * already-freed id refuses loudly from the table (no silent
+   * double-free).
+   */
+  public static void free(Object carrier) {
+    StableTable.StablePtr ptr = requireRuntimePtr(carrier);
+    StableTable.RUNTIME.free(ptr.id);
+  }
+
+  /**
    * F-STAB: validate a guest StablePtr carrier (runtime table ownership,
    * intact edges). The lifted-cell installer validates every stored carrier
    * through this single choke point; no duplicated edge checks.
