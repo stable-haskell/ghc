@@ -24,13 +24,17 @@ public final class AsyncUnwind {
       if (top == null || top.code == null) {
         return f.fault("async unwind: non-Info stack top");
       }
-      if (top == CatchFrame.frame()) {
+      if (CatchFrame.isFrame(top)) {
         return top.code.unwind(f);
       }
       if (top == MaskFrame.frame()) {
         // Copy the restore frame into the suspended computation, then apply it
-        // to the exceptional continuation still on the stack below.
-        accum.add(f.snapAndPop(top));
+        // to the exceptional continuation still on the stack below (pinned
+        // rts/RaiseAsync.c mask arms; same copy-then-apply shape as
+        // StmCatchOps.restartOuter).
+        ApStack.FrameSnap snap = f.snapAndPop(top);
+        accum.add(snap);
+        f.mask = (int) snap.words[0];
         continue;
       }
       if (top == ThunkUpdate.frame()) {

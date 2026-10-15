@@ -77,10 +77,17 @@ public final class StrerrorSpanCheck {
     Addr buf = Addr.nativeAddr(seg, 0);
     NativeOpLease lease = NativeOpLease.acquireSpan(buf, 32);
     try {
-      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 32, lease);
+      StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerrorspan-queue", false);
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.SAFE_STRERROR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          lane,
+          f,
+          21L);
+      StrerrorOps.StrerrorTask task =
+          new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 32, lease);
       check("queue.same-lease", task.lease == lease, "task carries a different lease");
       check("queue.span-only", !lease.hasFd(), "span lease reports an fd lane");
-      StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerrorspan-queue", false);
       lane.submitTask(task);
       check("queue.pinned", NativeOpLease.leasedCount(seg) == 1,
           "leased=" + NativeOpLease.leasedCount(seg));
@@ -131,8 +138,15 @@ public final class StrerrorSpanCheck {
     f.next = ContinueResume.frame();
     NativeOpLease lease = NativeOpLease.acquireSpan(Addr.nativeAddr(seg, 0), 32);
     try {
-      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 32, lease);
       StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerrorspan-drain", false);
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.SAFE_STRERROR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          lane,
+          f,
+          22L);
+      StrerrorOps.StrerrorTask task =
+          new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 32, lease);
       lane.submitTask(task);
       check("drain.was-queued", lane.queue.contains(task), "task never queued");
       lane.workerDied(new RuntimeException("injected strerrorspan death"));
@@ -178,8 +192,15 @@ public final class StrerrorSpanCheck {
     f.next = ContinueResume.frame();
     NativeOpLease lease = NativeOpLease.acquireSpan(Addr.nativeAddr(seg, 0), 32);
     try {
-      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 32, lease);
       StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerrorspan-claimed", false);
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.SAFE_STRERROR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          lane,
+          f,
+          23L);
+      StrerrorOps.StrerrorTask task =
+          new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 32, lease);
       lane.submitTask(task);
       StrerrorOps.StrerrorTask claimed = lane.queue.poll();
       check("claimed.claimed", claimed == task, "worker claim simulation failed");

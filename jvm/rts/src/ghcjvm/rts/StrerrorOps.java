@@ -325,7 +325,10 @@ public final class StrerrorOps {
    * before its fault publishes; the claimed/current pin stays with
    * the executor until its last use. Task-construction failure
    * releases (construction-only cleanup); past enqueue the worker
-   * owns the lease.
+   * owns the lease. The task implements {@link BoundTask.NativeRequest}
+   * directly: fixed {@code POOL} owner, fiber, edge (constructed before
+   * the task), and the SAME span lease, with the one authoritative
+   * settlement latch (BOUND routing stays integrator-owned).
    * Cancel is {@link Interruptibility#DEFERRED_TO_CALL_RETURN}: an
    * in-flight native call is never unlinked, and a request that
    * already completed reports {@link CancelResult#LOST} so the value
@@ -343,9 +346,21 @@ public final class StrerrorOps {
     // travels in the task; the worker releases it after the last buffer
     // use, before publishing completion or fault.
     NativeOpLease lease = NativeOpLease.acquireSpan(buf, buflen);
+    // Edge BEFORE task/enqueue: the task captures its fixed park token
+    // (the BoundTask.NativeRequest identity) at construction, mirroring
+    // SafeIoOps submit.
+    WaitEdge edge =
+        new WaitEdge(
+            WaitEdge.Kind.SAFE_STRERROR,
+            WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+            LANE,
+            f,
+            LANE.nextEdge.getAndIncrement());
     StrerrorTask task;
     try {
-      task = new StrerrorTask(f, errnum, v.seg(), v.offset(), buflen, lease);
+      task =
+          new StrerrorTask(
+              BoundTask.OwnerKind.POOL, f, edge, errnum, v.seg(), v.offset(), buflen, lease);
     } catch (Throwable th) {
       // Construction-only cleanup: the task never existed, so no
       // worker can own the lease yet. Never release after
@@ -363,13 +378,6 @@ public final class StrerrorOps {
         lease.release();
         throw e;
       }
-      WaitEdge edge =
-          new WaitEdge(
-              WaitEdge.Kind.SAFE_STRERROR,
-              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-              LANE,
-              f,
-              LANE.nextEdge.getAndIncrement());
       LANE.linkingTask = task;
       try {
         Fiber.park(f, LANE, edge);
@@ -445,9 +453,19 @@ public final class StrerrorOps {
       return Interruptibility.DEFERRED_TO_CALL_RETURN;
     }
 
+    /**
+     * Links the submitted task's waiter, validating the linking-task
+     * binding (task/edge/fiber correspondence, mirroring {@code
+     * SafeIoLane.link}). Validates only, never settles, so link order
+     * relative to arbitration cannot create a second winner.
+     */
     @Override
     public void link(Fiber fiber, WaitEdge edge) {
-      waiters.addLast(new Waiter(linkingTask, fiber, edge));
+      StrerrorTask task = linkingTask;
+      if (task == null || task.fiber != fiber || task.edge != edge) {
+        throw new IllegalStateException("StrerrorLane.link without a submitted task");
+      }
+      waiters.addLast(new Waiter(task, fiber, edge));
     }
 
     /**
@@ -469,7 +487,7 @@ public final class StrerrorOps {
       synchronized (RtsLock.LOCK) {
         for (Waiter w : waiters) {
           if (w.fiber == fiber && w.edge == token) {
-            return w.settled ? CancelResult.LOST : CancelResult.NOT_INTERRUPTIBLE;
+            return w.task.settled() ? CancelResult.LOST : CancelResult.NOT_INTERRUPTIBLE;
           }
         }
         return CancelResult.LOST;
@@ -592,12 +610,15 @@ public final class StrerrorOps {
     }
 
     /**
-     * Foreign completion: write the INT32 answer to {@code w[0]} under
-     * the lock, settle the waiter, and post with the link-time token.
-     * The settled waiter stays until the owner unlinks it in {@link
-     * #afterWake} at wake-apply time, so the completion-in-flight
-     * interval keeps its typed request. Owner applyWake clears
-     * blockedOn. Package-visible for the deterministic settle test.
+     * Foreign completion: settle the task latch, write the INT32 answer
+     * to {@code w[0]}, and post with the link-time token. Result
+     * recording and the winning settlement share this section; a stale
+     * completion, a racing fault, or a Slot arbitration that already won
+     * loses here — never a second settlement. The settled waiter stays
+     * until the owner unlinks it in {@link #afterWake} at wake-apply
+     * time, so the completion-in-flight interval keeps its typed
+     * request. Owner applyWake clears blockedOn. Package-visible for
+     * the deterministic settle test.
      */
     void complete(StrerrorTask t, int rc) {
       synchronized (RtsLock.LOCK) {
@@ -608,15 +629,19 @@ public final class StrerrorOps {
             break;
           }
         }
-        if (waiter == null || waiter.settled) {
-          // Already failed or completed: the winning path owns this
-          // task; a stale completion must not complete twice. Drop.
+        if (waiter == null) {
+          // No live waiter: never linked, or already completed/faulted
+          // and unlinked. The winning path owns this task; drop.
+          return;
+        }
+        if (!waiter.task.trySettle()) {
+          // Already settled (fault won, or Slot arbitration won): a
+          // stale completion must not complete twice. Drop.
           return;
         }
         Fiber fiber = waiter.fiber;
         fiber.w[0] = rc;
         if (fiber.scheduler != null) {
-          waiter.settled = true;
           // Null handoff slot: the answer is the word in w[0], not r[0].
           fiber.scheduler.postToOwner(
               fiber, new MessageHandOffComplete(fiber, waiter.edge, null));
@@ -634,8 +659,8 @@ public final class StrerrorOps {
 
   /**
    * Owner-applied fault for a task the lane cannot complete (worker
-   * death or a task fault such as bind failure). Settles the waiter
-   * and records the fault message as pure data; the normal handoff
+   * death or a task fault such as bind failure). Settles the task
+   * latch and records the fault message as pure data; the normal handoff
    * then wakes the fiber, the owner unlinks the settled waiter at
    * wake-apply time, and the owner's {@code runOne} pre-dispatch
    * check applies the standard fault cleanup (blackhole revert,
@@ -655,10 +680,15 @@ public final class StrerrorOps {
           break;
         }
       }
-      if (waiter == null || waiter.settled) {
+      if (waiter == null) {
         return;
       }
-      waiter.settled = true;
+      // One winner on the task latch (see complete): a completion or a
+      // Slot arbitration that already won makes this fault lose; never
+      // fault twice.
+      if (!waiter.task.trySettle()) {
+        return;
+      }
       fiber.fault(message);
       if (fiber.scheduler != null) {
         fiber.scheduler.postToOwner(fiber, new MessageHandOffComplete(fiber, waiter.edge, null));
@@ -690,33 +720,97 @@ public final class StrerrorOps {
   }
 
   /**
-   * One rooted call: the segment root keeps the span alive across the hop,
-   * and the span lease pins it against close until the worker releases it
+   * One rooted call: implements the adopted {@link BoundTask.NativeRequest}
+   * view directly (final owner/fiber/edge/lease identity fixed before
+   * enqueue, the SAME concrete object a slot would publish — never a
+   * wrapper). The segment root keeps the span alive across the hop, and
+   * the span lease pins it against close until the worker releases it
    * after the last buffer use. The production path always carries the SAME
-   * lease acquired in {@link #request}; the five-argument constructor leaves
+   * lease acquired in {@link #request}; the leaseless constructor leaves
    * the lease null for direct complete/fault mechanics tests only (tasks
-   * that never run through the worker loop).
+   * that never run through the worker loop). The owner is {@code POOL} on
+   * this lane; BOUND routing stays integrator-owned.
    */
-  static final class StrerrorTask {
+  static final class StrerrorTask implements BoundTask.NativeRequest {
+    final BoundTask.OwnerKind owner;
     final Fiber fiber;
+    final WaitEdge edge;
     final int errnum;
     final NativeSegment seg;
     final long offset;
     final long buflen;
     final NativeOpLease lease;
+    /**
+     * The ONE authoritative settlement latch for this request. Guard:
+     * RtsLock. {@link #trySettle} is only the persistent false-&gt;true
+     * winner decision: no release, no result writes, no posts, no
+     * clearing. Result recording and the winning settlement share the
+     * completing path's RtsLock section.
+     */
+    boolean settled;
 
-    StrerrorTask(Fiber fiber, int errnum, NativeSegment seg, long offset, long buflen) {
-      this(fiber, errnum, seg, offset, buflen, null);
+    StrerrorTask(
+        BoundTask.OwnerKind owner,
+        Fiber fiber,
+        WaitEdge edge,
+        int errnum,
+        NativeSegment seg,
+        long offset,
+        long buflen) {
+      this(owner, fiber, edge, errnum, seg, offset, buflen, null);
     }
 
     StrerrorTask(
-        Fiber fiber, int errnum, NativeSegment seg, long offset, long buflen, NativeOpLease lease) {
+        BoundTask.OwnerKind owner,
+        Fiber fiber,
+        WaitEdge edge,
+        int errnum,
+        NativeSegment seg,
+        long offset,
+        long buflen,
+        NativeOpLease lease) {
+      this.owner = owner;
       this.fiber = fiber;
+      this.edge = edge;
       this.errnum = errnum;
       this.seg = seg;
       this.offset = offset;
       this.buflen = buflen;
       this.lease = lease;
+    }
+
+    @Override
+    public BoundTask.OwnerKind owner() {
+      return owner;
+    }
+
+    @Override
+    public Fiber fiber() {
+      return fiber;
+    }
+
+    @Override
+    public WaitEdge token() {
+      return edge;
+    }
+
+    @Override
+    public NativeOpLease lease() {
+      return lease;
+    }
+
+    @Override
+    public boolean settled() {
+      return settled;
+    }
+
+    @Override
+    public boolean trySettle() {
+      if (settled) {
+        return false;
+      }
+      settled = true;
+      return true;
     }
 
     MemorySegment slice() {
@@ -725,21 +819,26 @@ public final class StrerrorOps {
   }
 
   /**
-   * Guard: RtsLock. Package-visible for test assertions. {@code
-   * settled} marks a completed/faulted request whose handoff is
-   * posted but not yet applied by the owner; the owner unlinks it in
-   * {@link StrerrorLane#afterWake} at wake-apply time.
+   * Guard: RtsLock. Package-visible for test assertions. The waiter keeps
+   * NO latch: {@link #settled} is an alias for the task's one
+   * authoritative latch. A settled waiter is a completed/faulted request
+   * whose handoff is posted but not yet applied by the owner; the owner
+   * unlinks it in {@link StrerrorLane#afterWake} at wake-apply time.
    */
   static final class Waiter {
     final StrerrorTask task;
     final Fiber fiber;
     final WaitEdge edge;
-    boolean settled;
 
     Waiter(StrerrorTask task, Fiber fiber, WaitEdge edge) {
       this.task = task;
       this.fiber = fiber;
       this.edge = edge;
+    }
+
+    /** Alias only: the ONE authoritative latch lives on {@link StrerrorTask}. */
+    boolean settled() {
+      return task.settled();
     }
   }
 }

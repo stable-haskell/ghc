@@ -2,9 +2,22 @@
 package ghcjvm.rts;
 
 /**
- * CATCH frame (RTS-SEMANTICS §3). Slots under the Info: saved mask (word),
- * handler Info (ref). Unwind installs the handler and restores the mask.
- * A normal return into this frame is a fault.
+ * CATCH frames (RTS-SEMANTICS §3), direct and compiled geometries.
+ *
+ * <p>Direct ({@link #frame()}, 1W1REF, unchanged): slots under the Info are
+ * the saved mask (word) and the handler Info (ref). Unwind installs the
+ * handler under the raise-context mask and restores the pre-catch mask when
+ * the handler returns; retry propagates with the saved word. A normal return
+ * into this frame is a fault.
+ *
+ * <p>Compiled ({@link #compiledFrame()}, 1W2REF, DISTINCT label): slots
+ * under the Info are the saved mask (word) plus, bottom-to-top, the Haskell
+ * handler closure and the trampoline Info (refs). Unwind pops both refs plus
+ * the saved word, installs the same mask restore, and sends the exception in
+ * {@code r[0]} plus the handler closure in {@code r[1]} to the trampoline
+ * (0W2R/arity2, no stack pop); {@code STM_RETRY} drops both refs and restores
+ * the mask without running any handler. Which geometry a frame has is decided
+ * by exact Info identity ({@link #isFrame}), never by handler naming.
  */
 public final class CatchFrame extends Code {
   private CatchFrame() {}
@@ -12,11 +25,28 @@ public final class CatchFrame extends Code {
   private static final CatchFrame CODE = new CatchFrame();
   private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<catch>", 0, 0, 1, 1);
 
+  private static final Compiled COMPILED_CODE = new Compiled();
+  private static final Info COMPILED =
+      Info.block(COMPILED_CODE, 0, Abi.RETURN_POINT, "<catch-compiled>", 0, 0, 1, 2);
+
   public static Info frame() {
     return FRAME;
   }
 
-  /** Returns false when reserve fails (raised is set). */
+  public static Info compiledFrame() {
+    return COMPILED;
+  }
+
+  /** Exact catch identity: the direct frame or the compiled frame, nothing else. */
+  public static boolean isFrame(Info info) {
+    return info == FRAME || info == COMPILED;
+  }
+
+  /**
+   * Returns false when reserve fails (raised is set). The saved word keeps
+   * capture-time storage (retry propagation reads it); handler entry follows
+   * the raise context, never this word.
+   */
   public static boolean push(Fiber f, Info handler, int savedMask) {
     if (!f.reserve(1, 2)) {
       return false;
@@ -24,6 +54,25 @@ public final class CatchFrame extends Code {
     f.pushW(savedMask);
     f.pushR(handler);
     f.pushInfo(FRAME);
+    return true;
+  }
+
+  /**
+   * Pushes the compiled 1W2REF layout: the saved mask word, then
+   * bottom-to-top the Haskell handler closure, the trampoline Info, and the
+   * compiled catch Info. The 1W3R reservation happens atomically before any
+   * mutation, so a failed reservation leaves no partial frame. Returns false
+   * when reserve fails (raised is set).
+   */
+  public static boolean pushCompiled(
+      Fiber f, Info trampoline, Object handlerClosure, int savedMask) {
+    if (!f.reserve(1, 3)) {
+      return false;
+    }
+    f.pushW(savedMask);
+    f.pushR(handlerClosure);
+    f.pushR(trampoline);
+    f.pushInfo(COMPILED);
     return true;
   }
 
@@ -42,13 +91,31 @@ public final class CatchFrame extends Code {
       return Abi.RAISE;
     }
     Info handler = (Info) f.popR();
-    f.mask = (int) f.popW();
-    f.r[0] = handlerArgument(f.raised);
+    f.popW(); // saved install word: storage only, never the handler mask.
+    // Pinned native rule (Exception.cmm:579-620, T23513): the handler runs
+    // masked at least interruptibly, and the raise-context (pre-catch) mask
+    // is restored exactly when it returns.
+    installHandler(f, handler, handlerArgument(f.raised));
+    return Abi.CONTINUE;
+  }
+
+  /**
+   * Shared direct/compiled handler install: the restore goes atop the freed
+   * slots (the install cannot fail — both geometries freed at least 1W+1R),
+   * entry follows the raise-context mask, and the raised state clears. The
+   * caller sets any extra delivery registers (compiled {@code r[1]}) before
+   * calling; {@code argument} is the already-computed {@code r[0]} value.
+   */
+  private static void installHandler(Fiber f, Info handler, Object argument) {
+    int raiseMask = f.mask;
+    f.pushW(raiseMask);
+    f.pushInfo(MaskFrame.frame());
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    f.r[0] = argument;
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;
     f.next = handler;
-    return Abi.CONTINUE;
   }
 
   /**
@@ -76,5 +143,43 @@ public final class CatchFrame extends Code {
   @Override
   public Info info(int label) {
     return FRAME;
+  }
+
+  /** Code for the compiled 1W2REF geometry ({@link #compiledFrame()}). */
+  private static final class Compiled extends Code {
+    private Compiled() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("RETURN into <catch-compiled>");
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      f.popR(); // compiled Info
+      // STM retry bypasses the handler: drop both refs, restore the saved
+      // mask, keep propagating.
+      if (f.raised != null && HsException.STM_RETRY.equals(f.raised.tag())) {
+        f.popR(); // trampoline
+        f.popR(); // handler closure
+        f.mask = (int) f.popW();
+        return Abi.RAISE;
+      }
+      Info trampoline = (Info) f.popR();
+      Object closure = f.popR();
+      f.popW(); // saved install word: storage only, never the handler mask.
+      // The trampoline reads the handler closure from r1 (0W2R/arity2, no
+      // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
+      // push 1W+1R). The install cannot fail.
+      Object argument = handlerArgument(f.raised);
+      f.r[1] = closure;
+      installHandler(f, trampoline, argument);
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return COMPILED;
+    }
   }
 }

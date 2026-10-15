@@ -364,15 +364,15 @@ public final class StrerrorCheck {
       NativeSegment seg = new NativeSegment(32);
       try {
         StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerror-mech-test", false);
-        StrerrorOps.StrerrorTask task =
-            new StrerrorOps.StrerrorTask(f, 2, seg, 0, 32);
-        lane.submitTask(task);
         WaitEdge edge = new WaitEdge(
             WaitEdge.Kind.SAFE_STRERROR,
             WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
             lane,
             f,
             7L);
+        StrerrorOps.StrerrorTask task =
+            new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 32);
+        lane.submitTask(task);
         synchronized (RtsLock.LOCK) {
           lane.linkingTask = task;
           try {
@@ -403,7 +403,7 @@ public final class StrerrorCheck {
         synchronized (RtsLock.LOCK) {
           settledKept = lane.waiters.size() == 1
               && lane.waiters.getFirst().fiber == f
-              && lane.waiters.getFirst().settled;
+              && lane.waiters.getFirst().settled();
         }
         check("lane.death-settles-kept", settledKept, "waiter unlinked pre-owner");
         check("lane.death-stays-blocked", f.state == FiberState.BLOCKED,
@@ -459,7 +459,20 @@ public final class StrerrorCheck {
             "exit=" + s.exitStatus());
         boolean threw = false;
         try {
-          lane.submitTask(new StrerrorOps.StrerrorTask(f, 2, seg, 0, 32));
+          lane.submitTask(
+              new StrerrorOps.StrerrorTask(
+                  BoundTask.OwnerKind.POOL,
+                  f,
+                  new WaitEdge(
+                      WaitEdge.Kind.SAFE_STRERROR,
+                      WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+                      lane,
+                      f,
+                      8L),
+                  2,
+                  seg,
+                  0,
+                  32));
         } catch (IllegalStateException e) {
           threw = "strerror worker died".equals(e.getMessage());
         }
@@ -519,14 +532,15 @@ public final class StrerrorCheck {
       Fiber f = s.newFiber(0);
       f.next = ContinueResume.frame();
       StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerror-snap-test", false);
-      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 512);
-      lane.submitTask(task);
       WaitEdge edge = new WaitEdge(
           WaitEdge.Kind.SAFE_STRERROR,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
           lane,
           f,
           11L);
+      StrerrorOps.StrerrorTask task =
+          new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 512);
+      lane.submitTask(task);
       linkSimulated(lane, f, task, edge);
       s.block(f);
       String liveDetail = "";
@@ -543,7 +557,7 @@ public final class StrerrorCheck {
       synchronized (RtsLock.LOCK) {
         inFlight = f.state == FiberState.BLOCKED
             && lane.waiters.size() == 1
-            && lane.waiters.getFirst().settled;
+            && lane.waiters.getFirst().settled();
       }
       check("snap.interval-frozen", inFlight, "handoff applied early or waiter lost");
       String flightDetail = "";
@@ -574,7 +588,7 @@ public final class StrerrorCheck {
       check("snap.stale-refuses", staleThrew, staleDetail);
       linkSimulated(lane, f, task, edge);
       synchronized (RtsLock.LOCK) {
-        lane.waiters.getFirst().settled = true;
+        lane.waiters.getFirst().task.trySettle();
       }
       // Late async cancel through the async path: LOST, waiter kept,
       // snapshot still live — the fiber must not strand BLOCKED.
@@ -645,14 +659,15 @@ public final class StrerrorCheck {
       Fiber f = s.newFiber(0);
       f.next = ContinueResume.frame();
       StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerror-shut-test", false);
-      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 512);
-      lane.submitTask(task);
       WaitEdge edge = new WaitEdge(
           WaitEdge.Kind.SAFE_STRERROR,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
           lane,
           f,
           13L);
+      StrerrorOps.StrerrorTask task =
+          new StrerrorOps.StrerrorTask(BoundTask.OwnerKind.POOL, f, edge, 2, seg, 0, 512);
+      lane.submitTask(task);
       linkSimulated(lane, f, task, edge);
       s.block(f);
       s.postToOwner(f, new MessageShutdown(f));

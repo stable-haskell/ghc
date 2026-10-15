@@ -150,13 +150,16 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   }
 
   /**
-   * {@code catch# io handler s}: push {@link ghcjvm.rts.CatchFrame}, enter {@code io},
-   * pop the frame on success; on raise the trampoline applies {@code handler} to the
-   * exception (W1.10 / Goal 0007 frame protocol).
+   * {@code catch# io handler s}: push the compiled {@link ghcjvm.rts.CatchFrame},
+   * enter {@code io}, pop the frame on success; on raise the trampoline applies
+   * {@code handler} to the exception (W1.10 / Goal 0007 frame protocol).
    *
-   * <p>Stack (bottom→top): optional continuation return frame; handler closure;
-   * CatchFrame; pop-catch return point. Success returns through pop-catch into the
-   * continuation. Raise unwinds pop-catch then CatchFrame, which installs the trampoline.
+   * <p>Stack (bottom→top): optional continuation return frame; compiled catch
+   * frame (saved mask word; handler closure and trampoline Info refs); pop-catch
+   * return point declaring the actual incoming lanes. Success returns through
+   * pop-catch into the continuation. Raise unwinds pop-catch then the compiled
+   * frame, which installs the trampoline with the exception in {@code r[0]} and
+   * the handler closure in {@code r[1]}.
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -168,34 +171,22 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 256);
 
     int trampoline = ctx.catchHandlerTrampoline();
-    int popCatch = ctx.catchPopFrame();
+    int popCatch = ctx.catchPopFrame(op.resultReps());
 
     // Non-tail: push the real continuation frame first (results come from IO registers).
     ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
-    // Handler closure under CatchFrame.
-    cb.aload(1);
-    cb.ldc(0);
-    cb.ldc(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserve", MethodTypeDesc.of(CD_boolean, CD_int, CD_int));
-    Label ok0 = cb.newLabel();
-    cb.ifne(ok0);
-    cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok0);
-    cb.aload(1);
-    cb.aload(handler.local().slot());
-    cb.invokevirtual(Codegen.CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-
-    // CatchFrame.push(f, trampoline, f.mask)
+    // Compiled 1W2REF: the handler closure and trampoline Info live under
+    // one compiled catch Info, installed by a single call with an atomic
+    // 1W3R reserve: CatchFrame.pushCompiled(f, trampoline, handler, f.mask).
     cb.aload(1);
     ctx.infoLoad(trampoline).accept(cb);
+    cb.aload(handler.local().slot());
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiled",
+        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int));
     Label ok1 = cb.newLabel();
     cb.ifne(ok1);
     cb.aload(1);
@@ -203,7 +194,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.ireturn();
     cb.labelBinding(ok1);
 
-    // pop-catch return point (0 saved slots).
+    // pop-catch return point (0 saved slots; incoming lanes declared).
     cb.aload(1);
     cb.ldc(0);
     cb.ldc(1);

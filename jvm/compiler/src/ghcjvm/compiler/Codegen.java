@@ -2817,6 +2817,14 @@ final class Codegen {
       cb.aaload();
       Local h = hm.alloc(true);
       cb.astore(h.slot());
+      // F1: r1 is consumer-cleared scratch. The handler now lives in the
+      // Java local; clear the register so the live-extent rule does not see
+      // a stale ref above the applied handler's incoming lanes.
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_1();
+      cb.aconst_null();
+      cb.aastore();
       cb.aload(1);
       cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
       cb.iconst_0();

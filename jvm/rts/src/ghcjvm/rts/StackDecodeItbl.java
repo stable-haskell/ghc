@@ -354,7 +354,7 @@ public final class StackDecodeItbl {
     if (info == ThunkUpdate.frame()) {
       return TAG_UPDATE_FRAME;
     }
-    if (info == CatchFrame.frame()) {
+    if (CatchFrame.isFrame(info)) {
       return TAG_CATCH_FRAME;
     }
     if (info == CatchRetryFrame.frame()) {

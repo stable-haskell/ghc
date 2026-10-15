@@ -195,11 +195,12 @@ public final class StmCatchOps {
         f.mask = (int) snap.words[0];
         continue;
       }
-      if (top == CatchFrame.frame()) {
-        // catch# inside the stale nest: copy into the suspended chunk,
-        // then roll back for the restarting continuation — restore the
-        // saved mask and drop the handler WITHOUT installing it (mirrors
-        // the STM_RETRY bypass arm of CatchFrame.unwind).
+      if (CatchFrame.isFrame(top)) {
+        // catch# inside the stale nest (direct or compiled: the snap copies
+        // declared slots and word 0 is the saved mask in both): copy into
+        // the suspended chunk, then roll back for the restarting
+        // continuation — restore the saved mask and drop the handler WITHOUT
+        // installing it (mirrors the STM_RETRY bypass arm of CatchFrame.unwind).
         ApStack.FrameSnap snap = f.snapAndPop(top);
         accum.add(snap);
         f.mask = (int) snap.words[0];

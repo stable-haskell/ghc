@@ -4814,3 +4814,19 @@ triage (overlaps catchgeom loan), StrerrorTask typed adapter (behind
 strerrorfix), FMA Loader-next after enum verify. Loans frozen until
 return: StrerrorOps, CatchFrame, ExceptionFamily, ContinuationCapture,
 AsyncUnwind, StmCatchOps, StackDecodeItbl, FP-edge/minmax legs.
+BATCH2 2026-10-15T23:33Z (all six children returned, zero live): intaken
+catchgeom 10 paths (compiled 1W2REF + isFrame x3 + R5 migration) + F1
+r1-clear in integrator trampoline (geom 36 + unwind 85 + capture 32 +
+handoff 27 + mask 59 green; neighbors Async 110, Stm 224, Itbl 338,
+Continuation 6426 + 7 green), oomdiag 5 records (O0 localized to
+Codegen.freeInto LinkedHashSet copying; heavy released, no fix), fpedge
+3 files (pins 128/128; 8064-case consumer staged — no missing emission:
+Primops 3086 + generic emit verified), safeioarb 17/17 (binding guards
++ unrelated-kind negative, failing-first proven), strerrorreq adapter
+(StrerrorReq 67 + Strerror 87 + Span 38). Committed d1d204f8 (batch 1).
+KNOWN PRE-EXISTING: ThrowToDeliveryCheck S1-VT re-force replay stack
+overflow (ref 74 > 64 slots) fails identically WITHOUT the catchgeom
+intake (bisect verified; catchgeom exonerated) and on the catchgeom
+author's unmodified baseline (status9/effect0). Reproducer + 64-slot
+acceptance preserved; dedicated fix dispatch next (ApStack/void-frame
+replay, no cap increase, no oracle edits).
