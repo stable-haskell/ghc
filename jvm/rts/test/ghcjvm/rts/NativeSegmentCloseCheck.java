@@ -67,8 +67,9 @@ public final class NativeSegmentCloseCheck {
 
   @SuppressWarnings("restricted")
   private static void activeDowncallRefusesClose() throws Throwable {
-    try (NativeSegment owner = new NativeSegment(12);
-        Arena callbackArena = Arena.ofConfined()) {
+    NativeSegment owner = new NativeSegment(12);
+    Throwable primary = null;
+    try (Arena callbackArena = Arena.ofConfined()) {
       MemorySegment segment = owner.segment();
       segment.set(ValueLayout.JAVA_INT, 0, 3);
       segment.set(ValueLayout.JAVA_INT, 4, 2);
@@ -101,6 +102,20 @@ public final class NativeSegmentCloseCheck {
       require(owner.isClosed() && !segment.scope().isAlive(), "retry did not close the scope");
       owner.close();
       require(owner.isClosed(), "repeated close changed the closed state");
+    } catch (Throwable failure) {
+      primary = failure;
+      throw failure;
+    } finally {
+      try {
+        owner.close();
+      } catch (Throwable cleanup) {
+        if (primary == null) {
+          throw cleanup;
+        }
+        if (primary != cleanup) {
+          primary.addSuppressed(cleanup);
+        }
+      }
     }
   }
 
