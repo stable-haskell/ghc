@@ -118,6 +118,8 @@ final class Codegen {
   static final ClassDesc CD_ICONVOPS = ClassDesc.of("ghcjvm.rts.IconvOps");
   static final MethodTypeDesc MT_ICONVOPS_OPEN = MethodTypeDesc.of(CD_long, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_ICONVOPS_CLOSE = MethodTypeDesc.of(CD_int, CD_long);
+  static final MethodTypeDesc MT_ICONVOPS_CONVERT =
+      MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_ADDR, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_DEVICE_ERRNO = ClassDesc.of("ghcjvm.rts.DeviceErrno");
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
@@ -3888,6 +3890,8 @@ final class Codegen {
       emitIconvOpen(op, k, m);
     } else if (Admission.ICONV_CLOSE_LABEL.equals(label)) {
       emitIconvClose(op, k, m);
+    } else if (Admission.ICONV_CONVERT_LABEL.equals(label)) {
+      emitIconvConvert(op, k, m);
     } else if (Admission.FD_ERRNO_LABEL.equals(label)) {
       emitFdGetErrno(op, k, m);
     } else if (Admission.FD_STRERROR_LABEL.equals(label)) {
@@ -4024,6 +4028,57 @@ final class Codegen {
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI iconv row: the exact {@code
+   * hs_iconv(int64,addr,addr,addr,addr,void#)} shape into {@code
+   * IconvOps.convert} (WORD64 irreversible-conversion count, or all-ones
+   * with errno, riding the long lane). Admission has already refused
+   * every other shape; the guards below stay as backstops. The runtime
+   * requires F-A2-registered pointer cells and refuses otherwise; no
+   * registration is performed or implied at this label lowering.
+   */
+  private void emitIconvConvert(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.ICONV_CONVERT_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 6
+        || !List.of(Rep.WORD64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val cd = argVal(op.args().get(0), m);
+    Val inbuf = argVal(op.args().get(1), m);
+    Val inleft = argVal(op.args().get(2), m);
+    Val outbuf = argVal(op.args().get(3), m);
+    Val outleft = argVal(op.args().get(4), m);
+    Arg token = op.args().get(5);
+    if (cd.ref()
+        || !inbuf.ref()
+        || !inleft.ref()
+        || !outbuf.ref()
+        || !outleft.ref()
+        || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(cd, cb);
+    load(inbuf, cb);
+    cb.checkcast(CD_ADDR);
+    load(inleft, cb);
+    cb.checkcast(CD_ADDR);
+    load(outbuf, cb);
+    cb.checkcast(CD_ADDR);
+    load(outleft, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_ICONVOPS, "convert", MT_ICONVOPS_CONVERT);
+    Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }

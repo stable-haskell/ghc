@@ -136,9 +136,6 @@ public final class FFIAdmissionCheck {
         new Linker(jar).link("IconvLocaleEncodingOk", "entry", 1, List.of("int"), List.of("lifted"));
     check("iconv-locale ok links", entry != null, "entry is null");
 
-    refuseLink("IconvConvertOk.jstg.json", "IconvConvertOk", 5, List.of("int64", "addr", "addr", "addr", "addr"), "foreign operation hs_iconv", "iconv-convert unwired");
-    refuseLink("IconvConvertResult.jstg.json", "IconvConvertResult", 5, List.of("int64", "addr", "addr", "addr", "addr"), "foreign operation hs_iconv", "iconv-convert-result");
-
     String base =
         Files.readString(iconvFixture("IconvLocaleEncodingOk.jstg.json"), StandardCharsets.UTF_8);
     refuseMutated(
@@ -301,6 +298,81 @@ public final class FFIAdmissionCheck {
             "cd lane"),
         "foreign operation hs_iconv_close",
         "iconv-close addr cd lane");
+  }
+
+  static void iconvConvert() throws Exception {
+    Map<String, byte[]> jar = compileJar(iconvFixture("IconvConvertOk.jstg.json"), "ffi-convert-ok-");
+    String manifest = manifestOf(jar, "IconvConvertOk");
+    check(
+        "iconv-convert ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/IconvConvertOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "iconv-convert ok lowers to IconvOps.convert",
+        blob.contains("ghcjvm/rts/IconvOps")
+            && blob.contains("convert")
+            && blob.contains("(JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)J"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("IconvConvertOk", "entry", 5, List.of("int64", "addr", "addr", "addr", "addr"), List.of("lifted"));
+    check("iconv-convert ok links", entry != null, "entry is null");
+
+    refuseLink("IconvConvertResult.jstg.json", "IconvConvertResult", 5, List.of("int64", "addr", "addr", "addr", "addr"), "foreign operation hs_iconv", "iconv-convert-result");
+
+    String base = Files.readString(iconvFixture("IconvConvertOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedConvert(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation hs_iconv",
+        "iconv-convert capi conv");
+    refuseMutatedConvert(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation hs_iconv",
+        "iconv-convert safe safety");
+    refuseMutatedConvert(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation hs_iconv",
+        "iconv-convert non-function");
+    refuseMutatedConvert(
+        mutate(base, "\"label\":\"hs_iconv\"", "\"label\":\"hs_iconvBogus\"", "label"),
+        "foreign operation hs_iconvBogus",
+        "iconv-convert bogus label");
+    refuseMutatedConvert(
+        mutate(base, "\"result_reps\":[\"word64\"]", "\"result_reps\":[\"int32\"]", "result rep"),
+        "foreign operation hs_iconv",
+        "iconv-convert int32 result");
+    refuseMutatedConvert(
+        mutate(
+            base,
+            "\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"cd\",\"ns\":\"v\",\"ord\":0}},",
+            "\"args\":[",
+            "arity"),
+        "foreign operation hs_iconv",
+        "iconv-convert dropped cd");
+    refuseMutatedConvert(
+        mutate(
+            base,
+            "\"name\":\"inbuf\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"addr\"]",
+            "\"name\":\"inbuf\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"int64\"]",
+            "inbuf lane"),
+        "foreign operation hs_iconv",
+        "iconv-convert int64 inbuf lane");
+  }
+
+  static void refuseMutatedConvert(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "IconvConvertOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("IconvConvertOk", "entry", 5, List.of("int64", "addr", "addr", "addr", "addr"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
   static void refuseMutatedClose(String mutated, String needle, String label) throws Exception {
@@ -478,6 +550,11 @@ public final class FFIAdmissionCheck {
       iconvClose();
     } catch (Exception e) {
       check("iconv-close section runs", false, String.valueOf(e));
+    }
+    try {
+      iconvConvert();
+    } catch (Exception e) {
+      check("iconv-convert section runs", false, String.valueOf(e));
     }
     try {
       fdGetErrno();

@@ -126,9 +126,17 @@ public final class Admission {
    * close sites). Open lowers to a numeric session id (only {@code -1}
    * and positive ids cross the lane); close takes the id. Every other
    * conv/safety/target/label/arity/lane/rep stays refused.
+   *
+   * <p>The convert row admits the exact single pinned shape {@code
+   * hs_iconv(int64,addr,addr,addr,addr,void#) -> word64} ({@code
+   * iconvEncoding6}; corpus Iconv doc SHA b11a9011). Link-time only:
+   * whether convert executes at runtime is decided by the run, not by
+   * admission; the runtime requires F-A2-registered pointer cells
+   * (ICONV-OWN-001) and refuses unregistered cells loudly.
    */
   static final String ICONV_OPEN_LABEL = "hs_iconv_open";
   static final String ICONV_CLOSE_LABEL = "hs_iconv_close";
+  static final String ICONV_CONVERT_LABEL = "hs_iconv";
 
   /**
    * HELLO-FFI fd row: the exact {@code foreign ccall unsafe static}
@@ -643,7 +651,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || fdGetErrno(op) || fdStrerror(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1039,6 +1047,36 @@ public final class Admission {
           && List.of(Rep.INT64).equals(cd)
           && token != null
           && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI iconv row: exact {@code foreign ccall unsafe static}
+     * {@code hs_iconv} with an INT64 session id, four ADDR cells
+     * (inbuf, inleft, outbuf, outleft positionally) plus the VOID
+     * token, and a WORD64 result. Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean iconvConvert(OpE op) {
+      Op o = op.op();
+      if (!ICONV_CONVERT_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 6
+          || !List.of(Rep.WORD64).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT64).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      for (int i = 1; i <= 4; i++) {
+        if (!List.of(Rep.ADDR).equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      List<Rep> token = argReps(op.args().get(5));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /**
