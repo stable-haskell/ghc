@@ -4118,3 +4118,46 @@ them. The 8/16 + Addr-typed RMW hold (6 names) is a genuine
 contract dependency, not an untested shortcut. NAND single-CX
 legs (2 names) proceed on the frozen word lanes; multi-attempt
 memory-order row stays coordinator-owned.
+SPARK VERTICAL COMPLETE + PROOF LANES ADOPTED (Muse 453d55a5):
+11 NEW files (spark/nand2/vecoffaddr Bridge+Check+reg_case).
+Adoption corrections: 3x popR/Stop.frame(1,0) (checking roots
+enforce result counts; lanes omitted it); vecoffaddr families
+-> ['offaddr'] (schema); spark fixture (mkThunk 41#) (41/42
+contradiction) + dummy Int# worker args (GHC-48099, staged
+fixture never compiled). Native -O1 -threaded 6 rows
+(6b29495f...), FE O0/O1 docs (5518af4f.../b7778041..., all 4
+sites), doc PASS 6x2 + JAR PASS 6 exact. VecOffAddrEntry
+-fno-code -Wall -Werror PASS (180 concrete names valid).
+NAND/vecoffaddr JVM runs staged behind Main registration.
+VecIntDivSelectCheck --jstg takes N docs (SELECT + EdgeVector).
+TOOLCHAIN HYGIENE NOTE: FE captures ran under store
+python3.14.6 + store jsonschema 4.26.0 (5-path PYTHONPATH),
+NOT the pinned devShell python312: nix daemon socket is
+unreachable from the Main sandbox (nix develop fails), so the
+devShell cannot realize here. Pinned GHC oracle, pinned
+ghc-jvm-frontend, and rebuilt in-tree jars did the real work;
+python drove orchestration + jstg2 validation only. Re-run
+under the real devShell when/where it realizes.
+TYPED-POINTER PRODUCER ADOPTED (Muse 17b242b7, Root bytes
+07470d29/de60db99/46bc9db6 exact: c326/cc5/b9e21b72/341c28dc/
+24e43d36/b6412c05/06d77805): typed NATIVE stores register
+owner/offset/expectedBits; raw/PURE/STATIC rules unchanged.
+Legacy pins corrected per 0bd916c6 (typed roundtrip/retarget,
+raw keeps stale-word pin, 4 refusal-message updates incl 2
+value-refusal). In-tree: NativePointerStoreCheck 176,
+OffAddrPointerCheck 89, AddrPointerCheck 93, IconvCheck 150/0,
+SelfCheck 317/317, Iconv18 doc + JAR byte-exact vs frozen
+native18 (26d74d7c...) from O1 d2f2bf8c....
+NAND HOLD SPLIT (recorded): 4 byte/short-CAS names are a JDK
+carrier limitation (no CAX/CAS in byte/short FFM VarHandles,
+Temurin 25.0.3 src.zip); 2 Addr-typed RMW names are an
+ownership/atomic-metadata contract hold. Not one cause.
+INTDIV ROUTE (Root read-only triage, Main action): AArch64 NCG
+rejects vector quot/rem before FE finishes; pinned GHC has all
+24 names + exporter support. Smallest route is pinned LLVM21
+(-fllvm): flake.nix gains one line (llvmPackages_21.llvm in
+devShell packages, no lock change; Main cannot nix-eval here,
+daemon unreachable). Root tests real INTDIV capture in next
+granted heavy window; VecIntegral48 helper/emitter/spec
+registration still owed by Main. O0 JVM/startup/Hello/full
+persistent cases remain unqualified throughout.

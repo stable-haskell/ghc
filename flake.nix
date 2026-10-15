@@ -104,6 +104,7 @@
               gnumake
               python312
               python312Packages.jsonschema
+              llvmPackages_21.llvm
               temurin-bin-25
               haskell.compiler.ghc984
               cabal-install
