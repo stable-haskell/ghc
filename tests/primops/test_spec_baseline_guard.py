@@ -469,6 +469,46 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["vec:2:word64"]},
         )
 
+    def test_vecarith_plus_declaration_pinned(self) -> None:
+        """Additive scope: plusInt8X16# carries 2|1|vec:16:int8."""
+        self.assertIn("plusInt8X16#", self.live)
+        self.assertEqual(
+            self.live["plusInt8X16#"],
+            {"arity": 2, "results": 1,
+             "arg_reps": ["vec:16:int8", "vec:16:int8"],
+             "result_reps": ["vec:16:int8"]},
+        )
+
+    def test_vecarith_negate_declaration_pinned(self) -> None:
+        """Additive scope: negateFloatX4# carries 1|1|vec:4:float."""
+        self.assertIn("negateFloatX4#", self.live)
+        self.assertEqual(
+            self.live["negateFloatX4#"],
+            {"arity": 1, "results": 1,
+             "arg_reps": ["vec:4:float"],
+             "result_reps": ["vec:4:float"]},
+        )
+
+    def test_vecfmaminmax_fmadd_declaration_pinned(self) -> None:
+        """Additive scope: fmaddFloatX4# carries 3|1|vec:4:float x3."""
+        self.assertIn("fmaddFloatX4#", self.live)
+        self.assertEqual(
+            self.live["fmaddFloatX4#"],
+            {"arity": 3, "results": 1,
+             "arg_reps": ["vec:4:float", "vec:4:float", "vec:4:float"],
+             "result_reps": ["vec:4:float"]},
+        )
+
+    def test_vecfmaminmax_min_declaration_pinned(self) -> None:
+        """Additive scope: minInt32X4# carries 2|1|vec:4:int32."""
+        self.assertIn("minInt32X4#", self.live)
+        self.assertEqual(
+            self.live["minInt32X4#"],
+            {"arity": 2, "results": 1,
+             "arg_reps": ["vec:4:int32", "vec:4:int32"],
+             "result_reps": ["vec:4:int32"]},
+        )
+
     def test_mutant_remove_a_row_red(self) -> None:
         """Single-hunk mutant: one live row deleted goes red naming the row."""
         live = dict(self.live)

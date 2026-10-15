@@ -64,14 +64,26 @@ class PrimopTableTests(unittest.TestCase):
         )
         vint_rows = len(vint_catalog["operations"])
         self.assertEqual(vint_rows, 48)
+        varith_catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vecarith"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        varith_rows = len(varith_catalog["operations"])
+        self.assertEqual(varith_rows, 114)
+        vfma_catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vecfmaminmax"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        vfma_rows = len(vfma_catalog["operations"])
+        self.assertEqual(vfma_rows, 84)
         self.assertEqual(
-            pin["expected_primop_rows"], independent + vba_rows + vint_rows)
+            pin["expected_primop_rows"], independent + vba_rows + vint_rows + varith_rows + vfma_rows)
         self.assertEqual(gen.access_ops_expansion_count(), 90)
         self.assertEqual(len(gen.bytearray_access_ops()), 90)
         self.assertEqual(len(gen.addr_access_ops()), 90)
 
         rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(len(rows), independent + vba_rows + vint_rows)
+        self.assertEqual(len(rows), independent + vba_rows + vint_rows + varith_rows + vfma_rows)
         by_name = {r["name"]: r for r in rows}
         sizeof = by_name["getSizeofMutableByteArray#"]
         self.assertEqual(
@@ -95,9 +107,13 @@ class PrimopTableTests(unittest.TestCase):
         )
         # Spot-check MEM180-ByteArray concrete expansion.
         vint_prefixes = ("VecQuotOp_", "VecRemOp_")
+        varith_prefixes = ("VecAddOp_", "VecSubOp_", "VecMulOp_", "VecDivOp_", "VecNegOp_")
+        vfma_prefixes = ("VecFMAdd_", "VecFMSub_", "VecFNMAdd_", "VecFNMSub_", "VecMinOp_", "VecMaxOp_")
         vba = [r for r in rows if r["internal_name"].startswith("Vec")
                and r["vector"] == "[]"
-               and not r["internal_name"].startswith(vint_prefixes)]
+               and not r["internal_name"].startswith(vint_prefixes)
+               and not r["internal_name"].startswith(varith_prefixes)
+               and not r["internal_name"].startswith(vfma_prefixes)]
         self.assertEqual(len(vba), 180)
         # Spot-check INTDIV48 concrete expansion.
         vint = [r for r in rows if r["internal_name"].startswith(vint_prefixes)
@@ -127,6 +143,37 @@ class PrimopTableTests(unittest.TestCase):
         qtmpl = next(r for r in rows if r["internal_name"] == "VecQuotOp")
         self.assertNotEqual(qtmpl["vector"], "[]")
         self.assertFalse(qtmpl["implemented"])
+        # Spot-check ARITH114 concrete expansion.
+        varith = [r for r in rows if r["internal_name"].startswith(varith_prefixes)
+                and r["vector"] == "[]"]
+        self.assertEqual(len(varith), 114)
+        plus = by_name["plusInt8X16#"]
+        self.assertEqual(plus["operand_reps"], ["Int8X16#", "Int8X16#"])
+        self.assertEqual(plus["result_reps"], ["Int8X16#"])
+        neg = by_name["negateFloatX4#"]
+        self.assertEqual(neg["operand_reps"], ["FloatX4#"])
+        self.assertEqual(neg["result_reps"], ["FloatX4#"])
+        div = by_name["divideDoubleX8#"]
+        self.assertEqual(div["operand_reps"], ["DoubleX8#", "DoubleX8#"])
+        self.assertEqual(div["result_reps"], ["DoubleX8#"])
+        self.assertEqual(div["effect_class"], "CanFail")
+        self.assertTrue(div["can_fail"])
+        atmpl = next(r for r in rows if r["internal_name"] == "VecAddOp")
+        self.assertNotEqual(atmpl["vector"], "[]")
+        self.assertFalse(atmpl["implemented"])
+        # Spot-check FMAMINMAX84 concrete expansion.
+        vfma = [r for r in rows if r["internal_name"].startswith(vfma_prefixes)
+                and r["vector"] == "[]"]
+        self.assertEqual(len(vfma), 84)
+        fma = by_name["fmaddFloatX4#"]
+        self.assertEqual(fma["operand_reps"], ["FloatX4#", "FloatX4#", "FloatX4#"])
+        self.assertEqual(fma["result_reps"], ["FloatX4#"])
+        mm = by_name["minInt32X4#"]
+        self.assertEqual(mm["operand_reps"], ["Int32X4#", "Int32X4#"])
+        self.assertEqual(mm["result_reps"], ["Int32X4#"])
+        fmtmpl = next(r for r in rows if r["internal_name"] == "VecFMAdd")
+        self.assertNotEqual(fmtmpl["vector"], "[]")
+        self.assertFalse(fmtmpl["implemented"])
 
     def test_vba_catalog_mutants_fail_closed(self) -> None:
         """Catalog validation branch discriminators: bad name/formula/
@@ -196,35 +243,32 @@ class PrimopTableTests(unittest.TestCase):
             self.assertIn("PASS", proc.stdout)
 
     def test_tmpdir_sibling_prefix_is_not_inside_tree(self) -> None:
-        """GATE attempt 3: ``jvm-ghc-gates/...`` must not match ``jvm-ghc``."""
+        """GATE attempt 3: ``jvm-ghc-gates/...`` must not match ``jvm-ghc``.
+
+        Positive boundary: a sibling-shaped TMPDIR passes (no host-parent
+        writes; the guard resolves non-strict before any temp creation and
+        tempfile falls back to usable /tmp).
+        """
         sibling = ROOT.parent / f"{ROOT.name}-gates-primops-boundary-test"
-        sibling.mkdir(exist_ok=True)
-        try:
-            with tempfile.TemporaryDirectory(prefix="primops-sib-", dir=str(sibling)) as td:
-                env = os.environ.copy()
-                env["TMPDIR"] = td
-                proc = subprocess.run(
-                    [sys.executable, str(CHECK)],
-                    cwd=ROOT,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(
-                    proc.returncode,
-                    0,
-                    "sibling TMPDIR under *-gates must not trip the tree fence:\n"
-                    + proc.stdout
-                    + proc.stderr,
-                )
-                self.assertIn("PASS", proc.stdout)
-                self.assertNotIn("inside the worktree", proc.stderr)
-        finally:
-            # leave empty sibling dir if we created it; ignore if non-empty
-            try:
-                sibling.rmdir()
-            except OSError:
-                pass
+        ghost = sibling / "primops-sib-nonexistent"
+        env = os.environ.copy()
+        env["TMPDIR"] = str(ghost)
+        proc = subprocess.run(
+            [sys.executable, str(CHECK)],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            "sibling TMPDIR under *-gates must not trip the tree fence:\n"
+            + proc.stdout
+            + proc.stderr,
+        )
+        self.assertIn("PASS", proc.stdout)
+        self.assertNotIn("inside the worktree", proc.stderr)
 
     def test_fail_closed_without_pin(self) -> None:
         """P5-3: resolving with no matching source must fail (not succeed)."""

@@ -1,0 +1,1550 @@
+{
+ "schema_version": 1,
+ "pinned_ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+ "templates": [
+  "VecFMAdd",
+  "VecFMSub",
+  "VecFNMAdd",
+  "VecFNMSub",
+  "VecMinOp",
+  "VecMaxOp"
+ ],
+ "operations": [
+  {
+   "name": "fmaddFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "fmaddDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "fmaddFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "fmaddDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "fmaddFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "fmaddDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "fmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  },
+  {
+   "name": "fmsubFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "fmsubDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "fmsubFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "fmsubDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "fmsubFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "fmsubDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "fmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  },
+  {
+   "name": "fnmaddFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "fnmaddDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "fnmaddFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "fnmaddDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "fnmaddFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "fnmaddDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "fnmadd",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  },
+  {
+   "name": "fnmsubFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "fnmsubDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "fnmsubFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "fnmsubDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "fnmsubFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "fnmsubDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "fnmsub",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  },
+  {
+   "name": "minInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int8",
+    "vec:16:int8"
+   ],
+   "result_reps": [
+    "vec:16:int8"
+   ]
+  },
+  {
+   "name": "minInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int16",
+    "vec:8:int16"
+   ],
+   "result_reps": [
+    "vec:8:int16"
+   ]
+  },
+  {
+   "name": "minInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:int32",
+    "vec:4:int32"
+   ],
+   "result_reps": [
+    "vec:4:int32"
+   ]
+  },
+  {
+   "name": "minInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:int64",
+    "vec:2:int64"
+   ],
+   "result_reps": [
+    "vec:2:int64"
+   ]
+  },
+  {
+   "name": "minInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:int8",
+    "vec:32:int8"
+   ],
+   "result_reps": [
+    "vec:32:int8"
+   ]
+  },
+  {
+   "name": "minInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int16",
+    "vec:16:int16"
+   ],
+   "result_reps": [
+    "vec:16:int16"
+   ]
+  },
+  {
+   "name": "minInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int32",
+    "vec:8:int32"
+   ],
+   "result_reps": [
+    "vec:8:int32"
+   ]
+  },
+  {
+   "name": "minInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:int64",
+    "vec:4:int64"
+   ],
+   "result_reps": [
+    "vec:4:int64"
+   ]
+  },
+  {
+   "name": "minInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:64:int8",
+    "vec:64:int8"
+   ],
+   "result_reps": [
+    "vec:64:int8"
+   ]
+  },
+  {
+   "name": "minInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:int16",
+    "vec:32:int16"
+   ],
+   "result_reps": [
+    "vec:32:int16"
+   ]
+  },
+  {
+   "name": "minInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int32",
+    "vec:16:int32"
+   ],
+   "result_reps": [
+    "vec:16:int32"
+   ]
+  },
+  {
+   "name": "minInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int64",
+    "vec:8:int64"
+   ],
+   "result_reps": [
+    "vec:8:int64"
+   ]
+  },
+  {
+   "name": "minWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word8",
+    "vec:16:word8"
+   ],
+   "result_reps": [
+    "vec:16:word8"
+   ]
+  },
+  {
+   "name": "minWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word16",
+    "vec:8:word16"
+   ],
+   "result_reps": [
+    "vec:8:word16"
+   ]
+  },
+  {
+   "name": "minWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:word32",
+    "vec:4:word32"
+   ],
+   "result_reps": [
+    "vec:4:word32"
+   ]
+  },
+  {
+   "name": "minWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:word64",
+    "vec:2:word64"
+   ],
+   "result_reps": [
+    "vec:2:word64"
+   ]
+  },
+  {
+   "name": "minWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:word8",
+    "vec:32:word8"
+   ],
+   "result_reps": [
+    "vec:32:word8"
+   ]
+  },
+  {
+   "name": "minWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word16",
+    "vec:16:word16"
+   ],
+   "result_reps": [
+    "vec:16:word16"
+   ]
+  },
+  {
+   "name": "minWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word32",
+    "vec:8:word32"
+   ],
+   "result_reps": [
+    "vec:8:word32"
+   ]
+  },
+  {
+   "name": "minWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:word64",
+    "vec:4:word64"
+   ],
+   "result_reps": [
+    "vec:4:word64"
+   ]
+  },
+  {
+   "name": "minWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:64:word8",
+    "vec:64:word8"
+   ],
+   "result_reps": [
+    "vec:64:word8"
+   ]
+  },
+  {
+   "name": "minWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:word16",
+    "vec:32:word16"
+   ],
+   "result_reps": [
+    "vec:32:word16"
+   ]
+  },
+  {
+   "name": "minWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word32",
+    "vec:16:word32"
+   ],
+   "result_reps": [
+    "vec:16:word32"
+   ]
+  },
+  {
+   "name": "minWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word64",
+    "vec:8:word64"
+   ],
+   "result_reps": [
+    "vec:8:word64"
+   ]
+  },
+  {
+   "name": "minFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "minDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "minFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "minDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "minFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "minDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "min",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  },
+  {
+   "name": "maxInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int8",
+    "vec:16:int8"
+   ],
+   "result_reps": [
+    "vec:16:int8"
+   ]
+  },
+  {
+   "name": "maxInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int16",
+    "vec:8:int16"
+   ],
+   "result_reps": [
+    "vec:8:int16"
+   ]
+  },
+  {
+   "name": "maxInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:int32",
+    "vec:4:int32"
+   ],
+   "result_reps": [
+    "vec:4:int32"
+   ]
+  },
+  {
+   "name": "maxInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:int64",
+    "vec:2:int64"
+   ],
+   "result_reps": [
+    "vec:2:int64"
+   ]
+  },
+  {
+   "name": "maxInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:int8",
+    "vec:32:int8"
+   ],
+   "result_reps": [
+    "vec:32:int8"
+   ]
+  },
+  {
+   "name": "maxInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int16",
+    "vec:16:int16"
+   ],
+   "result_reps": [
+    "vec:16:int16"
+   ]
+  },
+  {
+   "name": "maxInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int32",
+    "vec:8:int32"
+   ],
+   "result_reps": [
+    "vec:8:int32"
+   ]
+  },
+  {
+   "name": "maxInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:int64",
+    "vec:4:int64"
+   ],
+   "result_reps": [
+    "vec:4:int64"
+   ]
+  },
+  {
+   "name": "maxInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:64:int8",
+    "vec:64:int8"
+   ],
+   "result_reps": [
+    "vec:64:int8"
+   ]
+  },
+  {
+   "name": "maxInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:int16",
+    "vec:32:int16"
+   ],
+   "result_reps": [
+    "vec:32:int16"
+   ]
+  },
+  {
+   "name": "maxInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:int32",
+    "vec:16:int32"
+   ],
+   "result_reps": [
+    "vec:16:int32"
+   ]
+  },
+  {
+   "name": "maxInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:int64",
+    "vec:8:int64"
+   ],
+   "result_reps": [
+    "vec:8:int64"
+   ]
+  },
+  {
+   "name": "maxWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word8",
+    "vec:16:word8"
+   ],
+   "result_reps": [
+    "vec:16:word8"
+   ]
+  },
+  {
+   "name": "maxWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word16",
+    "vec:8:word16"
+   ],
+   "result_reps": [
+    "vec:8:word16"
+   ]
+  },
+  {
+   "name": "maxWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:word32",
+    "vec:4:word32"
+   ],
+   "result_reps": [
+    "vec:4:word32"
+   ]
+  },
+  {
+   "name": "maxWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:word64",
+    "vec:2:word64"
+   ],
+   "result_reps": [
+    "vec:2:word64"
+   ]
+  },
+  {
+   "name": "maxWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:word8",
+    "vec:32:word8"
+   ],
+   "result_reps": [
+    "vec:32:word8"
+   ]
+  },
+  {
+   "name": "maxWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word16",
+    "vec:16:word16"
+   ],
+   "result_reps": [
+    "vec:16:word16"
+   ]
+  },
+  {
+   "name": "maxWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word32",
+    "vec:8:word32"
+   ],
+   "result_reps": [
+    "vec:8:word32"
+   ]
+  },
+  {
+   "name": "maxWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:word64",
+    "vec:4:word64"
+   ],
+   "result_reps": [
+    "vec:4:word64"
+   ]
+  },
+  {
+   "name": "maxWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:64:word8",
+    "vec:64:word8"
+   ],
+   "result_reps": [
+    "vec:64:word8"
+   ]
+  },
+  {
+   "name": "maxWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:32:word16",
+    "vec:32:word16"
+   ],
+   "result_reps": [
+    "vec:32:word16"
+   ]
+  },
+  {
+   "name": "maxWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:word32",
+    "vec:16:word32"
+   ],
+   "result_reps": [
+    "vec:16:word32"
+   ]
+  },
+  {
+   "name": "maxWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:word64",
+    "vec:8:word64"
+   ],
+   "result_reps": [
+    "vec:8:word64"
+   ]
+  },
+  {
+   "name": "maxFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:float",
+    "vec:4:float"
+   ],
+   "result_reps": [
+    "vec:4:float"
+   ]
+  },
+  {
+   "name": "maxDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:2:double",
+    "vec:2:double"
+   ],
+   "result_reps": [
+    "vec:2:double"
+   ]
+  },
+  {
+   "name": "maxFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:float",
+    "vec:8:float"
+   ],
+   "result_reps": [
+    "vec:8:float"
+   ]
+  },
+  {
+   "name": "maxDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:4:double",
+    "vec:4:double"
+   ],
+   "result_reps": [
+    "vec:4:double"
+   ]
+  },
+  {
+   "name": "maxFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:16:float",
+    "vec:16:float"
+   ],
+   "result_reps": [
+    "vec:16:float"
+   ]
+  },
+  {
+   "name": "maxDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "max",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "vec:8:double",
+    "vec:8:double"
+   ],
+   "result_reps": [
+    "vec:8:double"
+   ]
+  }
+ ]
+}

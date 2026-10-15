@@ -175,6 +175,113 @@ def _vint_expanded_rows(
     return rows
 
 
+def _varith_expanded_rows(
+    family: str,
+    internal: str,
+    claim: dict[str, object],
+    table: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    """Expand one vecarith template claim to its concrete Spec rows.
+
+    Per-template counts (30/30/30/6/18) mirror the pinned catalog;
+    rows are found by deterministic ``{template}_{Element}{lanes}``
+    internal names, else fail closed.
+    """
+    want = {
+        "VecAddOp": 30,
+        "VecSubOp": 30,
+        "VecMulOp": 30,
+        "VecDivOp": 6,
+        "VecNegOp": 18,
+    }[internal]
+    found: list[tuple[str, dict[str, object]]] = []
+    for t_internal, row in table.items():
+        if t_internal.startswith(internal + "_"):
+            found.append((t_internal, row))
+    if len(found) != want:
+        _fail(
+            f"family {family}: template {internal!r} expands to "
+            f"{len(found)} table rows, want {want}"
+        )
+    rows: list[dict[str, object]] = []
+    for t_internal, row in sorted(found):
+        operand_reps = row["operand_reps"]
+        result_reps = row["result_reps"]
+        assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+        call_ops, call_res = gen.stg_call_arity(
+            [str(x) for x in operand_reps], [str(x) for x in result_reps]
+        )
+        rows.append(
+            {
+                "family": family,
+                "internal_name": t_internal,
+                "name": row["name"],
+                "arity": len(call_ops),
+                "results": len(call_res),
+                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                "result_reps": [table_rep_to_lane(x) for x in call_res],
+                "arg_poly": [is_poly_rep(x) for x in call_ops],
+                "res_poly": [is_poly_rep(x) for x in call_res],
+                "codegen_owned": claim["codegen_owned"],
+                "control_effect": claim["control_effect"],
+                "parks": claim["parks"],
+            }
+        )
+    return rows
+
+
+def _vfma_expanded_rows(
+    family: str,
+    internal: str,
+    claim: dict[str, object],
+    table: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    """Expand one vecfmaminmax template claim to its concrete Spec rows
+    (6/6/6/6/30/30), else fail closed."""
+    want = {
+        "VecFMAdd": 6,
+        "VecFMSub": 6,
+        "VecFNMAdd": 6,
+        "VecFNMSub": 6,
+        "VecMinOp": 30,
+        "VecMaxOp": 30,
+    }[internal]
+    found: list[tuple[str, dict[str, object]]] = []
+    for t_internal, row in table.items():
+        if t_internal.startswith(internal + "_"):
+            found.append((t_internal, row))
+    if len(found) != want:
+        _fail(
+            f"family {family}: template {internal!r} expands to "
+            f"{len(found)} table rows, want {want}"
+        )
+    rows: list[dict[str, object]] = []
+    for t_internal, row in sorted(found):
+        operand_reps = row["operand_reps"]
+        result_reps = row["result_reps"]
+        assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+        call_ops, call_res = gen.stg_call_arity(
+            [str(x) for x in operand_reps], [str(x) for x in result_reps]
+        )
+        rows.append(
+            {
+                "family": family,
+                "internal_name": t_internal,
+                "name": row["name"],
+                "arity": len(call_ops),
+                "results": len(call_res),
+                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                "result_reps": [table_rep_to_lane(x) for x in call_res],
+                "arg_poly": [is_poly_rep(x) for x in call_ops],
+                "res_poly": [is_poly_rep(x) for x in call_res],
+                "codegen_owned": claim["codegen_owned"],
+                "control_effect": claim["control_effect"],
+                "parks": claim["parks"],
+            }
+        )
+    return rows
+
+
 _JAVA_CLASS = re.compile(r"[A-Z][A-Za-z0-9]*")
 _BARE_VAR = re.compile(r"[a-z][A-Za-z0-9_']*")
 
@@ -430,6 +537,20 @@ def build_inventory(
                 if fam["family"] == "vecintegral" and internal in gen.VINT_TEMPLATES:
                     rows.extend(
                         _vint_expanded_rows(
+                            str(fam["family"]), internal, claim, table
+                        )
+                    )
+                    continue
+                if fam["family"] == "vecarith" and internal in gen.VARITH_TEMPLATES:
+                    rows.extend(
+                        _varith_expanded_rows(
+                            str(fam["family"]), internal, claim, table
+                        )
+                    )
+                    continue
+                if fam["family"] == "vecfmaminmax" and internal in gen.VFMA_TEMPLATES:
+                    rows.extend(
+                        _vfma_expanded_rows(
                             str(fam["family"]), internal, claim, table
                         )
                     )

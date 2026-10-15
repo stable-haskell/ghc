@@ -1,9 +1,9 @@
 {
-  "can_fail_count": 220,
+  "can_fail_count": 226,
   "can_fail_warning_count": 310,
-  "distinct_names": 990,
-  "implemented_count": 930,
-  "row_count": 993,
+  "distinct_names": 1188,
+  "implemented_count": 1128,
+  "row_count": 1191,
   "schema_version": 1,
   "target_defined_count": 42
 }

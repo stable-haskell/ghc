@@ -886,6 +886,15 @@ public final class Primops {
     // 24 integral vector shapes, 48 concrete quot/rem names over
     // VecIntegralFamily emitters into ghcjvm.rts.VecIntegralOps.
     registerVecIntegralFamily();
+    // ARITH114 (Goal 0024 SIMD arithmetic): five templates over the
+    // pinned 30 vector shapes, 114 concrete plus/minus/times/divide/
+    // negate names over VecArithFamily emitters into
+    // ghcjvm.rts.VecArithOps.
+    registerVecArithFamily();
+    // FMAMINMAX84 (Goal 0024 SIMD FMA/minmax): six templates, 84
+    // concrete fused/min/max names over VecFmaMinMaxFamily emitters
+    // into ghcjvm.rts.VecFmaOps/VecMinMaxOps.
+    registerVecFmaMinMaxFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -2785,6 +2794,123 @@ public final class Primops {
       SPECS.put("rem" + vector + "#", new Spec(2, 1,
           List.of(vec, vec), List.of(vec),
           need(e, "rem" + vector + "#")));
+    }
+  }
+
+  /**
+   * Pinned {@code ALL_VECTOR_TYPES} order for the ARITH114 and
+   * FMAMINMAX84 registrations (method-local tables, INTDIV-style:
+   * static fields declared here would run after the registration
+   * block). Indices 0-11 are signed int, 12-23 unsigned, 24-29
+   * float/double. Mirrors {@code VecArithFamily.KIND_SUFFIXES} and
+   * {@code VecFmaMinMaxFamily.SHAPES}; {@link #need} fails class init
+   * loudly on any name drift against the family emitters.
+   */
+  private static Rep vecShape(String[] shape) {
+    return Rep.vec(Integer.parseInt(shape[1]),
+        shape[0].toLowerCase(java.util.Locale.ROOT));
+  }
+
+  private static String vecName(String[] shape) {
+    return shape[0] + "X" + shape[1];
+  }
+
+  /**
+   * ARITH114 (Goal 0024 SIMD arithmetic): five pinned templates over
+   * the 30 vector kinds, 114 concrete names. Specs per the
+   * arithmetic seam: binary {@code (2,1,[V,V],[V])}, negate unary
+   * {@code (1,1,[V],[V])} with exact count and element on every rep
+   * and no State#/VOID position; the vector lane is one exact {@code
+   * vec:N:E} reference (F-VEC-REF-001). Name formulas and shape order
+   * mirror {@link VecArithFamily#emitters()}.
+   */
+  private static void registerVecArithFamily() {
+    Map<String, Emitter> e = new VecArithFamily().emitters();
+    String[][] shapes = {
+        {"Int8", "16"}, {"Int16", "8"}, {"Int32", "4"}, {"Int64", "2"},
+        {"Int8", "32"}, {"Int16", "16"}, {"Int32", "8"}, {"Int64", "4"},
+        {"Int8", "64"}, {"Int16", "32"}, {"Int32", "16"}, {"Int64", "8"},
+        {"Word8", "16"}, {"Word16", "8"}, {"Word32", "4"}, {"Word64", "2"},
+        {"Word8", "32"}, {"Word16", "16"}, {"Word32", "8"}, {"Word64", "4"},
+        {"Word8", "64"}, {"Word16", "32"}, {"Word32", "16"}, {"Word64", "8"},
+        {"Float", "4"}, {"Double", "2"},
+        {"Float", "8"}, {"Double", "4"},
+        {"Float", "16"}, {"Double", "8"},
+    };
+    int[] floatKinds = {24, 25, 26, 27, 28, 29};
+    int[] signedKinds = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26, 27, 28, 29,
+    };
+    for (String[] shape : shapes) {
+      String vector = vecName(shape);
+      Rep vec = vecShape(shape);
+      SPECS.put("plus" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "plus" + vector + "#")));
+      SPECS.put("minus" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "minus" + vector + "#")));
+      SPECS.put("times" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "times" + vector + "#")));
+    }
+    for (int i : floatKinds) {
+      String vector = vecName(shapes[i]);
+      Rep vec = vecShape(shapes[i]);
+      SPECS.put("divide" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "divide" + vector + "#")));
+    }
+    for (int i : signedKinds) {
+      String vector = vecName(shapes[i]);
+      Rep vec = vecShape(shapes[i]);
+      SPECS.put("negate" + vector + "#", new Spec(1, 1,
+          List.of(vec), List.of(vec),
+          need(e, "negate" + vector + "#")));
+    }
+  }
+
+  /**
+   * FMAMINMAX84 (Goal 0024 SIMD FMA/minmax): six pinned templates,
+   * 84 concrete names. Fused {@code (3,1,[V,V,V],[V])} over the 6
+   * float shapes, min/max {@code (2,1,[V,V],[V])} over all 30
+   * shapes; the vector lane is one exact {@code vec:N:E} reference
+   * (F-VEC-REF-001). Name formulas and shape order mirror {@link
+   * VecFmaMinMaxFamily#emitters()}.
+   */
+  private static void registerVecFmaMinMaxFamily() {
+    Map<String, Emitter> e = new VecFmaMinMaxFamily().emitters();
+    String[][] shapes = {
+        {"Int8", "16"}, {"Int16", "8"}, {"Int32", "4"}, {"Int64", "2"},
+        {"Int8", "32"}, {"Int16", "16"}, {"Int32", "8"}, {"Int64", "4"},
+        {"Int8", "64"}, {"Int16", "32"}, {"Int32", "16"}, {"Int64", "8"},
+        {"Word8", "16"}, {"Word16", "8"}, {"Word32", "4"}, {"Word64", "2"},
+        {"Word8", "32"}, {"Word16", "16"}, {"Word32", "8"}, {"Word64", "4"},
+        {"Word8", "64"}, {"Word16", "32"}, {"Word32", "16"}, {"Word64", "8"},
+        {"Float", "4"}, {"Double", "2"},
+        {"Float", "8"}, {"Double", "4"},
+        {"Float", "16"}, {"Double", "8"},
+    };
+    int[] floatKinds = {24, 25, 26, 27, 28, 29};
+    String[] fused = {"fmadd", "fmsub", "fnmadd", "fnmsub"};
+    for (int i : floatKinds) {
+      String vector = vecName(shapes[i]);
+      Rep vec = vecShape(shapes[i]);
+      for (String verb : fused) {
+        SPECS.put(verb + vector + "#", new Spec(3, 1,
+            List.of(vec, vec, vec), List.of(vec),
+            need(e, verb + vector + "#")));
+      }
+    }
+    for (String[] shape : shapes) {
+      String vector = vecName(shape);
+      Rep vec = vecShape(shape);
+      SPECS.put("min" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "min" + vector + "#")));
+      SPECS.put("max" + vector + "#", new Spec(2, 1,
+          List.of(vec, vec), List.of(vec),
+          need(e, "max" + vector + "#")));
     }
   }
 }

@@ -48,7 +48,7 @@
     "dataToTagSmall#": "REFUSING:dataToTag primop must be emitted by Codegen",
     "divideFloat#": "f0a6b48b886bf56d311927b19cf535051ff4ab160901068fe910bb02dab9f3ba",
     "double2Int#": "d5376ea10082347e9e5a5fc5f665f43e48243272881186f1d2f074df40240b76",
-    "eqAddr#": "6622ba87bb604787bef66b3e34fe8ca6c2d9206b73420233e2a69ace2c2a2f78",
+    "eqAddr#": "ebbbf06aab6c138e1651ef4a6d102104172851edcb940545d4ff70208394f091",
     "eqChar#": "514ab2f9e651573bb9eecd6062630e41d6c0b92e56ce4b538ec60340d8aac363",
     "eqFloat#": "aec0293e5809c19bd64011ddad5d5aa2c04553484554a55a50455bad03ee7c7b",
     "eqInt16#": "1d326b38f7303dd5484e813f8e74abb80318cfaec632d380cc4d2d6853696ed3",
@@ -763,5 +763,5 @@
     }
   },
   "generated_from": "b89316ff",
-  "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change."
+  "note": "S2b class-bytes golden: Primops emitters + JSTG compiles. Regenerate only as a reviewed oracle change. 2026-10-15: eqAddr# entry updated for reviewed carrier-aware equality (Goal0028 d2fe4da0, EqAddrCarrierCheck 12 + exec 6); all other entries byte-exact."
 }

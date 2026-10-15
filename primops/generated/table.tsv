@@ -992,3 +992,201 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 991	VecRemOp_Word644	remWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	true		CanFail	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
 992	VecQuotOp_Word648	quotWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	true		CanFail	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
 993	VecRemOp_Word648	remWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	true		CanFail	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+994	VecAddOp_Int816	plusInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#","Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16# -> Int8X16#
+995	VecAddOp_Int168	plusInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#","Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8# -> Int16X8#
+996	VecAddOp_Int324	plusInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#","Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4# -> Int32X4#
+997	VecAddOp_Int642	plusInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#","Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2# -> Int64X2#
+998	VecAddOp_Int832	plusInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#","Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32# -> Int8X32#
+999	VecAddOp_Int1616	plusInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#","Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16# -> Int16X16#
+1000	VecAddOp_Int328	plusInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#","Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8# -> Int32X8#
+1001	VecAddOp_Int644	plusInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#","Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4# -> Int64X4#
+1002	VecAddOp_Int864	plusInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#","Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64# -> Int8X64#
+1003	VecAddOp_Int1632	plusInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#","Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32# -> Int16X32#
+1004	VecAddOp_Int3216	plusInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#","Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16# -> Int32X16#
+1005	VecAddOp_Int648	plusInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#","Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8# -> Int64X8#
+1006	VecAddOp_Word816	plusWord8X16#	GenPrimOp	SIMD Vectors	["Word8X16#","Word8X16#"]	["Word8X16#"]	false		NoEffect	false	true	[]	Word8X16# -> Word8X16# -> Word8X16#
+1007	VecAddOp_Word168	plusWord16X8#	GenPrimOp	SIMD Vectors	["Word16X8#","Word16X8#"]	["Word16X8#"]	false		NoEffect	false	true	[]	Word16X8# -> Word16X8# -> Word16X8#
+1008	VecAddOp_Word324	plusWord32X4#	GenPrimOp	SIMD Vectors	["Word32X4#","Word32X4#"]	["Word32X4#"]	false		NoEffect	false	true	[]	Word32X4# -> Word32X4# -> Word32X4#
+1009	VecAddOp_Word642	plusWord64X2#	GenPrimOp	SIMD Vectors	["Word64X2#","Word64X2#"]	["Word64X2#"]	false		NoEffect	false	true	[]	Word64X2# -> Word64X2# -> Word64X2#
+1010	VecAddOp_Word832	plusWord8X32#	GenPrimOp	SIMD Vectors	["Word8X32#","Word8X32#"]	["Word8X32#"]	false		NoEffect	false	true	[]	Word8X32# -> Word8X32# -> Word8X32#
+1011	VecAddOp_Word1616	plusWord16X16#	GenPrimOp	SIMD Vectors	["Word16X16#","Word16X16#"]	["Word16X16#"]	false		NoEffect	false	true	[]	Word16X16# -> Word16X16# -> Word16X16#
+1012	VecAddOp_Word328	plusWord32X8#	GenPrimOp	SIMD Vectors	["Word32X8#","Word32X8#"]	["Word32X8#"]	false		NoEffect	false	true	[]	Word32X8# -> Word32X8# -> Word32X8#
+1013	VecAddOp_Word644	plusWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	false		NoEffect	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
+1014	VecAddOp_Word864	plusWord8X64#	GenPrimOp	SIMD Vectors	["Word8X64#","Word8X64#"]	["Word8X64#"]	false		NoEffect	false	true	[]	Word8X64# -> Word8X64# -> Word8X64#
+1015	VecAddOp_Word1632	plusWord16X32#	GenPrimOp	SIMD Vectors	["Word16X32#","Word16X32#"]	["Word16X32#"]	false		NoEffect	false	true	[]	Word16X32# -> Word16X32# -> Word16X32#
+1016	VecAddOp_Word3216	plusWord32X16#	GenPrimOp	SIMD Vectors	["Word32X16#","Word32X16#"]	["Word32X16#"]	false		NoEffect	false	true	[]	Word32X16# -> Word32X16# -> Word32X16#
+1017	VecAddOp_Word648	plusWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	false		NoEffect	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+1018	VecAddOp_Float4	plusFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1019	VecAddOp_Double2	plusDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1020	VecAddOp_Float8	plusFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1021	VecAddOp_Double4	plusDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1022	VecAddOp_Float16	plusFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1023	VecAddOp_Double8	plusDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#
+1024	VecSubOp_Int816	minusInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#","Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16# -> Int8X16#
+1025	VecSubOp_Int168	minusInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#","Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8# -> Int16X8#
+1026	VecSubOp_Int324	minusInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#","Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4# -> Int32X4#
+1027	VecSubOp_Int642	minusInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#","Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2# -> Int64X2#
+1028	VecSubOp_Int832	minusInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#","Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32# -> Int8X32#
+1029	VecSubOp_Int1616	minusInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#","Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16# -> Int16X16#
+1030	VecSubOp_Int328	minusInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#","Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8# -> Int32X8#
+1031	VecSubOp_Int644	minusInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#","Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4# -> Int64X4#
+1032	VecSubOp_Int864	minusInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#","Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64# -> Int8X64#
+1033	VecSubOp_Int1632	minusInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#","Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32# -> Int16X32#
+1034	VecSubOp_Int3216	minusInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#","Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16# -> Int32X16#
+1035	VecSubOp_Int648	minusInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#","Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8# -> Int64X8#
+1036	VecSubOp_Word816	minusWord8X16#	GenPrimOp	SIMD Vectors	["Word8X16#","Word8X16#"]	["Word8X16#"]	false		NoEffect	false	true	[]	Word8X16# -> Word8X16# -> Word8X16#
+1037	VecSubOp_Word168	minusWord16X8#	GenPrimOp	SIMD Vectors	["Word16X8#","Word16X8#"]	["Word16X8#"]	false		NoEffect	false	true	[]	Word16X8# -> Word16X8# -> Word16X8#
+1038	VecSubOp_Word324	minusWord32X4#	GenPrimOp	SIMD Vectors	["Word32X4#","Word32X4#"]	["Word32X4#"]	false		NoEffect	false	true	[]	Word32X4# -> Word32X4# -> Word32X4#
+1039	VecSubOp_Word642	minusWord64X2#	GenPrimOp	SIMD Vectors	["Word64X2#","Word64X2#"]	["Word64X2#"]	false		NoEffect	false	true	[]	Word64X2# -> Word64X2# -> Word64X2#
+1040	VecSubOp_Word832	minusWord8X32#	GenPrimOp	SIMD Vectors	["Word8X32#","Word8X32#"]	["Word8X32#"]	false		NoEffect	false	true	[]	Word8X32# -> Word8X32# -> Word8X32#
+1041	VecSubOp_Word1616	minusWord16X16#	GenPrimOp	SIMD Vectors	["Word16X16#","Word16X16#"]	["Word16X16#"]	false		NoEffect	false	true	[]	Word16X16# -> Word16X16# -> Word16X16#
+1042	VecSubOp_Word328	minusWord32X8#	GenPrimOp	SIMD Vectors	["Word32X8#","Word32X8#"]	["Word32X8#"]	false		NoEffect	false	true	[]	Word32X8# -> Word32X8# -> Word32X8#
+1043	VecSubOp_Word644	minusWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	false		NoEffect	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
+1044	VecSubOp_Word864	minusWord8X64#	GenPrimOp	SIMD Vectors	["Word8X64#","Word8X64#"]	["Word8X64#"]	false		NoEffect	false	true	[]	Word8X64# -> Word8X64# -> Word8X64#
+1045	VecSubOp_Word1632	minusWord16X32#	GenPrimOp	SIMD Vectors	["Word16X32#","Word16X32#"]	["Word16X32#"]	false		NoEffect	false	true	[]	Word16X32# -> Word16X32# -> Word16X32#
+1046	VecSubOp_Word3216	minusWord32X16#	GenPrimOp	SIMD Vectors	["Word32X16#","Word32X16#"]	["Word32X16#"]	false		NoEffect	false	true	[]	Word32X16# -> Word32X16# -> Word32X16#
+1047	VecSubOp_Word648	minusWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	false		NoEffect	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+1048	VecSubOp_Float4	minusFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1049	VecSubOp_Double2	minusDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1050	VecSubOp_Float8	minusFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1051	VecSubOp_Double4	minusDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1052	VecSubOp_Float16	minusFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1053	VecSubOp_Double8	minusDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#
+1054	VecMulOp_Int816	timesInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#","Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16# -> Int8X16#
+1055	VecMulOp_Int168	timesInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#","Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8# -> Int16X8#
+1056	VecMulOp_Int324	timesInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#","Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4# -> Int32X4#
+1057	VecMulOp_Int642	timesInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#","Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2# -> Int64X2#
+1058	VecMulOp_Int832	timesInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#","Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32# -> Int8X32#
+1059	VecMulOp_Int1616	timesInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#","Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16# -> Int16X16#
+1060	VecMulOp_Int328	timesInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#","Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8# -> Int32X8#
+1061	VecMulOp_Int644	timesInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#","Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4# -> Int64X4#
+1062	VecMulOp_Int864	timesInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#","Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64# -> Int8X64#
+1063	VecMulOp_Int1632	timesInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#","Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32# -> Int16X32#
+1064	VecMulOp_Int3216	timesInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#","Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16# -> Int32X16#
+1065	VecMulOp_Int648	timesInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#","Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8# -> Int64X8#
+1066	VecMulOp_Word816	timesWord8X16#	GenPrimOp	SIMD Vectors	["Word8X16#","Word8X16#"]	["Word8X16#"]	false		NoEffect	false	true	[]	Word8X16# -> Word8X16# -> Word8X16#
+1067	VecMulOp_Word168	timesWord16X8#	GenPrimOp	SIMD Vectors	["Word16X8#","Word16X8#"]	["Word16X8#"]	false		NoEffect	false	true	[]	Word16X8# -> Word16X8# -> Word16X8#
+1068	VecMulOp_Word324	timesWord32X4#	GenPrimOp	SIMD Vectors	["Word32X4#","Word32X4#"]	["Word32X4#"]	false		NoEffect	false	true	[]	Word32X4# -> Word32X4# -> Word32X4#
+1069	VecMulOp_Word642	timesWord64X2#	GenPrimOp	SIMD Vectors	["Word64X2#","Word64X2#"]	["Word64X2#"]	false		NoEffect	false	true	[]	Word64X2# -> Word64X2# -> Word64X2#
+1070	VecMulOp_Word832	timesWord8X32#	GenPrimOp	SIMD Vectors	["Word8X32#","Word8X32#"]	["Word8X32#"]	false		NoEffect	false	true	[]	Word8X32# -> Word8X32# -> Word8X32#
+1071	VecMulOp_Word1616	timesWord16X16#	GenPrimOp	SIMD Vectors	["Word16X16#","Word16X16#"]	["Word16X16#"]	false		NoEffect	false	true	[]	Word16X16# -> Word16X16# -> Word16X16#
+1072	VecMulOp_Word328	timesWord32X8#	GenPrimOp	SIMD Vectors	["Word32X8#","Word32X8#"]	["Word32X8#"]	false		NoEffect	false	true	[]	Word32X8# -> Word32X8# -> Word32X8#
+1073	VecMulOp_Word644	timesWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	false		NoEffect	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
+1074	VecMulOp_Word864	timesWord8X64#	GenPrimOp	SIMD Vectors	["Word8X64#","Word8X64#"]	["Word8X64#"]	false		NoEffect	false	true	[]	Word8X64# -> Word8X64# -> Word8X64#
+1075	VecMulOp_Word1632	timesWord16X32#	GenPrimOp	SIMD Vectors	["Word16X32#","Word16X32#"]	["Word16X32#"]	false		NoEffect	false	true	[]	Word16X32# -> Word16X32# -> Word16X32#
+1076	VecMulOp_Word3216	timesWord32X16#	GenPrimOp	SIMD Vectors	["Word32X16#","Word32X16#"]	["Word32X16#"]	false		NoEffect	false	true	[]	Word32X16# -> Word32X16# -> Word32X16#
+1077	VecMulOp_Word648	timesWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	false		NoEffect	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+1078	VecMulOp_Float4	timesFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1079	VecMulOp_Double2	timesDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1080	VecMulOp_Float8	timesFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1081	VecMulOp_Double4	timesDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1082	VecMulOp_Float16	timesFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1083	VecMulOp_Double8	timesDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#
+1084	VecDivOp_Float4	divideFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	true		CanFail	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1085	VecDivOp_Double2	divideDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	true		CanFail	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1086	VecDivOp_Float8	divideFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	true		CanFail	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1087	VecDivOp_Double4	divideDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	true		CanFail	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1088	VecDivOp_Float16	divideFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	true		CanFail	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1089	VecDivOp_Double8	divideDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	true		CanFail	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#
+1090	VecNegOp_Int816	negateInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16#
+1091	VecNegOp_Int168	negateInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8#
+1092	VecNegOp_Int324	negateInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4#
+1093	VecNegOp_Int642	negateInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2#
+1094	VecNegOp_Int832	negateInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32#
+1095	VecNegOp_Int1616	negateInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16#
+1096	VecNegOp_Int328	negateInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8#
+1097	VecNegOp_Int644	negateInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4#
+1098	VecNegOp_Int864	negateInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64#
+1099	VecNegOp_Int1632	negateInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32#
+1100	VecNegOp_Int3216	negateInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16#
+1101	VecNegOp_Int648	negateInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8#
+1102	VecNegOp_Float4	negateFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4#
+1103	VecNegOp_Double2	negateDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2#
+1104	VecNegOp_Float8	negateFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8#
+1105	VecNegOp_Double4	negateDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4#
+1106	VecNegOp_Float16	negateFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16#
+1107	VecNegOp_Double8	negateDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8#
+1108	VecFMAdd_Float4	fmaddFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4# -> FloatX4#
+1109	VecFMAdd_Double2	fmaddDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2# -> DoubleX2#
+1110	VecFMAdd_Float8	fmaddFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8# -> FloatX8#
+1111	VecFMAdd_Double4	fmaddDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4# -> DoubleX4#
+1112	VecFMAdd_Float16	fmaddFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16# -> FloatX16#
+1113	VecFMAdd_Double8	fmaddDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8# -> DoubleX8#
+1114	VecFMSub_Float4	fmsubFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4# -> FloatX4#
+1115	VecFMSub_Double2	fmsubDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2# -> DoubleX2#
+1116	VecFMSub_Float8	fmsubFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8# -> FloatX8#
+1117	VecFMSub_Double4	fmsubDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4# -> DoubleX4#
+1118	VecFMSub_Float16	fmsubFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16# -> FloatX16#
+1119	VecFMSub_Double8	fmsubDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8# -> DoubleX8#
+1120	VecFNMAdd_Float4	fnmaddFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4# -> FloatX4#
+1121	VecFNMAdd_Double2	fnmaddDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2# -> DoubleX2#
+1122	VecFNMAdd_Float8	fnmaddFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8# -> FloatX8#
+1123	VecFNMAdd_Double4	fnmaddDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4# -> DoubleX4#
+1124	VecFNMAdd_Float16	fnmaddFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16# -> FloatX16#
+1125	VecFNMAdd_Double8	fnmaddDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8# -> DoubleX8#
+1126	VecFNMSub_Float4	fnmsubFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4# -> FloatX4#
+1127	VecFNMSub_Double2	fnmsubDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2# -> DoubleX2#
+1128	VecFNMSub_Float8	fnmsubFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8# -> FloatX8#
+1129	VecFNMSub_Double4	fnmsubDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4# -> DoubleX4#
+1130	VecFNMSub_Float16	fnmsubFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16# -> FloatX16#
+1131	VecFNMSub_Double8	fnmsubDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8# -> DoubleX8#
+1132	VecMinOp_Int816	minInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#","Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16# -> Int8X16#
+1133	VecMinOp_Int168	minInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#","Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8# -> Int16X8#
+1134	VecMinOp_Int324	minInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#","Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4# -> Int32X4#
+1135	VecMinOp_Int642	minInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#","Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2# -> Int64X2#
+1136	VecMinOp_Int832	minInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#","Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32# -> Int8X32#
+1137	VecMinOp_Int1616	minInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#","Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16# -> Int16X16#
+1138	VecMinOp_Int328	minInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#","Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8# -> Int32X8#
+1139	VecMinOp_Int644	minInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#","Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4# -> Int64X4#
+1140	VecMinOp_Int864	minInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#","Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64# -> Int8X64#
+1141	VecMinOp_Int1632	minInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#","Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32# -> Int16X32#
+1142	VecMinOp_Int3216	minInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#","Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16# -> Int32X16#
+1143	VecMinOp_Int648	minInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#","Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8# -> Int64X8#
+1144	VecMinOp_Word816	minWord8X16#	GenPrimOp	SIMD Vectors	["Word8X16#","Word8X16#"]	["Word8X16#"]	false		NoEffect	false	true	[]	Word8X16# -> Word8X16# -> Word8X16#
+1145	VecMinOp_Word168	minWord16X8#	GenPrimOp	SIMD Vectors	["Word16X8#","Word16X8#"]	["Word16X8#"]	false		NoEffect	false	true	[]	Word16X8# -> Word16X8# -> Word16X8#
+1146	VecMinOp_Word324	minWord32X4#	GenPrimOp	SIMD Vectors	["Word32X4#","Word32X4#"]	["Word32X4#"]	false		NoEffect	false	true	[]	Word32X4# -> Word32X4# -> Word32X4#
+1147	VecMinOp_Word642	minWord64X2#	GenPrimOp	SIMD Vectors	["Word64X2#","Word64X2#"]	["Word64X2#"]	false		NoEffect	false	true	[]	Word64X2# -> Word64X2# -> Word64X2#
+1148	VecMinOp_Word832	minWord8X32#	GenPrimOp	SIMD Vectors	["Word8X32#","Word8X32#"]	["Word8X32#"]	false		NoEffect	false	true	[]	Word8X32# -> Word8X32# -> Word8X32#
+1149	VecMinOp_Word1616	minWord16X16#	GenPrimOp	SIMD Vectors	["Word16X16#","Word16X16#"]	["Word16X16#"]	false		NoEffect	false	true	[]	Word16X16# -> Word16X16# -> Word16X16#
+1150	VecMinOp_Word328	minWord32X8#	GenPrimOp	SIMD Vectors	["Word32X8#","Word32X8#"]	["Word32X8#"]	false		NoEffect	false	true	[]	Word32X8# -> Word32X8# -> Word32X8#
+1151	VecMinOp_Word644	minWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	false		NoEffect	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
+1152	VecMinOp_Word864	minWord8X64#	GenPrimOp	SIMD Vectors	["Word8X64#","Word8X64#"]	["Word8X64#"]	false		NoEffect	false	true	[]	Word8X64# -> Word8X64# -> Word8X64#
+1153	VecMinOp_Word1632	minWord16X32#	GenPrimOp	SIMD Vectors	["Word16X32#","Word16X32#"]	["Word16X32#"]	false		NoEffect	false	true	[]	Word16X32# -> Word16X32# -> Word16X32#
+1154	VecMinOp_Word3216	minWord32X16#	GenPrimOp	SIMD Vectors	["Word32X16#","Word32X16#"]	["Word32X16#"]	false		NoEffect	false	true	[]	Word32X16# -> Word32X16# -> Word32X16#
+1155	VecMinOp_Word648	minWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	false		NoEffect	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+1156	VecMinOp_Float4	minFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1157	VecMinOp_Double2	minDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1158	VecMinOp_Float8	minFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1159	VecMinOp_Double4	minDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1160	VecMinOp_Float16	minFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1161	VecMinOp_Double8	minDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#
+1162	VecMaxOp_Int816	maxInt8X16#	GenPrimOp	SIMD Vectors	["Int8X16#","Int8X16#"]	["Int8X16#"]	false		NoEffect	false	true	[]	Int8X16# -> Int8X16# -> Int8X16#
+1163	VecMaxOp_Int168	maxInt16X8#	GenPrimOp	SIMD Vectors	["Int16X8#","Int16X8#"]	["Int16X8#"]	false		NoEffect	false	true	[]	Int16X8# -> Int16X8# -> Int16X8#
+1164	VecMaxOp_Int324	maxInt32X4#	GenPrimOp	SIMD Vectors	["Int32X4#","Int32X4#"]	["Int32X4#"]	false		NoEffect	false	true	[]	Int32X4# -> Int32X4# -> Int32X4#
+1165	VecMaxOp_Int642	maxInt64X2#	GenPrimOp	SIMD Vectors	["Int64X2#","Int64X2#"]	["Int64X2#"]	false		NoEffect	false	true	[]	Int64X2# -> Int64X2# -> Int64X2#
+1166	VecMaxOp_Int832	maxInt8X32#	GenPrimOp	SIMD Vectors	["Int8X32#","Int8X32#"]	["Int8X32#"]	false		NoEffect	false	true	[]	Int8X32# -> Int8X32# -> Int8X32#
+1167	VecMaxOp_Int1616	maxInt16X16#	GenPrimOp	SIMD Vectors	["Int16X16#","Int16X16#"]	["Int16X16#"]	false		NoEffect	false	true	[]	Int16X16# -> Int16X16# -> Int16X16#
+1168	VecMaxOp_Int328	maxInt32X8#	GenPrimOp	SIMD Vectors	["Int32X8#","Int32X8#"]	["Int32X8#"]	false		NoEffect	false	true	[]	Int32X8# -> Int32X8# -> Int32X8#
+1169	VecMaxOp_Int644	maxInt64X4#	GenPrimOp	SIMD Vectors	["Int64X4#","Int64X4#"]	["Int64X4#"]	false		NoEffect	false	true	[]	Int64X4# -> Int64X4# -> Int64X4#
+1170	VecMaxOp_Int864	maxInt8X64#	GenPrimOp	SIMD Vectors	["Int8X64#","Int8X64#"]	["Int8X64#"]	false		NoEffect	false	true	[]	Int8X64# -> Int8X64# -> Int8X64#
+1171	VecMaxOp_Int1632	maxInt16X32#	GenPrimOp	SIMD Vectors	["Int16X32#","Int16X32#"]	["Int16X32#"]	false		NoEffect	false	true	[]	Int16X32# -> Int16X32# -> Int16X32#
+1172	VecMaxOp_Int3216	maxInt32X16#	GenPrimOp	SIMD Vectors	["Int32X16#","Int32X16#"]	["Int32X16#"]	false		NoEffect	false	true	[]	Int32X16# -> Int32X16# -> Int32X16#
+1173	VecMaxOp_Int648	maxInt64X8#	GenPrimOp	SIMD Vectors	["Int64X8#","Int64X8#"]	["Int64X8#"]	false		NoEffect	false	true	[]	Int64X8# -> Int64X8# -> Int64X8#
+1174	VecMaxOp_Word816	maxWord8X16#	GenPrimOp	SIMD Vectors	["Word8X16#","Word8X16#"]	["Word8X16#"]	false		NoEffect	false	true	[]	Word8X16# -> Word8X16# -> Word8X16#
+1175	VecMaxOp_Word168	maxWord16X8#	GenPrimOp	SIMD Vectors	["Word16X8#","Word16X8#"]	["Word16X8#"]	false		NoEffect	false	true	[]	Word16X8# -> Word16X8# -> Word16X8#
+1176	VecMaxOp_Word324	maxWord32X4#	GenPrimOp	SIMD Vectors	["Word32X4#","Word32X4#"]	["Word32X4#"]	false		NoEffect	false	true	[]	Word32X4# -> Word32X4# -> Word32X4#
+1177	VecMaxOp_Word642	maxWord64X2#	GenPrimOp	SIMD Vectors	["Word64X2#","Word64X2#"]	["Word64X2#"]	false		NoEffect	false	true	[]	Word64X2# -> Word64X2# -> Word64X2#
+1178	VecMaxOp_Word832	maxWord8X32#	GenPrimOp	SIMD Vectors	["Word8X32#","Word8X32#"]	["Word8X32#"]	false		NoEffect	false	true	[]	Word8X32# -> Word8X32# -> Word8X32#
+1179	VecMaxOp_Word1616	maxWord16X16#	GenPrimOp	SIMD Vectors	["Word16X16#","Word16X16#"]	["Word16X16#"]	false		NoEffect	false	true	[]	Word16X16# -> Word16X16# -> Word16X16#
+1180	VecMaxOp_Word328	maxWord32X8#	GenPrimOp	SIMD Vectors	["Word32X8#","Word32X8#"]	["Word32X8#"]	false		NoEffect	false	true	[]	Word32X8# -> Word32X8# -> Word32X8#
+1181	VecMaxOp_Word644	maxWord64X4#	GenPrimOp	SIMD Vectors	["Word64X4#","Word64X4#"]	["Word64X4#"]	false		NoEffect	false	true	[]	Word64X4# -> Word64X4# -> Word64X4#
+1182	VecMaxOp_Word864	maxWord8X64#	GenPrimOp	SIMD Vectors	["Word8X64#","Word8X64#"]	["Word8X64#"]	false		NoEffect	false	true	[]	Word8X64# -> Word8X64# -> Word8X64#
+1183	VecMaxOp_Word1632	maxWord16X32#	GenPrimOp	SIMD Vectors	["Word16X32#","Word16X32#"]	["Word16X32#"]	false		NoEffect	false	true	[]	Word16X32# -> Word16X32# -> Word16X32#
+1184	VecMaxOp_Word3216	maxWord32X16#	GenPrimOp	SIMD Vectors	["Word32X16#","Word32X16#"]	["Word32X16#"]	false		NoEffect	false	true	[]	Word32X16# -> Word32X16# -> Word32X16#
+1185	VecMaxOp_Word648	maxWord64X8#	GenPrimOp	SIMD Vectors	["Word64X8#","Word64X8#"]	["Word64X8#"]	false		NoEffect	false	true	[]	Word64X8# -> Word64X8# -> Word64X8#
+1186	VecMaxOp_Float4	maxFloatX4#	GenPrimOp	SIMD Vectors	["FloatX4#","FloatX4#"]	["FloatX4#"]	false		NoEffect	false	true	[]	FloatX4# -> FloatX4# -> FloatX4#
+1187	VecMaxOp_Double2	maxDoubleX2#	GenPrimOp	SIMD Vectors	["DoubleX2#","DoubleX2#"]	["DoubleX2#"]	false		NoEffect	false	true	[]	DoubleX2# -> DoubleX2# -> DoubleX2#
+1188	VecMaxOp_Float8	maxFloatX8#	GenPrimOp	SIMD Vectors	["FloatX8#","FloatX8#"]	["FloatX8#"]	false		NoEffect	false	true	[]	FloatX8# -> FloatX8# -> FloatX8#
+1189	VecMaxOp_Double4	maxDoubleX4#	GenPrimOp	SIMD Vectors	["DoubleX4#","DoubleX4#"]	["DoubleX4#"]	false		NoEffect	false	true	[]	DoubleX4# -> DoubleX4# -> DoubleX4#
+1190	VecMaxOp_Float16	maxFloatX16#	GenPrimOp	SIMD Vectors	["FloatX16#","FloatX16#"]	["FloatX16#"]	false		NoEffect	false	true	[]	FloatX16# -> FloatX16# -> FloatX16#
+1191	VecMaxOp_Double8	maxDoubleX8#	GenPrimOp	SIMD Vectors	["DoubleX8#","DoubleX8#"]	["DoubleX8#"]	false		NoEffect	false	true	[]	DoubleX8# -> DoubleX8# -> DoubleX8#

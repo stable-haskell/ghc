@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 993. Implemented: 930. CanFail: 220. can_fail_warning: 310. Target-defined: 42.
+Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1000,3 +1000,201 @@ Rows: 993. Implemented: 930. CanFail: 220. can_fail_warning: 310. Target-defined
 | 991 | `remWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
 | 992 | `quotWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
 | 993 | `remWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 994 | `plusInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 995 | `plusInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 996 | `plusInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 997 | `plusInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 998 | `plusInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 999 | `plusInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1000 | `plusInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1001 | `plusInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1002 | `plusInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1003 | `plusInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1004 | `plusInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1005 | `plusInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1006 | `plusWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1007 | `plusWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1008 | `plusWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1009 | `plusWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1010 | `plusWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1011 | `plusWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1012 | `plusWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1013 | `plusWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1014 | `plusWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1015 | `plusWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1016 | `plusWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1017 | `plusWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1018 | `plusFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1019 | `plusDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1020 | `plusFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1021 | `plusDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1022 | `plusFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1023 | `plusDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1024 | `minusInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1025 | `minusInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1026 | `minusInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1027 | `minusInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1028 | `minusInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1029 | `minusInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1030 | `minusInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1031 | `minusInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1032 | `minusInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1033 | `minusInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1034 | `minusInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1035 | `minusInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1036 | `minusWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1037 | `minusWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1038 | `minusWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1039 | `minusWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1040 | `minusWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1041 | `minusWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1042 | `minusWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1043 | `minusWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1044 | `minusWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1045 | `minusWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1046 | `minusWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1047 | `minusWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1048 | `minusFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1049 | `minusDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1050 | `minusFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1051 | `minusDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1052 | `minusFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1053 | `minusDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1054 | `timesInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1055 | `timesInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1056 | `timesInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1057 | `timesInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1058 | `timesInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1059 | `timesInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1060 | `timesInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1061 | `timesInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1062 | `timesInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1063 | `timesInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1064 | `timesInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1065 | `timesInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1066 | `timesWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1067 | `timesWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1068 | `timesWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1069 | `timesWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1070 | `timesWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1071 | `timesWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1072 | `timesWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1073 | `timesWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1074 | `timesWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1075 | `timesWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1076 | `timesWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1077 | `timesWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1078 | `timesFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1079 | `timesDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1080 | `timesFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1081 | `timesDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1082 | `timesFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1083 | `timesDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1084 | `divideFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1085 | `divideDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1086 | `divideFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1087 | `divideDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1088 | `divideFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1089 | `divideDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1090 | `negateInt8X16#` | `Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1091 | `negateInt16X8#` | `Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1092 | `negateInt32X4#` | `Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1093 | `negateInt64X2#` | `Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1094 | `negateInt8X32#` | `Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1095 | `negateInt16X16#` | `Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1096 | `negateInt32X8#` | `Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1097 | `negateInt64X4#` | `Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1098 | `negateInt8X64#` | `Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1099 | `negateInt16X32#` | `Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1100 | `negateInt32X16#` | `Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1101 | `negateInt64X8#` | `Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1102 | `negateFloatX4#` | `FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1103 | `negateDoubleX2#` | `DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1104 | `negateFloatX8#` | `FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1105 | `negateDoubleX4#` | `DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1106 | `negateFloatX16#` | `FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1107 | `negateDoubleX8#` | `DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1108 | `fmaddFloatX4#` | `FloatX4#, FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1109 | `fmaddDoubleX2#` | `DoubleX2#, DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1110 | `fmaddFloatX8#` | `FloatX8#, FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1111 | `fmaddDoubleX4#` | `DoubleX4#, DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1112 | `fmaddFloatX16#` | `FloatX16#, FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1113 | `fmaddDoubleX8#` | `DoubleX8#, DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1114 | `fmsubFloatX4#` | `FloatX4#, FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1115 | `fmsubDoubleX2#` | `DoubleX2#, DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1116 | `fmsubFloatX8#` | `FloatX8#, FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1117 | `fmsubDoubleX4#` | `DoubleX4#, DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1118 | `fmsubFloatX16#` | `FloatX16#, FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1119 | `fmsubDoubleX8#` | `DoubleX8#, DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1120 | `fnmaddFloatX4#` | `FloatX4#, FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1121 | `fnmaddDoubleX2#` | `DoubleX2#, DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1122 | `fnmaddFloatX8#` | `FloatX8#, FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1123 | `fnmaddDoubleX4#` | `DoubleX4#, DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1124 | `fnmaddFloatX16#` | `FloatX16#, FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1125 | `fnmaddDoubleX8#` | `DoubleX8#, DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1126 | `fnmsubFloatX4#` | `FloatX4#, FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1127 | `fnmsubDoubleX2#` | `DoubleX2#, DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1128 | `fnmsubFloatX8#` | `FloatX8#, FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1129 | `fnmsubDoubleX4#` | `DoubleX4#, DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1130 | `fnmsubFloatX16#` | `FloatX16#, FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1131 | `fnmsubDoubleX8#` | `DoubleX8#, DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1132 | `minInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1133 | `minInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1134 | `minInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1135 | `minInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1136 | `minInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1137 | `minInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1138 | `minInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1139 | `minInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1140 | `minInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1141 | `minInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1142 | `minInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1143 | `minInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1144 | `minWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1145 | `minWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1146 | `minWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1147 | `minWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1148 | `minWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1149 | `minWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1150 | `minWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1151 | `minWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1152 | `minWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1153 | `minWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1154 | `minWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1155 | `minWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1156 | `minFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1157 | `minDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1158 | `minFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1159 | `minDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1160 | `minFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1161 | `minDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1162 | `maxInt8X16#` | `Int8X16#, Int8X16#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1163 | `maxInt16X8#` | `Int16X8#, Int16X8#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1164 | `maxInt32X4#` | `Int32X4#, Int32X4#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1165 | `maxInt64X2#` | `Int64X2#, Int64X2#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1166 | `maxInt8X32#` | `Int8X32#, Int8X32#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1167 | `maxInt16X16#` | `Int16X16#, Int16X16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1168 | `maxInt32X8#` | `Int32X8#, Int32X8#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1169 | `maxInt64X4#` | `Int64X4#, Int64X4#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1170 | `maxInt8X64#` | `Int8X64#, Int8X64#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1171 | `maxInt16X32#` | `Int16X32#, Int16X32#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1172 | `maxInt32X16#` | `Int32X16#, Int32X16#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1173 | `maxInt64X8#` | `Int64X8#, Int64X8#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1174 | `maxWord8X16#` | `Word8X16#, Word8X16#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1175 | `maxWord16X8#` | `Word16X8#, Word16X8#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1176 | `maxWord32X4#` | `Word32X4#, Word32X4#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1177 | `maxWord64X2#` | `Word64X2#, Word64X2#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1178 | `maxWord8X32#` | `Word8X32#, Word8X32#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1179 | `maxWord16X16#` | `Word16X16#, Word16X16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1180 | `maxWord32X8#` | `Word32X8#, Word32X8#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1181 | `maxWord64X4#` | `Word64X4#, Word64X4#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1182 | `maxWord8X64#` | `Word8X64#, Word8X64#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1183 | `maxWord16X32#` | `Word16X32#, Word16X32#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1184 | `maxWord32X16#` | `Word32X16#, Word32X16#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1185 | `maxWord64X8#` | `Word64X8#, Word64X8#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1186 | `maxFloatX4#` | `FloatX4#, FloatX4#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1187 | `maxDoubleX2#` | `DoubleX2#, DoubleX2#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1188 | `maxFloatX8#` | `FloatX8#, FloatX8#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1189 | `maxDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1190 | `maxFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1191 | `maxDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |

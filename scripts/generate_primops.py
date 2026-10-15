@@ -275,6 +275,246 @@ def vint_template_of(op: dict[str, object]) -> str:
     return VINT_HELPER_TEMPLATE[str(op["helper"])]
 
 
+VARITH_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vecarith" / "concrete-shapes.json"
+)
+VARITH_TEMPLATES = (
+    "VecAddOp",
+    "VecSubOp",
+    "VecMulOp",
+    "VecDivOp",
+    "VecNegOp",
+)
+VARITH_ALL_SHAPES = frozenset(
+    {
+        ("Int8", 16), ("Int16", 8), ("Int32", 4), ("Int64", 2),
+        ("Int8", 32), ("Int16", 16), ("Int32", 8), ("Int64", 4),
+        ("Int8", 64), ("Int16", 32), ("Int32", 16), ("Int64", 8),
+        ("Word8", 16), ("Word16", 8), ("Word32", 4), ("Word64", 2),
+        ("Word8", 32), ("Word16", 16), ("Word32", 8), ("Word64", 4),
+        ("Word8", 64), ("Word16", 32), ("Word32", 16), ("Word64", 8),
+        ("Float", 4), ("Double", 2),
+        ("Float", 8), ("Double", 4),
+        ("Float", 16), ("Double", 8),
+    }
+)
+VARITH_FLOAT_SHAPES = frozenset(
+    {
+        ("Float", 4), ("Double", 2),
+        ("Float", 8), ("Double", 4),
+        ("Float", 16), ("Double", 8),
+    }
+)
+VARITH_SIGNED_SHAPES = frozenset(
+    {
+        ("Int8", 16), ("Int16", 8), ("Int32", 4), ("Int64", 2),
+        ("Int8", 32), ("Int16", 16), ("Int32", 8), ("Int64", 4),
+        ("Int8", 64), ("Int16", 32), ("Int32", 16), ("Int64", 8),
+        ("Float", 4), ("Double", 2),
+        ("Float", 8), ("Double", 4),
+        ("Float", 16), ("Double", 8),
+    }
+)
+VARITH_TEMPLATE_SHAPES = {
+    "VecAddOp": VARITH_ALL_SHAPES,
+    "VecSubOp": VARITH_ALL_SHAPES,
+    "VecMulOp": VARITH_ALL_SHAPES,
+    "VecDivOp": VARITH_FLOAT_SHAPES,
+    "VecNegOp": VARITH_SIGNED_SHAPES,
+}
+VARITH_HELPER_ARITY = {
+    "plus": (2, 1),
+    "minus": (2, 1),
+    "times": (2, 1),
+    "divide": (2, 1),
+    "negate": (1, 1),
+}
+VARITH_HELPER_TEMPLATE = {
+    "plus": "VecAddOp",
+    "minus": "VecSubOp",
+    "times": "VecMulOp",
+    "divide": "VecDivOp",
+    "negate": "VecNegOp",
+}
+
+
+def load_varith_catalog(path: Path | None = None) -> list[dict[str, object]]:
+    """Validated ARITH114 concrete catalog (single source)."""
+    catalog = VARITH_CATALOG_PATH if path is None else path
+    try:
+        raw = catalog.read_bytes()
+    except OSError:
+        die(f"missing vecarith catalog {VARITH_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecarith catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecarith catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecarith catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VARITH_TEMPLATES):
+        die("vecarith catalog templates != pinned five")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 114:
+        die(f"vecarith catalog: expected 114 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VARITH_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecarith catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "element_bits"):
+            if key not in op:
+                die(f"vecarith catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecarith catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecarith catalog: duplicate name {name!r}")
+        seen[name] = name
+        rep = f"vec:{lanes}:{element.lower()}"
+        if str(op["rep"]) != rep:
+            die(f"vecarith catalog {name}: rep inconsistent with shape")
+        helper = str(op["helper"])
+        if helper not in VARITH_HELPER_ARITY:
+            die(f"vecarith catalog {name}: unknown helper {helper!r}")
+        want_arity = VARITH_HELPER_ARITY[helper]
+        if (op["arity"], op["results"]) != want_arity:
+            die(f"vecarith catalog {name}: arity != {want_arity}")
+        if list(op["arg_reps"] or []) != [rep] * want_arity[0]:
+            die(f"vecarith catalog {name}: arg_reps mismatch")
+        if list(op["result_reps"] or []) != [rep]:
+            die(f"vecarith catalog {name}: result_reps != [V]")
+        template = VARITH_HELPER_TEMPLATE[helper]
+        if not name.startswith(helper):
+            die(f"vecarith catalog {name}: helper/name mismatch")
+        if (element, lanes) not in VARITH_ALL_SHAPES:
+            die(f"vecarith catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VARITH_TEMPLATE_SHAPES[template]:
+            die(f"vecarith catalog {template}: covers {len(shapes)} shapes, want {len(VARITH_TEMPLATE_SHAPES[template])}")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def varith_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VARITH_HELPER_TEMPLATE[str(op["helper"])]
+
+
+VFMA_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vecfmaminmax" / "concrete-shapes.json"
+)
+VFMA_TEMPLATES = (
+    "VecFMAdd",
+    "VecFMSub",
+    "VecFNMAdd",
+    "VecFNMSub",
+    "VecMinOp",
+    "VecMaxOp",
+)
+VFMA_TEMPLATE_SHAPES = {
+    "VecFMAdd": VARITH_FLOAT_SHAPES,
+    "VecFMSub": VARITH_FLOAT_SHAPES,
+    "VecFNMAdd": VARITH_FLOAT_SHAPES,
+    "VecFNMSub": VARITH_FLOAT_SHAPES,
+    "VecMinOp": VARITH_ALL_SHAPES,
+    "VecMaxOp": VARITH_ALL_SHAPES,
+}
+VFMA_HELPER_ARITY = {
+    "fmadd": (3, 1),
+    "fmsub": (3, 1),
+    "fnmadd": (3, 1),
+    "fnmsub": (3, 1),
+    "min": (2, 1),
+    "max": (2, 1),
+}
+VFMA_HELPER_TEMPLATE = {
+    "fmadd": "VecFMAdd",
+    "fmsub": "VecFMSub",
+    "fnmadd": "VecFNMAdd",
+    "fnmsub": "VecFNMSub",
+    "min": "VecMinOp",
+    "max": "VecMaxOp",
+}
+
+
+def load_vfma_catalog(path: Path | None = None) -> list[dict[str, object]]:
+    """Validated FMAMINMAX84 concrete catalog (single source)."""
+    catalog = VFMA_CATALOG_PATH if path is None else path
+    try:
+        raw = catalog.read_bytes()
+    except OSError:
+        die(f"missing vecfmaminmax catalog {VFMA_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecfmaminmax catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecfmaminmax catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecfmaminmax catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VFMA_TEMPLATES):
+        die("vecfmaminmax catalog templates != pinned six")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 84:
+        die(f"vecfmaminmax catalog: expected 84 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VFMA_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecfmaminmax catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "element_bits"):
+            if key not in op:
+                die(f"vecfmaminmax catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecfmaminmax catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecfmaminmax catalog: duplicate name {name!r}")
+        seen[name] = name
+        rep = f"vec:{lanes}:{element.lower()}"
+        if str(op["rep"]) != rep:
+            die(f"vecfmaminmax catalog {name}: rep inconsistent with shape")
+        helper = str(op["helper"])
+        if helper not in VFMA_HELPER_ARITY:
+            die(f"vecfmaminmax catalog {name}: unknown helper {helper!r}")
+        want_arity = VFMA_HELPER_ARITY[helper]
+        if (op["arity"], op["results"]) != want_arity:
+            die(f"vecfmaminmax catalog {name}: arity != {want_arity}")
+        if list(op["arg_reps"] or []) != [rep] * want_arity[0]:
+            die(f"vecfmaminmax catalog {name}: arg_reps mismatch")
+        if list(op["result_reps"] or []) != [rep]:
+            die(f"vecfmaminmax catalog {name}: result_reps != [V]")
+        template = VFMA_HELPER_TEMPLATE[helper]
+        if not name.startswith(helper):
+            die(f"vecfmaminmax catalog {name}: helper/name mismatch")
+        if (element, lanes) not in VARITH_ALL_SHAPES:
+            die(f"vecfmaminmax catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VFMA_TEMPLATE_SHAPES[template]:
+            die(f"vecfmaminmax catalog {template}: covers {len(shapes)} shapes, want {len(VFMA_TEMPLATE_SHAPES[template])}")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def vfma_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VFMA_HELPER_TEMPLATE[str(op["helper"])]
+
+
 @dataclass(frozen=True)
 class PrimopRow:
     index: int
@@ -998,6 +1238,16 @@ def family_claimed_names(
                 if fam_path.stem == "vecintegral" and internal in VINT_TEMPLATES:
                     for op in load_vint_catalog():
                         if vint_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
+                if fam_path.stem == "vecarith" and internal in VARITH_TEMPLATES:
+                    for op in load_varith_catalog():
+                        if varith_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
+                if fam_path.stem == "vecfmaminmax" and internal in VFMA_TEMPLATES:
+                    for op in load_vfma_catalog():
+                        if vfma_template_of(op) == internal:
                             externals.append(str(op["name"]))
                     continue
                 die(
@@ -1813,25 +2063,151 @@ def expand_vint_table_rows(
     return out
 
 
+def expand_varith_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic ARITH114 concrete rows from the pinned catalog."""
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecAddOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecSubOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecMulOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecDivOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecNegOp": (["VECTOR"], ["VECTOR"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecarith expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecarith expansion: template {template} shape drifted")
+    catalog = load_varith_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        template = varith_template_of(op)
+        trow = by_internal[template]
+        vec = f"{element}X{lanes}#"
+        arity = int(str(op["arity"]))
+        operands = [vec] * arity
+        results = [vec]
+        type_sig = " -> ".join(operands + results)
+        if name in table_names:
+            die(f"vecarith expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
+def expand_vfma_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic FMAMINMAX84 concrete rows from the pinned catalog."""
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecFMAdd": (["VECTOR", "VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecFMSub": (["VECTOR", "VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecFNMAdd": (["VECTOR", "VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecFNMSub": (["VECTOR", "VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecMinOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+        "VecMaxOp": (["VECTOR", "VECTOR"], ["VECTOR"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecfmaminmax expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecfmaminmax expansion: template {template} shape drifted")
+    catalog = load_vfma_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        template = vfma_template_of(op)
+        trow = by_internal[template]
+        vec = f"{element}X{lanes}#"
+        arity = int(str(op["arity"]))
+        operands = [vec] * arity
+        results = [vec]
+        type_sig = " -> ".join(operands + results)
+        if name in table_names:
+            die(f"vecfmaminmax expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
 def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     target_defined = load_target_defined()
     implemented = load_implemented()
     text = source.read_text(encoding="utf-8")
     vba_rows = len(load_vba_catalog())
     vint_rows = len(load_vint_catalog())
-    expected_independent = independent_expected_row_count(text) + vba_rows + vint_rows
+    varith_rows = len(load_varith_catalog())
+    vfma_rows = len(load_vfma_catalog())
+    expected_independent = independent_expected_row_count(text) + vba_rows + vint_rows + varith_rows + vfma_rows
     if expected_independent != pin["expected_primop_rows"]:
         die(
             f"PIN expected_primop_rows={pin['expected_primop_rows']} drifts from "
             f"independent count {expected_independent} "
             f"(primop lines + AccessOps expansions + {vba_rows} vecbytearray"
-            f" + {vint_rows} vecintegral)"
+            f" + {vint_rows} vecintegral + {varith_rows} vecarith"
+            f" + {vfma_rows} vecfmaminmax)"
         )
     rows = parse_primops(text, target_defined=target_defined, implemented=implemented)
     rows = rows + expand_vba_table_rows(
         rows, target_defined=target_defined, implemented=implemented
     )
     rows = rows + expand_vint_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
+    rows = rows + expand_varith_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
+    rows = rows + expand_vfma_table_rows(
         rows, target_defined=target_defined, implemented=implemented
     )
     expected = pin["expected_primop_rows"]
