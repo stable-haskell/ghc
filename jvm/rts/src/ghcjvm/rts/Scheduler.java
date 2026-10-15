@@ -1361,6 +1361,7 @@ public final class Scheduler implements Waker {
   public void shutdown() {
     stopped = true;
     FdWaitOps.detach(this);
+    SafeIoOps.detach(this);
     if (timers != null) {
       timers.shutdown();
     }
