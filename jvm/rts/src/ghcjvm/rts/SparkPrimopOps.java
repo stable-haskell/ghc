@@ -67,18 +67,25 @@ package ghcjvm.rts;
  * pinned {@code newSpark} order, so a bad capability with a dud payload
  * still returns 1).
  *
- * <p>Documented residuals for the coordinator (stats/traces only — primop
- * results are exact): the pool exposes no dud/overflow counters, so
- * creation duds go unrecorded (the target pool is unbounded, so overflow
- * cannot occur); a steal-then-fizzle leaves the pool's {@code stolen}
- * count incremented (pinned counts neither steal nor convert for
- * discards — the convert count is repaired, the steal is not
- * distinguishable post-hoc); the pool logs {@code spark-convert} at
- * turn time and the reclassification is trace-silent (the trace is
- * append-only from inside {@code turn}), so a turn-time fizzle leaves a
- * lone {@code spark-convert} entry with no {@code spark-fizzle} entry.
- * A pool peek/classify-before-log API would eliminate all three
- * residuals; none is added here.
+ * <p>Documented residuals and target-profile limits for the coordinator
+ * (no exact-parity claim): the pool exposes no dud/overflow counters,
+ * so creation duds go unrecorded; native capacity can affect {@code
+ * numSparks}, and existing pool scheduling/carrier-subset behavior are
+ * target profile limits, not grounds for scheduler redesign here. A
+ * steal-then-fizzle leaves the pool's {@code stolen} count incremented
+ * (pinned counts neither steal nor convert for discards — the convert
+ * count is repaired, the steal is not distinguishable post-hoc); the
+ * pool logs {@code spark-convert} at turn time and the reclassification
+ * is trace-silent (the trace is append-only from inside {@code turn}),
+ * so a turn-time fizzle leaves a lone {@code spark-convert} entry with
+ * no {@code spark-fizzle} entry. A pool peek/classify-before-log API
+ * would eliminate the accounting residuals; none is added here. The
+ * future emitter must use the calling fiber's shared scheduler pool
+ * and capability, call {@code getSpark} once and return {@code
+ * .thunk} (not the administrative {@code Spark}), with canonical
+ * {@code False} on empty. The sequential 52-check suite does not prove
+ * concurrent accounting/reachability or Haskell execution; those stay
+ * open.
  */
 public final class SparkPrimopOps {
   private SparkPrimopOps() {}
