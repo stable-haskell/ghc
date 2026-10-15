@@ -2,6 +2,8 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Shared {@code catchSTM#} operations (Goal 0028 R5).
@@ -21,6 +23,46 @@ import java.util.ArrayList;
  */
 public final class StmCatchOps {
   private StmCatchOps() {}
+
+  /**
+   * r0-transport seed for {@link #restartOuter} (R5R0SEED). STATIC and
+   * capture-free: the completed {@code catchSTM#} result travels as the one
+   * explicit frame payload (never only in a Java {@link Code} field, so it
+   * stays a traced Haskell stack slot). Restores {@code r[0]} and returns to
+   * the suspended suffix, or to the fresh {@code <update>} when the inner
+   * chunk holds no suffix.
+   */
+  public static final class R0Seed extends Code {
+    private R0Seed() {}
+
+    private static final R0Seed CODE = new R0Seed();
+    private static final Info FRAME =
+        Info.block(CODE, 0, Abi.RETURN_POINT, "<catch-stm-r0-seed>", 0, 0, 0, 1);
+
+    public static Info frame() {
+      return FRAME;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR(); // this Info
+      Object saved = f.popR();
+      f.r[0] = saved;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      f.popR(); // this Info
+      f.popR(); // saved ref
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
+    }
+  }
 
   /**
    * Abort a {@code catchSTM#} child into its parent: retain the child's reads
@@ -55,34 +97,76 @@ public final class StmCatchOps {
   }
 
   /**
-   * Outer restart for an invalid ancestor (Goal 0028 R5 HIGH1). The
-   * {@code catchSTM#} frame was already popped by the caller; unwind the
-   * Haskell stack to the enclosing {@code ATOMICALLY} frame, discard the
-   * whole stale nest (no merge, no read retention — the snapshots are
+   * Outer restart for an invalid ancestor (Goal 0028 R5 HIGH1, R5APSTACK).
+   * The {@code catchSTM#} frame was already popped by the caller; unwind
+   * the Haskell stack to the enclosing {@code ATOMICALLY} frame, discard
+   * the whole stale nest (no merge, no read retention — the snapshots are
    * stale, not merely unmerged), install a fresh top-level transaction,
    * re-push the atomically frame, and enter its action from scratch. The
-   * stale protected result in {@code r[0]} is discarded with the nest.
+   * completed protected result in {@code r[0]} is transported into the inner
+   * suspension: the walk seeds the accumulator with a static capture-free
+   * {@link R0Seed} frame carrying it as explicit payload (R5R0SEED), so a
+   * suffix consuming incoming {@code r[0]} — or a direct {@code <update>}
+   * with no suffix — observes the completed value instead of thunk, env, or
+   * unrelated resumer state. STM effects still roll back (fresh transaction,
+   * no merge, no read retention); only the pure returned value is preserved,
+   * matching pinned AP_STACK non-replay.
    *
-   * <p>Each intermediate frame is unwound with the rollback appropriate to
-   * its type (R5FIX2; the established per-frame pattern of
-   * {@link AsyncUnwind}): {@link MaskFrame} restores its saved mask,
-   * {@link CatchFrame} restores its saved mask and drops its handler
-   * WITHOUT installing it (the STM_RETRY bypass arm — the nest is stale,
-   * not raising), {@link ThunkUpdate} reverts its blackhole (owner
-   * cleared, waiters woken to retry enter — the discard idiom of
-   * {@link Fiber#revertOwnedBlackholes}), nested {@code orElse} /
-   * {@code catchSTM#} frames are discarded WITHOUT read retention (their
-   * snapshots are stale, so merging would poison the restart), and
-   * pure-data frames (Haskell calls, apply, profile, capture) are popped
-   * by their declared {@link Info#wordSlots}/{@link Info#refSlots}.
-   * Spilled segments are restored through {@link UnderflowFrame}. Runs
-   * synchronously inside the current block with no scheduler escape: no
-   * live Haskell state rests only in Java locals across a safe point, and
-   * no STM watches exist on this path (the stale nest never parked — a
-   * park BLOCKs instead of returning here). Faults loudly when no
-   * enclosing atomically frame exists.
+   * <p>Pinned native behavior ({@code rts/Schedule.c} validation-failure
+   * walk via {@code throwToSingleThreaded_(NULL, stop_at_atomically)} and
+   * {@code rts/RaiseAsync.c} {@code UPDATE_FRAME} / {@code ATOMICALLY_FRAME}
+   * / mask arms): partially-evaluated thunks above the atomically frame
+   * are saved on the heap as {@code AP_STACK}, never reverted — the
+   * re-entered action re-forces them and resumes the saved suffix without
+   * re-running the prefix (non-replay, {@link ApStack}). This method uses
+   * the existing {@link AsyncUnwind} machinery exactly: accumulate
+   * explicit {@link ApStack.FrameSnap}s via {@link Fiber#snapAndPop},
+   * reverse each chunk to bottom-first, publish via
+   * {@link Thunk#publishApStack} (which wakes waiters WITHOUT reverting
+   * to {@link Thunk#UNEVALUATED}), then seed the next outer chunk with
+   * {@link Thunk#enterUpdateeFrame}.
+   *
+   * <p>No blind {@link Fiber#resumeSnap} seed: the caller popped the
+   * {@code catchSTM#} frame, so {@code f.next} still names the removed
+   * frame — it does not describe a resumable continuation. Only the
+   * completed {@code r[0]} is live, and it travels in the {@link R0Seed}
+   * payload, not in a resume snap. The inner chunk therefore holds the
+   * seed plus the explicit stack frames above the innermost
+   * {@code <update>}; outer chunks hold the {@code <enter-updatee>} seed
+   * plus their explicit frames. Codegen always leaves a continuation
+   * frame above an {@code <update>} for a live suffix, and a suffix-free
+   * inner chunk publishes just the seed (the fresh {@code <update>}
+   * publishes the transported value directly).
+   *
+   * <p>Per-frame handling mirrors {@link AsyncUnwind} with STM-stale
+   * discard: {@link MaskFrame} and {@link CatchFrame} are copied into the
+   * suspended chunk AND applied to the restarting continuation (mask
+   * restored; catch handler dropped WITHOUT installing it — the nest is
+   * stale, not raising); {@link ThunkUpdate} publishes its chunk and
+   * seeds the outer chunk; nested {@code orElse} / {@code catchSTM#}
+   * frames are discarded WITHOUT read retention and WITHOUT capture
+   * (their snapshots are stale, so merging or resuming them would poison
+   * the restart); pure-data frames (Haskell calls, apply, profile,
+   * capture) are snapped into the chunk by declared slots. The outer
+   * chunk below the outermost {@code <update>} (or the whole nest when no
+   * update exists) is abandoned at the {@code ATOMICALLY} frame, like the
+   * exceptional continuation below the last update in {@link AsyncUnwind}.
+   * Spilled segments are restored through {@link UnderflowFrame} with the
+   * chunk preserved across the link. Runs synchronously inside the
+   * current block with no scheduler escape: no live Haskell state rests
+   * only in Java locals across a safe point, and no STM watches exist on
+   * this path (the stale nest never parked — a park BLOCKs instead of
+   * returning here). Faults loudly when no enclosing atomically frame
+   * exists.
    */
   public static int restartOuter(Fiber f) {
+    // R5R0SEED: the catchSTM# frame was popped; the completed result lives
+    // only in r0, and ApStack.Enter restores frames, not registers. Seed the
+    // inner chunk with the static capture-free R0Seed carrying it as explicit
+    // payload (first in, so last bottom-first: it runs first on resumption).
+    Object completed = f.r[0];
+    List<ApStack.FrameSnap> accum = new ArrayList<>();
+    accum.add(new ApStack.FrameSnap(R0Seed.frame(), new long[0], new Object[] {completed}));
     while (true) {
       if (f.stackDepthRefs() <= 0) {
         return f.fault("catchSTM outer restart without atomically#");
@@ -104,37 +188,46 @@ public final class StmCatchOps {
         return f.fault("catchSTM outer restart without atomically#");
       }
       if (top == MaskFrame.frame()) {
-        // Roll back the mask# transition: the re-entered action replays
-        // the masking from the ambient mask (mirrors MaskFrame run/unwind).
-        f.popR(); // Info
-        f.mask = (int) f.popW();
+        // Copy the restore frame into the suspended chunk, then apply it
+        // to the restarting continuation (pinned RaiseAsync mask arms).
+        ApStack.FrameSnap snap = f.snapAndPop(top);
+        accum.add(snap);
+        f.mask = (int) snap.words[0];
         continue;
       }
       if (top == CatchFrame.frame()) {
-        // catch# inside the discarded nest: restore the saved mask and
-        // drop the handler WITHOUT installing it (mirrors the STM_RETRY
-        // bypass arm of CatchFrame.unwind).
-        f.popR(); // Info
-        f.popR(); // handler (discarded, never installed)
-        f.mask = (int) f.popW();
+        // catch# inside the stale nest: copy into the suspended chunk,
+        // then roll back for the restarting continuation — restore the
+        // saved mask and drop the handler WITHOUT installing it (mirrors
+        // the STM_RETRY bypass arm of CatchFrame.unwind).
+        ApStack.FrameSnap snap = f.snapAndPop(top);
+        accum.add(snap);
+        f.mask = (int) snap.words[0];
         continue;
       }
       if (top == ThunkUpdate.frame()) {
-        // The discarded evaluation never completes: revert the blackhole
-        // so the re-entered action re-forces the thunk from scratch, and
-        // wake waiters so none is stranded (mirrors the null-raise arm of
-        // ThunkUpdate.unwind and Fiber.revertOwnedBlackholes).
+        // Pinned AP_STACK save/publish/seed (RaiseAsync UPDATE_FRAME):
+        // the suspended suffix above this update becomes the thunk's
+        // result; the outer chunk continues with an enter-updatee seed so
+        // re-forcing the outer updatee re-enters this one. Waiters wake
+        // via publish (never stranded); the body never re-runs.
         f.popR(); // Info
         Object raw = f.popR();
         if (!(raw instanceof Thunk thunk)) {
           return f.fault("catchSTM outer restart: UPDATE without Thunk");
         }
-        thunk.revertBlackhole();
+        List<ApStack.FrameSnap> chunk = new ArrayList<>(accum);
+        Collections.reverse(chunk); // bottom-first
+        thunk.publishApStack(new ApStack(chunk));
+        accum.clear();
+        accum.add(
+            new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
         continue;
       }
       if (top == CatchRetryFrame.frame()) {
         // orElse inside the stale nest: discard WITHOUT read retention —
         // the snapshots are stale, so mergeReads would poison the restart.
+        // Never captured: resuming a stale STM frame is unsound.
         // Layout: leftChild, right, outer, phase(w), Info.
         f.popR(); // Info
         f.popW(); // phase
@@ -145,21 +238,15 @@ public final class StmCatchOps {
       }
       if (top == CatchStmFrame.frame()) {
         // Nested catchSTM# inside the stale nest: discard WITHOUT
-        // abortChild read retention (stale). Layout: parent, action,
-        // handler, Info.
+        // abortChild read retention (stale) and WITHOUT capture.
+        // Layout: parent, action, handler, Info.
         f.popR(); // Info
         f.popR(); // handler
         f.popR(); // action
         f.popR(); // parentTxn
         continue;
       }
-      f.popR(); // Info
-      for (int i = 0; i < top.wordSlots; i++) {
-        f.popW();
-      }
-      for (int i = 0; i < top.refSlots; i++) {
-        f.popR();
-      }
+      accum.add(f.snapAndPop(top));
     }
     f.popR(); // Info
     Object action = f.popR();

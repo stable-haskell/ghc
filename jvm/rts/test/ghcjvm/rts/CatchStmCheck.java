@@ -16,6 +16,9 @@ import java.util.List;
  * R5FIX2 adds the stale-grandparent/empty-intermediate discriminator, the
  * condemned-grandparent pin, the three-level fresh-merge positive, and the
  * semantic-unwind outer-restart integration (mask/catch/update frames).
+ * R5R0SEED repairs the masking suffix (assert/forward incoming {@code r[0]},
+ * no Java-field overwrite) and adds the r0-seed contract plus direct-update
+ * and suffix-forward transport probes with resumer clobber.
  */
 public final class CatchStmCheck {
   private static int passed;
@@ -138,6 +141,127 @@ public final class CatchStmCheck {
     public int run(int label, Fiber f) {
       f.r[0] = value;
       return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Counting thunk body (R5APSTACK prefix-once discriminator). The prefix
+   * runs once before the STM restart interrupts the updatee; a revert +
+   * re-force would run it again (count 2), while an AP_STACK suspension
+   * resumes the suffix without re-running it (count stays 1).
+   */
+  private static final class CountingBody extends Code {
+    final Info self;
+    final Object value;
+    int runs;
+
+    CountingBody(String name, Object value) {
+      this.value = value;
+      this.self = Info.thunk(this, 0, name);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs++;
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Suffix continuation saved above an {@code <update>} (R5APSTACK, repaired
+   * R5R0SEED). Pops itself, records the mask and the incoming {@code r[0]}
+   * observed at resumption, and FORWARDS that incoming value untouched
+   * WITHOUT touching any prefix counter. It never overwrites {@code r[0]}
+   * from a Java field: the old constant-overwrite masked the r0-transport
+   * loss (the suspended suffix must observe the completed value carried by
+   * the {@code <catch-stm-r0-seed>}, not a captured constant).
+   */
+  private static final class SuffixK extends Code {
+    final Info self;
+    final Object expectIncoming;
+    int sawMask = -1;
+    Object sawR0;
+    int runs;
+
+    SuffixK(String name, Object expectIncoming) {
+      this.expectIncoming = expectIncoming;
+      this.self = Info.block(this, 0, Abi.RETURN_POINT, name, 0, 1, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs++;
+      sawMask = f.mask;
+      sawR0 = f.r[0];
+      f.popR(); // this Info
+      // Forward incoming r[0] untouched (R5R0SEED transport proof).
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Outer suffix for the nested-update probe: expects the inner value in
+   * {@code r[0]} (proving the inner updatee was re-entered through the
+   * seeded {@code <enter-updatee>} frame), then returns the outer value.
+   */
+  private static final class OuterSuffixK extends Code {
+    final Info self;
+    final Object expectInner;
+    final Object outerValue;
+    boolean sawInner;
+    int runs;
+
+    OuterSuffixK(Object expectInner, Object outerValue) {
+      this.expectInner = expectInner;
+      this.outerValue = outerValue;
+      this.self = Info.block(this, 0, Abi.RETURN_POINT, "outerSuffixK", 0, 1, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs++;
+      sawInner = f.r[0] == expectInner;
+      f.popR(); // this Info
+      f.r[0] = outerValue;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Enter a thunk from a fresh fiber (ApStack resumption driver). */
+  private static final class EnterThunk extends Code {
+    final Info self;
+    final Thunk thunk;
+
+    EnterThunk(Thunk thunk) {
+      this.thunk = thunk;
+      this.self = Info.block(this, 0, Abi.FUNCTION, "enter-thunk", 0, 0, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = thunk;
+      return Abi.ENTER;
     }
 
     @Override
@@ -780,14 +904,19 @@ public final class CatchStmCheck {
   }
 
   /**
-   * R5FIX2 semantic-unwind integration: like
+   * R5FIX2 semantic-unwind integration, repaired for R5APSTACK pinned
+   * behavior ({@code rts/Schedule.c} validation-failure walk +
+   * {@code rts/RaiseAsync.c} AP_STACK save/publish/seed): like
    * {@link #staleParentOuterRestartReentersAtomically} but the frames between
    * {@code atomically#} and {@code catchSTM#} carry rollback state — a
    * {@code catch#} frame, two mask frames, and an UPDATE frame for a claimed
-   * thunk with a parked waiter. The outer restart must restore the ambient
-   * mask through every mask-carrying frame, drop the catch handler WITHOUT
-   * installing it, revert the blackhole (owner cleared) and wake the waiter,
-   * then re-enter the atomically action under a fresh transaction and commit.
+   * thunk with a parked waiter and a suffix continuation above the update.
+   * The outer restart must restore the ambient mask through every
+   * mask-carrying frame, drop the catch handler WITHOUT installing it,
+   * publish the suspended suffix as an {@link ApStack} (NEVER revert the
+   * blackhole — the body never re-runs) and wake the waiter, then re-enter
+   * the atomically action under a fresh transaction and commit. Re-forcing
+   * the updatee resumes the suffix with the prefix count still one.
    */
   private static void staleParentOuterRestartUnwindsSemantically() {
     List<String> trace = new ArrayList<>();
@@ -814,7 +943,10 @@ public final class CatchStmCheck {
     f.mask = Abi.MASKED_UNINTERRUPTIBLE;
     // Claim a thunk on this fiber (UPDATE frame, owner set); a second fiber
     // parks on the blackhole. Registers around enter are saved/restored.
-    Thunk thunk = new Thunk(new ConstThunkBody("thunk-value").self);
+    // The prefix (counting body) runs once BEFORE the interruption; the
+    // suffix K above the update preserves its value for resumption.
+    CountingBody prefix = new CountingBody("restartPrefix", "thunk-value");
+    Thunk thunk = new Thunk(prefix.self);
     Object savedR0 = f.r[0];
     Info savedNext = f.next;
     f.r[0] = thunk;
@@ -825,15 +957,20 @@ public final class CatchStmCheck {
         est == Abi.CONTINUE && f.topInfo() == ThunkUpdate.frame()
             && thunk.stateAcquire() == Thunk.BLACKHOLE && thunk.blackholeOwner() == f,
         est);
+    int pest = prefix.run(0, f);
+    check("prefix executed once before interruption",
+        pest == Abi.RETURN && prefix.runs == 1 && "thunk-value".equals(f.r[0]), prefix.runs);
+    f.r[0] = savedR0;
     Fiber waiter = fiber();
     waiter.r[0] = thunk;
     int wst = thunk.enter(waiter);
     check("waiter parks on the blackhole",
         wst == Abi.BLOCK && waiter.blockedOn == thunk && waiter.state == FiberState.BLOCKED, wst);
+    SuffixK suffix = new SuffixK("restartSuffixK", "stale-result");
     if (!f.reserve(0, 1)) {
-      throw new AssertionError("marker reserve: " + f.faultMessage());
+      throw new AssertionError("suffix reserve: " + f.faultMessage());
     }
-    f.pushInfo(ApplyFrame.voidFrame());
+    f.pushInfo(suffix.self);
     TestAction prot = new TestAction(
         "protAction", tvX, tvY, new Object[] {"stale-write"}, "stale-result");
     TestHandler handler = new TestHandler("outerHandler", null, null, null);
@@ -851,10 +988,21 @@ public final class CatchStmCheck {
         st == Abi.CONTINUE && f.next == outer.self, st);
     check("mask restored through mask/catch frames", f.mask == Abi.UNMASKED, f.mask);
     check("catch handler never installed", catchAll.sawEx == null, catchAll.sawEx);
-    check("blackhole reverted with owner cleared",
-        thunk.stateAcquire() == Thunk.UNEVALUATED && thunk.blackholeOwner() == null,
-        thunk.stateAcquire());
-    check("waiter woken to retry enter",
+    Object payload = thunk.payload();
+    check("suspended suffix published as ApStack (never reverted)",
+        thunk.stateAcquire() == Thunk.INDIRECTION && payload instanceof ApStack,
+        thunk.stateAcquire() + "/" + payload);
+    ApStack ap = (ApStack) payload;
+    check("ApStack holds the suffix plus the r0 seed bottom-first",
+        ap.frameCount() == 2
+            && ap.frames().get(0).info == suffix.self
+            && ap.frames().get(1).info == StmCatchOps.R0Seed.frame()
+            && ap.frames().get(1).refs.length == 1
+            && "stale-result".equals(ap.frames().get(1).refs[0]),
+        ap.frameCount());
+    check("no stale catch frame captured below the update",
+        ap.frames().stream().noneMatch(s -> s.info == CatchStmFrame.frame()), ap.frameCount());
+    check("waiter woken by the publish",
         waiter.state == FiberState.READY && waiter.blockedOn == null && waiter.waitToken == null,
         waiter.state);
     check("fresh top-level txn installed",
@@ -867,11 +1015,385 @@ public final class CatchStmCheck {
     check("outer restart commits", st == Abi.RETURN && f.currentTxn == null, st);
     check("fresh write published", "outer-write".equals(tvY.readRaw()), tvY.readRaw());
     check("run completes", stop.code.run(0, f) == Abi.DONE, "not done");
-    // Ownership handoff completed: the woken waiter can claim the reverted thunk.
-    waiter.r[0] = thunk;
-    int wst2 = thunk.enter(waiter);
-    check("woken waiter takes over the reverted thunk",
-        wst2 == Abi.CONTINUE && thunk.blackholeOwner() == waiter, wst2);
+    // Re-forcing the updatee resumes the suffix WITHOUT re-running the
+    // prefix: the woken waiter shares the resumed value, count still one.
+    // The resumer's r0 is clobbered first: only the seed may supply the value.
+    waiter.pushInfo(Stop.frame(0, 1));
+    waiter.next = new EnterThunk(thunk).self;
+    waiter.mask = Abi.UNMASKED;
+    Object clobberB = new Object();
+    waiter.r[0] = clobberB;
+    int rst = Dispatcher.run(waiter);
+    check("re-forcing resumes the suffix with the transported r0",
+        rst == Abi.DONE && "stale-result".equals(waiter.r[0]) && suffix.runs == 1
+            && waiter.r[0] != clobberB,
+        rst + "/" + waiter.r[0] + "/" + waiter.faultMessage());
+    check("suffix observed the transported value, not resumer state",
+        "stale-result".equals(suffix.sawR0) && suffix.sawR0 != clobberB, suffix.sawR0);
+    check("transported value is the completed result, not the prefix value",
+        suffix.sawR0 != "thunk-value", suffix.sawR0);
+    check("prefix still once after resumption", prefix.runs == 1, prefix.runs);
+    check("updatee now indirects to the transported value",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() == "stale-result",
+        thunk.payload());
+  }
+
+  /**
+   * R5APSTACK nested-update discriminator: two updatees above the
+   * atomically frame, each with its own prefix (once) and suffix. The
+   * outer restart must publish one {@link ApStack} per updatee with the
+   * pinned enter-updatee seed linking them (inner chunk first, outer
+   * chunk seeded), and re-forcing the outer must re-enter the inner and
+   * return the correct result with both prefix counts still one.
+   */
+  private static void outerRestartNestedUpdatesSeeded() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    TVar tvX = new TVar("x0", trace);
+    TVar tvY = new TVar("y0", trace);
+    TestAction outer =
+        new TestAction("outerAction", tvX, tvY, new Object[] {"outer-write"}, "outer-done");
+    check("atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outer.self)), f.faultMessage());
+    StmTxn outerTxn = f.currentTxn;
+    outerTxn.read(tvX);
+    f.mask = Abi.UNMASKED;
+    CountingBody outerPrefix = new CountingBody("outerPrefix", "outer-value");
+    Thunk outerThunk = new Thunk(outerPrefix.self);
+    Object savedR0 = f.r[0];
+    Info savedNext = f.next;
+    f.r[0] = outerThunk;
+    check("outer claimed", outerThunk.enter(f) == Abi.CONTINUE, f.faultMessage());
+    f.r[0] = savedR0;
+    f.next = savedNext;
+    check("outer prefix once", outerPrefix.run(0, f) == Abi.RETURN && outerPrefix.runs == 1,
+        outerPrefix.runs);
+    f.r[0] = savedR0;
+    OuterSuffixK outerSuffix = new OuterSuffixK("stale-result", "outer-value");
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("outer suffix reserve: " + f.faultMessage());
+    }
+    f.pushInfo(outerSuffix.self);
+    CountingBody innerPrefix = new CountingBody("innerPrefix", "inner-value");
+    Thunk innerThunk = new Thunk(innerPrefix.self);
+    f.r[0] = innerThunk;
+    check("inner claimed", innerThunk.enter(f) == Abi.CONTINUE, f.faultMessage());
+    f.r[0] = savedR0;
+    f.next = savedNext;
+    check("inner prefix once", innerPrefix.run(0, f) == Abi.RETURN && innerPrefix.runs == 1,
+        innerPrefix.runs);
+    f.r[0] = savedR0;
+    SuffixK innerSuffix = new SuffixK("innerSuffixK", "stale-result");
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("inner suffix reserve: " + f.faultMessage());
+    }
+    f.pushInfo(innerSuffix.self);
+    TestAction prot = new TestAction(
+        "protAction", tvX, tvY, new Object[] {"stale-write"}, "stale-result");
+    TestHandler handler = new TestHandler("nestedHandler", null, null, null);
+    check("catchSTM pushed", CatchStmFrame.push(
+        f, Pap.ofFunction(prot.self), Pap.ofFunction(handler.self)), f.faultMessage());
+    Stm.enterNullaryAction(f, Pap.ofFunction(prot.self));
+    prot.self.code.run(0, f);
+    externalWrite(tvX, "x1", trace);
+    f.r[0] = "stale-result";
+    int st = CatchStmFrame.frame().code.run(0, f);
+    check("outer restart re-enters atomically action",
+        st == Abi.CONTINUE && f.next == outer.self, st);
+    check("inner published as ApStack",
+        innerThunk.stateAcquire() == Thunk.INDIRECTION
+            && innerThunk.payload() instanceof ApStack,
+        innerThunk.stateAcquire() + "/" + innerThunk.payload());
+    check("outer published as ApStack",
+        outerThunk.stateAcquire() == Thunk.INDIRECTION
+            && outerThunk.payload() instanceof ApStack,
+        outerThunk.stateAcquire() + "/" + outerThunk.payload());
+    ApStack innerAp = (ApStack) innerThunk.payload();
+    ApStack outerAp = (ApStack) outerThunk.payload();
+    check("inner chunk holds its suffix plus the r0 seed",
+        innerAp.frameCount() == 2
+            && innerAp.frames().get(0).info == innerSuffix.self
+            && innerAp.frames().get(1).info == StmCatchOps.R0Seed.frame()
+            && innerAp.frames().get(1).refs.length == 1
+            && "stale-result".equals(innerAp.frames().get(1).refs[0]),
+        innerAp.frameCount());
+    check("outer chunk holds suffix plus the enter-updatee seed",
+        outerAp.frameCount() == 2
+            && outerAp.frames().get(0).info == outerSuffix.self
+            && outerAp.frames().get(1).info == Thunk.enterUpdateeFrame()
+            && outerAp.frames().get(1).refs.length == 1
+            && outerAp.frames().get(1).refs[0] == innerThunk,
+        outerAp.frameCount());
+    check("outer chunk carries no r0 seed of its own",
+        outerAp.frames().stream().noneMatch(s -> s.info == StmCatchOps.R0Seed.frame()),
+        outerAp.frameCount());
+    Fiber g = fiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.next = new EnterThunk(outerThunk).self;
+    g.mask = Abi.UNMASKED;
+    Object clobberB = new Object();
+    g.r[0] = clobberB;
+    int rst = Dispatcher.run(g);
+    check("re-forcing outer re-enters inner to the correct result",
+        rst == Abi.DONE && "outer-value".equals(g.r[0])
+            && outerSuffix.runs == 1 && outerSuffix.sawInner && innerSuffix.runs == 1
+            && g.r[0] != clobberB,
+        rst + "/" + g.r[0] + "/" + g.faultMessage());
+    check("inner suffix observed the transported value, not resumer state",
+        "stale-result".equals(innerSuffix.sawR0) && innerSuffix.sawR0 != clobberB,
+        innerSuffix.sawR0);
+    check("both prefixes still once",
+        outerPrefix.runs == 1 && innerPrefix.runs == 1,
+        outerPrefix.runs + "/" + innerPrefix.runs);
+    check("both updatees indirect to their values",
+        outerThunk.payload() == "outer-value" && innerThunk.payload() == "stale-result",
+        outerThunk.payload() + "/" + innerThunk.payload());
+  }
+
+  /**
+   * R5APSTACK mask discriminator: a mask frame above the update is copied
+   * into the suspended chunk AND applied to the restarting continuation.
+   * The restart rolls back to the ambient mask; the resumed suffix runs
+   * under the resuming mask and restores the saved mask through its
+   * captured frame, with the prefix count still one.
+   */
+  private static void outerRestartMaskSuspendedAndRestarting() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    TVar tvX = new TVar("x0", trace);
+    TVar tvY = new TVar("y0", trace);
+    TestAction outer =
+        new TestAction("outerAction", tvX, tvY, new Object[] {"outer-write"}, "outer-done");
+    check("atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outer.self)), f.faultMessage());
+    StmTxn outerTxn = f.currentTxn;
+    outerTxn.read(tvX);
+    f.mask = Abi.UNMASKED;
+    CountingBody prefix = new CountingBody("maskPrefix", "mask-value");
+    Thunk thunk = new Thunk(prefix.self);
+    Object savedR0 = f.r[0];
+    Info savedNext = f.next;
+    f.r[0] = thunk;
+    check("thunk claimed", thunk.enter(f) == Abi.CONTINUE, f.faultMessage());
+    f.r[0] = savedR0;
+    f.next = savedNext;
+    check("prefix once", prefix.run(0, f) == Abi.RETURN && prefix.runs == 1, prefix.runs);
+    f.r[0] = savedR0;
+    check("suffix mask pushed", MaskFrame.push(f, Abi.UNMASKED), f.faultMessage());
+    f.mask = Abi.MASKED_UNINTERRUPTIBLE;
+    SuffixK suffix = new SuffixK("maskSuffixK", "stale-result");
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("suffix reserve: " + f.faultMessage());
+    }
+    f.pushInfo(suffix.self);
+    TestAction prot = new TestAction(
+        "protAction", tvX, tvY, new Object[] {"stale-write"}, "stale-result");
+    TestHandler handler = new TestHandler("maskHandler", null, null, null);
+    check("catchSTM pushed", CatchStmFrame.push(
+        f, Pap.ofFunction(prot.self), Pap.ofFunction(handler.self)), f.faultMessage());
+    Stm.enterNullaryAction(f, Pap.ofFunction(prot.self));
+    prot.self.code.run(0, f);
+    externalWrite(tvX, "x1", trace);
+    f.r[0] = "stale-result";
+    int st = CatchStmFrame.frame().code.run(0, f);
+    check("outer restart re-enters atomically action",
+        st == Abi.CONTINUE && f.next == outer.self, st);
+    check("restarting mask rolled back to ambient", f.mask == Abi.UNMASKED, f.mask);
+    check("suspended as ApStack",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() instanceof ApStack,
+        thunk.stateAcquire() + "/" + thunk.payload());
+    ApStack ap = (ApStack) thunk.payload();
+    check("suspended chunk holds mask plus suffix plus r0 seed bottom-first",
+        ap.frameCount() == 3
+            && ap.frames().get(0).info == MaskFrame.frame()
+            && ap.frames().get(0).words.length == 1
+            && ap.frames().get(0).words[0] == Abi.UNMASKED
+            && ap.frames().get(1).info == suffix.self
+            && ap.frames().get(2).info == StmCatchOps.R0Seed.frame()
+            && ap.frames().get(2).refs.length == 1
+            && "stale-result".equals(ap.frames().get(2).refs[0]),
+        ap.frameCount());
+    Fiber g = fiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.next = new EnterThunk(thunk).self;
+    g.mask = Abi.MASKED_INTERRUPTIBLE;
+    Object clobberB = new Object();
+    g.r[0] = clobberB;
+    int rst = Dispatcher.run(g);
+    check("resumed suffix returns the transported result",
+        rst == Abi.DONE && "stale-result".equals(g.r[0]) && suffix.runs == 1
+            && g.r[0] != clobberB,
+        rst + "/" + g.r[0] + "/" + g.faultMessage());
+    check("suffix observed the transported value, not resumer state",
+        "stale-result".equals(suffix.sawR0) && suffix.sawR0 != clobberB, suffix.sawR0);
+    check("suffix ran under the resuming mask",
+        suffix.sawMask == Abi.MASKED_INTERRUPTIBLE, suffix.sawMask);
+    check("captured mask restored on the suspended path", g.mask == Abi.UNMASKED, g.mask);
+    check("prefix still once", prefix.runs == 1, prefix.runs);
+  }
+
+  /** R5R0SEED: the r0-transport seed frame contract (static, capture-free). */
+  private static void r0SeedContract() {
+    Info seed = StmCatchOps.R0Seed.frame();
+    check("seed kind", seed.kind == Abi.RETURN_POINT, seed.kind);
+    check("seed name", "<catch-stm-r0-seed>".equals(seed.name), seed.name);
+    check("seed takes no register args", seed.wordArgs == 0 && seed.refArgs == 0,
+        seed.wordArgs + "/" + seed.refArgs);
+    check("seed carries one ref payload", seed.wordSlots == 0 && seed.refSlots == 1,
+        seed.wordSlots + "/" + seed.refSlots);
+    check("seed frame is a static singleton", seed == StmCatchOps.R0Seed.frame(), seed);
+  }
+
+  /**
+   * R5R0SEED direct-update discriminator: no suffix above the {@code <update>},
+   * so the inner chunk publishes just the r0 seed. A unique result {@code A}
+   * (identity-compared) must reach the fresh {@code <update>} even though the
+   * resumer's {@code r[0]} is clobbered with a distinct {@code B} before the
+   * force; the prefix still runs exactly once.
+   */
+  private static void outerRestartR0SeedDirectUpdate() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    TVar tvX = new TVar("x0", trace);
+    TVar tvY = new TVar("y0", trace);
+    TestAction outer =
+        new TestAction("outerAction", tvX, tvY, new Object[] {"outer-write"}, "outer-done");
+    check("atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outer.self)), f.faultMessage());
+    StmTxn outerTxn = f.currentTxn;
+    outerTxn.read(tvX);
+    f.mask = Abi.UNMASKED;
+    CountingBody prefix = new CountingBody("directPrefix", "prefix-value");
+    Thunk thunk = new Thunk(prefix.self);
+    Object savedR0 = f.r[0];
+    Info savedNext = f.next;
+    f.r[0] = thunk;
+    check("thunk claimed", thunk.enter(f) == Abi.CONTINUE, f.faultMessage());
+    f.r[0] = savedR0;
+    f.next = savedNext;
+    check("prefix once", prefix.run(0, f) == Abi.RETURN && prefix.runs == 1, prefix.runs);
+    f.r[0] = savedR0;
+    // No suffix above the update: the inner chunk will hold only the r0 seed.
+    Object resultA = new Object();
+    TestAction prot = new TestAction(
+        "protAction", tvX, tvY, new Object[] {"stale-write"}, resultA);
+    TestHandler handler = new TestHandler("directHandler", null, null, null);
+    check("catchSTM pushed", CatchStmFrame.push(
+        f, Pap.ofFunction(prot.self), Pap.ofFunction(handler.self)), f.faultMessage());
+    Stm.enterNullaryAction(f, Pap.ofFunction(prot.self));
+    prot.self.code.run(0, f);
+    check("protected installed A in r0", f.r[0] == resultA, f.r[0]);
+    externalWrite(tvX, "x1", trace);
+    int st = CatchStmFrame.frame().code.run(0, f);
+    check("outer restart re-enters atomically action",
+        st == Abi.CONTINUE && f.next == outer.self, st);
+    check("suffix-free chunk publishes an ApStack",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() instanceof ApStack,
+        thunk.stateAcquire() + "/" + thunk.payload());
+    ApStack ap = (ApStack) thunk.payload();
+    check("seed-only chunk carries A by identity",
+        ap.frameCount() == 1
+            && ap.frames().get(0).info == StmCatchOps.R0Seed.frame()
+            && ap.frames().get(0).refs.length == 1
+            && ap.frames().get(0).refs[0] == resultA,
+        ap.frameCount());
+    st = outer.self.code.run(0, f);
+    check("outer action returns", st == Abi.RETURN && "outer-done".equals(f.r[0]), f.r[0]);
+    st = AtomicallyFrame.frame().code.run(0, f);
+    check("outer restart commits", st == Abi.RETURN && f.currentTxn == null, st);
+    Fiber g = fiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.next = new EnterThunk(thunk).self;
+    g.mask = Abi.UNMASKED;
+    Object clobberB = new Object();
+    g.r[0] = clobberB;
+    int rst = Dispatcher.run(g);
+    check("direct update resumption returns A, not resumer state",
+        rst == Abi.DONE && g.r[0] == resultA && g.r[0] != clobberB,
+        rst + "/" + g.r[0] + "/" + g.faultMessage());
+    check("prefix still once after resumption", prefix.runs == 1, prefix.runs);
+    check("updatee now indirects to A",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() == resultA,
+        thunk.payload());
+  }
+
+  /**
+   * R5R0SEED suffix-forward discriminator with identity-strength values: the
+   * suspended suffix asserts the incoming {@code r[0]} is the unique result
+   * {@code A} and forwards it untouched (no Java-field overwrite); the
+   * resumer's {@code r[0]} is clobbered with a distinct {@code B} before the
+   * force; the prefix still runs exactly once.
+   */
+  private static void outerRestartR0SeedSuffixForwardsUnique() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    TVar tvX = new TVar("x0", trace);
+    TVar tvY = new TVar("y0", trace);
+    TestAction outer =
+        new TestAction("outerAction", tvX, tvY, new Object[] {"outer-write"}, "outer-done");
+    check("atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outer.self)), f.faultMessage());
+    StmTxn outerTxn = f.currentTxn;
+    outerTxn.read(tvX);
+    f.mask = Abi.UNMASKED;
+    CountingBody prefix = new CountingBody("uniquePrefix", "prefix-value");
+    Thunk thunk = new Thunk(prefix.self);
+    Object savedR0 = f.r[0];
+    Info savedNext = f.next;
+    f.r[0] = thunk;
+    check("thunk claimed", thunk.enter(f) == Abi.CONTINUE, f.faultMessage());
+    f.r[0] = savedR0;
+    f.next = savedNext;
+    check("prefix once", prefix.run(0, f) == Abi.RETURN && prefix.runs == 1, prefix.runs);
+    f.r[0] = savedR0;
+    Object resultA = new Object();
+    SuffixK suffix = new SuffixK("uniqueSuffixK", resultA);
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("suffix reserve: " + f.faultMessage());
+    }
+    f.pushInfo(suffix.self);
+    TestAction prot = new TestAction(
+        "protAction", tvX, tvY, new Object[] {"stale-write"}, resultA);
+    TestHandler handler = new TestHandler("uniqueHandler", null, null, null);
+    check("catchSTM pushed", CatchStmFrame.push(
+        f, Pap.ofFunction(prot.self), Pap.ofFunction(handler.self)), f.faultMessage());
+    Stm.enterNullaryAction(f, Pap.ofFunction(prot.self));
+    prot.self.code.run(0, f);
+    check("protected installed A in r0", f.r[0] == resultA, f.r[0]);
+    externalWrite(tvX, "x1", trace);
+    int st = CatchStmFrame.frame().code.run(0, f);
+    check("outer restart re-enters atomically action",
+        st == Abi.CONTINUE && f.next == outer.self, st);
+    check("suspended as ApStack",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() instanceof ApStack,
+        thunk.stateAcquire() + "/" + thunk.payload());
+    ApStack ap = (ApStack) thunk.payload();
+    check("chunk holds suffix plus seed with A by identity",
+        ap.frameCount() == 2
+            && ap.frames().get(0).info == suffix.self
+            && ap.frames().get(1).info == StmCatchOps.R0Seed.frame()
+            && ap.frames().get(1).refs.length == 1
+            && ap.frames().get(1).refs[0] == resultA,
+        ap.frameCount());
+    Fiber g = fiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.next = new EnterThunk(thunk).self;
+    g.mask = Abi.UNMASKED;
+    Object clobberB = new Object();
+    g.r[0] = clobberB;
+    int rst = Dispatcher.run(g);
+    check("resumed suffix forwards A by identity",
+        rst == Abi.DONE && g.r[0] == resultA && suffix.runs == 1 && suffix.sawR0 == resultA
+            && g.r[0] != clobberB && suffix.sawR0 != clobberB,
+        rst + "/" + g.r[0] + "/" + g.faultMessage());
+    check("prefix still once after resumption", prefix.runs == 1, prefix.runs);
+    check("updatee now indirects to A",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() == resultA,
+        thunk.payload());
   }
 
   /** HIGH2: large-log validation holds the ordered set with bounded host stack. */
@@ -949,6 +1471,11 @@ public final class CatchStmCheck {
     condemnedGrandparentOuterRestarts();
     threeLevelFreshMergeCommits();
     staleParentOuterRestartUnwindsSemantically();
+    outerRestartNestedUpdatesSeeded();
+    outerRestartMaskSuspendedAndRestarting();
+    r0SeedContract();
+    outerRestartR0SeedDirectUpdate();
+    outerRestartR0SeedSuffixForwardsUnique();
     largeLogValidateBounded();
     largeLogCommitChildBounded();
     System.out.println("catch-stm-cases " + passed);
