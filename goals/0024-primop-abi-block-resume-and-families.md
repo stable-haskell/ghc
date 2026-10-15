@@ -4111,3 +4111,10 @@ Addr/NativeSegment/Spec/Codegen/Loader/registration edits).
 Existing raw-store-only test pins update at adoption (mine).
 Consumer (convert requires registered cells, loud refusal,
 errno untouched) UNCHANGED.
+NARROW-CAS HOLD EVIDENCED (Root triage, no probe run): pinned
+Temurin 25.0.3 src.zip confirms byte/short FFM VarHandle forms
+have no CAX/CAS entries; long[] backing would not enable
+them. The 8/16 + Addr-typed RMW hold (6 names) is a genuine
+contract dependency, not an untested shortcut. NAND single-CX
+legs (2 names) proceed on the frozen word lanes; multi-attempt
+memory-order row stays coordinator-owned.
