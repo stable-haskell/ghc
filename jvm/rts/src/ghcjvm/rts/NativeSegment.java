@@ -60,9 +60,9 @@ public final class NativeSegment implements AutoCloseable {
    * guard. There is no guest-closure, ByteArray, Pin, snapshot, or
    * guest-identity metadata on this owner.
    */
-  static NativeSegment readOnlyCString(byte[] bytes) {
+  static NativeSegment readOnlyBytes(byte[] bytes) {
     if (bytes == null) {
-      throw new IllegalArgumentException("read-only CString bytes must not be null");
+      throw new IllegalArgumentException("read-only bytes must not be null");
     }
     Arena arena = Arena.ofAuto();
     MemorySegment mem = arena.allocate(bytes.length, 1);
@@ -70,6 +70,13 @@ public final class NativeSegment implements AutoCloseable {
       mem.asSlice(0, bytes.length).copyFrom(MemorySegment.ofArray(bytes));
     }
     return new NativeSegment(mem.asReadOnly());
+  }
+
+  static NativeSegment readOnlyCString(byte[] bytes) {
+    if (bytes == null) {
+      throw new IllegalArgumentException("read-only CString bytes must not be null");
+    }
+    return readOnlyBytes(bytes);
   }
 
   /** One immutable registered cell: target storage, offset, expected raw bits. */
@@ -200,6 +207,9 @@ public final class NativeSegment implements AutoCloseable {
   /** Plain 32-bit LE store at an unaligned byte offset; FFM checks the span. */
   public void setInt(long offset, int bits) {
     requireOpen();
+    if (segment.isReadOnly()) {
+      throw new IllegalStateException("REFUSED: word32 store over a read-only NATIVE segment");
+    }
     segment.set(INT_LE_UNALIGNED, offset, bits);
   }
 

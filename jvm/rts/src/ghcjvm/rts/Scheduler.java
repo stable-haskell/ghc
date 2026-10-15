@@ -121,10 +121,13 @@ public final class Scheduler implements Waker {
   /**
    * The {@code enabled_capabilities} data cell (Goal 0028): a stable
    * 4-byte u32 LE holding this scheduler's capability count,
-   * readable at offset 0 through the compiled data label. Written
-   * once in the constructor (caps never grow after construction);
-   * the shared arena outlives every scheduler, so a stale address
-   * stays readable rather than faulting. 4 bytes per scheduler.
+   * readable at offset 0 through the compiled data label. The bytes
+   * are fixed at construction in a read-only automatic-lifetime copy
+   * ({@code NativeSegment.readOnlyBytes}): no closeable arena leaks
+   * (Arena.ofAuto reclaims with reachability; ofShared would not),
+   * and every word32 store through the address refuses. The {@code
+   * Addr} strongly retains its segment, so a retained address stays
+   * readable.
    */
   final Addr enabledCapabilitiesCell;
 
@@ -152,9 +155,9 @@ public final class Scheduler implements Waker {
       c.scheduler = this;
       caps.add(c);
     }
-    NativeSegment cell = new NativeSegment(4);
-    cell.setInt(0, ncaps);
-    this.enabledCapabilitiesCell = cell.addr(0);
+    byte[] count = new byte[] {
+      (byte) ncaps, (byte) (ncaps >>> 8), (byte) (ncaps >>> 16), (byte) (ncaps >>> 24)};
+    this.enabledCapabilitiesCell = NativeSegment.readOnlyBytes(count).addr(0);
     this.async = caps.get(0).async;
     this.sparks = new SparkPool(ncaps, trace);
     for (Capability c : caps) {
