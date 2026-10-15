@@ -263,6 +263,11 @@ public final class Admission {
   static final String TERMIOS_LFLAG_LABEL = "__hscore_lflag";
   static final String TERMIOS_POKE_LFLAG_LABEL = "__hscore_poke_lflag";
   static final String TERMIOS_PTR_C_CC_LABEL = "__hscore_ptr_c_cc";
+  static final String TERMIOS_ICANON_LABEL = "__hscore_icanon";
+  static final String TERMIOS_ECHO_LABEL = "__hscore_echo";
+  static final String TERMIOS_VMIN_LABEL = "__hscore_vmin";
+  static final String TERMIOS_VTIME_LABEL = "__hscore_vtime";
+  static final String TERMIOS_TCSANOW_LABEL = "__hscore_tcsanow";
 
   /**
    * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
@@ -803,7 +808,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1420,6 +1425,37 @@ public final class Admission {
         }
       }
       List<Rep> token = argReps(op.args().get(wantArgs.size()));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI termios rows: exact {@code foreign ccall unsafe
+     * static} nullary {@code (VOID) -> [INT32]} constant shapes
+     * for {@code __hscore_icanon}, {@code __hscore_echo}, {@code
+     * __hscore_vmin}, {@code __hscore_vtime}, and {@code
+     * __hscore_tcsanow} (HsBase termios constants). Any other
+     * label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean termiosConst(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      if (!TERMIOS_ICANON_LABEL.equals(name)
+          && !TERMIOS_ECHO_LABEL.equals(name)
+          && !TERMIOS_VMIN_LABEL.equals(name)
+          && !TERMIOS_VTIME_LABEL.equals(name)
+          && !TERMIOS_TCSANOW_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

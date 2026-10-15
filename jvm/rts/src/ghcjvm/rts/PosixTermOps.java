@@ -117,6 +117,11 @@ public final class PosixTermOps {
     final int sigttou;
     final int sigBlock;
     final int sigSetmask;
+    final int icanon;
+    final int echo;
+    final int vmin;
+    final int vtime;
+    final int tcsanow;
 
     Layout(
         String name,
@@ -132,7 +137,12 @@ public final class PosixTermOps {
         int sigsetBytes,
         int sigttou,
         int sigBlock,
-        int sigSetmask) {
+        int sigSetmask,
+        int icanon,
+        int echo,
+        int vmin,
+        int vtime,
+        int tcsanow) {
       this.name = name;
       this.termiosSize = termiosSize;
       this.lflagOff = lflagOff;
@@ -147,17 +157,22 @@ public final class PosixTermOps {
       this.sigttou = sigttou;
       this.sigBlock = sigBlock;
       this.sigSetmask = sigSetmask;
+      this.icanon = icanon;
+      this.echo = echo;
+      this.vmin = vmin;
+      this.vtime = vtime;
+      this.tcsanow = tcsanow;
     }
   }
 
   private static final Layout DARWIN =
-      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3);
+      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3, 256, 8, 16, 17, 0);
 
   private static final Layout LINUX_X86_64 =
-      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2);
+      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0);
 
   private static final Layout LINUX_AARCH64 =
-      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2);
+      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0);
 
   /**
    * The pinned layout for this JVM. Refuses loudly on anything but a
@@ -247,6 +262,47 @@ public final class PosixTermOps {
 
   static int sigSetmask() {
     return layout().sigSetmask;
+  }
+
+  /**
+   * {@code __hscore_icanon}: the pinned {@code ICANON} bit (Darwin 256
+   * from host sys/termios.h probe; Linux 2 = 0000002 from pinned
+   * glibc 2.42 bits/termios-c_lflag.h). Pure constant, errno untouched.
+   */
+  public static int icanon() {
+    return layout().icanon;
+  }
+
+  /**
+   * {@code __hscore_echo}: the pinned {@code ECHO} bit (Darwin 8;
+   * Linux 8 = 0000010). Pure constant, errno untouched.
+   */
+  public static int echo() {
+    return layout().echo;
+  }
+
+  /**
+   * {@code __hscore_vmin}: the pinned {@code VMIN} c_cc index
+   * (Darwin 16; Linux 6). Pure constant, errno untouched.
+   */
+  public static int vmin() {
+    return layout().vmin;
+  }
+
+  /**
+   * {@code __hscore_vtime}: the pinned {@code VTIME} c_cc index
+   * (Darwin 17; Linux 5). Pure constant, errno untouched.
+   */
+  public static int vtime() {
+    return layout().vtime;
+  }
+
+  /**
+   * {@code __hscore_tcsanow}: the pinned {@code TCSANOW} action
+   * (0 on both profiles). Pure constant, errno untouched.
+   */
+  public static int tcsanow() {
+    return layout().tcsanow;
   }
 
   /**

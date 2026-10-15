@@ -771,6 +771,64 @@ public final class FFIAdmissionCheck {
         "termcc bogus label");
   }
 
+  static void termiosConstRows() throws Exception {
+    termiosConstOk("TermIcanonOk", "icanon");
+    termiosConstOk("TermEchoOk", "echo");
+    termiosConstOk("TermVminOk", "vmin");
+    termiosConstOk("TermVtimeOk", "vtime");
+    termiosConstOk("TermTcsanowOk", "tcsanow");
+
+    String base = Files.readString(termFixture("TermIcanonOk.jstg.json"), StandardCharsets.UTF_8);
+    String clabel = "__hscore_icanon";
+    refuseMutatedTermConst(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + clabel,
+        "termconst safe safety");
+    refuseMutatedTermConst(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation " + clabel,
+        "termconst int64 result");
+    refuseMutatedTermConst(
+        mutate(base, "\"label\":\"" + clabel + "\"", "\"label\":\"" + clabel + "Bogus\"", "label"),
+        "foreign operation " + clabel + "Bogus",
+        "termconst bogus label");
+  }
+
+  static void termiosConstOk(String module, String leg) throws Exception {
+    Map<String, byte[]> jar = compileJar(termFixture(module + ".jstg.json"), "ffi-termconst-ok-");
+    String manifest = manifestOf(jar, module);
+    check(
+        leg + " ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/" + module + ".class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        leg + " ok lowers to PosixTermOps." + leg,
+        blob.contains("ghcjvm/rts/PosixTermOps")
+            && blob.contains(leg)
+            && blob.contains("()I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link(module, "entry", 1, List.of("int"), List.of("lifted"));
+    check(leg + " ok links", entry != null, "entry is null");
+  }
+
+  static void refuseMutatedTermConst(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "TermIcanonOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("TermIcanonOk", "entry", 1, List.of("int"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void refuseMutatedTermLflag(String mutated, String needle, String label) throws Exception {
     Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
     Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
@@ -1338,6 +1396,11 @@ public final class FFIAdmissionCheck {
       termiosFieldRows();
     } catch (Exception e) {
       check("termios section runs", false, String.valueOf(e));
+    }
+    try {
+      termiosConstRows();
+    } catch (Exception e) {
+      check("termiosconst section runs", false, String.valueOf(e));
     }
     try {
       eventManagerStore();

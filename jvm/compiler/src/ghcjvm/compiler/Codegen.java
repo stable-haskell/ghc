@@ -123,6 +123,7 @@ final class Codegen {
   static final MethodTypeDesc MT_POSIXTERMOPS_LFLAG = MethodTypeDesc.of(CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_POKE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXTERMOPS_CCADDR = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_CONST = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
@@ -3953,6 +3954,12 @@ final class Codegen {
         || Admission.TERMIOS_POKE_LFLAG_LABEL.equals(label)
         || Admission.TERMIOS_PTR_C_CC_LABEL.equals(label)) {
       emitTermiosField(op, k, m);
+    } else if (Admission.TERMIOS_ICANON_LABEL.equals(label)
+        || Admission.TERMIOS_ECHO_LABEL.equals(label)
+        || Admission.TERMIOS_VMIN_LABEL.equals(label)
+        || Admission.TERMIOS_VTIME_LABEL.equals(label)
+        || Admission.TERMIOS_TCSANOW_LABEL.equals(label)) {
+      emitTermiosConst(op, k, m);
     } else if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
@@ -4275,6 +4282,50 @@ final class Codegen {
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI termios rows: the exact nullary {@code (void#)} to
+   * int32 constant shapes into the synchronous {@code
+   * PosixTermOps} legs (pure constants, errno untouched). The
+   * INT32 result rides the long lane (i2l convention).
+   */
+  private void emitTermiosConst(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.TERMIOS_ICANON_LABEL.equals(label)) {
+      method = "icanon";
+    } else if (Admission.TERMIOS_ECHO_LABEL.equals(label)) {
+      method = "echo";
+    } else if (Admission.TERMIOS_VMIN_LABEL.equals(label)) {
+      method = "vmin";
+    } else if (Admission.TERMIOS_VTIME_LABEL.equals(label)) {
+      method = "vtime";
+    } else if (Admission.TERMIOS_TCSANOW_LABEL.equals(label)) {
+      method = "tcsanow";
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_POSIXTERMOPS, method, MT_POSIXTERMOPS_CONST);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**

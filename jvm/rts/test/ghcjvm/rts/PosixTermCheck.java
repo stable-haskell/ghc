@@ -69,6 +69,7 @@ public final class PosixTermCheck {
     selectNative();
     bindings();
     lflagLegs();
+    termiosConstLegs();
     ccAddrLegs();
     statFieldLegs();
     sIsregInputLegs();
@@ -438,6 +439,32 @@ public final class PosixTermCheck {
           && PosixTermOps.ccLen() == 32;
     }
     check("lflag.layout-pins", pins, "layout=" + layout);
+  }
+
+  private static void termiosConstLegs() {
+    // Pinned per profile: Darwin from host sys/termios.h probe
+    // (ICANON=256 ECHO=8 VMIN=16 VTIME=17 TCSANOW=0); Linux from
+    // pinned glibc 2.42 bits (ICANON=2 ECHO=8 VMIN=6 VTIME=5 TCSANOW=0).
+    boolean darwin = PosixTermOps.layoutName().startsWith("darwin");
+    int[] expect = darwin ? new int[] {256, 8, 16, 17, 0} : new int[] {2, 8, 6, 5, 0};
+    String[] names = {"icanon", "echo", "vmin", "vtime", "tcsanow"};
+    int[] got = {
+      PosixTermOps.icanon(), PosixTermOps.echo(), PosixTermOps.vmin(),
+      PosixTermOps.vtime(), PosixTermOps.tcsanow()
+    };
+    for (int i = 0; i < names.length; i++) {
+      check("termiosconst." + names[i], got[i] == expect[i],
+          "got=" + got[i] + " want=" + expect[i]);
+    }
+    // Legs are pure constants: errno untouched.
+    DeviceErrno.set(DeviceErrno.EPIPE);
+    PosixTermOps.icanon();
+    PosixTermOps.echo();
+    PosixTermOps.vmin();
+    PosixTermOps.vtime();
+    PosixTermOps.tcsanow();
+    check("termiosconst.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
+        "errno=" + DeviceErrno.get());
   }
 
   private static void ccAddrLegs() {
