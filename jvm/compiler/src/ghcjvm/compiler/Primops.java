@@ -873,6 +873,11 @@ public final class Primops {
     // -> State# over Codegen-owned FdWaitFamily handlers into the
     // FdWaitOps poll service (delay# precedent). Not control effects.
     registerWaitFamily();
+    // fetchNandWordAddr#/fetchNandIntArray# (Goal 0024 D5 NAND):
+    // handler-owned non-parking resumable SC RMW over NandFamily
+    // handlers into NandResume (3W/1R frames, fail=YIELD+retain,
+    // success=RETURN once). Not control effects.
+    registerNandFamily();
     // MEM180-ByteArray (Goal 0024 SIMD memory): six templates over the
     // pinned 30 vector shapes, 180 concrete index/read/write names over
     // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
@@ -2652,6 +2657,22 @@ public final class Primops {
     SPECS.put("numSparks#", new Spec(1, 2,
         List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT),
         need(e, "numSparks#")));
+  }
+
+  /**
+   * fetchNandWordAddr#/fetchNandIntArray# (Goal 0024 D5 NAND):
+   * {@code (3, 2)} and {@code (4, 2)}. The resumable lowering
+   * lives in the Codegen-owned {@code NandFamily} handlers; the
+   * Spec emitters refuse. Not control effects.
+   */
+  private static void registerNandFamily() {
+    Map<String, Emitter> e = new NandFamily().emitters();
+    SPECS.put("fetchNandWordAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "fetchNandWordAddr#")));
+    SPECS.put("fetchNandIntArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "fetchNandIntArray#")));
   }
 
   /**

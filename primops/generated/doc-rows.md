@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 945. Implemented: 880. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
+Rows: 945. Implemented: 882. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -508,7 +508,7 @@ Rows: 945. Implemented: 880. CanFail: 172. can_fail_warning: 310. Target-defined
 | 499 | `fetchAddIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 500 | `fetchSubIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 501 | `fetchAndIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 502 | `fetchNandIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 502 | `fetchNandIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 503 | `fetchOrIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 504 | `fetchXorIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 505 | `plusAddr#` | `Addr#, Int#` | `Addr#` | N | — | NoEffect | N | Y | Addr# |
@@ -623,7 +623,7 @@ Rows: 945. Implemented: 880. CanFail: 172. can_fail_warning: 310. Target-defined
 | 614 | `fetchAddWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 615 | `fetchSubWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 616 | `fetchAndWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
-| 617 | `fetchNandWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 617 | `fetchNandWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 618 | `fetchOrWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 619 | `fetchXorWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 620 | `atomicReadWordAddr#` | `Addr#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |

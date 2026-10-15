@@ -2199,6 +2199,7 @@ final class Codegen {
         new KeepAliveFamily(),
         new MutVarFamily(),
         new MVarFamily(),
+        new NandFamily(),
         new SizedFamily(),
         new StmFamily(),
         new SparkFamily(),

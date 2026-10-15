@@ -601,6 +601,72 @@ def generate_wait_coverage(outdir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Coverage-nand: fetchNand tail / non-tail docs (coverage-only).
+# ---------------------------------------------------------------------------
+
+def generate_nand_coverage(outdir: Path) -> list[str]:
+    """Write the four NAND coverage docs (tail + non-tail each) under outdir.
+
+    Coverage-only: consumed solely by test_sg37_handler_coverage. Both
+    golden corpora (fixtures, generated) are untouched, so the golden
+    pins stay byte-exact. Unlike delay#/wait#, the NAND ops return one
+    word/int lane, so the non-tail doc binds the result (PR-3: one
+    binder matches one result slot) and returns it (identity rhs).
+    Arg/rep shapes mirror the D5 contract: addr (3,2) over
+    (addr, word, void#), array (4,2) over (unlifted, int, int,
+    void#); result_reps carry only the physical lane (VOID elided
+    per the normalized Reader form).
+    """
+    root = Path(__file__).resolve().parents[2]
+    skeleton = _coverage_skeleton(root)
+    solo_con = next(c for c in skeleton["constructors"] if c["id"]["name"] == "MkSolo#")
+    solo_ty = next(t for t in skeleton["tycons"] if t["id"]["name"] == "Solo#")
+    names: list[str] = []
+    specs = (("fetchNandWordAddr#", "NandAddr", [("base", "addr"), ("operand", "word")],
+              ["base", "operand", None], "word"),
+             ("fetchNandIntArray#", "NandArray",
+              [("arr", "unlifted"), ("idx", "int"), ("operand", "int")],
+              ["arr", "idx", "operand", None], "int"))
+    for opname, tag, entry_args, op_args, res in specs:
+        # V3.4: binder ordinals are per-name pre-order from 0 (each
+        # distinct name starts at 0); uses match their binder.
+        ords = {n: 0 for n, _r in entry_args}
+        mod = f"S2b{tag}T"
+        d = _gen_base_doc(mod, skeleton)
+        op = _gen_op(opname, op_args, ords, [res])
+        d["bindings"] = [_gen_entry(mod, entry_args, op, [res])]
+        for i, arg in enumerate(
+                d["bindings"][0]["binds"][0]["rhs"]["args"]):
+            arg["id"]["ord"] = 0
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+        mod = f"S2b{tag}NT"
+        d = _gen_base_doc(mod, skeleton)
+        d["constructors"] = [dict(solo_con)]
+        d["tycons"] = [dict(solo_ty)]
+        op = _gen_op(opname, op_args, ords, [res])
+        wident = {"entity": "binding", "name": "w", "ns": "v", "ord": 0}
+        body = {"alt_type": {"arity": 1, "t": "multi"},
+                "alts": [{"binders": [{"id": wident, "reps": [res]}],
+                          "con": {"c": "data",
+                                  "con": {"entity": "constructor",
+                                          "module": "GHC.Internal.Types",
+                                          "name": "MkSolo#", "ns": "d",
+                                          "unit": "ghc-internal"}},
+                          "rhs": {"e": "app", "fun": wident, "args": []}}],
+                "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                                  "ord": 0},
+                           "reps": []},
+                "e": "case", "scrut": op}
+        d["bindings"] = [_gen_entry(mod, entry_args, body, [res])]
+        for arg in d["bindings"][0]["binds"][0]["rhs"]["args"]:
+            arg["id"]["ord"] = 0
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    return sorted(names)
+
+
+# ---------------------------------------------------------------------------
 # Coverage-concurrency: yield# tail / non-tail docs (coverage-only, never golden).
 # ---------------------------------------------------------------------------
 
@@ -1197,7 +1263,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # spec/baseline gate, + two Goal-0024 WAIT names
         # (waitRead#/waitWrite#, Codegen-owned blocking handlers
         # into the FdWaitOps poll service, delay# precedent) via
-        # FdWaitCheck + FdWaitHaskellCheck + fixtures + spec gate.
+        # FdWaitCheck + FdWaitHaskellCheck + fixtures + spec gate,
+        # + two Goal-0024 D5 NAND names (fetchNandWordAddr#/
+        # fetchNandIntArray#, handler-owned non-parking resumable
+        # SC RMW into NandResume 3W/1R frames) via NandResumeCheck
+        # + NandEmitCheck + fixtures + spec gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1384,6 +1454,7 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"fork#", "forkOn#"}
                          | {"par#", "spark#", "getSpark#", "numSparks#"}
                          | {"waitRead#", "waitWrite#"}
+                         | {"fetchNandWordAddr#", "fetchNandIntArray#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
@@ -1793,6 +1864,10 @@ class SpecGenS2bTests(unittest.TestCase):
             generate_wait_coverage(both),
             ["S2bWaitReadNT.jstg.json", "S2bWaitReadT.jstg.json",
              "S2bWaitWriteNT.jstg.json", "S2bWaitWriteT.jstg.json"])
+        self.assertEqual(
+            generate_nand_coverage(both),
+            ["S2bNandAddrNT.jstg.json", "S2bNandAddrT.jstg.json",
+             "S2bNandArrayNT.jstg.json", "S2bNandArrayT.jstg.json"])
         out = run_probe(self.cov_classes, "compile", str(both))
         hits = parse_hits(out)
         self.assertTrue(hits, "no handler hits observed")

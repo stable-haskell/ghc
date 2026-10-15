@@ -141,6 +141,8 @@ fetchAddIntArray#	4	2
 fetchAddWordAddr#	3	2
 fetchAndIntArray#	4	2
 fetchAndWordAddr#	3	2
+fetchNandIntArray#	4	2
+fetchNandWordAddr#	3	2
 fetchOrIntArray#	4	2
 fetchOrWordAddr#	3	2
 fetchSubIntArray#	4	2

@@ -14,12 +14,10 @@ import unittest
 UNIMPLEMENTED = [
     "casInt8Array#",
     "casInt16Array#",
-    "fetchNandIntArray#",
     "atomicExchangeAddrAddr#",
     "atomicCasAddrAddr#",
     "atomicCasWord8Addr#",
     "atomicCasWord16Addr#",
-    "fetchNandWordAddr#",
     "newPromptTag#",
     "prompt#",
     "control0#",
@@ -82,7 +80,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 65)
+        self.assertEqual(len(UNIMPLEMENTED), 63)
 
     def test_unimplemented_casInt8Array_(self) -> None:
         self.fail(
@@ -93,12 +91,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_casInt16Array_(self) -> None:
         self.fail(
             'primop casInt16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchNandIntArray_(self) -> None:
-        self.fail(
-            'primop fetchNandIntArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -123,12 +115,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_atomicCasWord16Addr_(self) -> None:
         self.fail(
             'primop atomicCasWord16Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_fetchNandWordAddr_(self) -> None:
-        self.fail(
-            'primop fetchNandWordAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

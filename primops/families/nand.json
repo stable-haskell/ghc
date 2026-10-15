@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "FetchNandAddrOp_Word": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "FetchNandByteArrayOp_Int": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "nand",
+  "java_class": "NandFamily",
+  "schema_version": 1
+}

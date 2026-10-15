@@ -16,12 +16,10 @@ public final class RefusingPrimopRts {
     Set<String> s = new LinkedHashSet<>();
     s.add("casInt8Array#");
     s.add("casInt16Array#");
-    s.add("fetchNandIntArray#");
     s.add("atomicExchangeAddrAddr#");
     s.add("atomicCasAddrAddr#");
     s.add("atomicCasWord8Addr#");
     s.add("atomicCasWord16Addr#");
-    s.add("fetchNandWordAddr#");
     s.add("newPromptTag#");
     s.add("prompt#");
     s.add("control0#");
