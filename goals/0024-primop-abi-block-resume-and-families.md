@@ -4236,3 +4236,12 @@ fatal belch (<0, >=1024): poll(2) has no FD_SETSIZE limit,
 and hanging/killing the JVM for a bad fd is never
 acceptable; Hello never exercises those regions. EOF-ready
 matches native exactly.
+SCOPE NOTE (ADR 0024, INTDIV capture route): AArch64 accepts
+W128 / rejects W256-W512 unconditionally (even -fllvm), so the
+24-kind module can never traverse the normal route here. The
+exact frozen conservative-jstg-only candidate (ebd31c5c) is
+adopted for ONE isolated O1 no-link/no-homeTH INTDIV 2-module
+capture (docs/names/shapes/hashes/selectedEntry ABI); full48
+stands, no 128-partition. Normal route/transparency tests
+unchanged; per-lane JVM-vs-scalar differential still owed
+(Main VecIntegral48). LLVM unnecessary for this capture.
