@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "killthread-haskell",
+  "families": ["concurrency"],
+  "title": "killThread#: compiled mixed-result continuation and delayed acknowledgement",
+  "status": "wired-unproven",
+  "evidence": "Standalone compiled-entry JVM differential already matched the retained 14-row native corpus at O0 and O1. This case records the persistent native/frontend/JVM recipe; case-level regression qualification is still unproven.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-killthread-haskell",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": ["-threaded"],
+      "main": "NativeMain.hs",
+      "sources": [
+        "{fixtures}/kill-thread-haskell/KillThreadEntry.hs",
+        "{fixtures}/kill-thread-haskell/NativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "KillThreadBuildEntry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/kill-thread-haskell/KillThreadEntry.hs",
+        "{fixtures}/kill-thread-haskell/KillThreadBuildEntry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "KillThreadBuildEntry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/kill-thread-haskell/KillThreadEntry.hs",
+        "{fixtures}/kill-thread-haskell/KillThreadBuildEntry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.KillThreadHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-killthread-haskell",
+      "undef": null
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.KillThreadHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-killthread-haskell",
+      "undef": null
+    }
+  ]
+}
