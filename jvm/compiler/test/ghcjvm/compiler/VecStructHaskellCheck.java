@@ -47,10 +47,35 @@ import java.util.jar.JarFile;
  * covers the 248 entry rows. STRUCT only: no OffAddr primop handling here and
  * no regcase edits.
  *
+ * <p>Input modes: each O level must supply its FULL module closure in one
+ * program, because {@code VecStructEntry} imports {@code VecStructSlice}
+ * and {@link Main#compile} reads only the supplied documents: a lone
+ * Entry document per level can never link (the Slice closure would be
+ * missing), so single-document-per-level specs are accepted only as the
+ * degenerate case and fail honestly at link when incomplete. Each level
+ * spec is one of:
+ *
+ * <ul>
+ *   <li>a JSTG document file (degenerate single-document level);</li>
+ *   <li>a directory, expanded to its top-level {@code *.jstg.json} files
+ *   in sorted order (one level per directory: mixing levels refuses with
+ *   the compiler's own duplicate-module diagnostic);</li>
+ *   <li>a {@code @list} response file naming one document per line
+ *   (blank lines and {@code #} comments skipped, relative paths resolve
+ *   against the working directory).</li>
+ * </ul>
+ *
+ * <p>All documents of one level compile together in a single {@link
+ * Main#compile} call, exactly like {@code VecIntDivSelectCheck --jstg};
+ * nothing is merged across levels and no closure is synthesized. The
+ * {@code program.jar} mode links a complete febuild program jar instead.
+ *
  * <p>Run: {@code timeout 300 java -Xmx1g -cp <rts>:<compiler>:<compiler-test>
- * ghcjvm.compiler.VecStructHaskellCheck --haskell O0.jstg.json O1.jstg.json
- * native.out} or {@code ... --haskell program.jar native.out} (byte-exact
- * stdout for the reg_suite haskell-diff leg).
+ * ghcjvm.compiler.VecStructHaskellCheck --haskell O0/ O1/ native.out} (or
+ * {@code --haskell O0.jstg.json O1.jstg.json native.out}, or {@code
+ * --haskell @o0.list @o1.list native.out}) or {@code ... --haskell
+ * program.jar native.out} (byte-exact stdout for the reg_suite
+ * haskell-diff leg).
  */
 public final class VecStructHaskellCheck {
   private VecStructHaskellCheck() {}
@@ -76,13 +101,74 @@ public final class VecStructHaskellCheck {
     }
   }
 
-  private static Map<String, byte[]> compile(Path document) throws Exception {
+  /**
+   * Resolves one O-level spec to its document list: a {@code @list}
+   * response file, a directory of {@code *.jstg.json}, or a single
+   * document. Every malformed spec fails loudly; nothing is skipped.
+   */
+  private static List<Path> resolveLevel(String spec, String level) throws Exception {
+    if (spec.startsWith("@")) {
+      Path list = Path.of(spec.substring(1));
+      if (!Files.isRegularFile(list)) {
+        throw new AssertionError(
+            "FAIL " + level + ": document list " + spec + " is not a file");
+      }
+      List<Path> docs = new ArrayList<>();
+      List<String> lines = Files.readAllLines(list);
+      for (int n = 0; n < lines.size(); n++) {
+        String line = lines.get(n).trim();
+        if (line.isEmpty() || line.startsWith("#")) {
+          continue;
+        }
+        Path doc = Path.of(line);
+        if (!Files.isRegularFile(doc)) {
+          throw new AssertionError("FAIL " + level + ": list " + list.getFileName()
+              + " line " + (n + 1) + " is not a file: " + line);
+        }
+        docs.add(doc);
+      }
+      if (docs.isEmpty()) {
+        throw new AssertionError(
+            "FAIL " + level + ": document list " + spec + " names no documents");
+      }
+      return List.copyOf(docs);
+    }
+    Path path = Path.of(spec);
+    if (Files.isDirectory(path)) {
+      List<Path> docs = new ArrayList<>();
+      try (var entries = Files.list(path)) {
+        entries
+            .filter(p -> Files.isRegularFile(p)
+                && p.getFileName().toString().endsWith(".jstg.json"))
+            .sorted()
+            .forEachOrdered(docs::add);
+      }
+      if (docs.isEmpty()) {
+        throw new AssertionError(
+            "FAIL " + level + ": directory " + spec + " holds no *.jstg.json documents");
+      }
+      return List.copyOf(docs);
+    }
+    if (!Files.isRegularFile(path)) {
+      throw new AssertionError(
+          "FAIL " + level + ": " + spec + " is not a JSTG document, directory, or @list");
+    }
+    return List.of(path);
+  }
+
+  private static Map<String, byte[]> compile(List<Path> documents, String tag) throws Exception {
     try {
-      return Main.compile(List.of(document));
+      return Main.compile(documents);
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
-      throw new AssertionError("FAIL " + document.getFileName()
-          + ": vecstruct entry refused at compile;"
-          + " STRUCT Spec/family/Codegen registration missing: " + e.getMessage(), e);
+      List<String> names = new ArrayList<>();
+      for (Path document : documents) {
+        names.add(document.getFileName().toString());
+      }
+      throw new AssertionError("FAIL " + tag + ": vecstruct level refused at compile ("
+          + documents.size() + " document(s): " + String.join(", ", names) + "): "
+          + e.getMessage()
+          + " [STRUCT programs additionally require the shared-wiring"
+          + " Spec/family/Codegen registration]", e);
     }
   }
 
@@ -92,8 +178,9 @@ public final class VecStructHaskellCheck {
           List.of("int"), List.of("int"));
     } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
       throw new AssertionError("FAIL " + origin
-          + ": vecstruct entry refused at link;"
-          + " STRUCT Spec/family/Codegen registration missing: " + e.getMessage(), e);
+          + ": vecstruct entry refused at link: " + e.getMessage()
+          + " [STRUCT programs additionally require the shared-wiring"
+          + " Spec/family/Codegen registration]", e);
     }
   }
 
@@ -179,12 +266,15 @@ public final class VecStructHaskellCheck {
     }
     if (args.length != 4 || !args[0].equals("--haskell")) {
       throw new IllegalArgumentException("usage: VecStructHaskellCheck "
-          + "--haskell O0.jstg.json O1.jstg.json native.out | --haskell program.jar native.out");
+          + "--haskell O0 O1 native.out | --haskell program.jar native.out"
+          + " (each O level is one JSTG document, a directory of *.jstg.json,"
+          + " or a @list response file)");
     }
     Path nativeOutput = Path.of(args[3]);
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      String tag = document.getFileName().toString();
-      sweep(link(compile(document), tag), tag, nativeOutput);
+    String[] levels = {"O0", "O1"};
+    for (int i = 0; i < 2; i++) {
+      String spec = args[1 + i];
+      sweep(link(compile(resolveLevel(spec, levels[i]), spec), spec), spec, nativeOutput);
     }
     System.out.println("vecstruct-haskell PASS 248x2");
   }
