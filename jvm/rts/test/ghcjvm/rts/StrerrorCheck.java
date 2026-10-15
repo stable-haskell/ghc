@@ -426,6 +426,20 @@ public final class StrerrorCheck {
         }
         check("lane.death-inflight-always-live",
             deathFlightPark == RootSnapshot.ParkClass.ALWAYS_LIVE, deathFlightDetail);
+        // Late async cancel through the async path: LOST, waiter kept,
+        // snapshot still live — the fiber must not strand BLOCKED.
+        CancelResult deathLate = f.clearBlockForAsync();
+        check("lane.death-late-cancel-lost", deathLate == CancelResult.LOST,
+            String.valueOf(deathLate));
+        String deathLateDetail = "";
+        RootSnapshot.ParkClass deathLatePark = null;
+        try {
+          deathLatePark = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+        } catch (RootSnapshot.SnapshotFailedException e) {
+          deathLateDetail = String.valueOf(e.getMessage());
+        }
+        check("lane.death-late-cancel-keeps-root",
+            deathLatePark == RootSnapshot.ParkClass.ALWAYS_LIVE, deathLateDetail);
         s.caps.get(0).drainInbox();
         check("lane.death-wakes-ready", f.state == FiberState.READY
             && f.blockedOn == null && f.waitToken == null, "state=" + f.state);
@@ -561,6 +575,20 @@ public final class StrerrorCheck {
       synchronized (RtsLock.LOCK) {
         lane.waiters.getFirst().settled = true;
       }
+      // Late async cancel through the async path: LOST, waiter kept,
+      // snapshot still live — the fiber must not strand BLOCKED.
+      CancelResult lateCancel = f.clearBlockForAsync();
+      check("snap.late-cancel-lost", lateCancel == CancelResult.LOST,
+          String.valueOf(lateCancel));
+      String lateDetail = "";
+      RootSnapshot.ParkClass latePark = null;
+      try {
+        latePark = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        lateDetail = String.valueOf(e.getMessage());
+      }
+      check("snap.late-cancel-keeps-root",
+          latePark == RootSnapshot.ParkClass.ALWAYS_LIVE, lateDetail);
       Fiber g = s.newFiber(0);
       g.next = ContinueResume.frame();
       synchronized (RtsLock.LOCK) {

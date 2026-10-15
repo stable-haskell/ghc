@@ -412,30 +412,39 @@ public final class StrerrorOps {
     }
 
     /**
-     * Deferred cancel with owner unlink: a live linked waiter is never
-     * unlinked (the native call cannot be recalled), so it reports
-     * {@link CancelResult#NOT_INTERRUPTIBLE} and the delivery retries
-     * after completion. A settled waiter (completion/fault posted,
-     * owner has not applied the wake yet) is removed here — this is
-     * the owner unlink — and reports {@link CancelResult#LOST}, so
-     * the handed value delivers first. A fiber with no linked waiter
-     * already completed and likewise reports {@link CancelResult#LOST}.
+     * Deferred cancel, strictly nonmutating: a live linked waiter is
+     * never unlinked (the native call cannot be recalled), so it
+     * reports {@link CancelResult#NOT_INTERRUPTIBLE} and the delivery
+     * retries after completion. A settled waiter (completion/fault
+     * posted, owner has not applied the wake yet) is KEPT and
+     * reports {@link CancelResult#LOST}, so the handed value
+     * delivers first: this method is also reached through {@link
+     * Fiber#clearBlockForAsync} before owner wake application, and a
+     * late async cancel must not strand the fiber BLOCKED with its
+     * token but no request. Exact-token unlink happens only in {@link
+     * #afterWake}. A fiber with no linked waiter already completed
+     * and likewise reports {@link CancelResult#LOST}.
      */
     @Override
     public CancelResult cancel(Fiber fiber, Object token) {
       synchronized (RtsLock.LOCK) {
-        for (var it = waiters.iterator(); it.hasNext(); ) {
-          Waiter w = it.next();
+        for (Waiter w : waiters) {
           if (w.fiber == fiber && w.edge == token) {
-            if (w.settled) {
-              it.remove();
-              return CancelResult.LOST;
-            }
-            return CancelResult.NOT_INTERRUPTIBLE;
+            return w.settled ? CancelResult.LOST : CancelResult.NOT_INTERRUPTIBLE;
           }
         }
         return CancelResult.LOST;
       }
+    }
+
+    /**
+     * Owner wake-application unlink: removes the exact {@code (fiber,
+     * token)} waiter after the owner transitions the fiber. The only
+     * mutating unlink on the scheduler path.
+     */
+    @Override
+    public void afterWake(Fiber fiber, Object token) {
+      waiters.removeIf(w -> w.fiber == fiber && w.edge == token);
     }
 
     /**
@@ -515,7 +524,7 @@ public final class StrerrorOps {
      * Foreign completion: write the INT32 answer to {@code w[0]} under
      * the lock, settle the waiter, and post with the link-time token.
      * The settled waiter stays until the owner unlinks it in {@link
-     * #cancel} at wake-apply time, so the completion-in-flight
+     * #afterWake} at wake-apply time, so the completion-in-flight
      * interval keeps its typed request. Owner applyWake clears
      * blockedOn. Package-visible for the deterministic settle test.
      */
@@ -634,7 +643,7 @@ public final class StrerrorOps {
    * Guard: RtsLock. Package-visible for test assertions. {@code
    * settled} marks a completed/faulted request whose handoff is
    * posted but not yet applied by the owner; the owner unlinks it in
-   * {@link StrerrorLane#cancel} at wake-apply time.
+   * {@link StrerrorLane#afterWake} at wake-apply time.
    */
   static final class Waiter {
     final StrerrorTask task;

@@ -571,6 +571,9 @@ public final class Scheduler implements Waker {
       fiber.waitToken = null;
       fiber.state = FiberState.READY;
       enqueueLocked(fiber);
+      if (blocker instanceof Blocker b2) {
+        b2.afterWake(fiber, token);
+      }
       trace.add(kind + " " + fiber.id);
     }
   }

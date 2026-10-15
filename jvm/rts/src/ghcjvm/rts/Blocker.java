@@ -32,4 +32,17 @@ public interface Blocker {
    *     {@link WaitEdge} object identity
    */
   CancelResult cancel(Fiber fiber, Object token);
+
+  /**
+   * Owner wake-application unlink hook, called under the guard after
+   * the fiber transitions to READY with its token cleared. Lanes
+   * whose {@link #cancel} is nonmutating (a settled request must
+   * survive a late async cancel until the owner applies the wake)
+   * remove the exact {@code (fiber, token)} waiter here. Default
+   * no-op: lanes that unlink in {@link #cancel} keep that behavior.
+   *
+   * @param fiber the woken waiter
+   * @param token the applied wake token, identity-matched
+   */
+  default void afterWake(Fiber fiber, Object token) {}
 }

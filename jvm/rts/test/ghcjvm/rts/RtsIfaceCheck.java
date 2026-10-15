@@ -33,7 +33,8 @@ public final class RtsIfaceCheck {
    * return type {@code Object}→{@code WaitEdge} must turn the pin red (F7D-4).
    */
   static final String IFACE_INVENTORY_PIN =
-      "Blocker.cancel(ghcjvm.rts.Fiber,java.lang.Object)=ghcjvm.rts.CancelResult;"
+      "Blocker.afterWake(ghcjvm.rts.Fiber,java.lang.Object)=void;"
+          + "Blocker.cancel(ghcjvm.rts.Fiber,java.lang.Object)=ghcjvm.rts.CancelResult;"
           + "Blocker.interruptibility()=ghcjvm.rts.Interruptibility;"
           + "Blocker.link(ghcjvm.rts.Fiber,ghcjvm.rts.WaitEdge)=void;"
           + "CancelResult.values=[REMOVED, LOST, NOT_INTERRUPTIBLE];"
