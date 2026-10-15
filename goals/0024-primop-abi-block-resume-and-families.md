@@ -4245,3 +4245,12 @@ capture (docs/names/shapes/hashes/selectedEntry ABI); full48
 stands, no 128-partition. Normal route/transparency tests
 unchanged; per-lane JVM-vs-scalar differential still owed
 (Main VecIntegral48). LLVM unnecessary for this capture.
+INTDIV CAPTURE PASS (ADR 0024): FEebd31c5c --jstg-only -O1
+-no-link 2 modules 0.667s/171.8MiB; validator PASS 2 docs;
+48 names/24 shapes/worker reps/import hashes/selectedEntry
+ABI checked. EdgeVector e2c2f1dc.../737013B, Select
+5fb3ce86.../150831B, receipt 484f8392.... No JVM/native
+transparency claim. VecIntegral48 integration + SelectCheck
+sweep queued behind Hello fd-wait (first critical path).
+ADR ERRATUM: LLVM21 output 0jq... IS realized (exact-lock
+eval + binary hashes); packaging missing-data unqualified.

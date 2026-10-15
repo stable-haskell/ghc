@@ -73,12 +73,20 @@ signed MIN/-1 target-defined policy preserved; zero-divisor
 refusal stays a separate INTDIV-EDGE-001 concern).
 
 DECISION: LLVM is unnecessary for this capture. The
-`llvmPackages_21.llvm` devShell line stays as available,
-unrealized tooling (no lock change); the permanent
-`native-ghc` packaging fix (install the 2 source data files;
+`llvmPackages_21.llvm` devShell line stays as available
+tooling (no lock change); the permanent `native-ghc`
+packaging fix (install the 2 source data files;
 `nix/native-ghc.nix:165-184` currently copies only
 `_build/dist/lib`) is follow-up work off the Hello critical
 path.
+
+CORRECTION (2026-10-15, same-day erratum, decision
+unchanged): the LLVM21 output (`0jqhv6...`, `llvm-21.1.8`)
+IS realized — Root verified it by exact-lock eval plus
+`llc`/`opt`/`llvm-as` binary hashes. An earlier draft of
+this record called it "unrealized tooling"; that clause is
+superseded by this paragraph. The `native-ghc` packaging
+missing-data issue itself remains unqualified.
 
 ## Rejected alternative
 
