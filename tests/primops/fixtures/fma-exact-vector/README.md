@@ -155,3 +155,85 @@ above, plus the explicit default -1. Assert both NaN flags and bits, retaining
 every shape/variant/baseRow/lane/obs identity; do not replace exact observations
 with a weighted aggregate. Preserve independent native outputs, failures and
 protected expectations. No source/compiler/FE/JVM result is recorded yet.
+
+## Prepared compiled-entry consumer
+
+Two test-only Java sources now prepare the actual execution leg:
+`jvm/compiler/test/ghcjvm/compiler/FmaExactHaskellCheck.java` and
+`jvm/compiler/test/ghcjvm/rts/FmaExactHaskellBridge.java`. They have not been
+typechecked or executed. The existing compiler-test classpath must supply the
+compiler, RTS and ASM dependencies; Main owns build/reg-suite wiring. Under the
+existing bounded JDK 25 driver, the only supported argument forms are:
+
+```
+ghcjvm.compiler.FmaExactHaskellCheck --jstg FmaExactVector.jstg.json [HOME.jstg.json ...] NATIVE-SCALAR385.out
+ghcjvm.compiler.FmaExactHaskellCheck --haskell PROGRAM.jar NATIVE-SCALAR385.out
+```
+
+`--jstg` calls current `Main.compile` with every supplied home document together.
+`--haskell` loads the program JAR entries. Both use the ordinary Linker to resolve
+`FmaExactVector.entry` with formal arity 1 and `[int] -> [int]`. Missing,
+inconsistent or refused document/link closure is a failure; no placeholder
+document, ambient Haskell module or model function supplies the entry.
+Unknown modes/options and incomplete argument forms fail. File arguments that
+start with a dash must be spelled with an explicit path such as `./-file`.
+
+The last argument is always the **independent native scalar 385-row output**,
+not an expanded vector expectation file. The consumer validates the complete
+oracle before compiling or executing a target: at most 16 KiB, ASCII, exactly
+385 LF-terminated rows, indices 0..384 in order, one space between canonical
+signed-64 decimal columns, Float-bit rows 0..95 in unsigned Word32 range,
+classification rows 192..383 equal to 0 or 1, matching bits/classification and
+the fixed canonical NaN words, and default row 384 equal to -1. No NaN payload
+normalization or other repair is applied to an oracle or observed target value.
+
+The Java consumer independently freezes shape offsets `0,768,2304,5376,5760,6528`
+and lane counts `4,8,16,2,4,8`. It decodes every vector selector using this
+README's formula and compares the actual returned long with the corresponding
+scalar row. It does not execute or trust target `scalarSelector`. Selector 8064
+is compared with scalar default row 384 (-1). A mismatch names the shape,
+variant, base row, lane, observation and scalar index. Only a matched actual
+value is emitted as `n value`, once per selector, with no PASS trailer or sum.
+Successful complete stdout would contain exactly 8065 LF-terminated rows;
+partial stdout accompanying a failed run is not a passing result.
+
+Each bridge call creates a fresh single-capability Scheduler and fresh root
+with checking enabled, fuel 100000 and explicit-stack limit 1000. The startup
+lifted-result stop frame is replaced with a real one-word/zero-reference result
+frame. That frame captures the returned `w[0]` once and pops itself through the
+ordinary Dispatcher return protocol. A bare DONE without this receipt cannot
+produce a value. The bridge accepts ordinary scheduler YIELD/resume, bounded
+by 500 dispatches per selector, and fails on blocking, fault, raise, idle/no
+result, leftover stack or exhausted dispatch budget. Every call unbinds its
+carrier and shuts down its owner on success or failure; cleanup failures retain
+the original failure. No scheduler, register bank or stack is reused between
+selectors. External wall/CPU/RSS/output caps still belong to the existing driver.
+
+## Independent expected-output expansion before target execution
+
+Main must retain the native O0/O1 385-row captures independently, validate their
+agreement under the declared scalar profile, and bind their hashes. Main then
+creates and hashes the expanded 8065-row expected output **before** the target
+run, in separate evidence or reg-suite wiring. No old oracle or golden changes
+are part of these sources. The independent expansion is this fixed enumeration:
+
+```
+for each (width,L,offset) in [(0,4,0),(0,8,768),(0,16,2304),
+                            (1,2,5376),(1,4,5760),(1,8,6528)]:
+    for variant in 0..3, baseRow in 0..23, lane in 0..L-1, obs in 0..1:
+        n = offset + 2*((24*variant + baseRow)*L + lane) + obs
+        scalar = 192*obs + 96*width + 24*variant + ((baseRow+lane) mod 24)
+        emit n + " " + signed_decimal(native385[scalar]) + LF
+emit "8064 -1" + LF
+```
+
+The native input is immutable during this expansion. Never obtain expected
+values or lookup indices from the target's entry, scalarSelector, JVM FMA
+helper, observed stdout, checksum or a post-failure normalizer. Future
+`haskell-diff` wiring must compare target stdout with this independently
+expanded file; feeding the scalar 385-row file directly to that byte comparison
+would have the wrong format. The consumer itself still takes the native385
+file and performs its own exact per-selector comparison. Producer-route
+adoption, actual captured site/ABI evidence, Java typechecking and real JVM
+agreement remain pending; source-only synthetic parser/map checks do not
+qualify those outcomes.
