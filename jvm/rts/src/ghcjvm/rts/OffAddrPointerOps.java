@@ -7,11 +7,12 @@ package ghcjvm.rts;
  * {@code indexWord8OffAddrAsAddr#}, {@code readWord8OffAddrAsAddr#}, {@code
  * writeWord8OffAddrAsAddr#}).
  *
- * <p>This class adds no cell kinds, no table storage, and no ordering change:
- * every load goes through {@link Addr#readAddrOff(long)} (volatile acquire
- * before the raw load, zero rule, registered-bits equality), and every store
- * goes through the existing {@code Addr.writeInt64Off}/{@code
- * writeInt64OffAt} raw-word primitives. There is deliberately no
+ * <p>This class adds no cell kinds or table storage: every load goes through
+ * {@link Addr#readAddrOff(long)} (volatile acquire before the raw load, zero
+ * rule, registered-bits equality), and typed stores delegate to
+ * {@link NativePointerStoreOps}, which updates the source owner's existing
+ * immutable F-A2 table alongside the raw word. Raw word stores and copies do
+ * not create pointer ownership. There is deliberately no
  * byte-offset load implementation here: duplicating the acquire/zero/stale
  * guards would fork the frozen F-A2 discipline. Instead the Word8As views
  * delegate to the element discipline exactly when the byte offset names an
@@ -34,16 +35,16 @@ package ghcjvm.rts;
  *   path.</li>
  * </ul>
  *
- * <p>Writes store the value's machine word ({@link Addr#wordBits}:
- * absolute address for native values, identity token for pure values) as a
- * raw 64-bit word. A later F-A2 load of that cell succeeds only when the
- * trusted producer registered the identical cell and target; otherwise it
- * stale-refuses honestly ({@code unregistered pointer cell} or {@code
- * stale or unregistered pointer word}). Writing {@code nullAddr#} stores
- * zero, which the zero rule maps back to null. Static-literal and
- * closed-owner values refuse inside {@code wordBits}; pure/static/closed
- * bases and span/overflow failures refuse inside the delegated primitives
- * with their existing messages.
+ * <p>A typed native-target store writes its checked absolute address and
+ * publishes the matching source-cell owner/offset/expected-bits record after
+ * the bytes. It replaces overlapping records and preserves unrelated records
+ * verbatim. PURE values retain their raw token representation but do not
+ * register ownership; {@code nullAddr#} stores zero and clears overlapping
+ * ownership so the load zero rule returns null. STATIC values refuse. Each
+ * store validates the complete destination, target, read-only state, and
+ * lifted-cell disjointness before changing bytes. Same-source typed stores
+ * serialize with one another. Unsynchronized native mutation and close races
+ * remain unqualified; raw word stores/copies remain raw and never register.
  */
 public final class OffAddrPointerOps {
   private OffAddrPointerOps() {}
@@ -82,7 +83,7 @@ public final class OffAddrPointerOps {
       throw new IllegalStateException(
           "REFUSED: writeAddrOffAddr# with null value Addr");
     }
-    base.writeInt64Off(index, value.wordBits());
+    NativePointerStoreOps.writeAddrOff(base, index, value);
   }
 
   /**
@@ -98,6 +99,6 @@ public final class OffAddrPointerOps {
       throw new IllegalStateException(
           "REFUSED: writeWord8OffAddrAsAddr# with null value Addr");
     }
-    base.writeInt64OffAt(byteOffset, value.wordBits());
+    NativePointerStoreOps.writeAddrOffAt(base, byteOffset, value);
   }
 }

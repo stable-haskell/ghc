@@ -152,20 +152,25 @@ public final class OffAddrPointerCheck {
   }
 
   /**
-   * Guest-written words are not trusted: nonzero words without a
-   * registration refuse, while a stored zero still maps to null.
+   * Typed NATIVE stores register their cell (Goal 0024 amendment
+   * 0bd916c6): the stored owner/offset loads back. Raw nonzero words
+   * without a registration still refuse, as do PURE words, while a
+   * stored zero still maps to null.
    */
   private static void writeThenReadHonesty() {
     try (NativeSegment seg = new NativeSegment(32);
         NativeSegment target = new NativeSegment(16)) {
       Addr base = seg.addr(0);
-      // No table installed anywhere on this source.
+      // Typed NATIVE store with no prior table: registers cell 0.
       OffAddrPointerOps.writeAddrOff(base, 0, target.addr(0));
-      expectMsg("elem-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> base.readAddrOff(0));
+      Addr gotElem = base.readAddrOff(0);
+      check("elem-written-registered",
+          gotElem.profile == Addr.Profile.NATIVE && gotElem.owner == target
+              && gotElem.token == 0);
       OffAddrPointerOps.writeAddrOffAt(base, 8, target.addr(4));
-      expectMsg("at-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> OffAddrPointerOps.readAddrOffAt(base, 8));
+      Addr gotAt = OffAddrPointerOps.readAddrOffAt(base, 8);
+      check("at-written-registered",
+          gotAt.profile == Addr.Profile.NATIVE && gotAt.owner == target && gotAt.token == 4);
       OffAddrPointerOps.writeAddrOff(base, 2, Addr.pure(0x1234L));
       expectMsg("pure-written-unregistered", IllegalStateException.class,
           "unregistered pointer cell", () -> base.readAddrOff(2));
@@ -222,7 +227,11 @@ public final class OffAddrPointerCheck {
     }
   }
 
-  /** A guest write over a registered cell makes later loads stale-refuse. */
+  /**
+   * A RAW word overwrite of a registered cell makes later loads
+   * stale-refuse; a TYPED overwrite retargets the record instead (Goal
+   * 0024 amendment 0bd916c6), so the load follows the new owner.
+   */
   private static void staleRefusals() {
     try (NativeSegment seg = new NativeSegment(24);
         NativeSegment target = new NativeSegment(16);
@@ -234,15 +243,21 @@ public final class OffAddrPointerCheck {
           8L, new Addr.PointerTarget(target, 4)));
       Addr base = seg.addr(0);
       check("stale-setup", base.readAddrOff(0).token == 4);
-      // Overwrite cell 0 with a different target's word: registered cell,
-      // mismatched bits -> the stale-word message, not the unknown-cell one.
+      // Typed overwrite with a different target's word: the record is
+      // replaced (retarget), so the load succeeds on the new owner.
       OffAddrPointerOps.writeAddrOff(base, 0, other.addr(0));
-      expectMsg("stale-word-elem", IllegalStateException.class,
-          "stale or unregistered pointer word", () -> base.readAddrOff(0));
+      Addr retargetElem = base.readAddrOff(0);
+      check("stale-word-elem-retarget",
+          retargetElem.owner == other && retargetElem.token == 0);
       OffAddrPointerOps.writeAddrOffAt(base, 8, other.addr(0));
-      expectMsg("stale-word-at", IllegalStateException.class,
-          "stale or unregistered pointer word",
-          () -> OffAddrPointerOps.readAddrOffAt(base, 8));
+      Addr retargetAt = OffAddrPointerOps.readAddrOffAt(base, 8);
+      check("stale-word-at-retarget",
+          retargetAt.owner == other && retargetAt.token == 0);
+      // Raw overwrite of a registered cell keeps the stale-word message:
+      // registered cell, mismatched bits, not the unknown-cell one.
+      seg.setLong(0, target.baseAddress() + 12);
+      expectMsg("stale-word-elem-raw", IllegalStateException.class,
+          "stale or unregistered pointer word", () -> base.readAddrOff(0));
       // Unregistered cell (no entry at all) keeps its own message.
       seg.setLong(16, other.baseAddress());
       expectMsg("unknown-cell-elem", IllegalStateException.class,
@@ -365,9 +380,9 @@ public final class OffAddrPointerCheck {
     // Pure and static bases refuse on every helper path.
     expectMsg("pure-readAt", IllegalStateException.class, "wrong-profile",
         () -> OffAddrPointerOps.readAddrOffAt(Addr.pure(0), 0));
-    expectMsg("pure-writeElem", IllegalStateException.class, "wrong-profile",
+    expectMsg("pure-writeElem", IllegalStateException.class, "requires a NATIVE destination",
         () -> OffAddrPointerOps.writeAddrOff(Addr.pure(7), 0, Addr.nullAddr()));
-    expectMsg("pure-writeAt", IllegalStateException.class, "wrong-profile",
+    expectMsg("pure-writeAt", IllegalStateException.class, "requires a NATIVE destination",
         () -> OffAddrPointerOps.writeAddrOffAt(Addr.pure(7), 0, Addr.nullAddr()));
     Addr st = Addr.staticBytes(new byte[16]);
     expectMsg("static-readAt", IllegalStateException.class, "static Addr",
@@ -382,9 +397,9 @@ public final class OffAddrPointerCheck {
     cs.close();
     expectMsg("closed-readAt", IllegalStateException.class, "closed or missing",
         () -> OffAddrPointerOps.readAddrOffAt(closed, 0));
-    expectMsg("closed-writeElem", IllegalStateException.class, "closed or missing",
+    expectMsg("closed-writeElem", IllegalStateException.class, "on a closed source owner",
         () -> OffAddrPointerOps.writeAddrOff(closed, 0, Addr.nullAddr()));
-    expectMsg("closed-writeAt", IllegalStateException.class, "closed or missing",
+    expectMsg("closed-writeAt", IllegalStateException.class, "on a closed source owner",
         () -> OffAddrPointerOps.writeAddrOffAt(closed, 0, Addr.nullAddr()));
   }
 
@@ -393,9 +408,9 @@ public final class OffAddrPointerCheck {
     try (NativeSegment seg = new NativeSegment(16)) {
       Addr base = seg.addr(0);
       Addr staticValue = Addr.staticBytes(new byte[] {1, 2, 3});
-      expectMsg("static-value-elem", IllegalStateException.class, "static Addr",
+      expectMsg("static-value-elem", IllegalStateException.class, "STATIC target Addr",
           () -> OffAddrPointerOps.writeAddrOff(base, 0, staticValue));
-      expectMsg("static-value-at", IllegalStateException.class, "static Addr",
+      expectMsg("static-value-at", IllegalStateException.class, "STATIC target Addr",
           () -> OffAddrPointerOps.writeAddrOffAt(base, 0, staticValue));
       NativeSegment vt = new NativeSegment(8);
       Addr closedValue = vt.addr(0);
