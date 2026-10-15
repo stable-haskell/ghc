@@ -583,6 +583,8 @@ public final class RootSnapshot {
         case MessageWakeup wu -> liveFibers.add(requireFiber(wu.target(), "wakeup target", index));
         case MessageFdComplete fc ->
             liveFibers.add(requireFiber(fc.target(), "fdwait target", index));
+        case MessageFdReadyComplete fr ->
+            liveFibers.add(requireFiber(fr.target(), "fdready target", index));
         case MessageBlackHoleWake bh ->
             liveFibers.add(requireFiber(bh.target(), "black-hole target", index));
         case MessageShutdown sd ->

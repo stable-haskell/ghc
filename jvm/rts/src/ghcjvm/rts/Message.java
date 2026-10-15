@@ -24,6 +24,7 @@ public sealed interface Message
         MessageBlackHoleWake,
         MessageBlockedIndefinitely,
         MessageFdComplete,
+        MessageFdReadyComplete,
         MessageShutdown {
   /** Fiber the owner must apply this message to. */
   Fiber target();

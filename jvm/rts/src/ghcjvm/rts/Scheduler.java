@@ -536,6 +536,7 @@ public final class Scheduler implements Waker {
       case MessageThrowTo th -> applyThrowToMessage(th);
       case MessageBlockedIndefinitely bi -> applyBlockedIndefinitely(bi);
       case MessageFdComplete fc -> applyFdComplete(fc);
+      case MessageFdReadyComplete fr -> applyFdReadyComplete(fr);
       case MessageShutdown sh -> applyShutdownMessage(sh);
     }
   }
@@ -660,6 +661,53 @@ public final class Scheduler implements Waker {
       target.enqueueAsync(new AsyncReq(0L, msg.exception(), "blocked-indefinitely", null));
       enqueueLocked(target);
       trace.add("blocked-indef " + target.id);
+    }
+  }
+
+  /**
+   * Owner-side fdReady-safe tri-state completion (Goal 0024
+   * fdReady row). Same token discipline as {@link #applyFdComplete}
+   * (DONE refuses, non-BLOCKED no-ops, stale token is refused and
+   * counted). Delivers the C result into {@code w[0]} and records
+   * errno into the target's device cell on -1 only (timeout and
+   * ready leave errno untouched, exactly like C).
+   */
+  private void applyFdReadyComplete(MessageFdReadyComplete msg) {
+    Fiber target = msg.target();
+    Object token = msg.token();
+    synchronized (RtsLock.LOCK) {
+      if (target.state == FiberState.DONE) {
+        trace.add("fdready-refuse-done " + target.id);
+        return;
+      }
+      if (target.state != FiberState.BLOCKED) {
+        trace.add("fdready-noop " + target.id + " state=" + target.state);
+        return;
+      }
+      if (target.waitToken == null || target.waitToken != token) {
+        staleWakeRefused++;
+        trace.add("fdready-stale " + target.id);
+        return;
+      }
+      Object blocker = target.blockedOn;
+      if (blocker instanceof Blocker b) {
+        b.cancel(target, token);
+      }
+      if (token instanceof WaitEdge edge) {
+        edge.tryAwake();
+      }
+      target.blockedOn = null;
+      target.waitToken = null;
+      target.w[0] = msg.result();
+      if (msg.result() < 0) {
+        target.deviceErrno = msg.errno();
+      }
+      target.state = FiberState.READY;
+      enqueueLocked(target);
+      if (blocker instanceof Blocker b2) {
+        b2.afterWake(target, token);
+      }
+      trace.add("fdready-" + msg.result() + " " + target.id);
     }
   }
 
@@ -1250,7 +1298,7 @@ public final class Scheduler implements Waker {
    */
   public void shutdown() {
     stopped = true;
-    FdWaitOps.LANE.detach(this);
+    FdWaitOps.detach(this);
     if (timers != null) {
       timers.shutdown();
     }

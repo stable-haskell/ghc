@@ -371,7 +371,7 @@ public final class Main {
           (f.state == FiberState.BLOCKED
                   && (f.blockedOn instanceof StrerrorOps.StrerrorLane
                       || f.blockedOn instanceof FdWaitOps.FdWaitLane))
-              || (f.state != FiberState.DONE && FdWaitOps.LANE.hasPendingFor(s));
+              || (f.state != FiberState.DONE && FdWaitOps.hasPendingFor(s));
     }
     if (!waiting) {
       return false;
