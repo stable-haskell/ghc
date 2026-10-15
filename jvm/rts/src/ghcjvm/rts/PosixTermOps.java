@@ -122,6 +122,7 @@ public final class PosixTermOps {
     final int vmin;
     final int vtime;
     final int tcsanow;
+    final int bufsiz;
 
     Layout(
         String name,
@@ -142,7 +143,8 @@ public final class PosixTermOps {
         int echo,
         int vmin,
         int vtime,
-        int tcsanow) {
+        int tcsanow,
+        int bufsiz) {
       this.name = name;
       this.termiosSize = termiosSize;
       this.lflagOff = lflagOff;
@@ -162,17 +164,18 @@ public final class PosixTermOps {
       this.vmin = vmin;
       this.vtime = vtime;
       this.tcsanow = tcsanow;
+      this.bufsiz = bufsiz;
     }
   }
 
   private static final Layout DARWIN =
-      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3, 256, 8, 16, 17, 0);
+      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3, 256, 8, 16, 17, 0, 1024);
 
   private static final Layout LINUX_X86_64 =
-      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0);
+      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   private static final Layout LINUX_AARCH64 =
-      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0);
+      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   /**
    * The pinned layout for this JVM. Refuses loudly on anything but a
@@ -262,6 +265,39 @@ public final class PosixTermOps {
 
   static int sigSetmask() {
     return layout().sigSetmask;
+  }
+
+  /**
+   * {@code __hscore_sizeof_termios}: pinned {@code sizeof(struct
+   * termios)} (Darwin 72; Linux 60). Pure constant, errno untouched.
+   */
+  public static long sizeofTermios() {
+    return termiosSize();
+  }
+
+  /**
+   * {@code __hscore_sizeof_stat}: pinned {@code sizeof(struct stat)}
+   * (144 both profiles). Pure constant, errno untouched.
+   */
+  public static long sizeofStat() {
+    return statStructSize();
+  }
+
+  /**
+   * {@code __hscore_sizeof_sigset_t}: pinned {@code sizeof(sigset_t)}
+   * (Darwin 4; Linux 128). Pure constant, errno untouched.
+   */
+  public static long sizeofSigset() {
+    return sigsetBytes();
+  }
+
+  /**
+   * {@code __hscore_bufsiz}: pinned {@code BUFSIZ} (Darwin 1024
+   * from host stdio.h probe; Linux 8192 from pinned glibc 2.42
+   * stdio.h). Pure constant, errno untouched.
+   */
+  public static long bufsiz() {
+    return layout().bufsiz;
   }
 
   /**

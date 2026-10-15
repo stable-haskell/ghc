@@ -70,6 +70,7 @@ public final class PosixTermCheck {
     bindings();
     lflagLegs();
     termiosConstLegs();
+    termiosSizeLegs();
     ccAddrLegs();
     statFieldLegs();
     sIsregInputLegs();
@@ -464,6 +465,29 @@ public final class PosixTermCheck {
     PosixTermOps.vtime();
     PosixTermOps.tcsanow();
     check("termiosconst.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
+        "errno=" + DeviceErrno.get());
+  }
+
+  private static void termiosSizeLegs() {
+    // Pinned per profile from the Layout ctors (struct sizes) and
+    // BUFSIZ probes (Darwin 1024 host stdio.h, Linux 8192 glibc).
+    boolean darwin = PosixTermOps.layoutName().startsWith("darwin");
+    long[] expect = darwin ? new long[] {72, 144, 4, 1024} : new long[] {60, 144, 128, 8192};
+    String[] names = {"sizeofTermios", "sizeofStat", "sizeofSigset", "bufsiz"};
+    long[] got = {
+      PosixTermOps.sizeofTermios(), PosixTermOps.sizeofStat(),
+      PosixTermOps.sizeofSigset(), PosixTermOps.bufsiz()
+    };
+    for (int i = 0; i < names.length; i++) {
+      check("termsize." + names[i], got[i] == expect[i],
+          "got=" + got[i] + " want=" + expect[i]);
+    }
+    DeviceErrno.set(DeviceErrno.EPIPE);
+    PosixTermOps.sizeofTermios();
+    PosixTermOps.sizeofStat();
+    PosixTermOps.sizeofSigset();
+    PosixTermOps.bufsiz();
+    check("termsize.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
         "errno=" + DeviceErrno.get());
   }
 

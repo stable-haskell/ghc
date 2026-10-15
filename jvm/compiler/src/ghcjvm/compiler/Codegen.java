@@ -124,6 +124,7 @@ final class Codegen {
   static final MethodTypeDesc MT_POSIXTERMOPS_POKE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXTERMOPS_CCADDR = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_CONST = MethodTypeDesc.of(CD_int);
+  static final MethodTypeDesc MT_POSIXTERMOPS_SIZEOF = MethodTypeDesc.of(CD_long);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
@@ -3960,6 +3961,11 @@ final class Codegen {
         || Admission.TERMIOS_VTIME_LABEL.equals(label)
         || Admission.TERMIOS_TCSANOW_LABEL.equals(label)) {
       emitTermiosConst(op, k, m);
+    } else if (Admission.TERMIOS_SIZEOF_TERMIOS_LABEL.equals(label)
+        || Admission.TERMIOS_SIZEOF_STAT_LABEL.equals(label)
+        || Admission.TERMIOS_SIZEOF_SIGSET_LABEL.equals(label)
+        || Admission.TERMIOS_BUFSIZ_LABEL.equals(label)) {
+      emitTermiosSize(op, k, m);
     } else if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
@@ -4324,6 +4330,45 @@ final class Codegen {
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI termios rows: the exact nullary {@code (void#)} to
+   * int size shapes into the synchronous {@code PosixTermOps}
+   * legs (pure constants, errno untouched).
+   */
+  private void emitTermiosSize(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.TERMIOS_SIZEOF_TERMIOS_LABEL.equals(label)) {
+      method = "sizeofTermios";
+    } else if (Admission.TERMIOS_SIZEOF_STAT_LABEL.equals(label)) {
+      method = "sizeofStat";
+    } else if (Admission.TERMIOS_SIZEOF_SIGSET_LABEL.equals(label)) {
+      method = "sizeofSigset";
+    } else if (Admission.TERMIOS_BUFSIZ_LABEL.equals(label)) {
+      method = "bufsiz";
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_POSIXTERMOPS, method, MT_POSIXTERMOPS_SIZEOF);
+    Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }

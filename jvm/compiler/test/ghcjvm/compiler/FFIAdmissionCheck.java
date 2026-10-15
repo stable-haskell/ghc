@@ -829,6 +829,59 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void termiosSizeRows() throws Exception {
+    termiosSizeOk("TermSizeofTermiosOk", "sizeofTermios");
+    termiosSizeOk("TermSizeofStatOk", "sizeofStat");
+    termiosSizeOk("TermSizeofSigsetOk", "sizeofSigset");
+    termiosSizeOk("TermBufsizOk", "bufsiz");
+
+    String base = Files.readString(termFixture("TermSizeofTermiosOk.jstg.json"), StandardCharsets.UTF_8);
+    String clabel = "__hscore_sizeof_termios";
+    refuseMutatedTermSize(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + clabel,
+        "termsize safe safety");
+    refuseMutatedTermSize(
+        mutate(base, "\"label\":\"" + clabel + "\"", "\"label\":\"" + clabel + "Bogus\"", "label"),
+        "foreign operation " + clabel + "Bogus",
+        "termsize bogus label");
+  }
+
+  static void termiosSizeOk(String module, String leg) throws Exception {
+    Map<String, byte[]> jar = compileJar(termFixture(module + ".jstg.json"), "ffi-termsize-ok-");
+    String manifest = manifestOf(jar, module);
+    check(
+        leg + " ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/" + module + ".class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        leg + " ok lowers to PosixTermOps." + leg,
+        blob.contains("ghcjvm/rts/PosixTermOps")
+            && blob.contains(leg)
+            && blob.contains("()J"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link(module, "entry", 1, List.of("int"), List.of("lifted"));
+    check(leg + " ok links", entry != null, "entry is null");
+  }
+
+  static void refuseMutatedTermSize(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "TermSizeofTermiosOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("TermSizeofTermiosOk", "entry", 1, List.of("int"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void refuseMutatedTermLflag(String mutated, String needle, String label) throws Exception {
     Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
     Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
@@ -1401,6 +1454,11 @@ public final class FFIAdmissionCheck {
       termiosConstRows();
     } catch (Exception e) {
       check("termiosconst section runs", false, String.valueOf(e));
+    }
+    try {
+      termiosSizeRows();
+    } catch (Exception e) {
+      check("termsize section runs", false, String.valueOf(e));
     }
     try {
       eventManagerStore();

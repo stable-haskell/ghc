@@ -268,6 +268,10 @@ public final class Admission {
   static final String TERMIOS_VMIN_LABEL = "__hscore_vmin";
   static final String TERMIOS_VTIME_LABEL = "__hscore_vtime";
   static final String TERMIOS_TCSANOW_LABEL = "__hscore_tcsanow";
+  static final String TERMIOS_SIZEOF_TERMIOS_LABEL = "__hscore_sizeof_termios";
+  static final String TERMIOS_SIZEOF_STAT_LABEL = "__hscore_sizeof_stat";
+  static final String TERMIOS_SIZEOF_SIGSET_LABEL = "__hscore_sizeof_sigset_t";
+  static final String TERMIOS_BUFSIZ_LABEL = "__hscore_bufsiz";
 
   /**
    * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
@@ -808,7 +812,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1453,6 +1457,37 @@ public final class Admission {
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
           || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI termios rows: exact {@code foreign ccall unsafe
+     * static} nullary {@code (VOID) -> [INT]} size shapes for
+     * {@code __hscore_sizeof_termios}, {@code __hscore_sizeof_stat},
+     * {@code __hscore_sizeof_sigset_t}, and {@code __hscore_bufsiz}.
+     * The SAFE {@code __hscore_sizeof_siginfo_t} word64 shape is
+     * NOT admitted here (safe-call lowering decision owed). Any
+     * other label, conv, safety, target, function flag, arity, or
+     * rep stays refused.
+     */
+    boolean termiosSize(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      if (!TERMIOS_SIZEOF_TERMIOS_LABEL.equals(name)
+          && !TERMIOS_SIZEOF_STAT_LABEL.equals(name)
+          && !TERMIOS_SIZEOF_SIGSET_LABEL.equals(name)
+          && !TERMIOS_BUFSIZ_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.INT).equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
