@@ -4306,3 +4306,24 @@ the proven fix list (import GHC.Prim + 8 lowercase converts; casts
 already correct). C-hs HELD is now C-fix ACTIVE. B integrated
 095e753f, D integrated 651b299d, startup 12/12 awaiting commit. No
 pin/oracle change made; source-only 756 stays planning, not qual.
+ROSTER 20261015T14:16Z (supersedes 13:57/14:06; tip 883d6f10):
+Active writers (1): Main=self only. All lanes delivered+integrated:
+stat a8821963 (31/31), A 3c18657a (27 native-gated), B+C-fix/D
+095e753f/a27ccd7d/651b299d (pinned-clean, staged), C-java 540c7356,
+startup d212df15 (12/12), safeIO a9eec2be (134/134, Root HIGH
+confirmed-fixed). Integrator wiring done: Message permit,
+Scheduler.applySafeIoComplete, RootSnapshot arm, close adopt
+68e50c42+eb8770bb (f231320c) + lease hook 3b6cbda7 (close 5/5),
+shutdown detach + foreign-root wait 883d6f10, --profile CLI
+d2829ec9 (bogus=2, native+pure link reach admission). Research
+delivered (complete, filed in workflow result): narrowCAS =
+64-bit aligned volatile-only, no narrow atomics w/o ADR; BCO/
+compact/listThreads have 3 owed decisions (M1 DONE-enumeration,
+compact D1-D7 seams, BCO interpreter-vs-refuse). Assembled batch
+green: 134+5+12+31+91+103+127+55+2690, check_primops PASS; carried
+Root15 cf9b1976, catalog 930/990, general64 hold. Blocked/next:
+(1) Hello past wrapper22 admission refusal (safe foreign-op
+admission rows, mine); (2) ready numeric Spec/Codegen/Loader
+registration batch FP/ARITH/STRUCT/OffAddr (mine); (3) dense/241/
+8064 captures + producer route/scope (mine). No active authors to
+retain; D/C/B/startup/safeIO authors on call for fixes.
