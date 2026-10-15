@@ -210,6 +210,26 @@ public final class Addr {
     return token == other.token;
   }
 
+  /**
+   * Carrier-aware {@code eqAddr#} (Goal 0028 sharedCAF): both {@code Addr}
+   * compare by {@link #eq}; both {@code StablePtr} compare carrier
+   * identity; mixed carriers answer false (cross-profile precedent);
+   * Java null refuses loudly (never a valid Addr# value). No numeric
+   * pointer is invented.
+   */
+  public static boolean eqCarrier(Object a, Object b) {
+    if (a == null || b == null) {
+      throw new IllegalStateException("REFUSED: eqAddr# with null carrier");
+    }
+    if (a instanceof Addr aa && b instanceof Addr bb) {
+      return aa.eq(bb);
+    }
+    if (a instanceof StableTable.StablePtr sa && b instanceof StableTable.StablePtr sb) {
+      return sa.equals(sb);
+    }
+    return false;
+  }
+
   /** {@code ltAddr#} (unsigned). */
   public boolean lt(Addr other) {
     refuseIfStatic("ltAddr#");
