@@ -4357,3 +4357,37 @@ Deps: shared Spec/Codegen/ABI/carriers/inventory/manifests +
 general64 transport + CAS seam + collection hook are mine; SIMD
 lanes never block on Hello/fdReady. Catalog still 930/990 (+48
 INTDIV); 756 source-only is planning, not qual. No push.
+
+ROSTER 20261015T15:31:52Z (tip b4ef3517; 2 writers incl self):
+DELIVERED: 0028-simd-five-writers 5/5 (complete, 14:56:38Z;
+source-only, intake queued, NOT integrated). Refill R1/R2/R3
+terminal complete=false: R1 marker-format deviation (confirm
+authorized); R2 HELD (S5 byte-exact done, exhausted-pair RED
+needs Fiber-vs-test owner decision); R3 HELD (4/4 RED: ops
+never update pointerCells); R4 INTAKED 549d00d7 (17/17).
+R5-catchstm DELIVERED 15:31:52Z (128+28 PASS, 91+/0-, SHAs
+verified, 3 edited files clean-apply vs d39f4c4e; intake =
+copy 12 + register CatchStmFamily + run owned checks).
+ACTIVE: W5PTR pointer-CAS/exchange REPAIR (retained W5 author,
+lease 0028-w5ptr-repair, owns AddrPointerAtomicOps/
+NativePointerStoreOps/NativeSegment-pointer-internals/Addr-
+readAddrOff+owned checks; these 4 runtime files frozen for
+integrator until delivery/release; AddrPointerAtomic* is
+source-only, absent from Main). SELF delivered 7 slices:
+cell c59c454d (EC 9/9), eqAddr d2fe4da0 (12+6 exec),
+hs_free 75f97575 (StablePtr 25/19), store legs+rows 8caec067
+(18+17), pin 70b0d227 (SelfCheck 319), R4 intake 549d00d7,
+termios lflag/poke/cc b4ef3517 (ABI 2772, +27). check_primops
+930. Root15 cf9b1976 + native O0/O1 23f5d25f carried.
+HELLO: compile exit 0 (205 docs, 384 refusals at compile,
+event chain + lflag family now LINK-admitted); link-only
+--profile native --io exit 3 at setCooked4/__hscore_icanon.
+NEXT (self): 44-label __hscore census done -> constant-family
+rows batch (legs: PosixTermOps.Layout consts; syscalls
+open/fstat/stat separate) -> relink -> native stdout. QUEUED:
+FdWaitBlocking, ExcRoots, scalar arith, Exp/Trig/Hyp,
+Compact; W1-W5 SIMD intake batch; R5 intake; R2/R3 owner
+decisions. Deps: Spec/Codegen/ABI/carriers/inventory/
+manifests/general64/CAS-publication/collection-hook mine.
+Catalog 930/990 integrated-names; 756 source-only planning;
+qual = Root15 + owned checks only. No push.
