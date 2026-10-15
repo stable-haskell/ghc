@@ -175,6 +175,9 @@ public final class FmaExactHaskellCheck {
 
   private static void sweep(Info entry, long[] oracle) {
     try (FmaExactHaskellBridge bridge = new FmaExactHaskellBridge()) {
+      long negative = bridge.run(entry, -1L);
+      require(negative == oracle[384], "negative selector=-1 scalar=384 want=" + oracle[384]
+          + " actual=" + negative);
       for (int n = 0; n <= VECTOR_OBSERVATIONS; n++) {
         Probe selected = n == VECTOR_OBSERVATIONS ? null : probe(n);
         int scalarIndex = selected == null ? 384 : selected.scalarIndex();

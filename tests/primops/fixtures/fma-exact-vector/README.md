@@ -191,7 +191,10 @@ The Java consumer independently freezes shape offsets `0,768,2304,5376,5760,6528
 and lane counts `4,8,16,2,4,8`. It decodes every vector selector using this
 README's formula and compares the actual returned long with the corresponding
 scalar row. It does not execute or trust target `scalarSelector`. Selector 8064
-is compared with scalar default row 384 (-1). A mismatch names the shape,
+is compared with scalar default row 384 (-1). Before the printed sweep, one
+additional actual entry call with selector -1 must equal that same independent
+default row. This negative-boundary probe is silent, giving 8066 actual calls
+while preserving exactly 8065 printed rows. A mismatch names the shape,
 variant, base row, lane, observation and scalar index. Only a matched actual
 value is emitted as `n value`, once per selector, with no PASS trailer or sum.
 Successful complete stdout would contain exactly 8065 LF-terminated rows;
