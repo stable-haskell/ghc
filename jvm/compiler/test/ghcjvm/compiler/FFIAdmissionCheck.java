@@ -50,6 +50,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stable/" + name);
   }
 
+  static Path storeFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/store/" + name);
+  }
+
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
     Path dir = Files.createTempDirectory(prefix);
     Path jstg = dir.resolve(src.getFileName());
@@ -662,6 +666,110 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void eventManagerStore() throws Exception {
+    Map<String, byte[]> jar = compileJar(storeFixture("StoreEventOk.jstg.json"), "ffi-storeevent-ok-");
+    String manifest = manifestOf(jar, "StoreEventOk");
+    check(
+        "storeevent ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/StoreEventOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "storeevent ok lowers to EventManagerStore.getOrSetSystemEventThread",
+        blob.contains("ghcjvm/rts/EventManagerStore")
+            && blob.contains("getOrSetSystemEventThread")
+            && blob.contains("(Ljava/lang/Object;)Ljava/lang/Object;"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("StoreEventOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("storeevent ok links", entry != null, "entry is null");
+
+    String base = Files.readString(storeFixture("StoreEventOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "getOrSetSystemEventThreadEventManagerStore";
+    refuseMutatedStoreEvent(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "storeevent safe safety");
+    refuseMutatedStoreEvent(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "storeevent capi conv");
+    refuseMutatedStoreEvent(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "storeevent non-function");
+    refuseMutatedStoreEvent(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "storeevent bogus label");
+    refuseMutatedStoreEvent(
+        mutate(base, "\"result_reps\":[\"addr\"]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "storeevent int result");
+
+    Map<String, byte[]> tjar = compileJar(storeFixture("StoreTimerOk.jstg.json"), "ffi-storetimer-ok-");
+    String tmanifest = manifestOf(tjar, "StoreTimerOk");
+    check(
+        "storetimer ok admits",
+        tmanifest != null && !tmanifest.contains("foreign operation"),
+        String.valueOf(tmanifest));
+    byte[] tcode = tjar.get("hs/main/StoreTimerOk.class");
+    String tblob = tcode == null ? "" : new String(tcode, StandardCharsets.ISO_8859_1);
+    check(
+        "storetimer ok lowers to EventManagerStore.getOrSetSystemTimerThread",
+        tblob.contains("ghcjvm/rts/EventManagerStore")
+            && tblob.contains("getOrSetSystemTimerThread")
+            && tblob.contains("(Ljava/lang/Object;)Ljava/lang/Object;"),
+        "missing runtime target/descriptor");
+    Object tentry = new Linker(tjar)
+        .link("StoreTimerOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("storetimer ok links", tentry != null, "tentry is null");
+
+    String tbase = Files.readString(storeFixture("StoreTimerOk.jstg.json"), StandardCharsets.UTF_8);
+    String tlabel = "getOrSetSystemTimerThreadEventManagerStore";
+    refuseMutatedStoreTimer(
+        mutate(tbase, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + tlabel,
+        "storetimer safe safety");
+    refuseMutatedStoreTimer(
+        mutate(tbase, "\"label\":\"" + tlabel + "\"", "\"label\":\"" + tlabel + "Bogus\"", "label"),
+        "foreign operation " + tlabel + "Bogus",
+        "storetimer bogus label");
+  }
+
+  static void refuseMutatedStoreEvent(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "StoreEventOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("StoreEventOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void refuseMutatedStoreTimer(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "StoreTimerOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("StoreTimerOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void hsFreeStablePtr() throws Exception {
     Map<String, byte[]> jar = compileJar(stableFixture("StableFreeOk.jstg.json"), "ffi-stablefree-ok-");
     String manifest = manifestOf(jar, "StableFreeOk");
@@ -1072,6 +1180,11 @@ public final class FFIAdmissionCheck {
       fdReadUnsafe();
     } catch (Exception e) {
       check("fd-read section runs", false, String.valueOf(e));
+    }
+    try {
+      eventManagerStore();
+    } catch (Exception e) {
+      check("storemanager section runs", false, String.valueOf(e));
     }
     try {
       hsFreeStablePtr();

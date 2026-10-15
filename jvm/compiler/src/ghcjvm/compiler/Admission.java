@@ -241,6 +241,18 @@ public final class Admission {
   static final String HS_FREE_STABLE_PTR_LABEL = "hs_free_stable_ptr";
 
   /**
+   * HELLO-FFI store rows: exact labels for the pinned RTS global
+   * stores (Globals.c first-winner slots, Thread.hs:259 unsafe ccall
+   * Ptr -&gt; IO Ptr). Lower to the synchronous {@code
+   * EventManagerStore} legs over {@code RuntimeGlobalStore} (no
+   * park: table get-or-set, never a downcall). Only the exact {@code
+   * (ADDR, VOID) -&gt; [ADDR]} shape admits per label; every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String EVENT_MANAGER_STORE_LABEL = "getOrSetSystemEventThreadEventManagerStore";
+  static final String TIMER_MANAGER_STORE_LABEL = "getOrSetSystemTimerThreadEventManagerStore";
+
+  /**
    * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
    * static} function shape {@code fdReady(int32, word8, int64,
    * word8, void#) -> int32} observed in pinned Hello JSTG (4
@@ -779,7 +791,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1354,6 +1366,30 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI store rows: exact {@code foreign ccall unsafe static}
+     * event/timer manager stores with an ADDR carrier, the VOID
+     * token, and an ADDR result. Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean eventManagerStore(OpE op) {
+      Op o = op.op();
+      if ((!EVENT_MANAGER_STORE_LABEL.equals(o.name()) && !TIMER_MANAGER_STORE_LABEL.equals(o.name()))
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
