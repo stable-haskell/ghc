@@ -1487,6 +1487,13 @@ class SpecGenS2bTests(unittest.TestCase):
         # refusals), admitted through ordinary primop admission
         # (ForkFamily emitters + ForkOpsCheck/ForkEmitCheck pins), never
         # through this golden. Exact explicit allowlist.
+        # VECINTDIV accounting: the fifteen vecintdiv docs (8 positives
+        # + 7 negative shapes) are STAGED for the unwired vector
+        # quotRem family: fixture/consumer sources only (pinned-GHC
+        # -Wall -Werror typecheck + tag-discrimination proof), no
+        # Spec/family/emitter/registration or native/JVM differential
+        # yet, so no admission verdict is claimed through this golden.
+        # Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1611,6 +1618,21 @@ class SpecGenS2bTests(unittest.TestCase):
             "fork-two/ForkPositive.jstg.json",
             "fork-two/ForkRefuseArity.jstg.json",
             "fork-two/ForkRefuseResult.jstg.json",
+            "vecintdiv/IntDivBadArity.jstg.json",
+            "vecintdiv/IntDivBadArity3.jstg.json",
+            "vecintdiv/IntDivBadOperandRep.jstg.json",
+            "vecintdiv/IntDivBadResultRep.jstg.json",
+            "vecintdiv/IntDivElemMismatch.jstg.json",
+            "vecintdiv/IntDivInt16Ok.jstg.json",
+            "vecintdiv/IntDivInt32Ok.jstg.json",
+            "vecintdiv/IntDivInt64Ok.jstg.json",
+            "vecintdiv/IntDivInt8Ok.jstg.json",
+            "vecintdiv/IntDivLaneMismatch.jstg.json",
+            "vecintdiv/IntDivUnknownOp.jstg.json",
+            "vecintdiv/IntDivWord16Ok.jstg.json",
+            "vecintdiv/IntDivWord32Ok.jstg.json",
+            "vecintdiv/IntDivWord64Ok.jstg.json",
+            "vecintdiv/IntDivWord8Ok.jstg.json",
             "posix-fd/FdBoundThreadsOk.jstg.json",
             "posix-fd/FdCloseCapi.jstg.json",
             "posix-fd/FdCloseOk.jstg.json",
