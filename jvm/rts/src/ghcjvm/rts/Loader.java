@@ -100,6 +100,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/PosixFdOps",
       "ghcjvm/rts/SafeIoOps",
       "ghcjvm/rts/EventManagerStore",
+      "ghcjvm/rts/PosixTermOps",
       "ghcjvm/rts/VecByteArrayOps",
       "ghcjvm/rts/VecIntegralOps",
       "ghcjvm/rts/VecCarrier",

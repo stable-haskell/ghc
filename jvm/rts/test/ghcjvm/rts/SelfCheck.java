@@ -201,6 +201,8 @@ public final class SelfCheck {
     check("loader: SafeIoOps is on the runtime allowlist", safeIo == null, String.valueOf(safeIo));
     String evStore = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.EventManagerStore")));
     check("loader: EventManagerStore is on the runtime allowlist", evStore == null, String.valueOf(evStore));
+    String termOps = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.PosixTermOps")));
+    check("loader: PosixTermOps is on the runtime allowlist", termOps == null, String.valueOf(termOps));
     String linker = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Linker")));
     check("loader: Linker outside the runtime allowlist is rejected",
         linker != null && linker.contains("ghcjvm/rts/Linker"), String.valueOf(linker));

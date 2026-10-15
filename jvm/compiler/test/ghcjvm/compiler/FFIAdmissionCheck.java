@@ -54,6 +54,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/store/" + name);
   }
 
+  static Path termFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/term/" + name);
+  }
+
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
     Path dir = Files.createTempDirectory(prefix);
     Path jstg = dir.resolve(src.getFileName());
@@ -666,6 +670,155 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void termiosFieldRows() throws Exception {
+    Map<String, byte[]> jar = compileJar(termFixture("TermLflagOk.jstg.json"), "ffi-termlflag-ok-");
+    String manifest = manifestOf(jar, "TermLflagOk");
+    check(
+        "termlflag ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/TermLflagOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "termlflag ok lowers to PosixTermOps.lflag",
+        blob.contains("ghcjvm/rts/PosixTermOps")
+            && blob.contains("lflag")
+            && blob.contains("(Lghcjvm/rts/Addr;)J"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("TermLflagOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("termlflag ok links", entry != null, "entry is null");
+
+    String base = Files.readString(termFixture("TermLflagOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "__hscore_lflag";
+    refuseMutatedTermLflag(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "termlflag safe safety");
+    refuseMutatedTermLflag(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "termlflag capi conv");
+    refuseMutatedTermLflag(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "termlflag non-function");
+    refuseMutatedTermLflag(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "termlflag bogus label");
+    refuseMutatedTermLflag(
+        mutate(base, "\"result_reps\":[\"word64\"]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "termlflag int result");
+
+    Map<String, byte[]> pjar = compileJar(termFixture("TermPokeLflagOk.jstg.json"), "ffi-termpoke-ok-");
+    String pmanifest = manifestOf(pjar, "TermPokeLflagOk");
+    check(
+        "termpoke ok admits",
+        pmanifest != null && !pmanifest.contains("foreign operation"),
+        String.valueOf(pmanifest));
+    byte[] pcode = pjar.get("hs/main/TermPokeLflagOk.class");
+    String pblob = pcode == null ? "" : new String(pcode, StandardCharsets.ISO_8859_1);
+    check(
+        "termpoke ok lowers to PosixTermOps.pokeLflag",
+        pblob.contains("ghcjvm/rts/PosixTermOps")
+            && pblob.contains("pokeLflag")
+            && pblob.contains("(Lghcjvm/rts/Addr;J)V"),
+        "missing runtime target/descriptor");
+    Object pentry = new Linker(pjar)
+        .link("TermPokeLflagOk", "entry", 2, List.of("addr", "word64"), List.of("int"));
+    check("termpoke ok links", pentry != null, "pentry is null");
+
+    String pbase = Files.readString(termFixture("TermPokeLflagOk.jstg.json"), StandardCharsets.UTF_8);
+    String plabel = "__hscore_poke_lflag";
+    refuseMutatedTermPoke(
+        mutate(pbase, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + plabel,
+        "termpoke safe safety");
+    refuseMutatedTermPoke(
+        mutate(pbase, "\"label\":\"" + plabel + "\"", "\"label\":\"" + plabel + "Bogus\"", "label"),
+        "foreign operation " + plabel + "Bogus",
+        "termpoke bogus label");
+
+    Map<String, byte[]> cjar = compileJar(termFixture("TermCcAddrOk.jstg.json"), "ffi-termcc-ok-");
+    String cmanifest = manifestOf(cjar, "TermCcAddrOk");
+    check(
+        "termcc ok admits",
+        cmanifest != null && !cmanifest.contains("foreign operation"),
+        String.valueOf(cmanifest));
+    byte[] ccode = cjar.get("hs/main/TermCcAddrOk.class");
+    String cblob = ccode == null ? "" : new String(ccode, StandardCharsets.ISO_8859_1);
+    check(
+        "termcc ok lowers to PosixTermOps.ccAddr",
+        cblob.contains("ghcjvm/rts/PosixTermOps")
+            && cblob.contains("ccAddr")
+            && cblob.contains("(Lghcjvm/rts/Addr;)Lghcjvm/rts/Addr;"),
+        "missing runtime target/descriptor");
+    Object centry = new Linker(cjar)
+        .link("TermCcAddrOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("termcc ok links", centry != null, "centry is null");
+
+    String cbase = Files.readString(termFixture("TermCcAddrOk.jstg.json"), StandardCharsets.UTF_8);
+    String clabel = "__hscore_ptr_c_cc";
+    refuseMutatedTermCc(
+        mutate(cbase, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + clabel,
+        "termcc safe safety");
+    refuseMutatedTermCc(
+        mutate(cbase, "\"label\":\"" + clabel + "\"", "\"label\":\"" + clabel + "Bogus\"", "label"),
+        "foreign operation " + clabel + "Bogus",
+        "termcc bogus label");
+  }
+
+  static void refuseMutatedTermLflag(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "TermLflagOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("TermLflagOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void refuseMutatedTermPoke(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "TermPokeLflagOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("TermPokeLflagOk", "entry", 2, List.of("addr", "word64"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void refuseMutatedTermCc(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "TermCcAddrOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("TermCcAddrOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void eventManagerStore() throws Exception {
     Map<String, byte[]> jar = compileJar(storeFixture("StoreEventOk.jstg.json"), "ffi-storeevent-ok-");
     String manifest = manifestOf(jar, "StoreEventOk");
@@ -1180,6 +1333,11 @@ public final class FFIAdmissionCheck {
       fdReadUnsafe();
     } catch (Exception e) {
       check("fd-read section runs", false, String.valueOf(e));
+    }
+    try {
+      termiosFieldRows();
+    } catch (Exception e) {
+      check("termios section runs", false, String.valueOf(e));
     }
     try {
       eventManagerStore();

@@ -253,6 +253,18 @@ public final class Admission {
   static final String TIMER_MANAGER_STORE_LABEL = "getOrSetSystemTimerThreadEventManagerStore";
 
   /**
+   * HELLO-FFI termios rows: exact labels for the pinned {@code
+   * c_lflag} field accessors and the {@code c_cc} address (HsBase
+   * termios wrappers). Lower to the synchronous {@code PosixTermOps}
+   * legs (memory only, errno untouched, no park). Only the exact
+   * shapes admit per label; every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String TERMIOS_LFLAG_LABEL = "__hscore_lflag";
+  static final String TERMIOS_POKE_LFLAG_LABEL = "__hscore_poke_lflag";
+  static final String TERMIOS_PTR_C_CC_LABEL = "__hscore_ptr_c_cc";
+
+  /**
    * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
    * static} function shape {@code fdReady(int32, word8, int64,
    * word8, void#) -> int32} observed in pinned Hello JSTG (4
@@ -791,7 +803,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1366,6 +1378,48 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI termios rows: exact {@code foreign ccall unsafe
+     * static} field shapes: {@code __hscore_lflag} is {@code
+     * (ADDR, VOID) -> [WORD64]}, {@code __hscore_poke_lflag} is
+     * {@code (ADDR, WORD64, VOID) -> []}, {@code __hscore_ptr_c_cc}
+     * is {@code (ADDR, VOID) -> [ADDR]}. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean termiosField(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      List<Rep> wantArgs;
+      List<Rep> wantResults;
+      if (TERMIOS_LFLAG_LABEL.equals(name)) {
+        wantArgs = List.of(Rep.ADDR);
+        wantResults = List.of(Rep.WORD64);
+      } else if (TERMIOS_POKE_LFLAG_LABEL.equals(name)) {
+        wantArgs = List.of(Rep.ADDR, Rep.WORD64);
+        wantResults = List.of();
+      } else if (TERMIOS_PTR_C_CC_LABEL.equals(name)) {
+        wantArgs = List.of(Rep.ADDR);
+        wantResults = List.of(Rep.ADDR);
+      } else {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != wantArgs.size() + 1
+          || !wantResults.equals(op.resultReps())) {
+        return false;
+      }
+      for (int i = 0; i < wantArgs.size(); i++) {
+        if (!List.of(wantArgs.get(i)).equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      List<Rep> token = argReps(op.args().get(wantArgs.size()));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

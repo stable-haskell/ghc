@@ -119,6 +119,10 @@ final class Codegen {
   static final ClassDesc CD_EVENTMANAGERSTORE = ClassDesc.of("ghcjvm.rts.EventManagerStore");
   static final MethodTypeDesc MT_EVENTMANAGERSTORE_GETORSET =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  static final ClassDesc CD_POSIXTERMOPS = ClassDesc.of("ghcjvm.rts.PosixTermOps");
+  static final MethodTypeDesc MT_POSIXTERMOPS_LFLAG = MethodTypeDesc.of(CD_long, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_POKE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_POSIXTERMOPS_CCADDR = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
   static final ClassDesc CD_ICONVOWNER = ClassDesc.of("ghcjvm.rts.LocaleIconvOwner");
@@ -3945,6 +3949,10 @@ final class Codegen {
       emitFdWriteUnsafe(op, k, m);
     } else if (Admission.FD_READ_SAFE_LABEL.equals(label)) {
       emitFdReadSafe(op, k, m);
+    } else if (Admission.TERMIOS_LFLAG_LABEL.equals(label)
+        || Admission.TERMIOS_POKE_LFLAG_LABEL.equals(label)
+        || Admission.TERMIOS_PTR_C_CC_LABEL.equals(label)) {
+      emitTermiosField(op, k, m);
     } else if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
@@ -4203,6 +4211,70 @@ final class Codegen {
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI termios rows: the exact {@code __hscore_lflag} ({@code
+   * (addr, void#)} to a word64), {@code __hscore_poke_lflag} ({@code
+   * (addr, word64, void#)} to void), and {@code __hscore_ptr_c_cc}
+   * ({@code (addr, void#)} to an addr) shapes into the synchronous
+   * {@code PosixTermOps} legs (memory only, errno untouched).
+   */
+  private void emitTermiosField(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    List<Rep> wantResults;
+    boolean poke;
+    if (Admission.TERMIOS_LFLAG_LABEL.equals(label)) {
+      method = "lflag";
+      wantResults = List.of(Rep.WORD64);
+      poke = false;
+    } else if (Admission.TERMIOS_POKE_LFLAG_LABEL.equals(label)) {
+      method = "pokeLflag";
+      wantResults = List.of();
+      poke = true;
+    } else if (Admission.TERMIOS_PTR_C_CC_LABEL.equals(label)) {
+      method = "ccAddr";
+      wantResults = List.of(Rep.ADDR);
+      poke = false;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (poke ? 3 : 2)
+        || !wantResults.equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val termios = argVal(op.args().get(0), m);
+    Val value = poke ? argVal(op.args().get(1), m) : null;
+    Arg token = op.args().get(poke ? 2 : 1);
+    if (!termios.ref() || (poke && value.ref()) || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(termios, cb);
+    cb.checkcast(CD_ADDR);
+    if (poke) {
+      load(value, cb);
+      cb.invokestatic(CD_POSIXTERMOPS, method, MT_POSIXTERMOPS_POKE);
+      deliver(List.of(), k, m);
+      return;
+    }
+    if ("lflag".equals(method)) {
+      cb.invokestatic(CD_POSIXTERMOPS, method, MT_POSIXTERMOPS_LFLAG);
+      Local result = m.alloc(false);
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    cb.invokestatic(CD_POSIXTERMOPS, method, MT_POSIXTERMOPS_CCADDR);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
   }
 
   /**
