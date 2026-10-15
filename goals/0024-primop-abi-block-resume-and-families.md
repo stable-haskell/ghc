@@ -4221,3 +4221,18 @@ arithmetic templates (producer-blocked); STRUCT/MEM180
 outcome -> (a) Main fd-wait probe/bind/compile/FdWaitCheck/
 Hello relink past wait rows, (b) lane adoptions, (c)
 VecIntegral48 + FMA-edge qualification if route lands.
+BAD-FD ORACLE (pinned 9.14 non-threaded -O1, /tmp/badfd-probe,
+binaries ab9f99b5/3345fe3f, timeout-guarded): waitRead#/
+waitWrite# on closed fd 0..23 RAISE catchable IOError
+`awaitEvent: invalid argument (Bad file descriptor)` (RC=0);
+fd <0 or >=1024 FATAL-belch + exit 1 (`out of range for
+select (0--1024)`); closed fd 24..1023 HANGS (124). fd 0 at
+EOF (/dev/null) RETURNS immediately (EOF is ready).
+FD-WAIT CONTRACT DECIDED: raise the observed IOError shape
+(location awaitEvent, InvalidArgument, EBADF) for EVERY
+invalid/closed fd (poll POLLNVAL/EBADF, any value).
+Deliberate loud divergence from native's hang (>=24) and
+fatal belch (<0, >=1024): poll(2) has no FD_SETSIZE limit,
+and hanging/killing the JVM for a bad fd is never
+acceptable; Hello never exercises those regions. EOF-ready
+matches native exactly.
