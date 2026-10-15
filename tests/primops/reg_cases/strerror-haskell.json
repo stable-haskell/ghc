@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "strerror-haskell",
+  "families": ["concurrency"],
+  "title": "Compiled Haskell SAFE strerror continuation",
+  "status": "wired-unproven",
+  "evidence": "Native O0/O1 fixture captures agree on eight rows. Standalone actual-O1 JSTG document and compiled-JAR consumers each passed all eight rows against native (Root qualification, four commands; summary .cache/root-strerror-jvm-20261015/qualified-summary.json). The persistent case remains unproven: its ordinary febuild wrapper has not been captured and run through this case. O0 is not admitted because its strerror length is variable rather than the literal 512 required by current SAFE-call admission.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "kind": "native",
+      "name": "native-strerror-haskell",
+      "sources": [
+        "{fixtures}/strerror-haskell/StrerrorEntry.hs",
+        "{fixtures}/strerror-haskell/NativeMain.hs"
+      ],
+      "main": "NativeMain.hs",
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "sources": [
+        "{fixtures}/strerror-haskell/StrerrorEntry.hs",
+        "{fixtures}/strerror-haskell/StrerrorBuildEntry.hs"
+      ],
+      "entry": "StrerrorBuildEntry.entry",
+      "opt": "-O1",
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "class": "ghcjvm.compiler.StrerrorHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-strerror-haskell",
+      "undef": null,
+      "heavy": true,
+      "native_access": true
+    }
+  ]
+}
