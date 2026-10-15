@@ -4161,3 +4161,45 @@ daemon unreachable). Root tests real INTDIV capture in next
 granted heavy window; VecIntegral48 helper/emitter/spec
 registration still owed by Main. O0 JVM/startup/Hello/full
 persistent cases remain unqualified throughout.
+FD-WAIT DECISION (waitRead#/waitWrite#, Hello critical path):
+Exact Hello sites: waitRead#/$wreadRawBufferPtr + waitWrite#/
+$wwriteRawBufferPtr, shape (Int#,void#)->() (WaitReadOp/
+WaitWriteOp, State# only). NioWait (signal pipe) and
+FdReadySafe/DevicePoll (carrier park, fiat-ready, EOF-blind)
+are NOT valid shortcuts per read-only review.
+Design: row-specific FdWaitOps service. ONE bounded
+multiplexing daemon worker, finite native poll(2) slices OFF
+capability (FFM, StrerrorOps dlsym pattern). Inline
+timeout-0 poll fast path on capability (real observation, not
+fiat): ready -> CONTINUE. Else Fiber.park + INTERRUPTIBLE
+Blocker + new WaitEdge FD_READ/FD_WRITE -> ThreadOps
+BLOCKED_ON_READ=3 (existing) + new BLOCKED_ON_WRITE=4.
+Exact-token cancel: live waiter REMOVED (poll slices are
+recallable), settled LOST, afterWake unlink, owner wake
+messages. Capacity 64 concurrent waiters, loud REFUSED
+beyond (Hello needs <=2). Lifecycle: capture PosixFdTable
+incarnation at submit; worker NEVER holds lifecycleLock
+during poll; recheck before readiness publication;
+close/dup2 invalidation wakes with bad-fd IOError.
+EOF/hangup (POLLIN/POLLHUP/POLLERR) is READY without
+consuming bytes (poll never consumes). Spurious wakeups
+allowed (level-triggered re-poll); missed wakeups forbidden.
+RootSnapshot FD arms (typed pending/settled); Main
+waitForeignRoot recognizes fd-lane pending alongside
+strerror. Admitted boundary: any fd >= 0, poll validates.
+OPEN: canonical bad-fd Haskell exception binding. GROUNDED
+NEXT: bounded native probe (non-threaded oracle,
+timeout-guarded waitRead# 9999#) observes hang vs IOError
+(+message) BEFORE the Con binding is written; no invented
+binding. Close-before-ready -> same bad-fd IOError
+(documented; revisit on differential evidence). Tests:
+FdWaitCheck with REAL FFM pipe() fds (empty/readable/EOF/
+full->writable, independent waiters, closed/reused fd,
+masking/cancel/race/shutdown) + Haskell O0/O1 fixtures under
+the NON-THREADED oracle profile (threaded exercises a
+different path) + Hello relink past both rows.
+LLVM CLI CORRECTION (review): raw ghc-jvm-frontend takes
+direct -fllvm among GHC FLAGS, not --ghc-opt=-fllvm. Root
+granted next heavy window for ONE O1 normal-FE -fllvm
+INTDIV capture (Select1fee/EdgeVectorc9ce, frozen FEebd31c5c,
+fresh admission, owned outputs, stop-on-failure).
