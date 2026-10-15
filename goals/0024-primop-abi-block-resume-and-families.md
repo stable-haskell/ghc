@@ -3969,3 +3969,44 @@ carries pre-existing/environmental reds (exec status-3 via
 frontend symlink/nix denial, stale admission-message
 expectations, jsonschema/JAVA_HOME env) proven unrelated (VEC
 appears in no other path; wiring diffs additive).
+HELLO-FFI ROWS (Muse; branch agent/grok/0028-standalone-adopt):
+localeEncoding row (6f3b28e1: exact ccall-unsafe-static
+localeEncoding(void#)->addr to LocaleIconvOwner; new
+FFIAdmissionCheck 25/25) + IconvOps adoption (1b003db6,
+819 lines reviewed current bytes 53646ca7) + open/close rows
+(0572e218: hs_iconv_open(addr,addr,void#)->int64 to
+IconvOps.open, hs_iconv_close(int64,void#)->int32 to
+IconvOps.close; FFIAdmissionCheck 55/55; test_runtime 315).
+Relink RC=3 stop walked localeEncodingName -> iconvEncoding9
+-> throwErrnoIfMinus1_ (__hscore_get_errno); frontier 22 ->
+20 rows. OWNERS: Muse shared integration + Hello rows;
+Root fork2 delivered 609d4dfe (0 writers, registration owed
+to Muse). NEXT DEPENDENCY: errno row (trivial) then
+hs_iconv convert, blocked on the call-site owner-capture
+seam (F-A2 establishment; open/close deliberately seam-free).
+HELLO-FFI ERRNO ROW (Muse; 80bccf53): exact ccall-unsafe
+__hscore_get_errno(void#)->int32 (22 identical sites) to
+DeviceErrno.get; FFIAdmissionCheck 70/70; test_runtime 316.
+Relink stop: throwErrnoIfMinus1_ -> errnoToIOError on
+base_strerror_r (newly surfaced beneath errno, no staged
+fixture/leg yet); 20 -> 19 rows. NEXT: strerror row needs
+fixture + runtime leg + s2b allowlist extension; exact
+native-differential message parity is the design question
+(GNU vs XSI strerror_r variants). Root killThread consumer
+lane active (test-only, no overlap); fix-lane FMA/INTDIV
+outputs retained for adoption with verification runs.
+HELLO-FFI STRERROR ROW (Muse; 221c5eb7): exact ccall-safe
+base_strerror_r(int32,addr,word64-lit 512,void#)->int32 to
+row-specific SAFE request/completion (request parks on rooted
+lane, worker binds checked XSI pair off-capability, INT32 via
+scheduler handoff; no sync fast path). Seams: Kind.SAFE_STRERROR,
+ThreadOps 10, snapshot ALWAYS_LIVE typed, Main foreign
+rootdrive, runOne owner fault cleanup, RtsIface pin extended.
+StrerrorCheck 72/72; FFIAdmissionCheck +19 section pins (8
+mutation axes); ThreadOpsCheck +2; s2b 53 docs; test_runtime
+317. Relink: 205 docs RC=0, refusal delta exactly -1; stop
+errnoToIOError -> iconvEncoding6 (hs_iconv convert, known F-A2
+seam); frontier 20 -> 19, nothing surfaced. NEXT: hs_iconv
+convert owner-capture seam is the blocker; independent lanes
+(thread-labels/STRUCT-MEM180/INTDIV-consumer) running, Root KT
+adapter closing.
