@@ -4203,3 +4203,21 @@ direct -fllvm among GHC FLAGS, not --ghc-opt=-fllvm. Root
 granted next heavy window for ONE O1 normal-FE -fllvm
 INTDIV capture (Select1fee/EdgeVectorc9ce, frozen FEebd31c5c,
 fresh admission, owned outputs, stop-on-failure).
+ALLOCATION 20261015 (4 writers, 1 heavy-granted-idle): Main =
+Hello fd-wait service/emitter/wiring + integration (source-only
+until Root releases); Root = ONE O1 -fllvm INTDIV capture
+(granted, not started); fdwait-proof lane = fdwait fixtures +
+Bridge/Check/case per e20ee1bb (implementing); fmaedge-proof
+lane = vector-FMA-edge entry + consumer, staged-or-runnable
+on LLVM outcome (implementing). HELD OPEN, not dispatched:
+narrow CAS x4 (JDK carrier) + Addr-typed RMW x2 (contract);
+NAND fixtures (delivered, no dup); minmax/FMA-scalar
+qualification (heavy-mine); VecIntegral48 (needs LLVM
+result); catchSTM frames (mine); compact/control0/BCO/
+annotateStack/alloc-counters/anyToAddr/closure-inspect (need
+representation decisions); listThreads (M1-excluded); Vec
+arithmetic templates (producer-blocked); STRUCT/MEM180
+(behind Main Addr freeze). NEXT MILESTONES: Root LLVM
+outcome -> (a) Main fd-wait probe/bind/compile/FdWaitCheck/
+Hello relink past wait rows, (b) lane adoptions, (c)
+VecIntegral48 + FMA-edge qualification if route lands.
