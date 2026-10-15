@@ -158,6 +158,8 @@ fnmaddDouble#	3	1
 fnmaddFloat#	3	1
 fnmsubDouble#	3	1
 fnmsubFloat#	3	1
+fork#	2	2
+forkOn#	3	2
 freezeArray#	4	2
 freezeSmallArray#	4	2
 geAddr#	2	1

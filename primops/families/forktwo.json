@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "ForkOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ForkOnOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "forktwo",
+  "java_class": "ForkFamily",
+  "schema_version": 1
+}

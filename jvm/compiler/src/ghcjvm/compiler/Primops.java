@@ -862,6 +862,9 @@ public final class Primops {
     // the ADR 0023 holder seam (slot-1 fiber into ThreadId.forFiber) and
     // threadStatus# over ThreadOps.status, over ThreadFamily emitters.
     registerThreadFamily();
+    // Fork two (Goal 0024 fork slice): fork#/forkOn# over ForkFamily
+    // emitters into ForkOps on the frozen forkConfigured seam.
+    registerForkTwoFamily();
     // MEM180-ByteArray (Goal 0024 SIMD memory): six templates over the
     // pinned 30 vector shapes, 180 concrete index/read/write names over
     // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
@@ -2600,6 +2603,23 @@ public final class Primops {
     SPECS.put("isCurrentThreadBound#", new Spec(1, 2,
         List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT),
         need(e, "isCurrentThreadBound#")));
+  }
+
+  /**
+   * Fork two (Goal 0024 fork slice): {@code fork# :: a -> State# s ->
+   * (# State# s, ThreadId# #)} over {@code ForkOps.fork} and {@code
+   * forkOn# :: Int# -> a -> State# s -> (# State# s, ThreadId# #)} over
+   * {@code ForkOps.forkOn}, over ForkFamily emitters into the frozen
+   * {@code Scheduler.forkConfigured} seam.
+   */
+  private static void registerForkTwoFamily() {
+    Map<String, Emitter> e = new ForkFamily().emitters();
+    SPECS.put("fork#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "fork#")));
+    SPECS.put("forkOn#", new Spec(3, 2,
+        List.of(Rep.INT, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "forkOn#")));
   }
 
   /**

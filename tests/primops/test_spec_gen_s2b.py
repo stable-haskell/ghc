@@ -1136,7 +1136,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # + fixtures + spec/baseline gate, + three Goal-0024 THREAD
         # names (labelThread#/threadLabel#/isCurrentThreadBound#,
         # plain L1 alias/tag/bound rows) via ThreadLabelOpsCheck (23)
-        # + ThreadEmitCheck pins + fixtures + spec/baseline gate.
+        # + ThreadEmitCheck pins + fixtures + spec/baseline gate, +
+        # two Goal-0024 FORK names (fork#/forkOn#, ordinary emitters
+        # into the frozen forkConfigured seam) via ForkOpsCheck (57)
+        # + ForkEmitCheck (12 + --haskell 5-row O0/O1 native match)
+        # + fixtures + spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1320,6 +1324,7 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"myThreadId#", "threadStatus#"}
                          | {"killThread#"}
                          | {"labelThread#", "threadLabel#", "isCurrentThreadBound#"}
+                         | {"fork#", "forkOn#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
@@ -1472,6 +1477,16 @@ class SpecGenS2bTests(unittest.TestCase):
         # positive + 4 refusals), admitted through ordinary primop
         # admission (StablePtrCellFamily emitters + EmitCheck/Runtime
         # checks), never through this golden. Exact explicit allowlist.
+        # SPARK accounting: the three spark-primop docs (1 positive +
+        # 2 refusals) are STAGED for the unwired par#/spark#/getSpark#/
+        # numSparks# family: runtime seam only (SparkPrimopOps over the
+        # existing SparkPool + SparkPrimopCheck pins), no Spec/family/
+        # emitter/registration yet, so no admission verdict is claimed
+        # through this golden. Exact explicit allowlist.
+        # FORK-TWO accounting: the three fork-two docs (1 positive + 2
+        # refusals), admitted through ordinary primop admission
+        # (ForkFamily emitters + ForkOpsCheck/ForkEmitCheck pins), never
+        # through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
         self.assertEqual(live_only, {
             "md5-foreign/Md5ForeignArity.jstg.json",
@@ -1590,6 +1605,12 @@ class SpecGenS2bTests(unittest.TestCase):
             "iconv/IconvLocaleEncodingOk.jstg.json",
             "iconv/IconvOpenArity.jstg.json",
             "iconv/IconvOpenOk.jstg.json",
+            "spark-primop/SparkPositive.jstg.json",
+            "spark-primop/SparkRefuseArity.jstg.json",
+            "spark-primop/SparkRefuseResult.jstg.json",
+            "fork-two/ForkPositive.jstg.json",
+            "fork-two/ForkRefuseArity.jstg.json",
+            "fork-two/ForkRefuseResult.jstg.json",
             "posix-fd/FdBoundThreadsOk.jstg.json",
             "posix-fd/FdCloseCapi.jstg.json",
             "posix-fd/FdCloseOk.jstg.json",

@@ -28,8 +28,6 @@ public final class RefusingPrimopRts {
     s.add("catchSTM#");
     s.add("waitRead#");
     s.add("waitWrite#");
-    s.add("fork#");
-    s.add("forkOn#");
     s.add("listThreads#");
     s.add("compactNew#");
     s.add("compactResize#");

@@ -49,8 +49,6 @@ public final class RefusingPrimopTable {
     m.put("CatchSTMOp", new Row("CatchSTMOp", "catchSTM#", new String[] {"(State# RealWorld -> (# State# RealWorld, a_levpoly #) )", "(b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )"}, new String[] {"(State# RealWorld -> (# State# RealWorld, a_levpoly #) )"}, false, "ReadWriteEffect", false));
     m.put("WaitReadOp", new Row("WaitReadOp", "waitRead#", new String[] {"Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WaitWriteOp", new Row("WaitWriteOp", "waitWrite#", new String[] {"Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("ForkOp", new Row("ForkOp", "fork#", new String[] {"(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
-    m.put("ForkOnOp", new Row("ForkOnOp", "forkOn#", new String[] {"Int#", "(State# RealWorld -> (# State# RealWorld, a_reppoly #))", "State# RealWorld"}, new String[] {"State# RealWorld", "ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("ListThreadsOp", new Row("ListThreadsOp", "listThreads#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Array# ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("CompactNewOp", new Row("CompactNewOp", "compactNew#", new String[] {"Word#", "State# RealWorld"}, new String[] {"State# RealWorld", "Compact#"}, false, "ReadWriteEffect", false));
     m.put("CompactResizeOp", new Row("CompactResizeOp", "compactResize#", new String[] {"Compact#", "Word#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
