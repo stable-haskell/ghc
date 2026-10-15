@@ -57,6 +57,7 @@ module VecIntDivEdgeModel
   , LaneDiff(..)
   , diffLanes
   , diffEdge
+  , expectEdgeLane
   , normalizeJvmLane
   , toSigned64
   ) where
@@ -355,6 +356,49 @@ diffEdge k set salt gotQ gotR =
       (wantQ, wantR) = expectQuotRem k xs ys
       norm = map (normalizeJvmLane k)
   in diffLanes wantQ wantR (norm gotQ) (norm gotR)
+
+-- | Selected-lane scalar observation: the exact expected output lane
+-- value for @(kind, set, salt, op, lane)@, threading the scalar oracle
+-- ('VecIntDivScalarModel.expectQuotRem', preserved exactly) over
+-- 'edgeRows'. @True@ selects the quot lanes, @False@ the rem lanes
+-- (mirroring the 'dQuot' convention); @lane@ is the dense 0-based
+-- lane index. This is the tag-independent scalar the differ compares
+-- against the JVM-observed lane at the SAME position and op, so
+-- native-vs-JVM agreement on the selected scalar is observable
+-- without trusting 'entryChecksum'/'tagObserved'.
+--
+-- Precondition: @0 <= lane < kLanes k@. An out-of-range lane aborts
+-- loudly ('error'), never a default; the spine projection is total
+-- (no partial list functions). The observed-side counterpart MUST
+-- pass through 'normalizeJvmLane' first -- raw @-1@ is unsigned
+-- @2^64-1@ for @Word64@ and signed @-1@ for @Int64@ -- exactly like
+-- 'tagObserved'/'diffEdge'. Zero/MIN policy is inherited unchanged:
+-- 'edgeRows' never produces a zero divisor and 'expectQuotRem'
+-- width-wraps (including signed @MIN/-1@).
+--
+-- The selector is position-pinned: an observed-side lane permutation
+-- carries a different lane's value under a fixed @(op, lane)@
+-- selector, so agreement fails exactly at the selected scalar
+-- (whenever the row-set gives those lanes distinct values, as
+-- 'LaneIso' does by construction) -- where the former equal-weight
+-- sum tag was permutation-invariant and the rolling tag moves only
+-- opaquely. A q/r slot swap likewise surfaces by selecting the
+-- swapped op.
+expectEdgeLane :: Kind -> EdgeSet -> Integer -> Bool -> Int -> Integer
+expectEdgeLane k set salt isQuot lane
+  | lane < 0 = outOfRange
+  | otherwise =
+      let (xs, ys) = edgeRows k set salt
+          (qs, rs) = expectQuotRem k xs ys
+          want = if isQuot then qs else rs
+      in case drop lane want of
+        (v : _) -> v
+        [] -> outOfRange
+  where
+    outOfRange =
+      error ("expectEdgeLane: lane " ++ show lane
+        ++ " out of range 0.." ++ show (kLanes k - 1)
+        ++ " (" ++ kName k ++ "/" ++ edgeSetName set ++ ")")
 
 -- | Split a febuild entry argument into @(kind index, set, salt)@.
 -- The entry masks its @Int#@ argument to 31 bits, then dispatches
