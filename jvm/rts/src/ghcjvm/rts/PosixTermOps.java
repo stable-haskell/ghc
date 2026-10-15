@@ -1,0 +1,899 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * FFI-B (Goal 0024 Hello FFI frontier): termios/stat/signal helpers for the
+ * six reachable-refused Posix bindings ({@code lflag/poke_lflag},
+ * {@code ptr_c_cc}, {@code st_size/st_mode}, {@code fstat}, {@code tcgetattr},
+ * {@code sigemptyset/sigaddset/sigprocmask}).
+ *
+ * <p>Frozen surface (coordinator freeze 2026-10-14): every C-string/pointer/
+ * count storage argument is an owned {@link Addr} ref reusing the frozen
+ * physical REF route (owner/span/lifetime metadata); raw scalar addresses
+ * are forbidden for storage. FD/size/offset/whence/signo stay scalar.
+ * {@link #ccAddr} retains the SAME {@link NativeSegment} owner at the
+ * verified {@code c_cc} offset.
+ *
+ * <p>Pinned layouts (64-bit LP64 only; offsets/widths read from the
+ * system headers, cross-checked against the pinned GHC {@code HsBase.h}
+ * wrappers):
+ *
+ * <pre>
+ *   Darwin (aarch64+x86_64, Apple SDK 15.4 sys/termios.h, sys/stat.h
+ *   SHA-256 31c8f252b05785343ca577c007657c0fbab45a182b60fc5b73994c621dc318d4,
+ *   sys/cdefs.h SHA-256 12c3f06e56e972e13185e7d0463a605ec893b67e2e28c09381162e7d6016a69e,
+ *   sys/signal.h, sys/_types.h): termios 72 bytes, tcflag_t u64,
+ *   c_lflag@24, c_cc@32 len 20 (NCCS); stat 144 bytes (64-bit ino),
+ *   st_mode@4 u16, st_size@96 i64; sigset_t u32 (4 bytes, NSIG=32);
+ *   SIGTTOU=22, SIG_BLOCK=1, SIG_SETMASK=3; S_IFMT=0170000,
+ *   S_IFREG=0100000. fstat resolves to fstat$INODE64 on x86_64
+ *   (__DARWIN_ONLY_64_BIT_INO_T=0) and bare fstat on arm64 (ONLY=1).
+ *   Linux x86_64 (glibc bits/termios-struct.h, bits/struct_stat.h
+ *   __x86_64__ branch, asm-generic/signal-defs.h, bits/stat.h):
+ *   termios 60 bytes, tcflag_t u32, c_lflag@12, c_line@16, c_cc@17
+ *   len 32 (NCCS); stat 144 bytes, st_mode@24 u32, st_size@48 i64;
+ *   sigset_t 128 bytes (16 x u64, _NSIG=65); SIGTTOU=22,
+ *   SIG_BLOCK=0, SIG_SETMASK=2; S_IFMT/S_IFREG as Darwin.
+ *   Linux aarch64 (same glibc, generic struct_stat.h, LP64
+ *   typesizes): termios as x86_64; stat 128 bytes, st_mode@16 u32
+ *   (nlink_t is u32 here), st_size@48 i64; sigset/signals as x86_64.
+ * </pre>
+ *
+ * <p>Linux rows are test branches selecting pinned layouts for the
+ * direct-check suite; they are not a native-qualification claim (which
+ * requires a Linux run, not supplied here).
+ *
+ * <p>The Hello205 corpus is Darwin-profiled (JSTG result reps
+ * {@code word16} for {@code st_mode} and {@code word64} for
+ * {@code lflag} match Darwin's {@code mode_t=u16} / {@code
+ * tcflag_t=u64}). Layout selection follows {@code os.name}/
+ * {@code os.arch} per call; unknown platforms refuse loudly.
+ *
+ * <p>Memory helpers ({@link #lflag}, {@link #pokeLflag}, {@link #ccAddr},
+ * {@link #statSize}, {@link #statMode}) are plain owner/span-checked
+ * loads/stores through the existing {@link Addr}/{@link NativeSegment}
+ * APIs and need no libc binding. They never touch the {@link DeviceErrno}
+ * cell, matching the C inline wrappers (which read/write memory only).
+ *
+ * <p>Syscall helpers ({@link #fstat}, {@link #tcgetattr}, {@link
+ * #sigemptyset}, {@link #sigaddset}, {@link #sigprocmask}) are FFM
+ * downcalls to the real libc entry points (no reimplemented bit maps,
+ * no fake ops). Binding discipline follows {@link NativeMath}:
+ * explicit {@link SymbolLookup#libraryLookup(String, Arena)} against
+ * frozen absolute paths only (Darwin {@code
+ * /usr/lib/libSystem.B.dylib}; Linux an ordered frozen multiarch
+ * {@code libc.so.6} candidate list, first load resolving all five
+ * symbols wins and is recorded), all-or-nothing bind, no
+ * {@code defaultLookup}, no bare-name search, no JNI, no {@code Unsafe}.
+ * Every downcall captures {@code errno} ({@link
+ * Linker.Option#captureCallState}); the {@link DeviceErrno} cell is set
+ * from the capture exactly when the call returns {@code -1} (success
+ * preserves, like C). Pointers cross as address slices of the caller's
+ * live owner (span pre-validated, no partial effects); output targets
+ * ({@code fstat/tcgetattr/sigemptyset/sigaddset/sigprocmask-oldset},
+ * {@code pokeLflag} field) refuse the WHOLE span before effects when
+ * read-only or lifted-intersected (no call, bytes preserved, errno
+ * untouched); the const {@code sigprocmask} set input allows read-only.
+ * A Java {@code null} or {@code Addr.nullAddr()} reference means C
+ * {@code NULL} where the C API allows it ({@code sigprocmask}
+ * set/oldset only) and is refused everywhere else.
+ *
+ * <p>Profile selection is explicit and immutable per JVM. The default
+ * refuses every syscall helper loudly; {@link #selectNativeProfile()}
+ * performs the one-way transition. Only the ten frozen facade methods
+ * are public, for the emitter's {@code invokestatic} call sites;
+ * selection, the gate, layouts, constants, and provenance are
+ * package-private (guest bytecode must not reach them).
+ */
+public final class PosixTermOps {
+  private PosixTermOps() {}
+
+  /** One platform's pinned struct layout (all offsets in bytes). */
+  private static final class Layout {
+    final String name;
+    final int termiosSize;
+    final int lflagOff;
+    final int lflagWidth;
+    final int ccOff;
+    final int ccLen;
+    final int statSize;
+    final int stModeOff;
+    final int stModeWidth;
+    final int stSizeOff;
+    final int sigsetBytes;
+    final int sigttou;
+    final int sigBlock;
+    final int sigSetmask;
+
+    Layout(
+        String name,
+        int termiosSize,
+        int lflagOff,
+        int lflagWidth,
+        int ccOff,
+        int ccLen,
+        int statSize,
+        int stModeOff,
+        int stModeWidth,
+        int stSizeOff,
+        int sigsetBytes,
+        int sigttou,
+        int sigBlock,
+        int sigSetmask) {
+      this.name = name;
+      this.termiosSize = termiosSize;
+      this.lflagOff = lflagOff;
+      this.lflagWidth = lflagWidth;
+      this.ccOff = ccOff;
+      this.ccLen = ccLen;
+      this.statSize = statSize;
+      this.stModeOff = stModeOff;
+      this.stModeWidth = stModeWidth;
+      this.stSizeOff = stSizeOff;
+      this.sigsetBytes = sigsetBytes;
+      this.sigttou = sigttou;
+      this.sigBlock = sigBlock;
+      this.sigSetmask = sigSetmask;
+    }
+  }
+
+  private static final Layout DARWIN =
+      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3);
+
+  private static final Layout LINUX_X86_64 =
+      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2);
+
+  private static final Layout LINUX_AARCH64 =
+      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2);
+
+  /**
+   * The pinned layout for this JVM. Refuses loudly on anything but a
+   * known 64-bit Darwin/Linux platform. Package-private: the same-package
+   * check reads the pinned values; production callers go through the
+   * public facade.
+   */
+  static Layout layout() {
+    String os = System.getProperty("os.name", "");
+    String arch = System.getProperty("os.arch", "");
+    if (os.startsWith("Mac")) {
+      if (arch.equals("aarch64")
+          || arch.equals("arm64")
+          || arch.equals("x86_64")
+          || arch.equals("amd64")) {
+        return DARWIN;
+      }
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps has no pinned Darwin layout for os.arch="
+              + arch
+              + " (supported LP64: aarch64/arm64, x86_64/amd64)");
+    }
+    if (os.startsWith("Linux") && (arch.equals("amd64") || arch.equals("x86_64"))) {
+      return LINUX_X86_64;
+    }
+    if (os.startsWith("Linux") && arch.equals("aarch64")) {
+      return LINUX_AARCH64;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixTermOps has no pinned layout for os.name="
+            + os
+            + " os.arch="
+            + arch);
+  }
+
+  static String layoutName() {
+    return layout().name;
+  }
+
+  static int termiosSize() {
+    return layout().termiosSize;
+  }
+
+  static int lflagOff() {
+    return layout().lflagOff;
+  }
+
+  static int lflagWidth() {
+    return layout().lflagWidth;
+  }
+
+  static int ccOff() {
+    return layout().ccOff;
+  }
+
+  static int ccLen() {
+    return layout().ccLen;
+  }
+
+  static int statStructSize() {
+    return layout().statSize;
+  }
+
+  static int stModeOff() {
+    return layout().stModeOff;
+  }
+
+  static int stModeWidth() {
+    return layout().stModeWidth;
+  }
+
+  static int stSizeOff() {
+    return layout().stSizeOff;
+  }
+
+  static int sigsetBytes() {
+    return layout().sigsetBytes;
+  }
+
+  static int sigttou() {
+    return layout().sigttou;
+  }
+
+  static int sigBlock() {
+    return layout().sigBlock;
+  }
+
+  static int sigSetmask() {
+    return layout().sigSetmask;
+  }
+
+  /**
+   * {@code __hscore_lflag}: the {@code c_lflag} word of the termios struct
+   * at {@code termios}, zero-extended to a long (u64 on Darwin, u32 on
+   * Linux). JSTG {@code ccall unsafe (termiosPtr,void#)->word64}. Reads
+   * memory only; errno is never touched.
+   */
+  public static long lflag(Addr termios) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(termios, "lflag");
+    long base = termios.token;
+    requireSpan(seg, base, layout.termiosSize, "lflag termios");
+    long at = add(base, layout.lflagOff);
+    if (layout.lflagWidth == 8) {
+      return seg.getLong(at);
+    }
+    return seg.getInt(at) & 0xFFFFFFFFL;
+  }
+
+  /**
+   * {@code __hscore_poke_lflag}: store {@code value} into {@code c_lflag},
+   * truncated to the platform width exactly like the C assignment {@code
+   * ts->c_lflag = t} (low 64 bits on Darwin, low 32 on Linux). JSTG
+   * {@code ccall unsafe (termiosPtr,value,void#)->void}. Writes memory
+   * only; errno is never touched. The {@code c_lflag} field span refuses
+   * before any store when the target is read-only or intersects a
+   * registered lifted cell (bytes preserved, errno untouched).
+   */
+  public static void pokeLflag(Addr termios, long value) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(termios, "pokeLflag");
+    long base = termios.token;
+    requireSpan(seg, base, layout.termiosSize, "pokeLflag termios");
+    long at = add(base, layout.lflagOff);
+    requireWritableTarget(seg, at, layout.lflagWidth, termios, "pokeLflag c_lflag");
+    if (layout.lflagWidth == 8) {
+      seg.setLong(at, value);
+    } else {
+      seg.setInt(at, (int) value);
+    }
+  }
+
+  /**
+   * {@code __hscore_ptr_c_cc}: the address of the {@code c_cc} array as an
+   * owned {@link Addr} retaining the SAME {@link NativeSegment} owner at
+   * {@code base + c_cc offset}. Same-owner address arithmetic like {@code
+   * &ts->c_cc} (no memory touched, errno untouched); the VERIFIED FULL
+   * {@code c_cc} span {@code [base + c_cc, base + c_cc + NCCS)} must lie
+   * in-span, else REFUSE before returning (not just one byte). JSTG
+   * {@code ccall unsafe (termiosPtr,void#)->addr}.
+   *
+   * <p>Contract boundary (FIELD span only, no full-struct expansion):
+   * only the final {@code c_cc} array span is validated, not the
+   * termios base. A negative base such as {@code seg.addr(-ccOff)}
+   * reaches final offset 0 and passes when the array fits; the
+   * original base is not checked. Later accesses use the same
+   * whole-owner bounds.
+   */
+  public static Addr ccAddr(Addr termios) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(termios, "ccAddr");
+    long at = add(termios.token, layout.ccOff);
+    requireSpan(seg, at, layout.ccLen, "ccAddr c_cc");
+    return Addr.nativeAddr(seg, at);
+  }
+
+  /**
+   * {@code __hscore_st_size}: the {@code st_size} field (signed 64-bit on
+   * every pinned platform) of the struct stat at {@code stat}. JSTG
+   * {@code ccall unsafe (p_stat,void#)->int64}. Reads memory only; errno
+   * is never touched.
+   */
+  public static long statSize(Addr stat) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(stat, "statSize");
+    long base = stat.token;
+    requireSpan(seg, base, layout.statSize, "statSize stat");
+    return seg.getLong(add(base, layout.stSizeOff));
+  }
+
+  /**
+   * {@code __hscore_st_mode}: the {@code st_mode} field of the struct stat
+   * at {@code stat} (u16 on Darwin, u32 on Linux) as an int. In-range
+   * values are non-negative (file-type and permission bits never reach
+   * the sign bit). JSTG {@code ccall unsafe (p_stat,void#)->word16} on
+   * the Darwin corpus. Reads memory only; errno is never touched.
+   */
+  public static int statMode(Addr stat) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(stat, "statMode");
+    long base = stat.token;
+    requireSpan(seg, base, layout.statSize, "statMode stat");
+    long at = add(base, layout.stModeOff);
+    if (layout.stModeWidth == 2) {
+      return seg.getShort(at) & 0xFFFF;
+    }
+    return seg.getInt(at);
+  }
+
+  /**
+   * {@code __hscore_fstat}: {@code int fstat(int fd, struct stat *buf)}.
+   * True passthrough for any fd number (C decides EBADF); fills the full
+   * pinned 144-byte struct at {@code stat}. The logical row resolves to
+   * the platform's exact native symbol ({@link #resolvedSymbol}):
+   * {@code fstat$INODE64} on Darwin x86_64, bare {@code fstat} on
+   * Darwin arm64 and Linux. JSTG {@code ccall unsafe
+   * (fd,buf,void#)->int32}. On {@code -1} the {@link DeviceErrno} cell is
+   * set from the captured C errno, else preserved.
+   */
+  public static int fstat(long fd, Addr stat) {
+    Layout layout = layout();
+    MemorySegment buf = sliceOfOutput(stat, layout.statSize, "fstat", "stat");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeFstat(state, (int) fd, buf);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  /**
+   * {@code tcgetattr}: {@code int tcgetattr(int fd, struct termios
+   * *termios_p)}. True passthrough for any fd number; fills the full
+   * pinned termios at {@code termios}. JSTG {@code capi unsafe
+   * (fd,tios,void#)->int32} (ZC10 wrapper). Errno discipline as {@link
+   * #fstat}.
+   */
+  public static int tcgetattr(long fd, Addr termios) {
+    Layout layout = layout();
+    MemorySegment buf = sliceOfOutput(termios, layout.termiosSize, "tcgetattr", "termios");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeTcgetattr(state, (int) fd, buf);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  /**
+   * {@code sigemptyset}: {@code int sigemptyset(sigset_t *set)}. Clears
+   * the full pinned set through libc. JSTG {@code capi unsafe
+   * (set,void#)->int32} (ZC13 wrapper). Errno discipline as {@link
+   * #fstat} (success preserves).
+   */
+  public static int sigemptyset(Addr set) {
+    Layout layout = layout();
+    MemorySegment buf = sliceOfOutput(set, layout.sigsetBytes, "sigemptyset", "set");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeSigemptyset(state, buf);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  /**
+   * {@code sigaddset}: {@code int sigaddset(sigset_t *set, int signo)}.
+   * Adds {@code signo} through libc (the C bit map is never
+   * reimplemented). JSTG {@code capi unsafe (set,signo,void#)->int32}
+   * (ZC12 wrapper). Errno discipline as {@link #fstat} (EINVAL surfaces
+   * from C on a bad signal number).
+   */
+  public static int sigaddset(Addr set, long signo) {
+    Layout layout = layout();
+    MemorySegment buf = sliceOfOutput(set, layout.sigsetBytes, "sigaddset", "set");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeSigaddset(state, buf, (int) signo);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  /**
+   * {@code sigprocmask}: {@code int sigprocmask(int how, const sigset_t
+   * *set, sigset_t *oldset)}. True passthrough; either set pointer may be
+   * C {@code NULL} (Java {@code null} or {@code Addr.nullAddr()}), which
+   * is exactly how the JSTG restore leg passes {@code nullPtr} for
+   * oldset and the query idiom passes {@code NULL} for set. Callers that
+   * change the process mask must restore it strictly (try/finally); this
+   * helper itself only performs the one call. JSTG {@code capi unsafe
+   * (how,set,oldset,void#)->int32} (ZC11 wrapper). Errno discipline as
+   * {@link #fstat}.
+   */
+  public static int sigprocmask(long how, Addr set, Addr oldset) {
+    Layout layout = layout();
+    MemorySegment setSeg = sliceOrNull(set, layout.sigsetBytes, "sigprocmask", "set");
+    MemorySegment oldSeg = sliceOrNullOutput(oldset, layout.sigsetBytes, "sigprocmask", "oldset");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeSigprocmask(state, (int) how, setSeg, oldSeg);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  // ---- FFM binding (NativeMath discipline) ----
+
+  /** Frozen Darwin provider. */
+  private static final String[] DARWIN_LIBS = {"/usr/lib/libSystem.B.dylib"};
+
+  /** Frozen ordered Linux providers; first load resolving all rows wins. */
+  private static final String[] LINUX_LIBS = {
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+    "/usr/lib/libc.so.6",
+    "/lib/libc.so.6",
+  };
+
+  /**
+   * Frozen LOGICAL binding rows; each resolves to the platform's exact
+   * native symbol via {@link #resolvedSymbol} at bind time. Descriptors
+   * are fixed below.
+   */
+  private static final List<String> TABLE =
+      List.of("fstat", "tcgetattr", "sigemptyset", "sigaddset", "sigprocmask");
+
+  private static final int FSTAT = 0;
+  private static final int TCGETATTR = 1;
+  private static final int SIGEMPTYSET = 2;
+  private static final int SIGADDSET = 3;
+  private static final int SIGPROCMASK = 4;
+
+  /** Frozen symbol name to dispatch index. */
+  private static final Map<String, Integer> INDEX = new HashMap<>();
+
+  static {
+    for (int i = 0; i < TABLE.size(); i++) {
+      if (INDEX.put(TABLE.get(i), i) != null) {
+        throw new AssertionError("PosixTermOps duplicate symbol: " + TABLE.get(i));
+      }
+    }
+    if (TABLE.size() != 5 || INDEX.size() != 5) {
+      throw new AssertionError("PosixTermOps frozen table must hold 5 symbols");
+    }
+  }
+
+  /** Capture-state layout and errno member offset (pure layout, no binding). */
+  private static final StructLayout CAPTURE_LAYOUT = Linker.Option.captureStateLayout();
+
+  private static final long ERRNO_OFF =
+      CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+
+  /** All-or-nothing native binding: downcalls, addresses, provider path. */
+  private static final class Binding {
+    final MethodHandle[] handles;
+    final MemorySegment[] addresses;
+    final String library;
+
+    Binding(MethodHandle[] handles, MemorySegment[] addresses, String library) {
+      this.handles = handles;
+      this.addresses = addresses;
+      this.library = library;
+    }
+  }
+
+  private static final Object SELECT_LOCK = new Object();
+
+  /** Null until {@link #selectNativeProfile()} succeeds; never cleared. */
+  private static volatile Binding nativeBinding;
+
+  /**
+   * Published frozen table view. Pure metadata: available in every
+   * profile without binding anything. Package-private.
+   */
+  static List<String> symbolTable() {
+    return TABLE;
+  }
+
+  /**
+   * True on Darwin x86_64 (LP64 Intel Mac), where the 64-bit-inode
+   * stat ABI requires the suffixed symbol. Package-private.
+   */
+  static boolean isDarwinX86_64() {
+    String os = System.getProperty("os.name", "");
+    String arch = System.getProperty("os.arch", "");
+    return os.startsWith("Mac") && (arch.equals("x86_64") || arch.equals("amd64"));
+  }
+
+  /**
+   * The exact native symbol for a logical table row on this JVM.
+   * Darwin x86_64 {@code fstat} resolves to {@code fstat$INODE64}
+   * (SDK 15.4 sys/cdefs.h: {@code __DARWIN_ONLY_64_BIT_INO_T=0});
+   * Darwin arm64 ({@code ONLY=1}) and Linux resolve to the bare
+   * name. All other rows resolve to themselves. Pure metadata:
+   * available without binding. Package-private provenance.
+   */
+  static String resolvedSymbol(String logical) {
+    if ("fstat".equals(logical) && isDarwinX86_64()) {
+      return "fstat$INODE64";
+    }
+    return logical;
+  }
+
+  /**
+   * True once {@link #selectNativeProfile()} has succeeded. Never unsets.
+   * Package-private.
+   */
+  static boolean isNativeProfile() {
+    return nativeBinding != null;
+  }
+
+  /**
+   * Fail-closed native-access gate, before any library load is attempted.
+   * Package-private.
+   */
+  static void requireNativeAccess() {
+    if (!PosixTermOps.class.getModule().isNativeAccessEnabled()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps requires JVM native access for this module"
+              + " (--enable-native-access=ALL-UNNAMED); refusing to bind libc"
+              + " without the grant");
+    }
+  }
+
+  /**
+   * One-way, idempotent native-profile selection: gate, then resolve all
+   * five symbols from the frozen provider with errno capture, or throw
+   * leaving the pure profile in force. Package-private: trusted
+   * in-package callers only (startup selection and the same-package
+   * check).
+   */
+  static void selectNativeProfile() {
+    if (nativeBinding != null) {
+      return;
+    }
+    synchronized (SELECT_LOCK) {
+      if (nativeBinding != null) {
+        return;
+      }
+      requireNativeAccess();
+      nativeBinding = bind();
+    }
+  }
+
+  /**
+   * The bound provider path. Requires the native profile. Read-only
+   * observation for binding provenance records. Package-private.
+   */
+  static String boundLibrary() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps boundLibrary requires the native profile");
+    }
+    return binding.library;
+  }
+
+  /**
+   * Native address of one frozen LOGICAL symbol (see {@link #resolvedSymbol}
+   * for the exact native name bound). Requires the native profile;
+   * unknown names are rejected. Package-private.
+   */
+  static long symbolAddress(String symbol) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps symbolAddress requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    Integer index = INDEX.get(symbol);
+    if (index == null) {
+      throw new IllegalArgumentException(
+          "PosixTermOps unknown symbol '" + symbol + "'; not one of the frozen 5");
+    }
+    return binding.addresses[index].address();
+  }
+
+  // The restricted calls below (explicit library loads + downcall links
+  // with errno capture) are the entire native surface of this seam; the
+  // suppression is scoped to this method only, and the JVM still requires
+  // --enable-native-access at run time.
+  @SuppressWarnings("restricted")
+  private static Binding bind() {
+    String os = System.getProperty("os.name", "");
+    String[] candidates;
+    if (os.startsWith("Mac")) {
+      candidates = DARWIN_LIBS.clone();
+    } else if (os.startsWith("Linux")) {
+      candidates = LINUX_LIBS.clone();
+    } else {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps has no pinned libc provider for os.name=" + os);
+    }
+    Linker linker = Linker.nativeLinker();
+    String failure = "";
+    for (String path : candidates) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(path, Arena.global());
+      } catch (IllegalCallerException e) {
+        throw new IllegalStateException(
+            "REFUSED: PosixTermOps native-profile selection denied: JVM native"
+                + " access is not enabled for this module: "
+                + e,
+            e);
+      } catch (RuntimeException e) {
+        failure += " [" + path + ": " + e + "]";
+        continue;
+      }
+      MemorySegment[] addresses = new MemorySegment[TABLE.size()];
+      MethodHandle[] handles = new MethodHandle[TABLE.size()];
+      boolean rowFailed = false;
+      for (int i = 0; i < TABLE.size(); i++) {
+        String name = TABLE.get(i);
+        String nativeName = resolvedSymbol(name);
+        MemorySegment symbol;
+        try {
+          symbol = lookup.find(nativeName).orElse(null);
+        } catch (RuntimeException e) {
+          failure += " [" + path + "#" + name + " (native " + nativeName + "): " + e + "]";
+          rowFailed = true;
+          break;
+        }
+        if (symbol == null) {
+          failure += " [" + path + ": missing symbol " + name + " (native " + nativeName + ")]";
+          rowFailed = true;
+          break;
+        }
+        addresses[i] = symbol;
+        try {
+          handles[i] =
+              linker.downcallHandle(
+                  symbol, descriptor(i), Linker.Option.captureCallState("errno"));
+        } catch (IllegalCallerException e) {
+          throw new IllegalStateException(
+              "REFUSED: PosixTermOps native-profile selection denied while linking "
+                  + name
+                  + " (native "
+                  + nativeName
+                  + "): "
+                  + e,
+              e);
+        } catch (RuntimeException e) {
+          failure += " [" + path + "#" + name + " (native " + nativeName + ") link: " + e + "]";
+          rowFailed = true;
+          break;
+        }
+      }
+      if (!rowFailed) {
+        return new Binding(handles, addresses, path);
+      }
+    }
+    throw new IllegalStateException(
+        "PosixTermOps native-profile selection failed: no frozen provider"
+            + " resolved all 5 symbols:"
+            + failure);
+  }
+
+  private static FunctionDescriptor descriptor(int index) {
+    return switch (index) {
+      case FSTAT, TCGETATTR ->
+          FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
+      case SIGEMPTYSET -> FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
+      case SIGADDSET ->
+          FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+      case SIGPROCMASK ->
+          FunctionDescriptor.of(
+              ValueLayout.JAVA_INT,
+              ValueLayout.JAVA_INT,
+              ValueLayout.ADDRESS,
+              ValueLayout.ADDRESS);
+      default -> throw new AssertionError("PosixTermOps bad dispatch index " + index);
+    };
+  }
+
+  private static MethodHandle handle(int index, String facade) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps " + facade + " requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    return binding.handles[index];
+  }
+
+  private static IllegalStateException failed(String symbol, Throwable cause) {
+    return new IllegalStateException(
+        "PosixTermOps downcall failed: " + symbol + ": " + cause, cause);
+  }
+
+  private static int invokeFstat(MemorySegment state, int fd, MemorySegment buf) {
+    MethodHandle h = handle(FSTAT, "fstat");
+    try {
+      return (int) h.invokeExact(state, fd, buf);
+    } catch (Throwable t) {
+      throw failed(resolvedSymbol("fstat"), t);
+    }
+  }
+
+  private static int invokeTcgetattr(MemorySegment state, int fd, MemorySegment buf) {
+    MethodHandle h = handle(TCGETATTR, "tcgetattr");
+    try {
+      return (int) h.invokeExact(state, fd, buf);
+    } catch (Throwable t) {
+      throw failed("tcgetattr", t);
+    }
+  }
+
+  private static int invokeSigemptyset(MemorySegment state, MemorySegment buf) {
+    MethodHandle h = handle(SIGEMPTYSET, "sigemptyset");
+    try {
+      return (int) h.invokeExact(state, buf);
+    } catch (Throwable t) {
+      throw failed("sigemptyset", t);
+    }
+  }
+
+  private static int invokeSigaddset(MemorySegment state, MemorySegment buf, int signo) {
+    MethodHandle h = handle(SIGADDSET, "sigaddset");
+    try {
+      return (int) h.invokeExact(state, buf, signo);
+    } catch (Throwable t) {
+      throw failed("sigaddset", t);
+    }
+  }
+
+  private static int invokeSigprocmask(
+      MemorySegment state, int how, MemorySegment set, MemorySegment oldset) {
+    MethodHandle h = handle(SIGPROCMASK, "sigprocmask");
+    try {
+      return (int) h.invokeExact(state, how, set, oldset);
+    } catch (Throwable t) {
+      throw failed("sigprocmask", t);
+    }
+  }
+
+  // ---- Addr bridging (FingerprintMd5 discipline) ----
+
+  private static NativeSegment segOf(Addr a, String op) {
+    if (a == null) {
+      throw new IllegalStateException("REFUSED: " + op + " with null Addr");
+    }
+    if (a.profile != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " needs a native Addr, have " + a.profile);
+    }
+    if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: " + op + " owner closed or missing");
+    }
+    return seg;
+  }
+
+  /**
+   * The live address slice for a required (non-NULL) storage argument:
+   * the full struct span is pre-validated, so a short buffer refuses
+   * before any libc call. A Java {@code null} or {@code nullAddr} here is
+   * refused (C would fault; fail closed instead).
+   */
+  private static MemorySegment sliceOf(Addr a, long size, String op, String what) {
+    NativeSegment seg = segOf(a, op);
+    long base = a.token;
+    requireSpan(seg, base, size, op + " " + what);
+    return seg.segment().asSlice(base, size);
+  }
+
+  /**
+   * The live address slice for a nullable storage argument ({@code
+   * sigprocmask} set/oldset only): a Java {@code null} or {@code
+   * Addr.nullAddr()} (pure zero token) crosses as C {@code NULL}; any
+   * other non-native Addr is refused.
+   */
+  private static MemorySegment sliceOrNull(Addr a, long size, String op, String what) {
+    if (a == null || (a.profile == Addr.Profile.PURE && a.token == 0L)) {
+      return MemorySegment.NULL;
+    }
+    return sliceOf(a, size, op, what);
+  }
+
+  /**
+   * The live address slice for a required OUTPUT storage argument: the
+   * full struct span is pre-validated AND the target must be writable
+   * with no lifted-cell intersection, else the WHOLE span is REFUSED
+   * before any libc call (no partial effects, target bytes preserved,
+   * errno untouched). Read-only targets refuse here (native writes
+   * bypass the FFM read-only guard); const inputs use {@link #sliceOf}
+   * where read-only stays legal.
+   */
+  private static MemorySegment sliceOfOutput(Addr a, long size, String op, String what) {
+    NativeSegment seg = segOf(a, op);
+    long base = a.token;
+    requireSpan(seg, base, size, op + " " + what);
+    requireWritableTarget(seg, base, size, a, op + " " + what);
+    return seg.segment().asSlice(base, size);
+  }
+
+  /**
+   * Nullable OUTPUT slice ({@code sigprocmask} oldset only): NULL passes
+   * through, otherwise the {@link #sliceOfOutput} guards apply.
+   */
+  private static MemorySegment sliceOrNullOutput(Addr a, long size, String op, String what) {
+    if (a == null || (a.profile == Addr.Profile.PURE && a.token == 0L)) {
+      return MemorySegment.NULL;
+    }
+    return sliceOfOutput(a, size, op, what);
+  }
+
+  /**
+   * Output-target validation (FFI-A fix 2 rule): the WHOLE {@code
+   * [base, base+len)} output span must be writable and lifted-disjoint,
+   * else REFUSE before any native effect. Read-only refuses explicitly
+   * (native writes bypass the FFM read-only guard); any full-range
+   * lifted intersection refuses via the shared Addr guard (cell bytes
+   * are non-authoritative). Call after {@link #requireSpan}, before the
+   * native call or store; on refusal the caller performs no effect.
+   */
+  private static void requireWritableTarget(
+      NativeSegment seg, long base, long len, Addr a, String what) {
+    if (seg.segment().isReadOnly()) {
+      throw new IllegalStateException(
+          "REFUSED: " + what + " target is read-only; refusing output span ["
+              + base + ",+" + len + ")");
+    }
+    a.refuseIfLiftedIntersect(what, base, len);
+  }
+
+  /**
+   * Target-defined bounds: the complete declared span {@code [base,
+   * base+len)} must lie inside the live segment, else REFUSE before any
+   * effect. Overflow-free: no address addition is performed here.
+   */
+  private static void requireSpan(NativeSegment seg, long base, long len, String what) {
+    long size = seg.byteSize();
+    if (base < 0 || len < 0 || base > size || len > size - base) {
+      throw new IllegalStateException(
+          "REFUSED: " + what + " span over [" + base + ",+" + len + ") outside 0.." + size);
+    }
+  }
+
+  /** Checked address arithmetic; overflow faults like an out-of-span access. */
+  private static long add(long base, long off) {
+    try {
+      return Math.addExact(base, off);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("PosixTermOps span arithmetic overflow");
+    }
+  }
+}
