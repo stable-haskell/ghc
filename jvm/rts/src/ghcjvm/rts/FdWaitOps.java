@@ -59,8 +59,13 @@ import java.util.concurrent.locks.LockSupport;
  * <p>Lifecycle: submit records the {@link PosixFdTable} mutation
  * epoch; the worker NEVER holds the lifecycle lock during poll.
  * Every slice revalidates every waiter (even on timeout), and a
- * final recheck precedes each publication: any epoch change
- * invalidates to {@code BAD_FD}. Unknown fds (stdio, test pipes)
+ * final epoch sample precedes settlement. Epoch bumps are
+ * serialized with successful recorded close/dup2 operations under
+ * the lifecycle lock; waiter settlement is serialized under
+ * {@code RtsLock}. These locks are deliberately not nested. A
+ * lifecycle mutation after the final sample but before settlement
+ * can therefore race publication; this path does not claim native
+ * equivalence for that interval. Unknown fds (stdio, test pipes)
  * consult the kernel via poll itself. Residual hole, explicit:
  * fd reuse purely outside recorded paths (unrecorded close plus
  * unrecorded reopen of the same number within one slice) is
@@ -96,6 +101,9 @@ public final class FdWaitOps {
 
   /** One multiplexed worker slice; slices repeat until decided. */
   private static final int SLICE_MS = 50;
+
+  /** A finite timeout of zero, distinct from the no-deadline value 0. */
+  private static final long ZERO_TIMEOUT_DEADLINE = Long.MIN_VALUE;
 
   private static final Object BIND_LOCK = new Object();
 
@@ -265,7 +273,12 @@ public final class FdWaitOps {
    * is OUR bug (valid args never produce it) and throws loudly.
    */
   static Probe pollSingle(int fd, boolean write, int timeoutMs, boolean cLiteral) {
-    MethodHandle poll = bound().poll();
+    return pollSingle(fd, write, timeoutMs, cLiteral, bound());
+  }
+
+  private static Probe pollSingle(
+      int fd, boolean write, int timeoutMs, boolean cLiteral, Binding binding) {
+    MethodHandle poll = binding.poll();
     int events = write ? POLLOUT : POLLIN;
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
@@ -406,10 +419,24 @@ public final class FdWaitOps {
         return 0;
       }
       if (!infinite) {
-        long now = System.nanoTime();
-        remainingMs = (endNanos - now) / 1_000_000L;
+        remainingMs = remainingMillisCeil(endNanos, System.nanoTime());
       }
     }
+  }
+
+  private static long remainingMillisCeil(long deadlineNanos, long nowNanos) {
+    long remainingNanos = deadlineNanos - nowNanos;
+    if (remainingNanos <= 0L) {
+      return 0L;
+    }
+    return 1L + ((remainingNanos - 1L) / 1_000_000L);
+  }
+
+  private static long deadlineAfter(long msecs) {
+    long clamp = Math.min(msecs, Long.MAX_VALUE / 1_000_000L);
+    long deadline = System.nanoTime() + clamp * 1_000_000L;
+    // Reserve zero (no deadline) and MIN_VALUE (queued timeout zero).
+    return deadline == 0L || deadline == ZERO_TIMEOUT_DEADLINE ? deadline + 1L : deadline;
   }
 
   /**
@@ -451,13 +478,18 @@ public final class FdWaitOps {
     // kernel below (a recorded close followed by an unrecorded
     // reopen must not mis-raise). The table is for lifecycle
     // (reuse-across-time), never for current validity.
-    // Inline timeout-0 observation (real poll, not fiat). EINTR
-    // reports WAIT: park and let the worker re-observe.
-    final Probe observed;
-    try {
-      observed = pollSingle(fd, write, 0, false);
-    } catch (IllegalStateException e) {
-      return f.fault(e.getMessage());
+    // Use only an already-published binding on the capability. A cold
+    // binding queues directly to the shared worker, which binds off-capability.
+    // Inline timeout-0 observation is a real poll (not fiat); EINTR
+    // reports WAIT and parks for worker re-observation.
+    Binding binding = BOUND;
+    Probe observed = Probe.WAIT;
+    if (binding != null) {
+      try {
+        observed = pollSingle(fd, write, 0, false, binding);
+      } catch (IllegalStateException e) {
+        return f.fault(e.getMessage());
+      }
     }
     if (observed == Probe.READY) {
       return Abi.CONTINUE;
@@ -512,8 +544,9 @@ public final class FdWaitOps {
     boolean settled;
     MessageFdComplete.Outcome outcome;
     // fdReady-safe tri-state collection: deadlineNanos 0 means none
-    // (plain wait or infinite msecs); otherwise the worker completes
-    // TIMEOUT at expiry. result/errno publish on completion.
+    // (plain wait or infinite msecs), MIN_VALUE requests one queued
+    // timeout-zero observation, and other values are finite deadlines.
+    // result/errno publish on completion.
     long deadlineNanos;
     boolean collectTri;
     int triResult;
@@ -535,8 +568,9 @@ public final class FdWaitOps {
    * {@code Abi.BLOCK} (parked), {@code Abi.CONTINUE} with the
    * decision in {@code w[0]} (and {@link DeviceErrno} set on -1),
    * or {@code Abi.FAULT} (loud resource/config failure). Never
-   * raises: bad fd reports -1 like the C routine. msecs 0 decides
-   * inline (never parks); msecs negative parks unboundedly;
+   * raises: bad fd reports -1 like the C routine. A warm msecs 0
+   * probe decides inline; a cold binding uses an off-capability
+   * queued zero-timeout observation. Negative msecs parks unboundedly;
    * isSock is ignored on POSIX (native-identical).
    */
   public static int fdReadySafe(Fiber f, long fdLong, long write, long msecs) {
@@ -551,11 +585,20 @@ public final class FdWaitOps {
     // Negative fds ride poll(2) itself, which ignores them
     // (C-identical: never ready, never an error here).
     int fd = (int) fdLong;
-    Probe observed;
-    try {
-      observed = pollSingle(fd, write != 0L, 0, true);
-    } catch (IllegalStateException e) {
-      return f.fault(e.getMessage());
+    long deadline = msecs > 0L ? deadlineAfter(msecs) : 0L;
+    // Never perform the first native bind on a capability. The shared
+    // worker binds off-capability; until it publishes the handle, this
+    // request takes the ordinary queued completion path.
+    Binding binding = BOUND;
+    Probe observed = Probe.WAIT;
+    if (binding != null) {
+      try {
+        // Keep the capability-side path bounded: EINTR is not an
+        // observation, so defer it to the shared off-capability worker.
+        observed = pollSingle(fd, write != 0L, 0, true, binding);
+      } catch (IllegalStateException e) {
+        return f.fault(e.getMessage());
+      }
     }
     if (observed == Probe.READY) {
       f.w[0] = 1L;
@@ -566,14 +609,12 @@ public final class FdWaitOps {
       DeviceErrno.set(EBADF);
       return Abi.CONTINUE;
     }
-    if (msecs == 0L) {
+    if (msecs == 0L && binding != null && observed == Probe.WAIT) {
       f.w[0] = 0L;
       return Abi.CONTINUE;
     }
-    long deadline = 0L;
-    if (msecs > 0L) {
-      long clamp = Math.min(msecs, Long.MAX_VALUE / 1_000_000L);
-      deadline = System.nanoTime() + clamp * 1_000_000L;
+    if (msecs == 0L) {
+      deadline = ZERO_TIMEOUT_DEADLINE;
     }
     synchronized (RtsLock.LOCK) {
       if (death != null) {
@@ -734,6 +775,7 @@ public final class FdWaitOps {
         return ThreadOps.NOT_BLOCKED;
       }
     }
+  }
 
   /**
    * Mark the shared service shut down; the worker drain below
@@ -742,50 +784,49 @@ public final class FdWaitOps {
    * {@code blockedOn} from this thread; owners apply). Settled
    * winners keep their outcome.
    */
+  static void close() {
+    shutdown = true;
+    LockSupport.unpark(WORKER);
   }
-static void close() {
-  shutdown = true;
-  LockSupport.unpark(WORKER);
-}
 
-/**
- * Detach one scheduler's linked waiters from both lanes
- * silently, settled or not (shutdown path): their fibers are
- * dying via scheduler shutdown, so no completion is posted.
- * Settled in-flight records must go too: their completions
- * refuse DONE at apply and would otherwise retain the global
- * record forever. Other schedulers' waiters are untouched.
- */
-static void detach(Scheduler s) {
-  synchronized (RtsLock.LOCK) {
-    LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
-    READY_LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
+  /**
+   * Detach one scheduler's linked waiters from both lanes
+   * silently, settled or not (shutdown path): their fibers are
+   * dying via scheduler shutdown, so no completion is posted.
+   * Settled in-flight records must go too: their completions
+   * refuse DONE at apply and would otherwise retain the global
+   * record forever. Other schedulers' waiters are untouched.
+   */
+  static void detach(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
+      READY_LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
+    }
   }
-}
 
-/**
- * True while {@code s} owns a linked fd wait on either lane,
- * settled or not (RtsLock). Settled requests deliberately
- * remain linked until owner {@code afterWake}, so linkage (not
- * settled-ness) marks pending-or-in-flight: a completion
- * marked-settled but not yet posted/applied still counts,
- * closing the settle-then-post window for idle roots.
- */
-static boolean hasPendingFor(Scheduler s) {
-  synchronized (RtsLock.LOCK) {
-    for (Waiter w : LANE.waiters) {
-      if (w.fiber.scheduler == s) {
-        return true;
+  /**
+   * True while {@code s} owns a linked fd wait on either lane,
+   * settled or not (RtsLock). Settled requests deliberately
+   * remain linked until owner {@code afterWake}, so linkage (not
+   * settled-ness) marks pending-or-in-flight: a completion
+   * marked-settled but not yet posted/applied still counts,
+   * closing the settle-then-post window for idle roots.
+   */
+  static boolean hasPendingFor(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      for (Waiter w : LANE.waiters) {
+        if (w.fiber.scheduler == s) {
+          return true;
+        }
       }
-    }
-    for (Waiter w : READY_LANE.waiters) {
-      if (w.fiber.scheduler == s) {
-        return true;
+      for (Waiter w : READY_LANE.waiters) {
+        if (w.fiber.scheduler == s) {
+          return true;
+        }
       }
+      return false;
     }
-    return false;
   }
-}
 
   /**
    * Worker death: loud, and no waiter is ever stranded silently.
@@ -797,6 +838,7 @@ static boolean hasPendingFor(Scheduler s) {
    */
   static void workerDied(Throwable cause) {
     death = cause;
+    String failureText = "FdWaitOps: worker died: " + cause;
     ArrayList<Waiter> owned = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (FdWaitLane lane : new FdWaitLane[] {LANE, READY_LANE}) {
@@ -804,7 +846,6 @@ static boolean hasPendingFor(Scheduler s) {
           if (!w.settled) {
             w.settled = true;
             w.outcome = MessageFdComplete.Outcome.FAILED;
-            w.fiber.fault("FdWaitOps: worker died: " + cause);
             owned.add(w);
           }
         }
@@ -812,7 +853,7 @@ static boolean hasPendingFor(Scheduler s) {
     }
     for (Waiter w : owned) {
       w.fiber.scheduler.postToOwner(
-          w.fiber, new MessageFdComplete(w.fiber, w.edge, w.outcome));
+          w.fiber, new MessageFdComplete(w.fiber, w.edge, w.outcome, failureText));
     }
   }
 
@@ -874,17 +915,37 @@ static boolean hasPendingFor(Scheduler s) {
         // for every fd in the set, so waiters with deadline at
         // or before sliceStart+timeout are covered then.
         long sliceStart = System.nanoTime();
-        long minDeadline = Long.MAX_VALUE;
+        long minRemainingNanos = 0L;
+        boolean hasDeadline = false;
+        boolean zeroTimeout = false;
         for (int i = 0; i < n; i++) {
           Waiter w = snap.get(i);
-          if (w.collectTri && w.deadlineNanos != 0L && w.deadlineNanos < minDeadline) {
-            minDeadline = w.deadlineNanos;
+          if (!w.collectTri || w.deadlineNanos == 0L) {
+            continue;
+          }
+          if (w.deadlineNanos == ZERO_TIMEOUT_DEADLINE) {
+            zeroTimeout = true;
+          } else {
+            // Compare relative durations, not absolute nanoTime values:
+            // the absolute deadline may wrap while the duration remains
+            // within the supported signed-difference interval.
+            long remaining = w.deadlineNanos - sliceStart;
+            if (remaining < 0L) {
+              remaining = 0L;
+            }
+            if (!hasDeadline || remaining < minRemainingNanos) {
+              minRemainingNanos = remaining;
+              hasDeadline = true;
+            }
           }
         }
-        int sliceTimeout = SLICE_MS;
-        if (minDeadline != Long.MAX_VALUE) {
-          long remMs = (minDeadline - sliceStart + 999_999L) / 1_000_000L;
-          sliceTimeout = (int) Math.min((long) SLICE_MS, Math.max(remMs, 0L));
+        int sliceTimeout = zeroTimeout ? 0 : SLICE_MS;
+        if (!zeroTimeout && hasDeadline) {
+          long remMs = 0L;
+          if (minRemainingNanos > 0L) {
+            remMs = 1L + ((minRemainingNanos - 1L) / 1_000_000L);
+          }
+          sliceTimeout = (int) Math.min((long) SLICE_MS, remMs);
         }
         long coverageEnd = sliceStart + (long) sliceTimeout * 1_000_000L;
         int rc;
@@ -950,11 +1011,11 @@ static boolean hasPendingFor(Scheduler s) {
           }
           complete(w, out);
         }
-        // A poll returned with hits: hits completed READY above
-        // (ready wins ties, exactly like C checking res > 0
-        // first). Non-hit waiters never expire on a hit slice:
-        // the return may precede their deadline, and only a
-        // re-slice covering it decides them.
+        // A hit on another fd cannot starve an expired tri-state
+        // waiter. Each due non-hit gets its own real zero-timeout
+        // observation after the deadline; clock passage alone
+        // never produces TIMEOUT.
+        observeDueTriWaiters(snap, n);
       }
     } catch (Throwable t) {
       workerDied(t);
@@ -1054,7 +1115,10 @@ static boolean hasPendingFor(Scheduler s) {
   static void expireDeadlines(ArrayList<Waiter> snap, int n, long coverageEnd) {
     for (int i = 0; i < n; i++) {
       Waiter w = snap.get(i);
-      if (!w.collectTri || w.deadlineNanos == 0L || w.deadlineNanos > coverageEnd) {
+      if (!w.collectTri
+          || w.deadlineNanos == 0L
+          || (w.deadlineNanos != ZERO_TIMEOUT_DEADLINE
+              && w.deadlineNanos - coverageEnd > 0L)) {
         continue;
       }
       completeTri(w, 0, 0);
@@ -1062,13 +1126,53 @@ static boolean hasPendingFor(Scheduler s) {
   }
 
   /**
+   * A hit on one descriptor can make poll return before another tri-state
+   * waiter's deadline. Once due, take a fresh real zero-timeout observation
+   * for that descriptor; only its result may publish READY, TIMEOUT, or
+   * BAD_FD. EINTR has no observation and is retried without deciding.
+   */
+  private static void observeDueTriWaiters(ArrayList<Waiter> snap, int n) {
+    long now = System.nanoTime();
+    for (int i = 0; i < n; i++) {
+      Waiter w = snap.get(i);
+      long deadline = w.deadlineNanos;
+      if (!w.collectTri
+          || deadline == 0L
+          || (deadline != ZERO_TIMEOUT_DEADLINE && deadline - now > 0L)) {
+        continue;
+      }
+      synchronized (RtsLock.LOCK) {
+        if (w.settled || !hasWaiter(w.lane, w.fiber, w.edge)) {
+          continue;
+        }
+      }
+      Probe observed;
+      observed = pollSingle(w.fd, w.write, 0, true);
+      if (observed == Probe.INTR) {
+        // No observation means no decision. Re-enter the outer loop
+        // so shutdown, cancellation, and other waiters are rechecked.
+        return;
+      }
+      if (observed == Probe.READY) {
+        completeTri(w, 1, 0);
+      } else if (observed == Probe.BAD_FD) {
+        completeTri(w, -1, EBADF);
+      } else {
+        completeTri(w, 0, 0);
+      }
+    }
+  }
+
+  /**
    * Settle one waiter and post its completion. Linkage recheck
    * (async cancel may have unlinked it) and a final incarnation
-   * recheck (a mutation may have landed between the poll and
-   * this post) both precede publication. Any epoch change
-   * invalidates to {@code BAD_FD}; there is no adoption rule
-   * (materialization never bumps, so -1 is just the starting
-   * generation). Poll stays outside both locks throughout.
+   * sample precede settlement. The sample detects mutations that
+   * linearized before it; a later mutation can race the separately
+   * locked settlement (the lifecycle and {@code RtsLock} are not
+   * nested). There is no atomic cross-lock publication point here,
+   * and no native-equivalence claim for that interval. There is no
+   * adoption rule (materialization never bumps, so -1 is just the
+   * starting generation). Poll stays outside both locks.
    */
   static void complete(Waiter w, MessageFdComplete.Outcome out) {
     MessageFdComplete.Outcome published = out;
@@ -1102,10 +1206,11 @@ static boolean hasPendingFor(Scheduler s) {
    * linkage stays until owner wake-apply.
    */
   static void completeTri(Waiter w, int result, int errno) {
-    // Final incarnation recheck (mirrors complete()): a
-    // close/dup2/reuse landing between the poll and this post
-    // fails closed to -1/EBADF — the observed readiness may
-    // belong to another file now. Poll stays outside both locks.
+    // Final incarnation sample (mirrors complete()): a recorded
+    // close/dup2/reuse before this sample fails closed to -1/EBADF.
+    // The sample and settlement below use separate locks by design;
+    // a mutation after this sample can race settlement. Poll stays
+    // outside both locks, and lifecycle/RtsLock are never nested.
     int published = result;
     int publishedErrno = errno;
     long submit;
@@ -1127,7 +1232,7 @@ static boolean hasPendingFor(Scheduler s) {
     }
     if (post) {
       w.fiber.scheduler.postToOwner(
-          w.fiber, new MessageFdReadyComplete(w.fiber, w.edge, result, errno));
+          w.fiber, new MessageFdReadyComplete(w.fiber, w.edge, published, publishedErrno));
     }
   }
 }

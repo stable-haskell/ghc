@@ -10,11 +10,17 @@ package ghcjvm.rts;
  * a synchronous {@code awaitEvent} IOError pending (raised at the
  * resume point regardless of mask, like the native primop outcome).
  */
-public record MessageFdComplete(Fiber target, Object token, Outcome outcome) implements Message {
+public record MessageFdComplete(Fiber target, Object token, Outcome outcome, String failureText)
+    implements Message {
+  /** Existing completion shape for non-failure outcomes and legacy callers. */
+  public MessageFdComplete(Fiber target, Object token, Outcome outcome) {
+    this(target, token, outcome, null);
+  }
+
   /**
    * Completion outcome: readiness observed; the fd went bad
    * (raise the synchronous {@code awaitEvent} IOError); the lane
-   * worker died (fault text already on the fiber); the lane shut
+   * worker died (failure text is applied by the owner); the lane shut
    * down (async {@code RESOURCE_CLOSED}, NioWait close shape).
    * Every outcome is token-checked at apply; stale ones no-op.
    */
