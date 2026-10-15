@@ -76,6 +76,7 @@ public final class Main {
     boolean stats = false;
     boolean linkOnly = false;
     boolean io = false;
+    String profile = "pure";
     int i = 0;
     try {
       for (; i < argv.length && argv[i].startsWith("--"); i++) {
@@ -86,6 +87,7 @@ public final class Main {
           case "--stats" -> stats = true;
           case "--link-only" -> linkOnly = true;
           case "--io" -> io = true;
+          case "--profile" -> profile = argv[++i];
           default -> {
             return hsExit(usage("unknown option " + argv[i]));
           }
@@ -93,6 +95,21 @@ public final class Main {
       }
     } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
       return hsExit(usage("bad option value"));
+    }
+    if (!profile.equals("pure") && !profile.equals("native")) {
+      return hsExit(usage("profile must be pure|native"));
+    }
+    // Explicit profile choice only: pure (default) selects nothing, native
+    // binds the four lanes once on the startup thread, before link and long
+    // before any capability exists. A selection failure is an environment
+    // failure (fail-closed gates, missing libc), never a silent pure run.
+    if (profile.equals("native")) {
+      try {
+        NativeBootstrap.selectNative();
+      } catch (IllegalStateException e) {
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return hsExit(Abi.EXIT_LOAD);
+      }
     }
     if (io) {
       if (argv.length - i != 2) {
@@ -494,7 +511,7 @@ public final class Main {
   private static int usage(String message) {
     System.err.println("ghc-jvm: " + message);
     System.err.println(
-        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] PROGRAM.jar Module.entry N");
+        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] [--profile pure|native] PROGRAM.jar Module.entry N");
     return hsExit(Abi.EXIT_USAGE);
   }
 
