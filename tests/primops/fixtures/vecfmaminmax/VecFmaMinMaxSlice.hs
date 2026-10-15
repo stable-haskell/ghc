@@ -21,6 +21,7 @@
 module VecFmaMinMaxSlice (entry, caseCount) where
 
 import GHC.Exts
+import GHC.Prim
 
 caseCount :: Int
 caseCount = 600
