@@ -1140,7 +1140,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # two Goal-0024 FORK names (fork#/forkOn#, ordinary emitters
         # into the frozen forkConfigured seam) via ForkOpsCheck (57)
         # + ForkEmitCheck (12 + --haskell 5-row O0/O1 native match)
-        # + fixtures + spec/baseline gate.
+        # + fixtures + spec/baseline gate, + four Goal-0024 SPARK
+        # names (par#/spark#/getSpark#/numSparks#, ordinary emitters
+        # into the calling fiber's shared scheduler pool) via
+        # SparkPrimopCheck (52) + SparkEmitCheck + fixtures +
+        # spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1325,6 +1329,7 @@ class SpecGenS2bTests(unittest.TestCase):
                          | {"killThread#"}
                          | {"labelThread#", "threadLabel#", "isCurrentThreadBound#"}
                          | {"fork#", "forkOn#"}
+                         | {"par#", "spark#", "getSpark#", "numSparks#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",

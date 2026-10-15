@@ -40,10 +40,6 @@ public final class RefusingPrimopRts {
     s.add("compactAdd#");
     s.add("compactAddWithSharing#");
     s.add("compactSize#");
-    s.add("par#");
-    s.add("spark#");
-    s.add("getSpark#");
-    s.add("numSparks#");
     s.add("addrToAny#");
     s.add("anyToAddr#");
     s.add("mkApUpd0#");

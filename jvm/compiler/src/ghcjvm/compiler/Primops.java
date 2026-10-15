@@ -865,6 +865,10 @@ public final class Primops {
     // Fork two (Goal 0024 fork slice): fork#/forkOn# over ForkFamily
     // emitters into ForkOps on the frozen forkConfigured seam.
     registerForkTwoFamily();
+    // Spark four (Goal 0024 spark slice): par#/spark#/getSpark#/
+    // numSparks# over SparkFamily emitters into SparkPrimopOps on
+    // the calling fiber's shared scheduler pool.
+    registerSparkFamily();
     // MEM180-ByteArray (Goal 0024 SIMD memory): six templates over the
     // pinned 30 vector shapes, 180 concrete index/read/write names over
     // VecByteArrayFamily emitters into ghcjvm.rts.VecByteArrayOps.
@@ -2620,6 +2624,30 @@ public final class Primops {
     SPECS.put("forkOn#", new Spec(3, 2,
         List.of(Rep.INT, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
         need(e, "forkOn#")));
+  }
+
+  /**
+   * Spark four (Goal 0024 spark slice): {@code par# :: a -> Int#}
+   * (sparks lazily, always 1), {@code spark# :: a -> State# s ->
+   * (# State# s, a #)}, {@code getSpark# :: State# s ->
+   * (# State# s, Int#, a #)} (never blocks; {@code (0, False)} on
+   * empty), {@code numSparks# :: State# s -> (# State# s, Int# #)},
+   * over SparkFamily emitters into SparkPrimopOps.
+   */
+  private static void registerSparkFamily() {
+    Map<String, Emitter> e = new SparkFamily().emitters();
+    SPECS.put("par#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT),
+        need(e, "par#")));
+    SPECS.put("spark#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "spark#")));
+    SPECS.put("getSpark#", new Spec(1, 3,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED),
+        need(e, "getSpark#")));
+    SPECS.put("numSparks#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "numSparks#")));
   }
 
   /**

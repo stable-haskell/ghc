@@ -38,10 +38,6 @@ UNIMPLEMENTED = [
     "compactAdd#",
     "compactAddWithSharing#",
     "compactSize#",
-    "par#",
-    "spark#",
-    "getSpark#",
-    "numSparks#",
     "addrToAny#",
     "anyToAddr#",
     "mkApUpd0#",
@@ -88,7 +84,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 71)
+        self.assertEqual(len(UNIMPLEMENTED), 67)
 
     def test_unimplemented_casInt8Array_(self) -> None:
         self.fail(
@@ -243,30 +239,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_compactSize_(self) -> None:
         self.fail(
             'primop compactSize# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_par_(self) -> None:
-        self.fail(
-            'primop par# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_spark_(self) -> None:
-        self.fail(
-            'primop spark# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_getSpark_(self) -> None:
-        self.fail(
-            'primop getSpark# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_numSparks_(self) -> None:
-        self.fail(
-            'primop numSparks# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

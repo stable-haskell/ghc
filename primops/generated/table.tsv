@@ -693,10 +693,10 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 692	CompactAddWithSharing	compactAddWithSharing#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false		ReadWriteEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
 693	CompactSize	compactSize#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Word#"]	false		ReadWriteEffect	false	false	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Word# #)
 694	ReallyUnsafePtrEqualityOp	reallyUnsafePtrEquality#	GenPrimOp	Unsafe pointer equality	["a_levpoly","b_levpoly"]	["Int#"]	true	DoNotWarnCanFail	CanFail	false	true	[]	a_levpoly -> b_levpoly -> Int#
-695	ParOp	par#	GenPrimOp	Parallelism	["a"]	["Int#"]	false		ReadWriteEffect	false	false	[]	a -> Int#
-696	SparkOp	spark#	GenPrimOp	Parallelism	["a","State# s"]	["State# s","a"]	false		ReadWriteEffect	false	false	[]	a -> State# s -> (# State# s, a #)
-697	GetSparkOp	getSpark#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#","a"]	false		ReadWriteEffect	false	false	[]	State# s -> (# State# s, Int#, a #)
-698	NumSparks	numSparks#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#"]	false		ReadWriteEffect	false	false	[]	State# s -> (# State# s, Int# #)
+695	ParOp	par#	GenPrimOp	Parallelism	["a"]	["Int#"]	false		ReadWriteEffect	false	true	[]	a -> Int#
+696	SparkOp	spark#	GenPrimOp	Parallelism	["a","State# s"]	["State# s","a"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> (# State# s, a #)
+697	GetSparkOp	getSpark#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#","a"]	false		ReadWriteEffect	false	true	[]	State# s -> (# State# s, Int#, a #)
+698	NumSparks	numSparks#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#"]	false		ReadWriteEffect	false	true	[]	State# s -> (# State# s, Int# #)
 699	KeepAliveOp	keepAlive#	GenPrimOp	Controlling object lifetime	["a_levpoly","State# s","(State# s -> b_reppoly)"]	["b_reppoly"]	false		ReadWriteEffect	false	true	[]	a_levpoly -> State# s -> (State# s -> b_reppoly) -> b_reppoly
 700	DataToTagSmallOp	dataToTagSmall#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#
 701	DataToTagLargeOp	dataToTagLarge#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#

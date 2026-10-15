@@ -179,6 +179,7 @@ getCurrentCCS#	2	2
 getMaskingState#	1	2
 getSizeofMutableByteArray#	2	2
 getSizeofSmallMutableArray#	2	2
+getSpark#	1	3
 gtAddr#	2	1
 gtChar#	2	1
 gtFloat#	2	1
@@ -422,6 +423,7 @@ notI#	1	1
 notWord16#	1	1
 notWord32#	1	1
 notWord8#	1	1
+numSparks#	1	2
 or#	2	1
 or64#	2	1
 orI#	2	1
@@ -429,6 +431,7 @@ orWord16#	2	1
 orWord32#	2	1
 orWord8#	2	1
 ord#	1	1
+par#	1	1
 pdep#	2	1
 pdep16#	2	1
 pdep32#	2	1
@@ -652,6 +655,7 @@ sizeofMutableArray#	1	1
 sizeofMutableByteArray#	1	1
 sizeofSmallArray#	1	1
 sizeofSmallMutableArray#	1	1
+spark#	2	2
 sqrtDouble#	1	1
 sqrtFloat#	1	1
 stableNameToInt#	1	1

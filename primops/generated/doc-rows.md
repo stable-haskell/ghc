@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 945. Implemented: 874. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
+Rows: 945. Implemented: 878. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -701,10 +701,10 @@ Rows: 945. Implemented: 874. CanFail: 172. can_fail_warning: 310. Target-defined
 | 692 | `compactAddWithSharing#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 693 | `compactSize#` | `Compact#, State# RealWorld` | `State# RealWorld, Word#` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 694 | `reallyUnsafePtrEquality#` | `a_levpoly, b_levpoly` | `Int#` | Y | DoNotWarnCanFail | CanFail | N | Y | Unsafe pointer equality |
-| 695 | `par#` | `a` | `Int#` | N | — | ReadWriteEffect | N | N | Parallelism |
-| 696 | `spark#` | `a, State# s` | `State# s, a` | N | — | ReadWriteEffect | N | N | Parallelism |
-| 697 | `getSpark#` | `State# s` | `State# s, Int#, a` | N | — | ReadWriteEffect | N | N | Parallelism |
-| 698 | `numSparks#` | `State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | N | Parallelism |
+| 695 | `par#` | `a` | `Int#` | N | — | ReadWriteEffect | N | Y | Parallelism |
+| 696 | `spark#` | `a, State# s` | `State# s, a` | N | — | ReadWriteEffect | N | Y | Parallelism |
+| 697 | `getSpark#` | `State# s` | `State# s, Int#, a` | N | — | ReadWriteEffect | N | Y | Parallelism |
+| 698 | `numSparks#` | `State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | Y | Parallelism |
 | 699 | `keepAlive#` | `a_levpoly, State# s, (State# s -> b_reppoly)` | `b_reppoly` | N | — | ReadWriteEffect | N | Y | Controlling object lifetime |
 | 700 | `dataToTagSmall#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |
 | 701 | `dataToTagLarge#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |

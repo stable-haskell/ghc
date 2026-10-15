@@ -61,10 +61,6 @@ public final class RefusingPrimopTable {
     m.put("CompactAdd", new Row("CompactAdd", "compactAdd#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
     m.put("CompactAddWithSharing", new Row("CompactAddWithSharing", "compactAddWithSharing#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
     m.put("CompactSize", new Row("CompactSize", "compactSize#", new String[] {"Compact#", "State# RealWorld"}, new String[] {"State# RealWorld", "Word#"}, false, "ReadWriteEffect", false));
-    m.put("ParOp", new Row("ParOp", "par#", new String[] {"a"}, new String[] {"Int#"}, false, "ReadWriteEffect", false));
-    m.put("SparkOp", new Row("SparkOp", "spark#", new String[] {"a", "State# s"}, new String[] {"State# s", "a"}, false, "ReadWriteEffect", false));
-    m.put("GetSparkOp", new Row("GetSparkOp", "getSpark#", new String[] {"State# s"}, new String[] {"State# s", "Int#", "a"}, false, "ReadWriteEffect", false));
-    m.put("NumSparks", new Row("NumSparks", "numSparks#", new String[] {"State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
     m.put("AddrToAnyOp", new Row("AddrToAnyOp", "addrToAny#", new String[] {"Addr#"}, new String[] {"a_levpoly"}, false, "NoEffect", false));
     m.put("AnyToAddrOp", new Row("AnyToAddrOp", "anyToAddr#", new String[] {"a", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#"}, false, "NoEffect", false));
     m.put("MkApUpd0_Op", new Row("MkApUpd0_Op", "mkApUpd0#", new String[] {"BCO"}, new String[] {"a"}, false, "NoEffect", false));

@@ -2200,6 +2200,7 @@ final class Codegen {
         new MVarFamily(),
         new SizedFamily(),
         new StmFamily(),
+        new SparkFamily(),
         new TagFamily(),
         new TagToEnumFamily(),
         new ThreadFamily(),
