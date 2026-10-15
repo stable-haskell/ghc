@@ -1,11 +1,18 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Exact scalar FMA oracle preparation
+# Exact scalar FMA oracle
 
-Status: source preparation only. No compiler, frontend, native executable or
-JVM has run for this corpus. Inputs, selectors and observation policy are fixed
-before execution. This adds no compatibility claim or vector-capture exception.
-It neither imports nor edits VecFmaEdgeModel, its 193-row launcher, old oracles,
-or JVM helpers. The future compiled vector consumer is still needed.
+Status: the fixed 385 observations now have qualified independent scalar-native
+O0/O1 captures and ordinary scalar producer captures on the pinned GHC profile.
+`native-exact385.expected` preserves the exact native bytes, promoted before any
+target JVM execution. Inputs, selectors and observation policy were sealed at
+commit `68846bcb8210867e076870bce91c7f1933ef4bdf` before capture and remain
+unchanged. Preparation-only comments in those immutable Haskell sources record
+their earlier sealing state; the current evidence is recorded below.
+
+This adds no native-vector, JVM, registration or compatibility qualification,
+and no vector-capture exception. It neither imports nor edits VecFmaEdgeModel,
+its 193-row launcher, older oracles or JVM helpers. The separate vector consumer
+preparation still needs its actual producer and execution evidence.
 
 FmaExactOracle imports only GHC.Exts. Each result comes directly from one actual
 pinned-GHC scalar FMA primitive. It does not reconstruct FMA with separately
@@ -89,7 +96,7 @@ rounding the multiplication first loses that residual. Row 2 uses
 exact product outside the destination range before cancellation. These are
 input-design rationales, not recorded native outcomes.
 
-## Qualification still pending
+## Native qualification, 2026-10-15
 
 Pinned source: GHC 9.14 revision `2c2ebfa8a18a017f023d3681efc98e6731281abd`.
 `compiler/GHC/Builtin/primops.txt.pp:1507-1531` declares the eight scalar
@@ -97,14 +104,109 @@ primops; the bitcast signatures are at 1286-1292 and 1456-1462. Primitive
 variants are x*y+z, x*y-z, -x*y+z, -x*y-z, each with one final rounding.
 These descriptions do not implement the oracle: all eight calls are direct.
 
-After a coordinator heavy-slot grant, compile the native launcher with the
-matching pinned GHC at O0 and O1 with `-mfma`, under the existing resource and
-sandbox wrappers. Capture exact commands, tool/source hashes, outputs and
-runtime environment. Inspect final STG to establish all eight primitive sites
-survive with runtime operands. NOINLINE on input selection, operation helpers
-and observations is source intent; survival has not been measured.
-Do not use fast-math flags or assume an unqualified C-library fallback is IEEE
-exact. Do not change the triples, comparison policy or expected outputs after
-observing a failure to make it pass. A later vector consumer must independently
-show every observed lane reaches its matching scalar row; this corpus alone
-does not establish that transport or any vector backend's correctness.
+The corrected six-command attempt passed native compile/run at **both `-O0`
+and `-O1`, with `-mfma`**, and ordinary frontend captures at both levels. Each
+native run produced exactly 385 rows, byte-identical between levels. All eight
+named scalar FMA sites survived with runtime operands in both native final-STG
+dumps. Each ordinary JSTG document passed the full document validator and
+contained exactly one site for each of the eight operations: three `float`
+operands and one `float` result, or three `double` operands and one `double`
+result. The captured entry is `[int] -> [int]` in both documents.
+
+The native target is the pinned GHC's AArch64 Darwin profile; the promotion
+host observed using pinned Python 3.12.14 was Darwin arm64, kernel 25.5.0.
+Captured documents identify GHC 9.14, ordinary `ghc-jvm-frontend 0.1`,
+`stable-ghc-9.14`, JSTG ABI `jstg-2.2-draft`, `jvm64`, word_bits 64.
+No `--jstg-only`, LLVM overlay or fast-math flag was used.
+
+All native compiles used `-no-user-package-db -package-env -`, the pinned
+libiconv search path, `-mfma -ddump-stg-final -Wall -Werror -fforce-recomp`,
+`-threaded -rtsopts`, snapshot input and product directories, and
+`+RTS -N1 -M256M -RTS`. Native executables ran with the same RTS flags.
+Ordinary frontend invocations used explicit `--ghc-libdir` pointing to the
+pinned GHC libdir, `--jstg-out`, the same package isolation, libiconv path,
+`-mfma -Wall -Werror -fforce-recomp`, `-O0` or `-O1`, and `-no-link`.
+Complete argv vectors and resource observations are retained in the bound
+receipts below. Final-STG output was captured on stdout, not dumped to files.
+
+| Phase | Result | Wall seconds |
+|---|---|---:|
+| native compile O0 | PASS | 25.926 |
+| native run O0 | PASS, 385 rows | 8.062 |
+| native compile O1 | PASS | 10.329 |
+| native run O1 | PASS, identical 385 rows | 2.071 |
+| ordinary frontend O0 | PASS | 7.594 |
+| ordinary frontend O1 | PASS | 8.479 |
+
+The corrected attempt took **63.327 seconds overall**, with 62.461 seconds
+summed command wall time and sampled peak process-group RSS **317.3 MiB**.
+These are observations from one attempt, not a benchmark. Commands ran under
+the existing network-denied sandbox with per-command 90-second wall,
+60-second CPU, 512-MiB process-group RSS, 24-process, 256-MiB product and
+2-MiB-per-stream caps. Separate producer validation passed; its resource
+receipt records 1.096 seconds wall time. Both receipts record their owned
+process groups absent after cleanup.
+
+The first attempt's dump-file setup failure remains preserved. The correction
+removed only `-ddump-to-file` and `-dumpdir`, retaining `-ddump-stg-final` in
+bounded captured streams. It did not change Haskell source, input triples,
+observation policy, expected results or sandbox permissions. This is no Nix
+packaging or general toolchain-qualification claim.
+
+## Exact source, tool and receipt bindings
+
+The Root-owned capture cache is
+`/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0024-root-fma-exact-oracle/.cache/root-fma-exact-oracle-dumpstdout-20261015`.
+Its unmodified receipts and raw captures remain outside Git; only the controlled
+385-row observation fixture is promoted here.
+
+| Source or tool | SHA-256 |
+|---|---|
+| FmaExactOracle.hs, source commit 68846bcb | `3b221105d9addca259b6d68252804af088c39e15a74b20798c0d26664cc429dc` |
+| FmaExactOracleNativeMain.hs, source commit 68846bcb | `d55282fcd664978e6dfdd982aea191ef2c29fe59915337f6d0fcbc5b688491fd` |
+| pinned GHC executable, store yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi | `4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483` |
+| ordinary frontend executable | `ebd31c5ced3ef1b44b9c444ff55f0048fcae1efb574963e361288fcc1aa6332b` |
+| pinned Python 3.12.14 | `d5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44` |
+| pinned clang wrapper 21.1.8 | `e9df60878ae974e7c475fd921f33cc819c04e569c2162e38b0070ef31edba68d` |
+| scripts/jvm_sandbox.py | `26bf79cb8e940b85f3bcef16f2d7eee76bc513c444c9cf1232084643e43b0b58` |
+
+`config.json` retains exact executable paths and source/tool bindings, SHA-256
+`9e906bc16589178f8ee61671428e602259c5d644053112680b7d4aab6d2370d5`.
+
+| Receipt or captured artifact | SHA-256 |
+|---|---|
+| corrected combined-result.json | `83a11948bea3bd0f3f6e5ec203c029954a43459fbfcb8eae48653f3662f580b5` |
+| producer-validation.json, including full validator/source bindings | `522dcd4c3fd137d0e0326c669ef764be0694f9efca19a83177e93c6b80def68e` |
+| native-exact385.txt, copied byte-for-byte to native-exact385.expected | `4756a38eb9164cced1203610dc6d55298dc3cdc87bf88947eb9f1f614666ca1d` |
+| O0 FmaExactOracle.jstg.json | `34c7604d3398944e2a5fd4da39310c9f9b51f7c04bd420fd207dde9ec8a42986` |
+| O1 FmaExactOracle.jstg.json | `d11477b1d2b0efc821efd4ae479992f082584eee93c6da1e9935e54456c411db` |
+| O0 native final-STG stdout | `162949dc62d03c9de166093cbbf9203623a9fd9a3a63080d67f9f0c7491f6a94` |
+| O1 native final-STG stdout | `4496c1aba1286f1097d427b409b697a4e99c2cbdfafbc46f3c4021ec28cf4631` |
+| first-attempt combined-result.json, sibling root-fma-exact-oracle-20261015 cache | `94e43332b23a55ae2a6fcab81e83b20026e7ee74c4bf9be2daf05ef2c88e05a6` |
+
+## Protected expectation and future vector comparison
+
+`native-exact385.expected` is a controlled independent scalar-native expectation:
+**4239 exact bytes, 385 LF-terminated ASCII rows**, canonical decimal `index value`
+columns, indices 0..384 in order, Float-bit rows zero-extended to unsigned Word32,
+Double-bit rows signed Int64 patterns, 192 separate 0/1 NaN flags with their fixed
+canonical bit words, and final `384 -1`. It was captured independently before any
+target JVM execution, not derived from target output or a JVM FMA helper.
+
+The target implementation must never rewrite this expectation, the input tables
+or the observation policy to accommodate a mismatch. Preserve both original
+native captures and failed target output. A proposed oracle correction requires
+independent evidence and a separately authorized decision; target failures do not
+authorize regenerating the expected file.
+
+The source-prepared consumer at commit
+`1a9f26b4dc092be6fd2dcce9a407e4a2541684c7` uses its own Java shape/selector map
+for the separate `FmaExactVector` corpus. For all 8064 vector observations it
+looks up scalar index `192*obs + 96*width + 24*variant + ((baseRow+lane)%24)`;
+the vector default selector 8064 maps to scalar default row 384. It does not
+trust target `scalarSelector` or an aggregate. Main owns the independent
+pre-target expansion into 8065 expected rows and future reg-suite wiring.
+
+Actual vector producer-route adoption, per-lane compiled execution and JVM
+agreement remain pending. This scalar evidence qualifies no native-vector
+parity, registration, compatibility profile, complete IEEE behavior or release.
