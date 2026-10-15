@@ -592,6 +592,90 @@ public final class FFIAdmissionCheck {
         "fd-read int result");
   }
 
+  static void fdWriteUnsafe() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdWriteUnsafeOk.jstg.json"), "ffi-write-ok-");
+    String manifest = manifestOf(jar, "FdWriteUnsafeOk");
+    check(
+        "fd-write ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdWriteUnsafeOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-write ok lowers to PosixFdOps.write",
+        blob.contains("ghcjvm/rts/PosixFdOps")
+            && blob.contains("write"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("FdWriteUnsafeOk", "entry", 3, List.of("int32", "addr", "word64"), List.of("lifted"));
+    check("fd-write ok links", entry != null, "entry is null");
+
+    Map<String, byte[]> arityJar = compileJar(posixFdFixture("FdWriteArity.jstg.json"), "ffi-write-arity-");
+    String arityManifest = manifestOf(arityJar, "FdWriteArity");
+    check(
+        "fd-write-arity refusal is recorded",
+        arityManifest != null && arityManifest.contains("foreign operation"),
+        String.valueOf(arityManifest));
+
+    // The safe wrapper20 shape is a DISTINCT row and must stay refused here.
+    Map<String, byte[]> safeJar = compileJar(posixFdFixture("FdWriteSafeOk.jstg.json"), "ffi-write-safe-");
+    String safeManifest = manifestOf(safeJar, "FdWriteSafeOk");
+    check(
+        "fd-write safe20 stays refused",
+        safeManifest != null && safeManifest.contains("foreign operation"),
+        String.valueOf(safeManifest));
+    String safeRejected;
+    try {
+      new Linker(safeJar).link("FdWriteSafeOk", "entry", 3, List.of("int32", "addr", "word64"), List.of("lifted"));
+      safeRejected = null;
+    } catch (Linker.Refused bad) {
+      safeRejected = bad.getMessage();
+    }
+    check(
+        "fd-write safe20 link is refused",
+        safeRejected != null && safeRejected.contains("foreign operation"),
+        String.valueOf(safeRejected));
+
+    String base = Files.readString(posixFdFixture("FdWriteUnsafeOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "ghczuwrapperZC21ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCwrite";
+    refuseMutatedWrite(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "fd-write safe safety");
+    refuseMutatedWrite(
+        mutate(base, "\"conv\":\"capi\"", "\"conv\":\"ccall\"", "conv"),
+        "foreign operation " + label,
+        "fd-write ccall conv");
+    refuseMutatedWrite(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "fd-write non-function");
+    refuseMutatedWrite(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "fd-write bogus label");
+    refuseMutatedWrite(
+        mutate(base, "\"result_reps\":[\"int64\"]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "fd-write int result");
+  }
+
+  static void refuseMutatedWrite(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "FdWriteUnsafeOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("FdWriteUnsafeOk", "entry", 3, List.of("int32", "addr", "word64"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   static void refuseMutatedRead(String mutated, String needle, String label) throws Exception {
     Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
     Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
@@ -601,6 +685,104 @@ public final class FFIAdmissionCheck {
     String rejected;
     try {
       new Linker(jar).link("FdReadUnsafeOk", "entry", 3, List.of("int32", "addr", "word64"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void fdReadyUnsafe() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdReadyUnsafeOk.jstg.json"), "ffi-ready-ok-");
+    String manifest = manifestOf(jar, "FdReadyUnsafeOk");
+    check(
+        "fd-ready-unsafe ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdReadyUnsafeOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-ready-unsafe ok lowers to FdWaitOps.pollReady",
+        blob.contains("ghcjvm/rts/FdWaitOps")
+            && blob.contains("pollReady")
+            && blob.contains("(JJJ)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("FdReadyUnsafeOk", "entry", 4,
+        List.of("int32", "word8", "int64", "word8"), List.of("lifted"));
+    check("fd-ready-unsafe ok links", entry != null, "entry is null");
+
+    String base = Files.readString(posixFdFixture("FdReadyUnsafeOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedReady(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation fdReady",
+        "fd-ready-unsafe int64 result");
+    refuseMutatedReady(
+        mutate(base, "\"label\":\"fdReady\"", "\"label\":\"fdReadyBogus\"", "label"),
+        "foreign operation fdReadyBogus",
+        "fd-ready-unsafe bogus label");
+    refuseMutatedReady(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation fdReady",
+        "fd-ready-unsafe non-function");
+    refuseMutatedReady(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation fdReady",
+        "fd-ready-unsafe capi conv");
+  }
+
+  static void fdReadySafe() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdReadySafeOk.jstg.json"), "ffi-ready-safe-");
+    String manifest = manifestOf(jar, "FdReadySafeOk");
+    check(
+        "fd-ready-safe ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdReadySafeOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-ready-safe ok lowers to FdWaitOps.fdReadySafe",
+        blob.contains("ghcjvm/rts/FdWaitOps")
+            && blob.contains("fdReadySafe")
+            && blob.contains("(Lghcjvm/rts/Fiber;JJJ)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("FdReadySafeOk", "entry", 4,
+        List.of("int32", "word8", "int64", "word8"), List.of("lifted"));
+    check("fd-ready-safe ok links", entry != null, "entry is null");
+
+    String base = Files.readString(posixFdFixture("FdReadySafeOk.jstg.json"), StandardCharsets.UTF_8);
+    // Safety flip on the safe shape yields the unsafe shape, which
+    // the unsafe leg legitimately admits: assert admission WITHOUT
+    // refusal (documents no silent substitution in either direction).
+    String flipped = mutate(base, "\"safety\":\"safe\"", "\"safety\":\"unsafe\"", "safety");
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, flipped, StandardCharsets.UTF_8);
+    Map<String, byte[]> flipJar = compileJar(tmp, "ffi-mutated-");
+    String flipManifest = manifestOf(flipJar, "FdReadySafeOk");
+    check(
+        "fd-ready safe-to-unsafe flip routes to unsafe leg",
+        flipManifest != null && !flipManifest.contains("foreign operation"),
+        String.valueOf(flipManifest));
+    refuseMutatedReady(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"word32\"]", "result rep"),
+        "foreign operation fdReady",
+        "fd-ready-safe word32 result");
+    refuseMutatedReady(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation fdReady",
+        "fd-ready-safe capi conv");
+  }
+
+  static void refuseMutatedReady(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String module = mutated.contains("FdReadySafeOk") ? "FdReadySafeOk" : "FdReadyUnsafeOk";
+    String manifest = manifestOf(jar, module);
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link(module, "entry", 4,
+          List.of("int32", "word8", "int64", "word8"), List.of("lifted"));
       rejected = null;
     } catch (Linker.Refused bad) {
       rejected = bad.getMessage();
@@ -743,6 +925,21 @@ public final class FFIAdmissionCheck {
       fdReadUnsafe();
     } catch (Exception e) {
       check("fd-read section runs", false, String.valueOf(e));
+    }
+    try {
+      fdWriteUnsafe();
+    } catch (Exception e) {
+      check("fd-write section runs", false, String.valueOf(e));
+    }
+    try {
+      fdReadyUnsafe();
+    } catch (Exception e) {
+      check("fd-ready-unsafe section runs", false, String.valueOf(e));
+    }
+    try {
+      fdReadySafe();
+    } catch (Exception e) {
+      check("fd-ready-safe section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

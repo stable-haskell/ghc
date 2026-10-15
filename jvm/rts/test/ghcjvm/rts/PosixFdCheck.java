@@ -291,6 +291,51 @@ public final class PosixFdCheck {
     }
   }
 
+  private static void writePipeRoundtrip() {
+    int[] fds = pipe();
+    NativeSegment seg = new NativeSegment(32);
+    try {
+      byte[] msg = "hello-write".getBytes(StandardCharsets.UTF_8);
+      for (int i = 0; i < msg.length; i++) {
+        seg.setByte(4 + i, msg[i]);
+      }
+      long w = PosixFdOps.write(fds[1], Addr.nativeAddr(seg, 4), msg.length);
+      check("write.pipe-roundtrip", w == msg.length, "rc=" + w);
+      long r = PosixFdOps.read(fds[0], Addr.nativeAddr(seg, 16), msg.length);
+      check("write.pipe-readback", r == msg.length, "rc=" + r);
+      byte[] got = readBytes(seg, 16, msg.length);
+      check("write.pipe-bytes", java.util.Arrays.equals(got, msg), "mismatch");
+      DeviceErrno.set(DeviceErrno.EBADF);
+      long z = PosixFdOps.write(fds[1], Addr.nativeAddr(seg, 0), 0L);
+      check("write.zero-count", z == 0L, "rc=" + z);
+      check("write.zero-preserves", DeviceErrno.get() == DeviceErrno.EBADF,
+          "errno=" + DeviceErrno.get());
+    } finally {
+      PosixFdOps.close(fds[0]);
+      PosixFdOps.close(fds[1]);
+      seg.close();
+    }
+  }
+
+  private static void writeFailures() {
+    NativeSegment seg = new NativeSegment(16);
+    NativeSegment shut = new NativeSegment(16);
+    shut.close();
+    try {
+      Addr good = Addr.nativeAddr(seg, 0);
+      long rc = PosixFdOps.write(-1L, good, 4L);
+      check("write.badfd", rc == -1L && DeviceErrno.get() == DeviceErrno.EBADF,
+          "rc=" + rc + " errno=" + DeviceErrno.get());
+      expectRefused("write.null-buf", () -> PosixFdOps.write(1L, null, 1L));
+      expectRefused("write.pure-buf", () -> PosixFdOps.write(1L, Addr.pure(7L), 1L));
+      expectRefused("write.closed-owner",
+          () -> PosixFdOps.write(1L, Addr.nativeAddr(shut, 0), 1L));
+      expectRefused("write.overrun", () -> PosixFdOps.write(1L, good, 17L));
+    } finally {
+      seg.close();
+    }
+  }
+
   private static void readEof() {
     int[] fds = pipe();
     NativeSegment seg = new NativeSegment(16);
@@ -1048,6 +1093,8 @@ public final class PosixFdCheck {
     profileGate();
     existingHelperPins();
     readPipeRoundtrip();
+    writePipeRoundtrip();
+    writeFailures();
     readEof();
     readFailures();
     readValidationRows();

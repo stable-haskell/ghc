@@ -126,6 +126,14 @@ final class Codegen {
   static final ClassDesc CD_POSIXFDOPS = ClassDesc.of("ghcjvm.rts.PosixFdOps");
   static final MethodTypeDesc MT_POSIXFDOPS_READ =
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_WRITE =
+      MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
+  static final ClassDesc CD_FDWAITOPS = ClassDesc.of("ghcjvm.rts.FdWaitOps");
+  static final MethodTypeDesc MT_FDWAITOPS_POLLREADY =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_FDWAITOPS_FDREADYSAFE =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_CLEAR_BANK = MethodTypeDesc.ofDescriptor("()V");
   static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final ClassDesc CD_STRERROROPS = ClassDesc.of("ghcjvm.rts.StrerrorOps");
   static final MethodTypeDesc MT_STRERROROPS_REQUEST =
@@ -3909,6 +3917,14 @@ final class Codegen {
       emitFdStrerror(op, k, m);
     } else if (Admission.FD_READ_UNSAFE_LABEL.equals(label)) {
       emitFdReadUnsafe(op, k, m);
+    } else if (Admission.FD_WRITE_UNSAFE_LABEL.equals(label)) {
+      emitFdWriteUnsafe(op, k, m);
+    } else if (Admission.FD_READY_LABEL.equals(label)) {
+      if ("safe".equals(op.op().safety())) {
+        emitFdReadySafe(op, k, m);
+      } else {
+        emitFdReadyUnsafe(op, k, m);
+      }
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -4194,6 +4210,159 @@ final class Codegen {
     cb.invokestatic(CD_POSIXFDOPS, "read", MT_POSIXFDOPS_READ);
     Local result = m.alloc(false);
     cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact unsafe wrapper21 {@code
+   * write(int32, addr, word64, void#)} shape into the synchronous
+   * {@code PosixFdOps.write} leg (bytes written on the long lane,
+   * -1 with errno set). Admission has already refused every other
+   * shape; the guards below stay as backstops. Synchronous unsafe
+   * call.
+   */
+  private void emitFdWriteUnsafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_WRITE_UNSAFE_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || !buf.ref() || count.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(count, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "write", MT_POSIXFDOPS_WRITE);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact unsafe {@code fdReady(int32,
+   * word8, int64, word8, void#)} shape into the synchronous {@code
+   * FdWaitOps.pollReady} leg (1/0/-1 on the int lane, widened to
+   * the long lane; errno captured on -1). isSock rides a checked
+   * word lane but is not passed (ignored on POSIX, native-
+   * identical). Admission has already refused every other shape;
+   * the guards below stay as backstops. Synchronous unsafe call.
+   */
+  private void emitFdReadyUnsafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_READY_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 5
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val write = argVal(op.args().get(1), m);
+    Val msecs = argVal(op.args().get(2), m);
+    Val isSock = argVal(op.args().get(3), m);
+    Arg token = op.args().get(4);
+    if (fd.ref() || write.ref() || msecs.ref() || isSock.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(write, cb);
+    load(msecs, cb);
+    cb.invokestatic(CD_FDWAITOPS, "pollReady", MT_FDWAITOPS_POLLREADY);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact safe {@code fdReady} shape into
+   * the parking {@code FdWaitOps.fdReadySafe} leg (killThread
+   * blocking shape: bank clear, ContinueResume, BLOCK/CONTINUE/
+   * FAULT; tri-state answer arrives in {@code w[0]}, errno in the
+   * fiber cell on -1). Never raises: bad fd reports -1 like C.
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitFdReadySafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_READY_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 5
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val write = argVal(op.args().get(1), m);
+    Val msecs = argVal(op.args().get(2), m);
+    Val isSock = argVal(op.args().get(3), m);
+    Arg token = op.args().get(4);
+    if (fd.ref() || write.ref() || msecs.ref() || isSock.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    boolean nonTail = !(k instanceof Tail);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    // Normalize the result extent: live values are preserved above.
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // f.next = ContinueResume.frame() BEFORE the RTS call (RC-2).
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.aload(1);
+    load(fd, cb);
+    load(write, cb);
+    load(msecs, cb);
+    cb.invokestatic(CD_FDWAITOPS, "fdReadySafe", MT_FDWAITOPS_FDREADYSAFE);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(cont);
+    Label ready = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(ready);
+    cb.ireturn(); // FAULT — propagate; never deliver
+    cb.labelBinding(ready);
+    cb.pop(); // CONTINUE code; the tri-state answer is in w[0]
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // Re-read w[0] into a result local (clearResultBank preserves words).
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.laload();
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
     deliver(List.of(new Val(result, null)), k, m);
   }
 

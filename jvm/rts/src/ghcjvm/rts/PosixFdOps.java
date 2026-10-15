@@ -89,7 +89,7 @@ public final class PosixFdOps {
 
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
-    "read", "lseek", "close", "dup", "dup2", "ftruncate",
+    "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
   };
 
   private static final int READ = 0;
@@ -98,6 +98,7 @@ public final class PosixFdOps {
   private static final int DUP = 3;
   private static final int DUP2 = 4;
   private static final int FTRUNCATE = 5;
+  private static final int WRITE = 6;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -116,6 +117,9 @@ public final class PosixFdOps {
     // int ftruncate(int, off_t)
     FunctionDescriptor.of(
         ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
+    // ssize_t write(int, const void*, size_t)
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
   };
 
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
@@ -261,15 +265,19 @@ public final class PosixFdOps {
 
   /**
    * A live NATIVE storage slice for {@code count} bytes at the address.
-   * Direction-aware output validation, all BEFORE any syscall: refuses
-   * null, non-NATIVE profiles, closed/missing owners, negative offsets,
-   * unsigned overruns, read-only targets (libc would write through the
-   * slice), and any FULL-range intersection of the output span with a
-   * registered lifted cell (F-STAB: a libc write must not clobber a
-   * lifted cell's non-authoritative bytes). On refusal there is no
-   * native call, the target bytes are preserved, and errno is untouched.
+   * Direction-aware validation, all BEFORE any syscall: refuses null,
+   * non-NATIVE profiles, closed/missing owners, negative offsets,
+   * unsigned overruns, and any FULL-range intersection of the span with
+   * a registered lifted cell (F-STAB: a libc store must not clobber a
+   * lifted cell's non-authoritative bytes; a libc load must not read
+   * them either). Output spans additionally refuse read-only targets
+   * (libc would write through the slice); input spans allow them. On
+   * refusal there is no native call, the target bytes are preserved,
+   * and errno is untouched.
+   *
+   * @param output true for a libc store target, false for a libc load source
    */
-  private static MemorySegment storageSlice(Addr buf, long count, String what) {
+  private static MemorySegment storageSlice(Addr buf, long count, String what, boolean output) {
     if (buf == null) {
       throw new IllegalStateException("REFUSED: PosixFdOps " + what + " with null Addr");
     }
@@ -296,7 +304,7 @@ public final class PosixFdOps {
               + " over segment of "
               + size);
     }
-    if (seg.segment().isReadOnly()) {
+    if (output && seg.segment().isReadOnly()) {
       throw new IllegalStateException(
           "REFUSED: PosixFdOps " + what + " on read-only native storage");
     }
@@ -328,7 +336,7 @@ public final class PosixFdOps {
   public static long read(long fd, Addr buf, long count) {
     MethodHandle h = handle(READ, "read");
     int ifd = checkedFd(fd, "read");
-    MemorySegment dst = storageSlice(buf, count, "read");
+    MemorySegment dst = storageSlice(buf, count, "read", true);
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       long rc = (long) h.invokeExact(state, ifd, dst, count);
@@ -340,6 +348,36 @@ public final class PosixFdOps {
       throw e;
     } catch (Throwable t) {
       throw failed("read", t);
+    }
+  }
+
+  /**
+   * {@code ssize_t write(int fd, const void* buf, size_t count)}: bytes
+   * are read directly from the NATIVE segment through its real address
+   * (zero-copy). Short counts preserve errno, like C; -1 sets the cell.
+   * The source is input-validated before the call (read-only storage is
+   * a valid source); lifted-intersecting sources refuse with no call.
+   *
+   * @param fd file descriptor (int32 lane)
+   * @param buf NATIVE {@link Addr} with {@code offset + count} in span
+   * @param count unsigned byte count
+   * @return bytes written, or -1 with errno set
+   */
+  public static long write(long fd, Addr buf, long count) {
+    MethodHandle h = handle(WRITE, "write");
+    int ifd = checkedFd(fd, "write");
+    MemorySegment src = storageSlice(buf, count, "write", false);
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      long rc = (long) h.invokeExact(state, ifd, src, count);
+      if (rc < 0L) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("write", t);
     }
   }
 

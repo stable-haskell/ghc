@@ -183,6 +183,29 @@ public final class Admission {
       "ghczuwrapperZC23ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCread";
 
   /**
+   * HELLO-FFI fd row: exact label for the unsafe POSIX {@code write}
+   * wrapper (wrapper21). The safe twin (wrapper20) is a different
+   * label and stays refused here; every other conv/safety/target/label/
+   * arity/rep stays refused.
+   */
+  static final String FD_WRITE_UNSAFE_LABEL =
+      "ghczuwrapperZC21ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCwrite";
+
+  /**
+   * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
+   * static} function shape {@code fdReady(int32, word8, int64,
+   * word8, void#) -> int32} observed in pinned Hello JSTG (4
+   * unsafe sites under read/writeRawBufferPtr(NoBlock) and
+   * cwriteNonBlocking, 1 safe site under $w$cready; pinned {@code
+   * FD.hs:498-499} safe and {@code :689-690} unsafe imports of
+   * identical signature). Unsafe lowers synchronously (retains
+   * capability); safe parks with capability release. Every other
+   * conv/target/label/arity/rep stays refused; safety selects
+   * the leg, never silently substitutes.
+   */
+  static final String FD_READY_LABEL = "fdReady";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -676,7 +699,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReady(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1170,6 +1193,61 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign capi unsafe static}
+     * wrapper21 {@code write} with INT32 fd, ADDR buf, WORD64 count,
+     * the VOID token, and an INT64 result. Wrapper20 (safe),
+     * non-function, and any other label/conv/safety/target/arity/
+     * rep stays refused.
+     */
+    boolean fdWriteUnsafe(OpE op) {
+      Op o = op.op();
+      if (!FD_WRITE_UNSAFE_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT64).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall static} {@code
+     * fdReady} with INT32 fd, WORD8 write, INT64 msecs, WORD8
+     * isSock, the VOID token, and an INT32 result; safety unsafe
+     * or safe selects the lowering leg. Any other label, conv,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean fdReady(OpE op) {
+      Op o = op.op();
+      if (!FD_READY_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 5
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.WORD8).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.INT64).equals(argReps(op.args().get(2)))
+          || !List.of(Rep.WORD8).equals(argReps(op.args().get(3)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(4));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
