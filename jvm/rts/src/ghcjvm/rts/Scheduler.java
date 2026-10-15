@@ -537,6 +537,7 @@ public final class Scheduler implements Waker {
       case MessageBlockedIndefinitely bi -> applyBlockedIndefinitely(bi);
       case MessageFdComplete fc -> applyFdComplete(fc);
       case MessageFdReadyComplete fr -> applyFdReadyComplete(fr);
+      case MessageSafeIoComplete sc -> applySafeIoComplete(sc);
       case MessageShutdown sh -> applyShutdownMessage(sh);
     }
   }
@@ -780,6 +781,60 @@ public final class Scheduler implements Waker {
         b2.afterWake(target, token);
       }
       trace.add("fd-" + msg.outcome().name().toLowerCase() + " " + target.id);
+    }
+  }
+
+  /**
+   * Owner-side safe read/write completion (Goal 0028 safe-io row). Same
+   * token discipline as {@link #applyFdReadyComplete} (DONE refuses,
+   * non-BLOCKED no-ops, stale token is refused and counted). A non-null
+   * {@code failureText} is a worker-internal failure and faults the fiber
+   * loudly (the fd FAILED mirror; {@code runOne} diverts to DONE),
+   * ignoring result/errno. Otherwise the C result lands in {@code w[0]}
+   * and errno lands in the target's device cell if and only if the
+   * result is -1 (success preserves the cell, exactly like C).
+   */
+  private void applySafeIoComplete(MessageSafeIoComplete msg) {
+    Fiber target = msg.target();
+    Object token = msg.token();
+    synchronized (RtsLock.LOCK) {
+      if (target.state == FiberState.DONE) {
+        trace.add("safeio-refuse-done " + target.id);
+        return;
+      }
+      if (target.state != FiberState.BLOCKED) {
+        trace.add("safeio-noop " + target.id + " state=" + target.state);
+        return;
+      }
+      if (target.waitToken == null || target.waitToken != token) {
+        staleWakeRefused++;
+        trace.add("safeio-stale " + target.id);
+        return;
+      }
+      Object blocker = target.blockedOn;
+      if (blocker instanceof Blocker b) {
+        b.cancel(target, token);
+      }
+      if (token instanceof WaitEdge edge) {
+        edge.tryAwake();
+      }
+      target.blockedOn = null;
+      target.waitToken = null;
+      String failure = msg.failureText();
+      if (failure != null) {
+        target.fault(failure);
+      } else {
+        target.w[0] = msg.result();
+        if (msg.result() < 0) {
+          target.deviceErrno = msg.errno();
+        }
+      }
+      target.state = FiberState.READY;
+      enqueueLocked(target);
+      if (blocker instanceof Blocker b2) {
+        b2.afterWake(target, token);
+      }
+      trace.add("safeio-" + (failure != null ? "failed" : msg.result()) + " " + target.id);
     }
   }
 

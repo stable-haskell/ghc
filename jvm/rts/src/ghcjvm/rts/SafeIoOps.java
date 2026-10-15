@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+
+/**
+ * Safe native read/write service (Goal 0024 safe-io row): the capability-
+ * releasing {@code read}/{@code write} legs.
+ *
+ * <p>Every call ALWAYS queues: no inline syscall ever runs on the capability,
+ * not even for always-ready fds. The submit path performs in-memory checks
+ * only (int32 fd range, recorded fd lifecycle bits, buffer shape, queue
+ * capacity), parks the fiber, and hands the request to a pool of exactly four
+ * daemon workers ({@code safeio-0..3}). Each worker runs one {@link
+ * PosixFdOps#read}/{@link PosixFdOps#write} downcall DIRECTLY (zero-copy
+ * through the leased segment), captures rc/errno, releases the lease, and
+ * posts a {@link MessageSafeIoComplete} via the fiber scheduler's {@link
+ * Waker} — the {@link FdWaitOps} worker-post mirror.
+ *
+ * <p>Failure channels, kept distinct:
+ * <ul>
+ *   <li>Structural (bad fd lane, malformed buffer, dead pool, full queue, no
+ *   scheduler): {@link Fiber#fault} + {@link Abi#FAULT}, loudly.</li>
+ *   <li>Records-dead fd: synchronous errno channel — {@code w[0] = -1}, the
+ *   target's device cell set, {@link Abi#CONTINUE}. No lease, no queue, no
+ *   native call.</li>
+ *   <li>Real OS truth (badfd and friends): ONLY the worker-downcall errno,
+ *   delivered as a {@code result == -1} completion with null failure text.</li>
+ *   <li>Worker-internal failure (downcall threw, pool died): completion with
+ *   non-null failure text, which the owner faults.</li>
+ * </ul>
+ *
+ * <p>Park discipline: the lane-owned {@link SafeIoLane} blocker declares {@link
+ * Interruptibility#UNINTERRUPTIBLE}, so async cancel reports {@link
+ * CancelResult#NOT_INTERRUPTIBLE} and the request stays queued; settled or
+ * absent reports {@link CancelResult#LOST}. The {@link WaitEdge} reuses {@code
+ * FD_READ}/{@code FD_WRITE} (direction by call) with {@code resource} set to
+ * the lane itself, so thread-status needs no new mapping.
+ *
+ * <p>Pool death: the first worker death marks the service dead, fails every
+ * conclusively not-started (QUEUED) request loudly with a {@code FAILED}-
+ * shaped completion (non-null failure text; no waiter hangs), releases their
+ * leases, and refuses every later submit at the death flag. Requests already
+ * claimed by a worker (ACTIVE, possibly in a C call) are left untouched: no
+ * premature fault or completion, lease and lane linkage retained until their
+ * worker returns and settles exactly once with the true downcall outcome.
+ * Only an asynchronous VM error outside a request's try block can kill a
+ * worker; request failures stay on the request. Live workers observe the flag
+ * and exit; a worker blocked in a syscall exits once that call returns (after
+ * settling its ACTIVE request).
+ *
+ * <p>Roots (INV-HEAP-002): a request and its fiber are rooted by the park edge
+ * (lane linkage until owner {@code afterWake}) plus the completion message
+ * through exact owner settlement. The {@link NativeOpLease} registry is
+ * lifetime bookkeeping ONLY and never a snapshot-edge substitute; the snapshot
+ * mapping for this row is integrator-owned, as are the {@code Message} permits
+ * entry, the scheduler owner-apply case, and the shutdown detach wiring (see
+ * {@link #detach}).
+ *
+ * <p>Locks: submit nests {@code RtsLock -&gt; segment monitor} (lease acquire
+ * inside the submit critical section), never reversed; the segment monitor
+ * stays a leaf. The worker holds no lock across the downcall. Settlement takes
+ * {@code RtsLock} alone; the lifecycle lock is never held with any of these.
+ */
+public final class SafeIoOps {
+  private SafeIoOps() {}
+
+  /** Max concurrent safe-io requests (linked + queued + in flight). */
+  static final int CAPACITY = 64;
+
+  /** Exactly four daemon workers, {@code safeio-0..3}. */
+  static final int POOL_SIZE = 4;
+
+  /** Blocker token for the workers' idle park (diagnostics only). */
+  private static final Object PARK_BLOCKER = new Object();
+
+  /** Process-wide safe-io lane and {@link Blocker}. */
+  static final SafeIoLane LANE = new SafeIoLane();
+
+  /** Shared FIFO drained by all four workers. */
+  private static final ConcurrentLinkedQueue<Request> QUEUE = new ConcurrentLinkedQueue<>();
+
+  /** Non-null once the pool is dead; read by every submitter. */
+  static volatile Throwable death = null;
+
+  static final Thread[] WORKERS = startWorkers();
+
+  private static Thread[] startWorkers() {
+    Thread[] workers = new Thread[POOL_SIZE];
+    for (int i = 0; i < POOL_SIZE; i++) {
+      Thread worker = new Thread(SafeIoOps::runWorker, "safeio-" + i);
+      worker.setDaemon(true);
+      worker.setUncaughtExceptionHandler((t, e) -> workerDied(e));
+      worker.start();
+      workers[i] = worker;
+    }
+    return workers;
+  }
+
+  /**
+   * Safe {@code read} leg: queue only, never an inline syscall. Returns {@link
+   * Abi#BLOCK} (parked), {@link Abi#CONTINUE} with {@code w[0] = -1} and the
+   * device cell set (records-dead fd only), or {@link Abi#FAULT} (loud
+   * structural failure).
+   */
+  public static int readSafe(Fiber f, long fd, Addr buf, long count) {
+    return submit(f, fd, buf, count, false);
+  }
+
+  /**
+   * Safe {@code write} leg: same contract as {@link #readSafe}. Read-only
+   * storage is a legal write source (input-validated); only the read row
+   * refuses read-only targets.
+   */
+  public static int writeSafe(Fiber f, long fd, Addr buf, long count) {
+    return submit(f, fd, buf, count, true);
+  }
+
+  private static int submit(Fiber f, long fd, Addr buf, long count, boolean write) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    // Direction-specific structural check up front: the lease carries no
+    // direction, and read-only-ness is immutable, so refusing before acquiring
+    // never retries spuriously and never registers a doomed lease. (The worker
+    // downcall revalidates anyway; this is the loud capability-side refusal.)
+    if (!write
+        && buf != null
+        && buf.profile == Addr.Profile.NATIVE
+        && buf.owner instanceof NativeSegment seg
+        && !seg.isClosed()
+        && seg.segment().isReadOnly()) {
+      return f.fault("REFUSED: SafeIoOps readSafe on read-only native storage");
+    }
+    NativeOpLease lease;
+    try {
+      lease = NativeOpLease.acquire(fd, buf, count);
+    } catch (NativeOpLease.ErrnoFailure e) {
+      // Records-dead fd: synchronous errno channel. Direct cell write: exact
+      // whether or not this carrier has the fiber bound.
+      f.w[0] = -1L;
+      f.deviceErrno = e.errno();
+      return Abi.CONTINUE;
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    // Death + capacity + lease + park + enqueue are atomic under RtsLock (no
+    // TOCTOU across capabilities). The lease acquire nests the segment monitor
+    // inside RtsLock: the documented global order, never reversed. Every exit
+    // below the acquire releases the lease it holds.
+    synchronized (RtsLock.LOCK) {
+      if (death != null) {
+        lease.release();
+        return f.fault("SafeIoOps: worker dead: " + death);
+      }
+      if (f.scheduler == null) {
+        lease.release();
+        return f.fault("REFUSED: SafeIoOps submit requires a scheduler for completion post");
+      }
+      if (LANE.requests.size() >= CAPACITY) {
+        lease.release();
+        return f.fault("SafeIoOps: capacity " + CAPACITY + " requests exceeded");
+      }
+      WaitEdge edge = new WaitEdge(
+          write ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          LANE,
+          f,
+          LANE.nextEdge.getAndIncrement());
+      Request req = new Request(f, edge, (int) fd, buf, count, write, lease);
+      LANE.linking = req;
+      try {
+        Fiber.park(f, LANE, edge);
+      } catch (RuntimeException e) {
+        LANE.linking = null;
+        lease.release();
+        throw e;
+      }
+      LANE.linking = null;
+      if (f.state != FiberState.BLOCKED) {
+        lease.release();
+        throw new IllegalStateException("park must BLOCK without wakeCredits");
+      }
+      f.scheduler.block(f);
+      QUEUE.add(req);
+      for (Thread w : WORKERS) {
+        LockSupport.unpark(w);
+      }
+      return Abi.BLOCK;
+    }
+  }
+
+  /** One queued or in-flight safe-io request. */
+  static final class Request {
+    final Fiber fiber;
+    final WaitEdge edge;
+    final int fd;
+    final Addr buf;
+    final long count;
+    final boolean write;
+    final NativeOpLease lease;
+    // Lifecycle, RtsLock only: QUEUED (!claimed && !settled) -> ACTIVE
+    // (claimed && !settled, worker committed, C call may be in flight) ->
+    // SETTLED (settled, terminal, exactly once). Claim (poll -> ACTIVE) and
+    // death (QUEUED -> SETTLED) are ordered by RtsLock: either the worker
+    // marks ACTIVE first (death leaves it) or death settles QUEUED first
+    // (the worker skips without running). ACTIVE never fails early.
+    boolean claimed;
+    boolean settled;
+    long result;
+    int errno;
+    String failure;
+
+    Request(
+        Fiber fiber, WaitEdge edge, int fd, Addr buf, long count, boolean write, NativeOpLease lease) {
+      this.fiber = fiber;
+      this.edge = edge;
+      this.fd = fd;
+      this.buf = buf;
+      this.count = count;
+      this.write = write;
+      this.lease = lease;
+    }
+  }
+
+  /**
+   * Row-specific lane and {@link Blocker}. Safe foreign calls are
+   * uninterruptible: cancel of a live request reports {@code NOT_INTERRUPTIBLE}
+   * and the request stays queued (the async stays queued for post-completion
+   * delivery); settled or absent reports {@code LOST}; {@link #afterWake}
+   * unlinks exactly at owner wake-apply. Never cleared from a worker.
+   */
+  static final class SafeIoLane implements Blocker {
+    final ArrayDeque<Request> requests = new ArrayDeque<>();
+    final AtomicLong nextEdge = new AtomicLong(0L);
+    // Submit handoff: the submitter sets the full request record before
+    // Fiber.park; link() moves it into the deque while the guard is held.
+    // RtsLock only.
+    Request linking = null;
+
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.UNINTERRUPTIBLE;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {
+      Request r = linking;
+      if (r == null || r.fiber != fiber || r.edge != edge) {
+        throw new IllegalStateException("SafeIoLane.link without a submitted request");
+      }
+      requests.addLast(r);
+    }
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      synchronized (RtsLock.LOCK) {
+        for (Request r : requests) {
+          if (r.fiber == fiber && r.edge == token) {
+            if (r.settled) {
+              return CancelResult.LOST;
+            }
+            return CancelResult.NOT_INTERRUPTIBLE;
+          }
+        }
+        return CancelResult.LOST;
+      }
+    }
+
+    @Override
+    public void afterWake(Fiber fiber, Object token) {
+      requests.removeIf(r -> r.fiber == fiber && r.edge == token);
+    }
+  }
+
+  /** True while the lane links exactly this request (caller holds RtsLock). */
+  private static boolean hasRequest(Fiber f, WaitEdge e) {
+    for (Request r : LANE.requests) {
+      if (r.fiber == f && r.edge == e) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Detach one scheduler's linked requests from the lane silently, settled or
+   * not (shutdown path): their fibers are dying via scheduler shutdown, so no
+   * completion is posted. Settled in-flight records must go too: their
+   * completions refuse DONE at apply and would otherwise retain the lane
+   * record forever. Other schedulers' requests are untouched. Queued-but-
+   * unpolled requests of the dying scheduler still drain through the workers,
+   * but their completions no-op on the missing linkage after the lease is
+   * released. Integrator wires this into scheduler shutdown.
+   */
+  static void detach(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      LANE.requests.removeIf(r -> r.fiber.scheduler == s);
+    }
+  }
+
+  /**
+   * True while {@code s} owns a linked safe-io request, settled or not
+   * (RtsLock). Settled requests deliberately remain linked until owner {@code
+   * afterWake}, so linkage (not settled-ness) marks pending-or-in-flight: a
+   * completion marked-settled but not yet posted/applied still counts, closing
+   * the settle-then-post window for idle roots. Integrator wires this into the
+   * foreign-root wait alongside the fd-wait pending check.
+   */
+  static boolean hasPendingFor(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      for (Request r : LANE.requests) {
+        if (r.fiber.scheduler == s) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /** Test-only worker handles (a copy; never interrupt them). */
+  static Thread[] workersForTest() {
+    return WORKERS.clone();
+  }
+
+  /**
+   * Test-only pool death injection (runs last; the pool is process-global).
+   * Same funnel as a genuine worker death.
+   */
+  static void dieForTest(Throwable cause) {
+    workerDied(cause);
+  }
+
+  /**
+   * Pool death: loud, and no request is ever stranded silently. Only
+   * conclusively not-started (QUEUED: still-unsettled and unclaimed) requests
+   * fail; ACTIVE requests (claimed, possibly in a C call) are left untouched
+   * with lease and linkage retained until their worker returns and settles
+   * exactly once — death never detaches another worker's active C call and
+   * never posts a premature fault for it. Settled winners keep the completion
+   * already posted or in flight. Linkage is retained until owner wake-apply;
+   * every QUEUED failure carries its park token and releases its lease, so no
+   * segment wedges. Live workers observe the flag and exit; a worker blocked
+   * in a syscall settles its ACTIVE request with the true outcome once that
+   * call returns, then exits.
+   */
+  static void workerDied(Throwable cause) {
+    death = cause;
+    for (Thread w : WORKERS) {
+      LockSupport.unpark(w);
+    }
+    String failureText = "SafeIoOps: worker died: " + cause;
+    ArrayList<Request> owned = new ArrayList<>();
+    synchronized (RtsLock.LOCK) {
+      for (Request r : LANE.requests) {
+        if (!r.settled && !r.claimed) {
+          r.settled = true;
+          r.result = -1L;
+          r.errno = 0;
+          r.failure = failureText;
+          owned.add(r);
+        }
+      }
+    }
+    // Drop queued-but-unpolled requests. Lane-linked QUEUED entries were
+    // settled above; a worker that already polled one skips it (see runWorker)
+    // without running. Detached QUEUED (shutdown removed the lane entry)
+    // never appears in the scan, so release here to avoid a wedge (no post:
+    // fibers dying). ACTIVE never appears here (already polled).
+    Throwable drainFailure = null;
+    Request q;
+    while ((q = QUEUE.poll()) != null) {
+      if (owned.contains(q)) {
+        continue;
+      }
+      boolean claimed;
+      synchronized (RtsLock.LOCK) {
+        claimed = q.claimed;
+      }
+      if (claimed) {
+        continue;
+      }
+      try {
+        q.lease.release();
+      } catch (Throwable t) {
+        if (drainFailure == null) {
+          drainFailure = t;
+        }
+      }
+    }
+    Throwable postFailure = drainFailure;
+    for (Request r : owned) {
+      try {
+        r.lease.release();
+      } catch (Throwable t) {
+        if (postFailure == null) {
+          postFailure = t;
+        }
+      }
+      try {
+        r.fiber.scheduler.postToOwner(
+            r.fiber, new MessageSafeIoComplete(r.fiber, r.edge, -1L, 0, failureText));
+      } catch (Throwable t) {
+        if (postFailure == null) {
+          postFailure = t;
+        }
+      }
+    }
+    if (postFailure != null) {
+      throw new IllegalStateException("SafeIoOps: workerDied post failure", postFailure);
+    }
+  }
+
+  /**
+   * One worker loop: poll, claim, run one request, repeat. Claim (QUEUED ->
+   * ACTIVE) and death (QUEUED -> SETTLED) are ordered by RtsLock: a request
+   * settled by death is skipped without running, and a request claimed before
+   * death retains its lease until this worker returns. Idles parked until
+   * submit (submit always unparks after enqueueing; the park permit makes an
+   * early unpark safe, and the loop re-polls after every park, so no wakeup is
+   * lost and spurious wakeups are harmless). Never interrupted: no reference
+   * escapes except the test-only copy, no code interrupts them, and they never
+   * call an interrupt-sensitive wait.
+   */
+  static void runWorker() {
+    try {
+      for (;;) {
+        if (death != null) {
+          return;
+        }
+        Request r = QUEUE.poll();
+        if (r == null) {
+          LockSupport.park(PARK_BLOCKER);
+          continue;
+        }
+        boolean run = false;
+        boolean releaseDetached = false;
+        synchronized (RtsLock.LOCK) {
+          if (r.settled) {
+            // Already failed by death (lease released + completion posted).
+          } else if (r.claimed) {
+            // Duplicate poll of an ACTIVE request (poll is exclusive, so this
+            // cannot happen); the owning worker retains the lease.
+          } else if (death != null) {
+            // Service dead, conclusively not-started: leave for death to
+            // fail. Detached entries are invisible to death's lane scan, so
+            // release the lease here to avoid a wedge (no post: dying).
+            if (!hasRequest(r.fiber, r.edge)) {
+              releaseDetached = true;
+            }
+          } else {
+            r.claimed = true;
+            run = true;
+          }
+        }
+        if (releaseDetached) {
+          try {
+            r.lease.release();
+          } catch (Throwable t) {
+            workerDied(t);
+            return;
+          }
+          continue;
+        }
+        if (!run) {
+          continue;
+        }
+        runRequest(r);
+      }
+    } catch (Throwable t) {
+      workerDied(t);
+    }
+  }
+
+  /**
+   * Run one claimed (ACTIVE) request on a worker: the {@link PosixFdOps} leg
+   * DIRECTLY (no lock held across the downcall), capturing rc/errno. A
+   * throwing downcall is a worker-internal failure (failure text; rc/errno
+   * placeholders the owner ignores). The finally releases the lease first and
+   * then settles + posts the completion via the fiber scheduler's {@link
+   * Waker}, even after pool death (ACTIVE settles once with its true outcome;
+   * death never settled it).
+   */
+  static void runRequest(Request r) {
+    long rc = -1L;
+    int errno = 0;
+    String failure = null;
+    try {
+      try {
+        if (r.write) {
+          rc = PosixFdOps.write(r.fd, r.buf, r.count);
+        } else {
+          rc = PosixFdOps.read(r.fd, r.buf, r.count);
+        }
+        // The leg sets the calling thread's errno cell exactly on -1; the
+        // worker is fiber-unbound, so this reads its own host cell. Success
+        // preserves it and reports errno 0 (untouched, like C).
+        if (rc < 0L) {
+          errno = DeviceErrno.get();
+        }
+      } catch (Throwable t) {
+        failure = "SafeIoOps: worker " + (r.write ? "write" : "read") + " failed: " + t;
+        rc = -1L;
+        errno = 0;
+      }
+    } finally {
+      try {
+        r.lease.release();
+      } catch (Throwable t) {
+        if (failure == null) {
+          failure = "SafeIoOps: lease release failed: " + t;
+        }
+      }
+      complete(r, rc, errno, failure);
+    }
+  }
+
+  /**
+   * Settle one ACTIVE request and post its completion. Settles + posts only
+   * for still-linked, still-unsettled requests (a shutdown detach may have
+   * unlinked it, in which case the lease is already released and no post
+   * follows); pool death never settles ACTIVE, so an ACTIVE completion always
+   * settles once with its true outcome. Linkage stays until owner wake-apply.
+   */
+  static void complete(Request r, long rc, int errno, String failure) {
+    boolean post = false;
+    synchronized (RtsLock.LOCK) {
+      if (!r.settled && hasRequest(r.fiber, r.edge)) {
+        r.settled = true;
+        r.result = rc;
+        r.errno = errno;
+        r.failure = failure;
+        post = true;
+      }
+    }
+    if (post) {
+      r.fiber.scheduler.postToOwner(
+          r.fiber, new MessageSafeIoComplete(r.fiber, r.edge, rc, errno, failure));
+    }
+  }
+}

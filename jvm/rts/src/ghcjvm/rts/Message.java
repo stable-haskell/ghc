@@ -25,6 +25,7 @@ public sealed interface Message
         MessageBlockedIndefinitely,
         MessageFdComplete,
         MessageFdReadyComplete,
+        MessageSafeIoComplete,
         MessageShutdown {
   /** Fiber the owner must apply this message to. */
   Fiber target();
