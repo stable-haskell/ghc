@@ -197,6 +197,8 @@ public final class SelfCheck {
     check("loader: ApplyFrame is on the runtime allowlist", applyFrame == null, String.valueOf(applyFrame));
     String keepAlive = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.KeepAlive")));
     check("loader: KeepAlive is on the runtime allowlist", keepAlive == null, String.valueOf(keepAlive));
+    String safeIo = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.SafeIoOps")));
+    check("loader: SafeIoOps is on the runtime allowlist", safeIo == null, String.valueOf(safeIo));
     String linker = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Linker")));
     check("loader: Linker outside the runtime allowlist is rejected",
         linker != null && linker.contains("ghcjvm/rts/Linker"), String.valueOf(linker));

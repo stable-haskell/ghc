@@ -128,6 +128,11 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
+  static final ClassDesc CD_SAFEIOOPS = ClassDesc.of("ghcjvm.rts.SafeIoOps");
+  static final MethodTypeDesc MT_SAFEIOOPS_READSAFE =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_SAFEIOOPS_WRITESAFE =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_ADDR, CD_long);
   static final ClassDesc CD_FDWAITOPS = ClassDesc.of("ghcjvm.rts.FdWaitOps");
   static final MethodTypeDesc MT_FDWAITOPS_POLLREADY =
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_long);
@@ -3919,6 +3924,10 @@ final class Codegen {
       emitFdReadUnsafe(op, k, m);
     } else if (Admission.FD_WRITE_UNSAFE_LABEL.equals(label)) {
       emitFdWriteUnsafe(op, k, m);
+    } else if (Admission.FD_READ_SAFE_LABEL.equals(label)) {
+      emitFdReadSafe(op, k, m);
+    } else if (Admission.FD_WRITE_SAFE_LABEL.equals(label)) {
+      emitFdWriteSafe(op, k, m);
     } else if (Admission.FD_READY_LABEL.equals(label)) {
       if ("safe".equals(op.op().safety())) {
         emitFdReadySafe(op, k, m);
@@ -4248,6 +4257,160 @@ final class Codegen {
     cb.invokestatic(CD_POSIXFDOPS, "write", MT_POSIXFDOPS_WRITE);
     Local result = m.alloc(false);
     cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact safe wrapper22 {@code read(int32,
+   * addr, word64, void#)} shape into the suspending {@code
+   * SafeIoOps.readSafe} leg (ssize_t on the long lane; -1 with
+   * errno set). The INT32 fd rides a long lane widened (no
+   * narrowing: the callee takes long); the buffer is a checked
+   * ADDR lane; the count flows through the long lane. Admission
+   * has already refused every other shape (including the unsafe
+   * wrapper23); the guards below stay as backstops. Suspending
+   * safe call: parks with capability release following the
+   * fdReadySafe tri-state protocol (BLOCK resumes via
+   * ContinueResume with the owner-applied w[0]; FAULT propagates;
+   * CONTINUE re-reads the synchronous w[0]). NEVER a synchronous
+   * unsafe call.
+   */
+  private void emitFdReadSafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_READ_SAFE_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || !buf.ref() || count.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    boolean nonTail = !(k instanceof Tail);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    // Normalize the result extent: live values are preserved above.
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // f.next = ContinueResume.frame() BEFORE the RTS call (RC-2).
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.aload(1);
+    load(fd, cb);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(count, cb);
+    cb.invokestatic(CD_SAFEIOOPS, "readSafe", MT_SAFEIOOPS_READSAFE);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(cont);
+    Label ready = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(ready);
+    cb.ireturn(); // FAULT — propagate; never deliver
+    cb.labelBinding(ready);
+    cb.pop(); // CONTINUE code; the synchronous answer is in w[0]
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // Re-read w[0] into a result local (clearResultBank preserves words).
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.laload();
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact safe wrapper20 {@code write(int32,
+   * addr, word64, void#)} shape into the suspending {@code
+   * SafeIoOps.writeSafe} leg (bytes written on the long lane, -1
+   * with errno set). Same lanes and suspending protocol as the
+   * safe read row. Admission has already refused every other shape
+   * (including the unsafe wrapper21); the guards below stay as
+   * backstops. NEVER a synchronous unsafe call.
+   */
+  private void emitFdWriteSafe(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_WRITE_SAFE_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || !buf.ref() || count.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    boolean nonTail = !(k instanceof Tail);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    // Normalize the result extent: live values are preserved above.
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // f.next = ContinueResume.frame() BEFORE the RTS call (RC-2).
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.aload(1);
+    load(fd, cb);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(count, cb);
+    cb.invokestatic(CD_SAFEIOOPS, "writeSafe", MT_SAFEIOOPS_WRITESAFE);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(cont);
+    Label ready = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(ready);
+    cb.ireturn(); // FAULT — propagate; never deliver
+    cb.labelBinding(ready);
+    cb.pop(); // CONTINUE code; the synchronous answer is in w[0]
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "clearResultBank", MT_CLEAR_BANK);
+    // Re-read w[0] into a result local (clearResultBank preserves words).
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.laload();
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
     deliver(List.of(new Val(result, null)), k, m);
   }
 
