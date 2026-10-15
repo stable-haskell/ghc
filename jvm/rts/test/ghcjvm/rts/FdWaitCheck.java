@@ -16,7 +16,8 @@ import java.util.concurrent.locks.LockSupport;
  * fd-wait service checks (Goal 0024 fd-wait row): real-pipe
  * readiness, park/wake, EOF, bad-fd raise (all masks), async
  * cancel, incarnation invalidation, capacity, detach, snapshot
- * and threadstatus arms, scheduler-owned pending.
+ * and threadstatus arms, scheduler-owned pending, FAILED
+ * owner fault consume (producer text, legacy fallback, stale).
  *
  * <p>Requires native access ({@code --enable-native-access=
  * ALL-UNNAMED}): the service binds real {@code poll(2)}, and the
@@ -192,16 +193,92 @@ public final class FdWaitCheck {
     return f;
   }
 
+  /**
+   * Lane-free park stand-in: FAILED owner-apply must fault the
+   * fiber from the message alone, without touching the global
+   * fd lane.
+   */
+  private static final class NoLaneBlocker implements Blocker {
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {}
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      return CancelResult.REMOVED;
+    }
+  }
+
+  private static void failedOwnerConsume() {
+    Scheduler s = new Scheduler(1);
+    try {
+      // Producer text lands on the owner fiber after valid
+      // state/token, before enqueue.
+      Fiber f = parkable(s.newFiber(0));
+      Object token = Fiber.park(f, new NoLaneBlocker(),
+          new WaitEdge(WaitEdge.Kind.FD_READ, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "fd", f, 1L));
+      s.postToOwner(
+          f, new MessageFdComplete(f, token, MessageFdComplete.Outcome.FAILED, "worker boom"));
+      s.caps.get(0).drainInbox();
+      check("failed.applies-text",
+          "worker boom".equals(f.faultMessage()) && f.state == FiberState.READY,
+          "fault=" + f.faultMessage() + " state=" + f.state);
+      // runOne diverts a faulted fiber to DONE.
+      s.runOne(s.caps.get(0), f);
+      check("failed.diverts-done", f.state == FiberState.DONE, "state=" + f.state);
+      // Legacy 3-arg shape faults loudly instead of proceeding silently.
+      Fiber g = parkable(s.newFiber(0));
+      Object tokenG = Fiber.park(g, new NoLaneBlocker(),
+          new WaitEdge(WaitEdge.Kind.FD_READ, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "fd", g, 2L));
+      s.postToOwner(g, new MessageFdComplete(g, tokenG, MessageFdComplete.Outcome.FAILED));
+      s.caps.get(0).drainInbox();
+      check("failed.legacy-loud",
+          g.faultMessage() != null && g.faultMessage().contains("legacy producer")
+              && g.state == FiberState.READY,
+          "fault=" + g.faultMessage() + " state=" + g.state);
+      // Stale token still refuses: no fault lands.
+      Fiber h = parkable(s.newFiber(0));
+      Fiber.park(h, new NoLaneBlocker(),
+          new WaitEdge(WaitEdge.Kind.FD_READ, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "fd", h, 3L));
+      s.postToOwner(
+          h, new MessageFdComplete(h, new Object(), MessageFdComplete.Outcome.FAILED, "stale"));
+      s.caps.get(0).drainInbox();
+      check("failed.stale-refuses",
+          h.faultMessage() == null && h.state == FiberState.BLOCKED,
+          "fault=" + h.faultMessage() + " state=" + h.state);
+      laneEmpty("failed.lane-empty");
+    } finally {
+      s.shutdown();
+    }
+  }
+
   // ---- tests ------------------------------------------------------------
 
   private static void inlineFast() throws Throwable {
     Scheduler s = new Scheduler(1);
     try {
-      Fiber f = s.newFiber(0);
+      // Cold binding queues off-capability (reviewed correction):
+      // the first wait parks even for an always-ready fd, then the
+      // worker observes READY. A later wait on the warm binding
+      // inlines to CONTINUE without parking.
+      Fiber f = parkable(s.newFiber(0));
       int w1 = FdWaitOps.waitWrite(f, 1L);
-      check("fast.write-stdout-continues", w1 == Abi.CONTINUE, "rc=" + w1);
-      check("fast.no-park", f.state != FiberState.BLOCKED && f.blockedOn == null,
-          "state=" + f.state);
+      if (w1 == Abi.BLOCK) {
+        boolean ready = drainUntil(s, () -> f.state == FiberState.READY);
+        check("fast.cold-queues-then-ready", ready && f.raised == null,
+            "state=" + f.state);
+      } else {
+        check("fast.cold-or-warm-continues", w1 == Abi.CONTINUE, "rc=" + w1);
+      }
+      Fiber g = parkable(s.newFiber(0));
+      int w2 = FdWaitOps.waitWrite(g, 1L);
+      check("fast.warm-stdout-continues", w2 == Abi.CONTINUE, "rc=" + w2);
+      check("fast.no-park", g.state != FiberState.BLOCKED && g.blockedOn == null,
+          "state=" + g.state);
       laneEmpty("fast.lane-empty");
     } finally {
       s.shutdown();
@@ -211,9 +288,16 @@ public final class FdWaitCheck {
   private static void badFdSync() throws Throwable {
     Scheduler s = new Scheduler(1);
     try {
-      Fiber f = s.newFiber(0);
+      Fiber f = parkable(s.newFiber(0));
       int r = FdWaitOps.waitRead(f, 9999L);
-      check("badfd.read-raises", r == Abi.RAISE, "rc=" + r);
+      // BAD_FD surfaces as the synchronous awaitEvent raise on both
+      // paths: warm raises inline, cold raises at owner apply.
+      if (r == Abi.BLOCK) {
+        boolean raised = drainUntil(s, () -> f.state == FiberState.READY);
+        check("badfd.read-blocks-then-raises", raised, "state=" + f.state);
+      } else {
+        check("badfd.read-raises", r == Abi.RAISE, "rc=" + r);
+      }
       check("badfd.payload", f.raised != null && f.raised.payload() == RtsExceptions.awaitEventBadFd()
           && HsException.USER.equals(f.raised.tag()), String.valueOf(f.raised));
       Fiber g = s.newFiber(0);
@@ -784,6 +868,7 @@ public final class FdWaitCheck {
     detachSettled();
     doneRootReleases();
     snapshotNegative();
+    failedOwnerConsume();
     if (failed != 0) {
       System.out.println("fdwait-checks FAILED " + failed + "/" + total);
       System.exit(1);

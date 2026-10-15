@@ -720,7 +720,8 @@ public final class Scheduler implements Waker {
    * RaiseResume} in {@code next}, so the dispatcher unwinds at the
    * resume point regardless of mask — the native primop outcome,
    * not an async request. {@code FAILED} requeues with worker-set
-   * fault text ({@code runOne} diverts to DONE). {@code CLOSED}
+   * fault text ({@code runOne} diverts to DONE); a null text from
+   * a legacy producer faults loudly with a fixed marker. {@code CLOSED}
    * requeues with an async {@code RESOURCE_CLOSED} raise (NioWait
    * close shape).
    */
@@ -762,7 +763,13 @@ public final class Scheduler implements Waker {
           // pending async stays queued for the next safe point.
           target.skipAsyncPoll = true;
         }
-        case FAILED -> {}
+        case FAILED -> {
+          String text = msg.failureText();
+          if (text == null) {
+            text = "FdWaitOps: FAILED completion without failure text (legacy producer)";
+          }
+          target.fault(text);
+        }
         case CLOSED ->
             target.enqueueAsync(new AsyncReq(0L,
                 new HsException(HsException.RESOURCE_CLOSED, null), "fdwait-closed", null));
