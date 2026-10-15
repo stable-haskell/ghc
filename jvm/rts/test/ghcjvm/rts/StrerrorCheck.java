@@ -87,6 +87,7 @@ public final class StrerrorCheck {
     requestRefusals();
     laneMechanics();
     snapshotInflight();
+    shutdownUnlink();
     fiberRoundtrip();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
@@ -618,6 +619,53 @@ public final class StrerrorCheck {
       check("snap.settled-completes",
           f.state == FiberState.DONE && f.w[0] == 0L,
           "state=" + f.state + " w0=" + f.w[0]);
+    } finally {
+      seg.close();
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // Never bound.
+      }
+      s.shutdown();
+    }
+  }
+
+  /**
+   * Shutdown-path unlink: a MessageShutdown queued while the fiber is
+   * parked, with the native request completing before the drain,
+   * detaches the exact waiter. The shutdown transition READies the
+   * fiber and the later handoff noops — without the exact-token
+   * cleanup the settled waiter would stay retained. No production
+   * MessageShutdown producer exists; this pins the harness path.
+   */
+  private static void shutdownUnlink() {
+    Scheduler s = new Scheduler(1);
+    NativeSegment seg = new NativeSegment(512);
+    try {
+      Fiber f = s.newFiber(0);
+      f.next = ContinueResume.frame();
+      StrerrorOps.StrerrorLane lane = new StrerrorOps.StrerrorLane("strerror-shut-test", false);
+      StrerrorOps.StrerrorTask task = new StrerrorOps.StrerrorTask(f, 2, seg, 0, 512);
+      lane.submitTask(task);
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.SAFE_STRERROR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          lane,
+          f,
+          13L);
+      linkSimulated(lane, f, task, edge);
+      s.block(f);
+      s.postToOwner(f, new MessageShutdown(f));
+      lane.complete(task, 0);
+      s.caps.get(0).drainInbox();
+      check("shut.ready", f.state == FiberState.READY, "state=" + f.state);
+      check("shut.detached", f.blockedOn == null && f.waitToken == null,
+          "blockedOn=" + f.blockedOn + " token=" + f.waitToken);
+      boolean unlinked;
+      synchronized (RtsLock.LOCK) {
+        unlinked = lane.waiters.isEmpty();
+      }
+      check("shut.waiter-unlinked", unlinked, "settled waiter retained after shutdown");
     } finally {
       seg.close();
       try {

@@ -665,6 +665,8 @@ public final class Scheduler implements Waker {
   private void applyShutdownMessage(MessageShutdown msg) {
     Fiber target = msg.target();
     synchronized (RtsLock.LOCK) {
+      Object wokenBlocker = null;
+      Object wokenToken = null;
       if (target.state == FiberState.BLOCKED) {
         Object blocker = target.blockedOn;
         Object token = target.waitToken;
@@ -674,9 +676,20 @@ public final class Scheduler implements Waker {
         target.blockedOn = null;
         target.waitToken = null;
         target.state = FiberState.READY;
+        wokenBlocker = blocker;
+        wokenToken = token;
       }
       if (target.state != FiberState.DONE) {
         enqueueLocked(target);
+      }
+      // Shutdown-path unlink: nonmutating lanes (SAFE strerror) keep
+      // the waiter in cancel, and the later completion handoff noops
+      // on the READY fiber — so detach the exact (fiber, token)
+      // waiter here, mirroring applyWake. The fiber is detached from
+      // this wait either way, so a live waiter would orphan exactly
+      // like a settled one. No-op for cancel-unlinking lanes.
+      if (wokenBlocker instanceof Blocker b2 && wokenToken != null) {
+        b2.afterWake(target, wokenToken);
       }
       trace.add("shutdown-msg " + target.id);
     }

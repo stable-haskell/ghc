@@ -7,9 +7,10 @@ this driver runs the harnesses out-of-process with bounded
 timeouts and pins their exact verdicts. Counts measured at adoption
 (4112e063; FdReadySafe refix 33): FdRouteWaitCheck 32 ok,
 FdReadySafeCheck 33 ok (20 base + death-race/split-API),
-LocaleIconvOwnerCheck "23 passed, 0 failed", StrerrorCheck 80 ok
+LocaleIconvOwnerCheck "23 passed, 0 failed", StrerrorCheck 87 ok
 (gate/refusals/native legs/fiber request/death path/snapshot
-interval/roundtrips).
+interval/roundtrips/late-cancel nonmutating unlink/shutdown
+unlink).
 StrerrorCheck runs with native access for the libc XSI legs. No
 pending-probe or call-site claim beyond the wired row: the strerror
 SAFE path suspends through the scheduler (no sync carrier parking).
@@ -75,7 +76,7 @@ class HelloFfiHelpers(unittest.TestCase):
         r = run_check("StrerrorCheck", 120, native_access=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
-        self.assertEqual(len([ln for ln in lines if ln.startswith("ok ")]), 80, r.stdout)
+        self.assertEqual(len([ln for ln in lines if ln.startswith("ok ")]), 87, r.stdout)
         self.assertFalse(any(ln.startswith("FAIL ") for ln in lines), r.stdout)
 
 
