@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "id": "vec-fmaminmax",
+  "families": [
+    "vecfmaminmax"
+  ],
+  "title": "FMA+min/max SIMD: 6 pinned templates, 84 exact names, frozen edge rows",
+  "status": "wired-unproven",
+  "evidence": "BUILD candidate. Actual sandboxed local-Spec emitter run: 6894 checks (84 exact verified helper calls, relocated slots, Kind/op constants, carrier casts, decoy preservation, frozen fused-proof/broadcast/signed-zero/NaN rows per fused name and frozen bounds/swap/tie/signed/unsigned/zero/NaN rows per min/max name). Refusal preservation: 2427 checks (exact local-Spec diagnostics per malformed probe plus valid siblings and committed JSTG fixtures); registered mode actually red with unsupported primop fmaddFloatX4# on base classes. FE O0/O1, production JVM execution and native scalar-model capture below are persisted inputs, pending shared integration; the scalar model is not native-vector qualification and no SIMD performance is claimed. Main owes Specs/concrete generation, family/Loader/ABI/feature registration and regression family allowlist.",
+  "modules": [
+    "rts",
+    "compiler",
+    "rts-test",
+    "compiler-test"
+  ],
+  "legs": [
+    {
+      "name": "runtime-fma",
+      "kind": "java",
+      "class": "ghcjvm.rts.VecFmaCheck",
+      "args": [],
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "heap_mb": 256,
+      "native_access": true,
+      "expect_stdout_has": "vec-fma-checks 45"
+    },
+    {
+      "name": "runtime-minmax",
+      "kind": "java",
+      "class": "ghcjvm.rts.VecMinMaxCheck",
+      "args": [],
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "heap_mb": 256,
+      "native_access": true,
+      "expect_stdout_has": "vec-minmax-checks 113"
+    },
+    {
+      "name": "family",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecFmaMinMaxEmitCheck",
+      "args": [
+        "family"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-fmaminmax-emit-checks 6894"
+    },
+    {
+      "name": "refusals",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecFmaMinMaxEmitCheck",
+      "args": [
+        "refusals",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vecfmaminmax"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-fmaminmax-refusals 2427"
+    },
+    {
+      "name": "registered",
+      "kind": "java",
+      "class": "ghcjvm.compiler.VecFmaMinMaxEmitCheck",
+      "args": [
+        "registered",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vecfmaminmax"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "vec-fmaminmax-registered 84"
+    },
+    {
+      "name": "native-scalar-model",
+      "kind": "pending",
+      "reason": "Scalar-model sources (VecFmaMinMaxModel.hs) are persisted inputs; the native Main driver and GHC capture run are coordinator-owned."
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "sources": [
+        "{fixtures}/vecfmaminmax/VecFmaMinMaxSlice.hs"
+      ],
+      "entry": "VecFmaMinMaxSlice.entry",
+      "opt": "-O0",
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "scalar-model-diff-O0",
+      "kind": "pending",
+      "reason": "Needs febuild-O0 program plus the coordinator-owned native scalar-model capture; the compiled-Haskell transport leg is outstanding."
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "sources": [
+        "{fixtures}/vecfmaminmax/VecFmaMinMaxSlice.hs"
+      ],
+      "entry": "VecFmaMinMaxSlice.entry",
+      "opt": "-O1",
+      "heavy": true,
+      "timeout": 180
+    },
+    {
+      "name": "scalar-model-diff-O1",
+      "kind": "pending",
+      "reason": "Needs febuild-O1 program plus the coordinator-owned native scalar-model capture; the compiled-Haskell transport leg is outstanding."
+    },
+    {
+      "name": "native-vector-differential",
+      "kind": "pending",
+      "reason": "Pinned aarch64 native vector lowering is unavailable for these primops. The scalar model compares lane-at-a-time scalar execution only; it is not a native vector-code oracle."
+    }
+  ]
+}
