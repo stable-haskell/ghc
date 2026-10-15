@@ -1,9 +1,24 @@
 {
   "claims": {
+    "GetThreadLabelOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IsCurrentThreadBoundOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
     "KillThreadOp": {
       "codegen_owned": true,
       "control_effect": true,
       "parks": true
+    },
+    "LabelThreadOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
     },
     "MyThreadIdOp": {
       "codegen_owned": false,

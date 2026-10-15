@@ -27,9 +27,10 @@ import java.util.Set;
 
 /**
  * The {@code thread} family emit/admission check (Goal 0024 fork slice):
- * frozen {@code myThreadId#}/{@code threadStatus#} Spec shapes, the inline
- * refusal battery, the committed fixtures, live registration pins, and
- * emitter call-shape pins over the compiled positive fixture.
+ * frozen {@code myThreadId#}/{@code threadStatus#}/{@code labelThread#}/
+ * {@code threadLabel#}/{@code isCurrentThreadBound#} Spec shapes, the
+ * inline refusal battery, the committed fixtures, live registration pins,
+ * and emitter call-shape pins over the compiled positive fixture.
  *
  * <p>Run: {@code timeout 120 java -Xmx1g -Xverify:all -cp <classes>
  * ghcjvm.compiler.ThreadEmitCheck} from the repository root (fixtures
@@ -52,8 +53,8 @@ public final class ThreadEmitCheck {
     check(name, refusal != null && refusal.contains(op) && refusal.contains(diagnostic));
   }
 
-  private static final Set<String> NAMES =
-      Set.of("myThreadId#", "threadStatus#", "killThread#");
+  private static final Set<String> NAMES = Set.of("myThreadId#", "threadStatus#", "killThread#",
+      "labelThread#", "threadLabel#", "isCurrentThreadBound#");
 
   /** Frozen Spec shapes: arity, results, argument reps, result reps. */
   private record Shape(int arity, int results, List<Rep> args, List<Rep> res) {}
@@ -64,7 +65,13 @@ public final class ThreadEmitCheck {
       Map.entry("threadStatus#", new Shape(2, 4,
           List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.INT, Rep.INT))),
       Map.entry("killThread#", new Shape(3, 1,
-          List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID))));
+          List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID))),
+      Map.entry("labelThread#", new Shape(3, 1,
+          List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID))),
+      Map.entry("threadLabel#", new Shape(2, 3,
+          List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.UNLIFTED))),
+      Map.entry("isCurrentThreadBound#", new Shape(1, 2,
+          List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT))));
 
   private static Primops.Spec localSpec(String name) {
     Shape shape = SHAPES.get(name);
@@ -213,10 +220,25 @@ public final class ThreadEmitCheck {
       }
     }
     check("positive-covers-killthread", seen.containsKey("killThread#"));
+    Doc lpos = readFixture("LabelPositive.jstg.json");
+    for (Item item : lpos.bindings()) {
+      BindGroup group = (BindGroup) item;
+      for (Bind bind : group.binds()) {
+        String refusal =
+            new Admission(Map.of("MThreadLabel", lpos)).admitBind(lpos, bind).refusal();
+        check("label-positive-admits-" + bind.binder().id().name(), refusal == null);
+        OpE op = (OpE) ((Closure) bind.rhs()).body();
+        seen.put(op.op().name(), SHAPES.get(op.op().name()));
+      }
+    }
+    check("positive-covers-label-ops",
+        seen.keySet().containsAll(
+            Set.of("labelThread#", "threadLabel#", "isCurrentThreadBound#")));
     int files = 0;
     for (String name : List.of("TRefuseArity.jstg.json", "TRefuseArity2.jstg.json",
         "TRefuseResult.jstg.json", "KillThreadRefuseArity.jstg.json",
-        "KillThreadRefuseResult.jstg.json")) {
+        "KillThreadRefuseResult.jstg.json", "LabelRefuseArity.jstg.json",
+        "LabelRefuseArity2.jstg.json", "LabelRefuseResult.jstg.json")) {
       Doc doc = readFixture(name);
       check(name + "-single-bind-group", doc.bindings().size() == 1);
       for (Item item : doc.bindings()) {
@@ -234,7 +256,7 @@ public final class ThreadEmitCheck {
         }
       }
     }
-    check("five-refusal-fixtures-consumed", files == 5);
+    check("eight-refusal-fixtures-consumed", files == 8);
   }
 
   private static long countInvokes(Map<String, byte[]> classes, String owner, String method) {
@@ -267,6 +289,13 @@ public final class ThreadEmitCheck {
         countInvokes(kill, "ghcjvm/rts/KillThreadOps", "killThread") == 1);
     check("emission-clear-twice",
         countInvokes(kill, "ghcjvm/rts/Fiber", "clearResultBank") == 2);
+    Map<String, byte[]> label = Main.compile(List.of(fixture("LabelPositive.jstg.json")));
+    check("emission-setLabel-once",
+        countInvokes(label, "ghcjvm/rts/ThreadLabelOps", "setLabel") == 1);
+    check("emission-label-once",
+        countInvokes(label, "ghcjvm/rts/ThreadLabelOps", "label") == 1);
+    check("emission-isBound-once",
+        countInvokes(label, "ghcjvm/rts/ThreadLabelOps", "isCurrentThreadBound") == 1);
   }
 
   private static void registered() {

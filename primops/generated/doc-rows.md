@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 945. Implemented: 869. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
+Rows: 945. Implemented: 872. CanFail: 172. can_fail_warning: 310. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -672,10 +672,10 @@ Rows: 945. Implemented: 869. CanFail: 172. can_fail_warning: 310. Target-defined
 | 663 | `killThread#` | `ThreadId#, a, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 664 | `yield#` | `State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 665 | `myThreadId#` | `State# RealWorld` | `State# RealWorld, ThreadId#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
-| 666 | `labelThread#` | `ThreadId#, ByteArray#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
-| 667 | `isCurrentThreadBound#` | `State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
+| 666 | `labelThread#` | `ThreadId#, ByteArray#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
+| 667 | `isCurrentThreadBound#` | `State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 668 | `noDuplicate#` | `State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
-| 669 | `threadLabel#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, ByteArray#` | N | — | NoEffect | N | N | Concurrency primitives |
+| 669 | `threadLabel#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, ByteArray#` | N | — | NoEffect | N | Y | Concurrency primitives |
 | 670 | `threadStatus#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, Int#, Int#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 671 | `listThreads#` | `State# RealWorld` | `State# RealWorld, Array# ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
 | 672 | `mkWeak#` | `a_levpoly, b_levpoly, (State# RealWorld -> (# State# RealWorld, c #)), State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |

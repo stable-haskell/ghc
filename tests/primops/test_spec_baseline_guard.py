@@ -368,6 +368,42 @@ class SpecBaselineGuardTests(unittest.TestCase):
              "result_reps": ["VOID"]},
         )
 
+    def test_labelthread_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed labelThread# row carries the
+        independently pinned declaration 3|1|UNLIFTED,UNLIFTED,VOID|VOID
+        (plain L1 alias store)."""
+        self.assertIn("labelThread#", self.live)
+        self.assertEqual(
+            self.live["labelThread#"],
+            {"arity": 3, "results": 1,
+             "arg_reps": ["UNLIFTED", "UNLIFTED", "VOID"],
+             "result_reps": ["VOID"]},
+        )
+
+    def test_threadlabel_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed threadLabel# row carries the
+        independently pinned declaration 2|3|UNLIFTED,VOID|VOID,INT,
+        UNLIFTED (single-snapshot tag + carrier)."""
+        self.assertIn("threadLabel#", self.live)
+        self.assertEqual(
+            self.live["threadLabel#"],
+            {"arity": 2, "results": 3,
+             "arg_reps": ["UNLIFTED", "VOID"],
+             "result_reps": ["VOID", "INT", "UNLIFTED"]},
+        )
+
+    def test_iscurrentthreadbound_declaration_pinned(self) -> None:
+        """Additive scope: the family-claimed isCurrentThreadBound# row
+        carries the independently pinned declaration 1|2|VOID|VOID,INT
+        (osBound read only)."""
+        self.assertIn("isCurrentThreadBound#", self.live)
+        self.assertEqual(
+            self.live["isCurrentThreadBound#"],
+            {"arity": 1, "results": 2,
+             "arg_reps": ["VOID"],
+             "result_reps": ["VOID", "INT"]},
+        )
+
     def test_vecbytearray_index_declaration_pinned(self) -> None:
         """Additive scope: indexInt8X16Array# carries 2|1|UNLIFTED,INT|
         vec:16:int8. Pins one ordinary index lane of the MEM180 set."""

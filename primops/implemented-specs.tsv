@@ -329,11 +329,13 @@ intToInt64#	1	1
 intToInt8#	1	1
 isByteArrayPinned#	1	1
 isByteArrayWeaklyPinned#	1	1
+isCurrentThreadBound#	1	2
 isEmptyMVar#	2	2
 isMutableByteArrayPinned#	1	1
 isMutableByteArrayWeaklyPinned#	1	1
 keepAlive#	3	1
 killThread#	3	1
+labelThread#	3	1
 leAddr#	2	1
 leChar#	2	1
 leFloat#	2	1
@@ -669,6 +671,7 @@ tanhDouble#	1	1
 tanhFloat#	1	1
 thawArray#	4	2
 thawSmallArray#	4	2
+threadLabel#	2	3
 threadStatus#	2	4
 timesFloat#	2	1
 timesInt16#	2	1

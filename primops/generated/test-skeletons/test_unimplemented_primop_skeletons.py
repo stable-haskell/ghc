@@ -28,9 +28,6 @@ UNIMPLEMENTED = [
     "waitWrite#",
     "fork#",
     "forkOn#",
-    "labelThread#",
-    "isCurrentThreadBound#",
-    "threadLabel#",
     "listThreads#",
     "compactNew#",
     "compactResize#",
@@ -93,7 +90,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 76)
+        self.assertEqual(len(UNIMPLEMENTED), 73)
 
     def test_unimplemented_casInt8Array_(self) -> None:
         self.fail(
@@ -188,24 +185,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_forkOn_(self) -> None:
         self.fail(
             'primop forkOn# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_labelThread_(self) -> None:
-        self.fail(
-            'primop labelThread# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isCurrentThreadBound_(self) -> None:
-        self.fail(
-            'primop isCurrentThreadBound# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_threadLabel_(self) -> None:
-        self.fail(
-            'primop threadLabel# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

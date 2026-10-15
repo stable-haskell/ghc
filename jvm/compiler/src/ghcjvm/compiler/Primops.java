@@ -2588,6 +2588,18 @@ public final class Primops {
     SPECS.put("killThread#", new Spec(3, 1,
         List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID),
         need(e, "killThread#")));
+    // labelThread#: ThreadId# -> ByteArray# -> State# s -> State# s.
+    SPECS.put("labelThread#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "labelThread#")));
+    // threadLabel#: ThreadId# -> State# s -> (# State# s, Int#, ByteArray# #).
+    SPECS.put("threadLabel#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.UNLIFTED),
+        need(e, "threadLabel#")));
+    // isCurrentThreadBound#: State# RealWorld -> (# State# RealWorld, Int# #).
+    SPECS.put("isCurrentThreadBound#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "isCurrentThreadBound#")));
   }
 
   /**

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Fork-family ops home (ADR 0023, label/binding rows): {@code labelThread#},
+ * {@code threadLabel#}, and {@code isCurrentThreadBound#}.
+ *
+ * <p>Pinned shapes ({@code primops/vendor/primops.txt.pp:3323-3349}): {@code
+ * labelThread# :: ThreadId# -> ByteArray# -> State# RealWorld -> State#
+ * RealWorld} ("Set the label of the given thread. The ByteArray# should
+ * contain a UTF-8-encoded string."); {@code threadLabel# :: ThreadId# ->
+ * State# RealWorld -> (# State# RealWorld, Int#, ByteArray# #)} ("Morally of
+ * type {@code ThreadId# -> IO (Maybe ByteArray#)}, with a {@code 1#} tag
+ * denoting {@code Just}."); {@code isCurrentThreadBound# :: State# RealWorld
+ * -> (# State# RealWorld, Int# #)}. All three are out-of-line concurrency
+ * primops; only {@code threadLabel#} is side-effect free.
+ *
+ * <p>Label L1 alias (ADR 0023 decision 4; {@code ThreadLabels.c:24-61}):
+ * {@link #setLabel} stores the caller's {@link ByteArray} carrier on
+ * {@link Fiber#label} BY REFERENCE (no copy, no NUL requirement, no UTF-8
+ * validation — the encoding note is a caller obligation, stored opaquely).
+ * Observable post-label mutation of the array through the caller's retained
+ * reference is native-faithful, not a defect. Unset is null; there is no
+ * unset primop, so a null carrier refuses rather than silently unsetting.
+ *
+ * <p>Get shape (ADR 0023 decision 4): {@link #label} performs one volatile
+ * acquire read and returns the carrier or null (unset). The single call is
+ * the atomic snapshot: the codegen tag ({@code 1#} Just / {@code 0#}
+ * Nothing, null payload) derives from that one reference, so a concurrent
+ * relabel can never tear the pair. Never payload-copies ({@link
+ * ByteArray#payload} is not a snapshot path) and never retains beyond the
+ * returned reference: semantic retention of a (possibly DONE) fiber's label
+ * is the pass's conditional edge (ADR 0023 H3; {@code Scav.c:137-138}), not
+ * this read.
+ *
+ * <p>Binding (ADR 0023 decision 5): {@link #isCurrentThreadBound} reads
+ * {@link Fiber#osBound} only (pinned {@code tso->bound != NULL}), never
+ * {@link Fiber#capabilityLocked} — a {@code forkOn#} child reports
+ * locked-affine but NOT OS-bound. Fork children are always unbound; a
+ * startup root's binding is explicit per construction path ({@link
+ * Scheduler#newRoot}), currently false everywhere (recorded deviation
+ * D-STARTUP-BIND from a native threaded main, which is bound).
+ *
+ * <p>Ordering (ADR 0023 H4 label row): the volatile set is
+ * release-or-stronger and the get is acquire; plain field access needs no
+ * {@link RtsLock#LOCK} (unlike the memo's double-checked miss path). The
+ * bound read is a plain field load of construction-published state.
+ *
+ * <p>Null policy (the {@link ThreadOps#status} precedent): a null holder or
+ * fiber fails closed with {@link NullPointerException}; generated code never
+ * passes null. Foreign-memo corruption surfaces from {@link ThreadId}
+ * before these entries run.
+ */
+public final class ThreadLabelOps {
+  private ThreadLabelOps() {}
+
+  /**
+   * {@code labelThread#}: alias the caller's carrier onto the holder's
+   * fiber (volatile release store). Relabel replaces; no copy, no
+   * validation.
+   */
+  public static void setLabel(ThreadId holder, ByteArray label) {
+    if (holder == null) {
+      throw new NullPointerException("ThreadLabelOps.setLabel holder");
+    }
+    if (label == null) {
+      throw new NullPointerException("ThreadLabelOps.setLabel label");
+    }
+    holder.fiber.label = label;
+  }
+
+  /**
+   * {@code threadLabel#}: the holder's label carrier, or null when unset
+   * (one volatile acquire read; the codegen {@code 0#/1#} tag derives
+   * from this reference). Readable on DONE fibers (the H3
+   * retained-DONE-label edge keeps the carrier alive through a reached
+   * holder).
+   */
+  public static ByteArray label(ThreadId holder) {
+    if (holder == null) {
+      throw new NullPointerException("ThreadLabelOps.label holder");
+    }
+    return holder.fiber.label;
+  }
+
+  /**
+   * {@code isCurrentThreadBound#}: {@code 1L} when the running fiber is
+   * OS-bound, {@code 0L} otherwise. Reads {@code osBound} only, on any
+   * fiber state (a plain field load; pinned binding is not state-gated).
+   */
+  public static long isCurrentThreadBound(Fiber current) {
+    if (current == null) {
+      throw new NullPointerException("ThreadLabelOps.isCurrentThreadBound fiber");
+    }
+    return current.osBound ? 1L : 0L;
+  }
+}

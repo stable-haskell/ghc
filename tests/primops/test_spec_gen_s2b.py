@@ -1133,7 +1133,10 @@ class SpecGenS2bTests(unittest.TestCase):
         # name (killThread#, codegen-owned blocking handler) via
         # KillThreadCheck (108) + KillThreadResumeCheck emitted
         # BLOCK/CONTINUE/RAISE + Loader + scheduler-driven resume proof
-        # + fixtures + spec/baseline gate.
+        # + fixtures + spec/baseline gate, + three Goal-0024 THREAD
+        # names (labelThread#/threadLabel#/isCurrentThreadBound#,
+        # plain L1 alias/tag/bound rows) via ThreadLabelOpsCheck (23)
+        # + ThreadEmitCheck pins + fixtures + spec/baseline gate.
         # Old-row hashes keep
         # the exact check below; new-emitter behavior is evidenced
         # separately by their emitrun tests, never by regenerating this
@@ -1316,6 +1319,7 @@ class SpecGenS2bTests(unittest.TestCase):
                             "writeWord8OffAddrAsStablePtr#"}
                          | {"myThreadId#", "threadStatus#"}
                          | {"killThread#"}
+                         | {"labelThread#", "threadLabel#", "isCurrentThreadBound#"}
                          | {"indexDoubleArrayAsDoubleX2#", "indexDoubleArrayAsDoubleX4#", "indexDoubleArrayAsDoubleX8#",
                             "indexDoubleX2Array#", "indexDoubleX4Array#", "indexDoubleX8Array#",
                             "indexFloatArrayAsFloatX16#", "indexFloatArrayAsFloatX4#", "indexFloatArrayAsFloatX8#",
@@ -1437,6 +1441,11 @@ class SpecGenS2bTests(unittest.TestCase):
         # through ordinary primop admission (ThreadFamily handler +
         # KillThreadCheck 108 + KillThreadResumeCheck), never through
         # this golden. Exact explicit allowlist.
+        # THREAD-LABEL accounting: the four thread/Label docs (1
+        # positive covering all three label rows + 3 refusals),
+        # admitted through ordinary primop admission (ThreadFamily
+        # emitters + ThreadLabelOpsCheck 23 + ThreadEmitCheck pins),
+        # never through this golden. Exact explicit allowlist.
         # HELLO-FFI accounting: the 53 iconv/posix-fd/posix-term docs
         # (Hello frontier shapes; Ok positives admit only as their
         # label rows wire, negatives always refuse), covered by
@@ -1571,6 +1580,10 @@ class SpecGenS2bTests(unittest.TestCase):
             "thread/KillThreadNonTail.jstg.json",
             "thread/KillThreadRefuseArity.jstg.json",
             "thread/KillThreadRefuseResult.jstg.json",
+            "thread/LabelPositive.jstg.json",
+            "thread/LabelRefuseArity.jstg.json",
+            "thread/LabelRefuseArity2.jstg.json",
+            "thread/LabelRefuseResult.jstg.json",
             "iconv/IconvCloseOk.jstg.json",
             "iconv/IconvConvertOk.jstg.json",
             "iconv/IconvConvertResult.jstg.json",

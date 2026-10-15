@@ -14,10 +14,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The {@code thread} family (Goal 0024 fork slice, first residents): {@code
- * myThreadId#} and {@code threadStatus#} over the ADR 0023 holder seam, plus
- * the blocking {@code killThread#} handler over {@link ghcjvm.rts.KillThreadOps}.
- * {@code Primops} keeps the {@code Spec} shapes. Claims: {@code
+ * The {@code thread} family (Goal 0024 fork slice): {@code myThreadId#} and
+ * {@code threadStatus#} over the ADR 0023 holder seam, the blocking {@code
+ * killThread#} handler over {@link ghcjvm.rts.KillThreadOps}, and the label
+ * rows {@code labelThread#}/{@code threadLabel#}/{@code
+ * isCurrentThreadBound#} over {@link ghcjvm.rts.ThreadLabelOps}. {@code
+ * Primops} keeps the {@code Spec} shapes. Claims: {@code
  * primops/families/thread.json}.
  */
 public final class ThreadFamily implements PrimopFamilySpi {
@@ -41,6 +43,16 @@ public final class ThreadFamily implements PrimopFamilySpi {
       "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/ThreadId;");
   private static final MethodTypeDesc MT_STATUS = MethodTypeDesc.ofDescriptor(
       "(Lghcjvm/rts/ThreadId;)[I");
+  private static final ClassDesc CD_THREADLABELOPS = ClassDesc.of("ghcjvm.rts.ThreadLabelOps");
+  private static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  // Assembled via of(), not parsed (the MT_KILLTHREAD precedent above).
+  private static final MethodTypeDesc MT_SET_LABEL = MethodTypeDesc.of(
+      java.lang.constant.ConstantDescs.CD_void, CD_THREADID, CD_BYTEARRAY);
+  private static final MethodTypeDesc MT_LABEL = MethodTypeDesc.of(
+      CD_BYTEARRAY, CD_THREADID);
+  private static final MethodTypeDesc MT_IS_BOUND = MethodTypeDesc.of(
+      java.lang.constant.ConstantDescs.CD_long, CD_FIBER);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -77,6 +89,53 @@ public final class ThreadFamily implements PrimopFamilySpi {
     // records its REFUSING payload like the MVar blocking stubs.
     out.put("killThread#", (cb, a, r) -> {
       throw new IllegalStateException("blocking killThread# must be emitted by Codegen");
+    });
+    // labelThread#: ThreadId# -> ByteArray# -> State# s -> State# s
+    // (3, 1, [UNLIFTED, UNLIFTED, VOID], [VOID]). The state arg is
+    // zero-width; both carriers checkcast explicitly (the threadStatus#
+    // holder precedent). Plain op: no result-bank clearing (the
+    // shrinkMutableByteArray# VOID precedent; clearing is only for the
+    // killThread# block handshake).
+    out.put("labelThread#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_THREADID);
+      cb.aload(a[1]);
+      cb.checkcast(CD_BYTEARRAY);
+      cb.invokestatic(CD_THREADLABELOPS, "setLabel", MT_SET_LABEL);
+    });
+    // threadLabel#: ThreadId# -> State# s -> (# State# s, Int#, ByteArray# #)
+    // (2, 3, [UNLIFTED, VOID], [VOID, INT, UNLIFTED]). One label() call is
+    // the atomic snapshot; the 1#-Just/0#-Nothing tag derives from that
+    // reference (never a torn two-call read). Branch shape mirrors
+    // casArray#; the Nothing arm stores null (native R2 = 0).
+    out.put("threadLabel#", (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_THREADID);
+      cb.invokestatic(CD_THREADLABELOPS, "label", MT_LABEL);
+      Label set = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.dup();
+      cb.ifnonnull(set);
+      cb.pop();
+      cb.lconst_0();
+      cb.lstore(r[0]);
+      cb.aconst_null();
+      cb.astore(r[1]);
+      cb.goto_(done);
+      cb.labelBinding(set);
+      cb.astore(r[1]);
+      cb.lconst_1();
+      cb.lstore(r[0]);
+      cb.labelBinding(done);
+    });
+    // isCurrentThreadBound#: State# RealWorld -> (# State# RealWorld, Int# #)
+    // (1, 2, [VOID], [VOID, INT]). The state arg is zero-width; the
+    // running fiber is local slot 1 (the myThreadId# precedent). The RTS
+    // entry returns long (the isPinned precedent), stored directly.
+    out.put("isCurrentThreadBound#", (cb, a, r) -> {
+      cb.aload(1);
+      cb.invokestatic(CD_THREADLABELOPS, "isCurrentThreadBound", MT_IS_BOUND);
+      cb.lstore(r[0]);
     });
     return Map.copyOf(out);
   }
