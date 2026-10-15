@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "fdready",
+  "families": ["wait"],
+  "title": "fdReady: compiled unsafe/safe fd-readiness differential",
+  "status": "wired-unproven",
+  "evidence": "Consumer authored source-only (no execution in this lane): FdReadyHaskellCheck/Bridge drive compiled FdReadyEntry.entry selectors 0-15 on one owned checking Scheduler with BLOCKED tolerated (safe-leg park-and-resume is a legal path; the inline msecs-0 fast path may skip parking) against the native oracle rows. Fixture-declared rows 0->1 (unsafe ready pipe read-end), 1->0 (unsafe empty pipe msecs 0), 2->-1 (unsafe closed fd), 3->9 (unsafe EBADF errno row), 4->1 (unsafe EOF pipe), 5->1 (unsafe pipe write-end), 6->0 (unsafe isSock-ignore pin), 7->1, 8->0, 9->-1, 10->9, 11->1 (safe mirrors), 12->0 (safe 25ms parked timeout), 13->1 (safe forked-writer wakeup), 14->0 (safe isSock-ignore pin), 15->987654321 (default probe) retained as the 16-row contract. Unsafe arms all use msecs 0; safe waits are bounded (25ms/500ms); no unbounded wait in the oracle. Native oracle capture, fdReady row registration (unsafe + safe), pipe/write/close/errno helper rows, O0/O1 JVM runs, and case-level regression qualification are owed to the integrator (Main). Negative-fd, infinite-wait, unpollable-node, and async-cancel (DEFERRED) cells stay in Main-owned lanes.",
+  "modules": ["rts", "compiler", "compiler-test"],
+  "legs": [
+    {
+      "name": "native-fdready",
+      "kind": "native",
+      "heavy": true,
+      "timeout": 180,
+      "ghc_opt": "-O1",
+      "ghc_extra": [],
+      "main": "FdReadyNativeMain.hs",
+      "sources": [
+        "{fixtures}/fdready/FdReadyEntry.hs",
+        "{fixtures}/fdready/FdReadyNativeMain.hs"
+      ]
+    },
+    {
+      "name": "febuild-O0",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "FdReadyEntry.entry",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/fdready/FdReadyEntry.hs"
+      ]
+    },
+    {
+      "name": "febuild-O1",
+      "kind": "febuild",
+      "heavy": true,
+      "timeout": 180,
+      "entry": "FdReadyEntry.entry",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/fdready/FdReadyEntry.hs"
+      ]
+    },
+    {
+      "name": "diff-O0",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.FdReadyHaskellCheck",
+      "program": "febuild-O0",
+      "native": "native-fdready",
+      "undef": null,
+      "native_access": true
+    },
+    {
+      "name": "diff-O1",
+      "kind": "haskell-diff",
+      "heavy": true,
+      "class": "ghcjvm.compiler.FdReadyHaskellCheck",
+      "program": "febuild-O1",
+      "native": "native-fdready",
+      "undef": null,
+      "native_access": true
+    }
+  ]
+}
