@@ -4289,3 +4289,20 @@ decision owed); INTDIV dense capture (producer route/scope);
 Hello stdout (needs safeIO intake + native startup + relink).
 Hello: SAFE read22/write20 bodies; next runnable = safeIO intake,
 --profile native startup run, relink past safe read/write.
+ROSTER-CORRECTION 20261015T14:06Z (tip 9a429bd3): the 60 vector
+min/max names ARE grounded in pinned inventory — vendor
+primops.txt.pp VecMinOp/VecMaxOp (lines 4316/4322,
+vector=ALL_VECTOR_TYPES), compiler name table, and the tested
+GHC.Prim interface (prim-min=1 via :browse) all carry them. The
+earlier "absent/ungrounded" record (540c7356 message + ROSTER
+13:57Z blocked line) is superseded: wrong tree was checked
+(nix-store upstream source) with a concrete-name pattern that
+misses base-name+vector-expansion entries. Actual defect was
+fixture imports only: GHC.Exts does not re-export the new primops
+(exts-min=0, exts-quot=1). Repaired: committed VecFmaMinMaxSlice.hs
++1 import (pinned -fno-code clean, 9a429bd3); lane-C .hs returned
+to retained C-fix lane (0028-lane-cminmaxfix, seed 1cc14883) with
+the proven fix list (import GHC.Prim + 8 lowercase converts; casts
+already correct). C-hs HELD is now C-fix ACTIVE. B integrated
+095e753f, D integrated 651b299d, startup 12/12 awaiting commit. No
+pin/oracle change made; source-only 756 stays planning, not qual.
