@@ -62,7 +62,8 @@ public final class NativeSegmentCloseCheck {
     PosixFdOps.requireNativeAccess();
     activeDowncallRefusesClose();
     ordinaryAndBorrowedClose();
-    System.out.println("native-segment-close-cases 4");
+    leasedCloseRefuses();
+    System.out.println("native-segment-close-cases 5");
   }
 
   @SuppressWarnings("restricted")
@@ -137,6 +138,22 @@ public final class NativeSegmentCloseCheck {
     expectRefused(readOnly::close, "automatic owner close");
     require(!readOnly.isClosed() && readOnly.getByte(0) == 4,
         "automatic close refusal changed owner or bytes");
+  }
+
+  /** A segment with an in-flight safe-io lease refuses close; release unblocks it. */
+  private static void leasedCloseRefuses() {
+    NativeSegment seg = new NativeSegment(32);
+    NativeOpLease lease = NativeOpLease.acquire(1L, seg.addr(0), 8L);
+    try {
+      expectRefused(seg::close, "leased close");
+      require(!seg.isClosed() && NativeOpLease.leasedCount(seg) == 1,
+          "leased close refusal changed owner or pins");
+    } finally {
+      lease.release();
+    }
+    require(NativeOpLease.leasedCount(seg) == 0, "release did not unpin");
+    seg.close();
+    require(seg.isClosed(), "close after release did not revoke owner");
   }
 
   @SuppressWarnings("restricted")

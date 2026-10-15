@@ -249,6 +249,16 @@ public final class NativeSegment implements AutoCloseable {
     if (arena == null) {
       throw new IllegalStateException("REFUSED: borrowed pinned storage cannot be closed");
     }
+    // Safe-io lifetime hook (frozen protocol): the lease consult and the
+    // CAS below are atomic under this monitor against acquire's
+    // closed-check-then-increment, so storage with an in-flight (queued or
+    // worker-claimed) safe-io request can never close. A leaked lease fails
+    // closed loudly; it never silently unpins storage.
+    int leased = NativeOpLease.leasedCount(this);
+    if (leased > 0) {
+      throw new IllegalStateException(
+          "REFUSED: NativeSegment close with " + leased + " in-flight safe-io leases");
+    }
     if (closed.compareAndSet(false, true)) {
       try {
         arena.close();
