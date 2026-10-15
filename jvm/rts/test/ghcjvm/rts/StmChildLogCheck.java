@@ -25,8 +25,11 @@ public final class StmChildLogCheck {
   private static void externalWrite(TVar tv, Object value, List<String> trace) {
     TVar.Snapshot expected = tv.snapshot();
     List<TVar.Watch> deferred = new ArrayList<>();
-    synchronized (tv.commitLock) {
+    tv.commitLock.lock();
+    try {
       check("external write applied", tv.applyWriteLocked(expected.version, value, deferred), tv);
+    } finally {
+      tv.commitLock.unlock();
     }
     TVar.wakeDeferred(deferred, trace);
   }

@@ -67,6 +67,15 @@ public final class AtomicallyFrame extends Code {
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
     if (f.raised == null || !HsException.STM_RETRY.equals(f.raised.tag())) {
+      StmTxn txn = f.currentTxn;
+      if (f.raised != null && txn != null && !txn.validate()) {
+        // Pinned rts/Exception.cmm retry_pop_stack at ATOMICALLY_FRAME: an
+        // exception observed under an inconsistent read set may be spurious.
+        // Discard it and re-run the transaction under a fresh log instead of
+        // propagating.
+        f.raised = null;
+        return reenter(f, parent, action);
+      }
       f.currentTxn = parent;
       return Abi.RAISE;
     }

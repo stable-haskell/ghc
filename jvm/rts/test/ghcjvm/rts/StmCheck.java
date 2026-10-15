@@ -283,9 +283,12 @@ public final class StmCheck {
     long v0 = tv.version();
     Object old = tv.readRaw();
     List<TVar.Watch> deferred = new ArrayList<>();
-    synchronized (tv.commitLock) {
+    tv.commitLock.lock();
+    try {
       boolean ok = tv.applyWriteLocked(v0, 99, deferred);
       check("c3-apply", ok, "");
+    } finally {
+      tv.commitLock.unlock();
     }
     TVar.Snapshot snap = tv.snapshot();
     check("c3-payload-before-version", Integer.valueOf(99).equals(snap.value) && snap.version == v0 + 1, "" + snap.value + "@" + snap.version);
@@ -521,8 +524,11 @@ public final class StmCheck {
       StmTxn txn = new StmTxn(t);
       txn.recordRead(tv, snap);
       List<TVar.Watch> deferred = new ArrayList<>();
-      synchronized (tv.commitLock) {
+      tv.commitLock.lock();
+      try {
         check("st4-val: bump", tv.applyWriteLocked(snap.version, 9, deferred), "");
+      } finally {
+        tv.commitLock.unlock();
       }
       StmTxn.Outcome out = txn.finish(f, false);
       check("st4-val: stale read ABORT", out == StmTxn.Outcome.ABORTED, "out=" + out);
@@ -546,8 +552,11 @@ public final class StmCheck {
     outer.mergeChild(right);
     List<TVar.Watch> deferred = new ArrayList<>();
     TVar.Snapshot snap = a.snapshot();
-    synchronized (a.commitLock) {
+    a.commitLock.lock();
+    try {
       check("st4-4: bump A", a.applyWriteLocked(snap.version, 1, deferred), "");
+    } finally {
+      a.commitLock.unlock();
     }
     StmTxn.Outcome out = outer.finish(f, false);
     check("st4-4: outer ABORT after left-read change", out == StmTxn.Outcome.ABORTED, "out=" + out);

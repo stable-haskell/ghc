@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * TVar (Goal 0010). Versioned cell published by {@link VarHandle}. Payload is
@@ -26,8 +27,15 @@ public final class TVar {
     }
   }
 
-  /** Commit/park serialization (not the publish VarHandles). */
-  final Object commitLock = new Object();
+  /**
+   * Commit/park serialization (not the publish VarHandles). An explicit lock
+   * (not a monitor) so multi-TVar commits hold the ordered set with bounded
+   * host stack: one frame loops {@link ReentrantLock#lock} in
+   * {@link #lockOrderId} order instead of one {@code synchronized} frame per
+   * TVar (Goal 0028 R5 HIGH2; INV-STACK-001). Nonfair like a monitor.
+   * Callers lock/unlock explicitly and release in reverse order.
+   */
+  final ReentrantLock commitLock = new ReentrantLock();
 
   /**
    * Unique per-TVar lock-order key (R-4 / CC-15). Never {@link System#identityHashCode},

@@ -72,6 +72,20 @@ public final class AsyncUnwind {
         f.currentTxn = outer;
         continue;
       }
+      // R5: CATCH_STM frames inside an atomically block: abort the child
+      // (reads retained in the parent, writes discarded), restore the
+      // parent, and continue — the handler never runs for async delivery
+      // (pinned rts/RaiseAsync.c; validity is irrelevant here).
+      if (top == CatchStmFrame.frame()) {
+        f.popR(); // Info
+        f.popR(); // handler
+        f.popR(); // action
+        StmTxn parent = (StmTxn) f.popR();
+        StmCatchOps.abortChild(parent, f.currentTxn);
+        Stm.cancel(f);
+        f.currentTxn = parent;
+        continue;
+      }
       accum.add(f.snapAndPop(top));
     }
     f.deliveringAsync = false;

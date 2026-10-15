@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -150,6 +151,210 @@ public final class StmTxn {
     mergeReadsInternal(child);
   }
 
+  /**
+   * Validated nested commit for {@code catchSTM#} (Goal 0028 R5).
+   *
+   * <p>Mirrors {@code stmCommitNestedTransaction} ({@code rts/STM.c}): validate
+   * the child log against live TVar versions under the ordered commit locks
+   * ({@link TVar}-order, the same global {@code lockOrderId} order top-level
+   * commit and retry-park use, so no lock-order inversion is introduced), and
+   * merge the child into this (parent) transaction only on success.
+   *
+   * <p>HIGH1 discriminator: a child validation failure is split into a stale
+   * CHILD (re-run the protected action under a fresh child,
+   * {@code rts/PrimOps.cmm} {@code stg_catch_stm_frame}) and a stale
+   * ANCESTOR (the parent snapshot itself no longer validates, so every fresh
+   * child would inherit the same stale reads and fail forever — the caller
+   * must take the explicit outer-restart path,
+   * {@link StmCatchOps#restartOuter}, mirroring the native whole-nest
+   * validation in {@code rts/Schedule.c} / {@code rts/STM.c}). On either
+   * failure the parent log is untouched — no partial merge, no new
+   * condemnation, no snapshot overwrite — and stale reads are never accepted.
+   * The merge runs after the locks are released: both logs are fiber-private,
+   * and any race lost after validation is re-checked by the outer commit.
+   *
+   * @param child a transaction begun from this transaction; must be non-null
+   * @return true when the child merged (continue with this transaction);
+   *     false when the caller must discriminate via {@link #commitChildEx}
+   *     (fresh-child re-run vs outer restart)
+   */
+  public boolean commitChild(StmTxn child) {
+    return commitChildEx(child) == ChildCommit.MERGED;
+  }
+
+  /** Discriminated nested-commit outcome (HIGH1 stale-parent fix). */
+  public enum ChildCommit {
+    /** Child merged into this transaction; continue. */
+    MERGED,
+    /** Only the child is stale; re-run the protected action under a fresh child. */
+    RETRY_CHILD,
+    /**
+     * An ancestor of (or including) this transaction is condemned or no
+     * longer validates: fresh children would inherit the same stale reads
+     * forever. The caller must discard the whole nest via the outer-restart
+     * path ({@link StmCatchOps#restartOuter}), never a fresh-child re-run.
+     */
+    RESTART_OUTER
+  }
+
+  /**
+   * Discriminating nested commit. Validates the child, then the ancestor
+   * chain (condemned chain plus EVERY level's reads against live versions,
+   * R5FIX2), then pre-checks child-vs-ancestor read consistency — all
+   * without mutating this transaction — and merges only when every check
+   * passes. Locking is sequential, never nested: the child locks are
+   * released before the ancestor locks are taken (same global
+   * {@code lockOrderId} order in each phase).
+   *
+   * @param child a transaction begun from this transaction; must be non-null
+   * @return the discriminated outcome; {@link ChildCommit#MERGED} merged,
+   *     otherwise this transaction is untouched
+   */
+  public ChildCommit commitChildEx(StmTxn child) {
+    Objects.requireNonNull(child, "child");
+    if (child.condemned) {
+      return ancestorInvalid() ? ChildCommit.RESTART_OUTER : ChildCommit.RETRY_CHILD;
+    }
+    if (!child.validateReads()) {
+      return ancestorInvalid() ? ChildCommit.RESTART_OUTER : ChildCommit.RETRY_CHILD;
+    }
+    if (ancestorInvalid() || nestedReadsConflict(child)) {
+      return ChildCommit.RESTART_OUTER;
+    }
+    mergeChild(child);
+    if (hasCondemnedAncestor()) {
+      // Defensive: the pre-checks above exclude every condemnation path.
+      return ChildCommit.RESTART_OUTER;
+    }
+    return ChildCommit.MERGED;
+  }
+
+  /**
+   * True when this transaction's chain cannot commit (R5FIX2): condemned at
+   * any level, or ANY level's read set stale against live versions. The
+   * pre-R5FIX2 check validated only this transaction's own reads, so a
+   * stale grandparent behind an empty intermediate parent discriminated
+   * RETRY_CHILD and looped forever (every fresh child inherits the same
+   * stale snapshot).
+   */
+  private boolean ancestorInvalid() {
+    if (hasCondemnedAncestor()) {
+      return true;
+    }
+    return !chainReadsValid();
+  }
+
+  /**
+   * Full-chain read-set validation: every level from this transaction to
+   * the root is checked against live TVar versions under ONE union-lock
+   * acquisition in the global {@code lockOrderId} order — atomic across
+   * the chain (no inter-level TOCTOU), sequential with (never nested in)
+   * the child validation phase, one host frame for any cardinality
+   * (INV-STACK-001). Read-only: no merge, no condemnation, no watches.
+   */
+  private boolean chainReadsValid() {
+    List<StmTxn> chain = new ArrayList<>();
+    for (StmTxn txn = this; txn != null; txn = txn.parent) {
+      chain.add(txn);
+    }
+    IdentityHashMap<TVar, Boolean> set = new IdentityHashMap<>();
+    for (StmTxn txn : chain) {
+      for (TVar tv : txn.reads.keySet()) {
+        set.put(tv, Boolean.TRUE);
+      }
+    }
+    List<TVar> order = new ArrayList<>(set.keySet());
+    order.sort(Comparator.comparingLong(tv -> tv.lockOrderId));
+    lockAll(order);
+    try {
+      for (StmTxn txn : chain) {
+        for (Map.Entry<TVar, TVar.Snapshot> e : txn.reads.entrySet()) {
+          if (e.getKey().version() != e.getValue().version) {
+            return false;
+          }
+        }
+      }
+      return true;
+    } finally {
+      unlockAll(order);
+    }
+  }
+
+  /**
+   * Read-only child-vs-ancestor consistency pre-check: a mismatch means the
+   * ancestor snapshot is stale relative to the (already validated) child, so
+   * merging would condemn. Reports without mutating either log.
+   */
+  private boolean nestedReadsConflict(StmTxn child) {
+    for (Map.Entry<TVar, TVar.Snapshot> e : child.reads.entrySet()) {
+      StmTxn owner = findSnapshotOwner(e.getKey());
+      if (owner != null && !sameSnapshot(owner.reads.get(e.getKey()), e.getValue())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Full validation for an escaping exception ({@code rts/Exception.cmm}
+   * {@code retry_pop_stack} at {@code ATOMICALLY_FRAME}): the condemned chain
+   * plus EVERY level's read set against live versions under one union-lock
+   * acquisition in the ordered commit order (R5FIX2, shared with
+   * {@link #commitChildEx} so the two cannot diverge). Read-only: no writes
+   * applied, no watches registered.
+   */
+  public boolean validate() {
+    if (hasCondemnedAncestor()) {
+      return false;
+    }
+    return chainReadsValid();
+  }
+
+  /** Read-set validation under the ordered commit locks (no condemned check). */
+  boolean validateReads() {
+    List<TVar> locked = lockOrder();
+    lockAll(locked);
+    try {
+      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
+        if (e.getKey().version() != e.getValue().version) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      unlockAll(locked);
+    }
+  }
+
+  /**
+   * Acquire every commit lock in list order (HIGH2). Callers pass
+   * {@link #lockOrder}, the global {@code lockOrderId} order, so no ABBA
+   * inversion is introduced however many TVars are held. One host frame for
+   * any cardinality — no per-TVar recursion (INV-STACK-001) and no
+   * cardinality cap. Partial acquisition is unwound on {@link Throwable} so
+   * a failed acquire never leaks a held lock.
+   */
+  private static void lockAll(List<TVar> order) {
+    int n = 0;
+    try {
+      for (; n < order.size(); n++) {
+        order.get(n).commitLock.lock();
+      }
+    } catch (Throwable t) {
+      for (int i = n - 1; i >= 0; i--) {
+        order.get(i).commitLock.unlock();
+      }
+      throw t;
+    }
+  }
+
+  /** Release in reverse acquisition order (HIGH2). */
+  private static void unlockAll(List<TVar> order) {
+    for (int i = order.size() - 1; i >= 0; i--) {
+      order.get(i).commitLock.unlock();
+    }
+  }
+
   private boolean mergeReadsInternal(StmTxn child) {
     if (child.hasCondemnedAncestor()) {
       condemned = true;
@@ -215,11 +420,8 @@ public final class StmTxn {
   }
 
   private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
-    return lockRec(locked, 0, deferred);
-  }
-
-  private Outcome lockRec(List<TVar> locked, int i, List<TVar.Watch> deferred) {
-    if (i == locked.size()) {
+    lockAll(locked);
+    try {
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
           trace.add("stm-abort");
@@ -240,9 +442,8 @@ public final class StmTxn {
       trace.add("stm-commit");
       TVar.wakeDeferred(deferred, trace);
       return Outcome.COMMITTED;
-    }
-    synchronized (locked.get(i).commitLock) {
-      return lockRec(locked, i + 1, deferred);
+    } finally {
+      unlockAll(locked);
     }
   }
 
@@ -267,11 +468,12 @@ public final class StmTxn {
       return Outcome.ABORTED;
     }
     List<TVar> locked = lockOrder();
-    return parkUnderLocks(fiber, locked, 0);
+    return parkUnderLocks(fiber, locked);
   }
 
-  private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked, int i) {
-    if (i == locked.size()) {
+  private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked) {
+    lockAll(locked);
+    try {
       // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
@@ -295,9 +497,8 @@ public final class StmTxn {
         fiber.stmWatchTokens.add(new StmWatch(tv, token));
       }
       return Outcome.RETRY;
-    }
-    synchronized (locked.get(i).commitLock) {
-      return parkUnderLocks(fiber, locked, i + 1);
+    } finally {
+      unlockAll(locked);
     }
   }
 

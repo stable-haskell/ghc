@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * CATCH_STM / {@code catchSTM#} frame (Goal 0028 R5). Runs the protected
+ * action under a child transaction; on normal return validates-and-merges
+ * ({@link StmTxn#commitChildEx}), re-running the action under a fresh child
+ * on a stale CHILD, and taking the explicit outer-restart path
+ * ({@link StmCatchOps#restartOuter}) when an ANCESTOR is invalid (HIGH1:
+ * fresh children would inherit the same stale reads forever). A synchronous
+ * exception aborts the child (reads retained in the parent, writes discarded)
+ * and invokes the handler in the parent transaction WITHOUT the normal-catch
+ * mask transition. {@code retry#} and asynchronous delivery bypass the handler
+ * (abort/read-retention still apply).
+ *
+ * <p>Stack (bottom→top): parentTxn, action, handler, Info. Forwards 0W/1R:
+ * the STM result in {@code r[0]} — LIFTED or UNLIFTED — passes through
+ * untouched.
+ */
+public final class CatchStmFrame extends Code {
+  private CatchStmFrame() {}
+
+  private static final CatchStmFrame CODE = new CatchStmFrame();
+  private static final Info FRAME =
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<catchStm>", 0, 1, 0, 3);
+
+  public static Info frame() {
+    return FRAME;
+  }
+
+  /**
+   * Begin a child transaction under {@code f.currentTxn} (must be non-null)
+   * and push this frame. Caller enters {@code action} afterward.
+   */
+  public static boolean push(Fiber f, Object action, Object handler) {
+    StmTxn parent = f.currentTxn;
+    if (parent == null) {
+      f.fault("catchSTM# outside atomically#");
+      return false;
+    }
+    if (!f.reserve(1, 4)) {
+      return false;
+    }
+    StmTxn child = parent.beginOrElse();
+    f.currentTxn = child;
+    f.pushR(parent);
+    f.pushR(action);
+    f.pushR(handler);
+    f.pushInfo(FRAME);
+    return true;
+  }
+
+  @Override
+  public int run(int label, Fiber f) {
+    f.popR(); // Info
+    Object handler = f.popR();
+    Object action = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    StmTxn child = f.currentTxn;
+    if (parent == null || child == null) {
+      return f.fault("catchStm return without txn");
+    }
+    // r[0] (0W/1R result, LIFTED or UNLIFTED) passes through untouched.
+    StmTxn.ChildCommit nested = parent.commitChildEx(child);
+    if (nested == StmTxn.ChildCommit.MERGED) {
+      f.currentTxn = parent;
+      return Abi.RETURN;
+    }
+    if (nested == StmTxn.ChildCommit.RETRY_CHILD) {
+      return StmCatchOps.rerun(f, parent, action, handler);
+    }
+    return StmCatchOps.restartOuter(f);
+  }
+
+  @Override
+  public int unwind(Fiber f) {
+    f.popR(); // Info
+    Object handler = f.popR();
+    f.popR(); // action
+    StmTxn parent = (StmTxn) f.popR();
+    if (parent == null) {
+      return f.fault("catchStm unwind without parent txn");
+    }
+    StmTxn child = f.currentTxn;
+    // Retry and async bypass the handler; a null raise carries no exception
+    // value to handle. Abort/read-retention still apply on every path.
+    boolean bypass =
+        f.deliveringAsync || f.raised == null || HsException.STM_RETRY.equals(f.raised.tag());
+    StmCatchOps.abortChild(parent, child);
+    f.currentTxn = parent;
+    if (bypass) {
+      return Abi.RAISE;
+    }
+    return StmCatchOps.enterHandler(f, handler, f.raised);
+  }
+
+  @Override
+  public Info info(int label) {
+    return FRAME;
+  }
+}

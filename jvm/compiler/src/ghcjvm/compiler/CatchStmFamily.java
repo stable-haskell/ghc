@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_boolean;
+import static java.lang.constant.ConstantDescs.CD_int;
+
+import ghcjvm.compiler.Jstg.OpE;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code catchstm} family (Goal 0028 R5): the {@code catchSTM#} handler.
+ * Shape and emission mirror {@link StmFamily}'s {@code catchRetry#} (two
+ * reference-lane closures plus the zero-width state token; push the frame,
+ * enter the first closure). The runtime frame validates-and-merges the child
+ * transaction on return and invokes the handler in the parent transaction on a
+ * synchronous raise, with no mask transition.
+ *
+ * <p>Registration ({@code Spec}, {@code Primops}, admission, dispatch) stays
+ * integrator-owned: this class is driven directly until then.
+ */
+public final class CatchStmFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "catchstm";
+  }
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("catchSTM#", CatchStmFamily::emitCatchStm);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final ClassDesc CD_CATCH_STM_FRAME = ClassDesc.of("ghcjvm.rts.CatchStmFrame");
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    Primops.Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("catchSTM# must be emitted by Codegen");
+    };
+    out.put("catchSTM#", codegenOwned);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of("catchSTM#");
+  }
+
+  /**
+   * {@code catchSTM# action handler s}: push {@link ghcjvm.rts.CatchStmFrame},
+   * enter {@code action}; on a synchronous raise abort the child and enter
+   * {@code handler} applied to the exception (saturated Spec shape).
+   */
+  private static void emitCatchStm(
+      OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
+    Codegen.Val action = ctx.argVal(op.args().get(0), m);
+    Codegen.Val handler = ctx.argVal(op.args().get(1), m);
+    if (!action.ref() || action.local() == null || !handler.ref() || handler.local() == null) {
+      throw new Codegen.Failure("catchSTM# expects reference-lane action and handler locals");
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty("catchSTM#"), 192);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(action.local().slot());
+    cb.aload(handler.local().slot());
+    cb.invokestatic(CD_CATCH_STM_FRAME, "push",
+        MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object, CD_Object));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    ctx.enterNullary(action.local().slot(), m);
+  }
+}
