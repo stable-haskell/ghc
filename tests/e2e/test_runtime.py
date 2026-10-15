@@ -44,7 +44,8 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # + 13 from 3f11daef H2a readCharOff cases (its message: grows 13).
 # 297 + 3 + 13 + 1 = 314, measured.
 # HELLO-FFI iconv open/close rows: + 1 (IconvOps allowlist positive).
-EXPECTED_CHECKS = 315
+# HELLO-FFI fd errno row: + 1 (DeviceErrno allowlist positive).
+EXPECTED_CHECKS = 316
 
 
 def java() -> str:

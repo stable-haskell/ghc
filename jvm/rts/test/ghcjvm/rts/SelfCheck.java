@@ -242,6 +242,11 @@ public final class SelfCheck {
         "loader: IconvOps is on the runtime allowlist",
         iconvOps == null,
         String.valueOf(iconvOps));
+    String deviceErrno = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.DeviceErrno")));
+    check(
+        "loader: DeviceErrno is on the runtime allowlist",
+        deviceErrno == null,
+        String.valueOf(deviceErrno));
   }
 
   private static boolean refused(String text) {

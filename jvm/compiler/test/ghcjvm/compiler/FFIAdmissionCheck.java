@@ -42,6 +42,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/iconv/" + name);
   }
 
+  static Path posixFdFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
+  }
+
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
     Path dir = Files.createTempDirectory(prefix);
     Path jstg = dir.resolve(src.getFileName());
@@ -315,6 +319,71 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static void fdGetErrno() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixFdFixture("FdGetErrnoOk.jstg.json"), "ffi-errno-ok-");
+    String manifest = manifestOf(jar, "FdGetErrnoOk");
+    check(
+        "fd-errno ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/FdGetErrnoOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "fd-errno ok lowers to DeviceErrno.get",
+        blob.contains("ghcjvm/rts/DeviceErrno")
+            && blob.contains("get")
+            && blob.contains("()I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("FdGetErrnoOk", "entry", 1, List.of("int"), List.of("lifted"));
+    check("fd-errno ok links", entry != null, "entry is null");
+
+    String base = Files.readString(posixFdFixture("FdGetErrnoOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedErrno(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation __hscore_get_errno",
+        "fd-errno capi conv");
+    refuseMutatedErrno(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation __hscore_get_errno",
+        "fd-errno safe safety");
+    refuseMutatedErrno(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation __hscore_get_errno",
+        "fd-errno non-function");
+    refuseMutatedErrno(
+        mutate(base, "\"label\":\"__hscore_get_errno\"", "\"label\":\"__hscore_get_errnoBogus\"", "label"),
+        "foreign operation __hscore_get_errnoBogus",
+        "fd-errno bogus label");
+    refuseMutatedErrno(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation __hscore_get_errno",
+        "fd-errno int64 result");
+    refuseMutatedErrno(
+        mutate(
+            base,
+            "\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}]",
+            "\"args\":[]",
+            "arity"),
+        "foreign operation __hscore_get_errno",
+        "fd-errno empty arity");
+  }
+
+  static void refuseMutatedErrno(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "FdGetErrnoOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("FdGetErrnoOk", "entry", 1, List.of("int"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
   /** Runs every wired-row section. Returns the failure count. */
   public static int run() {
     FAILURES.clear();
@@ -332,6 +401,11 @@ public final class FFIAdmissionCheck {
       iconvClose();
     } catch (Exception e) {
       check("iconv-close section runs", false, String.valueOf(e));
+    }
+    try {
+      fdGetErrno();
+    } catch (Exception e) {
+      check("fd-errno section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

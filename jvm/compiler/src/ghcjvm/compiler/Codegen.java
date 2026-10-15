@@ -118,6 +118,8 @@ final class Codegen {
   static final ClassDesc CD_ICONVOPS = ClassDesc.of("ghcjvm.rts.IconvOps");
   static final MethodTypeDesc MT_ICONVOPS_OPEN = MethodTypeDesc.of(CD_long, CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_ICONVOPS_CLOSE = MethodTypeDesc.of(CD_int, CD_long);
+  static final ClassDesc CD_DEVICE_ERRNO = ClassDesc.of("ghcjvm.rts.DeviceErrno");
+  static final MethodTypeDesc MT_DEVICE_ERRNO_GET = MethodTypeDesc.of(CD_int);
   static final MethodTypeDesc MT_ADDR_NULLADDR = MethodTypeDesc.of(CD_ADDR);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_STACKCLONE = ClassDesc.of("ghcjvm.rts.StackClone");
@@ -3883,6 +3885,8 @@ final class Codegen {
       emitIconvOpen(op, k, m);
     } else if (Admission.ICONV_CLOSE_LABEL.equals(label)) {
       emitIconvClose(op, k, m);
+    } else if (Admission.FD_ERRNO_LABEL.equals(label)) {
+      emitFdGetErrno(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }
@@ -4012,6 +4016,37 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     load(cd, cb);
     cb.invokestatic(CD_ICONVOPS, "close", MT_ICONVOPS_CLOSE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code __hscore_get_errno(void#)} shape
+   * into {@code DeviceErrno.get}, the fiber/host errno cell read with
+   * the INT32 value riding the long lane. Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitFdGetErrno(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_ERRNO_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_DEVICE_ERRNO, "get", MT_DEVICE_ERRNO_GET);
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();

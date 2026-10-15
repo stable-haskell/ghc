@@ -131,6 +131,15 @@ public final class Admission {
   static final String ICONV_CLOSE_LABEL = "hs_iconv_close";
 
   /**
+   * HELLO-FFI fd row: the exact {@code foreign ccall unsafe static}
+   * function shape {@code __hscore_get_errno(void#) -> int32} observed
+   * 22 times in pinned Hello JSTG (event manager, FD, iconv error
+   * paths). Lowers to the fiber/host errno cell read; every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_ERRNO_LABEL = "__hscore_get_errno";
+
+  /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
    * only, {@code (stg_cloneMyStackzh, ghc-internal, [VOID] -> [UNLIFTED]}.
    * Any other label, unit, arity, or lane stays a refusal; in particular a
@@ -624,7 +633,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || fdGetErrno(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1020,6 +1029,27 @@ public final class Admission {
           && List.of(Rep.INT64).equals(cd)
           && token != null
           && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+     * {@code __hscore_get_errno} with the VOID token only and an INT32
+     * result. Any other label, conv, safety, target, function flag,
+     * arity, or result rep stays refused.
+     */
+    boolean fdGetErrno(OpE op) {
+      Op o = op.op();
+      if (!FD_ERRNO_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /**
