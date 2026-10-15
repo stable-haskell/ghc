@@ -243,14 +243,25 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   @Override
-  public void close() {
+  public synchronized void close() {
     // Refuse before CAS: a failed borrowed close must not revoke existing Addr
     // values or pretend that the automatic FFM scope has been closed.
     if (arena == null) {
       throw new IllegalStateException("REFUSED: borrowed pinned storage cannot be closed");
     }
     if (closed.compareAndSet(false, true)) {
-      arena.close();
+      try {
+        arena.close();
+      } catch (RuntimeException | Error failure) {
+        // Shared FFM arenas refuse to close while a downcall is accessing a
+        // segment. Restore the logical owner state when the scope stayed live,
+        // so access and a later close retry remain possible. If close invalidated
+        // the scope before a cleanup failure, keep the owner revoked.
+        if (arena.scope().isAlive()) {
+          closed.set(false);
+        }
+        throw failure;
+      }
     }
   }
 }
