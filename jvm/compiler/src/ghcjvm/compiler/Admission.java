@@ -126,8 +126,10 @@ public final class Admission {
    * HELLO-FFI iconv row: the exact {@code foreign ccall unsafe static}
    * function shape {@code localeEncoding(void#) -> addr} observed in
    * pinned Hello JSTG ({@code GHC.Internal.IO.Encoding.Iconv.
-   * localeEncodingName}). Lowers to an owned STATIC codeset Addr; every
-   * other conv/safety/target/label/arity/rep stays refused.
+   * localeEncodingName}). Lowers to an owned read-only NATIVE codeset
+   * Addr (the consumer reads with the mutable family, which refuses
+   * STATIC); every other conv/safety/target/label/arity/rep stays
+   * refused.
    */
   static final String ICONV_LOCALE_LABEL = "localeEncoding";
 
@@ -231,6 +233,96 @@ public final class Admission {
       "ghczuwrapperZC20ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCwrite";
 
   /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code dup(int32, void#) -> int32} observed in
+   * pinned Hello JSTG ({@code GHC.Internal.IO.FD}). Lowers to the
+   * synchronous {@code PosixFdOps.dup} leg (syscall plus fd-table
+   * alias commit under the lifecycle lock; errno on -1). Every
+   * other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_DUP_LABEL = "dup";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code unlockFile(word64, void#) -> int32}
+   * observed in pinned Hello JSTG ({@code GHC.Internal.IO.FD
+   * $wclose}). Lowers to the synchronous {@code
+   * PosixFdTable.unlockFile} leg (absent-branch constant 1,
+   * errno preserved; lockFile stays unadmitted). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_UNLOCK_LABEL = "unlockFile";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code close(int32, void#) -> int32} observed
+   * in pinned Hello JSTG ({@code GHC.Internal.IO.FD $wclose}).
+   * Lowers to the synchronous {@code PosixFdOps.close} leg
+   * (really closes, fd-table close commit, errno on -1). Every
+   * other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_CLOSE_LABEL = "close";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code isatty(int32, void#) -> int32}
+   * observed in pinned Hello JSTG ({@code GHC.Internal.IO.FD}).
+   * Lowers to the synchronous {@code DeviceTty.isatty} leg (1
+   * on a terminal else 0, documented errno). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_ISATTY_LABEL = "isatty";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign capi unsafe static}
+   * wrapper label {@code
+   * ghczuwrapperZC19ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZClseek}
+   * with shape {@code (int32, int64, int32, void#) -> int64}
+   * observed in pinned Hello JSTG. Lowers to the synchronous
+   * {@code PosixFdOps.lseek} leg (kernel reports EINVAL like
+   * C; errno on -1). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_LSEEK_LABEL =
+      "ghczuwrapperZC19ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZClseek";
+
+  /**
+   * HELLO-FFI fd rows: exact {@code foreign capi unsafe static}
+   * nullary {@code (void#) -> int32} shapes for the three POSIX
+   * whence constants (ZC1 SET, ZC2 CUR, ZC0 END) observed in
+   * pinned Hello JSTG. Lower to the synchronous {@code
+   * PosixFdOps} const legs (pure, errno untouched, no park).
+   * Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String SEEK_SET_LABEL =
+      "ghczuwrapperZC1ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSEEKzuSET";
+  static final String SEEK_CUR_LABEL =
+      "ghczuwrapperZC2ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSEEKzuCUR";
+  static final String SEEK_END_LABEL =
+      "ghczuwrapperZC0ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSEEKzuEND";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code __hscore_ftruncate(int32, int64,
+   * void#) -> int32} observed in pinned Hello JSTG ({@code
+   * $wsetSize}). Lowers to the synchronous {@code
+   * PosixFdOps.ftruncate} leg (errno unless 0). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_FTRUNCATE_LABEL = "__hscore_ftruncate";
+
+  /**
+   * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
+   * function shape {@code dup2(int32, int32, void#) -> int32}
+   * observed in pinned Hello JSTG ({@code GHC.Internal.IO.FD}).
+   * Lowers to the synchronous {@code PosixFdOps.dup2} leg
+   * (mirror commit, errno on -1). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FD_DUP2_LABEL = "dup2";
+
+  /**
    * HELLO-FFI stable row: exact label for pinned {@code
    * hs_free_stable_ptr} (Internal/Stable.hs:81, unsafe ccall static).
    * Lowers to the synchronous {@code StablePtrOps.free} leg (no
@@ -268,10 +360,172 @@ public final class Admission {
   static final String TERMIOS_VMIN_LABEL = "__hscore_vmin";
   static final String TERMIOS_VTIME_LABEL = "__hscore_vtime";
   static final String TERMIOS_TCSANOW_LABEL = "__hscore_tcsanow";
+  static final String TERMIOS_SIGTTOU_LABEL = "__hscore_sigttou";
+  static final String TERMIOS_SIG_BLOCK_LABEL = "__hscore_sig_block";
+  static final String TERMIOS_SIG_SETMASK_LABEL = "__hscore_sig_setmask";
   static final String TERMIOS_SIZEOF_TERMIOS_LABEL = "__hscore_sizeof_termios";
   static final String TERMIOS_SIZEOF_STAT_LABEL = "__hscore_sizeof_stat";
   static final String TERMIOS_SIZEOF_SIGSET_LABEL = "__hscore_sizeof_sigset_t";
   static final String TERMIOS_BUFSIZ_LABEL = "__hscore_bufsiz";
+
+  /**
+   * HELLO-FFI tcgetattr row: exact {@code foreign capi unsafe
+   * static} wrapper label {@code
+   * ghczuwrapperZC10ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcgetattr}
+   * with shape {@code (int32, addr, void#) -> int32} observed in
+   * pinned Hello JSTG ({@code $wtcSetAttr(ww:int32, ...)}, {@code
+   * p_tios: addr}; result cased as {@code I32#}). Lowers to the
+   * synchronous {@code PosixTermOps.tcgetattr} leg (full pinned
+   * termios fill, errno discipline as {@code fstat}, no park).
+   * Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String TCGETATTR_WRAPPER_LABEL =
+      "ghczuwrapperZC10ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcgetattr";
+
+  /**
+   * HELLO-FFI sigemptyset row: exact {@code foreign capi unsafe
+   * static} wrapper label {@code
+   * ghczuwrapperZC13ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigemptyset}
+   * with shape {@code (addr, void#) -> int32} observed in pinned
+   * Hello JSTG ({@code p_sigset: addr} in {@code $wtcSetAttr}).
+   * Lowers to the synchronous {@code PosixTermOps.sigemptyset}
+   * leg (full pinned set clear through libc, errno discipline
+   * as {@code fstat}, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String SIGEMPTYSET_WRAPPER_LABEL =
+      "ghczuwrapperZC13ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigemptyset";
+
+  /**
+   * HELLO-FFI sigaddset row: exact {@code foreign capi unsafe
+   * static} wrapper label {@code
+   * ghczuwrapperZC12ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigaddset}
+   * with shape {@code (addr, int32, void#) -> int32} observed in
+   * pinned Hello JSTG ({@code p_sigset: addr}, {@code ds10:
+   * int32} case-alt binder in {@code $wtcSetAttr}). Lowers to
+   * the synchronous {@code PosixTermOps.sigaddset} leg (libc
+   * bit set, errno discipline as {@code fstat}, no park).
+   * Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String SIGADDSET_WRAPPER_LABEL =
+      "ghczuwrapperZC12ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigaddset";
+
+  /**
+   * HELLO-FFI sigprocmask row: exact {@code foreign capi unsafe
+   * static} wrapper label {@code
+   * ghczuwrapperZC11ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigprocmask}
+   * with shape {@code (int32, addr, addr, void#) -> int32}
+   * observed in pinned Hello JSTG ({@code ds11: int32}
+   * case-alt binder, {@code p_sigset/p_old_sigset: addr} in
+   * {@code $wtcSetAttr}). Lowers to the synchronous {@code
+   * PosixTermOps.sigprocmask} leg (one libc call, errno
+   * discipline as {@code fstat}, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String SIGPROCMASK_WRAPPER_LABEL =
+      "ghczuwrapperZC11ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigprocmask";
+
+  /**
+   * HELLO-FFI tcsetattr row: exact {@code foreign capi unsafe
+   * static} wrapper label {@code
+   * ghczuwrapperZC9ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcsetattr}
+   * with shape {@code (int32, int32, addr, void#) -> int32}
+   * observed in pinned Hello JSTG ({@code ww: int32}, {@code
+   * ds13: int32} case-alt binder, {@code p_tios: addr} in
+   * {@code $wtcSetAttr}). Lowers to the synchronous {@code
+   * PosixTermOps.tcsetattr} leg (one libc call, errno
+   * discipline as {@code fstat}, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String TCSETATTR_WRAPPER_LABEL =
+      "ghczuwrapperZC9ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcsetattr";
+
+  /**
+   * HELLO-FFI saved-termios rows: exact {@code foreign ccall
+   * unsafe static} labels {@code __hscore_get_saved_termios}
+   * with shape {@code (int32, void#) -> addr} and {@code
+   * __hscore_set_saved_termios} with shape {@code (int32, addr,
+   * void#) -> []} observed in pinned Hello JSTG ({@code
+   * $wtcSetAttr}). Lower to the synchronous {@link
+   * ghcjvm.rts.SavedTermiosStore} legs (program-lifetime
+   * 3-slot store; out-of-range reads NULL and writes ignore,
+   * exactly like native {@code rts/posix/TTY.c}; no park, no
+   * errno). Every other conv/safety/target/label/arity/rep
+   * stays refused.
+   */
+  static final String SAVED_TERMIOS_GET_LABEL = "__hscore_get_saved_termios";
+  static final String SAVED_TERMIOS_SET_LABEL = "__hscore_set_saved_termios";
+
+  /**
+   * HELLO-FFI malloc rows: exact {@code foreign ccall unsafe
+   * static} labels {@code malloc} with shape {@code (word64,
+   * void#) -> addr} and {@code free} with shape {@code (addr,
+   * void#) -> []} observed in pinned Hello JSTG. Lower to the
+   * synchronous {@link ghcjvm.rts.MallocOps} legs
+   * (host-managed owner-rooted segments; no park, no errno).
+   * Every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String MALLOC_LABEL = "malloc";
+  static final String FREE_LABEL = "free";
+
+  /**
+   * HELLO-FFI fstat row: exact {@code foreign ccall unsafe
+   * static} label {@code __hscore_fstat} with shape {@code
+   * (int32, addr, void#) -> int32} observed in pinned Hello
+   * JSTG ({@code $wfdStat}). Lowers to the synchronous {@code
+   * PosixTermOps.fstat} leg (platform-exact native symbol,
+   * errno discipline on {@code -1}, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String FSTAT_LABEL = "__hscore_fstat";
+
+  /**
+   * HELLO-FFI stat-field rows: exact {@code foreign ccall unsafe
+   * static} labels {@code __hscore_st_dev} with shape {@code
+   * (addr, void#) -> int32}, {@code __hscore_st_ino} with
+   * shape {@code (addr, void#) -> word64}, and {@code
+   * __hscore_st_mode} with shape {@code (addr, void#) ->
+   * word16}, and {@code __hscore_st_size} with shape {@code
+   * (addr, void#) -> int64}, all observed in pinned Hello JSTG. The struct
+   * actual admits {@code ADDR} (the wrapper functions) or
+   * {@code UNLIFTED} (the inlined worker sites, whose unlifted
+   * value is an {@code Addr#} at runtime); codegen narrows with
+   * a {@code checkcast} backstop, as the primop families narrow
+   * their {@code UNLIFTED} array actuals. Lower to the
+   * synchronous {@link ghcjvm.rts.PosixStatFieldsOps} legs
+   * (st_dev/st_ino) and the {@code PosixTermOps.statMode} leg
+   * (memory only, errno untouched, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String ST_DEV_LABEL = "__hscore_st_dev";
+  static final String ST_INO_LABEL = "__hscore_st_ino";
+  static final String ST_MODE_LABEL = "__hscore_st_mode";
+  static final String ST_SIZE_LABEL = "__hscore_st_size";
+
+  /**
+   * HELLO-FFI mode-test rows: exact {@code foreign capi unsafe
+   * static} wrapper labels for the six POSIX file-type macros,
+   * each with shape {@code (word16, void#) -> int32} observed in
+   * pinned Hello JSTG. Lower to the synchronous {@link
+   * ghcjvm.rts.PosixStatFieldsOps} bit-test legs (pure, errno
+   * untouched, no park). Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String S_ISDIR_LABEL =
+      "ghczuwrapperZC5ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISDIR";
+  static final String S_ISREG_LABEL =
+      "ghczuwrapperZC8ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISREG";
+  static final String S_ISCHR_LABEL =
+      "ghczuwrapperZC7ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISCHR";
+  static final String S_ISBLK_LABEL =
+      "ghczuwrapperZC6ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISBLK";
+  static final String S_ISFIFO_LABEL =
+      "ghczuwrapperZC4ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISFIFO";
+  static final String S_ISSOCK_LABEL =
+      "ghczuwrapperZC3ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISSOCK";
 
   /**
    * HELLO-FFI fd row: the exact {@code foreign ccall} {@code
@@ -812,7 +1066,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1436,10 +1690,11 @@ public final class Admission {
      * HELLO-FFI termios rows: exact {@code foreign ccall unsafe
      * static} nullary {@code (VOID) -> [INT32]} constant shapes
      * for {@code __hscore_icanon}, {@code __hscore_echo}, {@code
-     * __hscore_vmin}, {@code __hscore_vtime}, and {@code
-     * __hscore_tcsanow} (HsBase termios constants). Any other
-     * label, conv, safety, target, function flag, arity, or rep
-     * stays refused.
+     * __hscore_vmin}, {@code __hscore_vtime}, {@code
+     * __hscore_tcsanow}, {@code __hscore_sigttou}, and {@code
+     * __hscore_sig_block} and {@code __hscore_sig_setmask}
+     * (HsBase termios/signal constants). Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
      */
     boolean termiosConst(OpE op) {
       Op o = op.op();
@@ -1448,7 +1703,10 @@ public final class Admission {
           && !TERMIOS_ECHO_LABEL.equals(name)
           && !TERMIOS_VMIN_LABEL.equals(name)
           && !TERMIOS_VTIME_LABEL.equals(name)
-          && !TERMIOS_TCSANOW_LABEL.equals(name)) {
+          && !TERMIOS_TCSANOW_LABEL.equals(name)
+          && !TERMIOS_SIGTTOU_LABEL.equals(name)
+          && !TERMIOS_SIG_BLOCK_LABEL.equals(name)
+          && !TERMIOS_SIG_SETMASK_LABEL.equals(name)) {
         return false;
       }
       if (!"ccall".equals(o.conv())
@@ -1491,6 +1749,497 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI tcgetattr row: exact {@code foreign capi unsafe
+     * static} function {@code (int32, addr, void#) -> int32}
+     * under the pinned ZC10 wrapper label. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean tcgetattrWrapper(OpE op) {
+      Op o = op.op();
+      if (!TCGETATTR_WRAPPER_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI sigemptyset row: exact {@code foreign capi unsafe
+     * static} function {@code (addr, void#) -> int32} under the
+     * pinned ZC13 wrapper label. Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean sigemptysetWrapper(OpE op) {
+      Op o = op.op();
+      if (!SIGEMPTYSET_WRAPPER_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI sigaddset row: exact {@code foreign capi unsafe
+     * static} function {@code (addr, int32, void#) -> int32}
+     * under the pinned ZC12 wrapper label. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean sigaddsetWrapper(OpE op) {
+      Op o = op.op();
+      if (!SIGADDSET_WRAPPER_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI sigprocmask row: exact {@code foreign capi unsafe
+     * static} function {@code (int32, addr, addr, void#) ->
+     * int32} under the pinned ZC11 wrapper label. Any other
+     * label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean sigprocmaskWrapper(OpE op) {
+      Op o = op.op();
+      if (!SIGPROCMASK_WRAPPER_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI tcsetattr row: exact {@code foreign capi unsafe
+     * static} function {@code (int32, int32, addr, void#) ->
+     * int32} under the pinned ZC9 wrapper label. Any other
+     * label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean tcsetattrWrapper(OpE op) {
+      Op o = op.op();
+      if (!TCSETATTR_WRAPPER_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI saved-termios rows: exact {@code foreign ccall
+     * unsafe static} functions {@code (int32, void#) -> addr}
+     * (get) and {@code (int32, addr, void#) -> []} (set) under
+     * the pinned labels. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean savedTermios(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      boolean get = SAVED_TERMIOS_GET_LABEL.equals(name);
+      boolean set = SAVED_TERMIOS_SET_LABEL.equals(name);
+      if (!get && !set) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != (get ? 2 : 3)
+          || !(get ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      if (set && !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(get ? 1 : 2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI malloc rows: exact {@code foreign ccall unsafe
+     * static} functions {@code (word64, void#) -> addr}
+     * (malloc) and {@code (addr, void#) -> []} (free) under the
+     * pinned labels. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean mallocFree(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      boolean alloc = MALLOC_LABEL.equals(name);
+      boolean release = FREE_LABEL.equals(name);
+      if (!alloc && !release) {
+        return false;
+      }
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !(alloc ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+        return false;
+      }
+      Rep want = alloc ? Rep.WORD64 : Rep.ADDR;
+      if (!List.of(want).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fstat row: exact {@code foreign ccall unsafe
+     * static} function {@code (int32, addr, void#) -> int32}
+     * under the pinned label. Any other label, conv, safety,
+     * target, function flag, arity, or rep stays refused.
+     */
+    boolean hscoreFstat(OpE op) {
+      Op o = op.op();
+      if (!FSTAT_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI stat-field rows: exact {@code foreign ccall
+     * unsafe static} functions {@code (addr, void#) -> int32}
+     * (st_dev), {@code (addr, void#) -> word64} (st_ino),
+     * {@code (addr, void#) -> word16} (st_mode), and {@code
+     * (addr, void#) -> int64} (st_size) under the pinned labels,
+     * with an {@code ADDR} or {@code UNLIFTED} struct actual (see
+     * the label note). Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean statFields(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      boolean dev = ST_DEV_LABEL.equals(name);
+      boolean ino = ST_INO_LABEL.equals(name);
+      boolean mode = ST_MODE_LABEL.equals(name);
+      boolean size = ST_SIZE_LABEL.equals(name);
+      if (!dev && !ino && !mode && !size) {
+        return false;
+      }
+      List<Rep> wantResults =
+          dev
+              ? List.of(Rep.INT32)
+              : ino ? List.of(Rep.WORD64) : mode ? List.of(Rep.WORD16) : List.of(Rep.INT64);
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !wantResults.equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> struct = argReps(op.args().get(0));
+      if (!List.of(Rep.ADDR).equals(struct) && !List.of(Rep.UNLIFTED).equals(struct)) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI mode-test rows: exact {@code foreign capi unsafe
+     * static} functions {@code (word16, void#) -> int32} under
+     * the six pinned S_ISxxx wrapper labels. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean modeTests(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      if (!S_ISDIR_LABEL.equals(name)
+          && !S_ISREG_LABEL.equals(name)
+          && !S_ISCHR_LABEL.equals(name)
+          && !S_ISBLK_LABEL.equals(name)
+          && !S_ISFIFO_LABEL.equals(name)
+          && !S_ISSOCK_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.WORD16).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code dup(int32, void#) -> int32}. Any
+     * other label, conv, safety, target, function flag, arity,
+     * or rep stays refused.
+     */
+    boolean fdDup(OpE op) {
+      Op o = op.op();
+      if (!FD_DUP_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code unlockFile(word64, void#) ->
+     * int32}. Any other label, conv, safety, target, function
+     * flag, arity, or rep stays refused.
+     */
+    boolean fdUnlock(OpE op) {
+      Op o = op.op();
+      if (!FD_UNLOCK_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.WORD64).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code close(int32, void#) -> int32}.
+     * Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean fdClose(OpE op) {
+      Op o = op.op();
+      if (!FD_CLOSE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code isatty(int32, void#) -> int32}.
+     * Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean fdIsatty(OpE op) {
+      Op o = op.op();
+      if (!FD_ISATTY_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign capi unsafe
+     * static} function {@code (int32, int64, int32, void#) ->
+     * int64} under the pinned ZC19 wrapper label. Any other
+     * label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean fdLseek(OpE op) {
+      Op o = op.op();
+      if (!FD_LSEEK_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT64).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT64).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd rows: exact {@code foreign capi unsafe
+     * static} nullary {@code (void#) -> int32} shapes under the
+     * three pinned SEEK wrapper labels. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean fdSeekConsts(OpE op) {
+      Op o = op.op();
+      String name = o.name();
+      if (!SEEK_SET_LABEL.equals(name)
+          && !SEEK_CUR_LABEL.equals(name)
+          && !SEEK_END_LABEL.equals(name)) {
+        return false;
+      }
+      if (!"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code __hscore_ftruncate(int32, int64,
+     * void#) -> int32}. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean fdFtruncate(OpE op) {
+      Op o = op.op();
+      if (!FD_FTRUNCATE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT64).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI fd row: exact {@code foreign ccall unsafe
+     * static} function {@code dup2(int32, int32, void#) ->
+     * int32}. Any other label, conv, safety, target, function
+     * flag, arity, or rep stays refused.
+     */
+    boolean fdDup2(OpE op) {
+      Op o = op.op();
+      if (!FD_DUP2_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
@@ -2239,9 +2988,12 @@ public final class Admission {
      * function value: exactly one lifted (or levity-unknown {@code boxed})
      * representation — arrow types are always lifted, so any other binder
      * shape is ill-typed and stays refused (FC-4). Then either every actual
-     * carries a runtime value, or the call is exactly one zero-width actual
-     * (HELLO-VOID-APPLY: lowered through {@code Apply.applyVoid}); every
-     * other void shape (multi-void, mixed, local completion) still refuses.
+     * carries a runtime value, the call is exactly one zero-width actual
+     * (HELLO-VOID-APPLY: lowered through {@code Apply.applyVoid}), or the
+     * call is value actuals plus exactly one trailing zero-width actual
+     * (S6 mirror: lowered through {@code genericApply}'s marker-only void
+     * frame); every other void shape (multi-void, VOID-first/middle,
+     * all-void, local completion) still refuses.
      * The local rule mirrors {@code Method.bind} (an empty or single-void
      * binder takes no slot); the global rule mirrors {@code zeroWidthGlobal}
      * (an empty-reps external with no constructor descriptor — the {@code
@@ -2265,6 +3017,24 @@ public final class Admission {
       // void shape still refuses below.
       if (app.args().size() == 1 && isZeroWidthActual(app.args().get(0))) {
         return;
+      }
+      // HELLO-VOID-APPLY trailing (S6 mirror, Hello205
+      // setCloseOnExec3): one or more value-carrying actuals plus
+      // exactly one trailing zero-width actual lowers through
+      // genericApply's marker-only void frame (the $witerFrames
+      // [W,R,V] precedent); VOID-first/middle, extra/lone VOID,
+      // and all-void shapes still refuse below.
+      if (app.args().size() >= 2
+          && isZeroWidthActual(app.args().get(app.args().size() - 1))) {
+        boolean leadingOk = true;
+        for (int i = 0; i < app.args().size() - 1 && leadingOk; i++) {
+          if (isZeroWidthActual(app.args().get(i))) {
+            leadingOk = false;
+          }
+        }
+        if (leadingOk) {
+          return;
+        }
       }
       for (Arg a : app.args()) {
         if (isZeroWidthActual(a)) {

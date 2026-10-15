@@ -71,6 +71,7 @@ public final class PosixStatFieldsCheck {
     readOnlyLegs();
     refusalLegs();
     liftedLegs();
+    modeTestLegs();
     check("profile.no-selection", !PosixTermOps.isNativeProfile(),
         "a libc binding was selected during a pure-memory run");
     if (!FAILURES.isEmpty()) {
@@ -113,10 +114,11 @@ public final class PosixStatFieldsCheck {
     check("layout.pins", pins, "layout=" + layout + " size=" + size);
   }
 
-  /** Only the two facade methods are public. */
+  /** The frozen facade methods are public. */
   private static void visibility() {
     boolean facade = true;
-    for (String name : new String[] {"statDevice", "statInode"}) {
+    for (String name : new String[] {"statDevice", "statInode", "sIsDir", "sIsReg", "sIsChr",
+        "sIsBlk", "sIsFifo", "sIsSock"}) {
       boolean found = false;
       for (var m : PosixStatFieldsOps.class.getMethods()) {
         if (m.getName().equals(name) && m.getDeclaringClass() == PosixStatFieldsOps.class) {
@@ -347,5 +349,38 @@ public final class PosixStatFieldsCheck {
       StableTable.RUNTIME.free(carrier2.id);
       seg2.close();
     }
+  }
+
+  /**
+   * The six S_ISxxx mode tests: each answers 1 for its own type bits (with and without
+   * permission bits, which must not affect the test) and 0 for every other type. Pure bit
+   * tests; errno untouched.
+   */
+  private static void modeTestLegs() {
+    long[] types = {0040000L, 0100000L, 0020000L, 0060000L, 0010000L, 0140000L};
+    String[] names = {"sIsDir", "sIsReg", "sIsChr", "sIsBlk", "sIsFifo", "sIsSock"};
+    java.util.List<java.util.function.LongFunction<Integer>> legs = java.util.List.of(
+        PosixStatFieldsOps::sIsDir, PosixStatFieldsOps::sIsReg, PosixStatFieldsOps::sIsChr,
+        PosixStatFieldsOps::sIsBlk, PosixStatFieldsOps::sIsFifo, PosixStatFieldsOps::sIsSock);
+    for (int i = 0; i < types.length; i++) {
+      for (long perm : new long[] {0L, 0644L, 0777L}) {
+        long mode = types[i] | perm;
+        for (int j = 0; j < legs.size(); j++) {
+          int want = i == j ? 1 : 0;
+          int got = legs.get(j).apply(mode);
+          check("modetest." + names[j] + "-0" + Long.toOctalString(mode),
+              got == want, "got=" + got + " want=" + want);
+        }
+      }
+    }
+    DeviceErrno.set(DeviceErrno.EPIPE);
+    PosixStatFieldsOps.sIsDir(0040755L);
+    PosixStatFieldsOps.sIsReg(0100644L);
+    PosixStatFieldsOps.sIsChr(0020600L);
+    PosixStatFieldsOps.sIsBlk(0060600L);
+    PosixStatFieldsOps.sIsFifo(0010644L);
+    PosixStatFieldsOps.sIsSock(0140755L);
+    check("modetest.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
+        "errno=" + DeviceErrno.get());
   }
 }

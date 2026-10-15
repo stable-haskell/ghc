@@ -521,4 +521,23 @@ public final class PosixFdOps {
       throw failed("ftruncate", t);
     }
   }
+
+  /**
+   * POSIX {@code lseek} whence constants ({@code SEEK_SET=0}, {@code SEEK_CUR=1}, {@code
+   * SEEK_END=2} on every profile: POSIX.1, Darwin {@code sys/unistd.h}, Linux {@code
+   * unistd.h}). Pure constants, errno untouched.
+   */
+  public static int seekSet() {
+    return 0;
+  }
+
+  /** {@code SEEK_CUR}: 1 on every profile. Pure constant, errno untouched. */
+  public static int seekCur() {
+    return 1;
+  }
+
+  /** {@code SEEK_END}: 2 on every profile. Pure constant, errno untouched. */
+  public static int seekEnd() {
+    return 2;
+  }
 }

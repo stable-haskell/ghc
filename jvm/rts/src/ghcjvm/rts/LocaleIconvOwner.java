@@ -10,10 +10,15 @@ import java.util.Map;
  *
  * <ol>
  *   <li>{@link #localeEncodingAddr()}: the {@code localeEncoding} C string
- *   ({@code DeviceLocale.encodingBytes()}) as an owned {@link Addr.Profile#STATIC
- *   STATIC} {@code Addr#}. Each call returns a fresh immutable owner, so the
- *   result never aliases the private {@code DeviceLocale} bytes nor any
- *   previously returned address.</li>
+ *   ({@code DeviceLocale.encodingBytes()}) as an owned read-only {@link
+ *   Addr.Profile#NATIVE NATIVE} {@code Addr#}. Each call returns a fresh
+ *   immutable owner, so the result never aliases the private {@code
+ *   DeviceLocale} bytes nor any previously returned address. NATIVE (not
+ *   STATIC) because the pinned consumer ({@code localeEncodingName})
+ *   reads the bytes with the mutable {@code readInt8OffAddr#} family,
+ *   which refuses STATIC regions; read-only so the immutable {@code
+ *   indexCharOffAddr#} family keeps working and guest stores fail
+ *   closed through the FFM guard.</li>
  *   <li>{@link PointerCells#produce(Addr, Addr)}: the RTS-constructed
  *   counterpart of the two pointer cells pinned {@code Iconv.hs} builds via
  *   {@code with} ({@code iconvRecode:177-182}). Haskell-created cells carry
@@ -36,12 +41,14 @@ public final class LocaleIconvOwner {
   private LocaleIconvOwner() {}
 
   /**
-   * The NUL-terminated locale codeset name as an owned STATIC {@code Addr#}.
-   * Fresh immutable owner per call; {@code indexCharOffAddr#} and
-   * {@link Addr#staticPayload} observe the {@code DeviceLocale} bytes.
+   * The NUL-terminated locale codeset name as an owned read-only NATIVE
+   * {@code Addr#} (automatic lifetime, no close). Fresh immutable owner per
+   * call; both the mutable {@code readInt8OffAddr#} family (the pinned
+   * consumer) and the immutable {@code indexCharOffAddr#} family observe
+   * the {@code DeviceLocale} bytes. Guest stores fail closed.
    */
   public static Addr localeEncodingAddr() {
-    return Addr.staticBytes(DeviceLocale.encodingBytes());
+    return NativeSegment.readOnlyCString(DeviceLocale.encodingBytes()).addr(0);
   }
 
   /**

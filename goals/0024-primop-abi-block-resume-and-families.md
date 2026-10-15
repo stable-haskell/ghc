@@ -4465,3 +4465,46 @@ JSTG ABI IDs preserved. After seam freeze: W3/W1 disjoint
 64-acceptance (tail/non-tail/yield/bounce, lane63 bits, 65
 refusal, old-ABI link rejection, root/bitmap restore; all64
 vs scalar oracle + bounded RSS). Full qual pending. No push.
+SIMD-CAPTURE-SCOPE (Goal24 note, ADR0024 consequences; before
+port): Main frontend exports JSTG only in-memory then codeGens;
+CmmVec panic leaves NO full-vector capture. Narrow scope: port
+the reviewed conservative --jstg-only route from
+root-vector-producer@1d0507b544e9fba7f89d48bcb18fc4888ecd38b6
+for the SIMD acceptance corpus ONLY (ARITH/FMA/MINMAX/STRUCT/
+OffAddr + narrow-CAS fixtures). Preserve conservative LFInfo
+behavior + existing refuse guards (effective link/TH/QQ/Cmm-lint/
+incompatible modes) + user-staged reuse files; validate exact
+pin/source/import closure. ADR0024 INTDIV exception NOT
+inherited. No native-vector PASS claim.
+NARROW-ADDR path (RO adversarial; decision owed by me before
+runtime edits): canonical storage-only gate for ALL
+participating guest atomics (32/64/word fetch/read/write,
+typed pointer stores/CAS/exchange, new 8/16) + checked
+aligned physical envelopes behind EXACT public logical views
+(INV-RTS-004 ordering decision, explicit). ByteArray borrowed
+owners get proven envelope+gate from trusted Pin (never infer/
+extend raw segment or retain Pin backref); replacement/unpin
+keeps old-owner detachment. Preserve typed pre-RMW table/old
+witness/winner-only publication; numeric writes never invent
+pointer ownership. JDK25 byte/short FFM CAS unavailable
+(src.zip d7f596e1): no direct-byte escape. W5 owns helper/
+acceptance after frozen accessor/gate contract; reuse
+SubwordAddrCasOps in W5 tree. Raw/external native-sharing
+limits explicit, not UB.
+ROSTER live (3) + refill (3): SELF (shared ABI/profile/Spec/
+Codegen/carriers/inventory/Hello chase; 64-seam + wrapper rows
+in worktree, uncommitted). W1BANK64 (64-word tail/non-tail
+fixtures/consumer; isolated W1 tree). W5SUBWORD (subword-Addr
+acceptance, NEW narrow-subword-addr paths; W5 tree). REFILL:
+W2 producer-port (frontend-owned paths, W2 tree; scope note
+above). W3 trailing-VOID CAF regression ([WORD,REF,VOID] tail/
+non-tail/yield + actual-HS fixture + invalid-order refusals;
+W3 tree; no Admission/Codegen edits). R5 tcsetattr acceptance
+(NEW test files only; R5 tree; leg/dispatch mine).
+DELIVERED/staged: W2ENTRY (Entry+consumer; blocked on wiring),
+W3BANK64 (roots/bounce/consumer; refuse until seam), R5WRAPPER
+(tcgetattr fixtures+check 13/16; Ok blocked on my landed row;
+intake next), W5NARROWFAM (family+consumer; intake next),
+R5CONSUMER (intaked 328c4446; prepared/refusing). QUEUED:
+producer capture + 64/128 target execution; my intakes +
+narrow-Addr gate decision. No push.

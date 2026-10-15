@@ -1089,6 +1089,18 @@ public final class PosixFdCheck {
         "errno=" + DeviceErrno.get());
   }
 
+  private static void seekConsts() {
+    check("seek.set-0", PosixFdOps.seekSet() == 0, "got=" + PosixFdOps.seekSet());
+    check("seek.cur-1", PosixFdOps.seekCur() == 1, "got=" + PosixFdOps.seekCur());
+    check("seek.end-2", PosixFdOps.seekEnd() == 2, "got=" + PosixFdOps.seekEnd());
+    DeviceErrno.set(DeviceErrno.EPIPE);
+    PosixFdOps.seekSet();
+    PosixFdOps.seekCur();
+    PosixFdOps.seekEnd();
+    check("seek.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
+        "errno=" + DeviceErrno.get());
+  }
+
   public static void main(String[] args) throws Exception {
     profileGate();
     existingHelperPins();
@@ -1108,6 +1120,7 @@ public final class PosixFdCheck {
     ftruncateFile();
     ftruncateFailures();
     unlockFileRows();
+    seekConsts();
     System.out.println("PosixFdCheck: " + passed + " passed, " + FAILURES.size() + " failed");
     if (!FAILURES.isEmpty()) {
       System.out.println("failures: " + FAILURES);

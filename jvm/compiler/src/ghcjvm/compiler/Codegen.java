@@ -119,11 +119,40 @@ final class Codegen {
   static final ClassDesc CD_EVENTMANAGERSTORE = ClassDesc.of("ghcjvm.rts.EventManagerStore");
   static final MethodTypeDesc MT_EVENTMANAGERSTORE_GETORSET =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  static final ClassDesc CD_SAVEDTERMIOSSTORE = ClassDesc.of("ghcjvm.rts.SavedTermiosStore");
+  static final MethodTypeDesc MT_SAVEDTERMIOSSTORE_GET =
+      MethodTypeDesc.of(CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_SAVEDTERMIOSSTORE_SET =
+      MethodTypeDesc.of(CD_void, CD_long, CD_ADDR);
+  static final ClassDesc CD_MALLOCOPS = ClassDesc.of("ghcjvm.rts.MallocOps");
+  static final MethodTypeDesc MT_MALLOCOPS_MALLOC =
+      MethodTypeDesc.of(CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_FREE =
+      MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_FSTAT =
+      MethodTypeDesc.of(CD_int, CD_long, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_STATMODE =
+      MethodTypeDesc.of(CD_int, CD_ADDR);
+  static final ClassDesc CD_POSIXSTATFIELDSOPS = ClassDesc.of("ghcjvm.rts.PosixStatFieldsOps");
+  static final MethodTypeDesc MT_POSIXSTATFIELDSOPS_FIELD =
+      MethodTypeDesc.of(CD_long, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXSTATFIELDSOPS_MODETEST =
+      MethodTypeDesc.of(CD_int, CD_long);
   static final ClassDesc CD_POSIXTERMOPS = ClassDesc.of("ghcjvm.rts.PosixTermOps");
   static final MethodTypeDesc MT_POSIXTERMOPS_LFLAG = MethodTypeDesc.of(CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_POKE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXTERMOPS_CCADDR = MethodTypeDesc.of(CD_ADDR, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_CONST = MethodTypeDesc.of(CD_int);
+  static final MethodTypeDesc MT_POSIXTERMOPS_TCGETATTR =
+      MethodTypeDesc.of(CD_int, CD_long, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_SIGEMPTYSET =
+      MethodTypeDesc.of(CD_int, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_SIGADDSET =
+      MethodTypeDesc.of(CD_int, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_POSIXTERMOPS_SIGPROCMASK =
+      MethodTypeDesc.of(CD_int, CD_long, CD_ADDR, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXTERMOPS_TCSETATTR =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_SIZEOF = MethodTypeDesc.of(CD_long);
   static final ClassDesc CD_IPE = ClassDesc.of("ghcjvm.rts.IpeOps");
   static final MethodTypeDesc MT_IPE_LOOKUP = MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_ADDR);
@@ -142,6 +171,24 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_DUP =
+      MethodTypeDesc.of(CD_int, CD_long);
+  static final ClassDesc CD_POSIXFDTABLE = ClassDesc.of("ghcjvm.rts.PosixFdTable");
+  static final MethodTypeDesc MT_POSIXFDTABLE_UNLOCK =
+      MethodTypeDesc.of(CD_int, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_CLOSE =
+      MethodTypeDesc.of(CD_int, CD_long);
+  static final ClassDesc CD_DEVICETTY = ClassDesc.of("ghcjvm.rts.DeviceTty");
+  static final MethodTypeDesc MT_DEVICETTY_ISATTY =
+      MethodTypeDesc.of(CD_long, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_LSEEK =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_SEEKCONST =
+      MethodTypeDesc.of(CD_int);
+  static final MethodTypeDesc MT_POSIXFDOPS_FTRUNCATE =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long);
+  static final MethodTypeDesc MT_POSIXFDOPS_DUP2 =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long);
   static final ClassDesc CD_SAFEIOOPS = ClassDesc.of("ghcjvm.rts.SafeIoOps");
   static final MethodTypeDesc MT_SAFEIOOPS_READSAFE =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_ADDR, CD_long);
@@ -3951,6 +3998,24 @@ final class Codegen {
       emitFdWriteUnsafe(op, k, m);
     } else if (Admission.FD_READ_SAFE_LABEL.equals(label)) {
       emitFdReadSafe(op, k, m);
+    } else if (Admission.FD_DUP_LABEL.equals(label)) {
+      emitFdDup(op, k, m);
+    } else if (Admission.FD_UNLOCK_LABEL.equals(label)) {
+      emitFdUnlock(op, k, m);
+    } else if (Admission.FD_CLOSE_LABEL.equals(label)) {
+      emitFdClose(op, k, m);
+    } else if (Admission.FD_ISATTY_LABEL.equals(label)) {
+      emitFdIsatty(op, k, m);
+    } else if (Admission.FD_LSEEK_LABEL.equals(label)) {
+      emitFdLseek(op, k, m);
+    } else if (Admission.SEEK_SET_LABEL.equals(label)
+        || Admission.SEEK_CUR_LABEL.equals(label)
+        || Admission.SEEK_END_LABEL.equals(label)) {
+      emitFdSeekConst(op, k, m);
+    } else if (Admission.FD_FTRUNCATE_LABEL.equals(label)) {
+      emitFdFtruncate(op, k, m);
+    } else if (Admission.FD_DUP2_LABEL.equals(label)) {
+      emitFdDup2(op, k, m);
     } else if (Admission.TERMIOS_LFLAG_LABEL.equals(label)
         || Admission.TERMIOS_POKE_LFLAG_LABEL.equals(label)
         || Admission.TERMIOS_PTR_C_CC_LABEL.equals(label)) {
@@ -3959,13 +4024,46 @@ final class Codegen {
         || Admission.TERMIOS_ECHO_LABEL.equals(label)
         || Admission.TERMIOS_VMIN_LABEL.equals(label)
         || Admission.TERMIOS_VTIME_LABEL.equals(label)
-        || Admission.TERMIOS_TCSANOW_LABEL.equals(label)) {
+        || Admission.TERMIOS_TCSANOW_LABEL.equals(label)
+        || Admission.TERMIOS_SIGTTOU_LABEL.equals(label)
+        || Admission.TERMIOS_SIG_BLOCK_LABEL.equals(label)
+        || Admission.TERMIOS_SIG_SETMASK_LABEL.equals(label)) {
       emitTermiosConst(op, k, m);
     } else if (Admission.TERMIOS_SIZEOF_TERMIOS_LABEL.equals(label)
         || Admission.TERMIOS_SIZEOF_STAT_LABEL.equals(label)
         || Admission.TERMIOS_SIZEOF_SIGSET_LABEL.equals(label)
         || Admission.TERMIOS_BUFSIZ_LABEL.equals(label)) {
       emitTermiosSize(op, k, m);
+    } else if (Admission.TCGETATTR_WRAPPER_LABEL.equals(label)) {
+      emitTcgetattr(op, k, m);
+    } else if (Admission.SIGEMPTYSET_WRAPPER_LABEL.equals(label)) {
+      emitSigemptyset(op, k, m);
+    } else if (Admission.SIGADDSET_WRAPPER_LABEL.equals(label)) {
+      emitSigaddset(op, k, m);
+    } else if (Admission.SIGPROCMASK_WRAPPER_LABEL.equals(label)) {
+      emitSigprocmask(op, k, m);
+    } else if (Admission.TCSETATTR_WRAPPER_LABEL.equals(label)) {
+      emitTcsetattr(op, k, m);
+    } else if (Admission.SAVED_TERMIOS_GET_LABEL.equals(label)
+        || Admission.SAVED_TERMIOS_SET_LABEL.equals(label)) {
+      emitSavedTermios(op, k, m);
+    } else if (Admission.MALLOC_LABEL.equals(label)
+        || Admission.FREE_LABEL.equals(label)) {
+      emitMallocFree(op, k, m);
+    } else if (Admission.FSTAT_LABEL.equals(label)) {
+      emitHscoreFstat(op, k, m);
+    } else if (Admission.ST_DEV_LABEL.equals(label)
+        || Admission.ST_INO_LABEL.equals(label)
+        || Admission.ST_MODE_LABEL.equals(label)
+        || Admission.ST_SIZE_LABEL.equals(label)) {
+      emitStatField(op, k, m);
+    } else if (Admission.S_ISDIR_LABEL.equals(label)
+        || Admission.S_ISREG_LABEL.equals(label)
+        || Admission.S_ISCHR_LABEL.equals(label)
+        || Admission.S_ISBLK_LABEL.equals(label)
+        || Admission.S_ISFIFO_LABEL.equals(label)
+        || Admission.S_ISSOCK_LABEL.equals(label)) {
+      emitModeTest(op, k, m);
     } else if (Admission.EVENT_MANAGER_STORE_LABEL.equals(label)
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
@@ -4227,6 +4325,298 @@ final class Codegen {
   }
 
   /**
+   * HELLO-FFI fd row: the exact {@code dup(int32, void#) ->
+   * int32} shape into the synchronous {@code PosixFdOps.dup}
+   * leg (syscall plus fd-table alias commit; errno on -1). The
+   * INT32 fd rides the long lane; the C int result returns the
+   * same way (i2l convention). Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitFdDup(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_DUP_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (fd.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "dup", MT_POSIXFDOPS_DUP);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code unlockFile(word64,
+   * void#) -> int32} shape into the synchronous {@code
+   * PosixFdTable.unlockFile} leg (absent-branch constant 1,
+   * errno preserved). The WORD64 id rides the long lane; the C
+   * int result returns the same way (i2l convention). Admission
+   * has already refused every other shape; the guards below
+   * stay as backstops.
+   */
+  private void emitFdUnlock(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_UNLOCK_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val id = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (id.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(id, cb);
+    cb.invokestatic(CD_POSIXFDTABLE, "unlockFile", MT_POSIXFDTABLE_UNLOCK);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code close(int32, void#) ->
+   * int32} shape into the synchronous {@code PosixFdOps.close}
+   * leg (really closes, fd-table commit, errno on -1). The
+   * INT32 fd rides the long lane; the C int result returns the
+   * same way (i2l convention). Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitFdClose(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_CLOSE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (fd.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "close", MT_POSIXFDOPS_CLOSE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code isatty(int32, void#) ->
+   * int32} shape into the synchronous {@code DeviceTty.isatty}
+   * leg (1/0 on the long lane, documented errno). The leg
+   * already returns a long lane, so no i2l step applies.
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitFdIsatty(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_ISATTY_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (fd.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    cb.invokestatic(CD_DEVICETTY, "isatty", MT_DEVICETTY_ISATTY);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code (int32, int64, int32,
+   * void#) -> int64} shape into the synchronous {@code
+   * PosixFdOps.lseek} leg (errno on -1). All lanes are long
+   * lanes; the leg returns the long lane directly. Admission has
+   * already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitFdLseek(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_LSEEK_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val offset = argVal(op.args().get(1), m);
+    Val whence = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || offset.ref() || whence.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(offset, cb);
+    load(whence, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "lseek", MT_POSIXFDOPS_LSEEK);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd rows: the exact nullary {@code (void#) ->
+   * int32} SEEK shapes into the synchronous {@code PosixFdOps}
+   * const legs (pure, errno untouched, no park). The C int
+   * result rides the long lane (i2l convention). Admission has
+   * already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitFdSeekConst(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.SEEK_SET_LABEL.equals(label)) {
+      method = "seekSet";
+    } else if (Admission.SEEK_CUR_LABEL.equals(label)) {
+      method = "seekCur";
+    } else if (Admission.SEEK_END_LABEL.equals(label)) {
+      method = "seekEnd";
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_POSIXFDOPS, method, MT_POSIXFDOPS_SEEKCONST);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code __hscore_ftruncate(int32,
+   * int64, void#) -> int32} shape into the synchronous {@code
+   * PosixFdOps.ftruncate} leg (errno unless 0). All lanes are
+   * long lanes; the C int result returns via the i2l convention.
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitFdFtruncate(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_FTRUNCATE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val size = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (fd.ref() || size.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(size, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "ftruncate", MT_POSIXFDOPS_FTRUNCATE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fd row: the exact {@code dup2(int32, int32,
+   * void#) -> int32} shape into the synchronous {@code
+   * PosixFdOps.dup2} leg (mirror commit, errno on -1). All lanes
+   * are long lanes; the C int result returns via the i2l
+   * convention. Admission has already refused every other shape;
+   * the guards below stay as backstops.
+   */
+  private void emitFdDup2(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FD_DUP2_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val oldfd = argVal(op.args().get(0), m);
+    Val newfd = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (oldfd.ref() || newfd.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(oldfd, cb);
+    load(newfd, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "dup2", MT_POSIXFDOPS_DUP2);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
    * HELLO-FFI termios rows: the exact {@code __hscore_lflag} ({@code
    * (addr, void#)} to a word64), {@code __hscore_poke_lflag} ({@code
    * (addr, word64, void#)} to void), and {@code __hscore_ptr_c_cc}
@@ -4291,6 +4681,443 @@ final class Codegen {
   }
 
   /**
+   * HELLO-FFI tcgetattr row: the exact {@code (int32, addr,
+   * void#) -> int32} shape into the synchronous {@code
+   * PosixTermOps.tcgetattr} leg (full pinned termios fill,
+   * errno discipline as {@code fstat}, no park). The INT32 fd
+   * rides the long lane (i2l convention, as in the unsafe
+   * read/write rows); the C int result returns to the long
+   * lane the same way. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitTcgetattr(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.TCGETATTR_WRAPPER_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val tios = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (fd.ref() || !tios.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(tios, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXTERMOPS, "tcgetattr", MT_POSIXTERMOPS_TCGETATTR);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI sigemptyset row: the exact {@code (addr, void#)
+   * -> int32} shape into the synchronous {@code
+   * PosixTermOps.sigemptyset} leg (full pinned set clear,
+   * errno discipline as {@code fstat}, no park). The C int
+   * result rides the long lane (i2l convention). Admission has
+   * already refused every other shape; the guards below stay
+   * as backstops.
+   */
+  private void emitSigemptyset(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SIGEMPTYSET_WRAPPER_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val set = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!set.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(set, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXTERMOPS, "sigemptyset", MT_POSIXTERMOPS_SIGEMPTYSET);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI sigaddset row: the exact {@code (addr, int32,
+   * void#) -> int32} shape into the synchronous {@code
+   * PosixTermOps.sigaddset} leg (libc bit set, errno discipline
+   * as {@code fstat}, no park). The INT32 signo rides the long
+   * lane (i2l convention); the C int result returns the same
+   * way. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitSigaddset(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SIGADDSET_WRAPPER_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val set = argVal(op.args().get(0), m);
+    Val signo = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!set.ref() || signo.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(set, cb);
+    cb.checkcast(CD_ADDR);
+    load(signo, cb);
+    cb.invokestatic(CD_POSIXTERMOPS, "sigaddset", MT_POSIXTERMOPS_SIGADDSET);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI sigprocmask row: the exact {@code (int32, addr,
+   * addr, void#) -> int32} shape into the synchronous {@code
+   * PosixTermOps.sigprocmask} leg (one libc call, errno
+   * discipline as {@code fstat}, no park). The INT32 how rides
+   * the long lane (i2l convention); the C int result returns
+   * the same way. Admission has already refused every other
+   * shape; the guards below stay as backstops.
+   */
+  private void emitSigprocmask(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SIGPROCMASK_WRAPPER_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val how = argVal(op.args().get(0), m);
+    Val set = argVal(op.args().get(1), m);
+    Val oldset = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (how.ref() || !set.ref() || !oldset.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(how, cb);
+    load(set, cb);
+    cb.checkcast(CD_ADDR);
+    load(oldset, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXTERMOPS, "sigprocmask", MT_POSIXTERMOPS_SIGPROCMASK);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI tcsetattr row: the exact {@code (int32, int32,
+   * addr, void#) -> int32} shape into the synchronous {@code
+   * PosixTermOps.tcsetattr} leg (one libc call, errno
+   * discipline as {@code fstat}, no park). Both INT32 lanes
+   * ride long (i2l convention); the C int result returns the
+   * same way. Admission has already refused every other shape;
+   * the guards below stay as backstops.
+   */
+  private void emitTcsetattr(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.TCSETATTR_WRAPPER_LABEL.equals(label)
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val action = argVal(op.args().get(1), m);
+    Val tios = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (fd.ref() || action.ref() || !tios.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(action, cb);
+    load(tios, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXTERMOPS, "tcsetattr", MT_POSIXTERMOPS_TCSETATTR);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI saved-termios rows: the exact {@code (int32,
+   * void#) -> addr} get and {@code (int32, addr, void#) -> []}
+   * set shapes into the synchronous {@code SavedTermiosStore}
+   * legs (program-lifetime slots, no park, no errno). The set
+   * delivers no values (void result, as in the poke row).
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitSavedTermios(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean get = Admission.SAVED_TERMIOS_GET_LABEL.equals(label);
+    boolean set = Admission.SAVED_TERMIOS_SET_LABEL.equals(label);
+    if ((!get && !set)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (get ? 2 : 3)
+        || !(get ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val termios = set ? argVal(op.args().get(1), m) : null;
+    Arg token = op.args().get(get ? 1 : 2);
+    if (fd.ref() || (set && !termios.ref()) || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    if (set) {
+      load(termios, cb);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_SAVEDTERMIOSSTORE, "setSavedTermios", MT_SAVEDTERMIOSSTORE_SET);
+      deliver(List.of(), k, m);
+      return;
+    }
+    cb.invokestatic(CD_SAVEDTERMIOSSTORE, "getSavedTermios", MT_SAVEDTERMIOSSTORE_GET);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI malloc rows: the exact {@code (word64, void#)
+   * -> addr} malloc and {@code (addr, void#) -> []} free shapes
+   * into the synchronous {@code MallocOps} legs (owner-rooted
+   * segments, no park, no errno). Free delivers no values (void
+   * result, as in the poke row). Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitMallocFree(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean alloc = Admission.MALLOC_LABEL.equals(label);
+    boolean release = Admission.FREE_LABEL.equals(label);
+    if ((!alloc && !release)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !(alloc ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val ptr = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if ((alloc && ptr.ref()) || (release && !ptr.ref()) || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(ptr, cb);
+    if (release) {
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_MALLOCOPS, "free", MT_MALLOCOPS_FREE);
+      deliver(List.of(), k, m);
+      return;
+    }
+    cb.invokestatic(CD_MALLOCOPS, "malloc", MT_MALLOCOPS_MALLOC);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI fstat row: the exact {@code (int32, addr, void#)
+   * -> int32} shape into the synchronous {@code
+   * PosixTermOps.fstat} leg (platform-exact symbol, errno on
+   * {@code -1}, no park). The INT32 fd rides the long lane
+   * (i2l convention); the C int result returns the same way.
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitHscoreFstat(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.FSTAT_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val stat = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (fd.ref() || !stat.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(stat, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_POSIXTERMOPS, "fstat", MT_POSIXTERMOPS_FSTAT);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI stat-field rows: the exact {@code (addr, void#)}
+   * shapes into the synchronous {@code PosixStatFieldsOps}
+   * legs (memory only, errno untouched, no park). Both legs
+   * return long lanes directly (st_dev sign-extended int32,
+   * st_ino raw word64), so no i2l step applies. An {@code
+   * UNLIFTED} struct actual narrows with a {@code checkcast}
+   * backstop (the pinned value is an {@code Addr#}). Admission
+   * has already refused every other shape; the guards below
+   * stay as backstops.
+   */
+  private void emitStatField(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean dev = Admission.ST_DEV_LABEL.equals(label);
+    boolean ino = Admission.ST_INO_LABEL.equals(label);
+    boolean mode = Admission.ST_MODE_LABEL.equals(label);
+    boolean size = Admission.ST_SIZE_LABEL.equals(label);
+    List<Rep> wantResults =
+        dev
+            ? List.of(Rep.INT32)
+            : ino ? List.of(Rep.WORD64) : mode ? List.of(Rep.WORD16) : List.of(Rep.INT64);
+    if ((!dev && !ino && !mode && !size)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !wantResults.equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val stat = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!stat.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(stat, cb);
+    cb.checkcast(CD_ADDR);
+    if (mode) {
+      cb.invokestatic(CD_POSIXTERMOPS, "statMode", MT_POSIXTERMOPS_STATMODE);
+      Local result = m.alloc(false);
+      // WORD16 results ride long lanes (i2l convention); the leg
+      // value is in-range and non-negative, so no mask applies.
+      cb.i2l();
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    if (size) {
+      cb.invokestatic(CD_POSIXTERMOPS, "statSize", MT_POSIXSTATFIELDSOPS_FIELD);
+      Local result = m.alloc(false);
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    cb.invokestatic(CD_POSIXSTATFIELDSOPS, dev ? "statDevice" : "statInode",
+        MT_POSIXSTATFIELDSOPS_FIELD);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI mode-test rows: the exact {@code (word16, void#)
+   * -> int32} shapes into the synchronous {@code
+   * PosixStatFieldsOps} bit-test legs (pure, errno untouched,
+   * no park). The WORD16 mode rides the long lane; the C int
+   * 1/0 result returns to the long lane (i2l convention).
+   * Admission has already refused every other shape; the guards
+   * below stay as backstops.
+   */
+  private void emitModeTest(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.S_ISDIR_LABEL.equals(label)) {
+      method = "sIsDir";
+    } else if (Admission.S_ISREG_LABEL.equals(label)) {
+      method = "sIsReg";
+    } else if (Admission.S_ISCHR_LABEL.equals(label)) {
+      method = "sIsChr";
+    } else if (Admission.S_ISBLK_LABEL.equals(label)) {
+      method = "sIsBlk";
+    } else if (Admission.S_ISFIFO_LABEL.equals(label)) {
+      method = "sIsFifo";
+    } else if (Admission.S_ISSOCK_LABEL.equals(label)) {
+      method = "sIsSock";
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val mode = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (mode.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(mode, cb);
+    cb.invokestatic(CD_POSIXSTATFIELDSOPS, method, MT_POSIXSTATFIELDSOPS_MODETEST);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
    * HELLO-FFI termios rows: the exact nullary {@code (void#)} to
    * int32 constant shapes into the synchronous {@code
    * PosixTermOps} legs (pure constants, errno untouched). The
@@ -4309,6 +5136,12 @@ final class Codegen {
       method = "vtime";
     } else if (Admission.TERMIOS_TCSANOW_LABEL.equals(label)) {
       method = "tcsanow";
+    } else if (Admission.TERMIOS_SIGTTOU_LABEL.equals(label)) {
+      method = "sigttou";
+    } else if (Admission.TERMIOS_SIG_BLOCK_LABEL.equals(label)) {
+      method = "sigBlock";
+    } else if (Admission.TERMIOS_SIG_SETMASK_LABEL.equals(label)) {
+      method = "sigSetmask";
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
     }

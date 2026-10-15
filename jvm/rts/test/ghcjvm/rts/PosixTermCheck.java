@@ -77,6 +77,7 @@ public final class PosixTermCheck {
     memoryRefusalLegs();
     fstatLegs();
     tcgetattrLegs();
+    tcsetattrLegs();
     sigemptysetLegs();
     sigaddsetLegs();
     sigprocmaskLegs();
@@ -269,11 +270,11 @@ public final class PosixTermCheck {
     check("gate.child-denied", denied, "exit=" + exit + " out=" + out.trim() + " (" + env + ")");
   }
 
-  /** Only the ten frozen facade methods are public. */
+  /** The frozen facade methods are public (const legs ride alongside). */
   private static void visibility() {
     String[] pub = {
       "lflag", "pokeLflag", "ccAddr", "statSize", "statMode", "fstat", "tcgetattr",
-      "sigemptyset", "sigaddset", "sigprocmask",
+      "sigemptyset", "sigaddset", "sigprocmask", "sigBlock", "tcsetattr",
     };
     boolean allPublic = true;
     for (String name : pub) {
@@ -296,8 +297,7 @@ public final class PosixTermCheck {
             + publicLookup("isDarwinX86_64")
             + publicLookup("layout")
             + publicLookup("layoutName")
-            + publicLookup("termiosSize")
-            + publicLookup("sigBlock");
+            + publicLookup("termiosSize");
     check("visibility.selectors-confined", leaked.isEmpty(), leaked);
     String confinedLeak = "";
     for (var m : PosixTermOps.class.getMethods()) {
@@ -341,11 +341,12 @@ public final class PosixTermCheck {
     System.out.println("info library=" + PosixTermOps.boundLibrary());
   }
 
-  /** All five frozen symbols resolve to nonzero addresses. */
+  /** All six frozen symbols resolve to nonzero addresses. */
   private static void bindings() {
     List<String> table = PosixTermOps.symbolTable();
     boolean shape =
-        table.equals(List.of("fstat", "tcgetattr", "sigemptyset", "sigaddset", "sigprocmask"));
+        table.equals(
+            List.of("fstat", "tcgetattr", "sigemptyset", "sigaddset", "sigprocmask", "tcsetattr"));
     check("bind.table-frozen", shape, String.valueOf(table));
     boolean allBound = true;
     for (String symbol : table) {
@@ -355,7 +356,7 @@ public final class PosixTermCheck {
           + (nativeName.equals(symbol) ? "" : " (native " + nativeName + ")"));
       allBound &= addr != 0L;
     }
-    check("bind.5-nonzero", allBound, "a symbol bound to address 0");
+    check("bind.6-nonzero", allBound, "a symbol bound to address 0");
     String fstatNative = PosixTermOps.resolvedSymbol("fstat");
     boolean fstatProvenance =
         PosixTermOps.isDarwinX86_64() ? fstatNative.equals("fstat$INODE64")
@@ -364,11 +365,11 @@ public final class PosixTermCheck {
     check("bind.fstat-resolved", fstatProvenance, "resolved=" + fstatNative);
     boolean unknown = false;
     try {
-      PosixTermOps.symbolAddress("tcsetattr");
+      PosixTermOps.symbolAddress("tcflow");
     } catch (IllegalArgumentException e) {
       unknown = true;
     }
-    check("bind.unknown-rejected", unknown, "tcsetattr resolved or wrong error");
+    check("bind.unknown-rejected", unknown, "tcflow resolved or wrong error");
   }
 
   private static long widthMask() {
@@ -447,11 +448,12 @@ public final class PosixTermCheck {
     // (ICANON=256 ECHO=8 VMIN=16 VTIME=17 TCSANOW=0); Linux from
     // pinned glibc 2.42 bits (ICANON=2 ECHO=8 VMIN=6 VTIME=5 TCSANOW=0).
     boolean darwin = PosixTermOps.layoutName().startsWith("darwin");
-    int[] expect = darwin ? new int[] {256, 8, 16, 17, 0} : new int[] {2, 8, 6, 5, 0};
-    String[] names = {"icanon", "echo", "vmin", "vtime", "tcsanow"};
+    int[] expect = darwin ? new int[] {256, 8, 16, 17, 0, 22, 1, 3} : new int[] {2, 8, 6, 5, 0, 22, 0, 2};
+    String[] names = {"icanon", "echo", "vmin", "vtime", "tcsanow", "sigttou", "sigBlock", "sigSetmask"};
     int[] got = {
       PosixTermOps.icanon(), PosixTermOps.echo(), PosixTermOps.vmin(),
-      PosixTermOps.vtime(), PosixTermOps.tcsanow()
+      PosixTermOps.vtime(), PosixTermOps.tcsanow(), PosixTermOps.sigttou(),
+      PosixTermOps.sigBlock(), PosixTermOps.sigSetmask()
     };
     for (int i = 0; i < names.length; i++) {
       check("termiosconst." + names[i], got[i] == expect[i],
@@ -464,6 +466,9 @@ public final class PosixTermCheck {
     PosixTermOps.vmin();
     PosixTermOps.vtime();
     PosixTermOps.tcsanow();
+    PosixTermOps.sigttou();
+    PosixTermOps.sigBlock();
+    PosixTermOps.sigSetmask();
     check("termiosconst.errno-untouched", DeviceErrno.get() == DeviceErrno.EPIPE,
         "errno=" + DeviceErrno.get());
   }
@@ -776,6 +781,33 @@ public final class PosixTermCheck {
       Addr shortAddr = seg.addr(0);
       checkRefused(
           "tcgetattr.short", () -> PosixTermOps.tcgetattr(1L, shortAddr), "REFUSED");
+    }
+  }
+
+  /**
+   * tcsetattr legs without touching the test process's own terminal:
+   * bad-fd errno plus the null/short span refusals. A real-tty
+   * round-trip would mutate process state and stays out of this unit
+   * check; Hello's own run is the live path.
+   */
+  private static void tcsetattrLegs() {
+    try (NativeSegment seg = new NativeSegment(PosixTermOps.termiosSize())) {
+      Addr buf = seg.addr(0);
+      DeviceErrno.set(DeviceErrno.EIO);
+      int bad = PosixTermOps.tcsetattr(-1L, 0L, buf);
+      check("tcsetattr.badfd", bad == -1 && DeviceErrno.get() == DeviceErrno.EBADF,
+          "rc=" + bad + " errno=" + DeviceErrno.get());
+      checkRefused(
+          "tcsetattr.null-ref", () -> PosixTermOps.tcsetattr(1L, 0L, null), "null Addr");
+      checkRefused(
+          "tcsetattr.nulladdr",
+          () -> PosixTermOps.tcsetattr(1L, 0L, Addr.nullAddr()),
+          "native Addr");
+    }
+    try (NativeSegment seg = new NativeSegment(8)) {
+      Addr shortAddr = seg.addr(0);
+      checkRefused(
+          "tcsetattr.short", () -> PosixTermOps.tcsetattr(1L, 0L, shortAddr), "REFUSED");
     }
   }
 

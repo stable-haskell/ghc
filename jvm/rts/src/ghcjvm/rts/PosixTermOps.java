@@ -255,15 +255,30 @@ public final class PosixTermOps {
     return layout().sigsetBytes;
   }
 
-  static int sigttou() {
+  /**
+   * {@code __hscore_sigttou}: the pinned {@code SIGTTOU} signal
+   * number (22 on all profiles: Darwin sys/signal.h, Linux
+   * asm-generic/signal.h). Pure constant, errno untouched.
+   */
+  public static int sigttou() {
     return layout().sigttou;
   }
 
-  static int sigBlock() {
+  /**
+   * {@code __hscore_sig_block}: the pinned {@code SIG_BLOCK}
+   * how value (Darwin 1; Linux 0). Pure constant, errno
+   * untouched.
+   */
+  public static int sigBlock() {
     return layout().sigBlock;
   }
 
-  static int sigSetmask() {
+  /**
+   * {@code __hscore_sig_setmask}: the pinned {@code SIG_SETMASK}
+   * how value (Darwin 3; Linux 2). Pure constant, errno
+   * untouched.
+   */
+  public static int sigSetmask() {
     return layout().sigSetmask;
   }
 
@@ -483,6 +498,27 @@ public final class PosixTermOps {
   }
 
   /**
+   * {@code tcsetattr}: {@code int tcsetattr(int fd, int action, const
+   * struct termios *termios_p)}. True passthrough for any fd number;
+   * applies the full pinned termios at {@code termios} (read-only
+   * input slice; the C struct is never reimplemented). JSTG {@code
+   * capi unsafe (fd,action,tios,void#)->int32} (ZC9 wrapper). Errno
+   * discipline as {@link #fstat}.
+   */
+  public static int tcsetattr(long fd, long action, Addr termios) {
+    Layout layout = layout();
+    MemorySegment buf = sliceOf(termios, layout.termiosSize, "tcsetattr", "termios");
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = invokeTcsetattr(state, (int) fd, (int) action, buf);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    }
+  }
+
+  /**
    * {@code sigemptyset}: {@code int sigemptyset(sigset_t *set)}. Clears
    * the full pinned set through libc. JSTG {@code capi unsafe
    * (set,void#)->int32} (ZC13 wrapper). Errno discipline as {@link
@@ -566,13 +602,14 @@ public final class PosixTermOps {
    * are fixed below.
    */
   private static final List<String> TABLE =
-      List.of("fstat", "tcgetattr", "sigemptyset", "sigaddset", "sigprocmask");
+      List.of("fstat", "tcgetattr", "sigemptyset", "sigaddset", "sigprocmask", "tcsetattr");
 
   private static final int FSTAT = 0;
   private static final int TCGETATTR = 1;
   private static final int SIGEMPTYSET = 2;
   private static final int SIGADDSET = 3;
   private static final int SIGPROCMASK = 4;
+  private static final int TCSETATTR = 5;
 
   /** Frozen symbol name to dispatch index. */
   private static final Map<String, Integer> INDEX = new HashMap<>();
@@ -583,8 +620,8 @@ public final class PosixTermOps {
         throw new AssertionError("PosixTermOps duplicate symbol: " + TABLE.get(i));
       }
     }
-    if (TABLE.size() != 5 || INDEX.size() != 5) {
-      throw new AssertionError("PosixTermOps frozen table must hold 5 symbols");
+    if (TABLE.size() != 6 || INDEX.size() != 6) {
+      throw new AssertionError("PosixTermOps frozen table must hold 6 symbols");
     }
   }
 
@@ -813,6 +850,12 @@ public final class PosixTermOps {
               ValueLayout.JAVA_INT,
               ValueLayout.ADDRESS,
               ValueLayout.ADDRESS);
+      case TCSETATTR ->
+          FunctionDescriptor.of(
+              ValueLayout.JAVA_INT,
+              ValueLayout.JAVA_INT,
+              ValueLayout.JAVA_INT,
+              ValueLayout.ADDRESS);
       default -> throw new AssertionError("PosixTermOps bad dispatch index " + index);
     };
   }
@@ -875,6 +918,16 @@ public final class PosixTermOps {
       return (int) h.invokeExact(state, how, set, oldset);
     } catch (Throwable t) {
       throw failed("sigprocmask", t);
+    }
+  }
+
+  private static int invokeTcsetattr(
+      MemorySegment state, int fd, int action, MemorySegment buf) {
+    MethodHandle h = handle(TCSETATTR, "tcsetattr");
+    try {
+      return (int) h.invokeExact(state, fd, action, buf);
+    } catch (Throwable t) {
+      throw failed("tcsetattr", t);
     }
   }
 

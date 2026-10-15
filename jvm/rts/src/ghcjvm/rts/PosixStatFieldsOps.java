@@ -177,6 +177,45 @@ public final class PosixStatFieldsOps {
     return seg.getLong(add(base, layout.inoOff));
   }
 
+  /**
+   * POSIX file-type bits shared by Darwin ({@code sys/stat.h}) and Linux ({@code
+   * stat.h}): {@code S_IFMT=0170000} masks the type; {@code S_IFSOCK=0140000}, {@code
+   * S_IFREG=0100000}, {@code S_IFBLK=0060000}, {@code S_IFDIR=0040000}, {@code
+   * S_IFCHR=0020000}, {@code S_IFIFO=0010000} select it. Permission bits never affect the
+   * tests. Pure bit tests; errno is never touched.
+   */
+  private static final long S_IFMT = 0170000L;
+
+  /** {@code S_ISDIR}: 1 when {@code (mode & S_IFMT) == S_IFDIR}, else 0. */
+  public static int sIsDir(long mode) {
+    return (mode & S_IFMT) == 0040000L ? 1 : 0;
+  }
+
+  /** {@code S_ISREG}: 1 when {@code (mode & S_IFMT) == S_IFREG}, else 0. */
+  public static int sIsReg(long mode) {
+    return (mode & S_IFMT) == 0100000L ? 1 : 0;
+  }
+
+  /** {@code S_ISCHR}: 1 when {@code (mode & S_IFMT) == S_IFCHR}, else 0. */
+  public static int sIsChr(long mode) {
+    return (mode & S_IFMT) == 0020000L ? 1 : 0;
+  }
+
+  /** {@code S_ISBLK}: 1 when {@code (mode & S_IFMT) == S_IFBLK}, else 0. */
+  public static int sIsBlk(long mode) {
+    return (mode & S_IFMT) == 0060000L ? 1 : 0;
+  }
+
+  /** {@code S_ISFIFO}: 1 when {@code (mode & S_IFMT) == S_IFIFO}, else 0. */
+  public static int sIsFifo(long mode) {
+    return (mode & S_IFMT) == 0010000L ? 1 : 0;
+  }
+
+  /** {@code S_ISSOCK}: 1 when {@code (mode & S_IFMT) == S_IFSOCK}, else 0. */
+  public static int sIsSock(long mode) {
+    return (mode & S_IFMT) == 0140000L ? 1 : 0;
+  }
+
   // ---- Addr bridging (PosixTermOps discipline) ----
 
   private static NativeSegment segOf(Addr a, String op) {

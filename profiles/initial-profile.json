@@ -31,7 +31,7 @@
       "behavior": "Fixed disabled target (Goal 0024, ADR 0015 v5): this pure JVM target implements no libdw capability. The six v5 rows lower to ghcjvm.rts.LibdwDisabled (NULL take/backtrace, no-op clear, C-int 1 lookup, two non-NULL token addresses); no libdw-enabled target profile exists or is supported, and unknown named profiles are refused at Reader intake (V2.6). The separately built native producer's libdw YES/NO setting is not this target's setting."
     }
   },
-  "rts_abi": "ghc-jvm-rts-0.3-draft",
+  "rts_abi": "ghc-jvm-rts-0.4-draft",
   "jdk_profile": "jdk-25",
   "classfile_major": 69,
   "machine_model": "jvm64",
@@ -42,7 +42,7 @@
   "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
   "bootstrap_ghc": "9.8.4",
   "word_bits": 64,
-  "register_capacity": 32,
+  "register_capacity": 64,
   "poll_fuel": 65536,
   "default_stack_limit_slots": 64000000,
   "java_lang_allowlist": [

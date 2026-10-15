@@ -11,7 +11,7 @@ public final class Abi {
   private Abi() {}
 
   public static final String JSTG_ABI = "jstg-2.2-draft";
-  public static final String RTS_ABI = "ghc-jvm-rts-0.3-draft";
+  public static final String RTS_ABI = "ghc-jvm-rts-0.4-draft";
 
   // Block statuses: the set of the architecture plan section 6.1. This ABI
   // version uses CONTINUE, RETURN, YIELD, ENTER, DONE and FAULT; the
@@ -69,8 +69,13 @@ public final class Abi {
   public static final int EXIT_FAULT = 4;
   public static final int EXIT_LOAD = 5;
 
-  /** Registers per lane. A call that needs more is refused by the compiler. */
-  public static final int REGISTER_CAPACITY = 32;
+  /**
+   * Registers per lane. A call that needs more is refused by the compiler.
+   * 64-bank target profile (Goal 0024 decision 2026-10-15, ADR 0012
+   * profile-selected cap): exactly64 suffices for unpackX64; 65 stays
+   * the profile refusal bound, not a permanent 64 refusal.
+   */
+  public static final int REGISTER_CAPACITY = 64;
 
   /** Backedge polls between two yields. */
   public static final long DEFAULT_FUEL = 1L << 16;

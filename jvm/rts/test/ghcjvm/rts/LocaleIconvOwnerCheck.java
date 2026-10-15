@@ -39,11 +39,18 @@ public final class LocaleIconvOwnerCheck {
     byte[] want = new byte[] {'U', 'T', 'F', '-', '8', 0};
 
     Addr a = LocaleIconvOwner.localeEncodingAddr();
-    check("locale-static-profile", a.profile == Addr.Profile.STATIC);
-    check("locale-payload", Arrays.equals(a.staticPayload(), want));
+    check("locale-native-profile", a.profile == Addr.Profile.NATIVE);
+
+    // The pinned consumer reads with the mutable family; both families observe.
+    byte[] got = new byte[6];
+    for (int i = 0; i < 6; i++) {
+      got[i] = a.readInt8Off(i);
+    }
+    check("locale-payload-mutable", Arrays.equals(got, want));
 
     Addr b = LocaleIconvOwner.localeEncodingAddr();
     check("locale-fresh-owner", !a.eq(b) && a.eq(a) && b.eq(b));
+    check("locale-fresh-segment", a.owner != b.owner);
 
     char[] chars = new char[6];
     for (int i = 0; i < 6; i++) {
@@ -51,12 +58,21 @@ public final class LocaleIconvOwnerCheck {
     }
     check("locale-chars", new String(chars).equals("UTF-8\0"));
 
-    check("locale-suffix",
-        Arrays.equals(a.plus(2L).staticPayload(), new byte[] {'F', '-', '8', 0}));
+    byte[] suffix = new byte[4];
+    for (int i = 0; i < 4; i++) {
+      suffix[i] = a.plus(2L).readInt8Off(i);
+    }
+    check("locale-suffix", Arrays.equals(suffix, new byte[] {'F', '-', '8', 0}));
 
-    byte[] payload = a.staticPayload();
-    payload[0] = 'x';
-    check("locale-no-alias", LocaleIconvOwner.localeEncodingAddr().staticPayload()[0] == 'U');
+    // Read-only: a guest store fails closed (any throw), and the bytes stay intact.
+    boolean storeThrew = false;
+    try {
+      a.writeInt8Off(0, (byte) 'x');
+    } catch (Throwable t) {
+      storeThrew = true;
+    }
+    check("locale-store-fails-closed", storeThrew);
+    check("locale-no-alias", LocaleIconvOwner.localeEncodingAddr().readInt8Off(0) == 'U');
 
     try (NativeSegment inSeg = new NativeSegment(32L);
         NativeSegment outSeg = new NativeSegment(32L)) {
