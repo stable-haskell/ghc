@@ -24,9 +24,62 @@ import java.util.concurrent.TimeUnit;
  * before dispatch, so the loop only requires bounded completion without a
  * fault. Negative-fd, infinite-wait, unpollable-node, and async-cancel
  * (DEFERRED) cells stay in Main-owned lanes, not here.
+ *
+ * <p>Setup-only warming: under the frozen binding contract the native
+ * {@code poll}/{@code select} handle is published off-capability by the
+ * shared worker, and a cold {@code fdReadySafe} queues instead of
+ * binding inline (no first bind on a capability). Before the selector
+ * loop this bridge warms the binding with one scratch {@code
+ * fdReadySafe} on a throwaway scheduler: a {@code BLOCK} (cold)
+ * drains the queued tri-state completion, a {@code CONTINUE}
+ * (already warm) proceeds. Warming asserts completion only, never
+ * the tri value — it is setup, not a semantic change — so every
+ * safe msecs-0 arm below exercises the warm fastpath
+ * deterministically while arms 12-13 still park by construction.
  */
 public final class FdReadyHaskellBridge {
   private FdReadyHaskellBridge() {}
+
+  /**
+   * Publish the native poll binding before the selector loop (setup
+   * only). A cold binding queues the scratch {@code fdReadySafe} to
+   * the shared worker, which binds off-capability; draining its
+   * queued completion publishes the handle for every warm fastpath
+   * below. An already-warm binding answers inline. Only completion
+   * is asserted, never the tri value: warming must neither change
+   * nor observe any row semantic. Runs on a throwaway scheduler so
+   * no scratch state leaks into the selector loop below.
+   */
+  private static void warmNativeBinding() throws Exception {
+    Scheduler warm = new Scheduler(1);
+    try {
+      Fiber scratch = warm.newFiber(0);
+      scratch.next = ContinueResume.frame();
+      int rc = FdWaitOps.fdReadySafe(scratch, 1L, 1L, 0L);
+      if (rc == Abi.BLOCK) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        warm.caps.get(0).drainInbox();
+        while (scratch.state != FiberState.READY
+            && scratch.state != FiberState.DONE
+            && System.nanoTime() < deadline) {
+          Thread.sleep(1);
+          warm.caps.get(0).drainInbox();
+        }
+        if (scratch.state != FiberState.READY) {
+          throw new AssertionError("fdready warming did not complete (state "
+              + scratch.state + "; the fd service owns readiness delivery)");
+        }
+      } else if (rc != Abi.CONTINUE) {
+        throw new AssertionError(
+            "fdready warming refused with rc " + rc + ": " + scratch.faultMessage());
+      }
+      if (scratch.faultMessage() != null) {
+        throw new AssertionError("fdready warming fault: " + scratch.faultMessage());
+      }
+    } finally {
+      warm.shutdown();
+    }
+  }
 
   /**
    * Run selectors 0-15 in order and return the {@code "selector result"} rows in
@@ -34,6 +87,7 @@ public final class FdReadyHaskellBridge {
    */
   public static List<String> run(Info entry) throws Exception {
     if (entry == null) throw new IllegalArgumentException("entry");
+    warmNativeBinding();
     Scheduler scheduler = new Scheduler(1);
     boolean bound = false;
     try {

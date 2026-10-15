@@ -630,9 +630,9 @@ public final class FdWaitOps {
       WaitEdge edge = new WaitEdge(
           write != 0L ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-          LANE,
+          READY_LANE,
           f,
-          LANE.nextEdge.getAndIncrement());
+          READY_LANE.nextEdge.getAndIncrement());
       Waiter w = new Waiter(READY_LANE, f, edge, fd, write != 0L, incarnation);
       w.deadlineNanos = deadline;
       w.collectTri = true;
