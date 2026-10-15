@@ -4327,3 +4327,33 @@ admission rows, mine); (2) ready numeric Spec/Codegen/Loader
 registration batch FP/ARITH/STRUCT/OffAddr (mine); (3) dense/241/
 8064 captures + producer route/scope (mine). No active authors to
 retain; D/C/B/startup/safeIO authors on call for fixes.
+ROSTER 20261015T14:36Z (tip b3a9b42a+rubbish; 6 writers incl self):
+LAUNCHED workflow 0028-simd-five-writers (leases 0028-w1..w5,
+started 14:34:15Z; all isolated, TOCTOU-free disjoint paths):
+W1-intarith (vec integer arith/quotrem): VecArith*+vecarith/**+
+vec-arith.json; primary seed 01a139f5; next runnable = reconciled
+runnable slice vs current PrimopFamilySpi/CodegenCtx.
+W2-fp (vec FP/FMA/minmax): VecFmaMinMax*+VecFma/MinMaxOps+
+MinMaxDecode*+vecfmaminmax/**; primary 01a13f53-cede; reconcile
+with integrated VecMinMaxExactCheck (no dup tables); next = same.
+W3-structmem (struct+memory): VecStruct*+VecOffAddr*+OffAddrWord/
+Wide*+addrcopy tests; primary 01a13cfa-b529; reconcile with
+integrated D consumer; next = same.
+W4-control (fork/kill/mask/threadobserve): ConcurrencyFork*+
+KillThread*+CatchMask+ThreadObserve*; primary 01a13aec; shared
+control adoption + collection hook are mine (stage as unresolved).
+W5-cas (narrow CAS): NarrowByteArrayCas*+SubwordAddrCas*+
+AddrPointerAtomic*+ByteArrayAtomicNarrow*; primary 01a13abc-599e;
+NativeSegment/ByteArray seam is mine (stage as unresolved).
+IMPLEMENTING (self): Hello past eventManager/enabled_capabilities
+data-label refusal (per-scheduler cell semantics, no hardcoded
+count); then native stdout run. Root b3a9b42a review: no
+consequential defect, SafeIo134 carried. QUEUED (next refill):
+FdWaitBlocking, ExcRootsSynthetic, scalar wordmul2/wordquotrem2/
+intmayoflo/wordadd2/narrowpdep, Exp/Trig/Hyp; Compact+HOLD;
+NativeProfiles tip SUPERSEDED by adopted NativeBootstrap (dup).
+DELIVERED: all ABC/D/stat/startup/safeIO lanes integrated.
+Deps: shared Spec/Codegen/ABI/carriers/inventory/manifests +
+general64 transport + CAS seam + collection hook are mine; SIMD
+lanes never block on Hello/fdReady. Catalog still 930/990 (+48
+INTDIV); 756 source-only is planning, not qual. No push.
