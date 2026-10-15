@@ -1,0 +1,32 @@
+{
+  "claims": {
+    "VecAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecDivOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecMulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecNegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "vecarith",
+  "java_class": "VecArithFamily",
+  "schema_version": 1
+}

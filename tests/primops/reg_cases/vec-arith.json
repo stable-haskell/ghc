@@ -1,0 +1,158 @@
+{
+  "evidence": "SIMD-ARITH corrective adoption (Goal 0024, review fixes 1-3 + evidence + selector full-corpus fix): typed per-name Kind entries (VecArithOps add/sub/mul/div(Kind,Object,Object) + neg(Kind,Object); emitters load fixed NAMED Kind constants, never ordinals; kernels untouched); VecArithCheck 837 (int/float/double lanes, 64-lane full-width, same-wrong-Kind Int-vs-Word/F32 + wrong-count probes, wrong-Kind unary + product probes, null-expected probe, 480 selector-rotated edge-design pins at all six FP kinds: 60 vectors = 6 tiers x 10 sels, 420 lanes, full 10-case corpus at every shape incl. narrow F64x2); VecArithEmitCheck family 648 (114 emit/verify/run + per-name Kind-getstatic pins + semantic name/Kind mapping + emitted same-wrong-Kind/wrong-Kind probes) + refusals 3898 (V3.4/V5.1 canonical-shape pins; requires=vec + lifted-binder probes; SPECIFIC arity/operand/result diagnostics post-registration; registered mode also runs the negative battery) + --survival mode (positive control 114/114, negative control bites); VecArithVector packers repaired to 60 NOINLINE functions (114 sites, 1680 grid + lane truth intact); focused edge program (420 edge + 420 bounce lines: selector-rotated mixed-lane divide at all six FP kinds, every tier traversing the full 10-case corpus (+/-0, quiet/signaling NaN operands, +/-subnormal, +/-infinity, normal) across 10 selectors; vector live over opaque call) + JVM drivers/formatter sources (frozen ARITH-FP-EDGE-001: non-NaN exact bits, NaN classification-only, no all-backend negation parity claim, raw storage exact; drivers classify ACTUAL result bits, never scalar isNanEntry) delivered, coordinator heavy (VecArithFormat --selftest 76 narrow GREEN). Owed (coordinator): Specs/registration/vec-feature/SPEC-GEN vector-claim support/S2b registry/reg_suite wiring (incl. vecarith suite-family key; families temporarily keyed to int/word/float/double suite dimensions per vecfmaedge/vecoffaddr precedent) (incl. driver compile + haskell-diff promotion + Loader allowlist), native + febuild + differential + survival heavy runs.",
+  "families": [
+    "int",
+    "word",
+    "float",
+    "double"
+  ],
+  "id": "vec-arith",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.rts.VecArithCheck",
+      "expect_stdout_has": "vecarith-checks 837",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "name": "direct-arith"
+    },
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.VecArithEmitCheck",
+      "expect_stdout_has": "vecarith-emit-checks 648",
+      "kind": "java",
+      "name": "family"
+    },
+    {
+      "args": [
+        "refusals"
+      ],
+      "class": "ghcjvm.compiler.VecArithEmitCheck",
+      "expect_stdout_has": "vecarith refusals passed: inline shape refusals, 4 fixture refusals, positive shapes pinned",
+      "kind": "java",
+      "name": "refusals"
+    },
+    {
+      "kind": "pending",
+      "name": "registered",
+      "reason": "Red until coordinator Spec wiring: run `VecArithEmitCheck registered` (114 Specs + 114-bind positive admission + negative battery with specific arity/operand/result diagnostics) at integration, then promote to a java leg."
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "VecArithScalarMain.hs",
+      "name": "native-scalar",
+      "sources": [
+        "{fixtures}/vecarith/VecArithScalar.hs",
+        "{fixtures}/vecarith/VecArithScalarMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "VecArithVector.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/vecarith/VecArithScalar.hs",
+        "{fixtures}/vecarith/VecArithVector.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "VecArithVector.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/vecarith/VecArithVector.hs",
+        "{fixtures}/vecarith/VecArithScalar.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "kind": "pending",
+      "name": "scalar-diff-O0",
+      "reason": "Coordinator heavy: compile delivered {fixtures}/vecarith/VecArithFormat.java + VecArithJvmDriver.java into the diff classpath, then haskell-diff febuild-O0.program.jar vs native-scalar.native.out via `VecArithJvmDriver --haskell` (drives entry over grid 0..402963, prints <n> <dec|NaN>, 1680 lines; NaN token classifies ACTUAL result bits per width, never scalar isNanEntry; byte-compare). Needs STRUCT pack/unpack + D10 64-tuples + vec admission + Loader allowlist."
+    },
+    {
+      "kind": "pending",
+      "name": "scalar-diff-O1",
+      "reason": "Coordinator heavy: same as scalar-diff-O0 against febuild-O1.program.jar."
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "VecArithEdgesMain.hs",
+      "name": "native-edges",
+      "sources": [
+        "{fixtures}/vecarith/VecArithEdges.hs",
+        "{fixtures}/vecarith/VecArithEdgesMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "VecArithEdgeVector.edgeEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-edges-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/vecarith/VecArithEdges.hs",
+        "{fixtures}/vecarith/VecArithEdgeVector.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "VecArithEdgeVector.edgeEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-edges-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/vecarith/VecArithEdges.hs",
+        "{fixtures}/vecarith/VecArithEdgeVector.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "kind": "pending",
+      "name": "scalar-diff-edges-O0",
+      "reason": "Coordinator heavy: haskell-diff febuild-edges-O0.program.jar vs native-edges.native.out via delivered `VecArithEdgeJvmDriver --haskell` (links edgeEntry + bounceEntry from one program, 420 edge + 420 bounce lines; same output-truth discipline as the main driver)."
+    },
+    {
+      "kind": "pending",
+      "name": "scalar-diff-edges-O1",
+      "reason": "Coordinator heavy: same as scalar-diff-edges-O0 against febuild-edges-O1.program.jar."
+    },
+    {
+      "kind": "pending",
+      "name": "survival-O0",
+      "reason": "Coordinator heavy: emit O0 JSTG of VecArithVector.hs via ghc-jvm-frontend --jstg-out, then `VecArithEmitCheck --survival <O0.jstg.json>` must print vecarith-survival <file>=114/114 (source call-site presence alone is not primop coverage)."
+    },
+    {
+      "kind": "pending",
+      "name": "survival-O1",
+      "reason": "Coordinator heavy: same as survival-O0 at -O1 (both levels must hold 114/114; may run as one --survival invocation over both documents)."
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "VecArith: 114 vector-arithmetic primops, lane semantics + emit/run + scalar-model truth inputs"
+}
