@@ -14,7 +14,24 @@ public final class ApStack {
   /** Captured frames, bottom-first (restored in order). */
   private final List<FrameSnap> frames;
   private final Info entry;
-  private boolean entered;
+  /**
+   * Logical header state (native AP_STACK header: live until entry
+   * overwrites it with WHITEHOLE/BLACKHOLE). Volatile for
+   * acquire/release observation: writers publish entry once (second
+   * entry faults), readers such as {@code ApStackValOps} observe the
+   * post-entry miss. See {@link #isEntered}.
+   */
+  private volatile boolean entered;
+
+  /**
+   * True once this capture has been entered (header logically
+   * whiteholed/blackholed). Package-private runtime observation for
+   * header-sensitive readers; the volatile read is the acquire side
+   * of the single entry publication.
+   */
+  boolean isEntered() {
+    return entered;
+  }
 
   public ApStack(List<FrameSnap> frames) {
     this.frames = List.copyOf(frames);
