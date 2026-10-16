@@ -48,7 +48,9 @@ public final class RtsIfaceCheck {
           + " MessageThrowTo, MessageWakeup];"
           + "Message.target()=ghcjvm.rts.Fiber;"
           + "MessageBlackHoleWake.record=[target:ghcjvm.rts.Fiber,token:java.lang.Object];"
-          + "MessageBlockedIndefinitely.record=[exception:ghcjvm.rts.HsException,target:ghcjvm.rts.Fiber];"
+          // Exact-token close: the record gains the token component,
+          // converging the last outlier with every other completion message.
+          + "MessageBlockedIndefinitely.record=[exception:ghcjvm.rts.HsException,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageFdComplete.record=[failureText:java.lang.String,outcome:ghcjvm.rts.MessageFdComplete$Outcome,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageFdReadyComplete.record=[errno:int,result:int,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
           + "MessageHandOffComplete.record=[payloadSlot:java.lang.Object,target:ghcjvm.rts.Fiber,token:java.lang.Object];"

@@ -500,7 +500,10 @@ public final class Fiber implements Stack {
    * sets {@link #blockedOn} / {@link #waitToken}, and links via
    * {@link Blocker#link}. Returns the token while the guard is still held; the
    * caller releases the guard after return and must not touch Fiber fields
-   * until {@link Dispatcher#run} returns {@link Abi#BLOCK}.
+   * until {@link Dispatcher#run} returns {@link Abi#BLOCK}. On success the
+   * fiber is dequeued from its run queue (after all validation, so a
+   * refused park leaves every queue unchanged); explicit producer
+   * dequeues after park observe a no-op.
    *
    * @return cancel token (the {@code edge} object)
    */
@@ -526,6 +529,9 @@ public final class Fiber implements Stack {
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;
     fiber.state = FiberState.BLOCKED;
+    if (fiber.scheduler != null) {
+      fiber.scheduler.block(fiber);
+    }
     return edge;
   }
 
@@ -623,7 +629,9 @@ public final class Fiber implements Stack {
    * producers and must not grow new arms.
    *
    * @return cancel outcome for {@link Blocker} waits; {@link CancelResult#REMOVED}
-   *     for legacy non-Blocker clears
+   *     for live legacy non-Blocker clears, {@link CancelResult#LOST} when the
+   *     legacy wait already settled (a wake is in flight or applied; the
+   *     fiber fields stay untouched for the owner apply)
    */
   CancelResult clearBlockForAsync() {
     Object block = blockedOn;
@@ -648,7 +656,12 @@ public final class Fiber implements Stack {
         // trace is on the NioWait; best-effort settle only
       }
     } else if (block instanceof TimerService.Handle h) {
-      h.cancelSelf();
+      // Exact-token close: a settled handle (fired or already cancelled)
+      // reports LOST so an in-flight or applied wake is never undone;
+      // only a live handle is removed and detached below.
+      if (!h.cancelSelf()) {
+        return CancelResult.LOST;
+      }
     } else {
       Stm.cancel(this);
     }

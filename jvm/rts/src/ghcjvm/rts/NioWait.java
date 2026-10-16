@@ -334,10 +334,13 @@ public final class NioWait implements AutoCloseable {
     if (f.scheduler == null) {
       return;
     }
+    // Exact-token close: the registration edge is already the fiber's live
+    // token (set at waitReadable, carried by postWake), so the owner
+    // refuses a stale close without effect. No transport/credit change.
     f.scheduler.postToOwner(
         f,
         new MessageBlockedIndefinitely(
-            f, new HsException(HsException.RESOURCE_CLOSED, null)));
+            f, new HsException(HsException.RESOURCE_CLOSED, null), reg.edge));
   }
 
   /** Live BLOCKED edges only (M3). */

@@ -862,10 +862,26 @@ public final class Scheduler implements Waker {
 
   private void applyBlockedIndefinitely(MessageBlockedIndefinitely msg) {
     Fiber target = msg.target();
+    Object msgToken = msg.token();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.DONE) {
         trace.add("blocked-indef-refuse-done " + target.id);
         return;
+      }
+      if (msgToken != null) {
+        // Exact-token close: a stale or superseded wait refuses without
+        // effect, so a late close can never clear or inject a later wait.
+        // A null token keeps the legacy unconditional path (generic
+        // compatibility for producers that predate token tracking).
+        if (target.state != FiberState.BLOCKED) {
+          trace.add("close-noop " + target.id + " state=" + target.state);
+          return;
+        }
+        if (target.waitToken == null || target.waitToken != msgToken) {
+          staleWakeRefused++;
+          trace.add("close-stale " + target.id);
+          return;
+        }
       }
       Object blocker = target.blockedOn;
       Object token = target.waitToken;

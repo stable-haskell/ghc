@@ -221,7 +221,7 @@ public final class TimerService {
     f.scheduler.postToOwner(
         f,
         new MessageBlockedIndefinitely(
-            f, new HsException(HsException.RESOURCE_CLOSED, null)));
+            f, new HsException(HsException.RESOURCE_CLOSED, null), h.edge));
   }
 
   /** Live BLOCKED edges only (M3). */
