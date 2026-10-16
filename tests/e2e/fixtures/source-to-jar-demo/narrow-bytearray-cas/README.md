@@ -73,16 +73,16 @@ Single-threaded CAS semantics make heap and pinned variants print
 identical values; the lane-type coverage (heap vs pinned) is in
 which allocator/primop path executes, not in the bytes.
 
-## Exact expected bytes (DERIVED-UNVERIFIED, 274B)
+## Exact expected bytes (OBSERVED 2026-10-16, 274B)
 
 Hand-simulated from the corpus source and documented CAS
 semantics (`casInt8Array#`/`casInt16Array#` return the previous
-value; `int8ToInt#`/`int16ToInt#` sign-extend). NOT yet observed
-from any run -- the leased-window native-GHC leg is the
-authority. If that run prints different bytes, this derivation
-(and the test constant) is wrong, never the protected corpus;
-fix the constant with rationale, never the corpus or the
-differential reg-case.
+value; `int8ToInt#`/`int16ToInt#` sign-extend), then CONFIRMED
+byte-for-byte by the native-GHC legs (which ran first as
+authority) and all four JVM/native legs. The constant stays
+pinned to this observation; any future divergence is fixed in
+the constant with rationale, never in the protected corpus or
+the differential reg-case.
 
 ```text
 0 0 18
@@ -124,19 +124,13 @@ line). The test asserts these exact bytes plus length 274, empty
 stderr, and exit 0 on all four legs (installed JVM `-O1`,
 installed JVM `-O0` opt-in, native `-O0`, native `-O1`).
 
-## Status: OWED (prep-only, nothing run)
-
-- All four legs UNVERIFIED: written without any build or test run.
-- Native `-O0`/`-O1` legs (env
-  `GHC_JVM_NARROW_CAS_NATIVE_GHC`) confirm the 274B derivation
-  against real GHC first; only then is the constant promoted
-  from DERIVED-UNVERIFIED to observed.
-- Installed `-O1` leg (env
-  `GHC_JVM_NARROW_CAS_INSTALL_HOME`) is the acceptance; the
-  installed `-O0` leg needs the separate explicit opt-in
-  (`GHC_JVM_NARROW_CAS_O0=1`) after `-O1` qualification.
-- Every leg SKIPS LOUDLY without its env selector; a skip is NOT
-  acceptance.
+## Status: QUALIFIED 4/4 2026-10-16 in ONE fail-fast job (native
+`-O0`/`-O1` first as authority, then installed JVM `-O1` + explicit
+`-O0` opt-in, ordered; exact 274B/empty/0; proof in
+`out/narrow-cas-bound-20261016/`). Single-threaded CAS semantics
+only; no contention, ordering-stress, or full-atomics claim.
+Every leg SKIPS LOUDLY without its env selector; a skip is NOT
+acceptance.
 - Protected companions (read-only, owned elsewhere): the two
   `tests/primops/fixtures/narrowbacas/` sources above,
   `tests/primops/reg_cases/narrowbacas.json` (native/febuild/
