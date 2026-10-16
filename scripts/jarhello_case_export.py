@@ -802,6 +802,10 @@ def parse_cli(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--docs-list", default=None, metavar="PATH", help="per-case docs list path (default OUTDIR/docs.txt)")
     p.add_argument("--extra-module", action="append", default=None, metavar="Mod.Name",
                    help="extra ghc-internal module to export (repeatable; e.g. GHC.Internal.System.Exit)")
+    p.add_argument("--extra-opt", default=None, metavar="O0|O1",
+                   help="opt profile for --extra-module (default: case --opt). Extras extend the"
+                   " retained base, so use the base profile (O0 extras clash with the O1 base"
+                   " when unboxing changes field representations).")
     p.add_argument("--ghc-internal-src", default=DEFAULT_GHC_INTERNAL_SRC, metavar="DIR",
                    help=f"ghc-internal src dir for --extra-module (default {DEFAULT_GHC_INTERNAL_SRC})")
     return p.parse_args(argv)
@@ -822,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
             docs_list=args.docs_list,
             extra_modules=args.extra_module,
             ghc_internal_src=args.ghc_internal_src,
+            extra_opt=args.extra_opt,
         )
     except UsageError as e:
         print(f"{TOOL}: {e}", file=sys.stderr)
@@ -846,10 +851,15 @@ def run(
     docs_list: str | None,
     extra_modules: list[str] | None = None,
     ghc_internal_src: str | None = None,
+    extra_opt: str | None = None,
     repo_root: str | os.PathLike[str] | None = None,
 ) -> int:
     """Implement the frozen variant interface; raise UsageError/ExportError."""
     flag, main_is_module = validate_selection(fixture, opt, main_is)
+    # Extras extend the retained base: they compile at the base profile
+    # (O0 extras mislink against the O1 base when unboxing changes field
+    # representations). Default is the case opt for standalone use.
+    extra_flag = opt_flag(extra_opt) if extra_opt is not None else flag
     extra_mods = validate_extra_modules(extra_modules)
     root = Path(repo_root) if repo_root is not None else repo_root_for(__file__)
     fixture_dir = fixture_dir_for(root, fixture)
@@ -992,7 +1002,7 @@ def run(
             extra_objdir = scratch / "obj-extra"
             src_abs = os.path.abspath(src_dir)
             extra_flags = extra_frontend_flags(
-                opt_flag_value=flag,
+                opt_flag_value=extra_flag,
                 gen_build=recipe["gen_build"],
                 src_dir=src_abs,
                 src_include=recipe["src_include"],

@@ -1169,14 +1169,14 @@ class JarRealTarget(unittest.TestCase):
                          f"hello {opt}: stderr not empty: "
                          f"{proc.stderr!r}\nlog: {logdir}")
 
-    @unittest.expectedFailure
     def test_hello_exact_O0(self) -> None:
-        """Real Hello at OPT=O0: KNOWN-UNSUPPORTED CAF root (explicit).
+        """Real Hello at OPT=O0: exactly `Hello JVM!`, silent, status 0.
 
-        O0 emits a genuine updatable-CAF entry root; O0 CAF-entry execution
-        is a distinct owed semantic, not part of O1 JAR acceptance. This
-        marker retains and reports the failure explicitly; it must NOT be
-        read as O0 support, and must never block test_hello_exact_O1.
+        O0 emits a genuine updatable-CAF entry root; CAF-root execution
+        (force under update frames, then void-apply the IO action) routes
+        through Linker+CafEntryOps. This is O0 PROGRAM-entry support over
+        the retained O1 base (extras compile at the base profile); it is
+        not an all-base-O0 claim.
         """
         self._hello_exact("O0")
 

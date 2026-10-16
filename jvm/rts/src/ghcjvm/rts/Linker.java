@@ -453,12 +453,11 @@ public final class Linker {
     }
     if ("caf".equals(entry.entry().get("kind"))) {
       // O0 roots are genuine updatable CAFs, not functions. The compiler
-      // records them truthfully; EXECUTION refuses loudly here because
-      // CAF entry (evaluate under update frames, then drive the
-      // resulting IO action) is a distinct owed semantic — never a
-      // silent mis-link, never a numbered-alias guess.
-      throw new Refused("program entry root " + pretty(rootId) + " declared in "
-          + declaringModule + " is a CAF; CAF-root execution is unsupported");
+      // records them truthfully; EXECUTION goes through the CAF-entry
+      // adapter (force under update frames, then void-apply the
+      // resulting IO action) — never a silent mis-link, never a
+      // numbered-alias guess.
+      return linkCafRoot(entry, rootId, declaringModule);
     }
     Binding second = findEntry("GHC.Internal.TopHandler", "flushStdHandles");
     String entryKey = key(entry.entry().get("id"));
@@ -482,6 +481,56 @@ public final class Linker {
     fillCafs();
     checkFormalArity();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
+    if (second == null) {
+      return new Info[] {first, null};
+    }
+    Code code2 = instances.get(second.module());
+    if (code2 == null) {
+      throw new Refused("flushStdHandles module not instantiated");
+    }
+    return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
+  }
+
+  /**
+   * Link the program whose entry is the resolved genuine updatable CAF root
+   * (Goal 0028 O0 packaging): the SAME union plan/instantiate/fill pass as
+   * function roots ({@link #linkRoot}), then the registry cell for the
+   * resolved owner/root drives a {@link CafEntryOps} startup {@link Info}
+   * that forces the cell (explicit-stack UPDATE semantics, evaluation once)
+   * and void-applies the forced IO action (action on every run). The cell
+   * is the canonical registry resident (shared with every other reference
+   * to this CAF, including the own-CAF slot fill); no duplicate cell is
+   * allocated. A non-thunk resident or a missing label refuses loudly.
+   */
+  private Info[] linkCafRoot(
+      Binding entry, Map<String, Object> rootId, String declaringModule)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding second = findEntry("GHC.Internal.TopHandler", "flushStdHandles");
+    String entryKey = key(entry.entry().get("id"));
+    reach(entryKey);
+    if (second != null) {
+      checkEntryShape(second, "GHC.Internal.TopHandler", "flushStdHandles", 1,
+          List.of(), List.of("lifted"));
+      reach(key(second.entry().get("id")));
+    }
+    if (second != null) {
+      planStarts(java.util.List.of(entry.module(), second.module()));
+    } else {
+      plan(entry.module());
+    }
+    instance(entry.module());
+    fillCafs();
+    checkFormalArity();
+    int label = Json.num(entry.entry().get("label"), "label");
+    Object cell = cafCell(
+        "program entry root " + pretty(rootId), entry.module(), entryKey, label);
+    if (!(cell instanceof Thunk)) {
+      throw new Refused("program entry root " + pretty(rootId) + " declared in "
+          + declaringModule + " has a non-thunk registry resident: "
+          + cell.getClass().getName());
+    }
+    Info first = CafEntryOps.entry(
+        cell, pretty(rootId) + " declared in " + declaringModule);
     if (second == null) {
       return new Info[] {first, null};
     }

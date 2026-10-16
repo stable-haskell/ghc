@@ -226,7 +226,9 @@ acceptance). Observed on the retained bytes:
   `scripts/jarhello_case_export.py` (per-case docs lists with
   provenance, byte-identical `--extra-module` closure extension)
   and asserted by `tests/e2e/test_jar_packaged_hello.py` — e2e3
-  outcomes above. O0 remains known-unsupported (updatable-CAF
-  root; distinct owed semantic, explicit expected failure).
+  outcomes above. O0 program entry is supported (genuine
+  updatable-CAF root forced under update frames, then the IO action
+  void-applied); extras always compile at the O1 base profile. This
+  is not an all-base-O0 claim.
 - Any JDK other than pinned Temurin 25: unqualified; needs a fresh
   qualification run per triple.

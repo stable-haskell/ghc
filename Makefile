@@ -341,6 +341,10 @@ HELLO_DOCS_LIST ?= /tmp/hello-keepalive1-docs.txt
 # 203/203 overlapping interface hashes). The default hello path never
 # reads these; the immutable 204 base docs are never modified.
 HELLO_EXTRA_MODULES ?= GHC.Internal.System.Environment GHC.Internal.System.Environment.ExecutablePath GHC.Internal.System.Exit
+# The retained base docs are O1; extras extend the base, so generated
+# extras always compile at the base profile (O0 extras mislink: unboxing
+# changes field representations, e.g. SrcLoc).
+HELLO_BASE_OPT ?= O1
 # Explicit optional batch input: reuse an already-exported extra-docs list
 # (one path per line) instead of regenerating per variant. Empty by
 # default, in which case the helper exports reproducibly every build.
@@ -366,7 +370,7 @@ jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (
 	  if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "jar-hello: variant needs make frontend first" >&2; exit 2; fi; \
 	  if [ ! -d "$(HELLO_BASE_DOCS_DIR)" ]; then echo "jar-hello: missing base docs $(HELLO_BASE_DOCS_DIR)" >&2; exit 2; fi; \
 	  MAIN_IS_FLAG=""; if [ -n "$(MAIN_IS)" ]; then MAIN_IS_FLAG="--main-is $(MAIN_IS)"; fi; \
-	  EXTRA_FLAGS=""; for m in $(HELLO_EXTRA_MODULES); do EXTRA_FLAGS="$$EXTRA_FLAGS --extra-module $$m"; done; \
+	  EXTRA_FLAGS="--extra-opt $(HELLO_BASE_OPT)"; for m in $(HELLO_EXTRA_MODULES); do EXTRA_FLAGS="$$EXTRA_FLAGS --extra-module $$m"; done; \
 	  if [ -n "$(HELLO_EXTRA_DOCS_LIST)" ]; then \
 	    [ -f "$(HELLO_EXTRA_DOCS_LIST)" ] || { echo "jar-hello: HELLO_EXTRA_DOCS_LIST=$(HELLO_EXTRA_DOCS_LIST) not found" >&2; exit 1; }; \
 	    $(PYTHON) scripts/jarhello_case_export.py --fixture "$(FIXTURE)" --opt "$(OPT)" $$MAIN_IS_FLAG --base-docs "$(HELLO_BASE_DOCS_DIR)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --ghc "$(PINNED_GHC)" --out "$$STAGE/case" --docs-list "$$STAGE/case-docs.txt"; \

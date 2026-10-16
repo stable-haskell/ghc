@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code allocationcounter} family: the two thread allocation-counter
+ * setter primops over {@link ghcjvm.rts.AllocationCounterOps}.
+ *
+ * <p>Pinned shapes ({@code compiler/GHC/Builtin/primops.txt.pp:4039-4053}):
+ * {@code setThreadAllocationCounter# :: Int64# -> State# RealWorld -> State#
+ * RealWorld} and {@code setOtherThreadAllocationCounter# :: Int64# ->
+ * ThreadId# -> State# RealWorld -> State# RealWorld}. Lane mapping: {@code
+ * Int64#} rides the long lane, the {@code ThreadId#} holder rides the object
+ * lane opaquely (never inspected or cast by generated code), and {@code
+ * State# RealWorld} is zero-width ({@code VOID}, erased). The running fiber
+ * is local slot 1 (the {@code myThreadId#} precedent).
+ *
+ * <p>Codegen-owned handlers (never plain emitters): the RTS entries can
+ * refuse with {@link Abi#FAULT}, so each call needs status dispatch.
+ * Straight-line like {@code closureSize#}: no bounce, no resume frame, no
+ * parking. Each handler pushes the return frame when non-tail, dispatches
+ * {@code FAULT} immediately, and delivers nothing on {@code RETURN} (both
+ * results are {@code VOID}-only). No argument is checked by cast: the RTS
+ * kind gates refuse precisely ({@code REFUSED}) while a {@code checkcast}
+ * would throw an uncaught Java exception (the {@code HeapClosureFamily}
+ * rationale).
+ *
+ * <p>Out of scope (stays refused; no rows here): the getter primops (foreign
+ * prims, integrator-owned) and allocation <em>limit</em> enable/disable plus
+ * limit-breach async delivery (no materialized-safe-point async delivery
+ * exists on this RTS).
+ *
+ * <p>Pre-registration: the {@code Primops}, {@code Admission}, and {@code
+ * Loader} rows plus table implemented-flags are coordinator-owned and land
+ * at integration.
+ */
+public final class AllocationCounterFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "allocationcounter";
+  }
+
+  /** {@code setThreadAllocationCounter#}. */
+  public static final String SET_CURRENT = "setThreadAllocationCounter#";
+  /** {@code setOtherThreadAllocationCounter#}. */
+  public static final String SET_OTHER = "setOtherThreadAllocationCounter#";
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put(SET_CURRENT, AllocationCounterFamily::emitSetCurrent);
+    out.put(SET_OTHER, AllocationCounterFamily::emitSetOther);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.AllocationCounterOps");
+  private static final MethodTypeDesc MT_SET_CURRENT = MethodTypeDesc.of(
+      java.lang.constant.ConstantDescs.CD_int, Codegen.CD_FIBER,
+      java.lang.constant.ConstantDescs.CD_long);
+  private static final MethodTypeDesc MT_SET_OTHER = MethodTypeDesc.of(
+      java.lang.constant.ConstantDescs.CD_int, Codegen.CD_FIBER,
+      java.lang.constant.ConstantDescs.CD_long, java.lang.constant.ConstantDescs.CD_Object);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    for (String name : HANDLERS.keySet()) {
+      final String op = name;
+      out.put(op, (cb, a, r) -> {
+        throw new IllegalStateException("allocationcounter " + op + " must be emitted by Codegen");
+      });
+    }
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+
+  /** Resolve a word-lane argument to its local, materializing constants. */
+  private static int wordArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
+      throws Codegen.Failure {
+    Codegen.Val v = ctx.argVal(args.get(i), m);
+    if (v.local() != null) {
+      if (v.ref()) {
+        throw new Codegen.Failure(what + " expects a word local");
+      }
+      return v.local().slot();
+    }
+    if (v.word() != null) {
+      Codegen.Local t = m.alloc(false);
+      m.cb.ldc(v.word());
+      m.cb.lstore(t.slot());
+      return t.slot();
+    }
+    throw new Codegen.Failure(what + " has no value");
+  }
+
+  /** Resolve a reference-lane argument to its local, failing closed otherwise. */
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
+      throws Codegen.Failure {
+    Codegen.Val v = ctx.argVal(args.get(i), m);
+    if (!v.ref() || v.local() == null) {
+      throw new Codegen.Failure(what + " expects a reference local");
+    }
+    return v.local().slot();
+  }
+
+  /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
+  private static void dispatchSimple(CodeBuilder cb) {
+    Label notFault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+  }
+
+  /** Shared VOID-result tail: {@code RETURN} now when non-tail, else deliver nothing. */
+  private static void deliverVoid(CodeBuilder cb, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    if (!(k instanceof Codegen.Tail)) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    ctx.deliver(List.of(), k, m);
+  }
+
+  /**
+   * {@code setThreadAllocationCounter#}: {@code Int64# -> State# RealWorld ->
+   * State# RealWorld}. Straight-line: {@code aload 1; lload value;
+   * setCurrent(Fiber;J)I}; FAULT dispatches, RETURN delivers nothing.
+   */
+  private static void emitSetCurrent(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(SET_CURRENT), 192);
+    if (args.size() != 1) {
+      throw new Codegen.Failure(SET_CURRENT + " expects one argument");
+    }
+    int value = wordArg(ctx, args, 0, m, SET_CURRENT + " value");
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.lload(value);
+    cb.invokestatic(CD_OPS, "setCurrent", MT_SET_CURRENT);
+    dispatchSimple(cb);
+    deliverVoid(cb, k, m, ctx);
+  }
+
+  /**
+   * {@code setOtherThreadAllocationCounter#}: {@code Int64# -> ThreadId# ->
+   * State# RealWorld -> State# RealWorld}. Straight-line: {@code aload 1;
+   * lload value; aload holder; setOther(Fiber;JObject)I}; the holder passes
+   * opaquely (no cast: the RTS kind gate refuses precisely); FAULT
+   * dispatches, RETURN delivers nothing.
+   */
+  private static void emitSetOther(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(SET_OTHER), 192);
+    if (args.size() != 2) {
+      throw new Codegen.Failure(SET_OTHER + " expects two arguments");
+    }
+    int value = wordArg(ctx, args, 0, m, SET_OTHER + " value");
+    int holder = refArg(ctx, args, 1, m, SET_OTHER + " ThreadId#");
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.lload(value);
+    cb.aload(holder);
+    cb.invokestatic(CD_OPS, "setOther", MT_SET_OTHER);
+    dispatchSimple(cb);
+    deliverVoid(cb, k, m, ctx);
+  }
+}
