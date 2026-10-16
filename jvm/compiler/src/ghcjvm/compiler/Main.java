@@ -54,6 +54,9 @@ public final class Main {
     System.exit(run(argv));
   }
 
+  /** Program-entry resource: the recorded GHC root identity (Goal 0028 packaging). */
+  static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
+
   static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
@@ -75,11 +78,14 @@ public final class Main {
   private static int run(String[] argv, Trace trace) {
     Path jar = null;
     List<Path> docs = new ArrayList<>();
+    boolean requireEntry = false;
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--jar") && i + 1 < argv.length) {
         jar = Path.of(argv[++i]);
       } else if (argv[i].equals("--trace-phases")) {
         // Diagnostic only; never affects the program or emitted entries.
+      } else if (argv[i].equals("--require-entry")) {
+        requireEntry = true;
       } else if (argv[i].startsWith("--")) {
         return usage("unknown option " + argv[i]);
       } else {
@@ -90,7 +96,7 @@ public final class Main {
       return usage("--jar and at least one document are required");
     }
     try {
-      Map<String, byte[]> out = compile(docs, trace);
+      Map<String, byte[]> out = compile(docs, trace, requireEntry);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, out);
@@ -113,26 +119,27 @@ public final class Main {
 
   private static int usage(String message) {
     System.err.println("ghc-jvm-compiler: " + message);
-    System.err.println("usage: ghcjvm.compiler.Main --jar OUT.jar DOC.jstg.json...");
+    System.err.println(
+        "usage: ghcjvm.compiler.Main [--require-entry] --jar OUT.jar DOC.jstg.json...");
     return 2;
   }
 
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
-    return compile(paths, null);
+    return compile(paths, null, false);
   }
 
-  private static Map<String, byte[]> compile(List<Path> paths, Trace trace)
+  private static Map<String, byte[]> compile(List<Path> paths, Trace trace, boolean requireEntry)
       throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, trace);
+      return compileProgram(paths, trace, requireEntry);
     } finally {
       end(compiling);
     }
   }
 
-  private static Map<String, byte[]> compileProgram(List<Path> paths, Trace trace)
+  private static Map<String, byte[]> compileProgram(List<Path> paths, Trace trace, boolean requireEntry)
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
     for (Path p : paths) {
@@ -200,7 +207,87 @@ public final class Main {
     } finally {
       end(agreement);
     }
+    Phase entry = trace == null ? null : trace.begin("entry-record", "program", 0);
+    try {
+      recordEntry(program, admission, entries, requireEntry);
+    } finally {
+      end(entry);
+    }
     return entries;
+  }
+
+  /**
+   * Record the program entry root (Goal 0028 packaging): GHC's exact
+   * root-main binder identity plus the declaring document module, as
+   * {@link #ENTRY_RESOURCE}. The root is the binding whose identity is
+   * a value-namespace, ord-less binder in the owning document's
+   * colon module ({@code :Main.main} in {@code Main}; the same rule
+   * admits a {@code -main-is} root) and that classifies FUNCTION. No
+   * numbered-inference, no refs scanning: the recorded identity pair
+   * IS the proof, and the linker revalidates kind and shape. Missing
+   * or ambiguous roots fail closed only for executable builds ({@code
+   * --require-entry}); library compiles without a unique root skip
+   * the resource silently. A root-shaped binder that is not a
+   * function is a loud refusal under the flag (it names the binder).
+   */
+  private record RootHit(Doc doc, Jstg.Ident id) {}
+
+  private static void recordEntry(
+      Map<String, Doc> program, Admission admission, Map<String, byte[]> entries,
+      boolean requireEntry) throws Json.Refused {
+    List<RootHit> shaped = new ArrayList<>();
+    List<RootHit> functions = new ArrayList<>();
+    for (Doc d : program.values()) {
+      for (Item item : d.bindings()) {
+        if (!(item instanceof BindGroup g)) {
+          continue;
+        }
+        for (Bind b : g.binds()) {
+          Jstg.Ident id = b.binder().id();
+          if (id == null || id.module() == null || id.ord() >= 0) {
+            continue;
+          }
+          if (!"v".equals(id.ns()) || !id.module().equals(":" + d.module())) {
+            continue;
+          }
+          RootHit hit = new RootHit(d, id);
+          shaped.add(hit);
+          Admission.Top top = admission.topIn(d, id);
+          if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
+            functions.add(hit);
+          }
+        }
+      }
+    }
+    if (requireEntry) {
+      if (shaped.isEmpty()) {
+        throw new Json.Refused("no program entry root (a :Module.main value binder is required)");
+      }
+      if (functions.isEmpty()) {
+        RootHit bad = shaped.get(0);
+        throw new Json.Refused("program entry root " + bad.id().pretty()
+            + " in " + bad.doc().module() + " is not a function");
+      }
+      if (functions.size() > 1) {
+        throw new Json.Refused("ambiguous program entry roots: "
+            + functions.stream().map(h -> h.id().pretty()).sorted().toList());
+      }
+    } else if (functions.size() != 1) {
+      return;
+    }
+    RootHit root = functions.get(0);
+    Map<String, Object> idObj = new TreeMap<>();
+    idObj.put("entity", root.id().entity());
+    idObj.put("module", root.id().module());
+    idObj.put("name", root.id().name());
+    idObj.put("ns", root.id().ns());
+    idObj.put("unit", root.id().unit());
+    Map<String, Object> record = new TreeMap<>();
+    record.put("declaring_module", root.doc().module());
+    record.put("entry", idObj);
+    record.put("io", Boolean.TRUE);
+    record.put("schema", 1);
+    entries.put(ENTRY_RESOURCE, Json.render(record).getBytes(StandardCharsets.UTF_8));
   }
 
   /**

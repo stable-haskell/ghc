@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -322,6 +322,42 @@ rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling
 
 compiler-build-fast: ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
 	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
+
+# Executable-jar packaging (Goal 0028): retained validated JSTG inputs.
+# HELLO_DOCS_LIST names a file listing the 205 Hello JSTG documents (kept
+# out of the repo at 86MB; override to reproduce from other inputs).
+# GHC_PINNED_SRC is read at BUILD time only; the runtime jar carries the
+# license texts and needs no store path.
+HELLO_DOCS_LIST ?= /tmp/hello-keepalive1-docs.txt
+GHC_PINNED_SRC ?= /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (JAR_OUT=<path> required; run: java -jar <path>)
+	@if [ -z "$(JAR_OUT)" ]; then echo "jar-hello: JAR_OUT=<path> is required" >&2; exit 2; fi
+	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "jar-hello: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
+	@if [ ! -f "$(HELLO_DOCS_LIST)" ]; then echo "jar-hello: missing docs list $(HELLO_DOCS_LIST) (override HELLO_DOCS_LIST)" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "jar-hello: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
+	@set -eu; \
+	STAGE="$(BUILD_ROOT)/jar-hello-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
+	JAVA="$$JAVA_HOME/bin/java"; \
+	CP="$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar"; \
+	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --require-entry --jar "$$STAGE/hello205.jar" $$(cat "$(HELLO_DOCS_LIST)"); \
+	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
+	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
+	ASSET_SHA=$$(echo "$$ASSET_LINE" | sed 's/.*sha256=\([0-9a-f]*\).*/\1/'); \
+	ASSET_KEY=$$(basename $$(dirname "$$ASSET_PATH")); \
+	ASSET_FILE=$$(basename "$$ASSET_PATH"); \
+	mkdir -p "$$STAGE/nativedir/native/$$ASSET_KEY"; \
+	cp "$$ASSET_PATH" "$$STAGE/nativedir/native/$$ASSET_KEY/$$ASSET_FILE"; \
+	printf '{"schema":1,"assets":[{"path":"native/%s/%s","sha256":"%s","role":"signal"}]}' "$$ASSET_KEY" "$$ASSET_FILE" "$$ASSET_SHA" > "$$STAGE/nativedir/native.json"; \
+	mkdir -p "$$STAGE/licenses/ghcjvm" "$$STAGE/licenses/bcprov-jdk18on-1.83" "$$STAGE/licenses/ghc-9.14"; \
+	cp LICENSE "$$STAGE/licenses/ghcjvm/LICENSE"; \
+	cp nix/bcprov-1.83.LICENSE.txt "$$STAGE/licenses/bcprov-jdk18on-1.83/LICENSE.txt"; \
+	for f in LICENSE libraries/base/LICENSE libraries/ghc-internal/LICENSE libraries/ghc-prim/LICENSE libraries/ghc-bignum/LICENSE; do \
+	  d="$$STAGE/licenses/ghc-9.14/$$(dirname $$f)"; mkdir -p "$$d"; cp "$(GHC_PINNED_SRC)/$$f" "$$d/"; \
+	done; \
+	{ echo "# Bundled license texts (build-time copies; the runtime jar needs no store path)"; \
+	  echo "# Pinned GHC source: $(GHC_PINNED_SRC)"; \
+	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f | sort)); } > "$$STAGE/licenses/README.md"; \
+	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.AssembleExecutable --program "$$STAGE/hello205.jar" --rts "$(BUILD_ROOT)/jvm/rts" --dep "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" --native "$$STAGE/nativedir" --licenses "$$STAGE/licenses" --out "$(JAR_OUT)"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test

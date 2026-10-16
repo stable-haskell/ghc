@@ -694,6 +694,34 @@ public final class Admission {
         && (c.update().equals("updatable") || c.update().equals("single-entry"));
   }
 
+  /**
+   * Classify an identity against one declaring document (Goal 0028
+   * packaging): exact identity-key match over that doc's OWN bindings,
+   * regardless of the identity's module field. GHC's root-main binder
+   * ({@code :Main.main}) lives in the {@code Main} doc while its
+   * identity module is {@code :Main}, so the program-wide lookup by
+   * identity module misses it and misclassifies the root. The manifest
+   * loop (own bindings only) uses this; cross-identity codegen paths
+   * keep {@link #top}.
+   */
+  Top topIn(Doc doc, Ident id) {
+    if (doc == null || id == null) {
+      return null;
+    }
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.binder().id().key().equals(id.key())) {
+            return classify(doc, b);
+          }
+        }
+      } else if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
+        return new Top(TopKind.ADDR, 0, doc, null);
+      }
+    }
+    return null;
+  }
+
   /** Look up a top-level binding of the program by identity. */
   Top top(Ident id) {
     if (id.module() == null) {

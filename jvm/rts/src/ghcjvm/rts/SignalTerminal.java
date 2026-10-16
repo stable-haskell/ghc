@@ -17,8 +17,8 @@ import java.lang.invoke.MethodHandle;
  * our own pid so the process dies BY the signal (never by {@code exit}).
  *
  * <p>Frozen contract (pinned {@code RtsStartup.c:879-903} order, no new C):
- * {@link #exitBySignal} validates the signal number, requires the existing
- * native signal+term selection, then (1) resets the disposition via {@code
+ * {@link #exitBySignal} requires the existing native signal+term
+ * selection, then (1) resets the disposition via {@code
  * PosixSignalOps.install(sig, STG_SIG_DFL)} (NOT {@code
  * restoreDisposition}, which would restore the OLD handler; {@code install}
  * works after ingress detach); (2) allocates a fresh {@code sigset_t} via
@@ -32,12 +32,39 @@ import java.lang.invoke.MethodHandle;
  * alive. The ONLY return value is 255, and only when the process is still
  * alive after the terminal action. Never {@code System.exit} inside.
  *
- * <p>Error policy: reset/unblock syscall error RETURNS are ignored exactly
- * as native does (resetting {@code SIGKILL} fails with {@code EINVAL} but
- * the kill MUST still occur). Missing FFM bindings, profile selection, or
- * setup is an explicit loud {@code IllegalStateException} naming the gap,
- * never a silent native fallback. Thrown refusals from the sibling signal
- * lane (missing setup) propagate; only returned error codes are ignored.
+ * <p>Signal domain: ANY {@code int} is accepted; there is deliberately no
+ * up-front range gate. Bad numbers flow through the pinned order exactly
+ * as native does: the reset reports {@code STG_SIG_ERR}, {@code sigaddset}
+ * fails (libc must not be relied on to reject — Darwin {@code
+ * sigaddset(0)} and {@code sigaddset(32)} silently succeed — but every
+ * outcome is ignored either way), {@code kill} fails {@code EINVAL}, and
+ * the survivor return is 255. Signal 0 performs its specified existence
+ * check without delivering anything, so it likewise reports 255. Signal
+ * 0 and out-of-range numbers therefore report {@code ALIVE rc=255},
+ * never a refusal. No native equivalence beyond the check's owned-child
+ * raise legs is claimed here.
+ *
+ * <p>Error policy — LOUD setup refusals versus IGNORED syscall error
+ * returns. The two classes are disjoint by construction:
+ * <ul>
+ *   <li>LOUD {@code IllegalStateException} ({@code REFUSED}) iff the
+ *   terminal action cannot be SET UP: the term native profile is
+ *   unselected, the signal native profile is unselected (thrown by the
+ *   sibling out of {@code install} before any C call), the getpid/kill
+ *   binding is missing on a kill path (the exclusion paths return
+ *   before the binding is touched and never need it), or {@code getpid}
+ *   returned a non-positive pid (fail-closed: never {@code kill} a
+ *   group or the world).</li>
+ *   <li>IGNORED error RETURNS from issued syscalls: the {@code install}
+ *   {@code STG_SIG_ERR} (unsettable {@code SIGKILL}/{@code SIGSTOP} as
+ *   well as bad signo), the {@code sigemptyset}/{@code sigaddset}/{@code
+ *   sigprocmask} nonzero returns, and the {@code kill} {@code -1}
+ *   (including {@code EINVAL} for bad signo). Exactly as native, the
+ *   kill is STILL attempted after reset/unblock failures, and 255 is
+ *   returned iff the process is still alive. The {@link DeviceErrno}
+ *   cell follows the house discipline (set from the errno capture
+ *   exactly on {@code -1}, else preserved).</li>
+ * </ul>
  *
  * <p>Stop/continue exclusions (platform-gated on {@link
  * PosixTermOps#layoutName}, the existing gate): Darwin 17/18/21/22/19
@@ -47,10 +74,9 @@ import java.lang.invoke.MethodHandle;
  * per {@code asm-generic/signal.h}, task-pinned). {@code SIG_UNBLOCK} is 2
  * on Darwin and 1 on Linux (the middle value between the {@link
  * PosixTermOps} pinned {@code SIG_BLOCK} 1/0 and {@code SIG_SETMASK} 3/2).
- * Valid signals are 1..31 on Darwin ({@code NSIG=32}) and 1..64 on Linux
- * ({@code _NSIG=65}); non-positive and unknown numbers are REFUSED before
- * any setup is touched (libc must not be relied on to reject: Darwin
- * {@code sigaddset(0)} and {@code sigaddset(32)} silently succeed).
+ * The documented valid ranges are 1..31 on Darwin ({@code NSIG=32}) and
+ * 1..64 on Linux ({@code _NSIG=65}); see {@link #maxSignal}. They are
+ * informational only and are NOT enforced here.
  *
  * <p>The reset code is the sibling-owned {@link
  * SignalHandlerStore#STG_SIG_DFL} (-1, pinned GHC {@code
@@ -95,8 +121,11 @@ final class SignalTerminal {
   }
 
   /**
-   * Largest valid signal number: 31 on Darwin ({@code NSIG=32}), 64 on
-   * Linux ({@code _NSIG=65}). Package-private for the same-package check.
+   * Largest documented signal number: 31 on Darwin ({@code NSIG=32}), 64
+   * on Linux ({@code _NSIG=65}). Informational platform bound for checks
+   * and boundary documentation; {@link #exitBySignal} does NOT enforce
+   * it (any int flows through; bad numbers die by ignored error returns
+   * and report 255). Package-private for the same-package check.
    */
   static int maxSignal() {
     return isDarwin() ? 31 : 64;
@@ -105,8 +134,9 @@ final class SignalTerminal {
   /**
    * Pure stop/continue exclusion classifier (no FFM, no selection): true
    * for Darwin 17/18/21/22/19 and Linux 19/20/21/22/18. Out-of-range
-   * inputs simply classify false here; {@link #exitBySignal} validates
-   * the range separately. Package-private for the same-package check.
+   * inputs simply classify false here; {@link #exitBySignal} accepts any
+   * int and only these listed numbers take the no-kill path.
+   * Package-private for the same-package check.
    */
   static boolean isTerminalExclusion(int sig) {
     if (isDarwin()) {
@@ -120,23 +150,16 @@ final class SignalTerminal {
    * re-raise it against our own pid. Returns 255 if (and only if) the
    * process is still alive afterwards: the stop/continue exclusions
    * return 255 without kill, and any surviving kill path falls through
-   * to 255. Package-private: {@code Main} alone calls this at the outer
-   * CLI boundary; guest bytecode never reaches it (Loader-UNLISTED).
+   * to 255. Any int {@code sig} is accepted (signal 0 and out-of-range
+   * numbers flow through ignored error returns to 255). Package-private:
+   * {@code Main} alone calls this at the outer CLI boundary; guest
+   * bytecode never reaches it (Loader-UNLISTED).
    *
-   * @throws IllegalStateException with a {@code REFUSED} gap on a bad
-   *     signal number or any missing binding, profile, or setup
+   * @throws IllegalStateException with a {@code REFUSED} gap on any
+   *     missing binding, profile, or setup (bad signal numbers are NOT
+   *     refused: they flow through and report 255)
    */
   static int exitBySignal(int sig) {
-    if (sig < 1) {
-      throw new IllegalStateException(
-          "REFUSED: SignalTerminal needs a positive signal number, have " + sig);
-    }
-    int max = maxSignal();
-    if (sig > max) {
-      throw new IllegalStateException(
-          "REFUSED: SignalTerminal has no signal " + sig + " on " + platform()
-              + " (valid 1.." + max + ")");
-    }
     if (!PosixTermOps.isNativeProfile()) {
       throw new IllegalStateException(
           "REFUSED: SignalTerminal requires the existing PosixTermOps native"

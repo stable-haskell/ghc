@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+
+/**
+ * Packaged executable entry point (Goal 0028 packaging): the {@code
+ * Main-Class} of a {@code java -jar Hello.jar} program. Runs the actual
+ * compiled Haskell program through the recorded root identity and the
+ * SAME {@link Main#runPackaged} path as unpackaged {@code --io} —
+ * explicit stack, Loader/Linker validation, normal shutdown — never a
+ * bypass, never numbered-inference, never user entry selection.
+ *
+ * <p>Strict order: (1) {@link Reexec#ensureGrants} FIRST (genuine exec
+ * for {@code -Xrs} when the marker is absent; precedes ANY native
+ * selection or process-lifetime pipe creation); (2) {@link
+ * NativeAssets#bindPackagedAssets} (selected packaged assets only, no
+ * repository/Nix/tmp-build paths); (3) read and validate {@code
+ * META-INF/ghcjvm/entry.json} (schema 1, io true, exact root identity +
+ * declaring module); (4) {@link Main#runPackaged} with profile {@code
+ * native} and argv0 = jar path. A SIGNAL outcome is delivered HERE at
+ * this true outer boundary (after cleanup + unbind inside runIo), or
+ * faults loudly on a refused route.
+ *
+ * <p>The user command is only {@code java -jar}. No custom classpath,
+ * no manual {@code -D}, no wrapper, no manual VM flags: the manifest
+ * carries {@code Enable-Native-Access: ALL-UNNAMED} and {@code -Xrs}
+ * arrives via the re-exec above.
+ */
+public final class JarMain {
+  private JarMain() {}
+
+  /** Program-entry resource, recorded by the compiler at build time. */
+  static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
+
+  public static void main(String[] argv) {
+    System.exit(run(argv));
+  }
+
+  static int run(String[] argv) {
+    Path selfJar;
+    try {
+      selfJar = Path.of(JarMain.class.getProtectionDomain()
+          .getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | SecurityException e) {
+      System.err.println("ghc-jvm: cannot locate launcher jar: " + e);
+      return Abi.EXIT_LOAD;
+    }
+    if (!selfJar.toFile().isFile()) {
+      System.err.println("ghc-jvm: launcher is not a packaged jar: " + selfJar);
+      return Abi.EXIT_LOAD;
+    }
+    List<String> args = Arrays.asList(argv.clone());
+    // (1) -Xrs grant FIRST, before any native selection or pipe creation.
+    try {
+      int grant = Reexec.ensureGrants(selfJar, args);
+      if (grant != Reexec.CONTINUE_IN_PROCESS) {
+        System.err.println("ghc-jvm: re-exec protocol violation: " + grant);
+        return Abi.EXIT_LOAD;
+      }
+    } catch (IllegalStateException | NullPointerException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    // (2) Packaged native assets for this platform. The owned dir is
+    // captured: after the lanes bind successfully the extracted FILES
+    // are unlinked (the loaded library stays usable through the global
+    // arena binding and the process-lifetime pipe), so even signal death
+    // leaves zero residue with no hook dependence. Failure paths after
+    // a successful bind release too.
+    Path ownedDir;
+    try {
+      ownedDir = NativeAssets.bindPackagedAssets(selfJar);
+    } catch (IllegalStateException | NullPointerException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    try {
+      NativeBootstrap.selectNative();
+      NativeBootstrap.selectSignalNative();
+    } catch (IllegalStateException e) {
+      NativeAssets.releasePackagedAssets(ownedDir);
+      System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    NativeAssets.releasePackagedAssets(ownedDir);
+    // (3) Recorded program entry.
+    Map<String, Object> rootId;
+    String declaringModule;
+    try (JarFile jar = new JarFile(selfJar.toFile())) {
+      JarEntry entry = jar.getJarEntry(ENTRY_RESOURCE);
+      if (entry == null) {
+        System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
+        return Abi.EXIT_LINK;
+      }
+      byte[] raw = jar.getInputStream(entry).readAllBytes();
+      Map<String, Object> record = Json.obj(Json.parse(raw), "entry.json");
+      String entryRefusal = checkEntryRecord(record);
+      if (entryRefusal != null) {
+        System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
+        return Abi.EXIT_LINK;
+      }
+      declaringModule = (String) record.get("declaring_module");
+      rootId = Json.obj(record.get("entry"), "entry");
+    } catch (IOException e) {
+      System.err.println("ghc-jvm: load failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    } catch (Json.Refused e) {
+      System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
+      return Abi.EXIT_LINK;
+    }
+    // (4) The program, through the recorded root. argv0 = jar path.
+    // (Native selection already succeeded above; runPackaged re-selects
+    // idempotently and keeps the fail-closed gate for direct callers.)
+    int status = Main.runPackaged(
+        selfJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
+        args.toArray(new String[0]));
+    if (status == Main.SIGNAL_TERMINAL_PENDING) {
+      // SOLE packaged delivery site (with Main.main): cleanup done and
+      // carrier unbound inside runIo; die by the signal now.
+      status = Main.deliverSignalTerminal();
+    }
+    return Main.hsExit(status);
+  }
+
+  /**
+   * Strict entry-record validation: exact top-level keys, schema 1, io
+   * true, non-empty declaring module, and the EXACT fixed {@code
+   * main/:Main.main} root identity (binding, unit main, module :Main,
+   * name main, ns v; no ord, no extra keys). Mutated metadata can
+   * therefore never redirect the launcher at a different binding (such
+   * as the raw user action) and bypass the recorded runMainIO wrapper.
+   * Null when valid, else the specific reason.
+   */
+  static String checkEntryRecord(Map<String, Object> record) {
+    if (!record.keySet().equals(Set.of("declaring_module", "entry", "io", "schema"))) {
+      return "top-level keys must be exactly declaring_module/entry/io/schema";
+    }
+    if (!(record.get("schema") instanceof Integer schema) || schema != 1) {
+      return "schema must be 1";
+    }
+    if (!(record.get("io") instanceof Boolean io) || !io) {
+      return "io must be true";
+    }
+    if (!(record.get("declaring_module") instanceof String dm) || dm.isEmpty()) {
+      return "declaring_module must be a non-empty string";
+    }
+    if (!(record.get("entry") instanceof Map)) {
+      return "entry must be an object";
+    }
+    @SuppressWarnings("unchecked")
+    Map<String, Object> id = (Map<String, Object>) record.get("entry");
+    if (!id.keySet().equals(Set.of("entity", "module", "name", "ns", "unit"))) {
+      return "entry keys must be exactly entity/module/name/ns/unit (no ord)";
+    }
+    if (!"binding".equals(id.get("entity"))
+        || !"main".equals(id.get("unit"))
+        || !":Main".equals(id.get("module"))
+        || !"main".equals(id.get("name"))
+        || !"v".equals(id.get("ns"))) {
+      return "entry must be the exact main/:Main.main identity";
+    }
+    return null;
+  }
+}

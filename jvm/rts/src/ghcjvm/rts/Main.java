@@ -56,7 +56,14 @@ public final class Main {
   private Main() {}
 
   public static void main(String[] argv) {
-    System.exit(run(argv));
+    int status = run(argv);
+    if (status == SIGNAL_TERMINAL_PENDING) {
+      // SOLE host-smashing delivery site (with the packaged JarMain
+      // boundary): cleanup done and carrier unbound inside runIo; die
+      // by the signal now, or fault loudly on a refused route.
+      status = deliverSignalTerminal();
+    }
+    System.exit(hsExit(status));
   }
 
   /**
@@ -73,6 +80,16 @@ public final class Main {
   }
 
   static int run(String[] argv) {
+    // Fresh invocation, fresh terminal state: clear FIRST, before any
+    // parsing/linking/running, so a pending SIGNAL cell left by an
+    // earlier embedded run — including one that failed before runIo —
+    // can never leak into (or out of) this run. Main.run/runIo/main
+    // support ONE active invocation process-wide (the scheduler,
+    // registries, and this cell are process-global); concurrent runs
+    // are unsupported and must be serialized by the host. Under that
+    // contract this clear + runIo publish + outer claim is robust and
+    // the claim needs no further atomicity.
+    signalTerminalRequest = null;
     int stackLimit = Abi.DEFAULT_STACK_LIMIT;
     long fuel = Abi.DEFAULT_FUEL;
     boolean checking = false;
@@ -178,10 +195,13 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (io) {
-      int status = runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker);
-      if (status == SIGNAL_TERMINAL_PENDING) {
-        return hsExit(deliverSignalTerminal());
-      }
+      int status = runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker, null);
+      // No delivery here: run() is embeddable (StartupCheck and
+      // friends call it in-process) and must never reset/unblock/kill
+      // its host. A SIGNAL outcome passes through as
+      // SIGNAL_TERMINAL_PENDING for the true outer boundary to claim;
+      // embedded hosts must route it to deliverSignalTerminal (or
+      // discard it by starting a fresh run, which clears the cell).
       return hsExit(status);
     }
     Fiber f;
@@ -224,6 +244,84 @@ public final class Main {
   }
 
   /**
+   * Run the packaged program whose entry is the recorded root identity
+   * (Goal 0028 packaging): the {@code JarMain} launcher reads {@code
+   * META-INF/ghcjvm/entry.json}, binds packaged native assets, then
+   * enters here. Links via {@link Linker#linkRoot} (exact identity +
+   * declaring module, union flush root, no CLI entry parsing) and drives
+   * the SAME {@link #runIo} path as {@code --io}: explicit stack,
+   * Loader/Linker validation, normal shutdown. Embeddable like {@link
+   * #run}: never delivers a host signal itself; a SIGNAL outcome passes
+   * through as {@link #SIGNAL_TERMINAL_PENDING} for the true outer
+   * boundary (the launcher's {@code main}) to claim. One active
+   * invocation process-wide, same contract as {@link #run}.
+   *
+   * @param jarPath the packaged jar (program metadata source and argv0)
+   * @param rootId the recorded root identity object (entity/unit/module/name/ns, no ord)
+   * @param declaringModule the manifest module declaring the root
+   * @param profile {@code "pure"} or {@code "native"} (native binds lanes + signal pair)
+   * @param args program arguments (argv0 excluded; argv0 is the jar path)
+   */
+  static int runPackaged(
+      String jarPath, Map<String, Object> rootId, String declaringModule,
+      String profile, String[] args) {
+    signalTerminalRequest = null;
+    int stackLimit = Abi.DEFAULT_STACK_LIMIT;
+    long fuel = Abi.DEFAULT_FUEL;
+    if (!profile.equals("pure") && !profile.equals("native")) {
+      return hsExit(usage("profile must be pure|native"));
+    }
+    if (profile.equals("native")) {
+      try {
+        NativeBootstrap.selectNative();
+        NativeBootstrap.selectSignalNative();
+      } catch (IllegalStateException e) {
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return hsExit(Abi.EXIT_LOAD);
+      }
+    }
+    // Program argv capture (argv0 = jar path, program args only): fail
+    // fast and loud on invalid argv before linking; the holder is
+    // retained on the scheduler through teardown (never closed mid-run).
+    ProgramArgv programArgv;
+    try {
+      programArgv = ProgramArgv.capture(jarPath, List.of(args));
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return hsExit(Abi.EXIT_LOAD);
+    }
+    Info entryInfo;
+    Info flushInfo;
+    Linker linker;
+    try {
+      linker = new Linker(readJar(jarPath));
+      Info[] roots = linker.linkRoot(
+          rootId, declaringModule, 1, List.of(), List.of("lifted"));
+      entryInfo = roots[0];
+      flushInfo = roots[1];
+    } catch (Linker.Refused e) {
+      System.err.println("ghc-jvm: link refused: " + e.getMessage());
+      return hsExit(Abi.EXIT_LINK);
+    } catch (Loader.Rejected | Json.Refused | IOException e) {
+      System.err.println("ghc-jvm: load failed: " + e.getMessage());
+      return hsExit(Abi.EXIT_LOAD);
+    } catch (LinkageError e) {
+      System.err.println("ghc-jvm: load failed: " + e);
+      return hsExit(Abi.EXIT_LOAD);
+    } catch (StackOverflowError e) {
+      System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
+      return hsExit(Abi.EXIT_LOAD);
+    } catch (RuntimeException e) {
+      System.err.println("ghc-jvm: load failed: " + e);
+      return hsExit(Abi.EXIT_LOAD);
+    }
+    int status = runIo(
+        jarPath, entryInfo, flushInfo, fuel, stackLimit, false, false, linker, programArgv);
+    // No delivery here: see run(). SIGNAL passes through as PENDING.
+    return hsExit(status);
+  }
+
+  /**
    * Mutable root-drive cursor for {@link #awaitForeignRoot} (Goal 0028
    * cancel-drive): the shared step count plus the terminal step flag the
    * SR1 guard reads. Package-visible for the {@code W1SchedAcceptBridge}
@@ -245,8 +343,11 @@ public final class Main {
   /**
    * Process-owned pending signal terminal, published by runIo alongside
    * {@link #SIGNAL_TERMINAL_PENDING} and consumed once by {@link
-   * #deliverSignalTerminal}. Volatile: written before runIo returns,
-   * read after the carrier unbind.
+   * #deliverSignalTerminal} at a true outer boundary ({@link #main} or
+   * the packaged JarMain). Cleared at every runIo start so a pending
+   * cell can never leak across repeated embedded invocations.
+   * Volatile: written before runIo returns, read after the carrier
+   * unbind.
    */
   static volatile RuntimeExitControl.Request signalTerminalRequest;
 
@@ -349,7 +450,7 @@ public final class Main {
    */
   static int runIo(
       String jar, Info entryInfo, Info flushInfo, long fuel, int stackLimit, boolean checking,
-      boolean stats, Linker linker) {
+      boolean stats, Linker linker, ProgramArgv programArgv) {
     Scheduler s;
     try {
       s = new Scheduler(1);
@@ -363,6 +464,8 @@ public final class Main {
     s.attachProgram(linker);
     // Belch program-name metadata (default-hook "prog: " prefix source).
     s.programName = jarBase(jar);
+    // Captured argv retained for the whole run (null when uncaptured).
+    s.programArgv = programArgv;
     Fiber f;
     try {
       f = startBoundRoot(s, fuel, stackLimit, checking, entryInfo);

@@ -51,6 +51,16 @@ public final class Scheduler implements Waker {
   public volatile String programName;
 
   /**
+   * Captured program argv (Goal 0028 packaging): set once by {@link Main}
+   * at startup from the launcher argv (argv0 = program artifact path),
+   * retained through flush, finalizers, and teardown, never closed
+   * mid-run. Null when uncaptured (direct-constructed schedulers in
+   * checks, the unpackaged CLI path). Volatile: set-before-start
+   * publication plus cross-thread reads from FFI fill legs.
+   */
+  public volatile ProgramArgv programArgv;
+
+  /**
    * Process-owned exit request ({@link RuntimeExitControl}): published by
    * the requesting fiber's exit leg, replacing any earlier request
    * (overtake, never first-wins). Observable even when a child fiber

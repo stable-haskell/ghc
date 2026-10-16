@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Launcher-internal genuine-exec re-grant for {@code -Xrs} (Goal 0028 packaging).
+ *
+ * <p>Why exec, not spawn-and-wait: a supervised child changes the PID, turns a
+ * child signal death into an ordinary numeric exit, and leaves the original
+ * stock HotSpot parent owning INT/TERM — none of which preserves signal
+ * semantics. This helper therefore performs a genuine POSIX {@code execv} of
+ * the current JDK {@code java} binary via the public FFM API: the process
+ * image is replaced in place (same PID, stdio fds 0/1/2 preserved), so the
+ * OS-visible outcome — exit code or death by signal — is exactly the outcome
+ * of the {@code -Xrs} image. There is no parent left to forward signals, no
+ * wait, no timeout, and nothing to reap: the exec is one atomic syscall.
+ *
+ * <p>Only {@code -Xrs} motivates the exec. Native access comes from the jar
+ * manifest ({@code Enable-Native-Access: ALL-UNNAMED}, the assembler's job),
+ * which is already in force before {@code main} runs — no
+ * {@code --enable-native-access} flag appears anywhere in the exec argv, and
+ * the user command stays {@code java -jar}.
+ *
+ * <p>Call sequence (the integrator wires this order; this helper documents
+ * it): {@link #ensureGrants} FIRST, then {@link NativeAssets} binding, then
+ * {@code NativeBootstrap} selection, then unlink. Rationale: the pre-exec
+ * image is discarded, so anything created before the exec — extracted
+ * assets, process-lifetime pipes, selections — would leak or silently not
+ * exist in the final image. The exec'd image carries the marker property
+ * plus a real {@code -Xrs} flag, so it continues in process instead of
+ * execing again (exactly one exec per launch; no retry loop anywhere,
+ * including no hidden one on failure).
+ *
+ * <p>Marker protocol: MARKER IS NOT PROOF. When the system property {@code
+ * ghcjvm.reexec.xrs} is present (any value), this helper still verifies an
+ * ACTUAL {@code -Xrs} in the real VM input arguments ({@code
+ * RuntimeMXBean.getInputArguments}). Only marker PLUS {@code -Xrs} returns
+ * {@link #CONTINUE_IN_PROCESS} (after verifying native access; loud refusal
+ * when the manifest/VM grant is broken). A forged marker WITHOUT {@code
+ * -Xrs} falls through to the exec path and re-execs exactly once with argv
+ * {@code [javaBin, -Xrs, -Dghcjvm.reexec.xrs=true, -jar, selfJar, ...args]}
+ * (validating the jar/args first; invalid input refuses loudly). An unmarked
+ * image always execs once. Termination: the exec argv ALWAYS adds {@code
+ * -Xrs}, so the post-exec image observes {@code -Xrs} and continues; exec
+ * failure throws once with errno (no retry, no spawn fallback).
+ *
+ * <p>Environment is inherited unchanged ({@code execv}, same trust domain as
+ * the launcher itself). The old image's JVM shutdown hooks do NOT run across
+ * the exec (the VM is replaced, not shut down) — another reason the exec
+ * precedes all process-lifetime state. {@code System.out}/{@code System.err}
+ * are flushed before the exec so unflushed Java bytes (which live only in
+ * the discarded heap) are not lost.
+ *
+ * <p>Failure semantics: every refusal is a loud {@link IllegalStateException}
+ * carrying the exact argv (or the reason validation never reached argv), thrown
+ * from the still-alive pre-exec image. Exec failure (the syscall returned)
+ * throws once with the captured errno; there is no fallback to spawn (a
+ * spawn fallback would silently reintroduce the PID/signal hazard this
+ * helper exists to avoid).
+ *
+ * <p>Visibility: deliberately absent from {@link Loader#RTS_ALLOWLIST}
+ * (launcher-internal; guest bytecode must not reach it), pinned by {@code
+ * ReexecCheck}.
+ */
+public final class Reexec {
+  private Reexec() {}
+
+  /**
+   * Sentinel returned by {@link #ensureGrants} when this image is already the
+   * post-exec one (marker present, native access verified): the launcher
+   * continues in process. Any other outcome either never returns (exec) or
+   * throws.
+   */
+  public static final int CONTINUE_IN_PROCESS = Integer.MIN_VALUE + 1;
+
+  /** Marker property carried only by the post-exec image. */
+  static final String MARKER_PROPERTY = "ghcjvm.reexec.xrs";
+
+  /** Marker flag word placed in the exec argv. */
+  static final String MARKER_FLAG = "-Dghcjvm.reexec.xrs=true";
+
+  /**
+   * Frozen libc candidates, absolute paths only, tried in order — the same
+   * frozen list as {@link PosixSignalOps} (duplicated, not shared, so this
+   * facility links with no lane dependency; the lists must be kept in step
+   * by inspection). First entry is Darwin libSystem; the rest are glibc
+   * locations (Linux, predicted, unqualified). The first library providing
+   * {@code execv} wins.
+   */
+  static final String[] LIBRARY_CANDIDATES = {
+    "/usr/lib/libSystem.B.dylib",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+    "/usr/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+  };
+
+  private static final StructLayout CAPTURE_LAYOUT = Linker.Option.captureStateLayout();
+
+  private static final long ERRNO_OFF =
+      CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+
+  /**
+   * Ensures the {@code -Xrs} grant, by genuine exec when needed.
+   *
+   * @param selfJar the launcher jar to exec (integrator-plumbed); must be an
+   *     existing regular file, else loud refusal. Ignored ONLY when marker
+   *     PLUS a real {@code -Xrs} is observed (then native access is verified
+   *     and this returns); a forged marker without {@code -Xrs} validates
+   *     and execs like an unmarked image.
+   * @param args the original program arguments, forwarded verbatim (no
+   *     shell, no joining); must be non-null with no null elements (same
+   *     marker-plus-{@code -Xrs} exception as {@code selfJar})
+   * @return {@link #CONTINUE_IN_PROCESS} when marker PLUS a real {@code -Xrs}
+   *     is observed (native access verified); otherwise this method never
+   *     returns — the process image is replaced by {@code [javaBin, -Xrs,
+   *     -Dghcjvm.reexec.xrs=true, -jar, selfJar, ...args]}
+   * @throws NullPointerException when {@code selfJar} or {@code args} is null
+   *     (unless marker plus {@code -Xrs} short-circuits first)
+   * @throws IllegalStateException on every other refusal (marker plus {@code
+   *     -Xrs} but native access missing, forged/unmarked bad jar/argv,
+   *     unresolvable {@code java} binary, libc/execv linkage failure, exec
+   *     failure with errno) — always naming the exact argv once argv exists
+   */
+  public static int ensureGrants(Path selfJar, List<String> args) {
+    if (System.getProperty(MARKER_PROPERTY) != null && hasXrs()) {
+      if (!Reexec.class.getModule().isNativeAccessEnabled()) {
+        throw new IllegalStateException(
+            "REFUSED: Reexec marker "
+                + MARKER_PROPERTY
+                + " plus -Xrs is present but this module has no native access;"
+                + " the launcher jar manifest must carry"
+                + " 'Enable-Native-Access: ALL-UNNAMED' (manifest/VM broken)");
+      }
+      return CONTINUE_IN_PROCESS;
+    }
+    Objects.requireNonNull(selfJar, "REFUSED: Reexec selfJar must not be null");
+    Objects.requireNonNull(args, "REFUSED: Reexec args must not be null");
+    if (!Files.isRegularFile(selfJar)) {
+      throw new IllegalStateException(
+          "REFUSED: Reexec selfJar is not an existing regular file: " + selfJar);
+    }
+    for (String arg : args) {
+      if (arg == null) {
+        throw new IllegalStateException("REFUSED: Reexec args contains a null element");
+      }
+    }
+    String javaBin = javaBin();
+    List<String> argv = execArgv(javaBin, selfJar, args);
+    System.out.flush();
+    System.err.flush();
+    exec(argv);
+    throw new IllegalStateException(
+        "REFUSED: Reexec exec returned without replacing the image (unreachable): " + argv);
+  }
+
+  /**
+   * Whether the REAL current VM was launched with an actual {@code -Xrs}
+   * flag, read from {@code RuntimeMXBean.getInputArguments}. The marker
+   * property is NOT consulted here: marker != proof. Fail-closed (false)
+   * when the MXBean is unavailable. Package-private for the checks.
+   */
+  static boolean hasXrs() {
+    List<String> inputArgs;
+    try {
+      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+    } catch (RuntimeException e) {
+      return false;
+    }
+    if (inputArgs == null) {
+      return false;
+    }
+    for (String arg : inputArgs) {
+      if ("-Xrs".equals(arg)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The exact exec argv: {@code [javaBin, -Xrs, -Dghcjvm.reexec.xrs=true,
+   * -jar, selfJar, ...args]}. Package-private: the shape is pinned by {@code
+   * ReexecCheck}; production callers go through {@link #ensureGrants}.
+   */
+  static List<String> execArgv(String javaBin, Path selfJar, List<String> args) {
+    List<String> argv = new ArrayList<>(5 + args.size());
+    argv.add(javaBin);
+    argv.add("-Xrs");
+    argv.add(MARKER_FLAG);
+    argv.add("-jar");
+    argv.add(selfJar.toAbsolutePath().toString());
+    argv.addAll(args);
+    return Collections.unmodifiableList(argv);
+  }
+
+  /**
+   * The current JDK's {@code java} binary ({@code java.home/bin/java}).
+   * Must exist and be executable, else loud refusal. Package-private for
+   * the checks; production callers go through {@link #ensureGrants}.
+   */
+  static String javaBin() {
+    String home = System.getProperty("java.home", "");
+    Path javaBin = Path.of(home, "bin", "java");
+    if (home.isEmpty() || !Files.isRegularFile(javaBin) || !Files.isExecutable(javaBin)) {
+      throw new IllegalStateException(
+          "REFUSED: Reexec cannot resolve the current JDK java binary from java.home='"
+              + home
+              + "' (expected an executable at "
+              + javaBin
+              + ")");
+    }
+    return javaBin.toString();
+  }
+
+  /**
+   * Single genuine {@code execv(argv)} via public FFM. Never returns on
+   * success (the image is replaced). On failure throws once with errno and
+   * the exact argv — no retry, no spawn fallback. Argv C buffers live in one
+   * confined arena whose lifetime covers exactly the call (on success the
+   * process is replaced, so no cleanup runs or needs to).
+   */
+  @SuppressWarnings("restricted")
+  private static void exec(List<String> argv) {
+    Linker linker = Linker.nativeLinker();
+    MemorySegment execvAddr = null;
+    RuntimeException lastLookupFailure = null;
+    for (String candidate : LIBRARY_CANDIDATES) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (IllegalCallerException e) {
+        throw new IllegalStateException(
+            "REFUSED: Reexec libc link denied for "
+                + candidate
+                + " (this module has no native access; the launcher jar manifest"
+                + " must carry 'Enable-Native-Access: ALL-UNNAMED'): " + e,
+            e);
+      } catch (RuntimeException e) {
+        lastLookupFailure = e;
+        continue;
+      }
+      var found = lookup.find("execv");
+      if (found.isEmpty()) {
+        continue;
+      }
+      execvAddr = found.get();
+      break;
+    }
+    if (execvAddr == null) {
+      throw new IllegalStateException(
+          "REFUSED: Reexec found execv in no frozen libc candidate "
+              + List.of(LIBRARY_CANDIDATES)
+              + (lastLookupFailure == null ? "" : ": " + lastLookupFailure)
+              + "; argv=" + argv,
+          lastLookupFailure);
+    }
+    MethodHandle execv;
+    try {
+      execv =
+          linker.downcallHandle(
+              execvAddr,
+              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+              Linker.Option.captureCallState("errno"));
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "REFUSED: Reexec execv linkage failed: " + e + "; argv=" + argv, e);
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment path = cString(arena, argv.get(0));
+      MemorySegment vec = arena.allocate(ValueLayout.ADDRESS.byteSize() * (argv.size() + 1));
+      for (int i = 0; i < argv.size(); i++) {
+        vec.setAtIndex(ValueLayout.ADDRESS, i, cString(arena, argv.get(i)));
+      }
+      vec.setAtIndex(ValueLayout.ADDRESS, argv.size(), MemorySegment.NULL);
+      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc;
+      try {
+        rc = (int) execv.invokeExact(state, path, vec);
+      } catch (Throwable t) {
+        throw new IllegalStateException(
+            "REFUSED: Reexec execv call failed: " + t + "; argv=" + argv, t);
+      }
+      int errno = state.get(ValueLayout.JAVA_INT, ERRNO_OFF);
+      throw new IllegalStateException(
+          "REFUSED: Reexec execv returned rc=" + rc + " errno=" + errno + "; argv=" + argv);
+    }
+  }
+
+  /** Explicit UTF-8 NUL-terminated C string (no charset/terminator ambiguity). */
+  private static MemorySegment cString(Arena arena, String s) {
+    byte[] bytes = (s + "\0").getBytes(StandardCharsets.UTF_8);
+    return arena.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+  }
+}

@@ -146,11 +146,11 @@ public final class MainAttachCheck {
   private static void rootFirstUsage(boolean fdOk) {
     Info entry = yieldEntry();
     // Warmup outside the measured window.
-    Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker());
+    Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker(), null);
     for (long[] params : new long[][] {{0, 100}, {100, 0}}) {
       long before = fdCount();
       final int[] rc = new int[1];
-      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, params[0], (int) params[1], false, false, programLinker()));
+      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, params[0], (int) params[1], false, false, programLinker(), null));
       String tag = "fuel=" + params[0] + " limit=" + params[1];
       check("attach: invalid root (" + tag + ") returns usage", rc[0] == 2, "rc=" + rc[0] + " " + err.trim());
       check("attach: invalid root (" + tag + ") emits no host trace", !err.contains("\tat "), err.trim());
@@ -223,7 +223,7 @@ public final class MainAttachCheck {
     Info entry = yieldEntry();
     long before = fdCount();
     final int[] rc = new int[1];
-    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker()));
+    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker(), null));
     check("attach: success run returns 0", rc[0] == Abi.EXIT_OK, "rc=" + rc[0] + " " + err.trim());
     if (fdOk) {
       check("attach: success run leaves zero FD delta", fdCount() == before, "delta=" + (fdCount() - before));
@@ -332,7 +332,7 @@ public final class MainAttachCheck {
     // classpath-jar FDs, and initializes the management bean while FDs
     // are still free.
     Info warmEntry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-    Main.runIo("/tmp/x.jar", warmEntry, null, 100, 100, false, false, programLinker());
+    Main.runIo("/tmp/x.jar", warmEntry, null, 100, 100, false, false, programLinker(), null);
     fdCount();
     try {
       if (mode.equals("exhaust")) {
@@ -356,7 +356,7 @@ public final class MainAttachCheck {
       }
       long before = fdCount();
       Info entry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-      int rc = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker());
+      int rc = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker(), null);
       long after = fdCount();
       System.out.println("EXIT=" + rc + " FDDELTA=" + (before < 0 ? "nobase" : (after - before))
           + " EXHAUSTED=" + exhausted + " HOGS=" + hogs.size());

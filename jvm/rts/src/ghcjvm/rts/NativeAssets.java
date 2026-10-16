@@ -1,0 +1,985 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.stream.Stream;
+
+/**
+ * Launcher-internal packaged-native asset binder (Goal 0028 packaging).
+ *
+ * <p>Frozen asset contract (integrator-owned, implemented here, not
+ * redesigned): the launcher jar carries an index at {@code
+ * META-INF/ghcjvm/native.json} with schema {@code {"schema":1,"assets":
+ * [{"path":string,"sha256":string,"role":string}]}}; asset jar entries live
+ * at {@code native/<platform-key>/<filename>} where the platform key is
+ * exactly a {@code PosixTermOps.layoutName()} value ({@code darwin64},
+ * {@code linux-x86_64}, {@code linux-aarch64}); {@code sha256} is the
+ * lowercase hex of the exact asset bytes; roles used are {@code "signal"}
+ * (libposixsignal) and {@code "term"} if applicable.
+ *
+ * <p>{@link #bindPackagedAssets} reads the index, selects this platform's
+ * assets, extracts each to a fresh {@code O_EXCL} file under a fresh
+ * exclusive private temp dir, verifies bytes post-write, and {@link
+ * System#setProperty sets} each role's binding property (currently {@code
+ * signal} → {@code ghcjvm.posi.lib}) BEFORE the integrator's selection call
+ * reads it. It never loads a library itself — selection stays
+ * integrator-owned — and never touches repo, Nix store, or build-tree
+ * paths; all paths derive from the given jar plus {@code java.io.tmpdir}.
+ *
+ * <p>Fresh private dirs: every bind creates a NEW randomized dir ({@code
+ * ghcjvm-native-<pid>-<16 hex>} via atomic {@code mkdir} with {@code 0700}),
+ * never a predictable per-PID reuse. The parent ({@code java.io.tmpdir})
+ * must be an existing non-symlink directory, owner-writable, and writable
+ * by NOBODY else (group/other write refuses); the target must be absent
+ * (a preexisting symlink, directory, or file at the target refuses loudly,
+ * distinguishing each kind). POSIX perms are verified post-create ({@code
+ * 0700} dir, {@code 0600} files); anything else refuses. No
+ * {@code createDirectories} fallback, no reuse, no guessing.
+ *
+ * <p>Call sequence (the integrator wires this order): {@code Reexec}
+ * first, then this binder, then {@code NativeBootstrap} selection, then
+ * {@link #releasePackagedAssets} to UNLINK after the native bind succeeds.
+ * Never bind before the exec (the pre-exec image is discarded and anything
+ * it extracted would leak); never select before binding (selectors read the
+ * properties this sets); never unlink before the bind succeeds (the loader
+ * needs the bytes present at bind time).
+ *
+ * <p>Lifecycle versus the process-lifetime binding: the {@code Arena.global}
+ * native binding and the process-lifetime pipe are RETAINED for the life of
+ * the process. {@link #releasePackagedAssets} and the JVM-shutdown hook
+ * perform FILE REMOVAL ONLY — never an unload, never a close, never a
+ * dispose of a live binding. After the native bind succeeds, the product
+ * UNLINKS the extracted files plus the dir (via release); the loaded
+ * library stays usable through the global binding (proven by continued
+ * helper ops post-unlink on the qualified triple), and NOTHING remains to
+ * clean — signal death leaves ZERO residue and depends on NO shutdown hook.
+ * The shutdown hook covers only normal-exit cleanup of not-yet-unlinked
+ * dirs (tests, pre-selection failures); it is never on the product death
+ * path. There is no documented-residue waiver for product death paths.
+ *
+ * <p>Double-bind creates a SECOND fresh dir (no reuse): rebinding the same
+ * jar extracts again to a new private dir and re-sets the properties to the
+ * new bytes. Existing files are never clobbered within one extraction: a
+ * same-named file with different bytes refuses loudly instead of being
+ * overwritten (defense in depth; a fresh dir starts empty).
+ *
+ * <p>Failure semantics: every refusal is a loud {@link IllegalStateException}
+ * naming the index entry, asset path, or expectation violated (missing or
+ * corrupt index, unknown schema, unknown platform key, unknown role, no
+ * asset for the current layout, sha mismatch, empty asset, traversal-shaped
+ * path, ambiguous duplicate role, unsafe parent, preexisting target,
+ * clobber attempt, IO failure). Properties are set only after ALL selected
+ * assets are extracted and verified, so a failure never leaves a half-bound
+ * property set. A failure AFTER the fresh dir exists deletes the incomplete
+ * extraction immediately (catch/finally, best effort) before rethrowing —
+ * ordinary errors never leak temp dirs. Release accepts ONLY dirs actually
+ * returned by this binder in this JVM (owned-path registry); any other
+ * path — including the temp root itself or lexical {@code ..} escapes —
+ * refuses loudly.
+ *
+ * <p>Visibility: deliberately absent from {@link Loader#RTS_ALLOWLIST}
+ * (launcher-internal; guest bytecode must not reach it), pinned by {@code
+ * NativeAssetsCheck}.
+ */
+public final class NativeAssets {
+  private NativeAssets() {}
+
+  /** Index entry path inside the launcher jar (frozen). */
+  static final String INDEX_ENTRY = "META-INF/ghcjvm/native.json";
+
+  /** The only accepted index schema version (frozen). */
+  static final int INDEX_SCHEMA = 1;
+
+  /** Jar-entry prefix below which every asset must live. */
+  static final String ASSET_PREFIX = "native/";
+
+  /**
+   * Jar-entry prefix for asset bytes (Goal 0028 integration seam):
+   * {@code JarAsm} maps native-dir files under {@code NATIVE/}, so the
+   * stored entry for index path {@code native/<key>/<file>} is {@code
+   * NATIVE/native/<key>/<file>}.
+   */
+  static final String JAR_ASSET_PREFIX = "NATIVE/";
+
+  /** Frozen platform keys: exactly the {@code PosixTermOps.layoutName()} values. */
+  static final Set<String> PLATFORM_KEYS =
+      Set.of("darwin64", "linux-x86_64", "linux-aarch64");
+
+  /** Temp-dir name prefix; the full name appends PID plus 16 random hex. */
+  static final String DIR_STEM = "ghcjvm-native-";
+
+  /**
+   * Role → binding property. {@code signal} binds the disposition library;
+   * {@code term} has no {@code -D} seam (the term lane binds frozen libc
+   * providers by absolute path), so a {@code term} asset for the current
+   * platform refuses loudly rather than being silently dropped.
+   */
+  static final Map<String, String> ROLE_PROPERTY =
+      Map.of("signal", PosixSignalOps.LIB_PROPERTY);
+
+  /** Dirs with a shutdown hook already registered (dedupe; guarded by lock). */
+  private static final Object HOOK_LOCK = new Object();
+
+  private static final Set<Path> HOOKED = new HashSet<>();
+
+  /** Dirs actually returned by this binder in this JVM (owned-only release). */
+  private static final Object OWNED_LOCK = new Object();
+
+  private static final Set<Path> OWNED = new HashSet<>();
+
+  /**
+   * One index row: the jar entry, its pinned sha, and its binding role.
+   */
+  private static final class Asset {
+    final String path;
+    final String sha256;
+    final String role;
+
+    Asset(String path, String sha256, String role) {
+      this.path = path;
+      this.sha256 = sha256;
+      this.role = role;
+    }
+  }
+
+  /**
+   * Binds this platform's packaged native assets: extracts each selected
+   * asset to a fresh {@code O_EXCL} file under a FRESH exclusive private
+   * temp dir, verifies post-write bytes against the pinned sha, sets each
+   * role's binding property, registers JVM-shutdown file removal, and
+   * returns the owned dir. Every call creates a NEW randomized dir; no
+   * reuse across binds.
+   *
+   * @param jarPath the launcher jar carrying the index and assets
+   * @return the owned temp dir holding the extracted assets
+   * @throws NullPointerException when {@code jarPath} is null
+   * @throws IllegalStateException on every refusal (missing/corrupt index,
+   *     unknown schema, unknown platform key, unknown role, no asset for
+   *     the current layout, sha mismatch, empty asset, traversal path,
+   *     duplicate role, unsafe parent, preexisting target, clobber attempt,
+   *     IO failure). A failure after the fresh dir exists deletes the
+   *     incomplete extraction before rethrowing.
+   */
+  public static Path bindPackagedAssets(Path jarPath) {
+    Objects.requireNonNull(jarPath, "REFUSED: NativeAssets jarPath must not be null");
+    if (!Files.isRegularFile(jarPath)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets jar is not an existing regular file: " + jarPath);
+    }
+    String layout = PosixTermOps.layoutName();
+    List<Asset> selected;
+    Map<Asset, byte[]> staged = new HashMap<>();
+    try (JarFile jar = new JarFile(jarPath.toFile())) {
+      JarEntry indexEntry = jar.getJarEntry(INDEX_ENTRY);
+      if (indexEntry == null) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index missing: jar " + jarPath + " has no " + INDEX_ENTRY);
+      }
+      String indexJson = readUtf8(jar, indexEntry, INDEX_ENTRY);
+      List<Asset> assets = parseIndex(indexJson);
+      selected = selectLayout(assets, layout);
+      for (Asset asset : selected) {
+        // Integration seam: JarAsm stores native-dir files under NATIVE/
+        // while index paths stay native/<key>/<file>; the lookup joins both.
+        JarEntry entry = jar.getJarEntry(JAR_ASSET_PREFIX + asset.path);
+        if (entry == null) {
+          throw new IllegalStateException(
+              "REFUSED: NativeAssets jar " + jarPath + " lacks indexed asset " + asset.path);
+        }
+        byte[] bytes = readBytes(jar, entry, asset.path);
+        if (bytes.length == 0) {
+          throw new IllegalStateException(
+              "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
+        }
+        String actual = sha256Hex(bytes);
+        if (!actual.equals(asset.sha256)) {
+          throw new IllegalStateException(
+              "REFUSED: NativeAssets sha256 mismatch for "
+                  + asset.path
+                  + ": index pins "
+                  + asset.sha256
+                  + " but jar bytes hash to "
+                  + actual);
+        }
+        staged.put(asset, bytes);
+      }
+    } catch (IOException e) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
+    }
+    Path dir = createOwnedDir();
+    try {
+      Map<String, Path> bound = new HashMap<>();
+      for (Asset asset : selected) {
+        String fileName = fileNameOf(asset.path);
+        Path target = dir.resolve(fileName);
+        byte[] bytes = staged.get(asset);
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+          byte[] existing;
+          try {
+            existing = Files.readAllBytes(target);
+          } catch (IOException e) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets cannot re-read existing " + target + ": " + e, e);
+          }
+          if (!sha256Hex(existing).equals(asset.sha256)) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets refuses to clobber "
+                    + target
+                    + ": existing bytes do not match the pinned sha for "
+                    + asset.path);
+          }
+        } else {
+          writeFresh(target, bytes, asset.path);
+          byte[] reread;
+          try {
+            reread = Files.readAllBytes(target);
+          } catch (IOException e) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets cannot verify written " + target + ": " + e, e);
+          }
+          if (reread.length == 0 || !sha256Hex(reread).equals(asset.sha256)) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets post-write verification failed for " + target);
+          }
+        }
+        bound.put(asset.role, target);
+      }
+      for (Map.Entry<String, Path> e : bound.entrySet()) {
+        System.setProperty(
+            ROLE_PROPERTY.get(e.getKey()), e.getValue().toAbsolutePath().toString());
+      }
+      registerShutdownRemoval(dir);
+      return dir;
+    } catch (IllegalStateException e) {
+      deleteRecursively(dir);
+      throw e;
+    } catch (RuntimeException e) {
+      deleteRecursively(dir);
+      throw e;
+    }
+  }
+
+  /**
+   * Best-effort recursive FILE REMOVAL ONLY of an owned extraction dir:
+   * the product calls this to UNLINK after the native bind succeeds (the
+   * loaded library stays usable through the {@code Arena.global} binding;
+   * nothing remains to clean, so signal death leaves zero residue with no
+   * hook dependence), and tests call it for not-yet-unlinked dirs. It never
+   * unloads or closes a live binding. Deletion failures are swallowed (best
+   * effort). OWNED ONLY: the dir must have been returned by {@link
+   * #bindPackagedAssets} (or {@link #createExclusiveDir} in tests) in this
+   * JVM; any other path — including the temp root itself, unowned siblings,
+   * or lexical {@code ..} escapes — refuses loudly.
+   */
+  public static void releasePackagedAssets(Path dir) {
+    if (dir == null) {
+      return;
+    }
+    Path abs = dir.toAbsolutePath().normalize();
+    synchronized (OWNED_LOCK) {
+      if (!OWNED.contains(abs)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets releasePackagedAssets refuses a dir it never returned"
+                + " (not an owned extraction dir): "
+                + dir);
+      }
+    }
+    Path tmp = Path.of(System.getProperty("java.io.tmpdir", "")).toAbsolutePath().normalize();
+    if (abs.equals(tmp)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets releasePackagedAssets refuses the temp root itself: " + dir);
+    }
+    if (!abs.startsWith(tmp)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets releasePackagedAssets refuses a dir outside java.io.tmpdir: "
+              + dir);
+    }
+    deleteRecursively(dir);
+  }
+
+  /** Best-effort recursive delete; every failure is swallowed. */
+  private static void deleteRecursively(Path dir) {
+    List<Path> paths = new ArrayList<>();
+    try (Stream<Path> walk = Files.walk(dir)) {
+      walk.forEach(paths::add);
+    } catch (Exception e) {
+      return;
+    }
+    paths.sort(Comparator.reverseOrder());
+    for (Path path : paths) {
+      try {
+        Files.deleteIfExists(path);
+      } catch (Exception ignored) {
+        // Best effort: shutdown paths and test cleanup must never throw.
+      }
+    }
+  }
+
+  /**
+   * Validates the extraction parent: must be an existing non-symlink
+   * directory, owner-writable, and writable by NOBODY else (group/other
+   * write refuses). Package-private: the checks probe each refusal.
+   */
+  static void validateParent(Path parent) {
+    if (parent == null || parent.toString().isEmpty()) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets parent is null or empty (java.io.tmpdir unset?)");
+    }
+    if (Files.isSymbolicLink(parent)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets parent is a symlink (unsafe extraction parent): " + parent);
+    }
+    if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets parent is not an existing directory: " + parent);
+    }
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(parent);
+    } catch (UnsupportedOperationException | IOException | SecurityException e) {
+      return;
+    }
+    if (!perms.contains(PosixFilePermission.OWNER_WRITE)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets parent is not owner-writable: " + parent + " " + perms);
+    }
+    if (perms.contains(PosixFilePermission.GROUP_WRITE)
+        || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets parent is writable by non-owner"
+              + " (group/other write refuses): "
+              + parent
+              + " "
+              + perms);
+    }
+  }
+
+  /**
+   * Atomically creates EXACTLY {@code target} as a fresh private dir
+   * ({@code 0700}), refusing loudly when the parent is unsafe or the target
+   * preexists as a symlink, directory, or file (each kind distinguished).
+   * Package-private: production uses {@link #createOwnedDir} for randomized
+   * names; the checks call this directly for the preexistence probes. On
+   * success the dir is recorded as owned (releasable).
+   */
+  static Path createExclusiveDir(Path target) {
+    Objects.requireNonNull(target, "REFUSED: NativeAssets target must not be null");
+    Path parent = target.toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets target has no parent: " + target);
+    }
+    validateParent(parent);
+    if (Files.isSymbolicLink(target)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets target is a preexisting symlink: " + target);
+    }
+    if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+      if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets target is a preexisting directory: " + target);
+      }
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets target is a preexisting file: " + target);
+    }
+    try {
+      try {
+        Files.createDirectory(
+            target,
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+      } catch (UnsupportedOperationException e) {
+        Files.createDirectory(target);
+        try {
+          Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException | IOException | SecurityException ignored) {
+          // Best effort on non-POSIX filesystems; verified below where supported.
+        }
+      }
+    } catch (FileAlreadyExistsException e) {
+      if (Files.isSymbolicLink(target)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets raced a preexisting symlink: " + target, e);
+      }
+      if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets raced a preexisting directory: " + target, e);
+      }
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets raced a preexisting file: " + target, e);
+    } catch (IOException e) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets cannot create owned dir " + target + ": " + e, e);
+    }
+    try {
+      if (Files.isSymbolicLink(target)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets created dir is a symlink (refusing): " + target);
+      }
+      assertOwnerOnlyDir(target);
+    } catch (IllegalStateException e) {
+      // Post-create validation failed AFTER mkdir: remove the fresh dir
+      // so a refused creation never leaks (it was never registered owned).
+      try {
+        Files.deleteIfExists(target);
+      } catch (IOException | SecurityException ignored) {
+        // The refusal stands; report the validation failure, not cleanup.
+      }
+      throw e;
+    }
+    synchronized (OWNED_LOCK) {
+      OWNED.add(target.toAbsolutePath().normalize());
+    }
+    return target;
+  }
+
+  /** Creates a FRESH randomized private dir ({@code 0700}), never reused. */
+  private static Path createOwnedDir() {
+    Path parent = Path.of(System.getProperty("java.io.tmpdir", ""));
+    validateParent(parent);
+    SecureRandom random = new SecureRandom();
+    long pid = ProcessHandle.current().pid();
+    for (int attempt = 0; attempt < 10; attempt++) {
+      byte[] nonce = new byte[8];
+      random.nextBytes(nonce);
+      StringBuilder hex = new StringBuilder(16);
+      for (byte b : nonce) {
+        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+        hex.append(Character.forDigit(b & 0xF, 16));
+      }
+      Path target = parent.resolve(DIR_STEM + pid + "-" + hex);
+      try {
+        return createExclusiveDir(target);
+      } catch (IllegalStateException e) {
+        String msg = e.getMessage();
+        if (msg != null && msg.contains("preexisting")) {
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: NativeAssets could not create a fresh private dir after 10 attempts under "
+            + parent);
+  }
+
+  /** Writes a fresh file (O_EXCL), best-effort 0600 where POSIX is supported. */
+  private static void writeFresh(Path target, byte[] bytes, String assetPath) {
+    try {
+      try {
+        Files.createFile(
+            target,
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+      } catch (UnsupportedOperationException e) {
+        Files.createFile(target);
+      }
+      Files.write(target, bytes, java.nio.file.StandardOpenOption.WRITE);
+      try {
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-------"));
+      } catch (UnsupportedOperationException | IOException | SecurityException ignored) {
+        // Best effort on non-POSIX filesystems.
+      }
+    } catch (FileAlreadyExistsException e) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets raced an existing file for " + assetPath + ": " + target, e);
+    } catch (IOException e) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets cannot write " + target + " for " + assetPath + ": " + e, e);
+    }
+    assertOwnerOnly(target);
+  }
+
+  /** Refuses loudly unless the fresh dir is exactly 0700 (where POSIX applies). */
+  private static void assertOwnerOnlyDir(Path target) {
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(target);
+    } catch (UnsupportedOperationException | IOException | SecurityException e) {
+      return;
+    }
+    Set<PosixFilePermission> want =
+        Set.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE);
+    if (!perms.equals(want)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets fresh dir is not 0700: " + target + " " + perms);
+    }
+  }
+
+  /** Warns loudly (refuses) when POSIX perms could not be confined. */
+  private static void assertOwnerOnly(Path target) {
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(target);
+    } catch (UnsupportedOperationException | IOException | SecurityException e) {
+      return;
+    }
+    if (perms.contains(PosixFilePermission.GROUP_READ)
+        || perms.contains(PosixFilePermission.GROUP_WRITE)
+        || perms.contains(PosixFilePermission.GROUP_EXECUTE)
+        || perms.contains(PosixFilePermission.OTHERS_READ)
+        || perms.contains(PosixFilePermission.OTHERS_WRITE)
+        || perms.contains(PosixFilePermission.OTHERS_EXECUTE)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets extracted file is not owner-only: " + target + " " + perms);
+    }
+  }
+
+  /**
+   * Registers JVM-shutdown FILE REMOVAL ONLY for {@code dir} (deduped).
+   * Covers normal-exit cleanup of not-yet-unlinked dirs only; the product
+   * unlinks explicitly after the bind, so product death paths never depend
+   * on this hook.
+   */
+  private static void registerShutdownRemoval(Path dir) {
+    synchronized (HOOK_LOCK) {
+      if (!HOOKED.add(dir.toAbsolutePath().normalize())) {
+        return;
+      }
+    }
+    Thread hook =
+        new Thread(
+            () -> deleteRecursively(dir), "ghcjvm-native-assets-cleanup-" + dir.getFileName());
+    hook.setDaemon(true);
+    try {
+      Runtime.getRuntime().addShutdownHook(hook);
+    } catch (IllegalStateException | SecurityException ignored) {
+      // JVM already shutting down: best-effort only; the product path unlinks
+      // explicitly and never relies on this hook.
+    }
+  }
+
+  /** Selects and validates this layout's assets (refuses loudly). */
+  private static List<Asset> selectLayout(List<Asset> assets, String layout) {
+    List<Asset> selected = new ArrayList<>();
+    Set<String> seenKeys = new HashSet<>();
+    for (Asset asset : assets) {
+      String key = platformKeyOf(asset.path);
+      seenKeys.add(key);
+      if (key.equals(layout)) {
+        selected.add(asset);
+      }
+    }
+    if (selected.isEmpty()) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets index has no asset for current layout '"
+              + layout
+              + "' (indexed platform keys: "
+              + seenKeys
+              + ")");
+    }
+    Set<String> roles = new HashSet<>();
+    for (Asset asset : selected) {
+      if (!roles.add(asset.role)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index names role '"
+                + asset.role
+                + "' twice for layout '"
+                + layout
+                + "' (ambiguous bind)");
+      }
+      if (!ROLE_PROPERTY.containsKey(asset.role)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets role '"
+                + asset.role
+                + "' for layout '"
+                + layout
+                + "' has no binding property seam (known roles: "
+                + ROLE_PROPERTY.keySet()
+                + "); 'term' binds frozen libc providers by absolute path, nothing to extract");
+      }
+    }
+    return selected;
+  }
+
+  /** Validates {@code native/<key>/<file>} and returns the platform key. */
+  private static String platformKeyOf(String path) {
+    String rest = stripPrefix(path);
+    int slash = rest.indexOf('/');
+    if (slash < 0) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets asset path must be native/<platform-key>/<filename>: " + path);
+    }
+    String key = rest.substring(0, slash);
+    String file = rest.substring(slash + 1);
+    if (!PLATFORM_KEYS.contains(key)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets asset path has unknown platform key '"
+              + key
+              + "' (frozen keys: "
+              + PLATFORM_KEYS
+              + "): "
+              + path);
+    }
+    validateFileName(file, path);
+    return key;
+  }
+
+  /** Returns the validated filename segment of an asset path. */
+  private static String fileNameOf(String path) {
+    String rest = stripPrefix(path);
+    return rest.substring(rest.indexOf('/') + 1);
+  }
+
+  private static String stripPrefix(String path) {
+    if (!path.startsWith(ASSET_PREFIX)) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets asset path must start with " + ASSET_PREFIX + ": " + path);
+    }
+    return path.substring(ASSET_PREFIX.length());
+  }
+
+  /** Rejects traversal-shaped or surprising filenames (no slashes, no dots-dot). */
+  private static void validateFileName(String file, String path) {
+    if (file.isEmpty()
+        || !file.matches("[A-Za-z0-9._-]+")
+        || file.equals(".")
+        || file.equals("..")
+        || file.contains("..")) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets asset filename is not a plain safe name: " + path);
+    }
+  }
+
+  /** Lowercase hex SHA-256 of {@code bytes}. */
+  static String sha256Hex(byte[] bytes) {
+    MessageDigest digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("REFUSED: NativeAssets SHA-256 unavailable: " + e, e);
+    }
+    byte[] hash = digest.digest(bytes);
+    StringBuilder hex = new StringBuilder(hash.length * 2);
+    for (byte b : hash) {
+      hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+      hex.append(Character.forDigit(b & 0xF, 16));
+    }
+    return hex.toString();
+  }
+
+  private static String readUtf8(JarFile jar, JarEntry entry, String what) throws IOException {
+    return new String(readBytes(jar, entry, what), StandardCharsets.UTF_8);
+  }
+
+  private static byte[] readBytes(JarFile jar, JarEntry entry, String what) throws IOException {
+    try (InputStream in = jar.getInputStream(entry)) {
+      if (in == null) {
+        throw new IOException("no stream for " + what);
+      }
+      return in.readAllBytes();
+    }
+  }
+
+  /**
+   * Strict frozen-schema index parser: exactly {@code
+   * {"schema":1,"assets":[{"path","sha256","role"}]}}. Unknown keys,
+   * duplicate keys, wrong types, malformed JSON, and non-lowercase-hex shas
+   * all refuse loudly — the index is a pinned contract, not free-form data.
+   */
+  static List<Asset> parseIndex(String json) {
+    Parser parser = new Parser(json);
+    Map<String, Object> top = parser.parseObject("index");
+    parser.expectEnd();
+    requireKeys(top.keySet(), Set.of("schema", "assets"), "index");
+    Object schema = top.get("schema");
+    if (!(schema instanceof Long)
+        || ((Long) schema).intValue() != INDEX_SCHEMA) {
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets index has unknown schema (frozen schema is "
+              + INDEX_SCHEMA
+              + "): "
+              + schema);
+    }
+    Object assets = top.get("assets");
+    if (!(assets instanceof List)) {
+      throw new IllegalStateException("REFUSED: NativeAssets index 'assets' is not an array");
+    }
+    List<Asset> out = new ArrayList<>();
+    for (Object item : (List<?>) assets) {
+      if (!(item instanceof Map)) {
+        throw new IllegalStateException("REFUSED: NativeAssets index asset is not an object");
+      }
+      @SuppressWarnings("unchecked")
+      Map<String, Object> row = (Map<String, Object>) item;
+      requireKeys(row.keySet(), Set.of("path", "sha256", "role"), "asset");
+      Object path = row.get("path");
+      Object sha = row.get("sha256");
+      Object role = row.get("role");
+      if (!(path instanceof String) || !(sha instanceof String) || !(role instanceof String)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index asset fields must all be strings: " + row);
+      }
+      if (!((String) sha).matches("[0-9a-f]{64}")) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index sha256 is not 64 lowercase hex for "
+                + path
+                + ": "
+                + sha);
+      }
+      if (((String) role).isEmpty()) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index role is empty for " + path);
+      }
+      out.add(new Asset((String) path, (String) sha, (String) role));
+    }
+    return out;
+  }
+
+  private static void requireKeys(Set<String> actual, Set<String> expected, String what) {
+    for (String key : actual) {
+      if (!expected.contains(key)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index " + what + " has unknown key '" + key + "'");
+      }
+    }
+    for (String key : expected) {
+      if (!actual.contains(key)) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index " + what + " is missing key '" + key + "'");
+      }
+    }
+  }
+
+  /** Minimal strict JSON reader for the frozen index shapes only. */
+  private static final class Parser {
+    private final String text;
+    private int pos;
+
+    Parser(String text) {
+      this.text = text;
+    }
+
+    void expectEnd() {
+      skipWs();
+      if (pos != text.length()) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index has trailing bytes at offset " + pos);
+      }
+    }
+
+    Map<String, Object> parseObject(String what) {
+      skipWs();
+      expect('{', what);
+      Map<String, Object> map = new HashMap<>();
+      skipWs();
+      if (peek() == '}') {
+        pos++;
+        return map;
+      }
+      while (true) {
+        skipWs();
+        String key = parseString();
+        if (!map.containsKey(key)) {
+          skipWs();
+          expect(':', what);
+          map.put(key, parseValue());
+        } else {
+          throw new IllegalStateException(
+              "REFUSED: NativeAssets index " + what + " repeats key '" + key + "'");
+        }
+        skipWs();
+        char c = peek();
+        if (c == ',') {
+          pos++;
+          continue;
+        }
+        if (c == '}') {
+          pos++;
+          return map;
+        }
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in " + what + ")");
+      }
+    }
+
+    private Object parseValue() {
+      skipWs();
+      char c = peek();
+      if (c == '"') {
+        return parseString();
+      }
+      if (c == '{') {
+        return parseObject("value");
+      }
+      if (c == '[') {
+        return parseArray();
+      }
+      if (c == '-' || (c >= '0' && c <= '9')) {
+        return parseNumber();
+      }
+      throw new IllegalStateException(
+          "REFUSED: NativeAssets index corrupt at offset " + pos + " (bad value)");
+    }
+
+    private List<Object> parseArray() {
+      expect('[', "array");
+      List<Object> list = new ArrayList<>();
+      skipWs();
+      if (peek() == ']') {
+        pos++;
+        return list;
+      }
+      while (true) {
+        list.add(parseValue());
+        skipWs();
+        char c = peek();
+        if (c == ',') {
+          pos++;
+          continue;
+        }
+        if (c == ']') {
+          pos++;
+          return list;
+        }
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in array)");
+      }
+    }
+
+    private Long parseNumber() {
+      int start = pos;
+      if (peek() == '-') {
+        pos++;
+      }
+      while (pos < text.length()
+          && text.charAt(pos) >= '0'
+          && text.charAt(pos) <= '9') {
+        pos++;
+      }
+      if (pos < text.length()
+          && (text.charAt(pos) == '.' || text.charAt(pos) == 'e' || text.charAt(pos) == 'E')) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index number is not an integer at offset " + start);
+      }
+      if (start == pos || (start + 1 == pos && text.charAt(start) == '-')) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index corrupt at offset " + start + " (bad number)");
+      }
+      try {
+        return Long.parseLong(text.substring(start, pos));
+      } catch (NumberFormatException e) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index number out of range at offset " + start, e);
+      }
+    }
+
+    private String parseString() {
+      expect('"', "string");
+      StringBuilder out = new StringBuilder();
+      while (true) {
+        if (pos >= text.length()) {
+          throw new IllegalStateException("REFUSED: NativeAssets index has unterminated string");
+        }
+        char c = text.charAt(pos++);
+        if (c == '"') {
+          return out.toString();
+        }
+        if (c != '\\') {
+          if (c < 0x20) {
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets index has raw control char in string");
+          }
+          out.append(c);
+          continue;
+        }
+        if (pos >= text.length()) {
+          throw new IllegalStateException("REFUSED: NativeAssets index has dangling escape");
+        }
+        char e = text.charAt(pos++);
+        switch (e) {
+          case '"':
+            out.append('"');
+            break;
+          case '\\':
+            out.append('\\');
+            break;
+          case '/':
+            out.append('/');
+            break;
+          case 'b':
+            out.append('\b');
+            break;
+          case 'f':
+            out.append('\f');
+            break;
+          case 'n':
+            out.append('\n');
+            break;
+          case 'r':
+            out.append('\r');
+            break;
+          case 't':
+            out.append('\t');
+            break;
+          case 'u':
+            if (pos + 4 > text.length()) {
+              throw new IllegalStateException(
+                  "REFUSED: NativeAssets index has short \\u escape");
+            }
+            try {
+              out.append((char) Integer.parseInt(text.substring(pos, pos + 4), 16));
+            } catch (NumberFormatException ex) {
+              throw new IllegalStateException(
+                  "REFUSED: NativeAssets index has bad \\u escape", ex);
+            }
+            pos += 4;
+            break;
+          default:
+            throw new IllegalStateException(
+                "REFUSED: NativeAssets index has bad escape \\" + e);
+        }
+      }
+    }
+
+    private void skipWs() {
+      while (pos < text.length()) {
+        char c = text.charAt(pos);
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+          pos++;
+        } else {
+          return;
+        }
+      }
+    }
+
+    private char peek() {
+      if (pos >= text.length()) {
+        throw new IllegalStateException("REFUSED: NativeAssets index ends unexpectedly");
+      }
+      return text.charAt(pos);
+    }
+
+    private void expect(char want, String what) {
+      skipWs();
+      if (pos >= text.length() || text.charAt(pos) != want) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in " + what + ")");
+      }
+      pos++;
+    }
+  }
+}

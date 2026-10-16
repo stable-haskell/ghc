@@ -304,6 +304,39 @@ public final class Linker {
     return entry;
   }
 
+  /**
+   * Find the binding with the EXACT recorded root identity declared in
+   * the given manifest module (Goal 0028 packaging): unit, module,
+   * name, and ns must match, neither side may carry {@code ord}, and
+   * the binding's declaring manifest module must equal {@code
+   * declaringModule}. No numbered-inference, no refs scanning: the
+   * recorded identity pair IS the proof. Null when absent.
+   */
+  private Binding findRoot(Map<String, Object> rootId, String declaringModule)
+      throws Json.Refused {
+    for (Map.Entry<String, Binding> e : bindings.entrySet()) {
+      if (!e.getValue().module().equals(declaringModule)) {
+        continue;
+      }
+      Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
+      if (id.containsKey("ord") || rootId.containsKey("ord")) {
+        continue;
+      }
+      if (strEq(id.get("entity"), rootId.get("entity"))
+          && strEq(id.get("unit"), rootId.get("unit"))
+          && strEq(id.get("module"), rootId.get("module"))
+          && strEq(id.get("name"), rootId.get("name"))
+          && strEq(id.get("ns"), rootId.get("ns"))) {
+        return e.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static boolean strEq(Object a, Object b) {
+    return a != null && a.equals(b);
+  }
+
   /** True when the jar metadata exports binding {@code module.name} (no ord). */
   public boolean hasBinding(String module, String name) throws Json.Refused {
     try {
@@ -392,6 +425,60 @@ public final class Linker {
     Code code2 = instances.get(second.module());
     if (code2 == null) {
       throw new Refused("entry " + module2 + "." + name2 + " module not instantiated");
+    }
+    return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
+  }
+
+  /**
+   * Link the program whose entry is the recorded root identity declared
+   * in the given manifest module (Goal 0028 packaging), with UNION
+   * reachability over the optional compiled flush root in a single
+   * pass, and return both Infos (the second is null when its binding
+   * is absent). The root is GHC's exact main identity (e.g. {@code
+   * :Main.main}, no ord) resolved by {@link #findRoot} — never
+   * numbered-inference, never refs scanning. Planning and
+   * instantiation use the resolved binding's declaring module. The
+   * root must be a non-refused function of formal arity 1 with no
+   * physical args and one lifted result (the actual GHC runMainIO
+   * wrapper shape); the existing wrapper is reused, never rewrapped.
+   */
+  public Info[] linkRoot(
+      Map<String, Object> rootId, String declaringModule,
+      int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding entry = findRoot(rootId, declaringModule);
+    if (entry == null) {
+      throw new Refused(
+          "no exported root binding " + pretty(rootId) + " declared in " + declaringModule);
+    }
+    Binding second = findEntry("GHC.Internal.TopHandler", "flushStdHandles");
+    String entryKey = key(entry.entry().get("id"));
+    reach(entryKey);
+    Map<String, Object> id = Json.obj(entry.entry().get("id"), "id");
+    String rm = String.valueOf(id.get("module"));
+    String rn = String.valueOf(id.get("name"));
+    checkEntryShape(entry, rm, rn, arity, argReps, resultReps);
+    if (second != null) {
+      checkEntryShape(second, "GHC.Internal.TopHandler", "flushStdHandles", 1,
+          List.of(), List.of("lifted"));
+      reach(key(second.entry().get("id")));
+    }
+    Map<String, Object> e = entry.entry();
+    if (second != null) {
+      planStarts(java.util.List.of(entry.module(), second.module()));
+    } else {
+      plan(entry.module());
+    }
+    Code entryCode = instance(entry.module());
+    fillCafs();
+    checkFormalArity();
+    Info first = entryCode.info(Json.num(e.get("label"), "label"));
+    if (second == null) {
+      return new Info[] {first, null};
+    }
+    Code code2 = instances.get(second.module());
+    if (code2 == null) {
+      throw new Refused("flushStdHandles module not instantiated");
     }
     return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
   }

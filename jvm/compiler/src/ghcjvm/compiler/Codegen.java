@@ -6501,7 +6501,7 @@ final class Codegen {
         refs.add(parse(r));
       }
       b.put("refs", refs);
-      Admission.Top top = admission.top(v.id());
+      Admission.Top top = admission.topIn(doc, v.id());
       if (v.refusal() != null) {
         b.put("kind", "refused");
         b.put("refusal", v.refusal());
