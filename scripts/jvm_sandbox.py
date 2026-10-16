@@ -148,13 +148,28 @@ def native_inputs(executable: Path) -> list[Path]:
     return [executable.resolve(), *sorted({Path(lib).parent for lib in libs if lib.startswith("/nix/store/")})]
 
 
+#: Names `env_extra` may set. HOME is the established need (the pinned
+#: JDK 25 crashes with HOME unset; qualified packaged runs pin an owned
+#: HOME). Extend only with a named, reviewed need: the sandbox env is a
+#: fixed boundary, not a passthrough.
+ENV_EXTRA_ALLOWLIST = frozenset({"HOME"})
+
+
 def launch(argv: list[str], *, readable: list[Path], timeout: float, cpu_seconds: int, jdk: Path | None,
            sandbox: bool = True, cap: int = OUTPUT_CAP, omit: frozenset[str] = frozenset(),
-           extra: tuple[str, ...] = (), started=None) -> Record:
+           extra: tuple[str, ...] = (), started=None,
+           env_extra: dict[str, str] | None = None) -> Record:
     """Run `argv` (`argv[0]` an executable; `{work}` replaced) and return its record.
 
     `started(proc, work)`, when given, is called once the process exists.
+    `env_extra`, when given, adds allowlisted entries (`HOME` only) to the
+    child env: merged over the fixed sandbox env, or over the inherited env
+    when `sandbox` is False. Anything outside the allowlist refuses loudly.
     """
+    if env_extra:
+        unknown = set(env_extra) - ENV_EXTRA_ALLOWLIST
+        if unknown:
+            raise ValueError(f"jvm_sandbox: env_extra allows only {sorted(ENV_EXTRA_ALLOWLIST)}; got {sorted(unknown)}")
     run = Path(tempfile.mkdtemp(prefix="ghc-jvm-run-")).resolve()
     work = run / "work"
     work.mkdir()
@@ -167,7 +182,9 @@ def launch(argv: list[str], *, readable: list[Path], timeout: float, cpu_seconds
             sb.write_text(profile(work, executable, [Path(p).resolve() for p in readable], jdk, omit, extra),
                           encoding="utf-8")
             args = [SANDBOX_EXEC, "-f", str(sb), *args]
-            env = {**ENVIRONMENT, "TMPDIR": str(work)}
+            env = {**ENVIRONMENT, "TMPDIR": str(work), **dict(env_extra or {})}
+        elif env_extra:
+            env = {**os.environ, **env_extra}
 
         def limits() -> None:
             resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
