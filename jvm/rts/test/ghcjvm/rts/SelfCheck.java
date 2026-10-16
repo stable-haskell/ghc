@@ -209,6 +209,11 @@ public final class SelfCheck {
     String loader = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Loader")));
     check("loader: Loader outside the runtime allowlist is rejected",
         loader != null && loader.contains("ghcjvm/rts/Loader"), String.valueOf(loader));
+    String delay = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Delay")));
+    check("loader: Delay is on the runtime allowlist", delay == null, String.valueOf(delay));
+    String timerService = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.TimerService")));
+    check("loader: TimerService outside the runtime allowlist is rejected",
+        timerService != null && timerService.contains("ghcjvm/rts/TimerService"), String.valueOf(timerService));
     boolean framesOk = true;
     StringBuilder bad = new StringBuilder();
     for (String cn : new String[] {

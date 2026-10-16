@@ -257,6 +257,12 @@ public final class DelayEmitCheck {
             throw new IllegalStateException(failure);
           }
         });
+    String internalName = Codegen.classNameOf("delay-test", module);
+    try {
+      ghcjvm.rts.Loader.check(internalName, internalName, bytes);
+    } catch (ghcjvm.rts.Loader.Rejected e) {
+      throw new AssertionError("delay handler failed production loader confinement: " + e.getMessage());
+    }
     ProbeLoader loader = new ProbeLoader();
     Class<?> generated = loader.define(bytes);
     var errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
