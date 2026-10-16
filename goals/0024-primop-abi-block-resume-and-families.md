@@ -5420,8 +5420,10 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    PAP descriptors are per-value, so per-Info images would leak).
    PAP-vs-bare-FUN needs no distinction here: canonical image +
    generic entry + unpack refusal are lane-independent, so
-   `Pap.ofFunction` wrappers and real PAPs observe identically;
-   VOID-aware lane semantics is an explicit later concern.
+   `Pap.ofFunction` wrappers and real PAPs observe identically
+   (ofFunction-as-25 explicitly TARGET-DEFINED; native bare-FUN
+   equivalence unclaimed); VOID-aware lane semantics is an
+   explicit later concern.
 3. nativeType: THUNK shape rule (15 baseline; 16-20 on exact
    1_0/0_1/2_0/1_1/0_2 match, else 15); PAP always 25.
 4. Layout (unpack): capture reps are ERASED to LIFTED/INT at
@@ -5434,15 +5436,26 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    Weak, HsException, ThreadId, ApStack, RaiseClosure, null) fails
    the WHOLE observation with a named refusal (slot + class).
    Guest-pointer-ness is fail-closed positive; exact-rep threading
-   is an explicit later slice. words[] copied as-is (NO
-   narrow-packing claim; corpus uses full-word captures only;
-   narrow differential OWED). Offsets payload-relative refs-first
+   is an explicit later slice. Scalar packing is REAL (pinned
+   `TyCon:1866-1888`, `Bind:430-431`, `Layout:484-496`), so
+   words[]-as-raw64 requires PROOF: compiler-recorded per-site bit
+   (every captured WORD lane full machine-word width) via NEW
+   `Info.thunkBlock(..., captureWordsFullWidth)` (integrator;
+   default false everywhere else); gate admits word lanes ONLY IF
+   (words.length==0) OR (proof true AND captured lengths == Info
+   counts), else named REFUSE (unproven/narrow/drift). Zero-word
+   refs-only is the runtime-only honest interim (no proof mechanism
+   needed); words[] copied as-is with NO narrow-packing claim
+   (real packing a later slice). Offsets payload-relative refs-first
    (constructor precedent, not source order): ref slot k -> 8k,
-   word slot j -> 8*ptrs+8j. Data array = [ordinal, 0-reserved,
-   ...nonptrs] (THUNK TWO header words: pinned `StgThunkHeader` =
+   word slot j -> 8*ptrs+8j; data index = 16+off. THUNK data
+   array = [ordinal@0, 0-reserved@8, ptrs×8 ZERO bytes,
+   ...nonptrs] (TWO header words: pinned `StgThunkHeader` =
    `StgHeader` + smp, `Closures.h:77-85`; reserved @8 explicitly 0,
-   no smp counterpart); numeric payload at byte 16+8*ptrs in native
-   image terms; TOTAL identity 2+ptrs+nptrs words asserted.
+   no smp counterpart); numeric base 16+8*ptrs; TOTAL
+   8*(2+ptrs+nptrs) bytes asserted. Ptr-slot zeros are explicitly
+   NON-ADDRESSES (target-defined padding, never interpreted);
+   actual GC refs live ONLY in the returned copied HsArray.
    Constructor single-header path untouched. PAP unpack stays
    REFUSED named (fun is a descriptor, not a closure; native
    includes the fun pointer, so no honest mapping exists). Header
@@ -5450,17 +5463,27 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
 5. HeapInfo: REUSED record; `constrTag` = -1 documents n/a for
    non-constructors (image tag slot stays 0). Origin (integrator):
    per-value final `caf` flag on Thunk (default false = dynamic),
-   set only via a package-private overload used solely at
-   `Linker.cafCell` (the single static site; BcoOps/MutVar/codegen
-   dynamics unchanged); per-Info metadata always describes the
-   dynamic interpretation, and CAF values refuse BEFORE consulting
-   it. Empty env is not a discriminator. Attach (integrator):
-   THUNK counts live in VALUES, not Info, so link-time attach is
-   impossible: LAZY attach on first observation under a dedicated
-   lock — validate (kind THUNK + non-null code), capture env ONCE,
-   classify (§4), allocate image, attach; EVERY observation
-   revalidates captured lengths against the attached counts and
-   REFUSES on drift. Attach races resolve via lock + recheck
+   set only via NEW public `Thunk.cafThunk(Info[, long[],
+   Object[]])` trusted factory (integrator), used at BOTH Codegen
+   CAF emission sites (inline + `fillCafsShard`, which allocate
+   first and win `putIfAbsent`) and at `Linker.cafCell`;
+   BcoOps/MutVar/codegen dynamics keep plain constructors.
+   Per-Info metadata always describes the dynamic interpretation,
+   and CAF values refuse BEFORE consulting it. Empty env is not a
+   discriminator.
+   Attach (integrator): THUNK counts live in VALUES, not Info, so
+   link-time attach is impossible: LAZY attach on first observation
+   under a dedicated lock — validate FIRST (kind THUNK, non-null
+   code, canonical self-lookup `info.code.info(info.label)==info`,
+   trusted-Code mark, snapshot lengths == Info counts, width proof,
+   classification), THEN allocate image + attach, so a first
+   malformed value cannot choose a shape; EVERY later observation
+   revalidates identically and REFUSES on drift. Trust: minimal
+   additive package-private `Code.markTrusted()`, called by
+   `Linker.instance` immediately after reflective construction; no
+   new global registry, no class-name trust. Hand-built runtime
+   Codes stay unmarked (their thunks refuse observation,
+   fail-closed). Attach races resolve via lock + recheck
    (attach-once; never replaced). Only an Info that completed the
    attach-once discipline backs an image (repeats reuse; per-value
    descriptors never attach); images/HeapInfo hold addrs+ints only
@@ -5483,22 +5506,31 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    `Primops.Spec` change.
 8. Ownership: writer owns NEW `ThunkPapLayout.java` (pure layout facts:
    `isGuestPointer` classifier, counts, refs-first offsets, header
-   words, native-type, tag-slot; no RTS state, no forcing) + NEW
+   words, `dataSizeBytes`/`numericBase`, `widthGateSatisfied`,
+   native-type, tag-slot; no RTS state, no forcing) + NEW
    `WhereFromThunkPapCheck.java` + `UnpackThunkPapCheck.java`
-   (full-behavior; documented RED until wiring lands). Required
-   vectors: exact header offsets; Addr/vector classification/refusal;
-   CAF vs dynamic-empty; U/BH/IND no-entry canary; bare-fun vs
-   real/VOID PAP; two PAP descriptor names + first-lookup race;
-   repeated-key no growth; independent snapshot ownership.
+   (full-behavior; documented RED until wiring lands; table-backed
+   test Code stubs + package-private `Code.markTrusted()` — no prod
+   test seam beyond the mark method itself). Required vectors:
+   exact header offsets + zero slots + total size; Addr/vector
+   classification/refusal; CAF vs dynamic-empty; U/BH/IND no-entry
+   canary; bare-fun vs real/VOID PAP; two PAP descriptor names +
+   first-lookup race; unregistered/unmarked/mismatch refusal with
+   zero allocation; malformed-first-value no-choose; repeated-key
+   no growth; independent snapshot ownership.
    Integrator owns image entries, lazy attach, publish, gate
-   widening, `caf` flag + overload (all existing files). Milestone:
-   helper + checks delivered (pure legs green standalone);
-   integrator wires in one leased batch -> checks green; then
-   Haskell-level acceptance prep.
+   widening, `caf` flag + `cafThunk` factory + both Codegen CAF
+   emission sites + `Linker.cafCell`, `Info.thunkBlock` proof bit +
+   Codegen per-site proof computation, `Code.markTrusted()` +
+   `Linker.instance` call (all existing files). Milestone: helper +
+   checks delivered (pure legs green standalone); integrator wires
+   in one leased batch -> checks green; then Haskell-level
+   acceptance prep.
 9. NOT claimed: source registration completion, PAP unpack, IND/
    BLACKHOLE observation, THUNK_STATIC header/extent, narrow-capture
    packing differential, Addr/vector placement, exact-rep threading,
-   VOID lane semantics, native differential arms (future),
-   per-PAP provenance (generic shared entry), or cross-fiber
-   construction races (protocol violation, outside the model).
+   VOID lane semantics, ofFunction native FUN-equivalence, native
+   differential arms (future), per-PAP provenance (generic shared
+   entry), or cross-fiber construction races (protocol violation,
+   outside the model).
 WHEREFROM-TYPED-4/4 2026-10-16: Root matrix PASS, heavy FREE. Native O0/O1 + JVM O1 3/3 od0smqcs (35.686s, RSS1158840320B) + JVM O0 1/1 kk_d7eiu (29.794s, RSS1110736896B). All exact 13B/empty/0, stable, no skips; 7 typed-semantic predicates, zero pointer/padding compares; source 87ac1d1b @ f5ef2232, prefix c38. Staged out/wherefrom-bound-20261016/typed-4-4/ (2 jars + 2 natives + 8 bins + 2 outcomes + bindings + fact manifest + PROVENANCE, SHA-manifested); qr image-RED + fjvi type-RED (0.733s rigid-State#s failing-first, one-line RealWorld fix f5ef2232) preserved at parent dir. README QUALIFIED. Conditional scope does NOT prove native HIT (separate author23 HIT fixture active). Metadata wiring takes next heavy slot only when genuinely ready (thunkpap author still active). Writers 4/6 (SELF + Root + thunkpap + wherefrom-hit); heavy FREE. No push.
