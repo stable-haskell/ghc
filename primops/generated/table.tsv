@@ -681,17 +681,17 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 680	EqStablePtrOp	eqStablePtr#	GenPrimOp	Stable pointers and names	["StablePtr# a_levpoly","StablePtr# a_levpoly"]	["Int#"]	false		ReadWriteEffect	false	true	[]	StablePtr# a_levpoly -> StablePtr# a_levpoly -> Int#
 681	MakeStableNameOp	makeStableName#	GenPrimOp	Stable pointers and names	["a_levpoly","State# RealWorld"]	["State# RealWorld","StableName# a_levpoly"]	false		ReadWriteEffect	false	true	[]	a_levpoly -> State# RealWorld -> (# State# RealWorld, StableName# a_levpoly #)
 682	StableNameToIntOp	stableNameToInt#	GenPrimOp	Stable pointers and names	["StableName# a_levpoly"]	["Int#"]	false		NoEffect	false	true	[]	StableName# a_levpoly -> Int#
-683	CompactNewOp	compactNew#	GenPrimOp	Compact normal form	["Word#","State# RealWorld"]	["State# RealWorld","Compact#"]	false		ReadWriteEffect	false	false	[]	Word# -> State# RealWorld -> (# State# RealWorld, Compact# #)
-684	CompactResizeOp	compactResize#	GenPrimOp	Compact normal form	["Compact#","Word#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	false	[]	Compact# -> Word# -> State# RealWorld -> State# RealWorld
-685	CompactContainsOp	compactContains#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","Int#"]	false		NoEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, Int# #)
-686	CompactContainsAnyOp	compactContainsAny#	GenPrimOp	Compact normal form	["a","State# RealWorld"]	["State# RealWorld","Int#"]	false		NoEffect	false	false	[]	a -> State# RealWorld -> (# State# RealWorld, Int# #)
-687	CompactGetFirstBlockOp	compactGetFirstBlock#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false		NoEffect	false	false	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
-688	CompactGetNextBlockOp	compactGetNextBlock#	GenPrimOp	Compact normal form	["Compact#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false		NoEffect	false	false	[]	Compact# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
-689	CompactAllocateBlockOp	compactAllocateBlock#	GenPrimOp	Compact normal form	["Word#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#"]	false		ReadWriteEffect	false	false	[]	Word# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr# #)
-690	CompactFixupPointersOp	compactFixupPointers#	GenPrimOp	Compact normal form	["Addr#","Addr#","State# RealWorld"]	["State# RealWorld","Compact#","Addr#"]	false		ReadWriteEffect	false	false	[]	Addr# -> Addr# -> State# RealWorld -> (# State# RealWorld, Compact#, Addr# #)
-691	CompactAdd	compactAdd#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false		ReadWriteEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
-692	CompactAddWithSharing	compactAddWithSharing#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false		ReadWriteEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
-693	CompactSize	compactSize#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Word#"]	false		ReadWriteEffect	false	false	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Word# #)
+683	CompactNewOp	compactNew#	GenPrimOp	Compact normal form	["Word#","State# RealWorld"]	["State# RealWorld","Compact#"]	false		ReadWriteEffect	false	true	[]	Word# -> State# RealWorld -> (# State# RealWorld, Compact# #)
+684	CompactResizeOp	compactResize#	GenPrimOp	Compact normal form	["Compact#","Word#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	true	[]	Compact# -> Word# -> State# RealWorld -> State# RealWorld
+685	CompactContainsOp	compactContains#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","Int#"]	false		NoEffect	false	true	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, Int# #)
+686	CompactContainsAnyOp	compactContainsAny#	GenPrimOp	Compact normal form	["a","State# RealWorld"]	["State# RealWorld","Int#"]	false		NoEffect	false	true	[]	a -> State# RealWorld -> (# State# RealWorld, Int# #)
+687	CompactGetFirstBlockOp	compactGetFirstBlock#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false		NoEffect	false	true	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
+688	CompactGetNextBlockOp	compactGetNextBlock#	GenPrimOp	Compact normal form	["Compact#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false		NoEffect	false	true	[]	Compact# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
+689	CompactAllocateBlockOp	compactAllocateBlock#	GenPrimOp	Compact normal form	["Word#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#"]	false		ReadWriteEffect	false	true	[]	Word# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr# #)
+690	CompactFixupPointersOp	compactFixupPointers#	GenPrimOp	Compact normal form	["Addr#","Addr#","State# RealWorld"]	["State# RealWorld","Compact#","Addr#"]	false		ReadWriteEffect	false	true	[]	Addr# -> Addr# -> State# RealWorld -> (# State# RealWorld, Compact#, Addr# #)
+691	CompactAdd	compactAdd#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false		ReadWriteEffect	false	true	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
+692	CompactAddWithSharing	compactAddWithSharing#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false		ReadWriteEffect	false	true	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
+693	CompactSize	compactSize#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Word#"]	false		ReadWriteEffect	false	true	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Word# #)
 694	ReallyUnsafePtrEqualityOp	reallyUnsafePtrEquality#	GenPrimOp	Unsafe pointer equality	["a_levpoly","b_levpoly"]	["Int#"]	true	DoNotWarnCanFail	CanFail	false	true	[]	a_levpoly -> b_levpoly -> Int#
 695	ParOp	par#	GenPrimOp	Parallelism	["a"]	["Int#"]	false		ReadWriteEffect	false	true	[]	a -> Int#
 696	SparkOp	spark#	GenPrimOp	Parallelism	["a","State# s"]	["State# s","a"]	false		ReadWriteEffect	false	true	[]	a -> State# s -> (# State# s, a #)
@@ -701,23 +701,23 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 700	DataToTagSmallOp	dataToTagSmall#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#
 701	DataToTagLargeOp	dataToTagLarge#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false		ThrowsException	false	true	[]	a_levpoly -> Int#
 702	TagToEnumOp	tagToEnum#	GenPrimOp	Tag to enum stuff	["Int#"]	["a"]	true		CanFail	false	true	[]	Int# -> a
-703	AddrToAnyOp	addrToAny#	GenPrimOp	Bytecode operations	["Addr#"]	["a_levpoly"]	false		NoEffect	false	false	[]	Addr# -> (# a_levpoly #)
-704	AnyToAddrOp	anyToAddr#	GenPrimOp	Bytecode operations	["a","State# RealWorld"]	["State# RealWorld","Addr#"]	false		NoEffect	false	false	[]	a -> State# RealWorld -> (# State# RealWorld, Addr# #)
-705	MkApUpd0_Op	mkApUpd0#	GenPrimOp	Bytecode operations	["BCO"]	["a"]	false		NoEffect	false	false	[]	BCO -> (# a #)
-706	NewBCOOp	newBCO#	GenPrimOp	Bytecode operations	["ByteArray#","ByteArray#","Array# a","Int#","ByteArray#","State# s"]	["State# s","BCO"]	false		ReadWriteEffect	false	false	[]	ByteArray# -> ByteArray# -> Array# a -> Int# -> ByteArray# -> State# s -> (# State# s, BCO #)
-707	UnpackClosureOp	unpackClosure#	GenPrimOp	Bytecode operations	["a"]	["Addr#","ByteArray#","Array# b"]	false		NoEffect	false	false	[]	a -> (# Addr#, ByteArray#, Array# b #)
+703	AddrToAnyOp	addrToAny#	GenPrimOp	Bytecode operations	["Addr#"]	["a_levpoly"]	false		NoEffect	false	true	[]	Addr# -> (# a_levpoly #)
+704	AnyToAddrOp	anyToAddr#	GenPrimOp	Bytecode operations	["a","State# RealWorld"]	["State# RealWorld","Addr#"]	false		NoEffect	false	true	[]	a -> State# RealWorld -> (# State# RealWorld, Addr# #)
+705	MkApUpd0_Op	mkApUpd0#	GenPrimOp	Bytecode operations	["BCO"]	["a"]	false		NoEffect	false	true	[]	BCO -> (# a #)
+706	NewBCOOp	newBCO#	GenPrimOp	Bytecode operations	["ByteArray#","ByteArray#","Array# a","Int#","ByteArray#","State# s"]	["State# s","BCO"]	false		ReadWriteEffect	false	true	[]	ByteArray# -> ByteArray# -> Array# a -> Int# -> ByteArray# -> State# s -> (# State# s, BCO #)
+707	UnpackClosureOp	unpackClosure#	GenPrimOp	Bytecode operations	["a"]	["Addr#","ByteArray#","Array# b"]	false		NoEffect	false	true	[]	a -> (# Addr#, ByteArray#, Array# b #)
 708	ClosureSizeOp	closureSize#	GenPrimOp	Bytecode operations	["a"]	["Int#"]	false		NoEffect	false	true	[]	a -> Int#
-709	GetApStackValOp	getApStackVal#	GenPrimOp	Bytecode operations	["a","Int#"]	["Int#","b"]	false		NoEffect	false	false	[]	a -> Int# -> (# Int#, b #)
+709	GetApStackValOp	getApStackVal#	GenPrimOp	Bytecode operations	["a","Int#"]	["Int#","b"]	false		NoEffect	false	true	[]	a -> Int# -> (# Int#, b #)
 710	GetCCSOfOp	getCCSOf#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false		NoEffect	false	true	[]	a -> State# s -> (# State# s, Addr# #)
 711	GetCurrentCCSOp	getCurrentCCS#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false		NoEffect	false	true	[]	a -> State# s -> (# State# s, Addr# #)
 712	ClearCCSOp	clearCCS#	GenPrimOp	Misc	["(State# s -> (# State# s, a #))","State# s"]	["State# s","a"]	false		NoEffect	false	true	[]	(State# s -> (# State# s, a #)) -> State# s -> (# State# s, a #)
 713	AnnotateStackOp	annotateStack#	GenPrimOp	Annotating call stacks	["b","(State# s -> (# State# s, a_reppoly #))","State# s"]	["State# s","a_reppoly"]	false		NoEffect	false	true	[]	b -> (State# s -> (# State# s, a_reppoly #)) -> State# s -> (# State# s, a_reppoly #)
-714	WhereFromOp	whereFrom#	GenPrimOp	Info Table Origin	["a","Addr#","State# s"]	["State# s","Int#"]	false		NoEffect	false	false	[]	a -> Addr# -> State# s -> (# State# s, Int# #)
+714	WhereFromOp	whereFrom#	GenPrimOp	Info Table Origin	["a","Addr#","State# s"]	["State# s","Int#"]	false		NoEffect	false	true	[]	a -> Addr# -> State# s -> (# State# s, Int# #)
 715	TraceEventOp	traceEvent#	GenPrimOp	Etc	["Addr#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> State# s -> State# s
 716	TraceEventBinaryOp	traceBinaryEvent#	GenPrimOp	Etc	["Addr#","Int#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> Int# -> State# s -> State# s
 717	TraceMarkerOp	traceMarker#	GenPrimOp	Etc	["Addr#","State# s"]	["State# s"]	false		ReadWriteEffect	false	true	[]	Addr# -> State# s -> State# s
-718	SetThreadAllocationCounter	setThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	false	[]	Int64# -> State# RealWorld -> State# RealWorld
-719	SetOtherThreadAllocationCounter	setOtherThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","ThreadId#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	false	[]	Int64# -> ThreadId# -> State# RealWorld -> State# RealWorld
+718	SetThreadAllocationCounter	setThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	true	[]	Int64# -> State# RealWorld -> State# RealWorld
+719	SetOtherThreadAllocationCounter	setOtherThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","ThreadId#","State# RealWorld"]	["State# RealWorld"]	false		ReadWriteEffect	false	true	[]	Int64# -> ThreadId# -> State# RealWorld -> State# RealWorld
 720	VecBroadcastOp	broadcast#	GenPrimOp	SIMD Vectors	["SCALAR"]	["VECTOR"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	SCALAR -> VECTOR
 721	VecPackOp	pack#	GenPrimOp	SIMD Vectors	["VECTUPLE"]	["VECTOR"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	VECTUPLE -> VECTOR
 722	VecUnpackOp	unpack#	GenPrimOp	SIMD Vectors	["VECTOR"]	["VECTUPLE"]	false		NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTUPLE

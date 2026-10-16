@@ -54,13 +54,13 @@ import java.util.Set;
  *       need(e, "whereFrom#")));
  * </pre>
  *
- * <p>with {@code argRepPoly("whereFrom#", i) -> i == 0} (the {@code a}
- * object is levity-polymorphic, representative {@code LIFTED}, never forced
- * — the {@code getCCSOf#} precedent), {@code resultRepPoly} default false
- * (concrete {@code VOID}/{@code INT}), and no {@code isControlEffect} arm
- * ({@code NoEffect}; fault dispatch is not a control effect — the {@code
- * deRefWeak#} precedent). The plain emitter below throws (Codegen-owned),
- * mirroring {@code WeakFamily}.
+ * <p>with NO {@code argRepPoly} arm (bare {@code a} is lifted-kind per
+ * genprimopcode alphaTyVarSpec/liftedTypeKind, not lev-poly; the old A1
+ * bare-var rule is explicitly not copied into new rows), {@code
+ * resultRepPoly} default false (concrete {@code VOID}/{@code INT}), and
+ * no {@code isControlEffect} arm ({@code NoEffect}; fault dispatch is
+ * not a control effect — the {@code deRefWeak#} precedent). The plain
+ * emitter below throws (Codegen-owned), mirroring {@code WeakFamily}.
  */
 public final class WhereFromFamily implements PrimopFamilySpi {
   @Override

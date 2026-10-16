@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "AddrToAnyOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "lane_pins": {
+        "result": {
+          "0": "BOXED"
+        }
+      },
+      "parks": false
+    },
+    "AnyToAddrOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "heapaddr",
+  "java_class": "HeapAddrFamily",
+  "schema_version": 1
+}

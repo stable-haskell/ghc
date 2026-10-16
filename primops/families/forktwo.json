@@ -1,11 +1,11 @@
 {
   "claims": {
-    "ForkOp": {
+    "ForkOnOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false
     },
-    "ForkOnOp": {
+    "ForkOp": {
       "codegen_owned": false,
       "control_effect": false,
       "parks": false

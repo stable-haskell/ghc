@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "SetOtherThreadAllocationCounter": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "SetThreadAllocationCounter": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "allocationcounter",
+  "java_class": "AllocationCounterFamily",
+  "schema_version": 1
+}

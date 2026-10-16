@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "GetApStackValOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "apstackval",
+  "java_class": "ApStackValFamily",
+  "schema_version": 1
+}

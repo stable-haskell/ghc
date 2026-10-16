@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "UnpackClosureOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "unpackclosure",
+  "java_class": "UnpackClosureFamily",
+  "schema_version": 1
+}

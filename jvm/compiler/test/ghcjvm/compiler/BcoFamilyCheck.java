@@ -527,8 +527,11 @@ public final class BcoFamilyCheck {
         && mk.resultReps().equals(List.of(Rep.LIFTED))
         && mk.emitter() == FAMILY.emitters().get(OP_MK_AP_UPD0)
         && !Primops.isControlEffect(OP_MK_AP_UPD0));
+    // Bare `a` is lifted-kind (genprimopcode alphaTyVarSpec), not
+    // lev-poly: the old A1 bare-var rule is explicitly not copied into
+    // new rows, so NEITHER poly arm holds here.
     check("mkApUpd0 registered poly", !Primops.argRepPoly(OP_MK_AP_UPD0, 0)
-        && Primops.resultRepPoly(OP_MK_AP_UPD0, 0));
+        && !Primops.resultRepPoly(OP_MK_AP_UPD0, 0));
     System.out.println("bco-registered " + checks);
   }
 

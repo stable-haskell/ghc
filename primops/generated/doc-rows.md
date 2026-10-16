@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 1521. Implemented: 1471. CanFail: 316. can_fail_warning: 430. Target-defined: 42.
+Rows: 1521. Implemented: 1491. CanFail: 316. can_fail_warning: 430. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -689,17 +689,17 @@ Rows: 1521. Implemented: 1471. CanFail: 316. can_fail_warning: 430. Target-defin
 | 680 | `eqStablePtr#` | `StablePtr# a_levpoly, StablePtr# a_levpoly` | `Int#` | N | — | ReadWriteEffect | N | Y | Stable pointers and names |
 | 681 | `makeStableName#` | `a_levpoly, State# RealWorld` | `State# RealWorld, StableName# a_levpoly` | N | — | ReadWriteEffect | N | Y | Stable pointers and names |
 | 682 | `stableNameToInt#` | `StableName# a_levpoly` | `Int#` | N | — | NoEffect | N | Y | Stable pointers and names |
-| 683 | `compactNew#` | `Word#, State# RealWorld` | `State# RealWorld, Compact#` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 684 | `compactResize#` | `Compact#, Word#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 685 | `compactContains#` | `Compact#, a, State# RealWorld` | `State# RealWorld, Int#` | N | — | NoEffect | N | N | Compact normal form |
-| 686 | `compactContainsAny#` | `a, State# RealWorld` | `State# RealWorld, Int#` | N | — | NoEffect | N | N | Compact normal form |
-| 687 | `compactGetFirstBlock#` | `Compact#, State# RealWorld` | `State# RealWorld, Addr#, Word#` | N | — | NoEffect | N | N | Compact normal form |
-| 688 | `compactGetNextBlock#` | `Compact#, Addr#, State# RealWorld` | `State# RealWorld, Addr#, Word#` | N | — | NoEffect | N | N | Compact normal form |
-| 689 | `compactAllocateBlock#` | `Word#, Addr#, State# RealWorld` | `State# RealWorld, Addr#` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 690 | `compactFixupPointers#` | `Addr#, Addr#, State# RealWorld` | `State# RealWorld, Compact#, Addr#` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 691 | `compactAdd#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 692 | `compactAddWithSharing#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 693 | `compactSize#` | `Compact#, State# RealWorld` | `State# RealWorld, Word#` | N | — | ReadWriteEffect | N | N | Compact normal form |
+| 683 | `compactNew#` | `Word#, State# RealWorld` | `State# RealWorld, Compact#` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 684 | `compactResize#` | `Compact#, Word#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 685 | `compactContains#` | `Compact#, a, State# RealWorld` | `State# RealWorld, Int#` | N | — | NoEffect | N | Y | Compact normal form |
+| 686 | `compactContainsAny#` | `a, State# RealWorld` | `State# RealWorld, Int#` | N | — | NoEffect | N | Y | Compact normal form |
+| 687 | `compactGetFirstBlock#` | `Compact#, State# RealWorld` | `State# RealWorld, Addr#, Word#` | N | — | NoEffect | N | Y | Compact normal form |
+| 688 | `compactGetNextBlock#` | `Compact#, Addr#, State# RealWorld` | `State# RealWorld, Addr#, Word#` | N | — | NoEffect | N | Y | Compact normal form |
+| 689 | `compactAllocateBlock#` | `Word#, Addr#, State# RealWorld` | `State# RealWorld, Addr#` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 690 | `compactFixupPointers#` | `Addr#, Addr#, State# RealWorld` | `State# RealWorld, Compact#, Addr#` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 691 | `compactAdd#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 692 | `compactAddWithSharing#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | Y | Compact normal form |
+| 693 | `compactSize#` | `Compact#, State# RealWorld` | `State# RealWorld, Word#` | N | — | ReadWriteEffect | N | Y | Compact normal form |
 | 694 | `reallyUnsafePtrEquality#` | `a_levpoly, b_levpoly` | `Int#` | Y | DoNotWarnCanFail | CanFail | N | Y | Unsafe pointer equality |
 | 695 | `par#` | `a` | `Int#` | N | — | ReadWriteEffect | N | Y | Parallelism |
 | 696 | `spark#` | `a, State# s` | `State# s, a` | N | — | ReadWriteEffect | N | Y | Parallelism |
@@ -709,23 +709,23 @@ Rows: 1521. Implemented: 1471. CanFail: 316. can_fail_warning: 430. Target-defin
 | 700 | `dataToTagSmall#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |
 | 701 | `dataToTagLarge#` | `a_levpoly` | `Int#` | N | — | ThrowsException | N | Y | Tag to enum stuff |
 | 702 | `tagToEnum#` | `Int#` | `a` | Y | — | CanFail | N | Y | Tag to enum stuff |
-| 703 | `addrToAny#` | `Addr#` | `a_levpoly` | N | — | NoEffect | N | N | Bytecode operations |
-| 704 | `anyToAddr#` | `a, State# RealWorld` | `State# RealWorld, Addr#` | N | — | NoEffect | N | N | Bytecode operations |
-| 705 | `mkApUpd0#` | `BCO` | `a` | N | — | NoEffect | N | N | Bytecode operations |
-| 706 | `newBCO#` | `ByteArray#, ByteArray#, Array# a, Int#, ByteArray#, State# s` | `State# s, BCO` | N | — | ReadWriteEffect | N | N | Bytecode operations |
-| 707 | `unpackClosure#` | `a` | `Addr#, ByteArray#, Array# b` | N | — | NoEffect | N | N | Bytecode operations |
+| 703 | `addrToAny#` | `Addr#` | `a_levpoly` | N | — | NoEffect | N | Y | Bytecode operations |
+| 704 | `anyToAddr#` | `a, State# RealWorld` | `State# RealWorld, Addr#` | N | — | NoEffect | N | Y | Bytecode operations |
+| 705 | `mkApUpd0#` | `BCO` | `a` | N | — | NoEffect | N | Y | Bytecode operations |
+| 706 | `newBCO#` | `ByteArray#, ByteArray#, Array# a, Int#, ByteArray#, State# s` | `State# s, BCO` | N | — | ReadWriteEffect | N | Y | Bytecode operations |
+| 707 | `unpackClosure#` | `a` | `Addr#, ByteArray#, Array# b` | N | — | NoEffect | N | Y | Bytecode operations |
 | 708 | `closureSize#` | `a` | `Int#` | N | — | NoEffect | N | Y | Bytecode operations |
-| 709 | `getApStackVal#` | `a, Int#` | `Int#, b` | N | — | NoEffect | N | N | Bytecode operations |
+| 709 | `getApStackVal#` | `a, Int#` | `Int#, b` | N | — | NoEffect | N | Y | Bytecode operations |
 | 710 | `getCCSOf#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 711 | `getCurrentCCS#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 712 | `clearCCS#` | `(State# s -> (# State# s, a #)), State# s` | `State# s, a` | N | — | NoEffect | N | Y | Misc |
 | 713 | `annotateStack#` | `b, (State# s -> (# State# s, a_reppoly #)), State# s` | `State# s, a_reppoly` | N | — | NoEffect | N | Y | Annotating call stacks |
-| 714 | `whereFrom#` | `a, Addr#, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Info Table Origin |
+| 714 | `whereFrom#` | `a, Addr#, State# s` | `State# s, Int#` | N | — | NoEffect | N | Y | Info Table Origin |
 | 715 | `traceEvent#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
 | 716 | `traceBinaryEvent#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
 | 717 | `traceMarker#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
-| 718 | `setThreadAllocationCounter#` | `Int64#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Etc |
-| 719 | `setOtherThreadAllocationCounter#` | `Int64#, ThreadId#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | N | Etc |
+| 718 | `setThreadAllocationCounter#` | `Int64#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Etc |
+| 719 | `setOtherThreadAllocationCounter#` | `Int64#, ThreadId#, State# RealWorld` | `State# RealWorld` | N | — | ReadWriteEffect | N | Y | Etc |
 | 720 | `broadcast#` | `SCALAR` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
 | 721 | `pack#` | `VECTUPLE` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
 | 722 | `unpack#` | `VECTOR` | `VECTUPLE` | N | — | NoEffect | N | N | SIMD Vectors |

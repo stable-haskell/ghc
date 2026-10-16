@@ -40,10 +40,10 @@ import java.util.Set;
  *       no {@code argRepPoly}; the {@code Array#} element lev-poly never
  *       crosses as its own position).</li>
  *   <li>{@code mkApUpd0#}: {@code Spec(1, 1, [UNLIFTED], [LIFTED], emitter)}
- *       plus {@code resultRepPoly("mkApUpd0#", 0) == true} — representative
- *       {@code LIFTED} for the bare result {@code a} ({@code tagToEnum#}
- *       precedent: admission checks non-void only; caller/callee
- *       consistency still refuses wrong-lane consumers).</li>
+ *       with NO {@code resultRepPoly} arm — bare {@code a} is lifted-kind
+ *       (genprimopcode alphaTyVarSpec/liftedTypeKind), not lev-poly. The
+ *       old A1 bare-var rule ({@code tagToEnum#} precedent) is explicitly
+ *       not copied into new rows.</li>
  * </ul>
  *
  * <p>Codegen-owned handlers (never plain emitters): both RTS entries can

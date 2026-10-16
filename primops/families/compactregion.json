@@ -1,0 +1,62 @@
+{
+  "claims": {
+    "CompactAdd": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactAddWithSharing": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactAllocateBlockOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactContainsAnyOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactContainsOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactFixupPointersOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactGetFirstBlockOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactGetNextBlockOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactNewOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactResizeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompactSize": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "compactregion",
+  "java_class": "CompactRegionFamily",
+  "schema_version": 1
+}

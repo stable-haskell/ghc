@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_int;
+
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code heapaddr} family (Goal 0028 slice 0028-heapaddr): the bounded
+ * {@code anyToAddr#} / {@code addrToAny#} identity round-trip over {@link
+ * ghcjvm.rts.HeapAddrOps}.
+ *
+ * <p>Shapes: {@code anyToAddr# :: a -> State# RealWorld -> (# State#
+ * RealWorld, Addr# #)} (two document args: the lifted value plus the
+ * zero-width state token; two document results: state plus the managed
+ * address) and {@code addrToAny# :: Addr# -> (# a_levpoly #)} (one address
+ * operand, one lev-polymorphic boxed result). Neither primop enters or
+ * forces anything: {@code anyToAddr#} wraps opaque identity, {@code
+ * addrToAny#} inverts zero-offset managed addresses only, and every other
+ * carrier refuses with {@code FAULT}.
+ *
+ * <p>Codegen-owned handlers (never plain emitters): the RTS entries can
+ * refuse with {@link Abi#FAULT}, so both calls need status dispatch.
+ * Straight-line like {@code deRefWeak#}: no bounce, no resume frame, no
+ * parking. Each handler pushes the return frame when non-tail, dispatches
+ * {@code FAULT} immediately, and delivers {@code r[0]} into the
+ * continuation on {@code RETURN}. No argument is checked by cast: the RTS
+ * kind gates refuse precisely ({@code REFUSED}) while a {@code checkcast}
+ * would throw an uncaught Java exception.
+ *
+ * <p>Pre-registration: the {@code Primops}, {@code Admission}, and {@code
+ * Loader} rows plus table implemented-flags are coordinator-owned and land
+ * at integration.
+ */
+public final class HeapAddrFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "heapaddr";
+  }
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("anyToAddr#", HeapAddrFamily::emitAnyToAddr);
+    out.put("addrToAny#", HeapAddrFamily::emitAddrToAny);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.HeapAddrOps");
+  private static final MethodTypeDesc MT_ANY_TO_ADDR =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
+  private static final MethodTypeDesc MT_ADDR_TO_ANY =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    for (String name : HANDLERS.keySet()) {
+      final String op = name;
+      out.put(op, (cb, a, r) -> {
+        throw new IllegalStateException("heapaddr " + op + " must be emitted by Codegen");
+      });
+    }
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+
+  /** Resolve a reference-lane argument to its local, failing closed otherwise. */
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
+      throws Codegen.Failure {
+    Codegen.Val v = ctx.argVal(args.get(i), m);
+    if (!v.ref() || v.local() == null) {
+      throw new Codegen.Failure(what + " expects a reference local");
+    }
+    return v.local().slot();
+  }
+
+  /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
+  private static void dispatchSimple(CodeBuilder cb) {
+    Label notFault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+  }
+
+  /** Read {@code f.r[0]} into a fresh reference local. */
+  private static Codegen.Local readRef0(CodeBuilder cb, Codegen.Method m) {
+    Codegen.Local r = m.alloc(true);
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aaload();
+    cb.astore(r.slot());
+    return r;
+  }
+
+  /**
+   * {@code anyToAddr#}: {@code a -> State# -> (# State#, Addr# #)}. The
+   * value is argument 0; argument 1 is the zero-width state token (admission
+   * checks its presence, codegen reads no slot for it). Straight-line: the
+   * managed address arrives in {@code r[0]}; the input is never entered.
+   */
+  private static void emitAnyToAddr(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    String name = "anyToAddr#";
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    if (args.size() != 2) {
+      throw new Codegen.Failure(name + " expects two arguments (value and State#)");
+    }
+    int value = refArg(ctx, args, 0, m, name + " value");
+    boolean nonTail = !(k instanceof Codegen.Tail);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(value);
+    cb.invokestatic(CD_OPS, "anyToAddr", MT_ANY_TO_ADDR);
+    dispatchSimple(cb);
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    ctx.deliver(List.of(new Codegen.Val(readRef0(cb, m), null)), k, m);
+  }
+
+  /**
+   * {@code addrToAny#}: {@code Addr# -> (# a_levpoly #)}. Straight-line:
+   * the exact original arrives in {@code r[0]}; non-provenance and
+   * displaced addresses fault.
+   */
+  private static void emitAddrToAny(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    String name = "addrToAny#";
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    if (args.size() != 1) {
+      throw new Codegen.Failure(name + " expects one argument");
+    }
+    int addr = refArg(ctx, args, 0, m, name + " address");
+    boolean nonTail = !(k instanceof Codegen.Tail);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(addr);
+    cb.invokestatic(CD_OPS, "addrToAny", MT_ADDR_TO_ANY);
+    dispatchSimple(cb);
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    ctx.deliver(List.of(new Codegen.Val(readRef0(cb, m), null)), k, m);
+  }
+}

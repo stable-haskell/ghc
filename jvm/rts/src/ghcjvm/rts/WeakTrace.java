@@ -51,6 +51,13 @@ import java.util.List;
  *       never strong edges) and death candidates in the weak iteration. The
  *       canonical {@link Weak#DUMMY} sentinel is a recognized leaf: a valid
  *       dead-deref pass never aborts on it.
+ *   <li>Compact-region retention (Goal 0028 seam): a copied {@code Con}
+ *       keeps its owning region carrier through the copy-written {@code
+ *       compactOwner} edge; a reached region keeps its attached {@code
+ *       CompactGraphStorage}, and reached storage keeps the region plus
+ *       every member. One reachable member therefore retains the whole
+ *       region. Bare carriers and unattached regions are classified leaves,
+ *       never aborts; the weak-keyed attach routing is never a root.
  *   <li>Leaves are exact shapes with field validation (H6-field): {@code
  *       Info}/{@code Code} validate captures (any unclassified guest capture
  *       aborts before deaths; R3-R3 admits only the exact known generated
@@ -1022,6 +1029,42 @@ public final class WeakTrace {
       // offered, so no semantic edge is added.
       return;
     }
+    if (o instanceof CompactRegion region) {
+      // COMPACT-SEAM (Goal 0028): the region carrier is a classified
+      // lifetime node, never an abort. A directly rooted Compact# retains
+      // its attached graph storage (when attached; a bare region simply
+      // has no members). The attach routing is weak-keyed and fires only
+      // from a reached carrier, so it is never a global root.
+      ledger.beforeScan();
+      CompactGraphStorage storage = CompactGraphStorage.forRegion(region);
+      if (storage != null) {
+        offer(work, storage, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof CompactGraphStorage storage) {
+      // COMPACT-SEAM (Goal 0028): storage keeps the region carrier plus
+      // every member. The carrier re-offer is already marked on the
+      // member path (billed, then skipped); every member offer extends
+      // retention to the whole region, so one reachable member retains
+      // all its siblings. The snapshot is taken under the storage
+      // monitor and offered outside it; enumeration is scan-billed.
+      offer(work, storage.region(), marked, ledger);
+      for (Con member : compactMembers(storage, ledger)) {
+        offer(work, member, marked, ledger);
+      }
+      return;
+    }
+    if (o instanceof Con con) {
+      // COMPACT-SEAM (Goal 0028): the copy-written Con -> region
+      // semantic edge. A member keeps its owning carrier; the carrier
+      // keeps the storage and the storage keeps every member (above).
+      // Null for non-members: no edge, no behavior change off the seam.
+      // Payload edges still dispatch by shape below, untouched.
+      if (con.compactOwner != null) {
+        offer(work, con.compactOwner, marked, ledger);
+      }
+    }
     if (o instanceof Con.C0 || o instanceof Con.W1 || o instanceof Con.W2) {
       return;
     }
@@ -1290,6 +1333,42 @@ public final class WeakTrace {
     }
     Class<?> vc = v.getClass();
     return vc.isArray() && vc.getComponentType().isPrimitive();
+  }
+
+  /**
+   * COMPACT-SEAM (Goal 0028) member snapshot: the region members of one
+   * reached storage, copied under the storage monitor and offered by the
+   * caller outside it. The member map is storage-private and this slice
+   * owns no storage edit, so the read is reflective and fail-closed: any
+   * lookup or access failure aborts the pass with zero deaths instead of
+   * silently dropping retention. Every enumerated slot is scan-billed
+   * (R4-scan precedent); each member offer is edge-billed by {@link
+   * #offer}.
+   */
+  private static List<Con> compactMembers(CompactGraphStorage storage, Ledger ledger) {
+    IdentityHashMap<Con, Boolean> members;
+    try {
+      java.lang.reflect.Field field = CompactGraphStorage.class.getDeclaredField("members");
+      field.setAccessible(true);
+      @SuppressWarnings("unchecked")
+      IdentityHashMap<Con, Boolean> map = (IdentityHashMap<Con, Boolean>) field.get(storage);
+      members = map;
+    } catch (RuntimeException | ReflectiveOperationException e) {
+      throw new UnsupportedRootException(
+          "unreadable compact member map (" + e.getClass().getSimpleName() + ")");
+    }
+    if (members == null) {
+      throw new UnsupportedRootException("compact member map missing");
+    }
+    ArrayList<Con> snapshot;
+    synchronized (storage) {
+      snapshot = new ArrayList<>(members.size());
+      for (Con member : members.keySet()) {
+        ledger.beforeScan();
+        snapshot.add(member);
+      }
+    }
+    return snapshot;
   }
 
   /**

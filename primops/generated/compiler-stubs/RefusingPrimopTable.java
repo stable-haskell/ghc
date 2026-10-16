@@ -35,26 +35,6 @@ public final class RefusingPrimopTable {
   private static final Map<String, Row> BY_INTERNAL;
   static {
     Map<String, Row> m = new LinkedHashMap<>();
-    m.put("CompactNewOp", new Row("CompactNewOp", "compactNew#", new String[] {"Word#", "State# RealWorld"}, new String[] {"State# RealWorld", "Compact#"}, false, "ReadWriteEffect", false));
-    m.put("CompactResizeOp", new Row("CompactResizeOp", "compactResize#", new String[] {"Compact#", "Word#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
-    m.put("CompactContainsOp", new Row("CompactContainsOp", "compactContains#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "NoEffect", false));
-    m.put("CompactContainsAnyOp", new Row("CompactContainsAnyOp", "compactContainsAny#", new String[] {"a", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "NoEffect", false));
-    m.put("CompactGetFirstBlockOp", new Row("CompactGetFirstBlockOp", "compactGetFirstBlock#", new String[] {"Compact#", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#", "Word#"}, false, "NoEffect", false));
-    m.put("CompactGetNextBlockOp", new Row("CompactGetNextBlockOp", "compactGetNextBlock#", new String[] {"Compact#", "Addr#", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#", "Word#"}, false, "NoEffect", false));
-    m.put("CompactAllocateBlockOp", new Row("CompactAllocateBlockOp", "compactAllocateBlock#", new String[] {"Word#", "Addr#", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#"}, false, "ReadWriteEffect", false));
-    m.put("CompactFixupPointersOp", new Row("CompactFixupPointersOp", "compactFixupPointers#", new String[] {"Addr#", "Addr#", "State# RealWorld"}, new String[] {"State# RealWorld", "Compact#", "Addr#"}, false, "ReadWriteEffect", false));
-    m.put("CompactAdd", new Row("CompactAdd", "compactAdd#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
-    m.put("CompactAddWithSharing", new Row("CompactAddWithSharing", "compactAddWithSharing#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
-    m.put("CompactSize", new Row("CompactSize", "compactSize#", new String[] {"Compact#", "State# RealWorld"}, new String[] {"State# RealWorld", "Word#"}, false, "ReadWriteEffect", false));
-    m.put("AddrToAnyOp", new Row("AddrToAnyOp", "addrToAny#", new String[] {"Addr#"}, new String[] {"a_levpoly"}, false, "NoEffect", false));
-    m.put("AnyToAddrOp", new Row("AnyToAddrOp", "anyToAddr#", new String[] {"a", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#"}, false, "NoEffect", false));
-    m.put("MkApUpd0_Op", new Row("MkApUpd0_Op", "mkApUpd0#", new String[] {"BCO"}, new String[] {"a"}, false, "NoEffect", false));
-    m.put("NewBCOOp", new Row("NewBCOOp", "newBCO#", new String[] {"ByteArray#", "ByteArray#", "Array# a", "Int#", "ByteArray#", "State# s"}, new String[] {"State# s", "BCO"}, false, "ReadWriteEffect", false));
-    m.put("UnpackClosureOp", new Row("UnpackClosureOp", "unpackClosure#", new String[] {"a"}, new String[] {"Addr#", "ByteArray#", "Array# b"}, false, "NoEffect", false));
-    m.put("GetApStackValOp", new Row("GetApStackValOp", "getApStackVal#", new String[] {"a", "Int#"}, new String[] {"Int#", "b"}, false, "NoEffect", false));
-    m.put("WhereFromOp", new Row("WhereFromOp", "whereFrom#", new String[] {"a", "Addr#", "State# s"}, new String[] {"State# s", "Int#"}, false, "NoEffect", false));
-    m.put("SetThreadAllocationCounter", new Row("SetThreadAllocationCounter", "setThreadAllocationCounter#", new String[] {"Int64#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
-    m.put("SetOtherThreadAllocationCounter", new Row("SetOtherThreadAllocationCounter", "setOtherThreadAllocationCounter#", new String[] {"Int64#", "ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("VecBroadcastOp", new Row("VecBroadcastOp", "broadcast#", new String[] {"SCALAR"}, new String[] {"VECTOR"}, false, "NoEffect", false));
     m.put("VecPackOp", new Row("VecPackOp", "pack#", new String[] {"VECTUPLE"}, new String[] {"VECTOR"}, false, "NoEffect", false));
     m.put("VecUnpackOp", new Row("VecUnpackOp", "unpack#", new String[] {"VECTOR"}, new String[] {"VECTUPLE"}, false, "NoEffect", false));

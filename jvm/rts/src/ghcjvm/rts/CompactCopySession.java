@@ -246,6 +246,10 @@ public final class CompactCopySession {
       values.push(memo.get(con));
       return;
     }
+    if (CompactGraphOps.regionOf(con) == storage.region()) {
+      values.push(con);
+      return;
+    }
     if (CompactGraphOps.isEligibleStatic(con)) {
       values.push(con);
       return;

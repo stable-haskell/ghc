@@ -7,8 +7,10 @@ package ghcjvm.rts;
  * accumulation), charge subtraction with two's-complement wrap, other-thread
  * targeting with fiber independence, refusal legs (unresolvable {@code
  * ThreadId#} carriers refuse with {@code REFUSED} before any counter
- * contact; null fibers fail fast), and charge atomicity under concurrent
- * writers.
+ * contact; null fibers fail fast), charge atomicity under concurrent
+ * writers, and retained-observation legs (multi-charge accumulation,
+ * wrap-to-positive via a large charge, monotonic decrease) mirroring the
+ * Haskell fixture's retained arms in exact Java longs.
  *
  * <p>Run: {@code timeout 300 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.AllocationCounterCheck}. Prints one deterministic summary line.
@@ -230,6 +232,32 @@ public final class AllocationCounterCheck {
     check("charge-concurrent-exact", AllocationCounterOps.readCurrent(f) == 0L);
   }
 
+  private static void retainedObservations() {
+    Fiber f = fiber();
+    // Multi-charge accumulation mirrors the Haskell retained-big arm's
+    // ~1.8MB in exact Java longs (no ~4KiB approx here).
+    AllocationCounterOps.setCurrent(f, 0L);
+    for (int i = 0; i < 10; i++) {
+      AllocationCounterOps.chargeCurrent(f, 180_000L);
+    }
+    check("retained-accumulates-exact", AllocationCounterOps.readCurrent(f) == -1_800_000L);
+    // Wrap via charge mirrors retained-wrap: MIN+100k minus 1.8MB wraps positive.
+    AllocationCounterOps.setCurrent(f, Long.MIN_VALUE + 100_000L);
+    AllocationCounterOps.chargeCurrent(f, 1_800_000L);
+    long wrapped = AllocationCounterOps.readCurrent(f);
+    check("retained-wrap-positive", wrapped > 0L);
+    check("retained-wrap-exact", wrapped == Long.MIN_VALUE + 100_000L - 1_800_000L);
+    // Monotonic decrease mirrors retained-mono.
+    AllocationCounterOps.setCurrent(f, 1_000_000_000_000L);
+    AllocationCounterOps.chargeCurrent(f, 840_000L);
+    long o1 = AllocationCounterOps.readCurrent(f);
+    AllocationCounterOps.chargeCurrent(f, 960_000L);
+    long o2 = AllocationCounterOps.readCurrent(f);
+    check("retained-mono-o1", o1 == 1_000_000_000_000L - 840_000L);
+    check("retained-mono-o2", o2 == 1_000_000_000_000L - 1_800_000L);
+    check("retained-mono-order", o2 < o1 && o1 < 1_000_000_000_000L);
+  }
+
   private static void crossThreadSetVisible() throws InterruptedException {
     Fiber f = fiber();
     Thread writer = new Thread(() -> AllocationCounterOps.setCurrent(f, 0x123456789abcdef0L));
@@ -250,6 +278,7 @@ public final class AllocationCounterCheck {
     refusals();
     concurrentCharges();
     crossThreadSetVisible();
+    retainedObservations();
     System.out.println("ok AllocationCounterCheck " + checks);
   }
 }

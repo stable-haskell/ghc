@@ -111,9 +111,9 @@ public final class WhereFromEmitCheck {
   }
 
   /**
-   * Local Spec mirror of the exact integrator row (NOT registered): {@code
+   * Local Spec mirror of the exact integrator row (now registered): {@code
    * (3, 2, [LIFTED, ADDR, VOID], [VOID, INT])} — 2 REF args plus VOID,
-   * result 1 word.
+   * result 1 word. The registered row must match the mirror exactly.
    */
   private static void specMirror() {
     Primops.Spec mirror = new Primops.Spec(3, 2,
@@ -124,7 +124,13 @@ public final class WhereFromEmitCheck {
     require(mirror.argIsRef(0) && mirror.argIsRef(1) && !mirror.argIsRef(2),
         "mirror arg lanes 2xREF+VOID");
     require(!mirror.resultIsRef(0) && !mirror.resultIsRef(1), "mirror result lanes VOID+word");
-    require(!Primops.supported("whereFrom#"), "integrator-owned Spec stays unregistered");
+    require(Primops.supported("whereFrom#"), "integrator-owned Spec registered");
+    Primops.Spec reg = Primops.spec("whereFrom#");
+    require(reg.arity() == 3 && reg.results() == 2
+        && reg.argSlots() == mirror.argSlots() && reg.resultSlots() == mirror.resultSlots()
+        && reg.argIsRef(0) && reg.argIsRef(1) && !reg.argIsRef(2)
+        && !reg.resultIsRef(0) && !reg.resultIsRef(1),
+        "registered row matches mirror exactly");
   }
 
   private static void rejectedShapes() throws Exception {

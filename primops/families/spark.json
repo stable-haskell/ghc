@@ -1,1 +1,27 @@
-{"claims": {"GetSparkOp": {"codegen_owned": false, "control_effect": false, "parks": false}, "NumSparks": {"codegen_owned": false, "control_effect": false, "parks": false}, "ParOp": {"codegen_owned": false, "control_effect": false, "parks": false}, "SparkOp": {"codegen_owned": false, "control_effect": false, "parks": false}}, "family": "spark", "java_class": "SparkFamily", "schema_version": 1}
+{
+  "claims": {
+    "GetSparkOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NumSparks": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ParOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SparkOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "spark",
+  "java_class": "SparkFamily",
+  "schema_version": 1
+}

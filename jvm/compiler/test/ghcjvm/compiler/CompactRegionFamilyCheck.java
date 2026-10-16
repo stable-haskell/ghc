@@ -18,10 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Focused bytecode and runtime checks for the empty-region compact family: emitter identity and
- * exact shape for {@code compactNew#}, {@code compactResize#}, and {@code compactSize#}, explicit
- * absence of the eight refused compact primops, single-call bytecode inspection per emitter, and
- * stub execution through the real {@link CompactRegionOps}.
+ * Focused bytecode and runtime checks for the compact family: emitter identity and
+ * exact shape for {@code compactNew#}, {@code compactResize#}, and {@code compactSize#}, presence
+ * of the eight codegen-owned compact handler rows, single-call bytecode inspection per plain
+ * emitter, and stub execution through the real {@link CompactRegionOps}.
  *
  * <p>Spec plus registration in {@code Primops} are coordinator-owned: the local Spec here mirrors
  * the expected registration shape (the {@code Compact#} carrier on the {@code ADDR} object lane
@@ -57,8 +57,8 @@ public final class CompactRegionFamilyCheck {
     throw new AssertionError(name + " was accepted");
   }
 
-  /** The eight compact primops that stay refused: no family rows, no RTS entry points. */
-  private static final List<String> REFUSED =
+  /** The eight codegen-owned compact primops: handler rows plus throwing emitter stubs. */
+  private static final List<String> OWNED =
       List.of("compactContains#", "compactContainsAny#", "compactGetFirstBlock#",
           "compactGetNextBlock#", "compactAllocateBlock#", "compactFixupPointers#", "compactAdd#",
           "compactAddWithSharing#");
@@ -163,13 +163,19 @@ public final class CompactRegionFamilyCheck {
   private static void emitters() throws Throwable {
     check("family-identity", new CompactRegionFamily().id().equals("compactregion"));
     check("family-emitter-set", new CompactRegionFamily().emitters().keySet().equals(
-        java.util.Set.of("compactNew#", "compactResize#", "compactSize#")));
-    check("family-no-dispatch", new CompactRegionFamily().handlers().isEmpty()
-        && new CompactRegionFamily().codegenOwned().isEmpty()
+        java.util.Set.of("compactNew#", "compactResize#", "compactSize#", "compactContains#",
+            "compactContainsAny#", "compactGetFirstBlock#", "compactGetNextBlock#",
+            "compactAllocateBlock#", "compactFixupPointers#", "compactAdd#",
+            "compactAddWithSharing#")));
+    check("family-dispatch", new CompactRegionFamily().handlers().keySet().equals(
+        java.util.Set.copyOf(OWNED))
+        && new CompactRegionFamily().codegenOwned().equals(java.util.Set.copyOf(OWNED))
         && new CompactRegionFamily().controlEffects().isEmpty());
-    for (String refused : REFUSED) {
-      check("family-refuses-" + refused,
-          !new CompactRegionFamily().emitters().containsKey(refused));
+    for (String owned : OWNED) {
+      check("family-owns-" + owned,
+          new CompactRegionFamily().emitters().containsKey(owned)
+              && new CompactRegionFamily().handlers().containsKey(owned)
+              && new CompactRegionFamily().codegenOwned().contains(owned));
     }
 
     MethodHandle make = emit("compactNew#",

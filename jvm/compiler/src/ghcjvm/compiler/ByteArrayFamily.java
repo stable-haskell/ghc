@@ -30,6 +30,12 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
+  private static final MethodTypeDesc MT_FIBER_J_BA =
+      MethodTypeDesc.of(CD_BA, CD_FIBER, CD_long);
+  private static final MethodTypeDesc MT_FIBER_JJ_BA =
+      MethodTypeDesc.of(CD_BA, CD_FIBER, CD_long, CD_long);
   private static final MethodTypeDesc MT_J_BA = MethodTypeDesc.of(CD_BA, CD_long);
   private static final MethodTypeDesc MT_JJ_BA = MethodTypeDesc.of(CD_BA, CD_long, CD_long);
   private static final MethodTypeDesc MT_O_J = MethodTypeDesc.of(CD_long, CD_Object);
@@ -46,23 +52,31 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Guest logical allocation accounting, first slice (bytearray only):
+    // the charged wrappers allocate first and debit exactly once after
+    // success (16+roundUp8(payload) shape count). The running fiber
+    // rides local slot 1 (AllocationCounterFamily precedent). Direct
+    // ByteArrayOps calls elsewhere stay uncharged (non-guest paths).
     out.put("newByteArray#", (cb, a, r) -> {
+      cb.aload(1);
       cb.lload(a[0]);
 
-      cb.invokestatic(CD_BA_OPS, "newByteArray", MT_J_BA);
+      cb.invokestatic(CD_CHARGE, "newByteArrayCharged", MT_FIBER_J_BA);
       cb.astore(r[0]);
     });
     out.put("newPinnedByteArray#", (cb, a, r) -> {
+      cb.aload(1);
       cb.lload(a[0]);
 
-      cb.invokestatic(CD_BA_OPS, "newPinnedByteArray", MT_J_BA);
+      cb.invokestatic(CD_CHARGE, "newPinnedByteArrayCharged", MT_FIBER_J_BA);
       cb.astore(r[0]);
     });
     out.put("newAlignedPinnedByteArray#", (cb, a, r) -> {
+      cb.aload(1);
       cb.lload(a[0]);
       cb.lload(a[1]);
 
-      cb.invokestatic(CD_BA_OPS, "newAlignedPinnedByteArray", MT_JJ_BA);
+      cb.invokestatic(CD_CHARGE, "newAlignedPinnedByteArrayCharged", MT_FIBER_JJ_BA);
       cb.astore(r[0]);
     });
     out.put("isMutableByteArrayPinned#", (cb, a, r) -> {

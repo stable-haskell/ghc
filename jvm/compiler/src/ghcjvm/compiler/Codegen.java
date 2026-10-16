@@ -198,6 +198,17 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long);
   static final MethodTypeDesc MT_RUNTIMEEXITOPS_SIGNAL =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long);
+  static final ClassDesc CD_PRIMFLOATENCODEOPS = ClassDesc.of("ghcjvm.rts.PrimFloatEncodeOps");
+  static final MethodTypeDesc MT_PRIMFLOAT_TO_DOUBLE =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_double, CD_long, CD_long);
+  static final MethodTypeDesc MT_PRIMFLOAT_TO_FLOAT =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_float, CD_long, CD_long);
+  static final ClassDesc CD_ALLOCATIONCOUNTEROPS =
+      ClassDesc.of("ghcjvm.rts.AllocationCounterOps");
+  static final MethodTypeDesc MT_ALLOC_READ_CURRENT =
+      MethodTypeDesc.of(CD_long, CD_FIBER);
+  static final MethodTypeDesc MT_ALLOC_READ_OTHER =
+      MethodTypeDesc.of(CD_long, CD_FIBER, CD_Object);
   static final ClassDesc CD_POSIXFDTABLE = ClassDesc.of("ghcjvm.rts.PosixFdTable");
   static final MethodTypeDesc MT_POSIXFDTABLE_UNLOCK =
       MethodTypeDesc.of(CD_int, CD_long);
@@ -1046,6 +1057,9 @@ final class Codegen {
         } else if ("primcall".equals(op.op().k())) {
           if (Admission.CLONE_STACK_LABEL.equals(op.op().name())) {
             emitCloneStack(op, k, m);
+          } else if (Admission.ALLOC_CURRENT_LABEL.equals(op.op().name())
+              || Admission.ALLOC_OTHER_LABEL.equals(op.op().name())) {
+            emitAllocCounter(op, k, m);
           } else {
             emitStackDecode(op, k, m);
           }
@@ -2280,14 +2294,19 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 27 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 36 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
     Map<String, Handler> out = new LinkedHashMap<>();
     List<PrimopFamilySpi> families = List.of(
+        new AllocationCounterFamily(),
+        new ApStackValFamily(),
         new ArrayFamily(),
+        new HeapAddrFamily(),
+        new BcoFamily(),
         new ByteArrayFamily(),
+        new CompactRegionFamily(),
         new CcsFamily(),
         new CharFamily(),
         new ConcurrencyFamily(),
@@ -2306,12 +2325,16 @@ final class Codegen {
         new SizedFamily(),
         new StmFamily(),
         new CatchStmFamily(),
+        new ContinuationFamily(),
+        new PromptTagFamily(),
         new SparkFamily(),
         new TagFamily(),
         new TagToEnumFamily(),
         new AnnotateStackFamily(),
         new ThreadFamily(),
+        new UnpackClosureFamily(),
         new WeakFamily(),
+        new WhereFromFamily(),
         new WordFamily());
     for (PrimopFamilySpi fam : families) {
       for (Map.Entry<String, Handler> e : fam.handlers().entrySet()) {
@@ -3921,6 +3944,72 @@ final class Codegen {
     }
   }
 
+  /**
+   * Allocation-counter getter primcalls into the synchronous {@code
+   * AllocationCounterOps.readCurrent}/{@code readOther} legs
+   * (downward bytes, zero nursery offset; the running fiber rides
+   * local slot 1). The other-target read catches the documented
+   * REFUSED {@code IllegalStateException} and faults clean (StackDecode
+   * clone pattern). Admission has already refused every other shape;
+   * the guards below stay as backstops.
+   */
+  private void emitAllocCounter(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.CLONE_STACK_UNIT.equals(op.op().unit())
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw new Failure("primcall operation " + label + " reached code generation");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    if (Admission.ALLOC_CURRENT_LABEL.equals(label)) {
+      if (op.args().size() != 1 || !zeroWidthArg(op.args().get(0), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      cb.aload(1);
+      cb.invokestatic(CD_ALLOCATIONCOUNTEROPS, "readCurrent", MT_ALLOC_READ_CURRENT);
+      Local result = m.alloc(false);
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+      return;
+    }
+    if (!Admission.ALLOC_OTHER_LABEL.equals(label)
+        || op.args().size() != 2
+        || !zeroWidthArg(op.args().get(1), m)) {
+      throw new Failure("primcall operation " + label + " reached code generation");
+    }
+    Val tid = argVal(op.args().get(0), m);
+    if (!tid.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    Local out = m.alloc(false);
+    Local exc = m.alloc(true);
+    Label start = cb.newLabel();
+    Label end = cb.newLabel();
+    Label handler = cb.newLabel();
+    Label ok = cb.newLabel();
+    cb.labelBinding(start);
+    cb.aload(1);
+    load(tid, cb);
+    cb.invokestatic(CD_ALLOCATIONCOUNTEROPS, "readOther", MT_ALLOC_READ_OTHER);
+    cb.lstore(out.slot());
+    cb.labelBinding(end);
+    cb.goto_(ok);
+    cb.labelBinding(handler);
+    cb.astore(exc.slot());
+    cb.aload(1);
+    cb.aload(exc.slot());
+    cb.invokevirtual(
+        ClassDesc.of("java.lang.IllegalStateException"),
+        "getMessage",
+        MethodTypeDesc.of(CD_String));
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
+    cb.exceptionCatch(
+        start, end, handler, ClassDesc.of("java.lang.IllegalStateException"));
+    cb.labelBinding(ok);
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
   /** Resolved decode actuals: snapshot ref local + optional offset word local. */
   private record DecodeArgs(Local snap, Local off) {}
 
@@ -4124,6 +4213,11 @@ final class Codegen {
     } else if (Admission.GET_PROG_ARGV_LABEL.equals(label)
         || Admission.GET_FULL_PROG_ARGV_LABEL.equals(label)) {
       emitProgArgv(op, k, m);
+    } else if (Admission.FLOAT_WORD_DOUBLE_LABEL.equals(label)
+        || Admission.FLOAT_INT_DOUBLE_LABEL.equals(label)
+        || Admission.FLOAT_WORD_FLOAT_LABEL.equals(label)
+        || Admission.FLOAT_INT_FLOAT_LABEL.equals(label)) {
+      emitPrimFloat(op, k, m);
     } else if (Admission.REPORT_HEAP_OVERFLOW_LABEL.equals(label)) {
       emitReportHeapOverflow(op, k, m);
     } else if (Admission.SHUTDOWN_EXIT_LABEL.equals(label)) {
@@ -4929,6 +5023,69 @@ final class Codegen {
     cb.labelBinding(notFault);
     cb.pop();
     deliver(List.of(), k, m);
+  }
+
+  /**
+   * PrimFloat rows: the four exact pure helpers into the synchronous
+   * {@code PrimFloatEncodeOps} legs. Words ride {@code long}; the
+   * {@code double}/{@code float} results convert to bit-words ({@code
+   * Double.doubleToLongBits}/{@code Float.floatToIntBits} widened),
+   * never value-converted. Admission has already refused every other
+   * shape; the guards below stay as backstops.
+   */
+  private void emitPrimFloat(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    boolean wantDouble;
+    if (Admission.FLOAT_WORD_DOUBLE_LABEL.equals(label)) {
+      method = "wordEncodeDouble";
+      wantDouble = true;
+    } else if (Admission.FLOAT_INT_DOUBLE_LABEL.equals(label)) {
+      method = "intEncodeDouble";
+      wantDouble = true;
+    } else if (Admission.FLOAT_WORD_FLOAT_LABEL.equals(label)) {
+      method = "wordEncodeFloat";
+      wantDouble = false;
+    } else if (Admission.FLOAT_INT_FLOAT_LABEL.equals(label)) {
+      method = "intEncodeFloat";
+      wantDouble = false;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val mantissa = argVal(op.args().get(0), m);
+    Val exponent = argVal(op.args().get(1), m);
+    if (mantissa.ref() || exponent.ref() || !zeroWidthArg(op.args().get(2), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(mantissa, cb);
+    load(exponent, cb);
+    if (wantDouble) {
+      cb.invokestatic(CD_PRIMFLOATENCODEOPS, method, MT_PRIMFLOAT_TO_DOUBLE);
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Double,
+          "doubleToLongBits",
+          MethodTypeDesc.of(CD_long, java.lang.constant.ConstantDescs.CD_double));
+    } else {
+      cb.invokestatic(CD_PRIMFLOATENCODEOPS, method, MT_PRIMFLOAT_TO_FLOAT);
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Float,
+          "floatToIntBits",
+          MethodTypeDesc.of(CD_int, java.lang.constant.ConstantDescs.CD_float));
+      cb.i2l();
+    }
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**

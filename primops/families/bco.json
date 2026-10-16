@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "MkApUpd0_Op": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewBCOOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bco",
+  "java_class": "BcoFamily",
+  "schema_version": 1
+}

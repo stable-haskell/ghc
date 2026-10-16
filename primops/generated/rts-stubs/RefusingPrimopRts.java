@@ -14,26 +14,6 @@ public final class RefusingPrimopRts {
   private static final Set<String> REFUSED;
   static {
     Set<String> s = new LinkedHashSet<>();
-    s.add("compactNew#");
-    s.add("compactResize#");
-    s.add("compactContains#");
-    s.add("compactContainsAny#");
-    s.add("compactGetFirstBlock#");
-    s.add("compactGetNextBlock#");
-    s.add("compactAllocateBlock#");
-    s.add("compactFixupPointers#");
-    s.add("compactAdd#");
-    s.add("compactAddWithSharing#");
-    s.add("compactSize#");
-    s.add("addrToAny#");
-    s.add("anyToAddr#");
-    s.add("mkApUpd0#");
-    s.add("newBCO#");
-    s.add("unpackClosure#");
-    s.add("getApStackVal#");
-    s.add("whereFrom#");
-    s.add("setThreadAllocationCounter#");
-    s.add("setOtherThreadAllocationCounter#");
     s.add("broadcast#");
     s.add("pack#");
     s.add("unpack#");

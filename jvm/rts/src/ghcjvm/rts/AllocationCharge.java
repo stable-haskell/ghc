@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Guest allocation charging: pure byte counts plus charge-after-success apply
+ * helpers over the frozen {@link Fiber#allocCounter} seam.
+ *
+ * <p>Lineage continuation of the allocation-counter setter slice ({@link
+ * AllocationCounterOps}, {@code AllocationCounterCheck}): charges land on the
+ * same per-{@link Fiber} guest logical counter (signed Int64 bytes, initially
+ * 0, downward from 0) through the same {@link
+ * AllocationCounterOps#chargeCurrent} wrap primitive, so counter wrap behavior
+ * is defined exactly once. This class adds the <em>how many bytes</em> half
+ * (byte-count formulas) and the <em>when</em> half (apply only after a
+ * successful allocation).
+ *
+ * <p>Contract (explicit, no invention):
+ * <ul>
+ *   <li>Guest logical allocation is counted in signed Int64 bytes, downward
+ *       from 0, with two's-complement wrap on overflow.</li>
+ *   <li>The {@code newByteArray} wrapper charges {@code 8*(2+ceil(n/8))} bytes
+ *       (2 header words + payload words, times 8) <em>only after</em> a
+ *       successful allocation. A failed allocation (negative or
+ *       beyond-capacity size) throws from the allocating call before any
+ *       charge executes, so failure implies zero counter contact, by
+ *       construction.</li>
+ *   <li>No synchronous throw, yield, park, or fault at charge time: applying a
+ *       charge is one atomic counter read-modify-write. It never touches
+ *       registers, the explicit stack, the scheduler, masking, or fault
+ *       state.</li>
+ *   <li>Allocation <em>limits</em> stay REFUSED: there are no limit
+ *       enable/disable or limit-breach entries here (same out-of-scope rule as
+ *       {@link AllocationCounterOps}: no materialized-safe-point async
+ *       delivery exists on this RTS, so no limit behavior is claimed). Driving
+ *       a counter arbitrarily negative never trips anything.</li>
+ *   <li>No Java-thread-allocation surrogate and no heap/RSS proxy: the only
+ *       observation is the guest counter on the explicit {@link Fiber}.</li>
+ *   <li>Codegen callsite insertion stays integrator-owned: this class is the
+ *       pure helper plus the wrappers callsites invoke. It never touches
+ *       codegen, spec, admission, or the loader.</li>
+ * </ul>
+ *
+ * <p>Formula evaluation order (bit-deterministic, wrap-explicit): for {@code
+ * nBytes >= 0}, {@code payloadWords = (nBytes >>> 3) + ((nBytes & 7) == 0 ? 0 :
+ * 1)} computes {@code ceil(nBytes/8)} exactly with no intermediate overflow,
+ * then {@code bytes = (payloadWords + 2) * 8} in Java {@code long} arithmetic
+ * (wraps mod 2^64). For {@code nBytes} in {@code [0, 9223372036854775784]}
+ * the result is exact with no wrap; above that it wraps mod 2^64
+ * (target-defined total extension: unreachable through the wrappers, whose
+ * allocation fails first on {@code int} capacity, so the wrap edge is
+ * exercised only as a pure-function pin).
+ *
+ * <p>Pinned and aligned-pinned byte arrays share the exact same count:
+ * pinning is a GC placement property, not a closure-shape property, and this
+ * RTS represents all three with the identical {@link ByteArray} shape (one
+ * boolean flag apart), so the guest-logical closure is {@code
+ * 8*(2+ceil(n/8))} regardless of pin state or (advisory) alignment. Native
+ * differential equality of any row is Root-owned and claimed nowhere here.
+ *
+ * <p>Negative sizes have no count: {@code newByteArrayBytes} refuses {@code
+ * nBytes < 0} with {@link IndexOutOfBoundsException}, mirroring the {@link
+ * ByteArrayOps} size refusal for the allocation it would follow. Every
+ * non-bytearray kind refuses through {@link #otherKindBytes}: no pinned
+ * formula exists, so no fake count is produced.
+ */
+public final class AllocationCharge {
+  private AllocationCharge() {}
+
+  /**
+   * Exact guest-logical byte count for a {@code nBytes}-byte byte array:
+   * {@code 8*(2+ceil(nBytes/8))}. Pure and total on {@code nBytes >= 0};
+   * wraps mod 2^64 past {@code nBytes 9223372036854775784} (see the class
+   * note).
+   *
+   * @param nBytes the requested payload size in bytes; must be {@code >= 0}
+   * @return the signed Int64 byte charge
+   * @throws IndexOutOfBoundsException when {@code nBytes < 0} (no count
+   *     exists for a size that can never allocate)
+   */
+  public static long newByteArrayBytes(long nBytes) {
+    if (nBytes < 0) {
+      throw new IndexOutOfBoundsException("AllocationCharge.newByteArrayBytes nBytes " + nBytes);
+    }
+    long payloadWords = (nBytes >>> 3) + ((nBytes & 7L) == 0L ? 0L : 1L);
+    return (payloadWords + 2L) * 8L;
+  }
+
+  /**
+   * Explicit refuse/owed point for every non-bytearray allocation kind. No
+   * pinned formula exists for any other kind, so this always throws rather
+   * than produce a fake count.
+   *
+   * @param kindName the kind asking for a count (naming only, for the
+   *     diagnostic); non-null
+   * @return never returns normally
+   * @throws NullPointerException when {@code kindName} is null
+   * @throws UnsupportedOperationException always, with an {@code OWED}
+   *     diagnostic naming the kind
+   */
+  public static long otherKindBytes(String kindName) {
+    if (kindName == null) {
+      throw new NullPointerException("AllocationCharge.otherKindBytes kind");
+    }
+    throw new UnsupportedOperationException(
+        "OWED: no pinned allocation-charge formula for kind " + kindName);
+  }
+
+  /**
+   * Raw charge primitive for integrator callsites: subtract {@code bytes} from
+   * {@code f}'s counter with wrap. Callsites must invoke this only after a
+   * successful allocation; the combined {@code *Charged} wrappers enforce
+   * that ordering by construction.
+   *
+   * <p>Never throws (except fail-fast on a null fiber), never yields, parks,
+   * faults, or touches registers, the explicit stack, or the scheduler: one
+   * atomic counter read-modify-write via {@link
+   * AllocationCounterOps#chargeCurrent}.
+   *
+   * @param f the fiber to charge; non-null
+   * @param bytes the signed Int64 byte charge (usually from {@link
+   *     #newByteArrayBytes})
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static void chargeAfterSuccess(Fiber f, long bytes) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCharge.chargeAfterSuccess fiber");
+    }
+    AllocationCounterOps.chargeCurrent(f, bytes);
+  }
+
+  /**
+   * Allocate {@code nBytes} via {@link ByteArrayOps#newByteArray} and, only
+   * after that allocation succeeds, charge {@link
+   * #newByteArrayBytes(long)} against {@code f}. An allocation throw leaves
+   * the counter bit-identical (the charge is textually after the allocating
+   * call). Touches nothing on {@code f} besides the counter.
+   *
+   * @param f the fiber to charge; non-null (validated before allocating)
+   * @param nBytes the requested payload size in bytes
+   * @return the allocated array
+   * @throws NullPointerException when {@code f} is null
+   * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
+   *     allocation; no charge)
+   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
+   *     allocation; no charge)
+   */
+  public static ByteArray newByteArrayCharged(Fiber f, long nBytes) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCharge.newByteArrayCharged fiber");
+    }
+    ByteArray allocated = ByteArrayOps.newByteArray(nBytes);
+    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    return allocated;
+  }
+
+  /**
+   * Pinned variant of {@link #newByteArrayCharged}: allocates via {@link
+   * ByteArrayOps#newPinnedByteArray} and charges the same shape count (see
+   * the class note on pin state).
+   *
+   * @throws NullPointerException when {@code f} is null
+   * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
+   *     allocation; no charge)
+   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
+   *     allocation; no charge)
+   */
+  public static ByteArray newPinnedByteArrayCharged(Fiber f, long nBytes) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCharge.newPinnedByteArrayCharged fiber");
+    }
+    ByteArray allocated = ByteArrayOps.newPinnedByteArray(nBytes);
+    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    return allocated;
+  }
+
+  /**
+   * Aligned-pinned variant of {@link #newByteArrayCharged}: allocates via
+   * {@link ByteArrayOps#newAlignedPinnedByteArray} and charges the same shape
+   * count (alignment is advisory on this RTS and does not change the
+   * guest-logical closure).
+   *
+   * @throws NullPointerException when {@code f} is null
+   * @throws IllegalArgumentException when {@code align <= 0} (from
+   *     allocation; no charge)
+   * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
+   *     allocation; no charge)
+   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
+   *     allocation; no charge)
+   */
+  public static ByteArray newAlignedPinnedByteArrayCharged(Fiber f, long nBytes, long align) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCharge.newAlignedPinnedByteArrayCharged fiber");
+    }
+    ByteArray allocated = ByteArrayOps.newAlignedPinnedByteArray(nBytes, align);
+    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    return allocated;
+  }
+}

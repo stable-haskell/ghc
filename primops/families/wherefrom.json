@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "WhereFromOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "wherefrom",
+  "java_class": "WhereFromFamily",
+  "schema_version": 1
+}

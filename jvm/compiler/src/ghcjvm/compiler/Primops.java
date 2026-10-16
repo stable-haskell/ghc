@@ -251,9 +251,12 @@ public final class Primops {
       case "makeStablePtr#" -> i == 0; // a_levpoly payload, never entered
       case "mkWeak#", "mkWeakNoFinalizer#" -> i == 0 || i == 1; // k/v levpoly
       case "keepAlive#" -> i == 0; // a_levpoly
-      case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
-      case "getCCSOf#" -> i == 0; // a_levpoly object, never forced (Goal 0024 P5)
-      case "prefetchValue0#", "prefetchValue1#", "prefetchValue2#", "prefetchValue3#" -> i == 0; // a_levpoly, cf. touch#
+      // Bare `a` is lifted-kind (pinned alphaTyVarSpec), never
+      // levpoly: exact LIFTED, deliberately NOT argRepPoly. (touch# is
+      // genuinely a_levpoly; these rows only resemble it.)
+      case "getCurrentCCS#" -> false; // bare-a dummy, never forced
+      case "getCCSOf#" -> false; // bare-a object, never forced (Goal 0024 P5)
+      case "prefetchValue0#", "prefetchValue1#", "prefetchValue2#", "prefetchValue3#" -> false; // bare a
       // annotateStack# arg0 is ordinary lifted b (pinned betaTyVarSpec):
       // exact LIFTED, deliberately NOT argRepPoly (no WORD/VEC/UNLIFTED).
       default -> false;
@@ -276,7 +279,9 @@ public final class Primops {
       case "readMutVar#" -> i == 1; // a_levpoly
       case "casMutVar#" -> i == 2; // a_levpoly witness
       case "atomicSwapMutVar#" -> i == 1; // a_levpoly old
-      case "atomicModifyMutVar2#", "atomicModifyMutVar_#" -> i == 1 || i == 2; // a/c witness
+      // Bare `a`/`c` witnesses are lifted-kind (pinned
+      // alpha/gammaTyVarSpec), never polymorphic.
+      case "atomicModifyMutVar2#", "atomicModifyMutVar_#" -> false; // a/c witness
       case "takeMVar#", "readMVar#" -> i == 1; // a_levpoly
       case "tryTakeMVar#", "tryReadMVar#" -> i == 2; // a_levpoly
       case "atomically#" -> i == 1;
@@ -284,17 +289,22 @@ public final class Primops {
       case "catchRetry#" -> i == 1;
       case "catchSTM#" -> i == 1; // a_levpoly (catchRetry# precedent)
       case "readTVar#", "readTVarIO#" -> i == 1;
-      case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
+      case "tagToEnum#" -> false; // bare `a` is lifted-kind, never poly
       case "keepAlive#" -> i == 0; // b_reppoly (representative LIFTED; Admission narrows to LIFTED)
       case "deRefWeak#" -> i == 2; // a_levpoly value
-      // Goal 0024 P5: result `a` is a bare type variable in the pinned
-      // signature, so the A1 bare-var rule derives res_poly[1]=True
-      // (tagToEnum#/catch#/keepAlive# precedent: representative LIFTED,
-      // admission checks non-void only; caller/callee consistency still
-      // refuses wrong-lane consumers). This corrects C6 §5's no-poly line.
-      case "clearCCS#" -> i == 1;
+      // Bare `a` is lifted-kind (pinned alphaTyVarSpec), never
+      // poly: the old A1 bare-var rule derived res_poly[1]=True and
+      // this arm matched it; both are now corrected to the pinned
+      // kinds (representative LIFTED; caller/callee consistency still
+      // refuses wrong-lane consumers).
+      case "clearCCS#" -> false;
       case "deRefStablePtr#" -> i == 1; // a_levpoly payload, never entered
       case "annotateStack#" -> i == 1; // a_reppoly value (catch# precedent)
+      // Goal 0028: addrToAny# `Addr# -> (# a_levpoly #)` is boxed
+      // levity-only (representative BOXED; Admission narrows the
+      // result to LIFTED/UNLIFTED/BOXED, rejecting Addr/vector/
+      // numeric lanes).
+      case "addrToAny#" -> i == 0; // a_levpoly, boxed-only narrowing
       default -> false;
     };
   }
@@ -311,7 +321,8 @@ public final class Primops {
           "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#",
           "annotateStack#", // row 713: handler enters the action, Abi-status return
           "prompt#", "control0#", // control delimiters: handlers return Abi status
-          "clearCCS#" -> true; // Goal 0024 P5: transparent-apply handler
+          "clearCCS#", // Goal 0024 P5: transparent-apply handler
+          "killThread#" -> true; // self-kill returns RAISE (ThreadFamily.controlEffects)
       default -> false;
     };
   }
@@ -805,6 +816,40 @@ public final class Primops {
     // legacy/unsupported carriers refuse). This file keeps the Spec
     // shape.
     registerHeapClosureFamily();
+    // WHEREFROM whereFrom# (Goal 0028): a -> Addr# -> State# s ->
+    // (# State# s, Int# #); current-info inspection only, never
+    // forced. Codegen-owned handler (FAULT dispatch); no poly arms
+    // (bare `a` is lifted-kind, not lev-poly).
+    registerWhereFromFamily();
+    // UNPACK unpackClosure# (Goal 0028): a -> (# Addr#, ByteArray#,
+    // Array# b #); first profile is pointer-free nonempty full-word
+    // constructors. Codegen-owned handler; concrete reps.
+    registerUnpackClosureFamily();
+    // COMPACT3 compactNew#/Resize#/Size# (Goal 0028 empty-region
+    // slice): Compact# is UNLIFTED (pinned unliftedRepTy + exact
+    // compiled JSTG; the old ADDR mirror was wrong). Plain emitters
+    // on the shared reference lane.
+    registerCompactRegionFamily();
+    // BCO2 newBCO#/mkApUpd0# (Goal 0028 partial 2-op dialect):
+    // mkApUpd0# `BCO -> (# a #)` result is LIFTED (bare `a` is
+    // lifted-kind; no resultRepPoly — old A1 bare-var rule is not
+    // copied into new rows). Codegen-owned handlers.
+    registerBcoFamily();
+    // ALLOCCOUNT setThread/setOtherThreadAllocationCounter# (Goal
+    // 0028 setter slice): Int64# values, raw/offset-shaped stores.
+    // Codegen-owned handlers (unresolvable-carrier FAULT); getters
+    // arrive as foreign prims, limits stay refused.
+    registerAllocationCounterFamily();
+    // APSTACKVAL getApStackVal# (Goal 0028): a -> Int# -> (# Int#,
+    // b #), stateless; miss echoes (0,input), hit reads the bounded
+    // flat slot space. Both lanes LIFTED/INT concrete.
+    registerApStackValFamily();
+    // HEAPADDR anyToAddr#/addrToAny# (Goal 0028 bounded JVM identity
+    // roundtrip): forward is lifted-only (no argRepPoly); inverse is
+    // boxed-levity-only (representative BOXED + resultRepPoly arm +
+    // Admission narrowing to LIFTED/UNLIFTED/BOXED). Codegen-owned
+    // handlers; no unrestricted native-address compatibility.
+    registerHeapAddrFamily();
     // INDEXCHAR indexCharOffAddr# (Goal 0024 named memory family for real
     // CString): Addr# + byte offset -> Char# over the ordinary lane ABI
     // (reference, word) -> word; Char width is 1 so the index is the byte
@@ -1736,6 +1781,93 @@ public final class Primops {
     Map<String, Emitter> e = new HeapClosureFamily().emitters();
     SPECS.put("closureSize#", new Spec(1, 1,
         List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "closureSize#")));
+  }
+
+  private static void registerWhereFromFamily() {
+    Map<String, Emitter> e = new WhereFromFamily().emitters();
+    SPECS.put("whereFrom#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "whereFrom#")));
+  }
+
+  private static void registerUnpackClosureFamily() {
+    Map<String, Emitter> e = new UnpackClosureFamily().emitters();
+    SPECS.put("unpackClosure#", new Spec(1, 3,
+        List.of(Rep.LIFTED), List.of(Rep.ADDR, Rep.UNLIFTED, Rep.UNLIFTED),
+        need(e, "unpackClosure#")));
+  }
+
+  private static void registerCompactRegionFamily() {
+    Map<String, Emitter> e = new CompactRegionFamily().emitters();
+    SPECS.put("compactNew#", new Spec(2, 2,
+        List.of(Rep.WORD, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "compactNew#")));
+    SPECS.put("compactResize#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        need(e, "compactResize#")));
+    SPECS.put("compactSize#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        need(e, "compactSize#")));
+    SPECS.put("compactContains#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "compactContains#")));
+    SPECS.put("compactContainsAny#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        need(e, "compactContainsAny#")));
+    SPECS.put("compactGetFirstBlock#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR, Rep.WORD),
+        need(e, "compactGetFirstBlock#")));
+    SPECS.put("compactGetNextBlock#", new Spec(3, 3,
+        List.of(Rep.UNLIFTED, Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.ADDR, Rep.WORD),
+        need(e, "compactGetNextBlock#")));
+    SPECS.put("compactAllocateBlock#", new Spec(3, 2,
+        List.of(Rep.WORD, Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "compactAllocateBlock#")));
+    SPECS.put("compactFixupPointers#", new Spec(3, 3,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED, Rep.ADDR),
+        need(e, "compactFixupPointers#")));
+    SPECS.put("compactAdd#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "compactAdd#")));
+    SPECS.put("compactAddWithSharing#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "compactAddWithSharing#")));
+  }
+
+  private static void registerBcoFamily() {
+    Map<String, Emitter> e = new BcoFamily().emitters();
+    SPECS.put("newBCO#", new Spec(6, 2,
+        List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newBCO#")));
+    SPECS.put("mkApUpd0#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.LIFTED), need(e, "mkApUpd0#")));
+  }
+
+  private static void registerAllocationCounterFamily() {
+    Map<String, Emitter> e = new AllocationCounterFamily().emitters();
+    SPECS.put("setThreadAllocationCounter#", new Spec(2, 1,
+        List.of(Rep.INT64, Rep.VOID), List.of(Rep.VOID),
+        need(e, "setThreadAllocationCounter#")));
+    SPECS.put("setOtherThreadAllocationCounter#", new Spec(3, 1,
+        List.of(Rep.INT64, Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID),
+        need(e, "setOtherThreadAllocationCounter#")));
+  }
+
+  private static void registerApStackValFamily() {
+    Map<String, Emitter> e = new ApStackValFamily().emitters();
+    SPECS.put("getApStackVal#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.INT), List.of(Rep.INT, Rep.LIFTED),
+        need(e, "getApStackVal#")));
+  }
+
+  private static void registerHeapAddrFamily() {
+    Map<String, Emitter> e = new HeapAddrFamily().emitters();
+    SPECS.put("anyToAddr#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.ADDR),
+        need(e, "anyToAddr#")));
+    SPECS.put("addrToAny#", new Spec(1, 1,
+        List.of(Rep.ADDR), List.of(Rep.BOXED),
+        need(e, "addrToAny#")));
   }
 
   /**

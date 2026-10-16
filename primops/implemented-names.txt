@@ -26,6 +26,7 @@ addCFinalizerToWeak#
 addIntC#
 addWordC#
 addr2Int#
+addrToAny#
 and#
 and64#
 andI#
@@ -33,6 +34,7 @@ andWord16#
 andWord32#
 andWord8#
 annotateStack#
+anyToAddr#
 asinDouble#
 asinFloat#
 asinhDouble#
@@ -124,6 +126,17 @@ clz16#
 clz32#
 clz64#
 clz8#
+compactAdd#
+compactAddWithSharing#
+compactAllocateBlock#
+compactContains#
+compactContainsAny#
+compactFixupPointers#
+compactGetFirstBlock#
+compactGetNextBlock#
+compactNew#
+compactResize#
+compactSize#
 compareByteArrays#
 control0#
 copyAddrToAddr#
@@ -246,6 +259,7 @@ geWord16#
 geWord32#
 geWord64#
 geWord8#
+getApStackVal#
 getCCSOf#
 getCurrentCCS#
 getMaskingState#
@@ -631,6 +645,7 @@ minusWord64X8#
 minusWord8X16#
 minusWord8X32#
 minusWord8X64#
+mkApUpd0#
 mkWeak#
 mkWeakNoFinalizer#
 mulIntMayOflo#
@@ -681,6 +696,7 @@ negateInt8X32#
 negateInt8X64#
 newAlignedPinnedByteArray#
 newArray#
+newBCO#
 newByteArray#
 newMVar#
 newMutVar#
@@ -1084,6 +1100,8 @@ resizeMutableByteArray#
 retry#
 setAddrRange#
 setByteArray#
+setOtherThreadAllocationCounter#
+setThreadAllocationCounter#
 shrinkMutableByteArray#
 shrinkSmallMutableArray#
 shuffleDoubleX2#
@@ -1225,6 +1243,7 @@ uncheckedShiftRLWord16#
 uncheckedShiftRLWord32#
 uncheckedShiftRLWord8#
 unmaskAsyncExceptions#
+unpackClosure#
 unpackDoubleX2#
 unpackDoubleX4#
 unpackDoubleX8#
@@ -1263,6 +1282,7 @@ unsafeThawByteArray#
 unsafeThawSmallArray#
 waitRead#
 waitWrite#
+whereFrom#
 word16ToInt16#
 word16ToWord#
 word2Double#

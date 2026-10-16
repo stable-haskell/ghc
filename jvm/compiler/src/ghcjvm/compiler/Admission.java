@@ -349,6 +349,41 @@ public final class Admission {
   static final String GET_FULL_PROG_ARGV_LABEL = "getFullProgArgv";
 
   /**
+   * PrimFloat rows: exact labels for the four pinned machine-word
+   * mantissa/exponent helpers ({@code rts/StgPrimFloat.c:51-133},
+   * {@code rts/include/rts/PrimFloat.h:14-19}, unsafe ccall static).
+   * Pure at the Haskell level, but STG threads the {@code realWorld#}
+   * state token as the last arg (verified in exported JSTG). Lower to
+   * the synchronous {@code PrimFloatEncodeOps} legs
+   * (first-round-then-ldexp native order; words ride {@code long},
+   * results convert to bit-words). Only the exact 3-arg shapes admit:
+   * {@code (WORD, INT, VOID) -> [DOUBLE]}, {@code (INT, INT, VOID) ->
+   * [DOUBLE]}, {@code (WORD, INT, VOID) -> [FLOAT]}, {@code (INT, INT,
+   * VOID) -> [FLOAT]}. Every other conv/safety/target/label/arity/rep
+   * stays refused.
+   */
+  static final String FLOAT_WORD_DOUBLE_LABEL = "__word_encodeDouble";
+  static final String FLOAT_INT_DOUBLE_LABEL = "__int_encodeDouble";
+  static final String FLOAT_WORD_FLOAT_LABEL = "__word_encodeFloat";
+  static final String FLOAT_INT_FLOAT_LABEL = "__int_encodeFloat";
+
+  /**
+   * Allocation-counter getter rows: exact labels for the two pinned
+   * {@code foreign import prim} getters ({@code
+   * GHC.Internal.Prim.Ext:89}, {@code
+   * GHC.Internal.AllocationLimitHandler:78}). They arrive as
+   * k=primcall (PrimCallConv desugars via dsPrimCall, not FCallOp).
+   * Lower to the synchronous {@code AllocationCounterOps.readCurrent}
+   * / {@code readOther} legs (downward bytes, zero nursery offset;
+   * unresolvable other-target FAULTs). Only the exact shapes admit:
+   * current {@code (VOID) -> [INT64]}, other {@code
+   * (UNLIFTED-ThreadId, VOID) -> [INT64]}. Allocation LIMITS stay
+   * refused scope. Every other label/unit/arity/rep stays refused.
+   */
+  static final String ALLOC_CURRENT_LABEL = "stg_getThreadAllocationCounterzh";
+  static final String ALLOC_OTHER_LABEL = "stg_getOtherThreadAllocationCounterzh";
+
+  /**
    * HELLO-FFI overflow row: exact label for pinned {@code
    * reportStackOverflow} ({@code rts/RtsUtils.c:191}, unsafe ccall
    * static). Lowers to the synchronous {@code
@@ -1188,7 +1223,7 @@ public final class Admission {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
-          || shutdownExit(op) || shutdownSignal(op)) {
+          || shutdownExit(op) || shutdownSignal(op) || primFloat(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1201,7 +1236,7 @@ public final class Admission {
               // ka7 stack-clone seam + Hello StackDecode seam: exact bind
               // only. prim-call stays out of Features.SUPPORTED, so every
               // other primcall still dies in needFeature.
-              if (cloneMyStack(op) || stackDecodePrimcall(op)) {
+              if (cloneMyStack(op) || stackDecodePrimcall(op) || allocCounterPrimcall(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1234,6 +1269,10 @@ public final class Admission {
               // lifted. Both run before the generic poly acceptance.
               atomicSwapShape(op);
               atomicModifyShape(op);
+              // HEAPADDR: addrToAny# a_levpoly result narrows to exact
+              // boxed (LIFTED/UNLIFTED/BOXED). Runs before the generic
+              // poly acceptance.
+              addrToAnyShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
               if (op.resultReps().size() != spec.resultSlots()) {
@@ -2544,6 +2583,47 @@ public final class Admission {
     }
 
     /**
+     * PrimFloat rows: the four exact {@code foreign ccall unsafe static}
+     * helpers (state token last). Mantissa {@code WORD} for the {@code
+     * __word_} pair, {@code INT} for the {@code __int_} pair; exponent
+     * always {@code INT}; result {@code DOUBLE} or {@code FLOAT} by
+     * label.
+     */
+    boolean primFloat(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3) {
+        return false;
+      }
+      String label = o.name();
+      List<Rep> wantMantissa;
+      List<Rep> wantResult;
+      if (FLOAT_WORD_DOUBLE_LABEL.equals(label)) {
+        wantMantissa = List.of(Rep.WORD);
+        wantResult = List.of(Rep.DOUBLE);
+      } else if (FLOAT_INT_DOUBLE_LABEL.equals(label)) {
+        wantMantissa = List.of(Rep.INT);
+        wantResult = List.of(Rep.DOUBLE);
+      } else if (FLOAT_WORD_FLOAT_LABEL.equals(label)) {
+        wantMantissa = List.of(Rep.WORD);
+        wantResult = List.of(Rep.FLOAT);
+      } else if (FLOAT_INT_FLOAT_LABEL.equals(label)) {
+        wantMantissa = List.of(Rep.INT);
+        wantResult = List.of(Rep.FLOAT);
+      } else {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return wantResult.equals(op.resultReps())
+          && wantMantissa.equals(argReps(op.args().get(0)))
+          && List.of(Rep.INT).equals(argReps(op.args().get(1)))
+          && token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * HELLO-FFI heap row: exact {@code foreign ccall unsafe static}
      * function {@code reportHeapOverflow(void#) -> []} (TopHandler
      * HeapOverflow branch, {@code GHC.Internal.Conc.Sync:941}). The
@@ -2838,6 +2918,37 @@ public final class Admission {
           && List.of(Rep.WORD).equals(argReps(op.args().get(1)));
     }
 
+    /**
+     * Allocation-counter getter primcalls: exact binds for the two
+     * pinned {@code foreign import prim} getters (unit ghc-internal,
+     * like the StackDecode seam). Current: 1 state-token arg, {@code
+     * [INT64]} result. Other: UNLIFTED ThreadId# + state token, {@code
+     * [INT64]} result. Unresolvable other-target FAULTs at runtime.
+     */
+    boolean allocCounterPrimcall(OpE op) {
+      Op o = op.op();
+      if (!CLONE_STACK_UNIT.equals(o.unit())
+          || !List.of(Rep.INT64).equals(op.resultReps())) {
+        return false;
+      }
+      if (ALLOC_CURRENT_LABEL.equals(o.name())) {
+        if (op.args().size() != 1) {
+          return false;
+        }
+        List<Rep> state = argReps(op.args().get(0));
+        return state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
+      }
+      if (ALLOC_OTHER_LABEL.equals(o.name())) {
+        if (op.args().size() != 2) {
+          return false;
+        }
+        List<Rep> state = argReps(op.args().get(1));
+        return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
+            && state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
+      }
+      return false;
+    }
+
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */
     List<Rep> argReps(Arg a) {
       return switch (a) {
@@ -3046,6 +3157,29 @@ public final class Admission {
     /** BOXED levity: LIFTED or UNLIFTED, never AddrRep or a word/float lane. */
     static boolean isBoxed(Rep rep) {
       return rep.kind() == Rep.Kind.LIFTED || rep.kind() == Rep.Kind.UNLIFTED;
+    }
+
+    /**
+     * HEAPADDR: {@code addrToAny#} result (doc position 0) is boxed
+     * levity-only: exactly LIFTED, UNLIFTED, or BOXED. Addr, vector,
+     * word/int/float/double lanes are refused even though every
+     * admitted result rides the reference bank. The forward {@code
+     * anyToAddr#} input is exactly LIFTED via its Spec row (no
+     * argRepPoly arm), so no narrowing is needed there.
+     */
+    void addrToAnyShape(OpE op) throws Refusal {
+      if (!"addrToAny#".equals(op.op().name())) {
+        return;
+      }
+      if (op.resultReps().size() == 1) {
+        Rep r = op.resultReps().get(0);
+        if (r.kind() != Rep.Kind.LIFTED
+            && r.kind() != Rep.Kind.UNLIFTED
+            && r.kind() != Rep.Kind.BOXED) {
+          refuse("primop addrToAny# result 0 expects a boxed"
+              + " (LIFTED/UNLIFTED/BOXED) value, got " + r.name());
+        }
+      }
     }
 
     /**
