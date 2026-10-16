@@ -82,6 +82,20 @@
       "native": "native-atomic",
       "program": "febuild-O1",
       "undef": null
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.rts.MixedAtomicStorageGateCheck",
+      "expect_stdout_has": "MixedAtomicStorageGateCheck: PASS",
+      "heap_mb": 256,
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "name": "mixed-gate",
+      "native_access": true,
+      "timeout": 30
     }
   ],
   "modules": [
