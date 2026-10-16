@@ -8,6 +8,7 @@
   ghc_jvm.py run [LAUNCHER-OPTIONS] --io PROGRAM.jar Module.main [--jvm OPTION]...
   ghc_jvm.py bundle --bundle DIR --entry Module.name [-O0|-O1] --args=N --expected FILE MODULE.hs...
   ghc_jvm.py replay DIR
+  ghc_jvm.py executable [-o OUT] [-O0|-O1] [--timeout S] [--home DIR] [--version] Main.hs
 
 `build` runs, in order: the frontend (`.build/frontend`), the JSTG v2
 validator (`jstg2`), the compiler (`.build/jvm/ghc-jvm-compiler.jar`), and a
@@ -73,14 +74,27 @@ def _build_root() -> Path:
     return build_root_guard.resolve_build_root(ROOT)
 
 
-FRONTEND = _build_root() / "frontend" / "bin" / "ghc-jvm-frontend"
-COMPILER_JAR = _build_root() / "jvm" / "ghc-jvm-compiler.jar"
-RTS_JAR = _build_root() / "jvm" / "ghc-jvm-rts.jar"
+try:
+    _CHECKOUT_BUILD_ROOT: Path | None = _build_root()
+except Exception:
+    # Outside a checkout (an installed copy) there is no build root; the
+    # checkout ops fail closed per-tool below, and the executable op uses
+    # its own install-tree discovery instead. Importing must never fail.
+    _CHECKOUT_BUILD_ROOT = None
+
+
+def _checkout_tool(*parts: str) -> Path | None:
+    return _CHECKOUT_BUILD_ROOT.joinpath(*parts) if _CHECKOUT_BUILD_ROOT is not None else None
+
+
+FRONTEND = _checkout_tool("frontend", "bin", "ghc-jvm-frontend")
+COMPILER_JAR = _checkout_tool("jvm", "ghc-jvm-compiler.jar")
+RTS_JAR = _checkout_tool("jvm", "ghc-jvm-rts.jar")
 # Pinned Bouncy Castle provider for the MD5 Fingerprint bridge (Goal 0024).
 # A missing -cp entry is ignored by java and a missing readable entry is a
 # dead sandbox literal, so this stays unconditional: programs that never
 # touch MD5 behave identically with the jar absent.
-BCPROV_JAR = _build_root() / "deps" / "bcprov-jdk18on-1.83.jar"
+BCPROV_JAR = _checkout_tool("deps", "bcprov-jdk18on-1.83.jar")
 TIMEOUT = 1800
 TIMED_OUT = 6
 OUTPUT_CAPPED = 7
@@ -154,10 +168,11 @@ def build(args: argparse.Namespace) -> int:
 
 def build_steps(args: argparse.Namespace, out: Path) -> int:
     jar = out / "program.jar"
-    for tool in (FRONTEND, COMPILER_JAR, RTS_JAR):
-        if not tool.exists():
-            print(f"ghc_jvm: {tool} is missing; run `make frontend jvm`", file=sys.stderr)
+    for name, tool in (("frontend", FRONTEND), ("compiler.jar", COMPILER_JAR), ("rts.jar", RTS_JAR)):
+        if tool is None or not tool.exists():
+            print(f"ghc_jvm: {name} ({tool}) is missing; run `make frontend jvm`", file=sys.stderr)
             return 2
+    assert FRONTEND is not None and COMPILER_JAR is not None and RTS_JAR is not None
     src = out / "src"
     jstg = out / "jstg"
     shutil.rmtree(src, ignore_errors=True)
@@ -237,9 +252,10 @@ def run(rest: list[str]) -> int:
             jvm_opts.append(opt)
         else:
             launcher.append(a)
-    if not RTS_JAR.exists():
-        print(f"ghc_jvm: {RTS_JAR} is missing; run `make jvm`", file=sys.stderr)
+    if RTS_JAR is None or not RTS_JAR.exists():
+        print(f"ghc_jvm: rts.jar ({RTS_JAR}) is missing; run `make jvm`", file=sys.stderr)
         return 2
+    assert RTS_JAR is not None and BCPROV_JAR is not None
     # The JVM runs in its own work directory, so a relative JAR path is resolved here.
     launcher = [str(Path(a).resolve()) if a.endswith(".jar") else a for a in launcher]
     try:
@@ -278,6 +294,8 @@ def sha256(data: bytes) -> str:
 
 def tool_hashes() -> dict[str, str]:
     """The tools a build and a run use: content hashes, and the JVM's resolved path."""
+    if FRONTEND is None or COMPILER_JAR is None or RTS_JAR is None:
+        raise RuntimeError("ghc_jvm: no checkout build root; run `make frontend jvm` in a checkout")
     validator = hashlib.sha256()
     for p in sorted((ROOT / "jstg2").glob("*.py")):
         if not p.name.startswith("test_"):
@@ -413,6 +431,213 @@ def replay_command(argv: list[str]) -> int:
     return 0
 
 
+# ------------------------------------------------------- executable jars
+#
+# `executable_command` is the canonical source-to-executable-JAR operation
+# (Goal 0028 early demo). The installed `jvm-unknown-java25-ghc` wrapper is
+# thin: it puts this file's directory on sys.path and calls
+# `executable_command(sys.argv[1:])`. The same op runs from a checkout as
+# `ghc_jvm.py executable ...` with GHC_JVM_HOME naming an install tree.
+#
+# Pipeline (the qualified one, no second framework): pinned matching GHC
+# frontend (`ghc-jvm-frontend --jstg-out`, --make semantics) -> JSTG v2
+# validator (`jstg2`, unskippable) -> compiler (`ghcjvm.compiler.Main
+# --require-entry`, which records the entry) -> executable assembly
+# (`ghcjvm.compiler.AssembleExecutable` + `ghcjvm.rts.JarMain` manifest).
+# The user's source compiles fresh every run; only the validated
+# boot-library cache (`bootlib.index.json`) is reused, after per-file
+# sha256 re-verification. Exit codes mirror `build`: 0 success;
+# 1 frontend failed; 2 usage/unsupported option/missing resource;
+# 3 validator refused; 4 compiler failed; 5 assembly failed; 6 timeout.
+
+DEMO_PROG = "jvm-unknown-java25-ghc"
+DEMO_VERSION = "jvm-unknown-java25-ghc 0.1 (target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)"
+REQUIRED_JAVA_MAJOR = "25"
+
+
+def install_home(explicit: str | None = None) -> Path:
+    """The install prefix: --home wins, then GHC_JVM_HOME, then the prefix
+    above this file when it sits at <prefix>/libexec/ghc-jvm/ghc_jvm.py."""
+    if explicit:
+        return Path(explicit)
+    env = os.environ.get("GHC_JVM_HOME")
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve()
+    if here.parent.name == "ghc-jvm" and here.parents[1].name == "libexec":
+        return here.parents[2]
+    return here.parents[1]
+
+
+def discover_executable_tools(home: Path) -> tuple[dict[str, Path], str | None]:
+    """Validate the install tree. Returns (tools, error)."""
+    lib = home / "libexec" / "ghc-jvm"
+    share = home / "share" / "ghc-jvm"
+    tools = {
+        "frontend": lib / "frontend" / "bin" / "ghc-jvm-frontend",
+        "compiler_jar": lib / "jvm" / "ghc-jvm-compiler.jar",
+        "rts_jar": lib / "jvm" / "ghc-jvm-rts.jar",
+        "bcprov_jar": lib / "deps" / "bcprov-jdk18on-1.83.jar",
+        "rts_classes": lib / "jvm" / "rts",
+        "nativedir": lib / "native",
+        "licenses": lib / "licenses",
+        "bootlib_index": share / "bootlib.index.json",
+        "validator_home": lib,
+    }
+    missing = [k for k, p in tools.items() if not p.exists()]
+    if missing:
+        return tools, f"install tree {home} is missing: {', '.join(missing)}"
+    if not (lib / "jstg2").is_dir():
+        return tools, f"install tree {home} is missing: jstg2 validator package"
+    return tools, None
+
+
+def check_java25(exe: str) -> str | None:
+    """Refuse every JDK that is not the pinned Java 25 profile."""
+    try:
+        r = procgroup.run([exe, "-version"], timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return f"{exe} is not runnable; set JAVA_HOME to pinned Temurin 25"
+    out = (r.stderr or "") + (r.stdout or "")
+    first = next((ln for ln in out.splitlines() if ln.strip()), "")
+    if f'"{REQUIRED_JAVA_MAJOR}' not in first and f" {REQUIRED_JAVA_MAJOR}." not in first:
+        return f"requires Java 25 (got: {first.strip() or 'no version output'}); refusing other JDKs"
+    return None
+
+
+def load_bootlib_docs(index_path: Path) -> tuple[list[Path], str | None]:
+    """Re-verify the validated boot-library cache. Never substitutes: a
+    missing/changed/empty index refuses, and only library docs listed here
+    are linked (the user's fresh JSTG is compiled separately)."""
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [], f"bootlib index unreadable: {e}"
+    if index.get("schema") != 1 or not isinstance(index.get("docs"), list):
+        return [], "bootlib index has unknown schema; refusing to guess"
+    root = index_path.parent
+    docs = []
+    for row in index["docs"]:
+        if not isinstance(row, dict):
+            return [], "bootlib index has a malformed row; refusing to guess"
+        p = Path(row["path"]) if os.path.isabs(row.get("path", "")) else root / row.get("path", "")
+        if not p.is_file():
+            return [], f"bootlib doc missing: {p}"
+        if hashlib.sha256(p.read_bytes()).hexdigest() != row.get("sha256"):
+            return [], f"bootlib doc changed, refusing substitution: {p}"
+        docs.append(p)
+    if not docs:
+        return [], "bootlib index lists no docs; refusing empty library"
+    return docs, None
+
+
+def executable_step(name: str, argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
+    """One executable-pipeline step; a timeout ends the whole process group."""
+    try:
+        r = procgroup.run(argv, cwd=cwd, timeout=timeout, env=build_env())
+    except subprocess.TimeoutExpired:
+        print(f"{DEMO_PROG}: {name} timed out after {timeout:g} s", file=sys.stderr)
+        raise SystemExit(TIMED_OUT)
+    sys.stderr.write(r.stdout or "")
+    sys.stderr.write(r.stderr or "")
+    return r
+
+
+def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
+    out = Path(args.output).resolve()
+    building = out.parent / (out.name + ".building")
+    building.unlink(missing_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="jvm-unknown-java25-"))
+    try:
+        jstg = tmp / "jstg"
+        jstg.mkdir()
+        src = Path(args.source).resolve()
+        # Pinned GHC dependency handling for the documented local-module
+        # subset: the frontend runs with --make semantics, -i over the
+        # source's own directory, and a fresh owned -outputdir. The source
+        # is never copied-and-flattened; sibling imports resolve in place.
+        print(f"Compiling {src.name}", flush=True)
+        fe = executable_step("frontend", [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
+                                          "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)], tmp,
+                           args.timeout)
+        if fe.returncode != 0:
+            return 1
+        user_docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
+        if not user_docs:
+            print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
+            return 1
+        all_docs = [str(p) for p in boot_docs] + user_docs
+        v = executable_step("validator", [sys.executable, "-m", "jstg2", *all_docs], tools["validator_home"],
+                            args.timeout)
+        if v.returncode != 0:
+            return 3
+        prog = tmp / "program.jar"
+        cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
+        c = executable_step("compiler", [exe, "-Xmx1g", "-cp", cp, "ghcjvm.compiler.Main", "--require-entry", "--jar",
+                                         str(prog), *all_docs], tools["validator_home"], args.timeout)
+        if c.returncode != 0:
+            return 4
+        print(f"Linking {out.name}", flush=True)
+        a = executable_step("assembly", [exe, "--enable-native-access=ALL-UNNAMED", "-Xmx1g", "-cp", cp,
+                                         "ghcjvm.compiler.AssembleExecutable", "--program", str(prog), "--rts",
+                                         str(tools["rts_classes"]), "--dep", str(tools["bcprov_jar"]), "--native",
+                                         str(tools["nativedir"]), "--licenses", str(tools["licenses"]), "--out",
+                                         str(building)], tools["validator_home"], args.timeout)
+        if a.returncode != 0:
+            return 5
+        # Atomic publish: the previous successful artifact (if any) stays
+        # untouched until this rename; a failure above leaves no OUT.
+        os.replace(building, out)
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        building.unlink(missing_ok=True)
+
+
+def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
+    parser = argparse.ArgumentParser(prog=prog, description="Compile Haskell source to an executable JAR "
+                                     "(target jvm-unknown-java25).")
+    parser.add_argument("source", nargs="?", help="one Haskell source file (module Main, main :: IO ())")
+    parser.add_argument("-o", "--output", default=None, help="output jar (default: Main.jar beside cwd)")
+    level = parser.add_mutually_exclusive_group()
+    level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
+    level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    parser.add_argument("--timeout", type=float, default=TIMEOUT)
+    parser.add_argument("--home", default=None, help="install prefix (default: GHC_JVM_HOME or prefix above install)")
+    parser.add_argument("--version", action="store_true")
+    a = parser.parse_args(rest)
+    if a.version:
+        print(f"{DEMO_VERSION}; java: {java()}")
+        return 0
+    if not a.source:
+        parser.print_usage(sys.stderr)
+        return 2
+    src = Path(a.source)
+    if src.suffix != ".hs" or not src.is_file():
+        print(f"{prog}: need one existing .hs file, got: {a.source}", file=sys.stderr)
+        return 2
+    # No module-header sniffing: the pinned frontend compiles what it is
+    # given and the compiler's --require-entry records (or refuses) the
+    # entry. A wrong-module file fails with real diagnostics, never a guess.
+    a.output = a.output or "Main.jar"
+    a.opt = a.opt or "-O1"
+    home = install_home(a.home)
+    tools, err = discover_executable_tools(home)
+    if err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    exe = java()
+    err = check_java25(exe)
+    if err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    boot_docs, err = load_bootlib_docs(tools["bootlib_index"])
+    if err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    return executable_build(a, tools, boot_docs, exe)
+
+
 def main() -> int:
     if len(sys.argv) >= 2 and sys.argv[1] == "run":
         return run(sys.argv[2:])
@@ -420,6 +645,8 @@ def main() -> int:
         return bundle_command(sys.argv[2:])
     if len(sys.argv) >= 2 and sys.argv[1] == "replay":
         return replay_command(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "executable":
+        return executable_command(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="ghc_jvm.py build")
     parser.add_argument("command", choices=["build"])
     parser.add_argument("--out", required=True)
