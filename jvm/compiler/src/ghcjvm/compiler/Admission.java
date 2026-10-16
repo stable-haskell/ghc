@@ -3387,10 +3387,10 @@ public final class Admission {
      */
     void results(Expr e, List<Rep> tail) {
       switch (e) {
-        case App app -> callResult(app, tail, "its caller returns");
+        case App app -> callResult(app, tail, "its caller returns", true);
         case CaseE c -> {
           if (c.scrut() instanceof App app) {
-            callResult(app, continuationReps(c), "its case continuation takes");
+            callResult(app, continuationReps(c), "its case continuation takes", false);
           } else {
             results(c.scrut(), null);
           }
@@ -3521,7 +3521,7 @@ public final class Admission {
       return List.of();
     }
 
-    private void callResult(App app, List<Rep> want, String what) {
+    private void callResult(App app, List<Rep> want, String what, boolean tailCall) {
       if (want == null || want.isEmpty() || app.fun().isLocal()) {
         return;
       }
@@ -3529,8 +3529,18 @@ public final class Admission {
       if (t == null || t.kind() != TopKind.FUNCTION || app.args().size() != t.arity()) {
         return;
       }
-      List<Rep> have = ((Closure) t.bind().rhs()).typeReps();
+      Closure callee = (Closure) t.bind().rhs();
+      List<Rep> have = callee.typeReps();
       if (concrete(have) && !have.equals(want)) {
+        // Revision 3 tail-bottom (owner-resolved 2.2): a saturated tail
+        // call to a resolved dead_end-marked callee with present concrete
+        // reps on both sides never returns normally, so the mismatch
+        // check is impossible geometry, not a real mismatch — omit ONLY
+        // it. Scrutinee/non-tail positions, args, saturation, capacities,
+        // and ordinary mismatches keep their refusal exactly.
+        if (tailCall && callee.deadEnd() && concrete(want)) {
+          return;
+        }
         throw new Inconsistent(binding + ": call of " + app.fun() + " returns representations " + names(have)
             + ", and " + what + " " + names(want));
       }

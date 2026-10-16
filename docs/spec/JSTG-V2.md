@@ -324,7 +324,14 @@ the `dead_end` fact on the callee, and MUST NOT emit any other
 empty-alts shape. A reader MUST refuse `alts: []` on any document
 whose `version` is older than `2.2-draft`, and MUST NOT repair old
 documents: a bare `app` with rep mismatch is still refused exactly as
-before.
+before, with one narrow owner-resolved exception (Revision 3
+tail-bottom): a tail `app` that is an exact-saturated call to a
+resolved top-level `function` carrying `"dead_end": true`, with
+present concrete result reps on both sides, omits ONLY the impossible
+normal-return mismatch check — the call never returns, so there is no
+real mismatch to refuse. Scrutinee and non-tail positions, argument
+checks, saturation checks, capacities, and every other mismatch keep
+their existing refusal exactly.
 
 The empty shape is admitted only when ALL of the following hold:
 
