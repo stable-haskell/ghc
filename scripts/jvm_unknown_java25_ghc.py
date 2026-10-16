@@ -136,6 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
     parser.add_argument("--timeout", type=float, default=TIMEOUT,
                         help="wall-clock seconds per pipeline step")
+    parser.add_argument("--timings", action="store_true",
+                        help="print per-phase wall times to stderr "
+                        "(default off; instrumentation only)")
     parser.add_argument("--version", action="store_true",
                         help="print the driver version and target")
     return parser
