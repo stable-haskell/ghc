@@ -112,9 +112,18 @@ Target-defined legs (`jvm-admit`, never run natively, never compared):
   capture order follows an implementation-keyed sort the source cannot
   pin, so no lane order is asserted.
 - PAP `whereFrom`: flag `1`, desc `25`, ONE shared image (equal
-  nonzero info echoes), shared `table_name`/`label` pointers across
-  two differently-sourced fun-values (contract sections 2, 5-6).
-  Pointer words are compared within a run only, never dereferenced.
+  nonzero info echoes), plus per-PAP typed generic-entry content
+  (contract sections 2, 5-6): each fun-value is decoded with the
+  qualified where-from-hit `getIPE` core and must read
+  `ipName`/`ipLabel` `"PAP"`, `ipDesc` `25`, and empty
+  `ty_desc`/`unit`/`module`/`src_file`/`src_span`, all forced
+  inside the continuation. Cross-query `table_name`/`label`
+  pointer identity is NOT asserted: `IpeOps.lookup` makes private
+  per-call snapshot copies, so addresses differ across queries by
+  design (`IpeOps.java:118-125`); the `jvm-pap-table`/`jvm-pap-label`
+  tags now guard pap1/pap2 typed content respectively (tag strings
+  kept). Only the info echo is compared across queries (the
+  canonical shared-image key, stable by construction).
 - `ofFunction`-as-25 (bare-FUN fun-values observing as PAP) is
   target-defined and never asserted as native equality (contract
   section 2; section 9 reserves native FUN-equivalence).
@@ -126,12 +135,16 @@ Target-defined legs (`jvm-admit`, never run natively, never compared):
   surfaces as `ghc-jvm: fault: ...` on stderr with nonzero exit
   (`Main.java`, `Abi.EXIT_FAULT`).
 
-Deliberately not covered at Haskell level: literal `PAP`/`PAP` entry
-bytes (no CString dereference in the fixture's pinned surface —
-`readAddrOffAddr#` is a restricted F-A2 bridge requiring NATIVE profile
-plus registered cells, and typed `InfoProv` selectors are unverifiable
-in-repo; the literal bytes stay pinned by `WhereFromThunkPapCheck`
-post-wiring), `IND`/`BLACKHOLE` observation, narrow captures, per-PAP
+The generic `PAP`/`PAP` entry bytes ARE covered at Haskell level via
+the typed `InfoProv` selectors (`ipName`/`ipLabel`, forced inside
+`getIPE`), the same qualified core as the where-from-hit fixture —
+no raw `Addr#` dereference (`readAddrOffAddr#` stays out: a
+restricted F-A2 bridge requiring NATIVE profile plus registered
+cells). The same bytes stay independently pinned by
+`WhereFromThunkPapCheck` (`cellMatches` on `OFF_TABLE_NAME`/
+`OFF_LABEL` plus empty `ty_desc`/`unit`/`module`/`src_file`/
+`src_span`, pap-hit legs). Deliberately not covered at Haskell
+level: `IND`/`BLACKHOLE` observation, narrow captures, per-PAP
 provenance, and cross-fiber races (all contract section 9).
 
 ## Scope and execution
@@ -270,3 +283,26 @@ guest pointer; fault framing keeps the `REFUSED` + `unpackClosure#`
 convention the checks assert. Any window RED —— native or JVM —— is
 a finding under the usual failing-first discipline (fixture
 corrected, never predicates weakened).
+
+Correction (phase 4, governor-directed PAP-table predicate fix):
+JVM-admit RED `thunkobs:jvm-pap-table` (`tn1=42604560336` vs
+`tn2=42605777840`) root-caused to a false fixture assumption, NOT a
+backend bug: the predicates asserted raw-CString ADDRESS equality
+across two separately materialized output buffers, while frozen
+contract section 6 promises generic PAP/PAP string CONTENT and
+`IpeOps.lookup` deliberately makes private per-call snapshot copies
+(`IpeOps.java:118-125`), so cross-call pointer equality is
+structurally impossible (the `IpeCheck380-392` distinct-owners
+requirement confirms it). No interning was added (unpromised
+identity, explicitly refused). The fix replaces ONLY the two
+cross-query pointer-identity predicates with per-PAP typed content
+observations (`papProvOk`, the qualified where-from-hit `getIPE`
+core, all comparisons case-forced inside the continuation):
+`ipName`/`ipLabel` `"PAP"`, `ipDesc` `25`, remaining provenance
+fields empty. Kept byte-unchanged: shared legs, native expectations,
+all other admit predicates (including `e1 == e2`, the canonical
+shared-image pin), success bytes, diag vectors, error labels, and
+the `jvm-pap-table`/`jvm-pap-label` tag strings (now guarding
+pap1/pap2 typed content respectively). Both copies (fixture and the
+test's embedded mirror) were updated identically, verified
+byte-equal after unescaping.

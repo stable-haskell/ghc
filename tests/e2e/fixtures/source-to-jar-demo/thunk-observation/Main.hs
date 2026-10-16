@@ -5,6 +5,8 @@ module Main where
 
 import GHC.Exts
 import GHC.IO (IO (..), unIO)
+import GHC.Internal.ClosureTypes (ClosureType (PAP))
+import GHC.Internal.InfoProv.Types (InfoProv (..), getIPE, ipeProv, peekInfoProv)
 import GHC.Prim (whereFrom#)
 import System.Environment (getArgs)
 
@@ -150,6 +152,35 @@ whereFromEntry x = IO $ \s0 ->
           b3 = uncheckedShiftL# (byteAt ba 19#) 24#
       in W# (b0 `or#` (b1 `or#` (b2 `or#` b3)))
 
+-- Typed PAP provenance observation: the qualified where-from-hit
+-- getIPE core (getIPE obj def $ \ent -> ... peekInfoProv (ipeProv
+-- ent)), instantiated with the generic-PAP content check. The entry
+-- is decoded and EVERY comparison is case-forced INSIDE getIPE's
+-- continuation, while the 72-byte entry buffer is alive; no raw
+-- pointer is dereferenced after its owner drops. Expected content is
+-- the ONE fixed generic PAP entry (contract section 6;
+-- WhereFromThunkPapCheck pap-hit legs): table_name "PAP" (ipName),
+-- closure_desc 25 (ipDesc), label "PAP" (ipLabel), and empty
+-- ty_desc/unit/module/src_file/src_span. Cross-query pointer
+-- identity is NOT asserted: IpeOps.lookup makes private per-call
+-- snapshot copies, so entry addresses differ across queries by
+-- design (IpeOps.java:118-125). A miss yields the False default and
+-- fails the admit (HIT required, matching g1/g2 == 1).
+{-# NOINLINE papProvOk #-}
+papProvOk :: a -> IO Bool
+papProvOk p = getIPE p False $ \ent -> do
+  prov <- peekInfoProv (ipeProv ent)
+  case ipName prov == "PAP"
+    && ipDesc prov == PAP
+    && ipTyDesc prov == ""
+    && ipLabel prov == "PAP"
+    && ipUnitId prov == ""
+    && ipMod prov == ""
+    && ipSrcFile prov == ""
+    && ipSrcSpan prov == "" of
+    True -> pure True
+    False -> pure False
+
 -- Shared legs (native -O0/-O1 with -finfo-table-map; JVM -O1/-O0):
 -- whereFrom HIT on both thunks, the THUNK native-type shape rule
 -- (19 for (1,1), 20 for (0,2)), and the pointer counts (1, 0). The
@@ -216,8 +247,9 @@ shared = case opaqueI of
 -- data-image layout -- two-word header, stable per-image ordinals,
 -- reserved zero, zero ptr slots, exact full-word payload at the numeric
 -- base, repeat stability, distinct ordinals across code sites -- and PAP
--- whereFrom -- flag, desc 25, ONE shared image echo plus shared
--- table_name/label pointers across two differently-sourced fun-values.
+-- whereFrom -- flag, desc 25, ONE shared image echo plus per-PAP
+-- typed generic-entry content (ipName/ipLabel "PAP", ipDesc 25,
+-- other provenance fields empty), each forced inside getIPE.
 -- Expected payload words are pure functions of the opaque bodies above
 -- (same derivation as the unpack-closure fixture). t2's two word lanes
 -- are asserted as a set: capture order follows an implementation-keyed
@@ -246,6 +278,8 @@ jvmAdmit = case opaqueI of
                     (# _, d2, p2 #) -> do
                       (g1, n1, e1, tn1, lb1) <- whereFromEntry pap1
                       (g2, n2, e2, tn2, lb2) <- whereFromEntry pap2
+                      c1 <- papProvOk pap1
+                      c2 <- papProvOk pap2
                       let o1a = w64 d1a 0#
                           o1b = w64 d1b 0#
                           o2 = w64 d2 0#
@@ -304,9 +338,15 @@ jvmAdmit = case opaqueI of
                                                 then deny "thunkobs:jvm-pap-desc"
                                                 else if e1 == 0 || e1 /= e2
                                                   then deny "thunkobs:jvm-pap-image"
-                                                  else if tn1 == 0 || tn1 /= tn2
+                                                  -- Typed generic-entry CONTENT for pap1 (c1, forced
+                                                  -- inside getIPE): table_name "PAP", desc 25,
+                                                  -- label "PAP", other fields empty. Pointer
+                                                  -- identity across queries is NOT asserted
+                                                  -- (per-call snapshot copies differ by design).
+                                                  else if not c1
                                                     then deny "thunkobs:jvm-pap-table"
-                                                    else if lb1 == 0 || lb1 /= lb2
+                                                    -- Same typed content for pap2 (c2); tag kept.
+                                                    else if not c2
                                                       then deny "thunkobs:jvm-pap-label"
                                                       else if w64 ba 0# /= 42
                                                         then deny "thunkobs:jvm-box-value"
