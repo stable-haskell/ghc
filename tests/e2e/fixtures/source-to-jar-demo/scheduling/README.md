@@ -10,14 +10,17 @@ construction-guaranteed: the child signals `printed` after printing
 `sched:parent`; the parent takeMVars `done` before the strictly-last
 `sched:done`. No scheduling margin is load-bearing.
 
-## Why `GHC.Internal` imports
+## Why public `Control.Concurrent` imports
 
-The 207-doc bootlib snapshot has no `Control.Concurrent` / `GHC.Conc`
-document, so a user `Main` (exported fresh and linked against the
-snapshot only) cannot import them. The fixture imports the proven
-providers instead: `forkIO` from `GHC.Internal.Conc.Sync`,
-`threadDelay` from `GHC.Internal.Conc.IO`, `MVar` ops from
-`GHC.Internal.MVar`. Same semantics, snapshot-resolvable.
+Re-export modules need no snapshot document of their own: GHC
+elaborates them to defining-module Ids before JSTG export (the
+`Prelude` precedent -- no `Prelude` doc, Hello still links). The
+fixture therefore uses the public API, which resolves identically to
+present defining docs: `forkIO` is defined in
+`GHC.Internal.Conc.Sync`, `threadDelay` in `GHC.Internal.Conc.IO`,
+`MVar` + ops in `GHC.Internal.MVar` (all three docs present;
+`Control.Concurrent` re-exports them via `GHC.Conc` /
+`GHC.Internal.Control.Concurrent.MVar`). No narrowed source API.
 
 ## Status
 

@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 module Main where
 
-import GHC.Internal.Conc.IO (threadDelay)
-import GHC.Internal.Conc.Sync (forkIO)
-import GHC.Internal.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 
 -- Deterministic scheduling demo: every print boundary is MVar-gated, so
 -- the marker order is construction-guaranteed, never timing-gated. The
