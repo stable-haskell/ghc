@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "threadobserve",
+  "families": [
+    "threadobserve"
+  ],
+  "title": "listThreads# observability: scheduler-census snapshot as Array# ThreadId#",
+  "status": "wired-unproven",
+  "evidence": "M1 slice 0028-w4m1-census at base 92367ec5. Actual narrow direct-java runs (OUTROOT /tmp/m1-census-out, timeout 120 -Xmx1g -Xverify:all, host javac --release 25 -Xlint:all -Werror): ThreadObserveCheck 72/72 green (seed 24: empty/single/cross-capability, snapshot stability, DONE eligible pre-collection, 4x25 concurrent-spawn coherence + 1..101 id domain, carrier blindness, detached-fiber, 3 failure legs; M1 48: MVar-gated child listed across a real take+runPass collection with old-array stability, DONE holder rooted-kept with canonical identity + memo intact, rooted returned array keeps DONE listed, dropped holders/arrays with only copied id/text removed by a successful collection, abort/snapshot-failure/stale/consumed/unbound/wrong-snapshot/closed epochs preserve the prior census, 9 epoch failure legs incl. RUNNING-gate REFUSED propagation); ThreadObserveEmitCheck family 30/30 green (frozen (1,2,[VOID],[VOID,UNLIFTED]) shape, family id/sets, 4 committed fixtures structural from tests/primops/fixtures/threadobserve/jstg/, standalone hidden-class emitter verify + call-shape + live-scheduler execution incl. canonical holders and fresh-array). Registered mode actually red pre-registration (AssertionError registered-supported: Primops.spec unregistered); threadobserve-registered 16 is statically counted from the check source and declared-but-unobserved until coordinator registration (seed claimed 20, an unobserved guess). Main owes Spec registration + regression family allowlist entry; production owes the pass-service trigger call site for ThreadCensus.collect (UNRESOLVED: no STW caller exists yet; weak-trigger service / Goal 0027 performGC routing). M1 Haskell probes (MvarGated/DoneKept/ArrayKeeps/Dropped) are sources-only with predicted outputs, pending coordinator native capture.",
+  "modules": [
+    "rts",
+    "compiler",
+    "rts-test",
+    "compiler-test"
+  ],
+  "legs": [
+    {
+      "name": "runtime",
+      "kind": "java",
+      "class": "ghcjvm.rts.ThreadObserveCheck",
+      "args": [],
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "threadobserve-checks 72"
+    },
+    {
+      "name": "family",
+      "kind": "java",
+      "class": "ghcjvm.compiler.ThreadObserveEmitCheck",
+      "args": [
+        "family",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/tests/primops/fixtures/threadobserve/jstg"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "threadobserve-emit-checks 30"
+    },
+    {
+      "name": "registered",
+      "kind": "java",
+      "class": "ghcjvm.compiler.ThreadObserveEmitCheck",
+      "args": [
+        "registered",
+        "{repo}"
+      ],
+      "inputs": [
+        "{repo}/tests/primops/fixtures/threadobserve/jstg"
+      ],
+      "heap_mb": 256,
+      "expect_stdout_has": "threadobserve-registered 16"
+    },
+    {
+      "name": "native-observability-differential",
+      "kind": "pending",
+      "reason": "No pinned-native/febuild differential yet: needs coordinator Spec registration plus Haskell entry fixtures driving listThreads# through compiled execution. Finished-thread presence is pinned-undefined (may or may not appear), so the future differential must normalize DONE membership; the M1 census makes that normalization exact (DONE listed iff retained at the last published collection)."
+    },
+    {
+      "name": "m1-probe-native-capture",
+      "kind": "pending",
+      "reason": "ListThreadsMvarGated/DoneKept/ArrayKeeps/Dropped are wired-unproven sources with predicted (UNCONFIRMED) outputs. This slice cannot run the oracle GHC (no GHC codegen/native exec in budget). The coordinator must build all four at O0/O1 with the pinned oracle, confirm or correct the predicted outputs, and capture expected/ + transcripts/ before these cases gate anything."
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "args": "",
+  "captured_at": "2026-10-14T22:13:10Z",
+  "case": "threadobserve/ListThreadsCrossCap",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O1",
+    "-threaded",
+    "-optl-L/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "ListThreadsCrossCap.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O1",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "0024",
+  "rts": "threaded",
+  "runtime_flags": [
+    "+RTS -N2 -RTS"
+  ],
+  "sha256": "25e5dd455b9f9cb4d5b1b932edbfcad9cc4e175a027605be426e6b48125b2896",
+  "target": "tests/primops/fixtures/threadobserve/expected/ListThreadsCrossCap-O1.out"
+}

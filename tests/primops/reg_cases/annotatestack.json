@@ -1,0 +1,41 @@
+{
+  "evidence": "Writer slice 0028-annotcorr (continuation of 0028-annotstack) owned scope green: exact per-site 0W/0R-vs-W/R frame geometry from op.resultReps() (Root live-extent defect closed: void frame is the void site only; emission pushes push(f,ann,words,refs)). AnnotateStackCheck 98 (frame contract, per-site geometry incl. refusals, reserve failure, visibility, mixed 2W/2R dispatcher positive, stale-upper-lane + void-rejects-live dispatcher negatives, pop on exception, nesting, ops bracket incl. site overloads, async snap incl. site geometry, generic RET_SMALL decode per site) + AnnotateStackEmitCheck 58 (family contract, shape refusals incl. oversize geometry, per-shape push-geometry bytecode for [LIFTED]/(2,2)/void/void-skip, probe layout + dispatcher positive + stale-lane negative) via narrow javac --release 25 -Xlint:all -Werror + bounded java -Xmx1g. Capture/compiled-Haskell acceptance OWED (heavy lease held elsewhere; -fno-code is not target execution). Registered/native/febuild/diff legs owed to the integrator (Spec/Primops/admission/dispatch glue is coordinator-owned).",
+  "families": [
+    "annotatestack"
+  ],
+  "id": "annotatestack",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.rts.AnnotateStackCheck",
+      "expect_stdout_has": "AnnotateStackCheck: 98 checks passed",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "rts-test"
+      ],
+      "name": "annotatestack-rts"
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.AnnotateStackEmitCheck",
+      "expect_stdout_has": "AnnotateStackEmitCheck: 58 checks passed",
+      "kind": "java",
+      "modules": [
+        "rts",
+        "compiler",
+        "compiler-test"
+      ],
+      "name": "annotatestack-emit"
+    }
+  ],
+  "modules": [
+    "rts",
+    "rts-test",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "annotateStack#: annotation frame push/pop, exact reppoly passthrough"
+}

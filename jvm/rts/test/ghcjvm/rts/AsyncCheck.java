@@ -140,9 +140,15 @@ public final class AsyncCheck {
         }
         f.next = new Looper("block").self;
         Dispatcher.run(f);
+        // DONE-handler mask: the handler runs under the T23513 entry rule
+        // (the applied prior, lifted to interruptible when unmasked); DONE
+        // never returns through the pushed restore, so the entry mask is
+        // what remains. (A RETURNing handler restores to prior; covered by
+        // R5CorrAsyncMaskCheck.)
+        int expectHandler = prior == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : prior;
         check(
             "mask-restore prior=" + prior + " current=" + current,
-            handler.saw && f.mask == prior,
+            handler.saw && f.mask == expectHandler,
             "mask=" + f.mask + " saw=" + handler.saw);
       }
     }

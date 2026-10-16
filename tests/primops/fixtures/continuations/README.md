@@ -6,8 +6,15 @@ ordinary producer observations. Runtime checkpoint `9c799006` remains unchanged;
 fixture checkpoint `45982859` appends T23513's nine mask observations to the
 original eighteen-row policy. All 27 actual native results now match that policy
 at O0 and O1. Existing runtime/helper Java sources also pass strict typechecking.
-The new ContinuationFamily and ContinuationEmitCheck are SOURCE ONLY and have
-not been compiled or executed. ContinuationCheck has not executed either.
+Completion slice 0028-controlport (base `92367ec5` + overlay `9e80a5705c7c`)
+observes: `ContinuationFamily` compiles strict-clean;
+`ContinuationEmitCheck PASS 257`; `ContinuationCheck PASS 6426` (including the
+T23513 discriminators and lifted/mixed-under-mask regressions); native O0+O1
+re-capture is byte-identical to the retained 157B `23f5d25f…` rows; ordinary
+frontend O0/O1 exports succeed. The 27-row JVM consumer passes its native
+pre-check then refuses at link on unregistered control0#/prompt#; shared
+registration and bundle admission are staged, not stubbed (see
+`CONTROLPORT-COMPLETION.md`, S1–S9).
 
 This remains unregistered control0# preparation, without semantic-heap adoption,
 a producer exception or a compatibility claim. Existing prompt/tag sources and

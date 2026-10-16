@@ -1,0 +1,32 @@
+{
+  "args": "",
+  "captured_at": "2026-10-14T22:13:10Z",
+  "case": "threadobserve/ListThreadsSingle",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-optl-L/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "ListThreadsSingle.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "0024",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "70752f18de988f11b53b6beff9d4b8dcbd66f56346382cb477612eec9e32870b",
+  "target": "tests/primops/fixtures/threadobserve/expected/ListThreadsSingle-O0.out"
+}
