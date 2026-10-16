@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fresh compiled Haskell clock predicates, native and installed packaged JVM.
 
-Source preparation only: execution is owed until a leased run qualifies each
-leg. Native -O0/-O1 and JVM -O1 use the same original fixture. JVM -O0 needs
+Qualified 2026-10-16 by leased Root outer runs (scope/pins in
+clock/README.md; no test logic changed by qualification).
+Native -O0/-O1 and JVM -O1 use the same original fixture. JVM -O0 needs
 a separate explicit opt-in after JVM -O1 qualification; missing selectors skip loudly
 and never establish acceptance. Reuses the maintained demo/sandbox helpers.
 """

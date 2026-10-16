@@ -577,8 +577,9 @@ ALLOWLIST_V5_PIN = (
 ALLOWLIST_V6_PATH = ROOT / "docs/adr/0015-allowlist-v6.json"
 # 2026-10-16: Goal 0024 (clock-row v6 admission). Recomputed, never copied.
 # v6.1 docs-only correction (test-name/errno/TM-arm wording; carried rows untouched).
+# v6.2 docs-only status (packaged clock e2e OWED->PASS with evidence refs).
 ALLOWLIST_V6_PIN = (
-    "cbdaf4dce4e060f653d6469df0dba82fffa1c2d114041d9a9beec6254525d0d8"
+    "061baaa1bfe7fd307ac0a9e8ac36e6f0c44d1941b8817a9694b5775486803f1e"
 )
 
 

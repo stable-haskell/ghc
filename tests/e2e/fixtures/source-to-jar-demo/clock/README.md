@@ -49,6 +49,11 @@ GHC_JVM_CLOCK_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_CLOCK_O0=
   python3 -m unittest tests.e2e.test_packaged_haskell_clock.PackagedHaskellClock.test_02_installed_O0 -v
 ```
 
-Status: source preparation only; native and JVM execution are owed. Missing
-selectors produce explicit `SKIP (NOT ACCEPTANCE)` results. A skip is never
-a passed acceptance case, and an actual selected failure stays a failure.
+Status: QUALIFIED 2026-10-16 (Root outer runs on prefix
+/tmp/jvm-ghc-clock-install-101a9e4e): native -O0/-O1 + installed JVM -O1
+(3/3, 43.6 s) + explicit installed JVM -O0 (1/1, 40.9 s); exact `clock:ok\n`
+9 bytes, empty stderr, exit 0 each; stable inputs; no skips/errors. Scope:
+NSec/Double order + brackets + 17 ms lower bound around the raw 20 ms delay
+through normal entry/JarMain/runMainIO; no high-level TimerManager startup
+claim. Missing selectors still produce explicit `SKIP (NOT ACCEPTANCE)`
+results; a skip is never a passed acceptance case.
