@@ -48,32 +48,44 @@ shape: `frontend/`, `jvm/`, `deps/`, `native/`, `licenses/`, plus the
 `jstg2` validator package and the `ghc_jvm.py` shared driver),
 `share/ghc-jvm/` (`bootlib.index.json` + `docs/` snapshot).
 `GHC_JVM_HOME` overrides discovery for dev trees. Setup: `make
-prepare-demo` (build tree + bootlib index via
-`scripts/demo_bootlib_index.py build` + native/licenses staging) then
-`make install-demo PREFIX=...` (PREFIX outside the checkout). After
-setup, compile/run need no manual classpath, entry, native
-properties, or `HELLO_*` variables. The jar runtime needs only `java
--jar` (no checkout/compiler install/boot cache/scratch).
+prepare-demo-stage` (qualified two ways: full build with per-doc
+`jstg2` validation, or `DEMO_SNAPSHOT_FROM=` reuse of the accepted
+204-doc snapshot with hash-integrity check only — validation
+inherited, never repeated cosmetically; + native/licenses staging +
+recorded validator path/JDK pins) then `make install-demo PREFIX=...`
+(PREFIX outside the checkout; pins the wrapper interpreter, records
+provenance). Setup is QUALIFIED (installs reproduce byte-identical
+drivers; `prepare-demo` full path also builds). After setup,
+compile/run need no manual classpath, entry, native properties, or
+`HELLO_*` variables (child envs pop `PYTHONPATH`/`JAVA_HOME` to prove
+it). The jar runtime needs only `java -jar` (no checkout/compiler
+install/boot cache/scratch).
 
-## Lane ownership (3-lane reality; shared paths integrator-owned)
+## Lane ownership (delivered; shared paths integrator-owned)
 
-- D — DRIVER (committed `ea94eaf8`):
-  [scripts/jvm_unknown_java25_ghc.py](../scripts/jvm_unknown_java25_ghc.py)
-  (thin) + `tests/e2e/test_demo_cli.py` (6/6).
-- R — RESOURCES/bootlib index (in flight):
+- D — DRIVER (delivered: thin wrapper + `tests/e2e/test_demo_cli.py`
+  6/6, then delegate-once fix):
+  [scripts/jvm_unknown_java25_ghc.py](../scripts/jvm_unknown_java25_ghc.py).
+- R — RESOURCES/bootlib index (delivered: snapshot tool +
+  `tests/test_demo_bootlib_index.py` 12/12; real seed Main refused,
+  real base doc validates):
   [scripts/demo_bootlib_index.py](../scripts/demo_bootlib_index.py).
-- T — ACCEPTANCE (this slice):
+- T — ACCEPTANCE (delivered + fixed: 11 legs, fixtures, this doc):
   [tests/e2e/test_source_to_jar_demo.py](../tests/e2e/test_source_to_jar_demo.py),
   fixtures under
-  [tests/e2e/fixtures/source-to-jar-demo/](../tests/e2e/fixtures/source-to-jar-demo/),
-  and this doc. Legs skip loudly without the installed command; a
-  skip is NOT acceptance.
-- Shared `scripts/ghc_jvm.py` executable op + `Makefile`
-  `prepare-demo`/`install-demo` are integrator-owned (in this
-  delivery); frontend, compiler, assembler, and RTS edits stay
-  integrator-owned follow-ups.
-- Root/Luna pruning-timing lane untouched and reserved (helper/test
-  paths only; shared packaging paths coordinated before reuse).
+  [tests/e2e/fixtures/source-to-jar-demo/](../tests/e2e/fixtures/source-to-jar-demo/).
+  Legs skip loudly without the installed command; a skip is NOT
+  acceptance. All `java -jar` runs sandboxed (profile-direct, owned
+  TMPDIR/HOME/cwd-literal); every leg retains jar+sources pre-run.
+- Shared (integrator-owned, delivered): `scripts/ghc_jvm.py`
+  executable op (exact Java 25 gate, staging-dir publish, recorded
+  JDK/validator discovery, opt-in pruning hook, default-off
+  `--timings`), `Makefile` `prepare-demo`/`install-demo` +
+  `DEMO_SNAPSHOT_FROM` resume, `jvm_sandbox` `env_extra` + profile
+  `literals` seams, RTS `Reexec` default caps + owned-TMPDIR forward
+  (`ReexecCheck` 88/88), `PrePruneValidate` (opt-in, unqualified).
+- Pruning helper + tests intaken (17/17); pruning stays opt-in and
+  unqualified, never blocking the demo.
 
 ## Acceptance legs (lane T)
 
@@ -121,8 +133,18 @@ module docstring.
 
 ## Demonstration (filled at qualification; REAL output only)
 
-Setup command, compile command, run command, JDK/OS/arch, terminal
-transcript + screenshot: PENDING — single heavy window owed
-(`prepare-demo`/`install-demo` wiring present, unqualified).
+Proven so far (Root outer runs, real output): fresh-source compile
+rc 0 with stdout exactly `Compiling Main.hs` / `Linking Main.jar`
+(timed baseline 460.224 s: frontend 0.8, validator 417.5, compiler
+29.8, assembly 11.6); SAME retained jar
+(`run-only/Main.jar`, sha
+`2eb27a26f68d0a6f127f671a68c9d489515fe8dca8188291f3b5632beec4c398`,
+13929859 bytes) under the restricted profile: exact `Hello JVM!` +
+LF (11 B), empty stderr, exit 0, 29.33 s; sandbox work removed,
+PIDs absent. JDK: Temurin 25.0.3; host Darwin arm64 (EARLYDEMO JDK25
+Darwin arm64). Status: first fresh-source Hello MILESTONE, NOT full
+acceptance. Remaining: common-profile retained-JAR proof (cwd
+literal fix, no recompile) + full 11-leg zero-skip suite + PTY
+transcript. Screenshot BLOCKED (terminal capture policy-denied).
 Runtime dynamic checks are refreshed at run time; nothing here
 waives qualification.
