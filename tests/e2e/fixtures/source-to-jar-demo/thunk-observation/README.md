@@ -74,11 +74,12 @@ fixture). Native runs pass no arguments and always execute `shared`.
   on stderr; success bytes are unchanged.
 - `jvm-refuse-caf`: unpacks the never-forced top-level CAF; must die
   with the named CAF diagnostic on stderr and nonzero exit. The
-  `thunkobs:caf-admitted` fallback exists only to fail loudly if the
-  refusal ever stops firing. Never run natively.
+  `thunkobs:caf-admitted` fallback (marker + geometry since the
+  phase-5 DCE fix) exists only to fail loudly if the refusal ever
+  stops firing. Never run natively.
 - `jvm-refuse-pap`: unpacks a PAP fun-value; must die with the named
-  fun-descriptor diagnostic on stderr and nonzero exit. Never run
-  natively.
+  fun-descriptor diagnostic on stderr and nonzero exit (fallback is
+  marker + geometry since phase 5). Never run natively.
 
 ## Shared vs target-defined (every decision cited)
 
@@ -306,3 +307,38 @@ the `jvm-pap-table`/`jvm-pap-label` tag strings (now guarding
 pap1/pap2 typed content respectively). Both copies (fixture and the
 test's embedded mirror) were updated identically, verified
 byte-equal after unescaping.
+
+Correction (phase 5, refusal-leg DCE fix): the `-O1` leased window
+measured `run-refuse-caf` printing the exact 22-byte
+`thunkobs:caf-admitted` fallback with rc 0 and empty stderr (same
+defect in `jvmRefusePap`), root-caused to a fixture bug, NOT a
+backend bug: `case unpackClosure# caf of (# _,_,_ #) -> putStrLn
+<constant>` discards every result, so GHC dead-code-eliminated the
+pure primop and the leg never observed anything. Retained-JAR
+evidence (`compile.retained-ThunkObs.jar`, `hs/main/Main.link.json`
+plus `javap -p -c`): `jvmRefuseCaf`/`jvmRefusePap` (labels 11/16)
+reference only the print chain (`hPutStr2` over `unpackCString#`
+materializations of `thunkobs:caf-admitted` /
+`thunkobs:pap-unpack-admitted`); their six emitted methods
+(`b9`-`b11`, `b14`-`b16`) contain no `UnpackClosureOps.unpack` --
+the class's exactly 5 unpack sites all belong to `shared` (2) plus
+`jvm-admit` (3). The fix forces the returned array geometry
+(`sizeofByteArray#`/`sizeofArray#`, runtime values GHC cannot fold,
+same primop surface as the admit legs) into the fallback output,
+case-forced before any print: the expected path faults during
+evaluation, while an admit-bug path prints marker + geometry (rc 0,
+failing `assertNotEqual` honestly). Carrier confirmations from the
+same JAR: `caf` retains `kind=caf` (label 8, `refs [$wmkCaf, I#]`;
+`b8` emits the dynamic worker application `w[0]=41, jump $wmkCaf`)
+with no `Con` entry in the 9 `static_defs` -- not O1-folded
+(`NOINLINE` on `mkCaf` + `caf` held despite the worker leak), absent
+from `statics[]` and the 33 `CafRegistry` keys only through deadness
+(DCE removed its sole use). The refuse-PAP `pap`/`x` have no
+bindings at all (fully dead), while the textually identical admit
+`pap1` (label 42, `kind=function arity=2`) compiles to the dynamic
+`Pap` shape -- so no carrier pinning change was needed on either
+leg, and a float of the closed-over-`x` fun-value would still be a
+dynamic PAP (still refused). Refusal needles, deny tags/labels/modes,
+success bytes, and diag vectors are unchanged; both copies were
+updated identically, verified byte-equal after unescaping.
+RED-UNVERIFIED until the leased rerun.

@@ -357,19 +357,32 @@ jvmAdmit = case opaqueI of
 -- CAF diagnostic. Never run natively (native unpacks CAFs fine). The
 -- fallback marker exists only to fail the run-admit check loudly if the
 -- refusal ever stops firing.
+--
+-- Geometry demand (phase-5 DCE fix): the returned array geometry is
+-- forced into the fallback output, so the observation cannot be
+-- dead-code-eliminated -- both sizes are runtime values GHC cannot
+-- fold (same primop surface as the admit legs). Case-forcing faults
+-- before any print on the expected path; on an admit-bug path it
+-- prints marker + geometry (rc 0 then fails assertNotEqual honestly).
 jvmRefuseCaf :: IO ()
 jvmRefuseCaf = case unpackClosure# caf of
-  (# _, _, _ #) -> putStrLn "thunkobs:caf-admitted"
+  (# _, d, p #) -> case I# (sizeofByteArray# d) of
+    s1 -> case I# (sizeofArray# p) of
+      q1 -> putStrLn ("thunkobs:caf-admitted " ++ show s1 ++ " " ++ show q1)
 
 -- JVM-only refusal: unpacking a PAP (fun-value) dies with the named
 -- fun-descriptor diagnostic. Never run natively (native unpacks PAPs
 -- fine, including the fun pointer the JVM cannot honestly map).
+-- Same geometry-demand fix as jvmRefuseCaf (phase 5): without it GHC
+-- DCEs the observation and the leg prints the constant fallback.
 jvmRefusePap :: IO ()
 jvmRefusePap =
   let x = mkBox opaqueB
       pap = \a b -> addC a (addC b x)
   in case unpackClosure# pap of
-    (# _, _, _ #) -> putStrLn "thunkobs:pap-unpack-admitted"
+    (# _, d, p #) -> case I# (sizeofByteArray# d) of
+      s1 -> case I# (sizeofArray# p) of
+        q1 -> putStrLn ("thunkobs:pap-unpack-admitted " ++ show s1 ++ " " ++ show q1)
 
 main :: IO ()
 main = do
