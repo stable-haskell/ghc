@@ -5408,22 +5408,33 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
 3. nativeType: THUNK shape rule (15 baseline; 16-20 on exact
    1_0/0_1/2_0/1_1/0_2 match, else 15); PAP always 25.
 4. Layout (unpack): THUNK ptrs = refs.length, nonptrs = words.length;
-   offsets refs-first then words (8B stride); data words = words[] in
-   order; ptrs array = refs[] copied as-is via `HsArray(n)` + `write`
-   + `unsafeFreeze`, never forced. Env reads need no state gate
-   (immutable post-construction). PAP unpack stays REFUSED named (fun
-   is a descriptor, not a closure; native includes the fun pointer,
-   so no honest mapping exists). Header ordinal: existing identity map.
+   offsets refs-first then words (8B stride, payload-relative); data
+   words = words[] in order; ptrs array = refs[] copied as-is via
+   `HsArray(n)` + `write` + `unsafeFreeze`, never forced. Env reads
+   need no state gate (immutable post-construction). THUNK data image
+   has TWO header words (pinned `StgThunkHeader` = `StgHeader` + smp;
+   `Closures.h:77-85`, `ClosureMacros.h:385-389`): ordinal @0,
+   reserved-zero @8 (no smp counterpart, explicitly 0), payload at
+   byte 16; helper exposes `headerWords()` (CONSTRUCTOR 1, THUNK 2);
+   constructor single-header path untouched. PAP unpack stays REFUSED
+   named (fun is a descriptor, not a closure; native includes the fun
+   pointer, so no honest mapping exists). Header ordinal: existing
+   identity map.
 5. HeapInfo: REUSED record; `constrTag` = -1 documents n/a for
    non-constructors (image tag slot stays 0). Attach (integrator):
    Linker per canonical THUNK Info at link, best-effort like
    constructors (gap leaves null, consumers refuse); PAP canonical
    image + entry published lazily on first PAP whereFrom under lock
    (`IpeRegistry.publish` is idempotent for equal entries: race-safe).
-6. IPE: `publishThunkPapIpe` (integrator) from descriptor identity:
-   tableName/label = descriptor name; tyDesc/unit/module/src empty
-   (explicitly unknown, never invented); `closureDescU32` = nativeType.
-   Constructor path unchanged; privacy-distinct-owners preserved.
+6. IPE: `publishThunkPapIpe` (integrator). THUNK entries from
+   descriptor identity: tableName/label = descriptor name.
+   PAP entry uses FIXED generic tableName/label `"PAP"`/`"PAP"`
+   (one immutable entry per shared image owner — `IpeRegistry`
+   refuses differing publishes, so per-value descriptor names would
+   conflict; no per-PAP provenance claim). tyDesc/unit/module/src
+   empty (explicitly unknown, never invented); `closureDescU32` =
+   nativeType. Constructor path unchanged; privacy-distinct-owners
+   preserved.
 7. Gates (integrator): `WhereFromOps`/`UnpackClosureOps` widen exactly
    per this contract; all existing refusals, miss-before-output order,
    and banks protocol kept. No admission row, handler shape, or
