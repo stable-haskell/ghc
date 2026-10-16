@@ -83,21 +83,46 @@ evaluation and defang the stability check; authoritative
 non-disturbance additionally lives in the RTS-level checks.
 
 The force leg builds a fresh t0, pins the unforced carrier in an
-owned `MutVar#` (`newMutVar#` BEFORE forcing), forces t0 through a
-case, and checks the computed result `-1234567890123456790`
-(= opaqueI + word2Int# maxBound = -1234567890123456789 + (-1), no
-overflow), proving the body really ran from suspension. The
-`closureSize#` operand is the SAVED reference loaded by
-`readMutVar#` AFTER the force: the cell still designates the same
-heap object, so the operand is the genuine post-update IND, and the
-state-threaded store/load blocks case-binder substitution. The
-earlier as-pattern form was wrong: `case t0 of t@(I# r)` binds `t`
-to the CASE RESULT (the evaluated `I#` Con) -- an as-pattern does
-not preserve the IND object -- so codegen received the payload Con
-and the leg would have ADMITted with a Con size instead of
-faulting. Post-force, the JVM carrier is an IND and `closureSize#`
-must FAULT without chasing; natively an IND measures 2
-(`sizeofW(StgInd)`), so the force-fault mode is JVM-only by design.
+owned `MutVar#` (`newMutVar#` BEFORE forcing), forces it through
+the STATEFUL primop `seq#` consuming the post-store state s1
+(`case seq# t0 s1 of (# s2, forced #)`), checks the computed
+result `-1234567890123456790` (= opaqueI + word2Int# maxBound =
+-1234567890123456789 + (-1), no overflow) on the seq# RETURN,
+proving the body really ran from suspension, then loads the SAVED
+reference with `readMutVar#` on the post-force state s2 and
+measures THAT with `closureSize#`. The cell still designates the
+same heap object after the update, so the operand is the genuine
+post-update IND; `saved` is a fresh read result opaque to
+case-binder substitution (never the `I#` Con). Post-force, the JVM
+carrier is an IND and `closureSize#` must FAULT without chasing;
+natively an IND measures 2 (`sizeofW(StgInd)`), so the
+force-fault mode is JVM-only by design.
+
+Anti-demand mechanism: the strict use of t0 lives INSIDE `seq#`,
+whose input `State#` token is produced by the store -- floating
+the evaluation ahead of `newMutVar#` would break `State#`
+linearity, so the simplifier cannot do it. State-token data
+dependence is the only order the simplifier must respect; the
+whole chain (store -> force -> read -> measure) is one unbroken
+`State#` thread (s0 -> s1 -> s2 -> s3). The previous form used a
+pure `case t0` force and FAILED at measured -O1 STG-final: demand
+analysis saw the strict use and produced `case mkT0 i w of t0 {
+__DEFAULT -> case newMutVar# [t0 ...] ... }`, and a case
+scrutinee is ALWAYS entered to WHNF (`__DEFAULT` waives matching,
+never evaluation) -- so the cell held the evaluated `I#` Con and
+the leg would ADMIT with a Con size. The as-pattern form was
+likewise wrong: `case t0 of t@(I# r)` binds `t` to the CASE
+RESULT (the evaluated Con), not the IND object.
+
+Predicted -O1 STG shape (coordinator check): a local updatable
+THUNK `t0 = mkT0 i w` (or its unfolded body, still mentioning the
+local `i`/`w` binders) allocated and passed UNEVALUATED to
+`newMutVar#`; NO case scrutinises `t0`/`mkT0` ahead of the store;
+the only strict use is `seq# t0 s1` (or its CorePrep-ordered case
+equivalent); the numeric case scrutinises the seq# return; the
+final `readMutVar#` consumes post-force state s2; `closureSize#`
+applies to the read result `saved` with its `Int#` demanded via
+`show` into the fallback `putStrLn`.
 
 ## Modes
 

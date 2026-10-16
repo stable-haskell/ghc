@@ -342,12 +342,47 @@ jvmAdmit = case opaqueI of
 -- design. The ORIGINAL carrier reference is pinned in an owned
 -- MutVar# (newMutVar# BEFORE forcing, readMutVar# AFTER): the cell
 -- still designates the same heap object after the update, so the
--- saved reference measures the post-update IND, and the
--- state-threaded store/load blocks case-binder substitution. The
--- earlier as-pattern form was WRONG: `case t0 of t@(I# r)` binds t
--- to the CASE RESULT (the evaluated I# Con) -- an as-pattern does
--- not preserve the IND object -- so codegen received the payload
--- Con. The expected value is opaqueI + word2Int# maxBound =
+-- saved reference measures the post-update IND.
+--
+-- Anti-demand mechanism (second IND round): the force goes through
+-- the STATEFUL primop seq# (SeqOp, in scope via the whole-module
+-- GHC.Exts import), consuming the post-store state s1:
+-- `case seq# t0 s1 of (# s2, forced #)`. The strict use of t0
+-- therefore lives INSIDE a state-threaded primop whose input token
+-- is produced by the store -- floating the evaluation ahead of
+-- newMutVar# would break State# linearity, so the simplifier
+-- cannot do it. State-token data dependence is the only order the
+-- simplifier must respect; a pure `case t0` carries no such
+-- dependence and MAY be floated. The numeric case runs on the seq#
+-- RETURN (forced), and the final readMutVar# consumes the
+-- post-force state s2, so store -> force -> read -> measure is one
+-- unbroken State# thread; `saved` is a fresh read result opaque to
+-- case-binder substitution (never the I# Con).
+--
+-- Why the previous form failed (measured -O1 STG-final): with a
+-- pure `case t0` force, demand analysis saw the strict use and the
+-- simplifier produced `case mkT0 i w of t0 { __DEFAULT ->
+-- case newMutVar# [t0 ...] ... }`. A case scrutinee is ALWAYS
+-- entered to WHNF (__DEFAULT waives matching, never evaluation),
+-- so mkT0 was forced BEFORE the store: the cell held the evaluated
+-- I# Con and the leg would ADMIT with a Con size instead of
+-- faulting on IND. Presence of store/force/read operations was
+-- insufficient because the OPERAND was already evaluated. The
+-- earlier as-pattern form was likewise WRONG: `case t0 of
+-- t@(I# r)` binds t to the CASE RESULT (the evaluated I# Con) --
+-- an as-pattern does not preserve the IND object.
+--
+-- Predicted -O1 STG shape (coordinator check): a local updatable
+-- THUNK `t0 = mkT0 i w` (or its unfolded body, still mentioning
+-- the local i/w binders) allocated and passed UNEVALUATED to
+-- newMutVar#; NO case scrutinises t0/mkT0 ahead of the store; the
+-- only strict use is `seq# t0 s1` (or its CorePrep-ordered case
+-- equivalent); the numeric case scrutinises the seq# return; the
+-- final readMutVar# consumes post-force state s2; closureSize#
+-- applies to the read result `saved` with its Int# demanded via
+-- show into the fallback putStrLn.
+--
+-- The expected value is opaqueI + word2Int# maxBound =
 -- -1234567890123456789 + (-1). A wrong result errors WITHOUT the
 -- refusal needles (fail-closed RED, carrying the observed value);
 -- the fallback marker exists only to fail the run-admit check
@@ -360,23 +395,29 @@ jvmRefuseForced = case opaqueI of
       in IO $ \\s0 ->
         case newMutVar# t0 s0 of
           (# s1, mv #) ->
-            case t0 of
-              I# r ->
-                if I# r /= (-1234567890123456790)
-                  then error ("thunksize:force-result r=" ++ show (I# r))
-                  -- The size result is DEMANDED into the fallback output: a
-                  -- wildcard-only case lets GHC dead-code-eliminate the pure
-                  -- primop (measured obs lesson: jvmRefuseCaf/Pap rc0 with
-                  -- exact fallback bytes and the operand absent from the
-                  -- emitted code). Here the observation provably executes: on
-                  -- the expected path it FAULTs first; on an admit bug the
-                  -- printed size fails the nonzero-exit assertion honestly.
-                  -- The operand is the SAVED MutVar# reference (post-update
-                  -- IND), never the case binder (which is the I# Con).
-                  else case readMutVar# mv s1 of
-                    (# s2, saved #) ->
-                      case closureSize# saved of
-                        s -> unIO (putStrLn ("thunksize:forced-admitted " ++ show (I# s))) s2
+            -- Stateful force: seq# evaluates t0 to WHNF and threads
+            -- the post-store state s1 into s2. The strict use cannot
+            -- float ahead of the store (see the note above).
+            case seq# t0 s1 of
+              (# s2, forced #) ->
+                case forced of
+                  I# r ->
+                    if I# r /= (-1234567890123456790)
+                      then error ("thunksize:force-result r=" ++ show (I# r))
+                      -- The size result is DEMANDED into the fallback output: a
+                      -- wildcard-only case lets GHC dead-code-eliminate the pure
+                      -- primop (measured obs lesson: jvmRefuseCaf/Pap rc0 with
+                      -- exact fallback bytes and the operand absent from the
+                      -- emitted code). Here the observation provably executes: on
+                      -- the expected path it FAULTs first; on an admit bug the
+                      -- printed size fails the nonzero-exit assertion honestly.
+                      -- The operand is the SAVED MutVar# reference (post-update
+                      -- IND), loaded with post-force state s2 -- never the seq#
+                      -- return or a case binder (which is the I# Con).
+                      else case readMutVar# mv s2 of
+                        (# s3, saved #) ->
+                          case closureSize# saved of
+                            s -> unIO (putStrLn ("thunksize:forced-admitted " ++ show (I# s))) s3
 
 main :: IO ()
 main = do
