@@ -73,7 +73,14 @@ GHC_JVM_TAILTHROW_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_TAILT
   python3 -m unittest tests.e2e.test_packaged_haskell_partial_tail_throw.PackagedHaskellPartialTailThrow.test_02_installed_O0 -v
 ```
 
-Status: PREP-ONLY, UNVERIFIED (source-only authoring, no build or run;
-all four legs OWED until the refreshed install + Root window run
-them). Missing selectors produce explicit `SKIP (NOT ACCEPTANCE)`
-results; a skip is never a passed acceptance case.
+Status: QUALIFIED 4/4 (2026-10-16). First window (exec6555, install
+a7f0f161-wiring rts 367e495c/compiler a0eda0e9): native O0/O1 +
+installed JVM O1/O0 ALL PASS, exact 13B `tailthrow:ok`, empty stderr,
+exit 0, 98.29s, binding `f2e83e844664f2459`
+(`out/partial-tail-throw-qual-20261016/`). Re-qualified after the
+nullary compiler change (exec48066, install 04b4a06c-nullary rts
+d2208cf4/compiler 9bab343a): JVM O1/O0 PASS same 13B/empty/0, 71.34s,
++ unchanged native2 => 4/4 (binding follows; staged on arrival). No
+reruns on unchanged relevant inputs. Missing selectors produce
+explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
+acceptance case.

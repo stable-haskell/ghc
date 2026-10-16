@@ -247,7 +247,14 @@ GHC_JVM_COMPACT_AUTOGROW_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JV
 - Block-export-after-growth, import/fixup, thunk, and cycle slices
   (each needs its own contract before any full-compact claim).
 
-Status: PREP-ONLY, UNVERIFIED, FAILING-FIRST (all legs OWED until
-the final contract arrives and the family implementation lands).
-Missing selectors still produce explicit `SKIP (NOT ACCEPTANCE)`
-results; a skip is never a passed acceptance case.
+Status: QUALIFIED 4/4 (2026-10-16). JVM window (exec45371, install
+04b4a06c-nullary with NULLARY-STATIC-REUSE, rts d2208cf4/compiler
+9bab343a): installed JVM O1/O0 BOTH PASS, exact 20B stdout, empty
+stderr, exit 0, 71.52s, + carried unchanged native O0/O1 (exact 20B)
+=> 4/4; all 18 boundary/fragmentation/member/length/sum predicates
+pass. Binding `88b624293f5f17fc`
+(`out/compact-autogrow-jvm3-qual-20261016/`). Failing-first record
+retained: parent patError compile-RED, then fit166-size runtime RED
+(`out/compact-autogrow-jvm2-red-20261016/`). No reruns on unchanged
+relevant inputs. Missing selectors still produce explicit `SKIP (NOT
+ACCEPTANCE)` results; a skip is never a passed acceptance case.
