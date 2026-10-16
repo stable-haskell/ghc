@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compiled Haskell IO-manager-thread store acceptance, native and packaged JVM.
 
-Qualified 2026-10-16: native -O0/-O1 2/2 plus installed JVM -O1 1/1
-(exact 9B/empty/0 each; scope/pins in io-manager-thread-store/README.md).
-Explicit JVM -O0 follows separately.
+Qualified 2026-10-16 (all 4 legs): native -O0/-O1 2/2 plus installed
+JVM -O1 1/1 plus explicit JVM -O0 1/1 (exact 9B/empty/0 each;
+scope/pins in io-manager-thread-store/README.md).
 Native -O0/-O1 and JVM -O1 use the same original fixture. JVM -O0 needs a
 separate explicit opt-in after JVM -O1; missing selectors skip loudly and
 never establish acceptance. Reuses the maintained demo/sandbox helpers.
