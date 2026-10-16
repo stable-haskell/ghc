@@ -52,7 +52,7 @@ rawEntry p = IO $ \s0 ->
 -- primop path, no provenance bytes observed.
 {-# NOINLINE provHit #-}
 provHit :: Probe -> IO Bool
-provHit p = getIPE p Nothing (\_ -> pure True)
+provHit p = getIPE p False (\_ -> pure True)
 
 sentinel :: [Word]
 sentinel = replicate 72 0x5A
