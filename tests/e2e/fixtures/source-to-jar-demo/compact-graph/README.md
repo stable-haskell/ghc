@@ -151,10 +151,10 @@ GHC_JVM_COMPACT_GRAPH_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_C
 - Over-capacity, thunk, and cycle JVM-only negative runs (expecting
   a fault, never a value).
 
-Status: PREP-ONLY, UNQUALIFIED. All seven operations have real
-bodies and dispatch (verified by RO — genuine implementation, not
-registration alone), but this draft stays unqualified until corrected
-fresh compiled-Haskell runs prove it. Written source-only at HEAD
-cfc92ad8 with no build or run. Missing selectors still produce
-explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
-acceptance case.
+Status: QUALIFIED 4/4 2026-10-16 (native `-O0`/`-O1`, installed JVM
+`-O1`, JVM `-O0` opt-in; exact 17B/empty/0; proof in
+`out/compact-graph-bound-20261016/`). All six driven operations have
+real bodies and dispatch (verified by RO — genuine implementation,
+not registration alone). Missing selectors still produce explicit
+`SKIP (NOT ACCEPTANCE)` results; a skip is never a passed acceptance
+case.
