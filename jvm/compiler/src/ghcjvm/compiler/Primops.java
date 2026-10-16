@@ -1838,9 +1838,9 @@ public final class Primops {
     Map<String, Emitter> e = new BcoFamily().emitters();
     SPECS.put("newBCO#", new Spec(6, 2,
         List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), need(e, "newBCO#")));
+        List.of(Rep.VOID, Rep.LIFTED), need(e, "newBCO#")));
     SPECS.put("mkApUpd0#", new Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.LIFTED), need(e, "mkApUpd0#")));
+        List.of(Rep.LIFTED), List.of(Rep.LIFTED), need(e, "mkApUpd0#")));
   }
 
   private static void registerAllocationCounterFamily() {

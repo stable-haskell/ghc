@@ -133,8 +133,8 @@ TAILS: dict[str, tuple[list, list, list, list]] = {
     "newBCO#": ([("b1", "unlifted"), ("b2", "unlifted"), ("b3", "unlifted"),
                  ("n", "int"), ("b4", "unlifted")],
                 ["b1", "b2", "b3", "n", "b4", None],
-                ["unlifted"], ["unlifted"]),
-    "mkApUpd0#": ([("b", "unlifted")], ["b"], ["lifted"], ["lifted"]),
+                ["lifted"], ["lifted"]),
+    "mkApUpd0#": ([("b", "lifted")], ["b"], ["lifted"], ["lifted"]),
     "catchSTM#": ([("a", "lifted"), ("h", "lifted")], ["a", "h", None],
                  ["lifted"], ["lifted"]),
     "closureSize#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
@@ -165,7 +165,7 @@ NONTAILS: dict[str, tuple[list, list]] = {
     "compactAdd#": ([("c", "unlifted"), ("x", "lifted")], ["c", "x", None]),
     "compactAddWithSharing#": ([("c", "unlifted"), ("x", "lifted")],
                                ["c", "x", None]),
-    "mkApUpd0#": ([("b", "unlifted")], ["b"]),
+    "mkApUpd0#": ([("b", "lifted")], ["b"]),
 }
 
 # dataToTag keys return Int#, so their non-tail docs are minimal
@@ -191,7 +191,7 @@ SINGLE_CLONE_NONTAILS: dict[str, tuple[list, list, list]] = {
     "anyToAddr#": ([("x", "lifted")], ["x", None], ["addr"]),
     "newBCO#": ([("b1", "unlifted"), ("b2", "unlifted"), ("b3", "unlifted"),
                  ("n", "int"), ("b4", "unlifted")],
-                ["b1", "b2", "b3", "n", "b4", None], ["unlifted"]),
+                ["b1", "b2", "b3", "n", "b4", None], ["lifted"]),
     "addrToAny#": ([("a", "addr")], ["a"], ["boxed"]),
 }
 

@@ -433,9 +433,6 @@ _CARRIER_HEADS = frozenset(
         # Weak# is a reference lane (the ghcjvm.rts.Weak carrier). First
         # consumer Goal-0024 weak family; later weak WPs reuse unchanged.
         "Weak#",
-        # BCO is an unlifted carrier lane (the ghcjvm.rts.Bco object).
-        # First consumer Goal-0028 BCO2 partial 2-op dialect.
-        "BCO",
         # Compact# is an unlifted carrier lane (the CompactRegion
         # object). Pinned compactPrimTyCon is unliftedRepTy.
         "Compact#",
@@ -663,6 +660,11 @@ def table_rep_to_lane(rep: str) -> str:
     if r in _WORD_LANES:
         return _WORD_LANES[r]
     head = r.split()[0].split("(")[0]
+    if head == "BCO":
+        # BCO is LIFTED (pinned Types/Prim.hs: unlike most primitive
+        # types; primops.txt.pp MkApUpd0_Op/NewBCOOp), not an unlifted
+        # carrier head. The ghcjvm.rts.Bco object rides the LIFTED lane.
+        return "LIFTED"
     if head in _CARRIER_HEADS:
         return "UNLIFTED"
     if r == "(# #)":
