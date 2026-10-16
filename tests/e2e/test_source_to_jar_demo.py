@@ -251,10 +251,12 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
     The profile is built by the committed `jvm_sandbox.profile()`
     (file entries in `readable` get `literal` rules, dirs `subpath`):
     readable covers ONLY the copied jar FILE plus the observed JDK,
-    the leg-owned TMPDIR is the writable work dir, and the child env
-    (owned HOME + TMPDIR) passes through unchanged, so leak
-    assertions inspect the owned dirs AFTER child exit. The profile
-    is written to the leg log dir as `{name}.sb`.
+    the leg-owned TMPDIR is the writable work dir, the owned cwd is
+    allowed as ITSELF only (`literals`, so getcwd works without
+    opening any descendant), and the child env (owned HOME + TMPDIR)
+    passes through unchanged, so leak assertions inspect the owned
+    dirs AFTER child exit. The profile is written to the leg log dir
+    as `{name}.sb`.
     """
     import jvm_sandbox  # noqa: E402  -- scripts/jvm_sandbox.py, sandbox branch only
     java = argv[0]
@@ -280,7 +282,8 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
     # into profile literals.
     text = jvm_sandbox.profile(work=Path(env["TMPDIR"]).resolve(),
                                executable=Path(java).resolve(),
-                               readable=[jar.resolve()], jdk=jdk)
+                               readable=[jar.resolve()], jdk=jdk,
+                               literals=(cwd.resolve(),))
     profile_path = logdir / f"{name}.sb"
     profile_path.write_text(text, encoding="utf-8")
     (logdir / f"{name}.sandboxed.txt").write_text(
@@ -288,6 +291,7 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
         f"jdk={jdk}\n"
         f"work={env['TMPDIR']}\n"
         f"owned-home={env['HOME']}\n"
+        f"cwd-literal={cwd.resolve()}\n"
         f"profile={profile_path}\n",
         encoding="utf-8")
     return [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *argv]

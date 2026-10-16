@@ -109,11 +109,11 @@ module docstring.
 - Every generated-program run is sandboxed: each leg's `java -jar`
   runs execute under the deny-default `jvm_sandbox` profile (the
   copied jar file + observed JDK readable, owned TMPDIR writable,
-  owned HOME) via `run_child`, and leak assertions inspect the
-  owned dirs after child exit; compiles, pgrep sweeps, and java
-  probes stay on bare `procgroup`. Observed bound: wall timeout +
-  process-group kill only, no RLIMIT_CPU (that stays leg 06's
-  direct-`launch()` bound).
+  owned cwd allowed as ITSELF only so getcwd works, owned HOME) via
+  `run_child`, and leak assertions inspect the owned dirs after child
+  exit; compiles, pgrep sweeps, and java probes stay on bare
+  `procgroup`. Observed bound: wall timeout + process-group kill
+  only, no RLIMIT_CPU (that stays leg 06's direct-`launch()` bound).
 - Every leg retains its built jar + sources into the surviving case
   log immediately after compile (before any runtime step); work
   dirs are removed by cleanup even on failure, so without this a

@@ -93,13 +93,17 @@ class UnsafePath(ValueError):
     """A path that the profile text cannot hold safely."""
 
 
-def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None) -> list[tuple[str, str]]:
+def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None,
+          literals: tuple[Path, ...] = ()) -> list[tuple[str, str]]:
     """(name, rule) in profile order; `omit` names refer to these.
 
     Paths are pasted into the profile's string literals, so a path holding a
     double quote, a backslash or a line break is refused rather than escaped.
+    `literals` are read-allowed as THEMSELVES only (even when they are
+    directories): the one established use is the owned cwd, so getcwd works
+    without opening any descendant.
     """
-    for path in (work, executable, *readable, *([jdk] if jdk is not None else [])):
+    for path in (work, executable, *readable, *literals, *([jdk] if jdk is not None else [])):
         if any(ch in str(path) for ch in '"\\\n\r'):
             raise UnsafePath(f"a sandbox path may not contain a quote, a backslash or a line break: {str(path)!r}")
     out = [
@@ -120,6 +124,7 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None) 
     if jdk is not None:
         out.append(("jdk", f'(allow file-read* (subpath "{jdk}"))'))
     out += [("inputs", f'(allow file-read* ({"subpath" if p.is_dir() else "literal"} "{p}"))') for p in readable]
+    out += [("literal", f'(allow file-read* (literal "{p}"))') for p in literals]
     out += [
         ("work-read", f'(allow file-read* (subpath "{work}"))'),
         ("work-write", f'(allow file-write* (subpath "{work}"))'),
@@ -130,9 +135,10 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None) 
 
 
 def profile(work: Path, executable: Path, readable: list[Path], jdk: Path | None,
-            omit: frozenset[str] = frozenset(), extra: tuple[str, ...] = ()) -> str:
+            omit: frozenset[str] = frozenset(), extra: tuple[str, ...] = (),
+            literals: tuple[Path, ...] = ()) -> str:
     lines = ["(version 1)", "(deny default)"]
-    lines += [rule for name, rule in rules(work, executable, readable, jdk) if name not in omit]
+    lines += [rule for name, rule in rules(work, executable, readable, jdk, literals) if name not in omit]
     lines += extra
     return "\n".join(lines) + "\n"
 

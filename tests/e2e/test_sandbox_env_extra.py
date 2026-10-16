@@ -20,6 +20,30 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import jvm_sandbox  # noqa: E402
 
 
+class Literals(unittest.TestCase):
+    def test_dir_literal_stays_literal(self) -> None:
+        text = jvm_sandbox.profile(
+            Path("/w/work"), Path("/j/bin/java"), [Path("/r/rts.jar")],
+            Path("/j"), literals=(Path("/owned/cwd"),))
+        self.assertIn('(allow file-read* (literal "/owned/cwd"))', text)
+        self.assertNotIn('subpath "/owned/cwd"', text)
+
+    def test_readable_dirs_still_subpath(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="lit-") as tmp:
+            text = jvm_sandbox.profile(
+                Path("/w/work"), Path("/j/bin/java"), [Path(tmp)],
+                Path("/j"))
+            self.assertIn(f'(allow file-read* (subpath "{tmp}"))', text)
+
+    def test_unsafe_literal_refuses(self) -> None:
+        with self.assertRaises(jvm_sandbox.UnsafePath):
+            jvm_sandbox.profile(
+                Path("/w/work"), Path("/j/bin/java"),
+                [Path("/r/rts.jar")], Path("/j"),
+                literals=(Path('/owned/cw"d'),))
+
+
 class EnvExtra(unittest.TestCase):
     def test_home_extra_reaches_child_unsandboxed(self) -> None:
         rec = jvm_sandbox.launch(
