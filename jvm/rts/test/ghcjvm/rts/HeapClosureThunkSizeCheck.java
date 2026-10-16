@@ -385,6 +385,45 @@ public final class HeapClosureThunkSizeCheck {
     expectBanksPreserved("null-thunk", f, wBefore, rBefore);
   }
 
+  /**
+   * Integrator branch legs: the {@link HeapClosureOps#closureSize} entry
+   * dispatch for THUNK carriers (status channel, w0-only write, stale-ref
+   * clear, exact fault mapping, generic PAP fault). The pure op legs above
+   * never touch a {@link Fiber}; these pin the branch plumbing.
+   */
+  private static void branchLegs() {
+    Thunk ok = new Thunk(SZ_11, new long[] {WORD_BITS}, new Object[] {ELEM_MV});
+    Fiber f = witness();
+    f.r[0] = ok;
+    int status = HeapClosureOps.closureSize(f, ok);
+    check("branch status", status == Abi.RETURN);
+    check("branch words", f.w[0] == 4);
+    check("branch clears stale refs", f.r[0] == null);
+    check("branch stack untouched", f.stackDepthWords() == 0 && f.stackDepthRefs() == 0);
+    check("branch still unevaluated", ok.stateAcquire() == Thunk.UNEVALUATED);
+    Thunk caf = Thunk.cafThunk(SZ_CAF, new long[] {1L}, new Object[] {ELEM_CON});
+    Fiber g = witness();
+    long[] wBefore = g.w.clone();
+    Object[] rBefore = g.r.clone();
+    int rs = HeapClosureOps.closureSize(g, caf);
+    check("branch-caf status", rs == Abi.FAULT);
+    check("branch-caf needle",
+        g.faultMessage() != null && g.faultMessage().contains("REFUSED")
+            && g.faultMessage().contains("closureSize#") && g.faultMessage().contains(CAF_NEEDLE));
+    expectBanksPreserved("branch-caf", g, wBefore, rBefore);
+    Info papFun =
+        Info.blockWithFormal(SZ_02.code, 0, Abi.FUNCTION, "size-pap-fun", 0, 1, 2, 0, 0);
+    Pap pap = Pap.ofFunction(papFun);
+    Fiber h = witness();
+    long[] hwBefore = h.w.clone();
+    Object[] hrBefore = h.r.clone();
+    int ps = HeapClosureOps.closureSize(h, pap);
+    check("branch-pap status", ps == Abi.FAULT);
+    check("branch-pap needle", h.faultMessage() != null
+        && h.faultMessage().contains("non-constructor non-THUNK value"));
+    expectBanksPreserved("branch-pap", h, hwBefore, hrBefore);
+  }
+
   public static void main(String[] args) {
     if (args.length != 0) {
       throw new IllegalArgumentException("usage: HeapClosureThunkSizeCheck");
@@ -398,6 +437,7 @@ public final class HeapClosureThunkSizeCheck {
     geometryLeg();
     trustLegs();
     nullLeg();
+    branchLegs();
     System.out.println("HeapClosureThunkSizeCheck: " + checks + " checks passed");
   }
 }
