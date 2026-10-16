@@ -330,10 +330,9 @@ public final class EventRepairCheck {
 
   /**
    * Owned park keeps working (positive control): a bound owner with a
-   * ResumePoint parks. The O2T-2 no-ResumePoint Timer park is retired by the
-   * adopted arm-validation contract (RC-2 early refusal, no effects); the
-   * NIO no-ResumePoint legs keep their legacy shape until the separate NIO
-   * migration.
+   * ResumePoint parks. Timer and NIO both refuse the former O2T-2
+   * no-ResumePoint parks under the adopted Fiber.park contract (RC-2 early
+   * refusal, no waiter effects).
    */
   private static void p1d4OwnedParkWorks() throws Exception {
     Scheduler s = new Scheduler(1);
@@ -358,9 +357,8 @@ public final class EventRepairCheck {
         s.caps.get(0).drainInbox();
       }
 
-      // Adopted arm-validation contract (RC-2): a bound-owner Timer arm without
-      // a ResumePoint refuses early with no effects. The O2T-2 no-ResumePoint
-      // Timer park is retired; NIO keeps its legacy shape below.
+      // Adopted park-validation contract (RC-2): bound-owner Timer and NIO
+      // parks without a ResumePoint refuse early with no waiter effects.
       Fiber bare = s.newFiber(0);
       RuntimeException timerRefused = null;
       try {
@@ -393,9 +391,34 @@ public final class EventRepairCheck {
 
       try (NioWait nio = new NioWait(s.trace)) {
         Fiber bare2 = s.newFiber(0);
+        RuntimeException nioRefused = null;
+        try {
+          nio.waitReadable(bare2);
+        } catch (RuntimeException t) {
+          nioRefused = t;
+        }
+        check("p1-4: owned nio park without ResumePoint refuses (RC-2)",
+            nioRefused instanceof IllegalStateException
+                && nioRefused.getMessage() != null
+                && nioRefused.getMessage().contains("RC-2"),
+            "thrown=" + nioRefused);
+        synchronized (RtsLock.LOCK) {
+          check("p1-4: refused owned nio park leaves fiber queued and unbound",
+              bare2.state == FiberState.RUNNING && bare2.next == null
+                  && bare2.blockedOn == null && bare2.waitToken == null
+                  && s.caps.get(0).runq.contains(bare2),
+              "state=" + bare2.state + " blockedOn=" + bare2.blockedOn);
+        }
+        check("p1-4: refused owned nio park leaves no service edge",
+            nio.waitEdges().isEmpty(), "edges=" + nio.waitEdges().size());
+
+        // The same bound-owner fiber can park once its resume state is valid.
+        bare2.next = ReEnter.frame();
         NioWait.Registration reg2 = nio.waitReadable(bare2);
-        check("p1-4: owned nio park without ResumePoint works (O2T-2)",
-            bare2.state == FiberState.BLOCKED && bare2.blockedOn == reg2, "state=" + bare2.state);
+        check("p1-4: owned nio park with ResumePoint works",
+            bare2.state == FiberState.BLOCKED && bare2.blockedOn == reg2
+                && bare2.waitToken == reg2.edge,
+            "state=" + bare2.state);
         nio.cancel(reg2);
         s.caps.get(0).drainInbox();
       }
@@ -407,9 +430,9 @@ public final class EventRepairCheck {
   /**
    * Unbound single-threaded harness path keeps working (no carrier bound):
    * existing OwnershipCheck/StmCheck/ThrowToDeliveryCheck probes arm this way,
-   * so refusal here would regress the gate. The Timer leg carries a ResumePoint
-   * under the adopted arm-validation contract (RC-2); the NIO leg keeps its
-   * legacy no-ResumePoint shape until the separate NIO migration.
+   * so refusal of a valid park here would regress the gate. Timer and NIO
+   * both require a ResumePoint under the adopted park-validation contract
+   * (RC-2), including on this unbound harness path.
    */
   private static void p1d4UnboundLegacyArmWorks() throws Exception {
     Scheduler s = new Scheduler(1); // never bound
@@ -420,8 +443,34 @@ public final class EventRepairCheck {
     check("p1-4: unbound legacy timer arm parks", f.state == FiberState.BLOCKED, "state=" + f.state);
     try (NioWait nio = new NioWait(s.trace)) {
       Fiber g = s.newFiber(0);
-      nio.waitReadable(g);
-      check("p1-4: unbound legacy nio park works", g.state == FiberState.BLOCKED, "state=" + g.state);
+      RuntimeException nioRefused = null;
+      try {
+        nio.waitReadable(g);
+      } catch (RuntimeException t) {
+        nioRefused = t;
+      }
+      check("p1-4: unbound nio park without ResumePoint refuses (RC-2)",
+          nioRefused instanceof IllegalStateException
+              && nioRefused.getMessage() != null
+              && nioRefused.getMessage().contains("RC-2"),
+          "thrown=" + nioRefused);
+      synchronized (RtsLock.LOCK) {
+        check("p1-4: refused unbound nio park leaves fiber queued and unbound",
+            g.state == FiberState.RUNNING && g.next == null
+                && g.blockedOn == null && g.waitToken == null
+                && s.caps.get(0).runq.contains(g),
+            "state=" + g.state + " blockedOn=" + g.blockedOn);
+      }
+      check("p1-4: refused unbound nio park leaves no service edge",
+          nio.waitEdges().isEmpty(), "edges=" + nio.waitEdges().size());
+
+      g.next = ReEnter.frame();
+      NioWait.Registration reg = nio.waitReadable(g);
+      check("p1-4: unbound legacy nio park with ResumePoint works",
+          g.state == FiberState.BLOCKED && g.blockedOn == reg && g.waitToken == reg.edge,
+          "state=" + g.state);
+      nio.cancel(reg);
+      s.caps.get(0).drainInbox();
     }
   }
 

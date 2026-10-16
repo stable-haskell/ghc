@@ -25,38 +25,194 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>W1.2 Decision 2: {@link #close} posts {@link MessageBlockedIndefinitely}
  * with {@link HsException#RESOURCE_CLOSED}; never clears {@code blockedOn} from
  * a foreign thread.
+ *
+ * <p>Blocker shape (Goal 0024 NIOWAIT-BLOCKER-ADOPTED): the per-wait {@link
+ * Registration} is the {@link Blocker}, so {@code blockedOn} stays a {@code
+ * Registration} and every instanceof classifier (interruptibility, thread
+ * status, snapshot park class) keeps working. Parks validate before any
+ * mutation via {@link Fiber#park} under {@link RtsLock#LOCK}; terminal and
+ * cancel membership decisions run under that guard while completions post
+ * outside it. MVar-style unlink-in-cancel for genuinely live waits; a
+ * selected-but-unapplied completion (readiness, public cancel, close) is
+ * settled at selection and stays in explicitly traced service state until
+ * the owner applies it exactly via {@link Registration#afterWake} — never
+ * pruned at selection, never from a late-async cancel.
+ *
+ * <p>Lock-order rule (three locks, never nested in any order — every
+ * critical section holds exactly one): {@link RtsLock#LOCK} guards the
+ * waiter registry ({@code regs}/{@code edges}), per-wait settlement,
+ * park/link, and terminal/cancel membership. {@code creditLock} guards
+ * only the wake budget ({@code pendingSignals} increment, consumption,
+ * and failure rollback). {@code transportLock} serializes the transport
+ * lifecycle ({@code register}, {@code selectNow}, selected-keys scan,
+ * drain, close/teardown, {@code sourceKey} publish/null). {@link
+ * #waitReadable} takes transport then waiter guard; {@link #close} claims
+ * {@code closed}, selects waiters, then tears down; {@link #poll} takes
+ * transport, credit, waiter guard in sequence; {@link #signal} holds only
+ * {@code creditLock} (a concurrent close surfaces there as {@link
+ * IOException} with rollback, as before).
  */
 public final class NioWait implements AutoCloseable {
-  public static final class Registration {
+  public static final class Registration implements Blocker {
+    /** Owning service; null only for direct-constructed orphans (tests). */
+    final NioWait service;
     final long token;
     final Fiber fiber;
     final WaitEdge edge;
+    /**
+     * Selected or unlinked under {@link RtsLock#LOCK}. Set at readiness
+     * selection, public cancel, owner/async unlink, and close selection;
+     * never cleared. Read only under that guard.
+     */
     boolean settled;
 
     Registration(long token, Fiber fiber, WaitEdge edge) {
+      this(null, token, fiber, edge);
+    }
+
+    Registration(NioWait service, long token, Fiber fiber, WaitEdge edge) {
+      this.service = service;
       this.token = token;
       this.fiber = fiber;
       this.edge = edge;
     }
 
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    /**
+     * Link this wait into the service registry and traced edges. Called by
+     * {@link Fiber#park} under {@link RtsLock#LOCK} after all park
+     * validation, so a refused park enqueues nothing.
+     */
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {
+      if (fiber != this.fiber || edge != this.edge) {
+        throw new IllegalStateException("nio link without the parked (fiber, edge)");
+      }
+      if (service == null) {
+        throw new IllegalStateException("nio link without a service");
+      }
+      service.regs.add(this);
+      service.edges.add(edge);
+    }
+
+    /**
+     * Owner/async cancel with exact {@code (fiber, token)} identity. A live
+     * (BLOCKED-edge) wait is settled and unlinked from the registry and
+     * traced state ({@link CancelResult#REMOVED}). Anything else — identity
+     * mismatch, a settled edge (readiness-selected, publicly cancelled, or
+     * close-selected), or an orphan registration — reports {@link
+     * CancelResult#LOST} without mutation, so a selected-but-unapplied
+     * completion is never undone and stays traced for the owner apply. The
+     * owner wake/close apply's {@code cancel} likewise observes {@code LOST};
+     * the accepted exact-token apply completes cleanup via {@link #afterWake}
+     * after detach. A late-async cancel never calls {@code afterWake}.
+     */
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      NioWait svc = service;
+      if (svc == null) {
+        return CancelResult.LOST;
+      }
+      synchronized (RtsLock.LOCK) {
+        if (fiber != this.fiber || token != this.edge) {
+          return CancelResult.LOST;
+        }
+        if (edge.state() != WaitEdge.State.BLOCKED) {
+          return CancelResult.LOST;
+        }
+        settled = true;
+        edge.tryCancel();
+        svc.regs.remove(this);
+        svc.pruneEdgeLocked(edge);
+        svc.trace.add("nio-cancel");
+        return CancelResult.REMOVED;
+      }
+    }
+
+    /**
+     * Owner completion-application prune: removes exactly this {@code (fiber,
+     * token)} wait from the registry and traced state. Invoked by the owner
+     * after detach on both the wake path and the accepted exact-token close
+     * path (a late-async cancel never calls this). Foreign identities are a
+     * no-op.
+     */
+    @Override
+    public void afterWake(Fiber fiber, Object token) {
+      NioWait svc = service;
+      if (svc == null || fiber != this.fiber || token != this.edge) {
+        return;
+      }
+      synchronized (RtsLock.LOCK) {
+        svc.regs.remove(this);
+        svc.pruneEdgeLocked(this.edge);
+      }
+    }
+
+    /**
+     * Service cancel/driver settlement: settle without clearing blockedOn.
+     * Caller holds {@link RtsLock#LOCK} (select/cancel/terminal-under-guard,
+     * post-outside discipline).
+     */
     boolean cancelSelf() {
       if (settled) {
         return false;
       }
-      if (!edge.tryCancel()) {
-        return false;
-      }
       settled = true;
       // Do not clear blockedOn (Decision 2); owner apply does.
-      return true;
+      return edge.tryCancel();
     }
   }
 
+  /**
+   * Transport selector/pipe. Published safely by final-field semantics;
+   * every post-construction lifecycle step (register, selectNow,
+   * selected-keys scan, drain, teardown) runs under {@link #transportLock}
+   * — except {@link #signal}'s credit-guarded sink write, which
+   * deliberately stays outside it (nesting {@code transportLock} with
+   * {@code creditLock} is forbidden) and treats a concurrent close as a
+   * rolled-back {@link IOException}.
+   */
   private final Selector selector;
   private final Pipe pipe;
+  /**
+   * Lazily registered source key. Guarded by {@link #transportLock}:
+   * published by {@link #waitReadable}, cancelled and nulled by the single
+   * close teardown, so concurrent closes cannot null-dereference into a
+   * spurious {@link IOException} (F2).
+   */
   private SelectionKey sourceKey;
+  /**
+   * Serializes the transport lifecycle (register/selectNow/scan/drain/
+   * close/teardown, {@code sourceKey} publish/null). Never nested with
+   * {@link RtsLock#LOCK} or {@code creditLock} in either order.
+   * Mutual exclusion plus {@link #close}'s claim-before-teardown program
+   * order give every transport step ordered after close teardown a
+   * happens-before edge to the {@code closed} claim, so a park concurrent
+   * with close either registers before teardown (and then links before
+   * close selection and is picked up, or refuses at the waiter-guard
+   * re-check) or observes {@code closed} and refuses with {@link
+   * ClosedChannelException} before any register can observe a torn-down
+   * selector — never an unchecked escape, never a stranded waiter (F1).
+   */
+  private final Object transportLock = new Object();
   private final List<String> trace;
+  /**
+   * Explicitly traced service state: live waits plus selected-but-unapplied
+   * completions (readiness wakes, public-cancel wakes, posted closes).
+   * Guarded by {@link RtsLock#LOCK}; pruned exactly at owner apply/unlink,
+   * never at selection.
+   */
   private final List<WaitEdge> edges = new ArrayList<>();
+  /**
+   * Waiter registry shadowing {@link #edges}: live waits plus
+   * selected-but-unapplied completions. Guarded by {@link RtsLock#LOCK}
+   * (same guard, same prune points). Selection skips settled entries, so a
+   * retained completion is never reselected.
+   */
   private final List<Registration> regs = new ArrayList<>();
   private final AtomicLong nextToken = new AtomicLong(1L);
   /**
@@ -71,10 +227,30 @@ public final class NioWait implements AutoCloseable {
    * nonblocking write + failure rollback, and {@link #poll} holds it across
    * {@code getAndSet(0)}, so a failed credit can never be consumed before it
    * is rolled back. Source draining stays outside this lock (poll only; never
-   * in signal). Never held together with {@code regs} or {@link RtsLock#LOCK}.
+   * in signal). Lock-order rule: never nested with {@link RtsLock#LOCK} or
+   * {@link #transportLock} in either order — {@link #signal} holds only
+   * this lock, waiter paths hold only {@link RtsLock#LOCK}, transport steps
+   * hold only {@link #transportLock}, and {@link #poll} takes the three in
+   * sequence (transport, consume, release, select).
    */
   private final Object creditLock = new Object();
+  /**
+   * Service closed flag. Claimed once (volatile write) at {@link #close}
+   * entry, before waiter selection and before teardown: the claim's program
+   * order ahead of close's own {@link RtsLock#LOCK} and {@link
+   * #transportLock} sections gives every later waiter-guard re-check and
+   * every transport step ordered after teardown a happens-before edge to
+   * it. The unguarded fast-path reads ({@link #waitReadable}, {@link
+   * #signal}, {@link #poll}) are fail-fast only; the authoritative
+   * decisions are the guarded re-checks.
+   */
   private volatile boolean closed;
+  /**
+   * Close-teardown once-guard. Guarded by {@link #transportLock}: the first
+   * closer to reach teardown runs it, every concurrent or later close
+   * skips it silently, so close is fully idempotent without races (F2).
+   */
+  private boolean teardownDone;
 
   /**
    * Failure-injectable acquisition step for the construction-ownership
@@ -147,9 +323,10 @@ public final class NioWait implements AutoCloseable {
   /**
    * Owner discipline for the park path (P1-4, O2T-2). A bound carrier that
    * does not own the fiber's capability is refused loudly with no mutation.
-   * The bound owner and the unbound/schedulerless legacy path park as before;
-   * RUNNING/ResumePoint preconditions arrive with the Goal 0023 Blocker
-   * migration (O2T-2 pins owner parks without a ResumePoint today).
+   * The bound owner and the unbound/schedulerless legacy path park as before.
+   * RUNNING/ResumePoint preconditions are enforced by {@link Fiber#park}
+   * (Goal 0024 NIO Blocker migration); O2T-2-era no-ResumePoint NIO parks now
+   * observe the refusal.
    */
   private void refuseForeignCarrier(Fiber fiber) {
     if (fiber == null) {
@@ -173,7 +350,22 @@ public final class NioWait implements AutoCloseable {
     throw new IllegalStateException("nio: foreign carrier parks fiber " + fiber.id);
   }
 
-  /** Block {@code fiber} until the pipe source is readable. */
+  /**
+   * Block {@code fiber} until the pipe source is readable. Validation
+   * (foreign carrier, closed, ResumePoint, RUNNING) precedes every waiter
+   * mutation: a refused park throws and leaves the run queue, the service
+   * registry, and the fiber fields unchanged. A valid park links via {@link
+   * Fiber#park} (BLOCKED + dequeue under {@link RtsLock#LOCK}). The lazy
+   * selector registration runs under {@link #transportLock} before the
+   * waiter guard; it is idempotent channel setup, not waiter state, and
+   * its guarded {@code closed} check refuses with {@link
+   * ClosedChannelException} before any register can observe a torn-down
+   * selector. The closed re-check inside the waiter guard then linearizes
+   * park against {@link #close}, so a park concurrent with close either
+   * links before close selection (and is picked up) or refuses with {@link
+   * ClosedChannelException} — never an unchecked escape, never stranded
+   * (F1).
+   */
   public Registration waitReadable(Fiber fiber) throws ClosedChannelException {
     if (closed) {
       throw new ClosedChannelException();
@@ -187,25 +379,21 @@ public final class NioWait implements AutoCloseable {
             this,
             fiber,
             token);
-    if (sourceKey == null || !sourceKey.isValid()) {
-      sourceKey = pipe.source().register(selector, SelectionKey.OP_READ, null);
+    Registration reg = new Registration(this, token, fiber, edge);
+    synchronized (transportLock) {
+      if (closed) {
+        throw new ClosedChannelException();
+      }
+      if (sourceKey == null || !sourceKey.isValid()) {
+        sourceKey = pipe.source().register(selector, SelectionKey.OP_READ, null);
+      }
     }
-    Registration reg = new Registration(token, fiber, edge);
-    synchronized (regs) {
-      regs.add(reg);
-      edges.add(edge);
-    }
-    // BLOCKED + dequeue under RtsLock (same path as MVar.parkLocked / O2T-2).
     synchronized (RtsLock.LOCK) {
-      fiber.blockedOn = reg;
-      fiber.waitToken = edge;
-      if (fiber.state == FiberState.RUNNING) {
-        fiber.state = FiberState.BLOCKED;
+      if (closed) {
+        throw new ClosedChannelException();
       }
+      Fiber.park(fiber, reg, edge);
       trace.add("nio-wait");
-      if (fiber.scheduler != null) {
-        fiber.scheduler.block(fiber);
-      }
     }
     return reg;
   }
@@ -232,70 +420,92 @@ public final class NioWait implements AutoCloseable {
     }
   }
 
+  /**
+   * Drain one readiness batch. Three phases in sequence, never nested:
+   * transport (guarded {@code closed} re-check, {@code selectNow},
+   * selected-keys scan, drain) under {@link #transportLock}; credit
+   * consumption under {@code creditLock}; waiter selection under {@link
+   * RtsLock#LOCK}; wake posts outside every guard. A poll concurrent with
+   * close either scans before teardown (and its waiter race resolves by
+   * settlement: woken or close-picked, exactly once) or observes {@code
+   * closed} and returns 0.
+   */
   public int poll() throws IOException {
     if (closed) {
       return 0;
     }
-    int n;
-    try {
-      n = selector.selectNow();
-    } catch (ClosedSelectorException | CancelledKeyException e) {
-      return 0;
-    }
-    if (n == 0) {
-      return 0;
-    }
-    try {
-      for (Iterator<SelectionKey> it = selector.selectedKeys().iterator(); it.hasNext(); ) {
-        SelectionKey key = it.next();
-        it.remove();
-        if (!key.isValid() || !key.isReadable()) {
-          continue;
-        }
-        drainSource();
-        // One wake per observed signal (P1-2): the credit count — not the
-        // drained byte count — is the budget. Surplus beyond the unsettled
-        // waiters is dropped (Decision 1: no wake credits for later parks).
-        // Consumption holds creditLock so a concurrently failing signal
-        // rolls back before its credit can be observed (rollback fix).
-        int budget;
-        synchronized (creditLock) {
-          budget = pendingSignals.getAndSet(0);
-        }
-        List<Registration> chosen = new ArrayList<>();
-        synchronized (regs) {
-          for (Registration reg : regs) {
-            if (chosen.size() >= budget) {
-              break;
-            }
-            if (!reg.settled) {
-              chosen.add(reg);
-            }
-          }
-        }
-        int woke = 0;
-        for (Registration reg : chosen) {
-          if (!reg.edge.tryAwake()) {
+    boolean readable;
+    synchronized (transportLock) {
+      if (closed) {
+        return 0;
+      }
+      int n;
+      try {
+        n = selector.selectNow();
+      } catch (ClosedSelectorException | CancelledKeyException e) {
+        return 0;
+      }
+      if (n == 0) {
+        return 0;
+      }
+      readable = false;
+      try {
+        for (Iterator<SelectionKey> it = selector.selectedKeys().iterator(); it.hasNext(); ) {
+          SelectionKey key = it.next();
+          it.remove();
+          if (!key.isValid() || !key.isReadable()) {
             continue;
           }
-          reg.settled = true;
-          synchronized (RtsLock.LOCK) {
-            trace.add("nio-ready");
-          }
-          postWake(reg);
-          woke++;
+          drainSource();
+          readable = true;
+          break;
         }
-        synchronized (regs) {
-          pruneEdgesLocked();
-        }
-        return woke;
+      } catch (ClosedChannelException | CancelledKeyException | ClosedSelectorException e) {
+        return 0;
       }
-    } catch (ClosedChannelException | CancelledKeyException | ClosedSelectorException e) {
-      return 0;
+      if (!readable) {
+        return 0;
+      }
     }
-    return 0;
+    // One wake per observed signal (P1-2): the credit count — not the
+    // drained byte count — is the budget. Surplus beyond the unsettled
+    // waiters is dropped (Decision 1: no wake credits for later parks).
+    // Consumption holds creditLock so a concurrently failing signal
+    // rolls back before its credit can be observed (rollback fix).
+    int budget;
+    synchronized (creditLock) {
+      budget = pendingSignals.getAndSet(0);
+    }
+    // Selection (membership + settle + trace) runs under RtsLock; the
+    // wake posts run outside the guard. A selected completion stays in
+    // traced service state until the owner applies it exactly.
+    List<Registration> chosen = new ArrayList<>();
+    synchronized (RtsLock.LOCK) {
+      for (Registration reg : regs) {
+        if (chosen.size() >= budget) {
+          break;
+        }
+        if (reg.settled) {
+          continue;
+        }
+        if (!reg.edge.tryAwake()) {
+          continue;
+        }
+        reg.settled = true;
+        trace.add("nio-ready");
+        chosen.add(reg);
+      }
+    }
+    for (Registration reg : chosen) {
+      postWake(reg);
+    }
+    return chosen.size();
   }
 
+  /**
+   * Drain the source channel. Caller holds {@link #transportLock}, so a
+   * concurrent close cannot tear the channel down mid-drain.
+   */
   private void drainSource() throws IOException {
     ByteBuffer buf = ByteBuffer.allocate(64);
     while (pipe.source().read(buf) > 0) {
@@ -305,16 +515,17 @@ public final class NioWait implements AutoCloseable {
 
   /**
    * Cancel a registration and post a wake so cancel cannot strand a fiber
-   * (aligned with {@link TimerService#cancel}).
+   * (aligned with {@link TimerService#cancel}). Settlement runs under {@link
+   * RtsLock#LOCK}; the wake posts outside the guard. The unapplied wake stays
+   * in traced service state until the owner applies it ({@link
+   * Registration#afterWake}); already-settled registrations report {@code
+   * false} and post nothing (exactly-once completion).
    */
   public boolean cancel(Registration reg) {
-    if (!reg.cancelSelf()) {
-      return false;
-    }
-    synchronized (regs) {
-      pruneEdgesLocked();
-    }
     synchronized (RtsLock.LOCK) {
+      if (!reg.cancelSelf()) {
+        return false;
+      }
       trace.add("nio-cancel");
     }
     postWake(reg);
@@ -343,52 +554,86 @@ public final class NioWait implements AutoCloseable {
             f, new HsException(HsException.RESOURCE_CLOSED, null), reg.edge));
   }
 
-  /** Live BLOCKED edges only (M3). */
+  /**
+   * Explicitly traced service state (M3 plus selected-unapplied retention):
+   * live BLOCKED edges and completions selected but not yet applied by the
+   * owner (readiness wakes, public-cancel wakes, posted closes). Pruned
+   * exactly at owner apply/unlink.
+   */
   public List<WaitEdge> waitEdges() {
-    synchronized (regs) {
-      List<WaitEdge> live = new ArrayList<>();
-      for (WaitEdge e : edges) {
-        if (e.state() == WaitEdge.State.BLOCKED) {
-          live.add(e);
-        }
-      }
-      return List.copyOf(live);
+    synchronized (RtsLock.LOCK) {
+      return List.copyOf(edges);
     }
   }
 
-  private void pruneEdgesLocked() {
-    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
+  /** Caller holds {@link RtsLock#LOCK}. Removes exactly {@code e} by identity. */
+  private void pruneEdgeLocked(WaitEdge e) {
+    edges.removeIf(x -> x == e);
   }
 
+  /**
+   * Tear down: post {@link HsException#RESOURCE_CLOSED} for every live waiter
+   * via {@link Waker#postToOwner}; never clear {@code blockedOn} here.
+   * Selection runs under {@link RtsLock#LOCK}, posts outside. Already-settled
+   * waits are skipped, so each live wait posts exactly once and close is
+   * idempotent. Selection settles the edge (BLOCKED to CANCELLED), so a
+   * before-owner late-async cancel reports {@link CancelResult#LOST} with the
+   * wait and the traced root retained; a selected close stays traced until
+   * the owner close-apply prunes it via {@link Registration#afterWake}.
+   * Selector and channel teardown runs under {@link #transportLock} after
+   * selection and posts, exactly once per service (a concurrent or later
+   * close skips it silently), so close is fully idempotent without races
+   * (F2). Teardown never runs under {@link RtsLock#LOCK}.
+   */
   @Override
   public void close() throws IOException {
     closed = true;
+    List<Registration> pending = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       trace.add("nio-close");
-    }
-    IOException first = null;
-    List<Registration> pending = new ArrayList<>();
-    synchronized (regs) {
       for (Registration reg : regs) {
-        if (!reg.settled) {
-          reg.edge.tryCancel();
-          reg.settled = true;
-          pending.add(reg);
+        if (reg.settled) {
+          continue;
         }
+        reg.settled = true;
+        reg.edge.tryCancel();
+        pending.add(reg);
       }
-      regs.clear();
-      pruneEdgesLocked();
+      // Retained in regs/edges until the owner close-apply prunes each wait
+      // via Registration.afterWake; no prune or clear here.
     }
     for (Registration reg : pending) {
       postClosed(reg);
     }
-    try {
-      if (sourceKey != null) {
-        sourceKey.cancel();
-        sourceKey = null;
+    IOException first = null;
+    synchronized (transportLock) {
+      if (!teardownDone) {
+        teardownDone = true;
+        first = teardownLocked();
       }
-    } catch (RuntimeException e) {
-      first = new IOException("sourceKey cancel", e);
+    }
+    if (first != null) {
+      throw first;
+    }
+  }
+
+  /**
+   * Single teardown pass. Caller holds {@link #transportLock} with {@link
+   * #teardownDone} freshly claimed, so this runs exactly once per service:
+   * the key is read into a local before cancel-and-null, and every channel
+   * close is attempted with the first failure returned for {@link #close}
+   * to rethrow. Never throws itself.
+   */
+  private IOException teardownLocked() {
+    IOException first = null;
+    SelectionKey key = sourceKey;
+    sourceKey = null;
+    if (key != null) {
+      try {
+        key.cancel();
+      } catch (RuntimeException e) {
+        first = new IOException("sourceKey cancel", e);
+      }
     }
     try {
       selector.close();
@@ -417,8 +662,6 @@ public final class NioWait implements AutoCloseable {
         first.addSuppressed(e);
       }
     }
-    if (first != null) {
-      throw first;
-    }
+    return first;
   }
 }
