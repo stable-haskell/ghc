@@ -1,0 +1,98 @@
+# Source-to-JAR early demo (Goal 0028 demo)
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+EARLY DEMO — no broad compatibility claim. Target UX:
+
+```sh
+$ jvm-unknown-java25-ghc Main.hs
+Compiling Main.hs
+Linking Main.jar
+$ java -jar Main.jar
+Hello JVM!
+```
+
+Fresh source is `module Main where / main :: IO () / main = putStrLn
+"Hello JVM!"` (fixtures carry one SPDX header comment line above it;
+run output is unaffected). Required runtime: exact stdout `Hello
+JVM!` + LF (11 bytes), empty stderr, exit 0. The earlier cached
+10-byte/no-LF Hello is NOT this acceptance.
+
+## Agreed CLI (reversible routine choice, integrator-owned)
+
+- `jvm-unknown-java25-ghc Main.hs` → `./Main.jar` (default); `-o OUT`
+  overrides; `-O0`/`-O1` (default `-O1`); `--timeout S`; `--help`;
+  `--version` (truthful: driver version + target id + java path).
+- Exactly one existing `.hs` file; module/entry shape is decided by
+  the pinned frontend and the recorded entry (real diagnostics on
+  failure, never header guessing). Unknown options fail exit 2, never
+  guess.
+- Fresh compile every run via the pinned matching GHC frontend; only
+  the validated boot-library cache is reused (per-file sha256 checked
+  before use; a missing/changed doc refuses instead of substituting).
+- Entry `Main.main` recorded at compile time (`--require-entry`);
+  `runMainIO`, explicit Haskell stack, CAF/static init,
+  Loader/Linker validation, shutdown all preserved (same qualified
+  pipeline as `jar-hello`: frontend → `jstg2` → compiler →
+  `AssembleExecutable` → `JarMain`).
+- Atomic publish: `OUT.building` + rename only on success; a failed
+  build leaves no partials and preserves the previous artifact.
+- Java 25 only (pinned Temurin 25 profile); other JDKs refused loudly.
+
+## Agreed installed layout (integrator-owned)
+
+`<prefix>/bin/jvm-unknown-java25-ghc`, `libexec/ghc-jvm/` (BUILD_ROOT
+shape: `frontend/`, `jvm/`, `deps/`, `native/`, `licenses/`, plus the
+`jstg2` validator package and the `ghc_jvm.py` shared driver),
+`share/ghc-jvm/` (`bootlib.index.json` + `docs/` snapshot).
+`GHC_JVM_HOME` overrides discovery for dev trees. Setup: `make
+prepare-demo` (build tree + bootlib index via
+`scripts/demo_bootlib_index.py build` + native/licenses staging) then
+`make install-demo PREFIX=...` (PREFIX outside the checkout). After
+setup, compile/run need no manual classpath, entry, native
+properties, or `HELLO_*` variables. The jar runtime needs only `java
+-jar` (no checkout/compiler install/boot cache/scratch).
+
+## Lane ownership (3-lane reality; shared paths integrator-owned)
+
+- D — DRIVER (committed `ea94eaf8`):
+  [scripts/jvm_unknown_java25_ghc.py](../scripts/jvm_unknown_java25_ghc.py)
+  (thin) + `tests/e2e/test_demo_cli.py` (6/6).
+- R — RESOURCES/bootlib index (in flight):
+  [scripts/demo_bootlib_index.py](../scripts/demo_bootlib_index.py).
+- T — ACCEPTANCE (this slice):
+  [tests/e2e/test_source_to_jar_demo.py](../tests/e2e/test_source_to_jar_demo.py),
+  fixtures under
+  [tests/e2e/fixtures/source-to-jar-demo/](../tests/e2e/fixtures/source-to-jar-demo/),
+  and this doc. Legs skip loudly without the installed command; a
+  skip is NOT acceptance.
+- Shared `scripts/ghc_jvm.py` executable op + `Makefile`
+  `prepare-demo`/`install-demo` are integrator-owned (in this
+  delivery); frontend, compiler, assembler, and RTS edits stay
+  integrator-owned follow-ups.
+- Root/Luna pruning-timing lane untouched and reserved (helper/test
+  paths only; shared packaging paths coordinated before reuse).
+
+## Acceptance legs (lane T)
+
+01 fresh hello → installed compile → ONLY the jar copied elsewhere →
+clean-env `java -jar`: exact 11B, empty stderr, rc 0. 02
+changed-greeting recompile: the NEW jar is RUN, changed RUN OUTPUT
+bytes asserted. 03a `-o` + spaces in paths (run asserted); 03b
+program-args fixture (argv run asserted); 03c local-import fixture
+(same-dir helper module, run asserted). 04a syntax error → nonzero rc
++ no final jar; 04b unknown option → rc 2; 04c failed fresh build →
+no OUT/OUT.building/partials/scratch; 04d failed rebuild → previous
+artifact bytes preserved and still runnable. 05 two-launch cleanup
+(owned-dir inspection + procgroup reaping execute; the ps-grade sweep
+is attempted and otherwise OWED with reason). 06 OWED-OUTER runtime
+independence under a deny profile (Root runs it outside the nested
+sandbox). Full leg text lives in the test module docstring.
+
+## Demonstration (filled at qualification; REAL output only)
+
+Setup command, compile command, run command, JDK/OS/arch, terminal
+transcript + screenshot: PENDING — single heavy window owed
+(`prepare-demo`/`install-demo` wiring present, unqualified).
+Runtime dynamic checks are refreshed at run time; nothing here
+waives qualification.

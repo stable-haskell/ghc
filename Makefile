@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo install-demo \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -405,6 +405,73 @@ jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (
 	  echo "# Pinned GHC source: $(GHC_PINNED_SRC)"; \
 	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f ! -name 'README.md' | sort)); } > "$$STAGE/licenses/README.md"; \
 	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.AssembleExecutable --program "$$STAGE/hello205.jar" --rts "$(BUILD_ROOT)/jvm/rts" --dep "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" --native "$$STAGE/nativedir" --licenses "$$STAGE/licenses" --out "$(JAR_OUT)"
+
+DEMO_BOOTLIB_SEED_LIST ?= /tmp/hello-keepalive1-docs.txt
+DEMO_JSTG_ABI ?= jstg-2.2-draft
+prepare-demo: frontend rts-build-fast compiler-build-fast ## Stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
+	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
+	@if [ ! -f "$(DEMO_BOOTLIB_SEED_LIST)" ]; then echo "prepare-demo: missing seed list $(DEMO_BOOTLIB_SEED_LIST)" >&2; exit 2; fi
+	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "prepare-demo: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
+	@set -eu; \
+	SNAP="$(BUILD_ROOT)/demo-bootlib"; rm -rf "$$SNAP"; mkdir -p "$$SNAP"; \
+	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
+	$(PYTHON) scripts/demo_bootlib_index.py build --docs-list "$(DEMO_BOOTLIB_SEED_LIST)" --snapshot-dir "$$SNAP" --ghc-version "$$GHC_VER" --ghc-src "$(GHC_PINNED_SRC)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --jstg-abi "$(DEMO_JSTG_ABI)" --out "$$SNAP/bootlib.index.json"; \
+	$(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
+	STAGE="$(BUILD_ROOT)/demo-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
+	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
+	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
+	ASSET_SHA=$$(echo "$$ASSET_LINE" | sed 's/.*sha256=\([0-9a-f]*\).*/\1/'); \
+	ASSET_KEY=$$(basename $$(dirname "$$ASSET_PATH")); \
+	ASSET_FILE=$$(basename "$$ASSET_PATH"); \
+	mkdir -p "$$STAGE/nativedir/native/$$ASSET_KEY"; \
+	cp "$$ASSET_PATH" "$$STAGE/nativedir/native/$$ASSET_KEY/$$ASSET_FILE"; \
+	printf '{"schema":1,"assets":[{"path":"native/%s/%s","sha256":"%s","role":"signal"}]}' "$$ASSET_KEY" "$$ASSET_FILE" "$$ASSET_SHA" > "$$STAGE/nativedir/native.json"; \
+	mkdir -p "$$STAGE/licenses/ghcjvm" "$$STAGE/licenses/bcprov-jdk18on-1.83" "$$STAGE/licenses/ghc-9.14"; \
+	cp LICENSE "$$STAGE/licenses/ghcjvm/LICENSE"; \
+	cp nix/bcprov-1.83.LICENSE.txt "$$STAGE/licenses/bcprov-jdk18on-1.83/LICENSE.txt"; \
+	for f in LICENSE libraries/base/LICENSE libraries/ghc-internal/LICENSE libraries/ghc-prim/LICENSE libraries/ghc-bignum/LICENSE; do \
+	  d="$$STAGE/licenses/ghc-9.14/$$(dirname $$f)"; mkdir -p "$$d"; cp "$(GHC_PINNED_SRC)/$$f" "$$d/"; \
+	done; \
+	{ echo "# Bundled license texts (build-time copies; the runtime jar needs no store path)"; \
+	  echo "# ghcjvm/LICENSE: Apache-2.0 (this repository)"; \
+	  echo "# bcprov-jdk18on-1.83/LICENSE.txt: Bouncy Castle MIT-style (see text)"; \
+	  echo "# ghc-9.14/*: GHC libraries BSD-3-Clause (see texts)"; \
+	  echo "# Pinned GHC source: $(GHC_PINNED_SRC)"; \
+	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f ! -name 'README.md' | sort)); } > "$$STAGE/licenses/README.md"; \
+	{ echo "frontend=$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend sha256=$$(shasum -a 256 $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend | cut -d' ' -f1)"; \
+	  echo "ghc=$(PINNED_GHC) version=$$GHC_VER"; \
+	  echo "ghc_src=$(GHC_PINNED_SRC)"; \
+	  echo "jstg_abi=$(DEMO_JSTG_ABI)"; \
+	  echo "compiler_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar | cut -d' ' -f1)"; \
+	  echo "rts_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar | cut -d' ' -f1)"; \
+	  echo "bcprov_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar | cut -d' ' -f1)"; \
+	  echo "seed_list=$(DEMO_BOOTLIB_SEED_LIST)"; } > "$$SNAP/provenance.txt"; \
+	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"
+install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
+	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo: run make prepare-demo first" >&2; exit 2; fi
+	@if [ ! -f scripts/jvm_unknown_java25_ghc.py ]; then echo "install-demo: missing scripts/jvm_unknown_java25_ghc.py" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; mkdir -p "$$P/bin" "$$P/libexec/ghc-jvm" "$$P/share/ghc-jvm"; \
+	install -m 755 scripts/jvm_unknown_java25_ghc.py "$$P/bin/jvm-unknown-java25-ghc"; \
+	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py "$$P/libexec/ghc-jvm/"; \
+	rm -rf "$$P/libexec/ghc-jvm/jstg2"; mkdir -p "$$P/libexec/ghc-jvm/jstg2"; \
+	for f in jstg2/*.py; do case "$$f" in *test_*) continue;; *) cp "$$f" "$$P/libexec/ghc-jvm/jstg2/";; esac; done; \
+	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
+	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
+	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$$P/libexec/ghc-jvm/jvm/"; \
+	rm -rf "$$P/libexec/ghc-jvm/jvm/rts"; cp -R "$(BUILD_ROOT)/jvm/rts" "$$P/libexec/ghc-jvm/jvm/rts"; \
+	cp "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" "$$P/libexec/ghc-jvm/deps/"; \
+	rm -rf "$$P/libexec/ghc-jvm/native" "$$P/libexec/ghc-jvm/licenses"; \
+	cp -R "$(BUILD_ROOT)/demo-stage/nativedir" "$$P/libexec/ghc-jvm/native"; \
+	cp -R "$(BUILD_ROOT)/demo-stage/licenses" "$$P/libexec/ghc-jvm/licenses"; \
+	rm -rf "$$P/share/ghc-jvm/docs" "$$P/share/ghc-jvm/bootlib.index.json" "$$P/share/ghc-jvm/provenance.txt"; \
+	cp -R "$(BUILD_ROOT)/demo-bootlib/docs" "$$P/share/ghc-jvm/docs"; \
+	cp "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" "$(BUILD_ROOT)/demo-bootlib/provenance.txt" "$$P/share/ghc-jvm/"; \
+	"$$P/bin/jvm-unknown-java25-ghc" --version; \
+	echo "install-demo: installed to $$P"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test
