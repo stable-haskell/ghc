@@ -4,7 +4,16 @@ package ghcjvm.rts;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Owner-preserving typed Addr stores for the F-A2 pointer-cell lane. */
+/**
+ * Owner-preserving typed Addr stores for the F-A2 pointer-cell lane.
+ *
+ * <p>The raw store plus its table publication run under the allocation's
+ * storage-only gate inside the source monitor (Goal 0024 narrow-Addr gate;
+ * lock order source-owner {@code ->} gate, never reversed, never a
+ * target-owner monitor), so a typed store linearizes against overlapping
+ * word/narrow/pointer atomics. Raw-first / table-second order and the
+ * winner semantics are unchanged.
+ */
 public final class NativePointerStoreOps {
   private NativePointerStoreOps() {}
 
@@ -35,6 +44,13 @@ public final class NativePointerStoreOps {
     }
     if (value.profile == Addr.Profile.STATIC) {
       throw new IllegalStateException("REFUSED: " + operation + " with a STATIC target Addr");
+    }
+    if (value.profile == Addr.Profile.MANAGED) {
+      // HEAPADDR-PROFILE: a managed identity address has no native
+      // bits to store. Refuse BEFORE any mutation or cell contact
+      // (the NATIVE branch below would otherwise ClassCast the opaque
+      // anchor or fabricate a zero-token success).
+      throw new IllegalStateException("REFUSED: " + operation + " with a MANAGED target Addr");
     }
 
     NativeSegment source = (NativeSegment) base.owner;
@@ -96,9 +112,13 @@ public final class NativePointerStoreOps {
           ? null : new NativeSegment.PointerCellTable(Map.copyOf(next));
 
       // All shape, owner, span, readonly and lifted checks, plus immutable
-      // replacement construction, precede the first byte change.
-      source.setLong(at, bits);
-      source.setPointerCells(replacement);
+      // replacement construction, precede the first byte change. The raw
+      // store and its publication join the storage gate, so no overlapping
+      // participating atomic can interleave between them.
+      synchronized (source.atomicStorage().gate()) {
+        source.setLong(at, bits);
+        source.setPointerCells(replacement);
+      }
     }
   }
 }

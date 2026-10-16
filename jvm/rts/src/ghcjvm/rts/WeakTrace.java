@@ -1002,10 +1002,24 @@ public final class WeakTrace {
       throw new UnsupportedRootException(
           "unclassified administrative capture " + o.getClass().getName());
     }
+    if (o instanceof Addr.Anchor) {
+      // HEAPADDR-PROFILE: the managed anchor is administrative and
+      // NON-semantic. It is physically strong (keeps the original
+      // valid) but contributes no Haskell reachability edge: an
+      // address-only-referenced original still reads semantically
+      // dead. Stop here; never traverse into the referent. (Anchors
+      // are reachable only via Addr.owner, and the Addr branch below
+      // never offers them; this guard pins the stop explicitly.)
+      return;
+    }
     if (o instanceof Addr a) {
       if (a.profile == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg) {
         offer(work, seg, marked, ledger);
       }
+      // MANAGED/PURE/STATIC stop here by construction: only NATIVE
+      // segments traverse. ConN still offers the Addr object itself
+      // (lifetime carrier); the anchor behind a managed Addr is never
+      // offered, so no semantic edge is added.
       return;
     }
     if (o instanceof Con.C0 || o instanceof Con.W1 || o instanceof Con.W2) {

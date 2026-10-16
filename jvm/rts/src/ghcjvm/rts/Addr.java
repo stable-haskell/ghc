@@ -22,6 +22,16 @@ import java.util.Map;
  * {@link Long#compareUnsigned} / {@link Long#remainderUnsigned}. Native
  * {@code remAddr#} uses the absolute FFM address, not the segment offset
  * (alignPtr / modulus above base alignment).
+ *
+ * <p>{@code MANAGED} (Goal 0028 heap-address slice, HEAPADDR-PROFILE) is
+ * the bounded JVM identity-roundtrip variant for {@code anyToAddr#} /
+ * {@code addrToAny#}: the owner is a private opaque {@link Anchor}
+ * holding the exact original object strongly (physical lifetime only,
+ * never a semantic edge — WeakTrace stops before it), the token is a
+ * byte offset (0 at creation). No native address, no StablePtr, no
+ * fake integer, no global registry. Equality is original-object
+ * identity plus token; only the zero-offset inverse is valid;
+ * numeric/ordered/memory/FFI uses refuse (no fake native bits).
  */
 public final class Addr {
   public enum Profile {
@@ -45,7 +55,36 @@ public final class Addr {
      * eqAddr#} comparison answers false instead (different backings are
      * unequal).
      */
-    STATIC
+    STATIC,
+    /**
+     * Managed-heap identity address (HEAPADDR-PROFILE). The owner is
+     * always an opaque {@link Anchor} (never the raw original: {@code
+     * owner} is public, so the referent stays behind the private
+     * wrapper). Token is a byte offset from the identity origin.
+     */
+    MANAGED
+  }
+
+  /**
+   * Opaque physical anchor for {@link Profile#MANAGED} addresses.
+   *
+   * <p>ADR0019 classification: administrative, NON-semantic carrier.
+   * Holds the exact original object strongly (physical lifetime: the
+   * referent stays valid while the Addr is reachable) but contributes
+   * no Haskell reachability edge — WeakTrace offers native segments
+   * only and stops at Addr/Anchor, so an address-only-referenced
+   * original still reads semantically dead. Not a StablePtr (no
+   * table, no registry, no indirection following). The referent is
+   * reachable only through {@link Addr#anchorReferent}, a restricted
+   * runtime accessor; no raw closure escapes into arbitrary Java code
+   * through the public {@code owner} field.
+   */
+  static final class Anchor {
+    private final Object referent;
+
+    private Anchor(Object referent) {
+      this.referent = referent;
+    }
   }
 
   /** Aligned little-endian long handle: Addr word atomics (ADR 0022 D1 sibling). */
@@ -81,6 +120,34 @@ public final class Addr {
   /** GHC {@code nullAddr#} — pure zero token (not a native null). */
   public static Addr nullAddr() {
     return pure(0L);
+  }
+
+  /**
+   * A managed-heap identity address anchoring {@code referent} (zero
+   * offset). The referent sits behind the opaque {@link Anchor}, never
+   * raw in the public {@code owner} field. Null is refused; carrier
+   * validation (lifted only, no Addr/vector/numeric) belongs to {@code
+   * HeapAddrOps.fromValue} and admission, not here.
+   */
+  public static Addr managedAddr(Object referent) {
+    if (referent == null) {
+      throw new IllegalStateException("REFUSED: managedAddr with null referent");
+    }
+    return new Addr(Profile.MANAGED, 0L, new Anchor(referent));
+  }
+
+  /**
+   * The exact original object anchored by a managed address.
+   * Restricted runtime accessor (same package only): validates the
+   * MANAGED profile and the opaque anchor, and refuses anything else
+   * loudly (never a {@code ClassCastException}, never null).
+   */
+  static Object anchorReferent(Addr a) {
+    if (a == null || a.profile != Profile.MANAGED || !(a.owner instanceof Anchor anchor)) {
+      throw new IllegalStateException(
+          "REFUSED: anchorReferent requires a MANAGED Addr with an opaque anchor");
+    }
+    return anchor.referent;
   }
 
   /**
@@ -130,6 +197,13 @@ public final class Addr {
    */
   long wordBits() {
     refuseIfStatic("wordBits");
+    if (profile == Profile.MANAGED) {
+      // Central guard: a managed identity address has no machine word.
+      // Never fall back to the token (that would fabricate native bits
+      // for remAddr#/compares/stores/CAS); refuse loudly instead.
+      throw new IllegalStateException(
+          "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
+    }
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
       return ((NativeSegment) owner).baseAddress() + token;
@@ -144,6 +218,15 @@ public final class Addr {
    * and bounds-checked on read.
    */
   public Addr plus(long bytes) {
+    if (profile == Profile.MANAGED) {
+      // Explicit managed branch: the anchor is preserved (a PURE
+      // fallback would silently drop it via a null owner). Nonzero
+      // offsets cannot invert (addrToAny# requires zero offset).
+      if (!(owner instanceof Anchor anchor)) {
+        throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+      }
+      return new Addr(Profile.MANAGED, token + bytes, anchor);
+    }
     if (profile == Profile.STATIC) {
       return new Addr(Profile.STATIC, token + bytes, owner);
     }
@@ -186,8 +269,9 @@ public final class Addr {
    * ruling HELLO-NULLADDR-M2: cross-profile answers false in both orders;
    * nullAddr#, the PURE zero token, equals only itself). Same-profile
    * semantics are unchanged: pure tokens compare by value, distinct native
-   * owners compare absolute addresses (GHC: usually {@code 0#}), and static
-   * addresses compare owner identity and token offset.
+   * owners compare absolute addresses (GHC: usually {@code 0#}), static
+   * addresses compare owner identity and token offset, and managed
+   * addresses compare original-object identity and token offset.
    */
   public boolean eq(Addr other) {
     if (other == null) {
@@ -195,6 +279,15 @@ public final class Addr {
     }
     if (profile != other.profile) {
       return false;
+    }
+    if (profile == Profile.MANAGED) {
+      // Original-object identity plus token (never a token-value
+      // fallback: distinct wrappers of the same original compare
+      // equal, structurally equal originals do not).
+      if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
+        throw new IllegalStateException("REFUSED: eqAddr# on a MANAGED Addr without an opaque anchor");
+      }
+      return anchor.referent == otherAnchor.referent && token == other.token;
     }
     if (profile == Profile.STATIC) {
       return owner == other.owner && token == other.token;
@@ -716,7 +809,9 @@ public final class Addr {
    * (pure/static refused), owner open, token 8-aligned (A1 unaligned
    * rule: {@link IndexOutOfBoundsException}), and {@code [token,
    * token+8)} in span. Returns the live segment; the caller performs
-   * exactly one volatile handle op at the token.
+   * exactly one volatile handle op at the token under the allocation's
+   * storage-only gate (Goal 0024 narrow-Addr gate; no source monitor is
+   * taken on this lane, as before).
    */
   private NativeSegment atomicLane(String op) {
     refuseIfStatic(op);
@@ -736,14 +831,18 @@ public final class Addr {
   /** Native {@code atomicReadWordAddr#}: volatile 64-bit load at this address. */
   public long atomicReadWord() {
     NativeSegment seg = atomicLane("atomicReadWordAddr#");
-    return (long) VH_WORD_ATOMIC.getVolatile(seg.segment(), token);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getVolatile(seg.segment(), token);
+    }
   }
 
   /** Native {@code atomicWriteWordAddr#}: volatile 64-bit store at this address. */
   public void atomicWriteWord(long value) {
     NativeSegment seg = atomicLane("atomicWriteWordAddr#");
     refuseIfLiftedIntersect("atomicWriteWordAddr#", token, 8);
-    VH_WORD_ATOMIC.setVolatile(seg.segment(), token, value);
+    synchronized (seg.atomicStorage().gate()) {
+      VH_WORD_ATOMIC.setVolatile(seg.segment(), token, value);
+    }
   }
 
   /**
@@ -753,49 +852,63 @@ public final class Addr {
   public long casWord(long expect, long update) {
     NativeSegment seg = atomicLane("atomicCasWordAddr#");
     refuseIfLiftedIntersect("atomicCasWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segment(), token, expect, update);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segment(), token, expect, update);
+    }
   }
 
   /** Native {@code atomicExchangeWordAddr#}: swap, returning the prior word. */
   public long exchangeWord(long value) {
     NativeSegment seg = atomicLane("atomicExchangeWordAddr#");
     refuseIfLiftedIntersect("atomicExchangeWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndSet(seg.segment(), token, value);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndSet(seg.segment(), token, value);
+    }
   }
 
   /** Native {@code fetchAddWordAddr#}: add, returning the prior word (wraps mod 2^64). */
   public long fetchAddWord(long operand) {
     NativeSegment seg = atomicLane("fetchAddWordAddr#");
     refuseIfLiftedIntersect("fetchAddWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, operand);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, operand);
+    }
   }
 
   /** Native {@code fetchSubWordAddr#}: subtract, returning the prior word (wraps mod 2^64). */
   public long fetchSubWord(long operand) {
     NativeSegment seg = atomicLane("fetchSubWordAddr#");
     refuseIfLiftedIntersect("fetchSubWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, -operand);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, -operand);
+    }
   }
 
   /** Native {@code fetchAndWordAddr#}: bitwise and, returning the prior word. */
   public long fetchAndWord(long operand) {
     NativeSegment seg = atomicLane("fetchAndWordAddr#");
     refuseIfLiftedIntersect("fetchAndWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segment(), token, operand);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segment(), token, operand);
+    }
   }
 
   /** Native {@code fetchOrWordAddr#}: bitwise or, returning the prior word. */
   public long fetchOrWord(long operand) {
     NativeSegment seg = atomicLane("fetchOrWordAddr#");
     refuseIfLiftedIntersect("fetchOrWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segment(), token, operand);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segment(), token, operand);
+    }
   }
 
   /** Native {@code fetchXorWordAddr#}: bitwise xor, returning the prior word. */
   public long fetchXorWord(long operand) {
     NativeSegment seg = atomicLane("fetchXorWordAddr#");
     refuseIfLiftedIntersect("fetchXorWordAddr#", token, 8);
-    return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segment(), token, operand);
+    synchronized (seg.atomicStorage().gate()) {
+      return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segment(), token, operand);
+    }
   }
 
   private long elementAddress(long index, long width) {
@@ -925,6 +1038,20 @@ public final class Addr {
       if (owner != other.owner) {
         throw new IllegalStateException(
             "REFUSED: " + op + " across distinct NativeSegment owners");
+      }
+    }
+    if (profile == Profile.MANAGED) {
+      // Matching profile alone must not fall through to a blind token
+      // diff: managed subtraction is defined only within one anchored
+      // original (callers needing numeric words already refused in
+      // wordBits; this keeps minusAddr# anchor-scoped).
+      if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " on a MANAGED Addr without an opaque anchor");
+      }
+      if (anchor.referent != otherAnchor.referent) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
       }
     }
   }
