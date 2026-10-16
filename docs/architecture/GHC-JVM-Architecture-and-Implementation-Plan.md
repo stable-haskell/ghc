@@ -26,6 +26,12 @@ A release candidate is successful when all of these are true:
 - every known deviation is classified as target-defined, implementation-dependent, or unsupported rather than hidden;
 - reproducible source, environment, native artifacts, tests, manifests, and release bundles can be rebuilt from a clean checkout.
 
+The native compiler deployment outcome, clarified by the operator on
+2026-10-17, is defined in section 5.5 and Goals 0029/0030: installed compilation
+requires no Python, and the final native route produces standalone executable
+JARs without a JDK/JVM on the compilation host. This is a planned outcome,
+not a claim that the current Java/Python toolchain already satisfies it.
+
 “Any contemporary Haskell” is never used without the named profile and exclusions.
 
 ## 3. Explicit non-goals
@@ -137,6 +143,36 @@ It does not carry GHC heap offsets, Cmm registers, native info-table pointers, o
 For identical source pins, frontend flags, package database, and inputs, JSTG emission must be byte-identical after canonical normalization. Unstable paths, timestamps, process IDs, hash-map order, temporary names, and object identities are removed or normalized.
 
 Major JSTG versions may break compatibility. Minor versions are additive. Readers must reject unknown required features and may ignore unknown explicitly optional records. Every adapter has golden fixtures and round-trip/validation tests.
+
+### 5.5 Compiler host and target dependencies
+
+`jvm-unknown-java25-ghc` is to be a native host compiler targeting Java 25.
+The target name does not require executing the compiler on a JVM. Retain the
+pinned matching native GHC frontend and normalized JSTG boundary.
+
+[Goal 0029](../../goals/0029-minimal-jdk-haskell-backend.md) moves the driver and
+compiler semantics into native Haskell, with no installed Python requirement,
+while retaining a small Java Class-File API adapter. [Goal 0030](../../goals/0030-no-jdk-classfile-writer.md)
+adds independent native classfile emission and JAR assembly, removing the
+remaining JDK/JVM dependency from ordinary source-to-JAR compilation. Keep the
+API writer maintained as a reference; a future JVM-hosted compiler is a separate
+execution profile.
+
+The compiler owns resource discovery, frontend invocation, production
+validation, diagnostics, bounded execution, cleanup and atomic publication.
+The Python driver, validator, validation-reuse and pruning helpers must have
+equivalent native behavior before their installed-path dependencies retire.
+Python remains available for independent validation, differential tests and
+development tooling. These deployment requirements amend ADR 0011; they do
+not weaken independent validation or authorize a second compiler pipeline.
+
+The final native distribution contains or discovers installed, pinned target
+RTS classes, dependencies, native assets, metadata and licenses as data.
+Application packaging requires neither Python nor Java tools, including `jar`.
+The executable JAR runs through its compiler-recorded entry and `runMainIO`,
+preserving explicit stacks, CAF initialization, Loader/Linker validation,
+native asset safeguards and shutdown. It requires only its declared target
+JVM/platform at execution, independently of the compiler installation.
 
 ## 6. JVM code-generation model
 
@@ -560,6 +596,13 @@ Private GHC RTS ABI usage is triaged separately and never passed through as thou
 ### 16.1 Build environment
 
 Nix pins GHC source/toolchain, JDK, bytecode library, Java build tool, native compilers, Cabal, test tools, and platform libraries. The root Makefile remains the human/agent interface.
+
+Toolchain construction and installed compiler execution have separate
+dependencies. The pinned JDK/`javac` may build Java RTS/support assets and run
+reference/verifier checks, as `$CC` builds native components. The final native
+compiler uses prebuilt target assets and does not require Python or Java to
+compile Haskell and package its JAR. Building the RTS from Java source is a
+declared asset-build operation, not an implicit step of every user compilation.
 
 ### 16.2 Cabal integration
 

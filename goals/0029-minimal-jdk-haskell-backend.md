@@ -23,11 +23,19 @@ it does not promise a particular runtime-image size. The API is in java.base.
 A native bootstrap backend and a future JVM-hosted backend have different
 runtime requirements: the latter still needs a JVM/JRE.
 
+The operator's 2026-10-17 deployment requirement is a native host
+`jvm-unknown-java25-ghc` compiler with no Python requirement for ordinary
+compilation. Java 25 names the application target, not the compiler's host
+execution platform. This goal delivers the native Haskell compiler with the
+API writer; Goal 0030 removes its remaining compiler-side Java dependency.
+Neither stage requires replacing the pinned native GHC frontend.
+
 ## Objective
 
-Implement the JSTG compiler backend in Haskell, preserving its supported
-behavior and runtime ABI, with a small, selectable Java adapter responsible
-for Class-File API construction, parsing and verification. Keep this writer
+Implement a native Haskell compiler driver and JSTG backend, preserving the
+supported behavior and runtime ABI, with a small, selectable Java adapter
+responsible for Class-File API construction, parsing and verification. Ordinary
+installed source-to-JAR compilation has no Python dependency. Keep this writer
 maintained after the independent writer is introduced.
 
 ## Required outcomes
@@ -35,6 +43,15 @@ maintained after the independent writer is introduced.
 - Haskell owns the JSTG model/reader, admission, primop specifications and
   lowering, continuation and frame construction, local-slot allocation,
   diagnostics, and compiler metadata.
+- The native compiler owns source CLI handling, installed resource discovery,
+  pinned frontend invocation, production validation, packaging coordination,
+  bounded execution, cleanup and atomic output publication. Preserve the
+  existing driver behavior; do not introduce a second compiler pipeline.
+- Remove installed-path dependencies on the Python driver, JSTG validator,
+  boot-library validation-reuse helpers and any supported metadata-pruning
+  operation. Equivalent native validation and refusal checks must be in place
+  before retiring those dependencies. Keep the independent Python validator
+  and regression/differential tooling available for development qualification.
 - A typed JVM emission representation records the information both writers
   need, including method descriptors, labels, exception regions and source
   metadata. Java builder objects do not define compiler semantics.
@@ -55,9 +72,13 @@ maintained after the independent writer is introduced.
    helper. Investigate its actual callback, lifetime and exception behavior.
    Any mechanism requiring an ADR under existing invariants remains subject
    to that requirement; this goal grants no JNI or Unsafe exception.
-4. Migrate remaining compiler families and control-flow lowering in runnable
+4. Migrate source-driver, installed-resource, validation and packaging behavior
+   in runnable slices, retaining the user command and existing acceptance
+   examples. Prove fresh source-to-JAR compilation without Python while using
+   the declared API writer and pinned JDK.
+5. Migrate remaining compiler families and control-flow lowering in runnable
    slices. Preserve the original regression cases and independent oracles.
-5. Run relevant integrated compiler checks once on the assembled backend.
+6. Run relevant integrated compiler checks once on the assembled backend.
    Retain the API writer and its regression route as a supported backend.
 
 ## Acceptance criteria
@@ -75,6 +96,17 @@ maintained after the independent writer is introduced.
    object-reference lifetimes and owned-process cleanup as applicable.
 6. The API writer remains selectable and tested through Goal 0030 and afterward;
    completing this goal does not authorize removing it.
+7. The installed native `jvm-unknown-java25-ghc` accepts fresh user source and
+   builds an executable JAR in an environment without Python. Check executable,
+   library and helper dependencies and owned child processes; hiding Python
+   from PATH alone does not establish this outcome. The API-writer route may
+   still use its declared JDK/JVM dependency at this stage.
+8. Retain driver regressions for default output, `-o`, `--help`, `--version`,
+   paths containing spaces, supported local-module dependencies, arguments,
+   syntax errors, unsupported options and failed-build atomicity. Preserve
+   compiler-recorded entry selection, `runMainIO`, explicit Haskell stacks,
+   CAF initialization, Loader/Linker checks, native lifetimes and shutdown.
+   A copied executable JAR runs independently of the compiler installation.
 
 ## Tests and protected surfaces
 
@@ -92,6 +124,7 @@ Haskell semantic oracle. Shared lowering bugs require independent tests.
 - Repairing unrelated Nix packaging or displacing the current Hello work.
 - Performance or deployment-size claims without instrumentation and measurement.
 - Removing the JDK from runtime development or qualification infrastructure.
+- Removing all Python development scripts, tests or independent oracles.
 
 ## Resources and ownership
 

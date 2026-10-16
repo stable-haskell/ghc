@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0030 — Native Compiler with No JDK/JVM Dependency (noJDK)
+# Goal 0030 — Native Compiler with No Python or JDK/JVM Dependency (noJDK)
 
 - **Status:** blocked
 - **Mode:** implementation
@@ -19,26 +19,30 @@ The operator requires keeping the minimal Class-File API path as a permanent
 reference for validation. The two writers should consume the same typed JVM
 emission representation, while independently constructing classfile bytes.
 
-The operator clarified the intended outcome: a native compiler must produce
-a JRE-runnable application on a compilation host with neither a JDK nor a JVM
-installed. This is a compiler execution/deployment requirement, not merely
-avoidance of the Class-File API. The emitted application runs on a separate
-host with the declared compatible JRE/JVM.
+The operator clarified the intended outcome on 2026-10-17: the native host
+`jvm-unknown-java25-ghc` compiler must produce an executable application JAR on
+a compilation host with neither Python nor a JDK/JVM installed. This is a
+compiler execution/deployment requirement, not merely avoidance of the
+Class-File API. Java 25 names the application target. The emitted application
+runs on a separate host with the declared compatible JRE/JVM.
 
-Building the compiler distribution or Java RTS and running reference/verifier
-qualification may still use the pinned JDK in development. The deployed native
-compiler can consume or bundle prebuilt target runtime/library artifacts as
-ordinary data; it must not require installed Java tooling, a JVM library, or
-Java execution to compile and package the application. A future JVM-hosted
-compiler is a separate execution profile and does not satisfy this goal.
+Building the compiler distribution or Java RTS/support assets and running
+reference/verifier qualification may still use the pinned JDK, `javac` and
+Java build tools in development, as native components may use `$CC`. These
+are declared asset-build dependencies, not dependencies of ordinary installed
+Haskell compilation. The deployed native compiler consumes bundled or
+installed prebuilt, pinned target runtime/library artifacts as ordinary data;
+it must not require Python, installed Java tooling, a JVM library, or Java
+execution to compile and package the application. A future JVM-hosted compiler
+is a separate execution profile and does not satisfy this goal.
 
 ## Objective
 
 Deliver an end-to-end native compiler route from Haskell source, through the
 pinned native GHC frontend and Haskell backend, to application classfiles/JARs
 that run with the selected JRE and target RTS. The compiler's execution and
-packaging path has no dependency on a JDK, JVM, Java helper, Java FFI or
-Class-File API. Qualify its independent Haskell writer against the retained
+packaging path has no dependency on Python, a JDK, JVM, Java helper, Java FFI
+or Class-File API. Qualify its independent Haskell writer against the retained
 API writer, JVM verifier and independent native-GHC semantic oracles.
 
 ## Required outcomes
@@ -53,9 +57,17 @@ API writer, JVM verifier and independent native-GHC semantic oracles.
   class/method splitting limits and truthful compatibility metadata.
 - Write deterministic artifacts and keep the API reference writer selectable.
 - Native source compilation, class-hierarchy resolution, classfile emission
-  and application packaging work without Java executables or libjvm. Any
-  required target runtime/library metadata is bundled or supplied as declared,
-  pinned data; do not discover it from an installed JDK/JRE.
+  and application packaging work without Python, Java executables or libjvm.
+  This includes installed resource discovery, production validation,
+  boot-library validation-reuse checks and supported pruning operations.
+  Native archive construction must not invoke the JDK `jar` tool. Any required
+  target runtime/library metadata is bundled or supplied as declared, pinned
+  data; do not discover it from an installed JDK/JRE.
+- Assemble standalone executable JARs with the required generated classes,
+  compiler-recorded entry and link metadata, RTS classes, Java dependencies,
+  platform-native assets and licenses. Preserve automatic native loading,
+  integrity/lifetime safeguards, launcher options, `runMainIO`, explicit
+  Haskell stacks, CAF initialization, Loader/Linker checks and shutdown.
 - Declare unsupported inputs explicitly; do not reduce classfile version,
   disable verification, omit required frames or alter expectations to pass.
 
@@ -70,7 +82,10 @@ API writer, JVM verifier and independent native-GHC semantic oracles.
    Parse, verify and execute both artifacts against unchanged expected output.
 4. Extend through the complete bound backend corpus, including branches,
    exception handlers, closures and explicit-stack control flow.
-5. Add meaningful writer-negative and boundary controls, then perform the
+5. Complete native archive assembly and installed source-driver integration
+   using the prebuilt target assets. Exercise the full fresh source-to-JAR
+   route without Python or Java on the compilation host.
+6. Add meaningful writer-negative and boundary controls, then perform the
    relevant integrated writer qualification on one assembled batch.
 
 ## Acceptance criteria
@@ -78,17 +93,23 @@ API writer, JVM verifier and independent native-GHC semantic oracles.
 1. The native writer emits the complete bound compiler corpus using the same
    target profile and runtime ABI as the API path. Focused examples do not
    establish completion of the full corpus.
-2. The deployed native compiler accepts real Haskell source and produces a
-   runnable application in a restricted compilation environment with no JDK
-   or JVM installation: no Java/javac/helper execution, libjvm linkage/loading,
-   Java FFI, Class-File API, or installed-Java metadata discovery. Record exact
-   allowed inputs, executable/library dependencies, filesystem access and owned
-   process evidence; PATH removal alone is insufficient.
-3. Move the emitted application and declared target RTS/library artifacts to
-   a separate environment with the selected compatible JRE. It runs without
-   the compiler, native GHC or compiler-side Java tooling, and produces the
-   independent expected result. No bundled JVM inside the compiler may be used
-   to satisfy criterion 2. A JVM-hosted compiler is a separate future profile.
+2. The deployed native compiler accepts fresh Haskell source and produces a
+   standalone executable JAR in a restricted compilation environment with no
+   Python, JDK or JVM installation: no Python or Java/javac/helper execution,
+   Python runtime or libjvm linkage/loading, Java FFI, Class-File API, or
+   installed-Java metadata discovery. Record exact allowed inputs,
+   executable/library dependencies, filesystem access and owned process
+   evidence; PATH removal alone is insufficient. The prepared distribution
+   includes its declared native compiler dependencies and prebuilt target
+   assets. No bundled Python interpreter or JVM may satisfy this criterion.
+3. Compile a fresh `Main.hs` containing `main = putStrLn "Hello JVM!"` with
+   `jvm-unknown-java25-ghc Main.hs`. Copy only `Main.jar` to an unrelated
+   directory on a host with the selected compatible JVM and run
+   `java -jar Main.jar`: require exact stdout `Hello JVM!\n`, empty stderr
+   and exit 0. The JAR needs no compiler, native GHC, checkout, Nix store,
+   compiler resource cache, historical temporary files, custom classpath or
+   manual native-library properties. Recompile a changed greeting to prove
+   fresh source use. A JVM-hosted compiler is a separate future profile.
 4. Both writers' outputs pass the pinned JVM verifier and the original native
    differential checks for supported programs, including actual Haskell IO
    and scheduling cases already qualified by the selected baseline.
@@ -118,6 +139,8 @@ integrated candidate without repeated whole-history qualification.
 
 - Removing the JVM/JRE requirement from a JVM-hosted compiler or applications.
 - Removing the API reference backend, Java RTS or JDK-based test infrastructure.
+- Removing Python from development tooling or independent test oracles, or
+  forbidding JDK/`javac` use when explicitly building Java RTS/support assets.
 - Implementing every optional JVM feature unrelated to the selected backend.
 - Changing Haskell semantics, independent oracles, compatibility thresholds,
   source pins, the explicit-stack ABI or accepted reachability/FFI invariants.
@@ -134,7 +157,7 @@ Investigate after two failures at the same blocker. No push is authorized.
 ## Completion record
 
 Pending implementation. No candidate writer, classfile feature coverage,
-native source-to-application execution without a JDK/JVM, or compatibility
+native source-to-JAR execution without Python or a JDK/JVM, or compatibility
 result is established by this goal record.
 Record exact source/dependency/tool/artifact bindings, commands, outputs, defects
 and remaining unsupported cases in the existing project completion/status source.
