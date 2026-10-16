@@ -5381,3 +5381,61 @@ LONE-DELAY-4/4 2026-10-16: Root matrix PASS, heavy FREE. Native O0/O1 + JVM O1 3
 WHEREFROM-RED 2026-10-16: Root matrix exit 1, heavy FREE. Native O0/O1 2/2 PASS (exact 13B/empty/0, carried); installed JVM O1 compile/link rc 0, runtime rc 1 ErrorCall wherefrom:image-unstable (Main.hs:71, img1 /= img2 across two rawEntry snapshots of one evaluated probe), stdout 0/stderr 252B, 34.238s, stable, no skips, RSS1104347136B; source 3310255a @ d37ca327 unchanged, JAR eacd644f 14002138B. Staged full reproducer out/wherefrom-bound-20261016/ (RED jar/natives/bins/outcome/unittest/bindings/PROVENANCE, SHA-manifested). Predicates NOT weakened; no JVM O0/retry until Root RO diagnosis (WhereFromOps/IpeOps/IpeRegistry/NativeCString/HeapInfo vs native lifetime) ESTABLISHES per-query image behavior. Scope stays constructor-only default-off IPE; native HIT + public wrapper/non-Con separately OWED. No Hello regression claim. No push.
 WHEREFROM-CONTRACT 2026-10-16: RO found pre-existing contract conflict behind image-unstable RED — DO NOT cache snapshots in runtime to satisfy fixture. IpeOps34-38 specifies fresh per-call CString copies; IpeCheck380-392 privacy-distinct-owners requires equal bytes with DISTINCT owners; IpeRegistry20-24 retains bytes/int only. Fixture img1==img2-on-HIT contradicts that contract; native default-off run may only MISS (prim docs promise initialized entry, not full-struct byte identity). Original RED/reproducer + privacy checks preserved; runtime/oracles unchanged. Fixture correction awaits fresh RO's exact contract + complete delta (routine BUILD once recorded). No push.
 COMPACT-GRAPH-4/4 2026-10-16: Root matrix PASS, heavy FREE. Native O0/O1 + JVM O1 3/3 7a27wl27 (37.676s, RSS1110654976B) + JVM O0 1/1 rkjg_1a3 (33.449s, RSS1090633728B). All exact 17B/empty/0, stable, no skips; 23 predicates (child membership + stable-name identity); source 88b02023 @ 1c550f62, prefix c38. Staged out/compact-graph-bound-20261016/ (2 jars + 2 natives + 8 bins + 2 outcomes + bindings + fact manifest + PROVENANCE, SHA-manifested). README QUALIFIED + seven->six prose fix. No full compact/import/thunk/cycle claim. WhereFrom typed-semantic repair author ACTIVE (retained lineage, exact RO delta, disjoint paths); no-force carrier contract grounding in progress (integrator-owned). Writers 3/6 (SELF + Root + wherefrom-sem author); heavy FREE. No push.
+
+## No-force carrier image/layout/ownership contract (ADOPTED 2026-10-16, goal-only; THUNK/PAP seam)
+
+Smallest freezable extension past Con-only whereFrom/unpack. Verified against
+pinned `rts-headers/.../ClosureTypes.h:40-52` (THUNK 15-20, PAP 25),
+`rts/include/.../Closures.h:22-24` (`$A` pointers then `$B` non-pointers),
+and the current `WhereFromOps`/`UnpackClosureOps`/`StackDecodeItbl`/
+`Linker`/`Info`/`Thunk`/`Pap`/`IpeRegistry` sources (no new registries,
+no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
+
+1. Scope: THUNK full (whereFrom + unpack); PAP whereFrom-only; IND,
+   BLACKHOLE, and all other carriers stay LOUDLY refused (named).
+   Pinned no-force kept: `topDmd`/`NoEffect`, no `enter`/`publish`/
+   `revertBlackhole`, no INDirection chase (native reports IND, a
+   different closure), `payload()` never read, straight-line handlers.
+2. Image: canonical per `(Info, ptrs, nonptrs)` in the existing
+   `ShapeKey`/`FORWARD`/`BY_OWNER` maps. New integrator-owned
+   `StackDecodeItbl.imageForThunk/imageForPap` (kind-checked); struct
+   u32s ptrs@0/nptrs@4/type@8/tag@12 with the tag slot 0 reserved for
+   non-constructors; key at struct+16; races loser-discarded (existing
+   rule). THUNK keyed per canonical code-site Info (bounded:
+   `Code.info(label)` returns canonical descriptors). PAP uses ONE
+   canonical shared image (mirrors native's single `stg_PAP_info`;
+   PAP descriptors are per-value, so per-Info images would leak).
+3. nativeType: THUNK shape rule (15 baseline; 16-20 on exact
+   1_0/0_1/2_0/1_1/0_2 match, else 15); PAP always 25.
+4. Layout (unpack): THUNK ptrs = refs.length, nonptrs = words.length;
+   offsets refs-first then words (8B stride); data words = words[] in
+   order; ptrs array = refs[] copied as-is via `HsArray(n)` + `write`
+   + `unsafeFreeze`, never forced. Env reads need no state gate
+   (immutable post-construction). PAP unpack stays REFUSED named (fun
+   is a descriptor, not a closure; native includes the fun pointer,
+   so no honest mapping exists). Header ordinal: existing identity map.
+5. HeapInfo: REUSED record; `constrTag` = -1 documents n/a for
+   non-constructors (image tag slot stays 0). Attach (integrator):
+   Linker per canonical THUNK Info at link, best-effort like
+   constructors (gap leaves null, consumers refuse); PAP canonical
+   image + entry published lazily on first PAP whereFrom under lock
+   (`IpeRegistry.publish` is idempotent for equal entries: race-safe).
+6. IPE: `publishThunkPapIpe` (integrator) from descriptor identity:
+   tableName/label = descriptor name; tyDesc/unit/module/src empty
+   (explicitly unknown, never invented); `closureDescU32` = nativeType.
+   Constructor path unchanged; privacy-distinct-owners preserved.
+7. Gates (integrator): `WhereFromOps`/`UnpackClosureOps` widen exactly
+   per this contract; all existing refusals, miss-before-output order,
+   and banks protocol kept. No admission row, handler shape, or
+   `Primops.Spec` change.
+8. Ownership: writer owns NEW `ThunkPapLayout.java` (pure layout facts:
+   counts/offsets/native-type/tag-slot from carrier facts; no RTS
+   state, no forcing) + NEW `WhereFromThunkPapCheck.java` +
+   `UnpackThunkPapCheck.java` (full-behavior; documented RED until
+   wiring lands). Integrator owns image entries, attach, publish,
+   gate widening (all existing files). Milestone: helper + checks
+   delivered (pure layout green standalone); integrator wires in one
+   leased batch -> checks green; then Haskell-level acceptance prep.
+9. NOT claimed: source registration completion, PAP unpack, IND/
+   BLACKHOLE observation, native differential arms (future), or
+   per-PAP provenance (generic shared entry).
