@@ -35,8 +35,10 @@ JVM!` + LF (11 bytes), empty stderr, exit 0. The earlier cached
   Loader/Linker validation, shutdown all preserved (same qualified
   pipeline as `jar-hello`: frontend → `jstg2` → compiler →
   `AssembleExecutable` → `JarMain`).
-- Atomic publish: `OUT.building` + rename only on success; a failed
-  build leaves no partials and preserves the previous artifact.
+- Atomic publish: a unique owned `<out>.staging-<token>/` dir on
+  the output filesystem + rename only on success (no predictable
+  `OUT.building`); a failed build leaves no partials and the
+  previous artifact is preserved until the rename.
 - Java 25 only (pinned Temurin 25 profile); other JDKs refused loudly.
 
 ## Agreed installed layout (integrator-owned)
@@ -82,12 +84,24 @@ bytes asserted. 03a `-o` + spaces in paths (run asserted); 03b
 program-args fixture (argv run asserted); 03c local-import fixture
 (same-dir helper module, run asserted). 04a syntax error → nonzero rc
 + no final jar; 04b unknown option → rc 2; 04c failed fresh build →
-no OUT/OUT.building/partials/scratch; 04d failed rebuild → previous
-artifact bytes preserved and still runnable. 05 two-launch cleanup
-(owned-dir inspection + procgroup reaping execute; the ps-grade sweep
-is attempted and otherwise OWED with reason). 06 OWED-OUTER runtime
-independence under a deny profile (Root runs it outside the nested
-sandbox). Full leg text lives in the test module docstring.
+no OUT/OUT.building/`*.staging-*`/partials/scratch; 04d failed
+rebuild → previous artifact bytes preserved and still runnable. 05
+two-launch cleanup (`pgrep -f <marker>` pattern-matched PIDs over the
+unique per-run copied-jar filename, validated by a positive control:
+an owned marker-carrying child is detected while live, then
+terminated+reaped and gone; owned-dir inspection + procgroup reaping
+execute; the sweep is OWED with reason ONLY when pgrep itself is
+unusable; owned facts only are logged, never the host table). 06
+OWED-OUTER runtime independence under a deny profile with an owned
+HOME (this JDK crashed with HOME unset; TMPDIR scoped to the
+launch's private work dir) — the owned HOME rides the
+`jvm_sandbox.launch` `env_extra` seam (HOME-only allowlist; the leg
+still records BLOCKED-ON-SHARED if the seam ever regresses; Root
+runs it outside the nested sandbox).
+Child envs pop `PYTHONPATH`/`JAVA_HOME` to prove self-contained
+install discovery (a leg failing for lack of ambient discovery is a
+real BLOCKED-ON-SHARED finding). Full leg text lives in the test
+module docstring.
 
 ## Demonstration (filled at qualification; REAL output only)
 

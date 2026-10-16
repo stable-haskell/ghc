@@ -21,21 +21,31 @@ command is absent, and a skip is NOT acceptance):
   04a syntax error -> nonzero rc + NO final jar.
   04b unknown option -> rc 2 exactly.
   04c failed fresh build (with `-o OUT`) leaves no OUT, no OUT.building,
-      no jar/building partials, and no scratch in the owned TMPDIR.
+      no `*.staging-*` assembler staging dir, no jar/building partials,
+      and no scratch in the owned TMPDIR.
   04d failed rebuild preserves the previous successful artifact bytes,
       and the preserved jar still runs.
   05  two-launch cleanup: the copied jar runs twice (both rc 0 + exact
       output); no leftover owned processes or extracted native-asset
-      dirs attributable to the runs. Owned TMPDIR/HOME scoping +
+      dirs attributable to the runs. Leftover detection is `pgrep -f
+      <marker>` (pattern-matched PIDs directly; the marker is the
+      unique per-run copied-jar filename), validated by a POSITIVE
+      CONTROL (an owned marker-carrying child is detected while live,
+      then terminated+reaped and gone). Owned TMPDIR/HOME scoping +
       owned-dir inspection + procgroup reaping always execute; the
-      ps-grade process-table sweep is ATTEMPTED and otherwise recorded
-      OWED with its exact reason (the nested sandbox denies it).
+      marker sweep is OWED with its exact reason ONLY when pgrep
+      itself is unusable. Owned facts only are logged (owned PIDs,
+      marker boolean, counts), never the host table.
   06  OWED-OUTER runtime independence: the copied jar runs with reads
       of checkout/install/boot-cache/scratch denied via a
-      jvm_sandbox-style deny profile. The leg ATTEMPTS the sandbox
-      probe and, when `sandbox-exec` is unusable (nested sandbox:
+      jvm_sandbox-style deny profile, under an owned HOME (this JDK
+      crashed with HOME unset) with TMPDIR scoped to the launch's
+      private work dir. The leg ATTEMPTS the sandbox probe and, when
+      `sandbox-exec` is unusable (nested sandbox:
       `sandbox_apply: Operation not permitted`), skips WITH REASON
-      labeled OWED-OUTER; Root runs it outside.
+      labeled OWED-OUTER; Root runs it outside. The owned HOME rides
+      the `jvm_sandbox.launch` `env_extra` seam (HOME-only); if the
+      seam ever regresses, the leg records BLOCKED-ON-SHARED instead.
 
 Infrastructure: runs go through scripts/procgroup.py (a timeout ends
 the whole process group; the direct child is reaped or the run
@@ -52,10 +62,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,6 +191,16 @@ def clean_env(*, tmpdir: Path, homedir: Path) -> dict[str, str]:
     # dev-tree discovery overrides would invalidate both.
     for var in ("GHC_JVM_HOME", "GHC_JVM_SRC", "GHC_JVM_PROFILE"):
         env.pop(var, None)
+    # Self-contained install discovery: the install records its own
+    # validator path (validator-pythonpath.txt) and JDK (jdk-home.txt),
+    # and the shared driver falls back to those records when the env
+    # vars are absent. Popping them here PROVES that fallback: a pass
+    # under an inherited Nix PYTHONPATH or JAVA_HOME would mask missing
+    # automatic discovery. If a leg fails for lack of ambient discovery,
+    # that is a real BLOCKED-ON-SHARED finding, never a reason to
+    # re-add these vars.
+    env.pop("PYTHONPATH", None)
+    env.pop("JAVA_HOME", None)
     env["TMPDIR"] = str(tmpdir)
     env["HOME"] = str(homedir)
     env["XDG_CONFIG_HOME"] = str(homedir / ".config")
@@ -275,22 +298,55 @@ def jdk_home_of(java: str, logdir: Path,
     return None
 
 
-def process_scan() -> tuple[bool, str]:
-    """Attempt a host process listing; (ok, output-or-exact-reason)."""
+def pgrep_marker(marker: str) -> tuple[bool, list[str] | str]:
+    """PIDs whose full command line matches `marker`; (ok, pids-or-reason).
+
+    `pgrep -f <pattern>` prints ONLY pattern-matched PIDs, so the
+    marker filter CANNOT be vacuous the way filtering a PID-only
+    `pgrep -f .` listing was: a non-empty list is marker-attributed
+    PIDs, rc 1 is a clean gone. Only these owned facts (owned PIDs,
+    marker boolean, counts) are ever logged -- never the host table.
+    """
     pgrep = shutil.which("pgrep")
     if pgrep is None:
         return False, "pgrep not on PATH"
+    # ERE-escape: every metacharacter becomes a literal class, so the
+    # unique marker matches only itself (plus deliberately suffixed
+    # control argv such as "<marker>-control").
+    pattern = "".join(f"[{c}]" if c in ".^$*+?{}()|[]\\" else c
+                      for c in marker)
     try:
-        proc = procgroup.run([pgrep, "-f", "."], timeout=PROBE_TIMEOUT,
-                             text=True, capture_output=True)
+        proc = procgroup.run([pgrep, "-f", pattern],
+                             timeout=PROBE_TIMEOUT, text=True,
+                             capture_output=True)
     except subprocess.TimeoutExpired:
-        return False, "pgrep timed out"
+        return False, "pgrep -f timed out"
     except OSError as exc:
         return False, f"pgrep exec failed: {exc}"
     if proc.returncode not in (0, 1):
         return False, (f"pgrep rc={proc.returncode}: "
                        f"{(proc.stderr or '').strip()}")
-    return True, proc.stdout or ""
+    if proc.returncode == 1:
+        return True, []
+    return True, (proc.stdout or "").split()
+
+
+def kill_group_and_reap(proc: subprocess.Popen) -> int | None:
+    """End an owned control child's process group and reap it.
+
+    procgroup parity (scripts/procgroup.py): the child runs in its own
+    session; the group is SIGKILLed and the direct child reaped within
+    CLEANUP_TIMEOUT, else ProcessGroupNotReapedError. Returns the exit
+    status once reaped.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        return proc.wait(timeout=procgroup.CLEANUP_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise procgroup.ProcessGroupNotReapedError(proc.pid) from exc
 
 
 class DemoSourceToJar(unittest.TestCase):
@@ -473,8 +529,8 @@ class DemoSourceToJar(unittest.TestCase):
 
     def test_04c_failed_fresh_build_no_partials(self) -> None:
         """Failed fresh build (with `-o OUT`) leaves no OUT, no
-        OUT.building, no jar/building partials, and no owned-TMPDIR
-        scratch."""
+        OUT.building, no `*.staging-*` assembler staging dir, no
+        jar/building partials, and no owned-TMPDIR scratch."""
         cmd = need_cmd(self)
         logdir = case_log(self)
         work = fresh_work(self, "demo-part-")
@@ -491,8 +547,12 @@ class DemoSourceToJar(unittest.TestCase):
                          f"failed build left OUT\nlog: {logdir}")
         self.assertFalse((work / "OUT.jar.building").exists(),
                          f"failed build left OUT.building\nlog: {logdir}")
+        # ".staging-" catches the integrator's unique owned
+        # `<out>.staging-<token>/` assembler staging dir on the output
+        # filesystem (the dir itself and anything under it).
         leftovers = sorted(p for p in snapshot_tree(work)
                            if p.endswith(".jar") or p.endswith(".building")
+                           or ".staging-" in p
                            or "scratch" in p.lower() or p.startswith("tmp"))
         (logdir / "work-listing.txt").write_text(
             "\n".join(sorted(snapshot_tree(work))) + "\n", encoding="utf-8")
@@ -537,9 +597,13 @@ class DemoSourceToJar(unittest.TestCase):
     def test_05_two_launch_cleanup(self) -> None:
         """Run the copied jar twice (both rc 0 + exact output); no leftover
         owned processes or extracted native-asset dirs attributable to the
-        runs. Owned-dir inspection + procgroup reaping always execute; the
-        ps-grade process-table sweep is attempted and otherwise recorded
-        OWED with its exact reason."""
+        runs. Leftover detection is `pgrep -f <marker>` (pattern-matched
+        PIDs directly, never PID-string filtering), validated first by a
+        POSITIVE CONTROL: an owned child carrying the marker in its argv
+        must be detected while live, then terminated+reaped and gone.
+        Owned-dir inspection + procgroup reaping always execute; the
+        marker sweep is OWED with its exact reason ONLY when pgrep
+        itself is unusable."""
         cmd = need_cmd(self)
         logdir = case_log(self)
         work = fresh_work(self, "demo-cl-")
@@ -552,16 +616,95 @@ class DemoSourceToJar(unittest.TestCase):
                         COMPILE_TIMEOUT, env)
         self.assertEqual(cpl.returncode, 0)
         elsewhere = fresh_work(self, "demo-cl-run-")
-        marker = "CleanupDemo.jar"
+        # Unique per leg run: no stale carrier from an earlier crashed
+        # run can pollute either the control or the final sweep.
+        marker = f"CleanupDemo-{uuid.uuid4().hex[:8]}.jar"
         shutil.copy(work / "Main.jar", elsewhere / marker)
         java = resolve_java()
 
-        scan_before_ok, scan_before = process_scan()
-        (logdir / "process-scan-before.txt").write_text(
-            f"ok={scan_before_ok}\n"
-            + (f"lines={len(scan_before.splitlines())}\n"
-               if scan_before_ok else f"reason={scan_before}\n"),
-            encoding="utf-8")
+        # -- positive control: prove the detector sees an owned live
+        # carrier, then prove terminate+reap removes it. Only owned
+        # facts are logged (owned PIDs, marker boolean, counts).
+        owed_reason: str | None = None
+        if shutil.which("pgrep") is None:
+            owed_reason = "pgrep not on PATH"
+        else:
+            bash = shutil.which("bash")
+            self.assertIsNotNone(
+                bash, "positive control needs bash (pgrep IS usable, "
+                      "so this fails loudly instead of going OWED)")
+            assert bash is not None
+            # Absolute /bin/sleep: a PATH-resolved `sleep` may be a
+            # multi-call binary (measured: Nix coreutils dispatches on
+            # argv[0] and dies with "unknown program '<marker>'"), while
+            # the macOS base-system /bin/sleep ignores argv[0]. The
+            # suite is macOS-only already (SANDBOX_EXEC, pgrep).
+            sleep = "/bin/sleep"
+            self.assertTrue(
+                os.path.isfile(sleep) and os.access(sleep, os.X_OK),
+                f"positive control needs an executable {sleep}")
+            control = subprocess.Popen(
+                [bash, "-c", f'exec -a "$0" {sleep} 120',
+                 f"{marker}-control"],
+                cwd=str(elsewhere), env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            try:
+                detected = False
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    ok, found = pgrep_marker(marker)
+                    if not ok:
+                        # pgrep itself unusable (e.g. nested sandbox
+                        # denies it): the sweep is OWED, with reason.
+                        assert isinstance(found, str)
+                        owed_reason = found
+                        break
+                    assert isinstance(found, list)
+                    if str(control.pid) in found:
+                        detected = True
+                        break
+                    if control.poll() is not None:
+                        break
+                    time.sleep(0.2)
+                live_at_detect = control.poll() is None
+                (logdir / "positive-control.txt").write_text(
+                    f"control-pid={control.pid}\n"
+                    f"detected-while-live={detected}\n"
+                    f"live-at-detect={live_at_detect}\n"
+                    f"owed-reason={owed_reason}\n",
+                    encoding="utf-8")
+                if owed_reason is None:
+                    self.assertTrue(
+                        live_at_detect,
+                        f"control child died before detection\nlog: {logdir}")
+                    # pgrep ran fine but never listed our live owned
+                    # child: the detector is broken, a real finding,
+                    # never OWED.
+                    self.assertTrue(
+                        detected,
+                        f"POSITIVE CONTROL FAILED: pgrep -f <marker> "
+                        f"never listed live owned pid {control.pid}\n"
+                        f"log: {logdir}")
+            finally:
+                status = kill_group_and_reap(control)
+            if owed_reason is None:
+                self.assertIsNotNone(
+                    status, f"control pid {control.pid} not reaped\n"
+                            f"log: {logdir}")
+                gone_ok, gone = pgrep_marker(marker)
+                self.assertTrue(
+                    gone_ok,
+                    f"pgrep proved usable by the control, now failing: "
+                    f"{gone}\nlog: {logdir}")
+                assert isinstance(gone, list)
+                (logdir / "positive-control-gone.txt").write_text(
+                    f"reaped-status={status}\nmarker-matches={len(gone)}\n",
+                    encoding="utf-8")
+                self.assertEqual(
+                    gone, [],
+                    f"control still listed after terminate+reap: {gone}\n"
+                    f"log: {logdir}")
         for i in (1, 2):
             tmp_before = snapshot_tree(tmp)
             home_before = snapshot_tree(home)
@@ -592,22 +735,27 @@ class DemoSourceToJar(unittest.TestCase):
                          f"leaked extracted native-asset dirs: {natives}\n"
                          f"log: {logdir}")
 
-        scan_after_ok, scan_after = process_scan()
-        if scan_before_ok and scan_after_ok:
-            # Only our own marker lines are ever logged, plus line counts.
-            owned = [ln for ln in scan_after.splitlines() if marker in ln]
+        if owed_reason is None:
+            # The control proved pgrep usable, so a sweep error now is
+            # a real anomaly and fails loudly; only marker-attributed
+            # PIDs (owned facts) are ever logged.
+            sweep_ok, sweep = pgrep_marker(marker)
+            self.assertTrue(
+                sweep_ok,
+                f"pgrep proved usable by the control, now failing: "
+                f"{sweep}\nlog: {logdir}")
+            assert isinstance(sweep, list)
             (logdir / "process-scan-after.txt").write_text(
-                f"lines={len(scan_after.splitlines())}\n"
-                f"marker-lines={owned}\n", encoding="utf-8")
-            self.assertEqual(owned, [],
+                f"marker-matches={len(sweep)}\nmatch-pids={sweep}\n",
+                encoding="utf-8")
+            self.assertEqual(sweep, [],
                              f"owned java processes still listed after reap: "
-                             f"{owned}\nlog: {logdir}")
+                             f"{sweep}\nlog: {logdir}")
         else:
-            reason = scan_after if not scan_after_ok else scan_before
-            owed = ("OWED: ps-grade leftover-process sweep unexecutable here "
-                    f"({reason}); owned-dir inspection + procgroup reaping "
-                    "above DID execute. Root re-runs this leg where pgrep "
-                    "works.")
+            owed = ("OWED: marker leftover-process sweep unexecutable here "
+                    f"({owed_reason}); owned-dir inspection + procgroup "
+                    "reaping above DID execute. Root re-runs this leg "
+                    "where pgrep works.")
             print(f"[demo] {owed}", flush=True)
             (logdir / "OWED-process-sweep.txt").write_text(
                 owed + "\n", encoding="utf-8")
@@ -616,10 +764,16 @@ class DemoSourceToJar(unittest.TestCase):
 
     def test_06_runtime_independence(self) -> None:
         """OWED-OUTER: the copied jar runs with reads of checkout, install,
-        boot cache, and scratch DENIED (jvm_sandbox-style deny profile).
-        The leg attempts the sandbox probe first; when `sandbox-exec` is
-        unusable (nested sandbox), it skips WITH REASON labeled OWED-OUTER
-        and Root runs it outside."""
+        boot cache, and scratch DENIED (jvm_sandbox-style deny profile),
+        under an owned HOME (the leg-06 sandbox env has HOME unset and
+        this JDK crashed without it; cf. the owned-HOME pin in
+        test_jar_packaged_hello.sanitized_env) with TMPDIR scoped to the
+        launch's private work dir. The leg attempts the sandbox probe
+        first; when `sandbox-exec` is unusable (nested sandbox), it
+        skips WITH REASON labeled OWED-OUTER and Root runs it outside.
+        The owned HOME rides the `jvm_sandbox.launch` `env_extra` seam
+        (HOME-only); if the seam ever regresses, the leg records
+        BLOCKED-ON-SHARED instead (integrator owns shared files)."""
         cmd = need_cmd(self)
         logdir = case_log(self)
         work = fresh_work(self, "demo-rt-")
@@ -680,14 +834,49 @@ class DemoSourceToJar(unittest.TestCase):
                 f"stderr={(probe.stderr or '').strip()!r}); Root runs this "
                 "leg outside the nested sandbox")
 
+        import inspect  # noqa: E402  -- stdlib, probe passed
         import jvm_sandbox  # noqa: E402  -- scripts/jvm_sandbox.py, probe passed
+        # Owned-HOME seam check: the shared launch() merges
+        # env_extra (HOME-only allowlist) over its fixed env; if the
+        # seam ever regresses, record BLOCKED-ON-SHARED instead of
+        # failing obscurely. TMPDIR scoping needs no seam (launch
+        # already pins TMPDIR to its private work dir; overriding it
+        # to the leg tmp would break the profile, whose only writable
+        # path is work/).
+        seam = ("jvm_sandbox.launch(..., env_extra: "
+                "Mapping[str, str] | None = None), merged as "
+                "env = {**ENVIRONMENT, 'TMPDIR': str(work), "
+                "**dict(env_extra or {})}")
+        if "env_extra" not in inspect.signature(
+                jvm_sandbox.launch).parameters:
+            blocked = ("BLOCKED-ON-SHARED: no launch env seam for the "
+                       f"owned HOME; need {seam} (integrator owns "
+                       "scripts/jvm_sandbox.py)")
+            print(f"[demo] {blocked}", flush=True)
+            (logdir / "BLOCKED-ON-SHARED-home-seam.txt").write_text(
+                blocked + "\n", encoding="utf-8")
+            self.skipTest(blocked)
+        seen: dict[str, str] = {}
         rec = jvm_sandbox.launch(
             [java, "-jar", str(jar)], readable=[elsewhere],
-            timeout=float(RUN_TIMEOUT), cpu_seconds=300, jdk=jdk)
+            timeout=float(RUN_TIMEOUT), cpu_seconds=300, jdk=jdk,
+            env_extra={"HOME": str(home)},  # type: ignore[call-arg]
+            started=lambda _proc, work: seen.setdefault(
+                "work", str(work)))
+        # Deny preserved: readable covers ONLY the run dir (jar); the
+        # default profile denies checkout/install/cache/scratch reads
+        # and network. TMPDIR scoping evidence: the launch work dir is
+        # owned-fresh and outside every sensitive root.
+        launch_work = Path(seen["work"]).resolve()
+        for label, sens in sensitives.items():
+            self.assertFalse(
+                launch_work == sens or sens in launch_work.parents,
+                f"launch work lives under sensitive {label} {sens}")
         (logdir / "sandboxed-run.txt").write_text(
             f"status={rec.status}\nended={rec.ended}\n"
             f"stdout={rec.stdout!r}\nstderr={rec.stderr!r}\n"
-            f"fatal_error_report={rec.fatal_error_report!r}\n",
+            f"fatal_error_report={rec.fatal_error_report!r}\n"
+            f"owned-home={home}\nlaunch-work={launch_work}\n",
             encoding="utf-8")
         self.assertIsNone(rec.ended, f"sandboxed run ended: {rec.ended}\n"
                                      f"log: {logdir}")
