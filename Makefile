@@ -529,7 +529,7 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	{ echo "#!$$PYBIN"; tail -n +2 "$$P/bin/jvm-unknown-java25-ghc"; } > "$$P/bin/jvm-unknown-java25-ghc.new"; \
 	mv "$$P/bin/jvm-unknown-java25-ghc.new" "$$P/bin/jvm-unknown-java25-ghc"; \
 	chmod 755 "$$P/bin/jvm-unknown-java25-ghc"; \
-	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py "$$P/libexec/ghc-jvm/"; \
+	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py scripts/prune_executable_metadata.py "$$P/libexec/ghc-jvm/"; \
 	rm -rf "$$P/libexec/ghc-jvm/jstg2"; mkdir -p "$$P/libexec/ghc-jvm/jstg2"; \
 	for f in jstg2/*.py; do case "$$f" in *test_*) continue;; *) cp "$$f" "$$P/libexec/ghc-jvm/jstg2/";; esac; done; \
 	mkdir -p "$$P/libexec/ghc-jvm/schemas"; cp schemas/jstg-v2.schema.json "$$P/libexec/ghc-jvm/schemas/"; \
