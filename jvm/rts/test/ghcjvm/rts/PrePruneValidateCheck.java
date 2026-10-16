@@ -77,13 +77,30 @@ public final class PrePruneValidateCheck {
     check("attest.escapes", quoted.contains("/tmp/a\\\"b\\\\c.jar"), quoted);
 
     // (5) Usage negatives stay loud usage errors, never validation verdicts.
-    check("usage.empty", PrePruneValidate.run(new String[0]) == 2, "want rc 2");
-    check("usage.unknown", PrePruneValidate.run(new String[] {"--bogus"}) == 2, "want rc 2");
+    check("usage.empty", PrePruneValidate.run(new String[0]) == Abi.EXIT_USAGE, "want rc 2");
+    check("usage.unknown",
+        PrePruneValidate.run(new String[] {"--bogus"}) == Abi.EXIT_USAGE, "want rc 2");
+
+    // (6) Temp hygiene: validate() deletes its snapshot temp file on every
+    // path (refusals included), so the tmpdir gains no residue.
+    Path tmpdir = Path.of(System.getProperty("java.io.tmpdir"));
+    long tmpBefore = countPrefix(tmpdir, "ghcjvm-prune-validate-");
+    PrePruneValidate.validate(new byte[] {0x00});
+    PrePruneValidate.validate(noEntry);
+    long tmpAfter = countPrefix(tmpdir, "ghcjvm-prune-validate-");
+    check("temp.no-residue", tmpAfter == tmpBefore,
+        "before=" + tmpBefore + " after=" + tmpAfter);
 
     System.out.println(
         "PrePruneValidateCheck: " + passed + " passed, " + FAILURES.size() + " failed");
     if (!FAILURES.isEmpty()) {
       throw new IllegalStateException("failures: " + FAILURES);
+    }
+  }
+
+  private static long countPrefix(Path dir, String prefix) throws Exception {
+    try (var stream = Files.list(dir)) {
+      return stream.filter(p -> p.getFileName().toString().startsWith(prefix)).count();
     }
   }
 

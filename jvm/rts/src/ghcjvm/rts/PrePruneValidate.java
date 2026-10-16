@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -27,9 +28,10 @@ import java.util.jar.JarFile;
  *
  * <p>TOCTOU: the jar is read ONCE into a private in-memory snapshot;
  * validation and the attested sha both derive from those same bytes
- * (validated through a private 0600 temp file that is deleted
- * afterwards). The attestation can never bind bytes different from
- * those validated, no matter how the source file changes mid-run.
+ * (validated through a private temp file — best-effort 0600 where
+ * POSIX applies — that is always deleted afterwards). The attestation
+ * can never bind bytes different from those validated, no matter how
+ * the source file changes mid-run.
  *
  * <p>Usage: {@code PrePruneValidate --jar FILE}. Exits 0 printing one
  * JSON line {@code {"validated":true,"jar":"<abspath>","sha256":"<hex>"}}
@@ -84,24 +86,31 @@ public final class PrePruneValidate {
    * Validate exactly {@code jarBytes} (the caller's private snapshot)
    * and attest their sha. The bytes travel through a private temp file
    * so the production file-based calls run unmodified; the temp file is
-   * 0600, unique, and deleted afterwards. Package-private for the checks.
+   * unique, best-effort 0600 on POSIX (mirroring {@code
+   * NativeAssets.writeFresh}), and always deleted afterwards — including
+   * when the snapshot write itself fails. Package-private for the checks.
    */
   static Validation validate(byte[] jarBytes) {
-    Path tmp;
+    Path tmp = null;
     try {
       tmp = Files.createTempFile("ghcjvm-prune-validate-", ".jar");
+      try {
+        Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
+      } catch (UnsupportedOperationException | IOException | SecurityException ignored) {
+        // Best effort on non-POSIX filesystems.
+      }
       Files.write(tmp, jarBytes);
+      return validateSnapshotFile(tmp, jarBytes);
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: cannot snapshot: " + e.getMessage());
       return new Validation(Abi.EXIT_LOAD, null);
-    }
-    try {
-      return validateSnapshotFile(tmp, jarBytes);
     } finally {
-      try {
-        Files.deleteIfExists(tmp);
-      } catch (IOException e) {
-        System.err.println("ghc-jvm: warning: cannot delete snapshot temp file: " + e.getMessage());
+      if (tmp != null) {
+        try {
+          Files.deleteIfExists(tmp);
+        } catch (IOException e) {
+          System.err.println("ghc-jvm: warning: cannot delete snapshot temp file: " + e.getMessage());
+        }
       }
     }
   }
@@ -202,6 +211,6 @@ public final class PrePruneValidate {
   private static int usage(String message) {
     System.err.println("ghcjvm-prune-validate: " + message);
     System.err.println("usage: PrePruneValidate --jar FILE");
-    return 2;
+    return Abi.EXIT_USAGE;
   }
 }
