@@ -47,7 +47,7 @@ class PrimopTableTests(unittest.TestCase):
 
     def test_row_count_matches_independent_count(self) -> None:
         """P5-1: rows == primop lines + AccessOps expansions + VBA + VINT
-        concrete; corrupt reps gone."""
+        + VARITH + VFMA + VSTRUCT + VOFFADDR concrete; corrupt reps gone."""
         pin = json.loads(PIN.read_text(encoding="utf-8"))
         text = VENDOR.read_text(encoding="utf-8")
         independent = gen.independent_expected_row_count(text)
@@ -76,14 +76,26 @@ class PrimopTableTests(unittest.TestCase):
         )
         vfma_rows = len(vfma_catalog["operations"])
         self.assertEqual(vfma_rows, 84)
+        vstruct_catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vecstruct"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        vstruct_rows = len(vstruct_catalog["operations"])
+        self.assertEqual(vstruct_rows, 150)
+        voffaddr_catalog = json.loads(
+            (ROOT / "tests" / "primops" / "fixtures" / "vecoffaddr"
+             / "concrete-shapes.json").read_text(encoding="utf-8")
+        )
+        voffaddr_rows = len(voffaddr_catalog["operations"])
+        self.assertEqual(voffaddr_rows, 180)
         self.assertEqual(
-            pin["expected_primop_rows"], independent + vba_rows + vint_rows + varith_rows + vfma_rows)
+            pin["expected_primop_rows"], independent + vba_rows + vint_rows + varith_rows + vfma_rows + vstruct_rows + voffaddr_rows)
         self.assertEqual(gen.access_ops_expansion_count(), 90)
         self.assertEqual(len(gen.bytearray_access_ops()), 90)
         self.assertEqual(len(gen.addr_access_ops()), 90)
 
         rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(len(rows), independent + vba_rows + vint_rows + varith_rows + vfma_rows)
+        self.assertEqual(len(rows), independent + vba_rows + vint_rows + varith_rows + vfma_rows + vstruct_rows + voffaddr_rows)
         by_name = {r["name"]: r for r in rows}
         sizeof = by_name["getSizeofMutableByteArray#"]
         self.assertEqual(
@@ -109,11 +121,16 @@ class PrimopTableTests(unittest.TestCase):
         vint_prefixes = ("VecQuotOp_", "VecRemOp_")
         varith_prefixes = ("VecAddOp_", "VecSubOp_", "VecMulOp_", "VecDivOp_", "VecNegOp_")
         vfma_prefixes = ("VecFMAdd_", "VecFMSub_", "VecFNMAdd_", "VecFNMSub_", "VecMinOp_", "VecMaxOp_")
+        vstruct_prefixes = ("VecBroadcastOp_", "VecPackOp_", "VecUnpackOp_", "VecInsertOp_", "VecShuffleOp_")
+        voffaddr_prefixes = ("VecIndexOffAddrOp_", "VecReadOffAddrOp_", "VecWriteOffAddrOp_",
+                             "VecIndexScalarOffAddrOp_", "VecReadScalarOffAddrOp_", "VecWriteScalarOffAddrOp_")
         vba = [r for r in rows if r["internal_name"].startswith("Vec")
                and r["vector"] == "[]"
                and not r["internal_name"].startswith(vint_prefixes)
                and not r["internal_name"].startswith(varith_prefixes)
-               and not r["internal_name"].startswith(vfma_prefixes)]
+               and not r["internal_name"].startswith(vfma_prefixes)
+               and not r["internal_name"].startswith(vstruct_prefixes)
+               and not r["internal_name"].startswith(voffaddr_prefixes)]
         self.assertEqual(len(vba), 180)
         # Spot-check INTDIV48 concrete expansion.
         vint = [r for r in rows if r["internal_name"].startswith(vint_prefixes)
@@ -136,6 +153,31 @@ class PrimopTableTests(unittest.TestCase):
         self.assertEqual(quot["operand_reps"], ["Int8X16#", "Int8X16#"])
         self.assertEqual(quot["result_reps"], ["Int8X16#"])
         self.assertEqual(quot["effect_class"], "CanFail")
+        # Spot-check STRUCT150/OffAddr180 concrete expansion.
+        vstruct = [r for r in rows if r["internal_name"].startswith(vstruct_prefixes)
+                   and r["vector"] == "[]"]
+        self.assertEqual(len(vstruct), 150)
+        voffaddr = [r for r in rows if r["internal_name"].startswith(voffaddr_prefixes)
+                    and r["vector"] == "[]"]
+        self.assertEqual(len(voffaddr), 180)
+        pack = by_name["packInt8X16#"]
+        self.assertEqual(pack["operand_reps"], ["Int8#"] * 16)
+        self.assertEqual(pack["result_reps"], ["Int8X16#"])
+        self.assertEqual(pack["effect_class"], "NoEffect")
+        unpack = by_name["unpackFloatX4#"]
+        self.assertEqual(unpack["operand_reps"], ["FloatX4#"])
+        self.assertEqual(unpack["result_reps"], ["Float#"] * 4)
+        ins = by_name["insertWord32X4#"]
+        self.assertEqual(ins["operand_reps"], ["Word32X4#", "Word32#", "Int#"])
+        self.assertTrue(ins["can_fail"])
+        read = by_name["readInt8X16OffAddr#"]
+        self.assertEqual(read["operand_reps"], ["Addr#", "Int#", "State# s"])
+        self.assertEqual(read["result_reps"], ["State# s", "Int8X16#"])
+        self.assertEqual(read["effect_class"], "ReadWriteEffect")
+        write = by_name["writeDoubleOffAddrAsDoubleX2#"]
+        self.assertEqual(
+            write["operand_reps"], ["Addr#", "Int#", "DoubleX2#", "State# s"])
+        self.assertEqual(write["result_reps"], ["State# s"])
         self.assertTrue(quot["can_fail"])
         rem = by_name["remWord64X2#"]
         self.assertEqual(rem["operand_reps"], ["Word64X2#", "Word64X2#"])

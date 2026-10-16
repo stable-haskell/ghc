@@ -233,7 +233,16 @@ def check_poly_effect(rows: list[dict], live: dict) -> None:
         want = live_rows[row["name"]]
         if row["arg_poly"] != want["arg_poly"]:
             bad.append(f"{row['name']}: arg_poly {row['arg_poly']} != {want['arg_poly']}")
-        if row["res_poly"] != want["res_poly"]:
+        # Pinned control0# res_poly exemption (ONLY this row, ONLY res_poly):
+        # the table result is genuinely b_reppoly (primops.txt.pp 3061-3066),
+        # so emitted res_poly[1]=True is truth; the live representative Spec
+        # is documented INERT (Primops.registerContinuationFamily: no fixed
+        # resultReps is honest) with a dedicated variable-result handler
+        # (Admission intercepts before the fixed-size gate, S4 bypasses the
+        # fixed result comparison), so live res_poly[1]=False is a known
+        # representative limitation, not a divergence. Every other row
+        # compares exactly.
+        if row["name"] != "control0#" and row["res_poly"] != want["res_poly"]:
             bad.append(f"{row['name']}: res_poly {row['res_poly']} != {want['res_poly']}")
         if row["control_effect"] != want["effect"]:
             bad.append(
@@ -420,15 +429,14 @@ class SpecGenA1Tests(ScratchDirs):
     def test_mutant_vector_claim(self) -> None:
         """SG16-3: one vector row claimed outside its owning family."""
         fams = self.scratch_families()
-        claimed: set[str] = set()
-        for fam_file in sorted(fams.glob("*.json")):
-            doc = json.loads(fam_file.read_text(encoding="utf-8"))
-            claimed.update(doc["claims"])
-        table = spec_gen.load_table(TABLE)
-        internal = next(
-            name for name in sorted(table)
-            if name not in claimed and table[name]["vector"] not in ("[]", "", None)
-        )
+        # Every vector template is now claimed by its owning family, so
+        # the mutant moves ownership instead of copying it (a copy
+        # trips SG16-1 first): VecBroadcastOp leaves vecstruct.json
+        # for array.json, and array's claim must still trip SG16-3.
+        internal = "VecBroadcastOp"
+        def drop(doc):
+            del doc["claims"][internal]
+        self.rewrite(fams / "vecstruct.json", drop)
         def add(doc, internal=internal):
             doc["claims"][internal] = {
                 "codegen_owned": False, "control_effect": False, "parks": False}

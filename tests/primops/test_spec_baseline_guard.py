@@ -243,6 +243,58 @@ def first_unclaimed_scalar() -> tuple[str, str]:
     raise AssertionError("no unclaimed scalar table row for the mutant arm")
 
 
+def first_claimed_scalar() -> tuple[str, str, str]:
+    """One (family, internal_name, external name) claimed scalar new row.
+
+    Fully-claimed revision: all 1491 names are source-claimed so
+    first_unclaimed_scalar finds nothing. The mutant arms temp-unclaim
+    this row in a scratch families copy, then re-add (green) or leave
+    absent (red). Deterministic table order, scalar non-vector, NOT in
+    the ratified baseline (so the unclaim exercises the additive arm).
+    """
+    table = spec_gen.load_table(TABLE)
+    baseline_names = set(load_baseline())
+    claim_to_family: dict[str, str] = {}
+    for fam in spec_gen.load_families(FAMILIES):
+        claims = fam["claims"]
+        assert isinstance(claims, dict)
+        for internal in claims:
+            claim_to_family[internal] = str(fam["family"])
+    import generate_primops as gen  # noqa: E402
+    for internal in sorted(table):
+        if internal not in claim_to_family:
+            continue
+        if internal.startswith("Vec"):
+            continue
+        row = table[internal]
+        vector = row["vector"]
+        assert isinstance(vector, str)
+        if gen.is_vector_row(vector):
+            continue
+        external = str(row["name"])
+        if external in baseline_names:
+            continue
+        return claim_to_family[internal], internal, external
+    raise AssertionError("no claimed scalar non-baseline row for the mutant arm")
+
+
+def unclaim_in_temp(temp_families: Path, family: str, internal: str) -> dict:
+    """Remove one claim from a temp families copy; return the removed claim.
+
+    Private-unclaim path for the fully-claimed mutant arms: the live tree
+    stays intact while the temp emission lacks the row.
+    """
+    path = temp_families / f"{family}.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert internal in doc["claims"], f"{internal} not claimed in {family}.json"
+    saved = doc["claims"].pop(internal)
+    path.write_text(
+        json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    assert isinstance(saved, dict)
+    return saved
+
+
 def check_baseline(
     baseline: dict[str, dict],
     live: dict[str, dict],
@@ -524,12 +576,21 @@ class SpecBaselineGuardTests(unittest.TestCase):
             check_baseline(self.baseline, live, self.emitted_names)
 
     def test_mutant_add_a_row_green(self) -> None:
-        """Single-hunk mutant: one family-claimed row added stays green."""
-        internal, external = first_unclaimed_scalar()
+        """Single-hunk mutant: one family-claimed row added stays green.
+
+        Fully-claimed revision: temp-unclaim one scalar new row, then
+        re-add it as the mutant; assert against the temp before/after
+        emissions (the live tree stays intact throughout).
+        """
+        family, internal, external = first_claimed_scalar()
         td = tempfile.mkdtemp(prefix="specbase-fam-")
         self.addCleanup(shutil.rmtree, td, True)
         dest = Path(td) / "families"
         shutil.copytree(FAMILIES, dest)
+        unclaim_in_temp(dest, family, internal)
+        rows_before = spec_gen.check(TABLE, dest)
+        names_before = {str(r["name"]) for r in rows_before}
+        self.assertNotIn(external, names_before)
         target = dest / "sized.json"
         doc = json.loads(target.read_text(encoding="utf-8"))
         self.assertNotIn(internal, doc["claims"])
@@ -542,7 +603,7 @@ class SpecBaselineGuardTests(unittest.TestCase):
         rows = spec_gen.check(TABLE, dest)
         names = {str(r["name"]) for r in rows}
         self.assertIn(external, names)
-        self.assertNotIn(external, self.emitted_names)
+        self.assertNotIn(external, names_before)
         added_shape = next(r for r in rows if r["name"] == external)
         live = dict(self.live)
         live[external] = {
@@ -553,15 +614,23 @@ class SpecBaselineGuardTests(unittest.TestCase):
         check_baseline(self.baseline, live, names)
 
     def test_unclaimed_add_red(self) -> None:
-        """Arm (ii) bites: a live row with no family claim goes red."""
-        _, external = first_unclaimed_scalar()
-        live = dict(self.live)
-        live[external] = {
-            "arity": 2, "results": 2,
-            "arg_reps": ["INT", "INT"], "result_reps": ["INT", "INT"],
-        }
+        """Arm (ii) bites: a live row with no family claim goes red.
+
+        Fully-claimed revision: temp-unclaim one scalar new row; the
+        live tree stays intact while the temp emission lacks the row,
+        so check_baseline goes red naming it.
+        """
+        family, internal, external = first_claimed_scalar()
+        td = tempfile.mkdtemp(prefix="specbase-fam-")
+        self.addCleanup(shutil.rmtree, td, True)
+        dest = Path(td) / "families"
+        shutil.copytree(FAMILIES, dest)
+        unclaim_in_temp(dest, family, internal)
+        rows_temp = spec_gen.check(TABLE, dest)
+        names_temp = {str(r["name"]) for r in rows_temp}
+        self.assertNotIn(external, names_temp)
         with self.assertRaisesRegex(AssertionError, r"not claimed.*" + re.escape(external)):
-            check_baseline(self.baseline, live, self.emitted_names)
+            check_baseline(self.baseline, self.live, names_temp)
 
     def test_live_probe_sees_source_change(self) -> None:
         """The live arm reads live code: a single-hunk Spec change in a

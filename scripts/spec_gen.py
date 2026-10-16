@@ -67,6 +67,22 @@ NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
 
 _TOP_KEYS = ("schema_version", "family", "java_class", "claims")
 _CLAIM_KEYS = ("codegen_owned", "control_effect", "parks")
+# Optional per-claim lane pins: {"arg": {index: lane}, "result": {index: lane}}
+# indices address the stg_call_arity-filtered lists (the same positions the
+# emitted row reports). A pin is allowed ONLY where the table rep is a bare
+# variable spelling (ambiguous by nature); concrete reps must derive
+# generically and can never be pinned (checked in build_inventory).
+_CLAIM_OPT_KEYS = ("lane_pins",)
+_PIN_LANES = frozenset(
+    {
+        "VOID", "ADDR", "WORD", "WORD8", "WORD16", "WORD32", "WORD64",
+        "INT", "INT8", "INT16", "INT32", "INT64", "FLOAT", "DOUBLE",
+        "LIFTED", "UNLIFTED",
+        # BOXED is pin-only: the generic derivation never emits it.
+        # First consumer: addrToAny# levpoly boxed-only admission.
+        "BOXED",
+    }
+)
 _FAMILY_ID = re.compile(r"[a-z][a-z0-9]*")
 _VBA_TABLE_REP = re.compile(
     r"(Int8|Int16|Int32|Int64|Word8|Word16|Word32|Word64|Float|Double)X(\d+)#"
@@ -282,6 +298,107 @@ def _vfma_expanded_rows(
     return rows
 
 
+def _vstruct_expanded_rows(
+    family: str,
+    internal: str,
+    claim: dict[str, object],
+    table: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    """Expand one vecstruct template claim to 30 concrete Spec rows."""
+    want = {
+        "VecBroadcastOp": 30,
+        "VecPackOp": 30,
+        "VecUnpackOp": 30,
+        "VecInsertOp": 30,
+        "VecShuffleOp": 30,
+    }[internal]
+    found: list[tuple[str, dict[str, object]]] = []
+    for t_internal, row in table.items():
+        if t_internal.startswith(internal + "_"):
+            found.append((t_internal, row))
+    if len(found) != want:
+        _fail(
+            f"family {family}: template {internal!r} expands to "
+            f"{len(found)} table rows, want {want}"
+        )
+    rows: list[dict[str, object]] = []
+    for t_internal, row in sorted(found):
+        operand_reps = row["operand_reps"]
+        result_reps = row["result_reps"]
+        assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+        call_ops, call_res = gen.stg_call_arity(
+            [str(x) for x in operand_reps], [str(x) for x in result_reps]
+        )
+        rows.append(
+            {
+                "family": family,
+                "internal_name": t_internal,
+                "name": row["name"],
+                "arity": len(call_ops),
+                "results": len(call_res),
+                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                "result_reps": [table_rep_to_lane(x) for x in call_res],
+                "arg_poly": [is_poly_rep(x) for x in call_ops],
+                "res_poly": [is_poly_rep(x) for x in call_res],
+                "codegen_owned": claim["codegen_owned"],
+                "control_effect": claim["control_effect"],
+                "parks": claim["parks"],
+            }
+        )
+    return rows
+
+
+def _voffaddr_expanded_rows(
+    family: str,
+    internal: str,
+    claim: dict[str, object],
+    table: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    """Expand one vecoffaddr template claim to 30 concrete Spec rows."""
+    want = {
+        "VecIndexOffAddrOp": 30,
+        "VecReadOffAddrOp": 30,
+        "VecWriteOffAddrOp": 30,
+        "VecIndexScalarOffAddrOp": 30,
+        "VecReadScalarOffAddrOp": 30,
+        "VecWriteScalarOffAddrOp": 30,
+    }[internal]
+    found: list[tuple[str, dict[str, object]]] = []
+    for t_internal, row in table.items():
+        if t_internal.startswith(internal + "_"):
+            found.append((t_internal, row))
+    if len(found) != want:
+        _fail(
+            f"family {family}: template {internal!r} expands to "
+            f"{len(found)} table rows, want {want}"
+        )
+    rows: list[dict[str, object]] = []
+    for t_internal, row in sorted(found):
+        operand_reps = row["operand_reps"]
+        result_reps = row["result_reps"]
+        assert isinstance(operand_reps, list) and isinstance(result_reps, list)
+        call_ops, call_res = gen.stg_call_arity(
+            [str(x) for x in operand_reps], [str(x) for x in result_reps]
+        )
+        rows.append(
+            {
+                "family": family,
+                "internal_name": t_internal,
+                "name": row["name"],
+                "arity": len(call_ops),
+                "results": len(call_res),
+                "arg_reps": [table_rep_to_lane(x) for x in call_ops],
+                "result_reps": [table_rep_to_lane(x) for x in call_res],
+                "arg_poly": [is_poly_rep(x) for x in call_ops],
+                "res_poly": [is_poly_rep(x) for x in call_res],
+                "codegen_owned": claim["codegen_owned"],
+                "control_effect": claim["control_effect"],
+                "parks": claim["parks"],
+            }
+        )
+    return rows
+
+
 _JAVA_CLASS = re.compile(r"[A-Z][A-Za-z0-9]*")
 _BARE_VAR = re.compile(r"[a-z][A-Za-z0-9_']*")
 
@@ -316,6 +433,15 @@ _CARRIER_HEADS = frozenset(
         # Weak# is a reference lane (the ghcjvm.rts.Weak carrier). First
         # consumer Goal-0024 weak family; later weak WPs reuse unchanged.
         "Weak#",
+        # BCO is an unlifted carrier lane (the ghcjvm.rts.Bco object).
+        # First consumer Goal-0028 BCO2 partial 2-op dialect.
+        "BCO",
+        # Compact# is an unlifted carrier lane (the CompactRegion
+        # object). Pinned compactPrimTyCon is unliftedRepTy.
+        "Compact#",
+        # PromptTag# is an unlifted carrier lane (committed Spec
+        # registerPromptTagFamily pins Rep.UNLIFTED).
+        "PromptTag#",
     }
 )
 
@@ -421,15 +547,71 @@ def load_family_file(path: Path) -> dict[str, object]:
             _fail(f"{path}: claim {internal!r} is not an object (SG16-5)")
         assert isinstance(claim, dict)
         for key in claim:
-            if key not in _CLAIM_KEYS:
+            if key not in _CLAIM_KEYS and key not in _CLAIM_OPT_KEYS:
                 _fail(f"{path}: claim {internal!r} unknown key {key!r} (SG16-4)")
         for key in _CLAIM_KEYS:
             if key not in claim:
                 _fail(f"{path}: claim {internal!r} missing {key!r} (SG16-5)")
             if type(claim[key]) is not bool:
                 _fail(f"{path}: claim {internal!r} key {key!r} is not a boolean (SG16-5)")
+        _check_lane_pins(path, internal, claim.get("lane_pins"))
     return {"schema_version": data["schema_version"], "family": family,
             "java_class": java_class, "claims": claims, "path": str(path)}
+
+
+def _check_lane_pins(path: Path, internal: str, pins: object) -> None:
+    """Shape-check an optional claim lane_pins value (SG16-5).
+
+    Expected: {"arg": {index: lane}, "result": {index: lane}} with
+    JSON-object index keys and known lane names. Range and
+    bare-variable-target checks run in build_inventory, where the
+    table row is available.
+    """
+    if pins is None:
+        return
+    if not isinstance(pins, dict):
+        _fail(f"{path}: claim {internal!r} lane_pins is not an object (SG16-5)")
+    assert isinstance(pins, dict)
+    for side, table in pins.items():
+        if side not in ("arg", "result"):
+            _fail(f"{path}: claim {internal!r} lane_pins bad side {side!r} (SG16-5)")
+        if not isinstance(table, dict):
+            _fail(f"{path}: claim {internal!r} lane_pins[{side}] not an object (SG16-5)")
+        assert isinstance(table, dict)
+        for index, lane in table.items():
+            if not isinstance(index, str) or not index.isdigit():
+                _fail(f"{path}: claim {internal!r} lane_pins bad index {index!r} (SG16-5)")
+            if lane not in _PIN_LANES:
+                _fail(f"{path}: claim {internal!r} lane_pins bad lane {lane!r} (SG16-5)")
+
+
+def _apply_lane_pins(
+    fam: str, internal: str, claim: dict, call_ops: list[str], call_res: list[str],
+    arg_lanes: list[str], res_lanes: list[str],
+) -> None:
+    """Apply claim lane_pins over derived lanes, fail-closed (SG16-5).
+
+    A pin is allowed only where the table rep is a bare variable
+    spelling (ambiguous by nature, e.g. a_levpoly); concrete reps must
+    derive generically and can never be pinned.
+    """
+    pins = claim.get("lane_pins")
+    if pins is None:
+        return
+    assert isinstance(pins, dict)
+    for side, table in pins.items():
+        assert isinstance(table, dict)
+        reps = call_ops if side == "arg" else call_res
+        lanes = arg_lanes if side == "arg" else res_lanes
+        for index, lane in table.items():
+            i = int(index)
+            if i >= len(reps):
+                _fail(f"family {fam}: claim {internal!r} lane_pins {side}[{i}] "
+                      f"out of range (SG16-5)")
+            if _BARE_VAR.fullmatch(gen.normalize_rep(reps[i])) is None:
+                _fail(f"family {fam}: claim {internal!r} lane_pins {side}[{i}] "
+                      f"targets concrete rep {reps[i]!r} (SG16-5)")
+            lanes[i] = str(lane)
 
 
 def load_families(families_dir: Path = FAMILIES_DIR) -> list[dict[str, object]]:
@@ -506,8 +688,19 @@ def table_rep_to_lane(rep: str) -> str:
 
 
 def is_poly_rep(rep: str) -> bool:
-    """True iff the saturated rep is a bare (rep-polymorphic) type variable."""
-    return _BARE_VAR.fullmatch(gen.normalize_rep(rep)) is not None
+    """True iff the saturated rep is a levity/representation-polymorphic variable.
+
+    Pinned-kind rule (genprimopcode Main.hs:891-895, Types/Prim.hs:458-465):
+    bare ``a``/``b``/``c``/``s`` map to alpha/beta/gamma/deltaTyVarSpec
+    with liftedTypeKind: ordinary LIFTED, never polymorphic. Only the
+    ``*_levpoly``/``*_reppoly`` spellings (separate handlers
+    Main.hs:896-913) keep the polymorphic classification. Whole-table
+    sweep confirms no other bare spellings occur.
+    """
+    normed = gen.normalize_rep(rep)
+    if normed in ("a", "b", "c", "s"):
+        return False
+    return _BARE_VAR.fullmatch(normed) is not None
 
 
 def build_inventory(
@@ -555,6 +748,20 @@ def build_inventory(
                         )
                     )
                     continue
+                if fam["family"] == "vecstruct" and internal in gen.VSTRUCT_TEMPLATES:
+                    rows.extend(
+                        _vstruct_expanded_rows(
+                            str(fam["family"]), internal, claim, table
+                        )
+                    )
+                    continue
+                if fam["family"] == "vecoffaddr" and internal in gen.VOFFADDR_TEMPLATES:
+                    rows.extend(
+                        _voffaddr_expanded_rows(
+                            str(fam["family"]), internal, claim, table
+                        )
+                    )
+                    continue
                 _fail(f"family {fam['family']}: vector-row claim {internal!r} (SG16-3)")
             operand_reps = row["operand_reps"]
             result_reps = row["result_reps"]
@@ -562,6 +769,11 @@ def build_inventory(
             call_ops, call_res = gen.stg_call_arity(
                 [str(x) for x in operand_reps], [str(x) for x in result_reps]
             )
+            arg_lanes = [table_rep_to_lane(x) for x in call_ops]
+            res_lanes = [table_rep_to_lane(x) for x in call_res]
+            assert isinstance(claim, dict)
+            _apply_lane_pins(str(fam["family"]), internal, claim,
+                             call_ops, call_res, arg_lanes, res_lanes)
             rows.append(
                 {
                     "family": fam["family"],
@@ -569,8 +781,8 @@ def build_inventory(
                     "name": row["name"],
                     "arity": len(call_ops),
                     "results": len(call_res),
-                    "arg_reps": [table_rep_to_lane(x) for x in call_ops],
-                    "result_reps": [table_rep_to_lane(x) for x in call_res],
+                    "arg_reps": arg_lanes,
+                    "result_reps": res_lanes,
                     "arg_poly": [is_poly_rep(x) for x in call_ops],
                     "res_poly": [is_poly_rep(x) for x in call_res],
                     "codegen_owned": claim["codegen_owned"],
