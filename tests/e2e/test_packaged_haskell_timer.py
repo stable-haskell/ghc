@@ -19,10 +19,12 @@ its env selector, and a skip is NOT acceptance):
       prints the identical 48B. Structured here; capture/comparison
       runs in a later leased window, NOT by the fixture author.
 
-KNOWN-CURRENT-STATUS (documented, NOT encoded as xfail/skip): the
-timer leg fails at link in the current backend (TimerManager needs
-the refused foreign op getMonotonicNSec) until the runtime slice
-lands. This test stays the true acceptance.
+QUALIFIED 2026-10-16 (packaged JVM leg; documented, NOT encoded
+as xfail/skip): high-level threadDelay links and runs via the flag-0
+raw-delay route (SAME-jar outer run, exact 48B/empty/0, 17.2 s);
+NOT a full TimerManager startup claim. This test stays the true
+acceptance. Native differential leg separately owed (harness needs
+the declared-Nix/sandboxed correction first).
 
 Infrastructure mirrors tests/e2e/test_executable_metadata_pruning.py
 InstalledExecutableMetadataPruning: the maintained installed
@@ -73,11 +75,12 @@ TIMER_SRC = (
     '-- the child also signals `done`, which the parent takeMVars before\n'
     '-- printing "timer:done" (strictly last, guaranteed).\n'
     "--\n"
-    "-- KNOWN-CURRENT-STATUS: high-level threadDelay is unlinkable in the\n"
-    "-- current backend (TimerManager needs the refused foreign op\n"
-    "-- getMonotonicNSec, a recorded genuine gap). This fixture is the true\n"
-    "-- acceptance and stays as written; it links once the runtime slice\n"
-    "-- lands.\n"
+    "-- QUALIFIED 2026-10-16 (packaged JVM leg): high-level threadDelay\n"
+    "-- links and runs via the flag-0 raw-delay route (rtsSupportsBoundThreads\n"
+    "-- lowers to 0; the retained TimerManager arm links but never runs).\n"
+    "-- Exact 48B markers, empty stderr, rc 0; NOT a full TimerManager\n"
+    "-- startup claim. Executed bytes ffffa808 (pre-comment sha); code below\n"
+    "-- unchanged by qualification. Native differential leg separately owed.\n"
     "main :: IO ()\n"
     "main = do\n"
     '  putStrLn "timer:start"\n'

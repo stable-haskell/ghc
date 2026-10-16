@@ -1,4 +1,4 @@
-# timer-delay fixture (Goal 0028, prep-only)
+# timer-delay fixture (Goal 0028; packaged JVM leg qualified 2026-10-16)
 
 `Main.hs` (module Main) is a high-level deterministic timer demo:
 `forkIO` + two-`MVar` gating plus `threadDelay` on both threads,
@@ -17,17 +17,18 @@ Public `Control.Concurrent` imports only (`threadDelay ::
 Int -> IO ()`, microseconds), same re-export precedent as the
 scheduling fixture.
 
-## KNOWN-CURRENT-STATUS (do NOT weaken the test)
+## QUALIFIED (packaged JVM leg, 2026-10-16; do NOT weaken the test)
 
-High-level `threadDelay` is unlinkable in the current backend:
-`TimerManager` needs the refused foreign op `getMonotonicNSec` (a
-recorded genuine gap). This fixture and
-`tests/e2e/test_packaged_haskell_timer.py` are the true acceptance
-and stay as written; they link and pass once the runtime slice
-lands. No xfail, no skip encodes this status.
+High-level `threadDelay` links and runs via the flag-0 raw-delay
+route (`rtsSupportsBoundThreads` lowers to 0; the retained
+TimerManager arm links but never runs): SAME-jar outer run, exact
+48B markers, empty stderr, exit 0, 17.2 s, stable inputs. NOT a full
+TimerManager startup claim. Executed source `ffffa808` (pre-comment
+bytes); code unchanged by qualification.
 
 ## Status
 
-Source-complete, qualification-owed: packaged build, `java -jar`
-run, and native differential all run in the integrator's leased
-window (`tests/e2e/test_packaged_haskell_timer.py`).
+Packaged JVM leg qualified (`tests/e2e/test_packaged_haskell_timer.py`
+installed leg). Native differential leg separately owed: its harness
+needs the declared-Nix compile environment + sandboxed launch
+correction before it can run.
