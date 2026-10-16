@@ -32,16 +32,18 @@ import java.util.jar.JarFile;
  * Integrator-owned shared-wiring dependency (this consumer runs only after
  * that intake): shared Spec/PrimopFamily registration for all 84 concrete
  * names, CodegenCtx dispatch/ABI for the fused/minmax emitters, VecCarrier
- * carriers, general64 ({@code Int#} identity) result transport, the {@code
- * VecFmaMinMaxEntry} entry module, and the native/model oracle capture.
+ * carriers, general64 ({@code Int#} identity) result transport, the producer
+ * capture of this lane's {@code VecFmaMinMaxEntry} entry module (source
+ * supplied; ENTRY+SLICE febuild route pending), and the native/model oracle
+ * capture.
  *
- * <p>Link contract (expected integrator-owned entry, {@code Int# -> Int#}
+ * <p>Link contract (this lane's author-owned entry, {@code Int# -> Int#}
  * flat-selector passthrough mirroring the frozen shared case-table
  * dispatch): the flat case index passes through to the shared case table
  * unchanged, so selector {@code n} observes exactly ModelMain row {@code
  * n} (one case table emits both the Slice and the Model by construction,
  * so the entry-side dispatch shape matches the ModelMain capture row for
- * row). If the integrator names the entry module/closure differently, the
+ * row). If the entry module/closure is ever renamed, the
  * single {@link #link} call is the intake edit; nothing else in this
  * consumer depends on the name.
  *
@@ -86,7 +88,7 @@ public final class VecFmaMinMaxHaskellCheck {
    * adds the committed default-arm probe at 600, hence exactly 601 rows. */
   private static final int CASE_COUNT = 600;
 
-  /** Expected integrator-owned entry module/closure (see {@link #link}). */
+  /** This lane's author-owned entry module/closure (see {@link #link}). */
   private static final String ENTRY_MODULE = "VecFmaMinMaxEntry";
   private static final String ENTRY_CLOSURE = "entry";
 

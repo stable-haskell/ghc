@@ -1,0 +1,169 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE MagicHash #-}
+-- | Actual-Haskell entry for the SIMD FMA + min/max corpus.
+--
+-- Status: STAGED blocked-on-producer. The vector lowering route this
+-- entry exercises is under test in a parallel window; this module is
+-- authored for review and for capture once that producer lands. It is
+-- NOT compiled or executed in the authoring lane. Do NOT claim it
+-- runnable.
+--
+-- Entry shape (@Int# -> Int#@, following the @VecFmaEdgeEntry@ /
+-- @VecIntDivSelect@ pattern): the argument is masked to 31 bits, then
+-- the flat case index passes through to @VecFmaMinMaxSlice.entry@
+-- unchanged, so selector @n@ observes exactly @VecFmaMinMaxModelMain@
+-- row @n@ (one case table emits both the Slice and the Model by
+-- construction, so the entry-side dispatch shape matches the ModelMain
+-- capture row for row).
+--
+-- Why flat passthrough with no worker re-dispatch: unlike the FMA-edge
+-- corpus (uniform 8-case workers, @w = n div 8@), the 84 workers here
+-- ride NON-UNIFORM case windows (24 FMA workers x 12 cases, 48 integer
+-- min/max workers x 4 cases, 12 FP min/max workers x 10 cases). The
+-- Entry must not second-guess the shared case table with its own
+-- worker split; the frozen worker/case-range map below is quoted
+-- verbatim from the committed Slice dispatch for review, and every
+-- selector forwards to @Slice.entry@, which performs the actual
+-- dispatch. The @w*@ workers are module-private, so this entry binds
+-- each worker by its frozen case window, never by reimplementation or
+-- by fictitious import. No primop application is reimplemented here.
+--
+-- Frozen worker/case-range map (verbatim from the committed
+-- @VecFmaMinMaxSlice@ header; the @VecFmaMinMaxModel@ header carries
+-- the identical map):
+-- BEGIN frozen map
+-- wFmaddFloatX4 / mFmaddFloatX4: cases 0-11
+-- wFmsubFloatX4 / mFmsubFloatX4: cases 12-23
+-- wFnmaddFloatX4 / mFnmaddFloatX4: cases 24-35
+-- wFnmsubFloatX4 / mFnmsubFloatX4: cases 36-47
+-- wFmaddFloatX8 / mFmaddFloatX8: cases 48-59
+-- wFmsubFloatX8 / mFmsubFloatX8: cases 60-71
+-- wFnmaddFloatX8 / mFnmaddFloatX8: cases 72-83
+-- wFnmsubFloatX8 / mFnmsubFloatX8: cases 84-95
+-- wFmaddFloatX16 / mFmaddFloatX16: cases 96-107
+-- wFmsubFloatX16 / mFmsubFloatX16: cases 108-119
+-- wFnmaddFloatX16 / mFnmaddFloatX16: cases 120-131
+-- wFnmsubFloatX16 / mFnmsubFloatX16: cases 132-143
+-- wFmaddDoubleX2 / mFmaddDoubleX2: cases 144-155
+-- wFmsubDoubleX2 / mFmsubDoubleX2: cases 156-167
+-- wFnmaddDoubleX2 / mFnmaddDoubleX2: cases 168-179
+-- wFnmsubDoubleX2 / mFnmsubDoubleX2: cases 180-191
+-- wFmaddDoubleX4 / mFmaddDoubleX4: cases 192-203
+-- wFmsubDoubleX4 / mFmsubDoubleX4: cases 204-215
+-- wFnmaddDoubleX4 / mFnmaddDoubleX4: cases 216-227
+-- wFnmsubDoubleX4 / mFnmsubDoubleX4: cases 228-239
+-- wFmaddDoubleX8 / mFmaddDoubleX8: cases 240-251
+-- wFmsubDoubleX8 / mFmsubDoubleX8: cases 252-263
+-- wFnmaddDoubleX8 / mFnmaddDoubleX8: cases 264-275
+-- wFnmsubDoubleX8 / mFnmsubDoubleX8: cases 276-287
+-- wMinInt8X16 / mMinInt8X16: cases 288-291
+-- wMaxInt8X16 / mMaxInt8X16: cases 292-295
+-- wMinInt16X8 / mMinInt16X8: cases 296-299
+-- wMaxInt16X8 / mMaxInt16X8: cases 300-303
+-- wMinInt32X4 / mMinInt32X4: cases 304-307
+-- wMaxInt32X4 / mMaxInt32X4: cases 308-311
+-- wMinInt64X2 / mMinInt64X2: cases 312-315
+-- wMaxInt64X2 / mMaxInt64X2: cases 316-319
+-- wMinWord8X16 / mMinWord8X16: cases 320-323
+-- wMaxWord8X16 / mMaxWord8X16: cases 324-327
+-- wMinWord16X8 / mMinWord16X8: cases 328-331
+-- wMaxWord16X8 / mMaxWord16X8: cases 332-335
+-- wMinWord32X4 / mMinWord32X4: cases 336-339
+-- wMaxWord32X4 / mMaxWord32X4: cases 340-343
+-- wMinWord64X2 / mMinWord64X2: cases 344-347
+-- wMaxWord64X2 / mMaxWord64X2: cases 348-351
+-- wMinFloatX4 / mMinFloatX4: cases 352-361
+-- wMaxFloatX4 / mMaxFloatX4: cases 362-371
+-- wMinDoubleX2 / mMinDoubleX2: cases 372-381
+-- wMaxDoubleX2 / mMaxDoubleX2: cases 382-391
+-- wMinInt8X32 / mMinInt8X32: cases 392-395
+-- wMaxInt8X32 / mMaxInt8X32: cases 396-399
+-- wMinInt16X16 / mMinInt16X16: cases 400-403
+-- wMaxInt16X16 / mMaxInt16X16: cases 404-407
+-- wMinInt32X8 / mMinInt32X8: cases 408-411
+-- wMaxInt32X8 / mMaxInt32X8: cases 412-415
+-- wMinInt64X4 / mMinInt64X4: cases 416-419
+-- wMaxInt64X4 / mMaxInt64X4: cases 420-423
+-- wMinWord8X32 / mMinWord8X32: cases 424-427
+-- wMaxWord8X32 / mMaxWord8X32: cases 428-431
+-- wMinWord16X16 / mMinWord16X16: cases 432-435
+-- wMaxWord16X16 / mMaxWord16X16: cases 436-439
+-- wMinWord32X8 / mMinWord32X8: cases 440-443
+-- wMaxWord32X8 / mMaxWord32X8: cases 444-447
+-- wMinWord64X4 / mMinWord64X4: cases 448-451
+-- wMaxWord64X4 / mMaxWord64X4: cases 452-455
+-- wMinFloatX8 / mMinFloatX8: cases 456-465
+-- wMaxFloatX8 / mMaxFloatX8: cases 466-475
+-- wMinDoubleX4 / mMinDoubleX4: cases 476-485
+-- wMaxDoubleX4 / mMaxDoubleX4: cases 486-495
+-- wMinInt8X64 / mMinInt8X64: cases 496-499
+-- wMaxInt8X64 / mMaxInt8X64: cases 500-503
+-- wMinInt16X32 / mMinInt16X32: cases 504-507
+-- wMaxInt16X32 / mMaxInt16X32: cases 508-511
+-- wMinInt32X16 / mMinInt32X16: cases 512-515
+-- wMaxInt32X16 / mMaxInt32X16: cases 516-519
+-- wMinInt64X8 / mMinInt64X8: cases 520-523
+-- wMaxInt64X8 / mMaxInt64X8: cases 524-527
+-- wMinWord8X64 / mMinWord8X64: cases 528-531
+-- wMaxWord8X64 / mMaxWord8X64: cases 532-535
+-- wMinWord16X32 / mMinWord16X32: cases 536-539
+-- wMaxWord16X32 / mMaxWord16X32: cases 540-543
+-- wMinWord32X16 / mMinWord32X16: cases 544-547
+-- wMaxWord32X16 / mMaxWord32X16: cases 548-551
+-- wMinWord64X8 / mMinWord64X8: cases 552-555
+-- wMaxWord64X8 / mMaxWord64X8: cases 556-559
+-- wMinFloatX16 / mMinFloatX16: cases 560-569
+-- wMaxFloatX16 / mMaxFloatX16: cases 570-579
+-- wMinDoubleX8 / mMinDoubleX8: cases 580-589
+-- wMaxDoubleX8 / mMaxDoubleX8: cases 590-599
+-- END frozen map
+--
+-- Input classes and observations (frozen by the Slice/Model, quoted
+-- from @VecFmaMinMaxModelMain@): FMA lanes run 6 input classes x 2
+-- observations (obs 0 index-weighted wrapping bit-sum with NaN lanes
+-- mapped to the canonical NaN, exact; obs 1 NaN lane count,
+-- classification-only); integer min/max lanes run 4 cases observing
+-- obs 0 only; FP min/max lanes run 5 classes x 2 observations. The
+-- pinned testsuite notes float vector min/max are backend-undefined
+-- for signed-zero/NaN inputs, so FP min/max zero/NaN rows compare the
+-- frozen MINMAX-FP-001 rule against native as a target-defined leg:
+-- divergence there is recorded, not a failure. Nothing here weakens
+-- that classification, and nothing here claims native-vector
+-- qualification: the scalar model is not a native vector-code oracle.
+--
+-- Result contract: the slice @Int#@ observation is returned unchanged
+-- (identity transport). Unlike the intdiv lane entry no width read or
+-- widening applies: the observation fold already produces @Int#@, so
+-- the observation is exact and width-correct by construction.
+--
+-- Contract limits: @n@ in @0..599@ is in contract (the frozen
+-- @VecFmaMinMaxModel.caseCount = 600@ corpus); @n == 600@ is the
+-- committed default-arm probe (delegated to @Slice.entry 600#@, whose
+-- committed Slice/Model default is @-1#@); @n > 600@ is out of
+-- contract and deterministically mirrors the Slice default (@-1#@).
+--
+-- Consumer: @VecFmaMinMaxHaskellCheck@ sweeps selectors @0..600@ over
+-- the compiled entry (@VecFmaMinMaxEntry.entry@, arity 1, @int -> int@)
+-- and exact-matches each observed scalar against the pinned native
+-- @VecFmaMinMaxModelMain@ capture on landing. Target execution waits
+-- on the scoped producer route plus integrator ABI/wiring (shared
+-- Spec/PrimopFamily registration for all 84 concrete names, CodegenCtx
+-- dispatch/ABI, VecCarrier carriers, general64 result transport).
+module VecFmaMinMaxEntry (entry) where
+
+import GHC.Exts
+import qualified VecFmaMinMaxSlice as Slice
+
+-- | Masked flat selector forwarded to the shared case table: in-contract
+-- selectors reach @Slice.entry@ unchanged, the committed default-arm probe
+-- at 600 is delegated to the Slice default, and out-of-contract selectors
+-- deterministically mirror that default.
+{-# NOINLINE entry #-}
+entry :: Int# -> Int#
+entry n0 =
+  let n = andI# n0 0x7FFFFFFF#
+  in case n of
+    600# -> Slice.entry 600# -- committed default-arm probe (Slice/Model default: -1#)
+    _ -> case n <# 600# of
+      1# -> Slice.entry n -- in contract: flat passthrough, selector n observes ModelMain row n
+      _ -> -1# -- out of contract: deterministic Slice-default mirror

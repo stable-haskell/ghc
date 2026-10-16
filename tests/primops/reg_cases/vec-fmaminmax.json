@@ -25,7 +25,7 @@
       ],
       "heap_mb": 256,
       "native_access": true,
-      "expect_stdout_has": "vec-fma-checks 45"
+      "expect_stdout_has": "VecFmaCheck: 138 passed, 0 failed"
     },
     {
       "name": "runtime-minmax",
@@ -38,7 +38,7 @@
       ],
       "heap_mb": 256,
       "native_access": true,
-      "expect_stdout_has": "vec-minmax-checks 113"
+      "expect_stdout_has": "VecMinMaxCheck: 143 passed, 0 failed"
     },
     {
       "name": "family",
@@ -81,15 +81,16 @@
     {
       "name": "native-scalar-model",
       "kind": "pending",
-      "reason": "Scalar-model sources (VecFmaMinMaxModel.hs) are persisted inputs; the native Main driver and GHC capture run are coordinator-owned."
+      "reason": "Scalar-model sources (VecFmaMinMaxModel.hs) and the native Main driver (VecFmaMinMaxModelMain.hs, rows 0..600) are persisted author-supplied inputs; the GHC capture run is coordinator-owned."
     },
     {
       "name": "febuild-O0",
       "kind": "febuild",
       "sources": [
+        "{fixtures}/vecfmaminmax/VecFmaMinMaxEntry.hs",
         "{fixtures}/vecfmaminmax/VecFmaMinMaxSlice.hs"
       ],
-      "entry": "VecFmaMinMaxSlice.entry",
+      "entry": "VecFmaMinMaxEntry.entry",
       "opt": "-O0",
       "heavy": true,
       "timeout": 180
@@ -97,15 +98,16 @@
     {
       "name": "scalar-model-diff-O0",
       "kind": "pending",
-      "reason": "Needs febuild-O0 program plus the coordinator-owned native scalar-model capture; the compiled-Haskell transport leg is outstanding."
+      "reason": "Needs febuild-O0 program plus the coordinator-owned native scalar-model capture; the staged VecFmaMinMaxHaskellCheck 601-row transport runs once both land."
     },
     {
       "name": "febuild-O1",
       "kind": "febuild",
       "sources": [
+        "{fixtures}/vecfmaminmax/VecFmaMinMaxEntry.hs",
         "{fixtures}/vecfmaminmax/VecFmaMinMaxSlice.hs"
       ],
-      "entry": "VecFmaMinMaxSlice.entry",
+      "entry": "VecFmaMinMaxEntry.entry",
       "opt": "-O1",
       "heavy": true,
       "timeout": 180
@@ -113,7 +115,7 @@
     {
       "name": "scalar-model-diff-O1",
       "kind": "pending",
-      "reason": "Needs febuild-O1 program plus the coordinator-owned native scalar-model capture; the compiled-Haskell transport leg is outstanding."
+      "reason": "Needs febuild-O1 program plus the coordinator-owned native scalar-model capture; the staged VecFmaMinMaxHaskellCheck 601-row transport runs once both land."
     },
     {
       "name": "native-vector-differential",

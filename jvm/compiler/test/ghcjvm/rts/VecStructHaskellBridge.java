@@ -9,8 +9,9 @@ package ghcjvm.rts;
  * (the {@code VecIntDivSelectBridge} setup for a pure {@code Int# -> Int#}
  * entry: a finished root leaves exactly its own {@code DONE} with the result
  * in {@code w[0]}). The vecstruct entry is pure (fresh carriers per call, no
- * shared mutable state), so the 248 selectors cannot observe each other and
- * one session drives all of them.
+ * shared mutable state), so the entry selectors cannot observe each other and
+ * one session drives a whole sweep (the 248 checksum rows and the 1849
+ * per-lane rows alike).
  *
  * <p>Any fault, raised exception, or non-termination fails loudly with the
  * selector. The session owns its scheduler; {@link #close} unbinds the
@@ -28,8 +29,9 @@ public final class VecStructHaskellBridge implements AutoCloseable {
   }
 
   /**
-   * Runs the linked {@code VecStructEntry.entry} on one selector and returns
-   * the observed {@code Int#} checksum.
+   * Runs the linked vecstruct {@code entry} ({@code VecStructEntry} or
+   * {@code VecStructLaneEntry}) on one selector and returns the observed
+   * {@code Int#} result.
    */
   public long run(Info entry, long selector) {
     if (entry == null) {

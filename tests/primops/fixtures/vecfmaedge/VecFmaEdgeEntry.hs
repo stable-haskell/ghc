@@ -81,6 +81,6 @@ selectedEntry n0 =
     21# -> entry n -- eFmsubDoubleX8 / fmsubDoubleX8# / DoubleX8 / cases 168-175
     22# -> entry n -- eFnmaddDoubleX8 / fnmaddDoubleX8# / DoubleX8 / cases 176-183
     23# -> entry n -- eFnmsubDoubleX8 / fnmsubDoubleX8# / DoubleX8 / cases 184-191
-    _ -> case ==# n 192# of
+    _ -> case n ==# 192# of
       1# -> entry 192# -- committed default-arm probe (Slice default: -1#)
       _ -> -1# -- out of contract: deterministic Slice-default mirror
