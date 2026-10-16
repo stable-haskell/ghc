@@ -20,8 +20,10 @@ import java.util.concurrent.TimeUnit;
  * <p>STATUS: source-ready, capture-owed (corpus); runnable now
  * (deterministic suites). Each corpus probe runs through the real
  * production launcher ({@code ghcjvm.rts.Main --io PROGRAM.jar
- * Main.probeX}), the H1/mythreadid argv shape, and stdout bytes are
- * compared exactly. EOF-profile probes run with stdin from {@code
+ * Main.probeX}), the H1/mythreadid argv shape plus the FFM
+ * native-access grant the fd-wait legs require ({@link
+ * #NATIVE_ACCESS_GRANT}), and stdout bytes are compared exactly.
+ * EOF-profile probes run with stdin from {@code
  * /dev/null}; the wakeup probe runs with stdin a live-empty pipe fed
  * one byte after the stderr ready marker ({@link #WAKEUP_FEED}). A
  * missing program jar refuses loudly (integrator-owned FE/JSTG
@@ -67,6 +69,17 @@ public final class W1SchedAcceptBridge {
 
   /** Substring the launcher prints when an idle root never went terminal. */
   public static final String TIMER_PUMP_FAULT = "root idle nonterminal";
+
+  /**
+   * FFM native-access grant carried on every child argv: {@link FdWaitOps}
+   * binds {@code poll(2)}/{@code select(2)} through the Foreign Function
+   * &amp; Memory API, which refuses without this flag, so the stdin and
+   * wakeup legs need it. The sched/timer/handoff/leftover legs never touch
+   * FFM and ignore the grant. Pure profile throughout: no leg needs
+   * {@code --profile native} (H1 writes, the belch row, timers, and MVars
+   * are all pure-profile paths).
+   */
+  public static final String NATIVE_ACCESS_GRANT = "--enable-native-access=ALL-UNNAMED";
 
   /** Bytes of one launcher run: exit status, raw stdout, decoded stderr tail. */
   public record RunResult(int exit, byte[] stdout, String stderr) {}
@@ -152,6 +165,7 @@ public final class W1SchedAcceptBridge {
       String javaExe, List<String> classpath, String programJar, String entry) {
     List<String> argv = new ArrayList<>();
     argv.add(javaExe);
+    argv.add(NATIVE_ACCESS_GRANT);
     argv.add("-Xverify:all");
     argv.add("-XX:-UsePerfData");
     argv.add("-Xmx1g");

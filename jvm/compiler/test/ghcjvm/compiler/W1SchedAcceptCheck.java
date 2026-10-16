@@ -234,6 +234,12 @@ public final class W1SchedAcceptCheck {
             : new String(feed.marker(), StandardCharsets.UTF_8).replace("\n", "\\n")));
     check("feed: pinned byte", feed.value() == (byte) 'x', "value=" + feed.value());
     check("feed: bounded by run cap", RUN_TIMEOUT_MS > 0, "cap=" + RUN_TIMEOUT_MS);
+    // Child argv carries the FFM native-access grant the fd-wait legs
+    // require (FdWaitOps poll/select bind); pinned here so a dropped
+    // grant fails the runnable-now selftest, never a corpus leg.
+    check("argv: native-access grant",
+        W1SchedAcceptBridge.NATIVE_ACCESS_GRANT.equals("--enable-native-access=ALL-UNNAMED"),
+        W1SchedAcceptBridge.NATIVE_ACCESS_GRANT);
     // Feed guards: missing jar refuses before any spawn; a null
     // feed, an empty marker, or a nonpositive timeout is a usage
     // error, also before any spawn (an empty temp jar reaches the
