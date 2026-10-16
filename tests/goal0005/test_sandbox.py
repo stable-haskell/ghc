@@ -147,8 +147,9 @@ class Launch(unittest.TestCase):
             jvm_sandbox.launch = original
         self.assertEqual(status, 0)
         self.assertEqual(seen["argv"], [str(driver.java_path()), *driver.RUN_JVM_OPTIONS, "-Xss256k", "-cp",
-                                        str(driver.RTS_JAR), "ghcjvm.rts.Main", "/x/program.jar", "X.entry", "7"])
-        self.assertEqual(seen["kw"]["readable"], [driver.RTS_JAR, Path("/x/program.jar")])
+                                        os.pathsep.join([str(driver.RTS_JAR), str(driver.BCPROV_JAR)]),
+                                        "ghcjvm.rts.Main", "/x/program.jar", "X.entry", "7"])
+        self.assertEqual(seen["kw"]["readable"], [driver.RTS_JAR, driver.BCPROV_JAR, Path("/x/program.jar")])
         self.assertNotIn("sandbox", seen["kw"])
 
 
