@@ -50,6 +50,9 @@ triage on its own evidence, not a pump verdict.
 
 ## Status
 
-OWED (prep-only, UNVERIFIED): source and packaged test written
-without any build or test run. Qualification runs in a later
-leased window, NOT by the probe author. A skip is NOT acceptance.
+QUALIFIED 4/4 2026-10-16 (native `-O0`/`-O1`, installed JVM
+`-O1`, JVM `-O0` opt-in; exact 14B/empty/0; proof in
+`out/lone-delay-bound-20261016/`). Verdict: PASS branch — the
+`Main.runIo` idle pump delivers the lone delay wakeup. No timing
+claim, no full TimerManager/bound-thread claim. A skip is NOT
+acceptance.
