@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +55,23 @@ SHORT = {"takeMVar#": "Take", "readMVar#": "Read", "putMVar#": "Put",
          "maskUninterruptible#": "MaskU", "unmaskAsyncExceptions#": "Unmask",
          "atomically#": "Atom", "retry#": "Retry", "catchRetry#": "CatchRetry",
          "dataToTagSmall#": "TagS", "dataToTagLarge#": "TagL",
-         "tagToEnum#": "TagEnum"}
+         "tagToEnum#": "TagEnum", "annotateStack#": "Annotate",
+         "whereFrom#": "WhereFrom", "unpackClosure#": "Unpack",
+         "compactContains#": "CompactContains",
+         "compactContainsAny#": "CompactContainsAny",
+         "compactGetFirstBlock#": "CompactFirstBlock",
+         "compactGetNextBlock#": "CompactNextBlock",
+         "compactAllocateBlock#": "CompactAllocBlock",
+         "compactFixupPointers#": "CompactFixup",
+         "compactAdd#": "CompactAdd",
+         "compactAddWithSharing#": "CompactAddSharing",
+         "anyToAddr#": "AnyToAddr", "addrToAny#": "AddrToAny",
+         "getApStackVal#": "ApStackVal",
+         "setThreadAllocationCounter#": "AllocCounter",
+         "setOtherThreadAllocationCounter#": "AllocCounterOther",
+         "newBCO#": "NewBCO", "mkApUpd0#": "MkApUpd0",
+         "catchSTM#": "CatchSTM", "closureSize#": "ClosureSize",
+         "control0#": "Control0", "prompt#": "Prompt"}
 
 # key -> (closure args [(name, rep)], op arg names in order with None = void#,
 #         result_reps, closure type_reps)
@@ -71,12 +88,60 @@ TAILS: dict[str, tuple[list, list, list, list]] = {
     "unmaskAsyncExceptions#": ([("action", "lifted")], ["action", None],
                                ["lifted"], ["lifted"]),
     "atomically#": ([("action", "lifted")], ["action", None], ["lifted"], ["lifted"]),
+    "annotateStack#": ([("ann", "lifted"), ("act", "lifted")], ["ann", "act", None],
+                       ["lifted"], ["lifted"]),
     "retry#": ([("dummy", "int")], [None], ["lifted"], ["lifted"]),
     "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None],
                     ["lifted"], ["lifted"]),
     "dataToTagSmall#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
     "dataToTagLarge#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
     "tagToEnum#": ([("t", "int")], ["t"], ["lifted"], ["lifted"]),
+    # S2B coverage extension: every remaining live handler key. Shapes mirror
+    # the registered Spec rows (arg reps in order, None = void State#;
+    # result_reps carry only the physical lanes, VOID elided per the
+    # normalized Reader form). Multi-result tails carry type_reps = res
+    # (the deRefWeak# precedent); void-result tails carry [] (delay#).
+    "whereFrom#": ([("c", "lifted"), ("o", "addr")], ["c", "o", None],
+                  ["int"], ["int"]),
+    "unpackClosure#": ([("x", "lifted")], ["x"],
+                       ["addr", "unlifted", "unlifted"],
+                       ["addr", "unlifted", "unlifted"]),
+    "compactContains#": ([("c", "unlifted"), ("x", "lifted")],
+                         ["c", "x", None], ["int"], ["int"]),
+    "compactContainsAny#": ([("x", "lifted")], ["x", None], ["int"], ["int"]),
+    "compactGetFirstBlock#": ([("c", "unlifted")], ["c", None],
+                              ["addr", "word"], ["addr", "word"]),
+    "compactGetNextBlock#": ([("c", "unlifted"), ("b", "addr")],
+                             ["c", "b", None], ["addr", "word"],
+                             ["addr", "word"]),
+    "compactAllocateBlock#": ([("sz", "word"), ("blk", "addr")],
+                              ["sz", "blk", None], ["addr"], ["addr"]),
+    "compactFixupPointers#": ([("f", "addr"), ("t", "addr")],
+                              ["f", "t", None], ["unlifted", "addr"],
+                              ["unlifted", "addr"]),
+    "compactAdd#": ([("c", "unlifted"), ("x", "lifted")], ["c", "x", None],
+                  ["lifted"], ["lifted"]),
+    "compactAddWithSharing#": ([("c", "unlifted"), ("x", "lifted")],
+                               ["c", "x", None], ["lifted"], ["lifted"]),
+    "anyToAddr#": ([("x", "lifted")], ["x", None], ["addr"], ["addr"]),
+    "addrToAny#": ([("a", "addr")], ["a"], ["boxed"], ["boxed"]),
+    "getApStackVal#": ([("x", "lifted"), ("i", "int")], ["x", "i"],
+                      ["int", "lifted"], ["int", "lifted"]),
+    "setThreadAllocationCounter#": ([("v", "int64")], ["v", None], [], []),
+    "setOtherThreadAllocationCounter#": ([("v", "int64"), ("t", "unlifted")],
+                                         ["v", "t", None], [], []),
+    "newBCO#": ([("b1", "unlifted"), ("b2", "unlifted"), ("b3", "unlifted"),
+                 ("n", "int"), ("b4", "unlifted")],
+                ["b1", "b2", "b3", "n", "b4", None],
+                ["unlifted"], ["unlifted"]),
+    "mkApUpd0#": ([("b", "unlifted")], ["b"], ["lifted"], ["lifted"]),
+    "catchSTM#": ([("a", "lifted"), ("h", "lifted")], ["a", "h", None],
+                 ["lifted"], ["lifted"]),
+    "closureSize#": ([("x", "lifted")], ["x"], ["int"], ["int"]),
+    "control0#": ([("t", "unlifted"), ("h", "lifted")], ["t", "h", None],
+                 ["lifted"], ["lifted"]),
+    "prompt#": ([("t", "unlifted"), ("a", "lifted")], ["t", "a", None],
+               ["lifted"], ["lifted"]),
 }
 
 # key -> (extra entry args, op arg names); take/read/put non-tail come from
@@ -87,19 +152,90 @@ NONTAILS: dict[str, tuple[list, list]] = {
     "maskUninterruptible#": ([("action", "lifted")], ["action", None]),
     "unmaskAsyncExceptions#": ([("action", "lifted")], ["action", None]),
     "atomically#": ([("action", "lifted")], ["action", None]),
+    "annotateStack#": ([("ann", "lifted"), ("act", "lifted")], ["ann", "act", None]),
     "retry#": ([], [None]),
     "catchRetry#": ([("l", "lifted"), ("r", "lifted")], ["l", "r", None]),
     "tagToEnum#": ([("t", "int")], ["t"]),
+    # S2B coverage extension: lifted-result handlers join the BcTake clone.
+    # control0#'s non-tail bundle check passes here: the clone's multi case
+    # binds one lifted binder, equal to the op's one lifted result.
+    "catchSTM#": ([("a", "lifted"), ("h", "lifted")], ["a", "h", None]),
+    "prompt#": ([("t", "unlifted"), ("a", "lifted")], ["t", "a", None]),
+    "control0#": ([("t", "unlifted"), ("h", "lifted")], ["t", "h", None]),
+    "compactAdd#": ([("c", "unlifted"), ("x", "lifted")], ["c", "x", None]),
+    "compactAddWithSharing#": ([("c", "unlifted"), ("x", "lifted")],
+                               ["c", "x", None]),
+    "mkApUpd0#": ([("b", "unlifted")], ["b"]),
 }
 
 # dataToTag keys return Int#, so their non-tail docs are minimal
 # prim-Int# case docs (the BcTake clone's scrutinee position is lifted).
 TAG_NONTAILS: tuple[str, ...] = ("dataToTagSmall#", "dataToTagLarge#")
 
+# S2B coverage extension, non-tail tables for the remaining result shapes.
+# key -> (closure args, op arg names with None = void#).
+PRIMINT_NONTAILS: dict[str, tuple[list, list]] = {
+    "whereFrom#": ([("c", "lifted"), ("o", "addr")], ["c", "o", None]),
+    "closureSize#": ([("x", "lifted")], ["x"]),
+    "compactContains#": ([("c", "unlifted"), ("x", "lifted")],
+                         ["c", "x", None]),
+    "compactContainsAny#": ([("x", "lifted")], ["x", None]),
+}
+
+# key -> (closure args, op arg names, result reps). Single non-lifted
+# result: BcTake clone with binder reps adjusted (the weak single-result
+# precedent; the clone's rhs ignores the binder, so any rep fits).
+SINGLE_CLONE_NONTAILS: dict[str, tuple[list, list, list]] = {
+    "compactAllocateBlock#": ([("sz", "word"), ("blk", "addr")],
+                              ["sz", "blk", None], ["addr"]),
+    "anyToAddr#": ([("x", "lifted")], ["x", None], ["addr"]),
+    "newBCO#": ([("b1", "unlifted"), ("b2", "unlifted"), ("b3", "unlifted"),
+                 ("n", "int"), ("b4", "unlifted")],
+                ["b1", "b2", "b3", "n", "b4", None], ["unlifted"]),
+    "addrToAny#": ([("a", "addr")], ["a"], ["boxed"]),
+}
+
+# key -> (closure args, op arg names, result reps, rhs from first binder).
+# Two results: minimal multi-case over (#,#) (the deRefWeak# precedent).
+# Only getApStackVal# feeds its rhs from a binder (its Int# lane, exactly
+# like deRefWeak#); the others return n +# 100 from an entry param.
+PAIR_NONTAILS: dict[str, tuple[list, list, list, bool]] = {
+    "compactGetFirstBlock#": ([("c", "unlifted")], ["c", None],
+                              ["addr", "word"], False),
+    "compactGetNextBlock#": ([("c", "unlifted"), ("b", "addr")],
+                             ["c", "b", None], ["addr", "word"], False),
+    "compactFixupPointers#": ([("f", "addr"), ("t", "addr")],
+                              ["f", "t", None], ["unlifted", "addr"],
+                              False),
+    "getApStackVal#": ([("x", "lifted"), ("i", "int")], ["x", "i"],
+                      ["int", "lifted"], True),
+}
+
+# key -> (closure args, op arg names, result reps). Three results: minimal
+# multi-case over the unboxed triple (no admission-visible constraint
+# beyond the PR-3 binder count, which matches resultSlots).
+TRIPLE_NONTAILS: dict[str, tuple[list, list, list]] = {
+    "unpackClosure#": ([("x", "lifted")], ["x"],
+                       ["addr", "unlifted", "unlifted"]),
+}
+
+# key -> (closure args, op arg names). No non-void results: multi-arity-0
+# case with one binderless default alt (the delay# precedent).
+VOID_NONTAILS: dict[str, tuple[list, list]] = {
+    "setThreadAllocationCounter#": ([("v", "int64")], ["v", None]),
+    "setOtherThreadAllocationCounter#": ([("v", "int64"), ("t", "unlifted")],
+                                         ["v", "t", None]),
+}
+
 EXPECTED_GENERATED = sorted(
     [f"S2b{SHORT[k]}T.jstg.json" for k in TAILS]
     + [f"S2b{SHORT[k]}NT.jstg.json" for k in NONTAILS]
     + [f"S2b{SHORT[k]}NT.jstg.json" for k in TAG_NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in PRIMINT_NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in SINGLE_CLONE_NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in PAIR_NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in TRIPLE_NONTAILS]
+    + [f"S2b{SHORT[k]}NT.jstg.json" for k in VOID_NONTAILS]
 )
 
 VOID_ID = {"entity": "binding", "module": "GHC.Internal.Prim", "name": "void#",
@@ -235,13 +371,200 @@ def _gen_tag_nontail_doc(module: str, key: str, skeleton: dict) -> dict:
     return d
 
 
+def _gen_plus_rhs(var_name: str, var_ord: int) -> dict:
+    """``var +# 100`` over an entry Int# param.
+
+    The rhs for non-tail cases whose binders carry no Int# lane (the
+    case binds the scrutinee results; the rhs need not use them).
+    """
+    return {"args": [{"var": {"entity": "binding", "name": var_name, "ns": "v",
+                              "ord": var_ord}},
+                     {"lit": {"l": "number", "type": "int", "value": "100"}}],
+            "e": "op", "op": {"k": "primop", "name": "+#"},
+            "result_reps": ["int"]}
+
+
+def _gen_primint_nontail_doc(module: str, key: str, args: list,
+                             op_args: list, skeleton: dict) -> dict:
+    """Minimal prim-Int# case doc with the Int#-result op as scrutinee
+    (generalized _gen_tag_nontail_doc: arbitrary entry args plus the (n,
+    Int#) rhs param)."""
+    d = _gen_base_doc(module, skeleton)
+    full_args = list(args) + [("n", "int")]
+    ords = {n: i for i, (n, _r) in enumerate(full_args)}
+    op = _gen_op(key, op_args, ords, ["int"])
+    body = {"alt_type": {"rep": "int", "t": "prim"},
+            "alts": [{"binders": [], "con": {"c": "default"},
+                      "rhs": _gen_plus_rhs("n", ords["n"])},
+                     {"binders": [],
+                      "con": {"c": "lit",
+                              "lit": {"l": "number", "type": "int",
+                                      "value": "0"}},
+                      "rhs": _gen_plus_rhs("n", ords["n"])}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": ["int"]},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(module, full_args, body, ["int"])]
+    return d
+
+
+def _gen_single_clone_nontail_doc(module: str, key: str, args: list,
+                                  op_args: list, res: list,
+                                  skeleton: dict) -> dict:
+    """BcTake clone with the scrutinee op swapped and binder reps adjusted
+    (the weak single-result precedent; the clone's rhs ignores the binder,
+    so any single rep fits)."""
+    text = json.dumps(skeleton, sort_keys=True, separators=(",", ":"))
+    text = text.replace("BcTake", module)
+    text = text.replace("426354616b65", module.encode().hex())
+    d = json.loads(text)
+    entry = None
+    for b in d["bindings"]:
+        for bind in b.get("binds", []):
+            if bind["binder"]["id"].get("name") == "entry":
+                entry = bind
+    assert entry is not None, module
+    base_ord = len(entry["rhs"]["args"])
+    ords = {}
+    for n, (an, ar) in zip(range(base_ord, base_ord + len(args)), args):
+        entry["rhs"]["args"].append(
+            {"id": {"entity": "binding", "name": an, "ns": "v", "ord": n},
+             "reps": [ar]})
+        ords[an] = n
+    op = _find_op(entry["rhs"], "takeMVar#")
+    assert op is not None, module
+    op["op"]["name"] = key
+    op["args"] = [_void_var() if a is None else
+                  {"var": {"entity": "binding", "name": a, "ns": "v",
+                           "ord": ords[a]}}
+                  for a in op_args]
+    op["result_reps"] = list(res)
+    case = _find_case_by_scrut(d, key)
+    assert case is not None, module
+    case["binder"]["reps"] = list(res)
+    for alt in case.get("alts", []):
+        for b in alt.get("binders", []):
+            b["reps"] = list(res)
+    return d
+
+
+def _gen_pair_nontail_doc(module: str, key: str, args: list, op_args: list,
+                           res: list, rhs_from_binder: bool,
+                           skeleton: dict) -> dict:
+    """Minimal multi-case over (#,#) with the two-result op as scrutinee
+    (the deRefWeak# precedent)."""
+    d = _gen_base_doc(module, skeleton)
+    d["constructors"] = [_tuple2_cons()]
+    con = {"entity": "constructor", "module": "GHC.Internal.Types",
+           "name": "(#,#)", "ns": "d", "unit": "ghc-internal"}
+    if rhs_from_binder:
+        assert res == ["int", "lifted"], (module, res)
+        ords = {n: i for i, (n, _r) in enumerate(args)}
+        op = _gen_op(key, op_args, ords, res)
+        body = {"alt_type": {"arity": 2, "t": "multi"},
+                "alts": [{"binders": [
+                    {"id": {"entity": "binding", "name": "ipvF",
+                           "ns": "v", "ord": 1},
+                     "reps": ["int"]},
+                    {"id": {"entity": "binding", "name": "ipvV",
+                           "ns": "v", "ord": 0},
+                     "reps": ["lifted"]}],
+                    "con": {"c": "data", "con": dict(con)},
+                    "rhs": _gen_plus_rhs("ipvF", 1)}],
+                "binder": {"id": {"entity": "binding", "name": "ds",
+                                  "ns": "v", "ord": 1},
+                           "reps": list(res)},
+                "e": "case", "scrut": op}
+        d["bindings"] = [_gen_entry(module, args, body, ["int"])]
+        return d
+    full_args = list(args) + [("n", "int")]
+    ords = {n: i for i, (n, _r) in enumerate(full_args)}
+    op = _gen_op(key, op_args, ords, res)
+    body = {"alt_type": {"arity": 2, "t": "multi"},
+            "alts": [{"binders": [
+                {"id": {"entity": "binding", "name": f"b{i}", "ns": "v",
+                       "ord": 0},
+                 "reps": [r]} for i, r in enumerate(res)],
+                "con": {"c": "data", "con": dict(con)},
+                "rhs": _gen_plus_rhs("n", ords["n"])}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": list(res)},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(module, full_args, body, ["int"])]
+    return d
+
+
+def _tuple3_cons() -> dict:
+    return {"id": {"entity": "constructor", "module": "GHC.Internal.Types",
+                   "name": "(#,,#)", "ns": "d", "unit": "ghc-internal"},
+            "rep_arity": 3, "tag": 1,
+            "tycon": {"entity": "tycon", "module": "GHC.Internal.Types",
+                      "name": "(#,,#)", "ns": "t", "unit": "ghc-internal"},
+            "unboxed": "tuple"}
+
+
+def _gen_triple_nontail_doc(module: str, key: str, args: list,
+                            op_args: list, res: list,
+                            skeleton: dict) -> dict:
+    """Minimal multi-case over the unboxed triple with the three-result op
+    as scrutinee (the pair shape widened to three binders)."""
+    assert len(res) == 3, (module, res)
+    d = _gen_base_doc(module, skeleton)
+    d["constructors"] = [_tuple3_cons()]
+    full_args = list(args) + [("n", "int")]
+    ords = {n: i for i, (n, _r) in enumerate(full_args)}
+    op = _gen_op(key, op_args, ords, res)
+    body = {"alt_type": {"arity": 3, "t": "multi"},
+            "alts": [{"binders": [
+                {"id": {"entity": "binding", "name": f"b{i}", "ns": "v",
+                       "ord": 0},
+                 "reps": [r]} for i, r in enumerate(res)],
+                "con": {"c": "data",
+                        "con": {"entity": "constructor",
+                                "module": "GHC.Internal.Types",
+                                "name": "(#,,#)", "ns": "d",
+                                "unit": "ghc-internal"}},
+                "rhs": _gen_plus_rhs("n", ords["n"])}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": list(res)},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(module, full_args, body, ["int"])]
+    return d
+
+
+def _gen_void_nontail_doc(module: str, key: str, args: list,
+                          op_args: list, skeleton: dict) -> dict:
+    """Minimal multi-arity-0 case doc with the void-result op as scrutinee
+    (the delay# precedent: one binderless default alt)."""
+    d = _gen_base_doc(module, skeleton)
+    full_args = list(args) + [("n", "int")]
+    ords = {n: i for i, (n, _r) in enumerate(full_args)}
+    op = _gen_op(key, op_args, ords, [])
+    body = {"alt_type": {"arity": 0, "t": "multi"},
+            "alts": [{"binders": [], "con": {"c": "default"},
+                      "rhs": _gen_plus_rhs("n", ords["n"])}],
+            "binder": {"id": {"entity": "binding", "name": "ds", "ns": "v",
+                              "ord": 0},
+                       "reps": []},
+            "e": "case", "scrut": op}
+    d["bindings"] = [_gen_entry(module, full_args, body, ["int"])]
+    return d
+
+
 def generate_corpus(root: Path, outdir: Path) -> list[str]:
     """Generate corpus B (per-key tail/non-tail docs) under outdir.
 
     Tail docs are minimal single-closure modules; non-tail docs clone the
     BcTake entry (proven case shape) with the scrutinee op swapped, except
     the Int#-result dataToTag keys, which get minimal prim-Int# case docs.
-    Returns the sorted filenames.
+    The S2B coverage extension adds minimal prim-Int# docs for the other
+    Int# results, binder-rep-adjusted BcTake clones for single non-lifted
+    results, minimal multi-cases over (#,#) / the unboxed triple for
+    two-/three-result ops, and minimal multi-arity-0 docs for void
+    results. Returns the sorted filenames.
     """
     skeleton = json.loads(
         (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
@@ -293,6 +616,33 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
     for key in TAG_NONTAILS:
         mod = f"S2b{SHORT[key]}NT"
         d = _gen_tag_nontail_doc(mod, key, skeleton)
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args) in PRIMINT_NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_primint_nontail_doc(mod, key, args, op_args, skeleton)
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args, res) in SINGLE_CLONE_NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_single_clone_nontail_doc(mod, key, args, op_args, res,
+                                          skeleton)
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args, res, rhs_binder) in PAIR_NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_pair_nontail_doc(mod, key, args, op_args, res, rhs_binder,
+                                  skeleton)
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args, res) in TRIPLE_NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_triple_nontail_doc(mod, key, args, op_args, res, skeleton)
+        _write_doc(outdir / f"{mod}.jstg.json", d)
+        names.append(f"{mod}.jstg.json")
+    for key, (args, op_args) in VOID_NONTAILS.items():
+        mod = f"S2b{SHORT[key]}NT"
+        d = _gen_void_nontail_doc(mod, key, args, op_args, skeleton)
         _write_doc(outdir / f"{mod}.jstg.json", d)
         names.append(f"{mod}.jstg.json")
     return sorted(names)
@@ -844,6 +1194,21 @@ public class SpecGenS2bProbe {
       System.out.println("EMIT " + n + "\t" + payload);
     }
   }
+  static final class SinkCapExceeded extends RuntimeException {
+    SinkCapExceeded(String m) { super(m); }
+  }
+  static String sanitizeSink(String s) {
+    return s.replaceAll("[^A-Za-z0-9._-]", "_");
+  }
+  static long parseSinkLong(String v, String name) {
+    try {
+      long l = Long.parseLong(v.trim());
+      if (l <= 0) throw new SinkCapExceeded("raw sink: " + name + " must be > 0");
+      return l;
+    } catch (NumberFormatException e) {
+      throw new SinkCapExceeded("raw sink: bad " + name + ": " + v);
+    }
+  }
   static void compile(Path dir) throws Exception {
     List<Path> docs = new ArrayList<>();
     try (var st = Files.walk(dir)) {
@@ -851,13 +1216,56 @@ public class SpecGenS2bProbe {
           && p.getFileName().toString().endsWith(".jstg.json"))
           .sorted().forEach(docs::add);
     }
+    // Bounded OPT-IN raw-manifest sink (default OFF). Enabled by
+    // S2B_RAW_SINK_DIR (explicit out-dir). When on, each ENTRY's raw bytes
+    // are written to the out-dir for the later leased capture/proof window.
+    // Bounded by S2B_RAW_SINK_MAX_FILES (default 2000) and
+    // S2B_RAW_SINK_MAX_BYTES (default 67108864); exceeding either fails
+    // loud (aborts the probe, non-zero exit), never silent truncation.
+    String sinkDir = System.getenv("S2B_RAW_SINK_DIR");
+    Path sink = null;
+    long sinkMaxFiles = 2000;
+    long sinkMaxBytes = 67108864L;
+    if (sinkDir != null && !sinkDir.isEmpty()) {
+      sink = Path.of(sinkDir);
+      Files.createDirectories(sink);
+      String mf = System.getenv("S2B_RAW_SINK_MAX_FILES");
+      if (mf != null && !mf.isEmpty()) sinkMaxFiles = parseSinkLong(mf, "MAX_FILES");
+      String mb = System.getenv("S2B_RAW_SINK_MAX_BYTES");
+      if (mb != null && !mb.isEmpty()) sinkMaxBytes = parseSinkLong(mb, "MAX_BYTES");
+    }
+    long sinkFiles = 0;
+    long sinkBytes = 0;
     for (Path doc : docs) {
       String file = dir.relativize(doc).toString();
       try {
         Map<String, byte[]> entries = Main.compile(List.of(doc));
         for (var e : new TreeMap<>(entries).entrySet()) {
           System.out.println("ENTRY " + file + "\t" + e.getKey() + "\t" + sha(e.getValue()));
+          if (sink != null) {
+            byte[] raw = e.getValue();
+            if (sinkFiles >= sinkMaxFiles) {
+              throw new SinkCapExceeded("raw sink: file cap exceeded (" + sinkMaxFiles + ")");
+            }
+            if (sinkBytes + raw.length > sinkMaxBytes) {
+              throw new SinkCapExceeded("raw sink: byte cap exceeded (" + sinkMaxBytes + ")");
+            }
+            String name = sanitizeSink(file) + "__" + sanitizeSink(e.getKey());
+            Path out = sink.resolve(name);
+            if (!out.normalize().startsWith(sink.normalize())) {
+              throw new SinkCapExceeded("raw sink: path escape: " + name);
+            }
+            try {
+              Files.write(out, raw);
+            } catch (java.io.IOException ioe) {
+              throw new SinkCapExceeded("raw sink: write failed: " + ioe.getMessage());
+            }
+            sinkFiles++;
+            sinkBytes += raw.length;
+          }
         }
+      } catch (SinkCapExceeded sce) {
+        throw sce;
       } catch (Throwable t) {
         String msg = (t.getClass().getName() + ": " + t.getMessage())
             .replace("\t", " ").replace("\n", " ").replace("\r", " ");
@@ -877,6 +1285,18 @@ public class SpecGenS2bProbe {
   }
 }
 """
+
+# Bounded OPT-IN raw-manifest sink (default OFF; test-only, for the later
+# leased capture/proof window). The probe's compile mode discards entry bytes
+# after hashing (prints only ENTRY/sha). When S2B_RAW_SINK_DIR is set to an
+# explicit out-dir, the probe also writes each ENTRY's raw bytes there.
+# Bounds (fail loud past cap, aborting the probe): S2B_RAW_SINK_MAX_FILES
+# (default 2000), S2B_RAW_SINK_MAX_BYTES (default 67108864 = 64MiB).
+RAW_SINK_DIR_ENV = "S2B_RAW_SINK_DIR"
+RAW_SINK_MAX_FILES_ENV = "S2B_RAW_SINK_MAX_FILES"
+RAW_SINK_MAX_BYTES_ENV = "S2B_RAW_SINK_MAX_BYTES"
+RAW_SINK_DEFAULT_MAX_FILES = 2000
+RAW_SINK_DEFAULT_MAX_BYTES = 67108864
 
 COVERAGE_LOG = r"""
 package ghcjvm.compiler;
@@ -1600,7 +2020,119 @@ class SpecGenS2bTests(unittest.TestCase):
                             "timesWord16X16#", "timesWord16X32#", "timesWord16X8#",
                             "timesWord32X16#", "timesWord32X4#", "timesWord32X8#",
                             "timesWord64X2#", "timesWord64X4#", "timesWord64X8#",
-                            "timesWord8X16#", "timesWord8X32#", "timesWord8X64#"})
+                            "timesWord8X16#", "timesWord8X32#", "timesWord8X64#"}
+                         | {"broadcastDoubleX2#", "broadcastDoubleX4#", "broadcastDoubleX8#",
+                            "broadcastFloatX16#", "broadcastFloatX4#", "broadcastFloatX8#",
+                            "broadcastInt16X16#", "broadcastInt16X32#", "broadcastInt16X8#",
+                            "broadcastInt32X16#", "broadcastInt32X4#", "broadcastInt32X8#",
+                            "broadcastInt64X2#", "broadcastInt64X4#", "broadcastInt64X8#",
+                            "broadcastInt8X16#", "broadcastInt8X32#", "broadcastInt8X64#",
+                            "broadcastWord16X16#", "broadcastWord16X32#", "broadcastWord16X8#",
+                            "broadcastWord32X16#", "broadcastWord32X4#", "broadcastWord32X8#",
+                            "broadcastWord64X2#", "broadcastWord64X4#", "broadcastWord64X8#",
+                            "broadcastWord8X16#", "broadcastWord8X32#", "broadcastWord8X64#",
+                            "insertDoubleX2#", "insertDoubleX4#", "insertDoubleX8#",
+                            "insertFloatX16#", "insertFloatX4#", "insertFloatX8#",
+                            "insertInt16X16#", "insertInt16X32#", "insertInt16X8#",
+                            "insertInt32X16#", "insertInt32X4#", "insertInt32X8#",
+                            "insertInt64X2#", "insertInt64X4#", "insertInt64X8#",
+                            "insertInt8X16#", "insertInt8X32#", "insertInt8X64#",
+                            "insertWord16X16#", "insertWord16X32#", "insertWord16X8#",
+                            "insertWord32X16#", "insertWord32X4#", "insertWord32X8#",
+                            "insertWord64X2#", "insertWord64X4#", "insertWord64X8#",
+                            "insertWord8X16#", "insertWord8X32#", "insertWord8X64#",
+                            "packDoubleX2#", "packDoubleX4#", "packDoubleX8#",
+                            "packFloatX16#", "packFloatX4#", "packFloatX8#",
+                            "packInt16X16#", "packInt16X32#", "packInt16X8#",
+                            "packInt32X16#", "packInt32X4#", "packInt32X8#",
+                            "packInt64X2#", "packInt64X4#", "packInt64X8#",
+                            "packInt8X16#", "packInt8X32#", "packInt8X64#",
+                            "packWord16X16#", "packWord16X32#", "packWord16X8#",
+                            "packWord32X16#", "packWord32X4#", "packWord32X8#",
+                            "packWord64X2#", "packWord64X4#", "packWord64X8#",
+                            "packWord8X16#", "packWord8X32#", "packWord8X64#",
+                            "shuffleDoubleX2#", "shuffleDoubleX4#", "shuffleDoubleX8#",
+                            "shuffleFloatX16#", "shuffleFloatX4#", "shuffleFloatX8#",
+                            "shuffleInt16X16#", "shuffleInt16X32#", "shuffleInt16X8#",
+                            "shuffleInt32X16#", "shuffleInt32X4#", "shuffleInt32X8#",
+                            "shuffleInt64X2#", "shuffleInt64X4#", "shuffleInt64X8#",
+                            "shuffleInt8X16#", "shuffleInt8X32#", "shuffleInt8X64#",
+                            "shuffleWord16X16#", "shuffleWord16X32#", "shuffleWord16X8#",
+                            "shuffleWord32X16#", "shuffleWord32X4#", "shuffleWord32X8#",
+                            "shuffleWord64X2#", "shuffleWord64X4#", "shuffleWord64X8#",
+                            "shuffleWord8X16#", "shuffleWord8X32#", "shuffleWord8X64#",
+                            "unpackDoubleX2#", "unpackDoubleX4#", "unpackDoubleX8#",
+                            "unpackFloatX16#", "unpackFloatX4#", "unpackFloatX8#",
+                            "unpackInt16X16#", "unpackInt16X32#", "unpackInt16X8#",
+                            "unpackInt32X16#", "unpackInt32X4#", "unpackInt32X8#",
+                            "unpackInt64X2#", "unpackInt64X4#", "unpackInt64X8#",
+                            "unpackInt8X16#", "unpackInt8X32#", "unpackInt8X64#",
+                            "unpackWord16X16#", "unpackWord16X32#", "unpackWord16X8#",
+                            "unpackWord32X16#", "unpackWord32X4#", "unpackWord32X8#",
+                            "unpackWord64X2#", "unpackWord64X4#", "unpackWord64X8#",
+                            "unpackWord8X16#", "unpackWord8X32#", "unpackWord8X64#"}
+                         | {"indexDoubleOffAddrAsDoubleX2#", "indexDoubleOffAddrAsDoubleX4#", "indexDoubleOffAddrAsDoubleX8#",
+                            "indexDoubleX2OffAddr#", "indexDoubleX4OffAddr#", "indexDoubleX8OffAddr#",
+                            "indexFloatOffAddrAsFloatX16#", "indexFloatOffAddrAsFloatX4#", "indexFloatOffAddrAsFloatX8#",
+                            "indexFloatX16OffAddr#", "indexFloatX4OffAddr#", "indexFloatX8OffAddr#",
+                            "indexInt16OffAddrAsInt16X16#", "indexInt16OffAddrAsInt16X32#", "indexInt16OffAddrAsInt16X8#",
+                            "indexInt16X16OffAddr#", "indexInt16X32OffAddr#", "indexInt16X8OffAddr#",
+                            "indexInt32OffAddrAsInt32X16#", "indexInt32OffAddrAsInt32X4#", "indexInt32OffAddrAsInt32X8#",
+                            "indexInt32X16OffAddr#", "indexInt32X4OffAddr#", "indexInt32X8OffAddr#",
+                            "indexInt64OffAddrAsInt64X2#", "indexInt64OffAddrAsInt64X4#", "indexInt64OffAddrAsInt64X8#",
+                            "indexInt64X2OffAddr#", "indexInt64X4OffAddr#", "indexInt64X8OffAddr#",
+                            "indexInt8OffAddrAsInt8X16#", "indexInt8OffAddrAsInt8X32#", "indexInt8OffAddrAsInt8X64#",
+                            "indexInt8X16OffAddr#", "indexInt8X32OffAddr#", "indexInt8X64OffAddr#",
+                            "indexWord16OffAddrAsWord16X16#", "indexWord16OffAddrAsWord16X32#", "indexWord16OffAddrAsWord16X8#",
+                            "indexWord16X16OffAddr#", "indexWord16X32OffAddr#", "indexWord16X8OffAddr#",
+                            "indexWord32OffAddrAsWord32X16#", "indexWord32OffAddrAsWord32X4#", "indexWord32OffAddrAsWord32X8#",
+                            "indexWord32X16OffAddr#", "indexWord32X4OffAddr#", "indexWord32X8OffAddr#",
+                            "indexWord64OffAddrAsWord64X2#", "indexWord64OffAddrAsWord64X4#", "indexWord64OffAddrAsWord64X8#",
+                            "indexWord64X2OffAddr#", "indexWord64X4OffAddr#", "indexWord64X8OffAddr#",
+                            "indexWord8OffAddrAsWord8X16#", "indexWord8OffAddrAsWord8X32#", "indexWord8OffAddrAsWord8X64#",
+                            "indexWord8X16OffAddr#", "indexWord8X32OffAddr#", "indexWord8X64OffAddr#",
+                            "readDoubleOffAddrAsDoubleX2#", "readDoubleOffAddrAsDoubleX4#", "readDoubleOffAddrAsDoubleX8#",
+                            "readDoubleX2OffAddr#", "readDoubleX4OffAddr#", "readDoubleX8OffAddr#",
+                            "readFloatOffAddrAsFloatX16#", "readFloatOffAddrAsFloatX4#", "readFloatOffAddrAsFloatX8#",
+                            "readFloatX16OffAddr#", "readFloatX4OffAddr#", "readFloatX8OffAddr#",
+                            "readInt16OffAddrAsInt16X16#", "readInt16OffAddrAsInt16X32#", "readInt16OffAddrAsInt16X8#",
+                            "readInt16X16OffAddr#", "readInt16X32OffAddr#", "readInt16X8OffAddr#",
+                            "readInt32OffAddrAsInt32X16#", "readInt32OffAddrAsInt32X4#", "readInt32OffAddrAsInt32X8#",
+                            "readInt32X16OffAddr#", "readInt32X4OffAddr#", "readInt32X8OffAddr#",
+                            "readInt64OffAddrAsInt64X2#", "readInt64OffAddrAsInt64X4#", "readInt64OffAddrAsInt64X8#",
+                            "readInt64X2OffAddr#", "readInt64X4OffAddr#", "readInt64X8OffAddr#",
+                            "readInt8OffAddrAsInt8X16#", "readInt8OffAddrAsInt8X32#", "readInt8OffAddrAsInt8X64#",
+                            "readInt8X16OffAddr#", "readInt8X32OffAddr#", "readInt8X64OffAddr#",
+                            "readWord16OffAddrAsWord16X16#", "readWord16OffAddrAsWord16X32#", "readWord16OffAddrAsWord16X8#",
+                            "readWord16X16OffAddr#", "readWord16X32OffAddr#", "readWord16X8OffAddr#",
+                            "readWord32OffAddrAsWord32X16#", "readWord32OffAddrAsWord32X4#", "readWord32OffAddrAsWord32X8#",
+                            "readWord32X16OffAddr#", "readWord32X4OffAddr#", "readWord32X8OffAddr#",
+                            "readWord64OffAddrAsWord64X2#", "readWord64OffAddrAsWord64X4#", "readWord64OffAddrAsWord64X8#",
+                            "readWord64X2OffAddr#", "readWord64X4OffAddr#", "readWord64X8OffAddr#",
+                            "readWord8OffAddrAsWord8X16#", "readWord8OffAddrAsWord8X32#", "readWord8OffAddrAsWord8X64#",
+                            "readWord8X16OffAddr#", "readWord8X32OffAddr#", "readWord8X64OffAddr#",
+                            "writeDoubleOffAddrAsDoubleX2#", "writeDoubleOffAddrAsDoubleX4#", "writeDoubleOffAddrAsDoubleX8#",
+                            "writeDoubleX2OffAddr#", "writeDoubleX4OffAddr#", "writeDoubleX8OffAddr#",
+                            "writeFloatOffAddrAsFloatX16#", "writeFloatOffAddrAsFloatX4#", "writeFloatOffAddrAsFloatX8#",
+                            "writeFloatX16OffAddr#", "writeFloatX4OffAddr#", "writeFloatX8OffAddr#",
+                            "writeInt16OffAddrAsInt16X16#", "writeInt16OffAddrAsInt16X32#", "writeInt16OffAddrAsInt16X8#",
+                            "writeInt16X16OffAddr#", "writeInt16X32OffAddr#", "writeInt16X8OffAddr#",
+                            "writeInt32OffAddrAsInt32X16#", "writeInt32OffAddrAsInt32X4#", "writeInt32OffAddrAsInt32X8#",
+                            "writeInt32X16OffAddr#", "writeInt32X4OffAddr#", "writeInt32X8OffAddr#",
+                            "writeInt64OffAddrAsInt64X2#", "writeInt64OffAddrAsInt64X4#", "writeInt64OffAddrAsInt64X8#",
+                            "writeInt64X2OffAddr#", "writeInt64X4OffAddr#", "writeInt64X8OffAddr#",
+                            "writeInt8OffAddrAsInt8X16#", "writeInt8OffAddrAsInt8X32#", "writeInt8OffAddrAsInt8X64#",
+                            "writeInt8X16OffAddr#", "writeInt8X32OffAddr#", "writeInt8X64OffAddr#",
+                            "writeWord16OffAddrAsWord16X16#", "writeWord16OffAddrAsWord16X32#", "writeWord16OffAddrAsWord16X8#",
+                            "writeWord16X16OffAddr#", "writeWord16X32OffAddr#", "writeWord16X8OffAddr#",
+                            "writeWord32OffAddrAsWord32X16#", "writeWord32OffAddrAsWord32X4#", "writeWord32OffAddrAsWord32X8#",
+                            "writeWord32X16OffAddr#", "writeWord32X4OffAddr#", "writeWord32X8OffAddr#",
+                            "writeWord64OffAddrAsWord64X2#", "writeWord64OffAddrAsWord64X4#", "writeWord64OffAddrAsWord64X8#",
+                            "writeWord64X2OffAddr#", "writeWord64X4OffAddr#", "writeWord64X8OffAddr#",
+                            "writeWord8OffAddrAsWord8X16#", "writeWord8OffAddrAsWord8X32#", "writeWord8OffAddrAsWord8X64#",
+                            "writeWord8X16OffAddr#", "writeWord8X32OffAddr#", "writeWord8X64OffAddr#"}
+                         | {"atomicCasAddrAddr#", "atomicExchangeAddrAddr#",
+                            "casInt16Array#", "casInt8Array#", "catchSTM#"})
         old_live = {n: v for n, v in self.live_emitters.items()
                     if n in self.golden["emitters"]}
         check_emitters(self.golden["emitters"], old_live)
@@ -1710,236 +2242,77 @@ class SpecGenS2bTests(unittest.TestCase):
         # Spec/family/emitter/registration or native/JVM differential
         # yet, so no admission verdict is claimed through this golden.
         # Exact explicit allowlist.
+        # TERM-WRAPPER accounting: the ten term docs (tcgetattr/
+        # tcsetattr/saved-termios wrapper positives + safety/shape/
+        # bogus refusals), admitted through ordinary FFI admission
+        # (Admission/Codegen FFI rows + TermTcgetattrWrapperCheck +
+        # TermTcsetattrWrapperCheck + TermSavedWrapperCheck), never
+        # through this golden. Exact explicit allowlist.
         live_only = (set(self.live_fixtures) - set(self.golden["fixtures"]))
+        # S2B-HARNESS-REPAIR (reclassification): the new golden (277
+        # fixtures, generated_from 92367ec5) includes all 233 names
+        # previously listed live_only. Those 233 are now covered
+        # byte-exact by check_compiles(golden, old_live) below (no
+        # weakening, no threshold change). The sole live fixture not
+        # in the new golden is store/StoreSignalOk.jstg.json, so
+        # live_only is exactly that one. Exact coverage preserved:
+        # golden (277) + live_only (1) = live (278).
         self.assertEqual(live_only, {
-            "md5-foreign/Md5ForeignArity.jstg.json",
-            "md5-foreign/Md5ForeignBogus.jstg.json",
-            "md5-foreign/Md5ForeignCapi.jstg.json",
-            "md5-foreign/Md5ForeignDynamic.jstg.json",
-            "md5-foreign/Md5ForeignLenRep.jstg.json",
-            "md5-foreign/Md5ForeignNonFunction.jstg.json",
-            "md5-foreign/Md5ForeignOk.jstg.json",
-            "md5-foreign/Md5ForeignResult.jstg.json",
-            "md5-foreign/Md5ForeignSafe.jstg.json",
-            "clone/CloneBadArity.jstg.json",
-            "clone/CloneBadLabel.jstg.json",
-            "clone/CloneBadResult.jstg.json",
-            "clone/CloneBadState.jstg.json",
-            "clone/CloneBadUnit.jstg.json",
-            "clone/CloneOk.jstg.json",
-            "word64/W64BadArityBinary.jstg.json",
-            "word64/W64BadArityUnary.jstg.json",
-            "word64/W64BadOperandRep.jstg.json",
-            "word64/W64BadResultCount.jstg.json",
-            "word64/W64BadResultRep.jstg.json",
-            "word64/W64BrevOk.jstg.json",
-            "word64/W64BswapOk.jstg.json",
-            "word64/W64ClzOk.jstg.json",
-            "word64/W64CtzOk.jstg.json",
-            "word64/W64PdepOk.jstg.json",
-            "word64/W64PextOk.jstg.json",
-            "word64/W64PopCntOk.jstg.json",
-            "word64/W64UnknownOp.jstg.json",
-            "sched-io-startup/SchedIoMain.jstg.json",
-            "libdw-disabled/LibdwArity.jstg.json",
-            "libdw-disabled/LibdwBogus.jstg.json",
-            "libdw-disabled/LibdwCapi.jstg.json",
-            "libdw-disabled/LibdwDataLabel.jstg.json",
-            "libdw-disabled/LibdwDynamic.jstg.json",
-            "libdw-disabled/LibdwLaneRep.jstg.json",
-            "libdw-disabled/LibdwNonFunction.jstg.json",
-            "libdw-disabled/LibdwOk.jstg.json",
-            "libdw-disabled/LibdwResult.jstg.json",
-            "libdw-disabled/LibdwSafe.jstg.json",
-            "libdw-disabled/LibdwUnknownLabel.jstg.json",
-            "libdw-disabled/LibdwProfileId.jstg.json",
-            "libdw-disabled/LibdwSourceProfile.jstg.json",
-            "libdw-disabled/LibdwProfilesBoth.jstg.json",
-            "libdw-disabled/LibdwProfileIdType.jstg.json",
-            "libdw-disabled/LibdwSourceProfileType.jstg.json",
-            "decode/DecodeAToWord.jstg.json",
-            "decode/DecodeAdvance.jstg.json",
-            "decode/DecodeBadArity.jstg.json",
-            "decode/DecodeBadLabel.jstg.json",
-            "decode/DecodeBadLane.jstg.json",
-            "decode/DecodeBadResult.jstg.json",
-            "decode/DecodeBadUnit.jstg.json",
-            "decode/DecodeBcoLarge.jstg.json",
-            "decode/DecodeClosure.jstg.json",
-            "decode/DecodeFields.jstg.json",
-            "decode/DecodeIsArgGen.jstg.json",
-            "decode/DecodeItblAddr.jstg.json",
-            "decode/DecodeItbls.jstg.json",
-            "decode/DecodeLarge.jstg.json",
-            "decode/DecodeRetFunLarge.jstg.json",
-            "decode/DecodeRetFunSmall.jstg.json",
-            "decode/DecodeSmall.jstg.json",
-            "decode/DecodeUnderflow.jstg.json",
-            "decode/DecodeWord.jstg.json",
-            "decode/DecodeWordLit0.jstg.json",
-            "failclosed/FMultiVoid.jstg.json",
-            "minmax/MmPositive.jstg.json",
-            "minmax/MmRefuseArity.jstg.json",
-            "minmax/MmRefuseArity3.jstg.json",
-            "minmax/MmRefuseLane.jstg.json",
-            "minmax/MmRefuseResult.jstg.json",
-            "addrpointer/APBadOffsetRep.jstg.json",
-            "addrpointer/APBadResultWord.jstg.json",
-            "addrpointer/APReadOk.jstg.json",
-            "offaddrpointer/OapPositive.jstg.json",
-            "offaddrpointer/OapRefuseArity.jstg.json",
-            "offaddrpointer/OapRefuseLane.jstg.json",
-            "offaddrpointer/OapRefuseResult.jstg.json",
-            "offaddrpointer/OapRefuseState.jstg.json",
-            "bytearraypointer/BapPositive.jstg.json",
-            "bytearraypointer/BapRefuseArity.jstg.json",
-            "bytearraypointer/BapRefuseLane.jstg.json",
-            "bytearraypointer/BapRefuseResult.jstg.json",
-            "bytearraypointer/BapRefuseState.jstg.json",
-            "ipe-foreign/IpeForeignArity.jstg.json",
-            "ipe-foreign/IpeForeignCapi.jstg.json",
-            "ipe-foreign/IpeForeignDynamic.jstg.json",
-            "ipe-foreign/IpeForeignLabel.jstg.json",
-            "ipe-foreign/IpeForeignLane.jstg.json",
-            "ipe-foreign/IpeForeignNonFunction.jstg.json",
-            "ipe-foreign/IpeForeignOk.jstg.json",
-            "ipe-foreign/IpeForeignResult.jstg.json",
-            "ipe-foreign/IpeForeignUnsafe.jstg.json",
-            "stableptrcell/SpcPositive.jstg.json",
-            "stableptrcell/SpcRefuseArity.jstg.json",
-            "stableptrcell/SpcRefuseLane.jstg.json",
-            "stableptrcell/SpcRefuseResult.jstg.json",
-            "stableptrcell/SpcRefuseState.jstg.json",
-            "thread/TPositive.jstg.json",
-            "thread/TRefuseArity.jstg.json",
-            "thread/TRefuseArity2.jstg.json",
-            "thread/TRefuseResult.jstg.json",
-            "thread/KillThreadPositive.jstg.json",
-            "thread/KillThreadNonTail.jstg.json",
-            "thread/KillThreadRefuseArity.jstg.json",
-            "thread/KillThreadRefuseResult.jstg.json",
-            "thread/LabelPositive.jstg.json",
-            "thread/LabelRefuseArity.jstg.json",
-            "thread/LabelRefuseArity2.jstg.json",
-            "thread/LabelRefuseResult.jstg.json",
-            "iconv/IconvCloseOk.jstg.json",
-            "iconv/IconvConvertOk.jstg.json",
-            "iconv/IconvConvertResult.jstg.json",
-            "iconv/IconvLocaleEncodingOk.jstg.json",
-            "iconv/IconvOpenArity.jstg.json",
-            "iconv/IconvOpenOk.jstg.json",
-            "spark-primop/SparkPositive.jstg.json",
-            "spark-primop/SparkRefuseArity.jstg.json",
-            "spark-primop/SparkRefuseResult.jstg.json",
-            "fork-two/ForkPositive.jstg.json",
-            "fork-two/ForkRefuseArity.jstg.json",
-            "fork-two/ForkRefuseResult.jstg.json",
-            "vecintdiv/IntDivBadArity.jstg.json",
-            "vecintdiv/IntDivBadArity3.jstg.json",
-            "vecintdiv/IntDivBadOperandRep.jstg.json",
-            "vecintdiv/IntDivBadResultRep.jstg.json",
-            "vecintdiv/IntDivElemMismatch.jstg.json",
-            "vecintdiv/IntDivInt16Ok.jstg.json",
-            "vecintdiv/IntDivInt32Ok.jstg.json",
-            "vecintdiv/IntDivInt64Ok.jstg.json",
-            "vecintdiv/IntDivInt8Ok.jstg.json",
-            "vecintdiv/IntDivLaneMismatch.jstg.json",
-            "vecintdiv/IntDivUnknownOp.jstg.json",
-            "vecintdiv/IntDivWord16Ok.jstg.json",
-            "vecintdiv/IntDivWord32Ok.jstg.json",
-            "vecintdiv/IntDivWord64Ok.jstg.json",
-            "vecintdiv/IntDivWord8Ok.jstg.json",
-            "posix-fd/FdBoundThreadsOk.jstg.json",
-            "posix-fd/FdBoundThreadsResult.jstg.json",
-            "posix-fd/FdCloseCapi.jstg.json",
-            "posix-fd/FdCloseOk.jstg.json",
-            "posix-fd/FdDup2Ok.jstg.json",
-            "posix-fd/FdDupOk.jstg.json",
-            "posix-fd/FdFtruncateOk.jstg.json",
-            "posix-fd/FdGetErrnoOk.jstg.json",
-            "posix-fd/FdIsattyOk.jstg.json",
-            "posix-fd/FdLseekOk.jstg.json",
-            "posix-fd/FdReadArity.jstg.json",
-            "posix-fd/FdReadSafeOk.jstg.json",
-            "posix-fd/FdReadUnsafeOk.jstg.json",
-            "posix-fd/FdReadySafeOk.jstg.json",
-            "posix-fd/FdReadyUnsafeOk.jstg.json",
-            "posix-fd/FdSeekCurOk.jstg.json",
-            "posix-fd/FdSeekEndOk.jstg.json",
-            "posix-fd/FdSeekSetOk.jstg.json",
-            "posix-fd/FdStrerrorOk.jstg.json",
-            "posix-fd/FdUnlockOk.jstg.json",
-            "posix-fd/FdUnlockResult.jstg.json",
-            "posix-fd/FdWriteSafeOk.jstg.json",
-            "posix-fd/FdWriteUnsafeOk.jstg.json",
-            "posix-term/TermBogusLabel.jstg.json",
-            "posix-term/TermFstatArity.jstg.json",
-            "posix-term/TermFstatOk.jstg.json",
-            "posix-term/TermFstatResult.jstg.json",
-            "posix-term/TermLflagCapi.jstg.json",
-            "posix-term/TermLflagOk.jstg.json",
-            "posix-term/TermLflagSafe.jstg.json",
-            "posix-term/TermPokeLflagOk.jstg.json",
-            "posix-term/TermPtrCCOk.jstg.json",
-            "posix-term/TermSIsregShape.jstg.json",
-            "posix-term/TermSigBlockShape.jstg.json",
-            "posix-term/TermSigaddsetDynamic.jstg.json",
-            "posix-term/TermSigaddsetOk.jstg.json",
-            "posix-term/TermSigemptysetOk.jstg.json",
-            "posix-term/TermSigprocmaskNullOk.jstg.json",
-            "posix-term/TermSigprocmaskOk.jstg.json",
-            "posix-term/TermSigprocmaskSafe.jstg.json",
-            "posix-term/TermSigttouShape.jstg.json",
-            "posix-term/TermSizeofStatShape.jstg.json",
-            "posix-term/TermSizeofTermiosShape.jstg.json",
-            "posix-term/TermStModeOk.jstg.json",
-            "posix-term/TermStModeRep.jstg.json",
-            "posix-term/TermStSizeOk.jstg.json",
-            "posix-term/TermTcgetattrCcall.jstg.json",
-            "posix-term/TermTcgetattrOk.jstg.json",
-            "vec-bytearray/VbaPositive.jstg.json",
-            "vec-bytearray/VbaRefuseArity.jstg.json",
-            "vec-bytearray/VbaRefuseCount.jstg.json",
-            "vec-bytearray/VbaRefuseElement.jstg.json",
-            "vec-bytearray/VbaRefuseRep.jstg.json",
-            "vec-bytearray/VbaRefuseResult.jstg.json",
-            "vec-bytearray/VbaRefuseState.jstg.json",
-            "vec-bytearray/VbaRefuseWidth.jstg.json",
-            # SAFE write20 arity refusal (Goal0028 b3a9b42a, Root-reviewed
-            # no-defect; executed green in FFIAdmissionCheck fdWriteUnsafe).
-            "posix-fd/FdWriteArity.jstg.json",
-            # Event/timer store + hs_free rows (Goal0028 8caec067/75f97575;
-            # admitted/emitted/linked green in FFIAdmissionCheck store rows).
-            "stable/StableFreeOk.jstg.json",
-            "store/StoreEventOk.jstg.json",
-            "store/StoreTimerOk.jstg.json",
-            # Termios field/const/size rows (Goal0028 b4ef3517/d96b18e8/
-            # 62b7c021; admitted/emitted/linked green in termios rows).
-            "term/TermLflagOk.jstg.json",
-            "term/TermPokeLflagOk.jstg.json",
-            "term/TermCcAddrOk.jstg.json",
-            "term/TermIcanonOk.jstg.json",
-            "term/TermEchoOk.jstg.json",
-            "term/TermVminOk.jstg.json",
-            "term/TermVtimeOk.jstg.json",
-            "term/TermTcsanowOk.jstg.json",
-            "term/TermSizeofTermiosOk.jstg.json",
-            "term/TermSizeofStatOk.jstg.json",
-            "term/TermSizeofSigsetOk.jstg.json",
-            "term/TermBufsizOk.jstg.json",
-            # FMA/minmax emitter corpus (Goal0028 W2 intake 6ca398b5;
-            # 6894 emit + 9321 refusal checks green in EmitCheck).
-            "vecfmaminmax/VfmmPositive.jstg.json",
-            "vecfmaminmax/VfmmRefuseArity.jstg.json",
-            "vecfmaminmax/VfmmRefuseElement.jstg.json",
-            "vecfmaminmax/VfmmRefuseRep.jstg.json",
-            "vecfmaminmax/VfmmRefuseResult.jstg.json",
-            "vecfmaminmax/VfmmRefuseResultCount.jstg.json",
-            "vecfmaminmax/VfmmRefuseSurplus.jstg.json",
-            "vecfmaminmax/VfmmRefuseWidth.jstg.json"})
+            "store/StoreSignalOk.jstg.json"})
         old_live = {n: v for n, v in self.live_fixtures.items()
                     if n in self.golden["fixtures"]}
         check_compiles(self.golden["fixtures"], old_live)
+
+    def test_raw_sink_opt_in_smoke(self) -> None:
+        """Bounded OPT-IN raw-manifest sink: OFF by default, ON writes raw bytes.
+
+        Default OFF: without S2B_RAW_SINK_DIR, compile prints ENTRY/sha only
+        and writes nothing. When ON, each ENTRY's raw bytes land in the
+        out-dir (sha256 of file == ENTRY sha) and caps fail loud.
+        """
+        import hashlib
+        tiny = Path(tempfile.mkdtemp(prefix="specgen-s2b-sink-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, tiny, True)
+        # Two stable fixtures (each compiles to class + link.json in both
+        # the base and new goldens, so the smoke holds across the repair).
+        for name in ("empty-alts/EABare.jstg.json",
+                     "empty-alts/EACase.jstg.json"):
+            shutil.copyfile(FIXTURES / name, tiny / Path(name).name)
+        # OFF by default: no env var -> no files written, output parses.
+        out_off = run_probe(self.classes, "compile", str(tiny))
+        parsed_off = parse_compiles(out_off)
+        self.assertEqual(len(parsed_off), 2)
+        total_entries = sum(len(v["entries"]) for v in parsed_off.values()
+                            if "entries" in v)
+        self.assertGreaterEqual(total_entries, 2)
+        # ON: raw bytes written, shas match ENTRY shas, output identical.
+        sink = Path(tempfile.mkdtemp(prefix="specgen-s2b-sinkout-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, sink, True)
+        with unittest.mock.patch.dict(os.environ,
+                                      {RAW_SINK_DIR_ENV: str(sink)},
+                                      clear=False):
+            out_on = run_probe(self.classes, "compile", str(tiny))
+        parsed_on = parse_compiles(out_on)
+        self.assertEqual(parsed_on, parsed_off)
+        files = sorted(p for p in sink.iterdir() if p.is_file())
+        self.assertEqual(len(files), total_entries)
+        want_shas: set[str] = set()
+        for v in parsed_on.values():
+            if "entries" in v:
+                want_shas.update(v["entries"].values())
+        for f in files:
+            self.assertIn(hashlib.sha256(f.read_bytes()).hexdigest(),
+                          want_shas)
+        # Cap exceeded fails loud (probe aborts, non-zero exit).
+        sink2 = Path(tempfile.mkdtemp(prefix="specgen-s2b-sinkcap-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, sink2, True)
+        with unittest.mock.patch.dict(
+                os.environ,
+                {RAW_SINK_DIR_ENV: str(sink2),
+                 RAW_SINK_MAX_FILES_ENV: "1"},
+                clear=False):
+            with self.assertRaises(AssertionError):
+                run_probe(self.classes, "compile", str(tiny))
 
     def test_generated_corpus_compiles_match_golden(self) -> None:
         check_compiles(self.golden["generated"], self.live_generated)
