@@ -80,7 +80,8 @@ exit 0, 98.29s, binding `f2e83e844664f2459`
 (`out/partial-tail-throw-qual-20261016/`). Re-qualified after the
 nullary compiler change (exec48066, install 04b4a06c-nullary rts
 d2208cf4/compiler 9bab343a): JVM O1/O0 PASS same 13B/empty/0, 71.34s,
-+ unchanged native2 => 4/4 (binding follows; staged on arrival). No
++ unchanged native2 => 4/4 (binding `dc3baad447ea3ecb`,
+`out/partial-tail-throw-nullary-requal-20261016/`). No
 reruns on unchanged relevant inputs. Missing selectors produce
 explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
 acceptance case.
