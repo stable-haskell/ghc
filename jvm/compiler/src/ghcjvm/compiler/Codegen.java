@@ -3338,9 +3338,7 @@ final class Codegen {
    * of the expression.
    */
   private Set<Ident> freeExpr(Expr e, Method m, Set<String> innerJoins) throws Failure {
-    Set<Ident> out = new LinkedHashSet<>();
-    freeInto(e, m, innerJoins, new LinkedHashSet<>(), out);
-    return out;
+    return FreeExpr.collect(e, innerJoins, m.joins, m.fns);
   }
 
   private void freeInto(Expr e, Method m, Set<String> innerJoins, Set<String> bound, Set<Ident> out) throws Failure {

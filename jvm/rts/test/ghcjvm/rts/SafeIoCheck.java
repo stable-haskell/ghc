@@ -973,6 +973,85 @@ public final class SafeIoCheck {
     }
   }
 
+  /**
+   * Snapshot park classifier: a fiber linked on the admitted lane with its
+   * exact token is ALWAYS_LIVE; the same linked shape observed through a
+   * forged sibling lane fails the snapshot (lane identity is validated,
+   * not merely the fiber/token pair). Synthetic linkage only, mirroring
+   * the strerror snapshot pattern; requests are unlinked in {@code finally}
+   * so the shared lane is undisturbed, and {@code death()} still runs last.
+   */
+  private static void snapshotParks() {
+    snapshotLinked(SafeIoOps.LANE, "snap.safeio-live", true);
+    snapshotLinked(new SafeIoOps.SafeIoLane(), "snap.safeio-forged-lane", false);
+  }
+
+  private static void snapshotLinked(SafeIoOps.SafeIoLane lane, String name, boolean expectLive) {
+    Scheduler s = new Scheduler(1);
+    NativeSegment seg = new NativeSegment(64);
+    NativeOpLease lease = null;
+    SafeIoOps.Request req = null;
+    try {
+      Fiber f = s.newFiber(0);
+      f.next = ContinueResume.frame();
+      Addr buf = seg.addr(0);
+      lease = NativeOpLease.acquire(5L, buf, 16L);
+      WaitEdge edge = new WaitEdge(WaitEdge.Kind.FD_READ,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER, lane, f,
+          SafeIoOps.LANE.nextEdge.getAndIncrement());
+      req = new SafeIoOps.Request(
+          BoundTask.OwnerKind.POOL, f, edge, 5, buf, 16L, false, lease);
+      synchronized (RtsLock.LOCK) {
+        SafeIoOps.LANE.linking = req;
+        try {
+          SafeIoOps.LANE.link(f, edge);
+        } finally {
+          SafeIoOps.LANE.linking = null;
+        }
+        f.blockedOn = lane;
+        f.waitToken = edge;
+        f.state = FiberState.BLOCKED;
+      }
+      RootSnapshot.ParkClass park = null;
+      String detail = "";
+      try {
+        park = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        detail = String.valueOf(e.getMessage());
+      }
+      if (expectLive) {
+        check(name, park == RootSnapshot.ParkClass.ALWAYS_LIVE, detail);
+      } else {
+        check(name + "-refuses",
+            park == null && detail.contains("without an active request"), detail);
+      }
+    } finally {
+      if (req != null) {
+        synchronized (RtsLock.LOCK) {
+          SafeIoOps.LANE.requests.remove(req);
+        }
+      }
+      if (lease != null) {
+        lease.release();
+      }
+      seg.close();
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // Never bound.
+      }
+    }
+  }
+
+  private static RootSnapshot.ParkClass parkOf(RootSnapshot snap, Fiber f) {
+    for (RootSnapshot.FiberRoots roots : snap.fibers()) {
+      if (roots.fiberId == f.id) {
+        return roots.park;
+      }
+    }
+    throw new AssertionError("fiber " + f.id + " missing from snapshot");
+  }
+
   public static void main(String[] args) throws Throwable {
     bindTestCalls();
     PosixFdOps.selectNativeProfile();
@@ -988,6 +1067,7 @@ public final class SafeIoCheck {
     roundTrip();
     capacity();
     starvation();
+    snapshotParks();
     death();
     if (failed != 0) {
       System.out.println("safeio-checks FAILED " + failed + "/" + total);

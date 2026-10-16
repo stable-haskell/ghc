@@ -25,11 +25,11 @@ import java.util.jar.JarFile;
  * expectQuotRem} over {@code inputRows}, produced by the committed {@code
  * VecIntDivDriver}).
  *
- * <p>Status: STAGED blocked-on-producer-adoption. The dense vector probes
- * under test use the quot/rem primops the pinned aarch64 native backend
- * rejects, and no dense TSV is captured yet; this consumer is authored for
- * review and for capture (integrator-scoped) once that producer lands. Do
- * not claim it runnable.
+ * <p>Status: runnable against the retained dense bindings (DenseSelect-O0
+ * 485378B + DenseSelect-O1 461065B + Dense.tsv 64379B, 1680 rows). O0
+ * (with Vector-O0 83545B) and O1 (with Vector-O1 83970B) both PASS
+ * (rowsets=96 selectors=3360 rows=1680). The earlier STAGED
+ * blocked-on-producer-adoption note predated those captures.
  *
  * <p>Entry ABI (mirrors {@code VecIntDivDenseSelect}; the argument is masked
  * to 31 bits, then {@code lane = n mod 64}, {@code op = (n div 64) mod 2}

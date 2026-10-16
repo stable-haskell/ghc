@@ -4830,3 +4830,60 @@ intake (bisect verified; catchgeom exonerated) and on the catchgeom
 author's unmodified baseline (status9/effect0). Reproducer + 64-slot
 acceptance preserved; dedicated fix dispatch next (ApStack/void-frame
 replay, no cap increase, no oracle edits).
+REFILL 2026-10-15T23:40Z (5 children + SELF = 6 TOTAL, cap reached; no
+push): s1vtfix live (ApStack/ApplyFrame/Thunk/ThunkUpdate/AsyncUnwind
+loaned). NEW: (A) freeexpr (NEW FreeExpr.collect + FreeExprCheck ONLY
+per /tmp/ROOT-MUSE-FREEEXPR-EXACT contract; SELF owns freeExpr
+adapter; AFTER-profile at fixed 1g when ready, no before-rerun, no
+raise); (B) fpexec HOLDS the one heavy lease (same FP lineage;
+8064 consumer + 601 path; existing Primops 3086 map, no O0 full
+runs); (C) intdivsel (VecIntDivSelect vs retained 6720 selectors,
+then native differential; heavy queued behind B); (D) heapclosure
+(NEW HeapClosureOps/Family + checks + scalar fixture; ordinary
+DataCons 1+max(1,packed), NO trailer, nullary 2, W8/A/W8 4,
+stg_NO_FINALIZER pinned 1; partial only). ADOPTED (D seam, all
+corrections): Info 4-arg constructor + exact manifest tags +
+hasSemantic/fieldSemanticRep/fieldIsClosure
+(lifted/unlifted/boxed; addr/numeric false; legacy incl. empty
+unavailable); Linker retains exact strings; WeakTrace comment only,
+carriers incl. Addr edge stay traced. HEAD names 1128 vs working
+1467/1491 +339 kept distinct from qualification; two repair commits
+added 0 names. SELF: runMainIO/Hello continues (signal row landed;
+boundSAFE adapters next).
+ROSTER2 2026-10-15T23:55Z (2 live + SELF + 3 refills = 6 TOTAL; no
+push). TERMINAL-INTAKEN: s1vtfix (ApStack marker fix 7e5c8ee6 +
+check e192e166, reviewed clean; ThrowTo 83 + bound 24 green),
+freeexpr (helper d21516ef + check; 61/4500; adapter installed),
+intdivsel (select consumer green, zero repairs), + batch1/2.
+AWAITING-AFTER (not counted active): freeexpr AFTER-profile at
+fixed 1g (retained before-profile stands; no rerun; needs FP
+heavy release + exact built jar). ACTUAL IMPL (live): fpexec
+(holds heavy; 23:54 real failure = constpool 65926>65535 on 16MB
+doc; slicing directive sent, oracle rows unchanged), heapclosure
+(seam consumed). NATIVE-LEASE-WAIT: intdivsel differential (JVM
+green; behind FP). REFILLS (new): s1vtprobe (SAME S1VT lineage;
+narrow marker boundary probes RootSnapshot/clone/bitmap/second
+async + StackClone probe4 fixture/source investigation; NEW
+files only, assertions preserved), intdivdense (SAME INT
+lineage;DenseSelect O0/O1 + Dense.tsv bindings verified
+present, STAGED comment stale), strucths (structcomp lineage;
+VecStructHaskell + bridge repair/qual vs retained jstg, native
+capture queued behind FP). KNOWN PRE-EXISTING (bound, not
+re-bisected): StackClone probe4 (continuation-capture scope,
+disjoint from ApStack fix), AR-6 names drift, U-APSTACK
+WeakTrace refusal (project backlog). SELF: SafeIo + BOUND park
+classifier arms landed (SafeIo 136, Bound 327); Info seam +
+pins green; Hello boundSAFE wiring continues.
+ROSTER3 2026-10-16T00:06Z (3 live + SELF + 1 correction = 5 TOTAL,
+one slot headroom; no push). TERMINAL: intdivdense (zero-repair
+green, bindings verified). LIVE IMPL: fpexec (heavy; slicing),
+s1vtprobe, strucths. CORRECTION (new):
+heapclosurefix (SAME author; 3 review findings: remove Ops75-79
+name exception — legacy intrinsic REFUSES, same-name explicit
+ordinary nullary 2; fixture actual post-force closureSize#
+Triple 4/HCNothing 2/HCPair 3, drop UnboxedTypes, uncooked
+natives; preserve projections; compile queued behind FP heavy;
+no qual claims until real run). AWAITING: freeexpr AFTER
+(fixed 1g, needs FP release + exact jar), intdivsel differential
+(behind FP). SELF: BOUND ownership guard + negatives (fixing
+test typos); Hello classifier done.

@@ -794,6 +794,73 @@ public final class RootSnapshot {
         }
         return ParkClass.ALWAYS_LIVE;
       }
+      if (f.blockedOn instanceof SafeIoOps.SafeIoLane) {
+        // SAFE fd ingress: the caller's continuation stays a semantic
+        // root while pool work is queued or in flight. Typed
+        // verification mirrors the strerror/fdwait arms: exact
+        // lane/fiber/direction/token plus a live linked request; the
+        // continuation is ALWAYS_LIVE, with no blanket bound-root
+        // shortcut. Anything else fails loudly.
+        if ((tokenKind != WaitEdge.Kind.FD_READ && tokenKind != WaitEdge.Kind.FD_WRITE)
+            || !(f.waitToken instanceof WaitEdge e)
+            || e.waiter != f
+            || e.resource != f.blockedOn) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " unpaired safeio park (blockedOn/waitToken disagree)");
+        }
+        SafeIoOps.SafeIoLane lane = (SafeIoOps.SafeIoLane) f.blockedOn;
+        boolean active;
+        synchronized (RtsLock.LOCK) {
+          active = SafeIoOps.hasRequest(lane, f, e);
+        }
+        if (!active) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " safeio park without an active request");
+        }
+        return ParkClass.ALWAYS_LIVE;
+      }
+      if (f.blockedOn instanceof BoundTask.BoundTaskLane) {
+        // BOUND-task ingress: the caller's continuation stays a semantic
+        // root while its request occupies the task slot. Typed
+        // verification mirrors the pool arms: the SAFE-family token must
+        // be this fiber's edge on this lane with the installed slot
+        // naming the same fiber and token. Slot presence (cleared only
+        // at owner wake-apply) is the liveness fact: settled-ness and
+        // lease liveness are never consulted here. Anything else fails
+        // loudly before the generic FD rejection below.
+        if ((tokenKind != WaitEdge.Kind.FD_READ
+                && tokenKind != WaitEdge.Kind.FD_WRITE
+                && tokenKind != WaitEdge.Kind.SAFE_STRERROR)
+            || !(f.waitToken instanceof WaitEdge e)
+            || e.waiter != f
+            || e.resource != f.blockedOn) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " unpaired bound park (blockedOn/waitToken disagree)");
+        }
+        BoundTask.BoundTaskLane lane = (BoundTask.BoundTaskLane) f.blockedOn;
+        boolean active;
+        synchronized (RtsLock.LOCK) {
+          BoundTask.Slot slot = lane.task().slot();
+          // installSlot/link validate phase/occupancy and slot/token/fiber
+          // correspondence, but NOT ownership or the task's attached fiber:
+          // a POOL-owned or foreign-fiber slot can install and link. The
+          // classifier requires both so only this task's own BOUND request
+          // roots the fiber. Phase, generation, settled-ness, and lease
+          // liveness are deliberately NOT consulted (postACK/settled/
+          // lease-released-but-installed requests stay live until the
+          // owner applies the wake and clears the slot).
+          active = slot != null
+              && slot.token() == e
+              && slot.fiber() == f
+              && slot.owner() == BoundTask.OwnerKind.BOUND
+              && lane.task().boundFiber() == f;
+        }
+        if (!active) {
+          throw new SnapshotFailedException(
+              "fiber " + f.id + " bound park without an installed request");
+        }
+        return ParkClass.ALWAYS_LIVE;
+      }
       if (tokenKind == WaitEdge.Kind.TIMER
           || tokenKind == WaitEdge.Kind.NIO
           || tokenKind == WaitEdge.Kind.FD_READ

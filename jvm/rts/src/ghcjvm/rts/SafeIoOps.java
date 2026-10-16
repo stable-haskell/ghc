@@ -346,8 +346,18 @@ public final class SafeIoOps {
     }
   }
 
-  /** True while the lane links exactly this request (caller holds RtsLock). */
-  private static boolean hasRequest(Fiber f, WaitEdge e) {
+  /**
+   * True while exactly this lane links exactly this request (caller holds
+   * RtsLock). The lane must be the admitted singleton: a forged sibling
+   * lane never consults this registry. Typed active-request check for the
+   * snapshot park classifier: a linked request (parked or
+   * completion-in-flight until owner wake-apply) keeps the fiber's
+   * continuation a semantic root.
+   */
+  static boolean hasRequest(SafeIoLane lane, Fiber f, WaitEdge e) {
+    if (lane != LANE) {
+      return false;
+    }
     for (Request r : LANE.requests) {
       if (r.fiber == f && r.edge == e) {
         return true;
@@ -517,7 +527,7 @@ public final class SafeIoOps {
             // Service dead, conclusively not-started: leave for death to
             // fail. Detached entries are invisible to death's lane scan, so
             // release the lease here to avoid a wedge (no post: dying).
-            if (!hasRequest(r.fiber, r.edge)) {
+            if (!hasRequest(LANE, r.fiber, r.edge)) {
               releaseDetached = true;
             }
           } else {
@@ -597,7 +607,7 @@ public final class SafeIoOps {
   static void complete(Request r, long rc, int errno, String failure) {
     boolean post = false;
     synchronized (RtsLock.LOCK) {
-      if (hasRequest(r.fiber, r.edge) && r.trySettle()) {
+      if (hasRequest(LANE, r.fiber, r.edge) && r.trySettle()) {
         r.result = rc;
         r.errno = errno;
         r.failure = failure;

@@ -266,19 +266,24 @@ public final class Linker {
         }
         if (prior == null) {
           byte[] rb = new byte[reps.size()];
+          String[] sem = new String[reps.size()];
           for (int i = 0; i < rb.length; i++) {
-            rb[i] = repCode(Json.str(reps.get(i), "rep"));
+            String rep = Json.str(reps.get(i), "rep");
+            rb[i] = repCode(rep);
+            sem[i] = rep;
           }
-          constructors.put(k, Info.constructor(pretty(cm.get("id")), tag, rb));
+          // Retain the EXACT manifest strings as additive semantic tags
+          // (lane bytes unchanged); link-time descriptors thus carry
+          // closure-vs-payload meaning for size accounting.
+          constructors.put(k, Info.constructor(pretty(cm.get("id")), tag, rb, sem));
           constructorReps.put(k, reps);
         }
       }
     }
   }
 
-  /** Link the program whose entry is {@code module.name} and return the entry Info. */
-  public Info link(String module, String name, int arity, List<String> argReps, List<String> resultReps)
-      throws Refused, Loader.Rejected, Json.Refused {
+  /** Find the exported binding {@code module.name} (no ord), or null when absent. */
+  private Binding findEntry(String module, String name) throws Refused, Json.Refused {
     Binding entry = null;
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
@@ -294,11 +299,22 @@ public final class Linker {
         entry = e.getValue();
       }
     }
-    if (entry == null) {
-      throw new Refused("no exported binding " + module + "." + name);
+    return entry;
+  }
+
+  /** True when the jar metadata exports binding {@code module.name} (no ord). */
+  public boolean hasBinding(String module, String name) throws Json.Refused {
+    try {
+      return findEntry(module, name) != null;
+    } catch (Refused ambiguous) {
+      return true;
     }
-    String entryKey = key(entry.entry().get("id"));
-    reach(entryKey);
+  }
+
+  /** Check a resolved entry's function kind and call shape. */
+  private void checkEntryShape(
+      Binding entry, String module, String name, int arity,
+      List<String> argReps, List<String> resultReps) throws Refused, Json.Refused {
     Map<String, Object> e = entry.entry();
     if (!"function".equals(e.get("kind"))) {
       throw new Refused("entry " + module + "." + name + " is not a function");
@@ -311,11 +327,71 @@ public final class Linker {
       throw new Refused("entry " + module + "." + name + " must return " + resultReps + ", it returns "
           + (result == null ? "an unrecorded representation" : result));
     }
+  }
+
+  /** Link the program whose entry is {@code module.name} and return the entry Info. */
+  public Info link(String module, String name, int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding entry = findEntry(module, name);
+    if (entry == null) {
+      throw new Refused("no exported binding " + module + "." + name);
+    }
+    String entryKey = key(entry.entry().get("id"));
+    reach(entryKey);
+    checkEntryShape(entry, module, name, arity, argReps, resultReps);
+    Map<String, Object> e = entry.entry();
     plan(module);
     Code entryCode = instance(module);
     fillCafs();
     checkFormalArity();
     return entryCode.info(Json.num(e.get("label"), "label"));
+  }
+
+  /**
+   * Link the program whose entry is {@code module.name} plus an optional
+   * second root, with UNION reachability in a single plan/instantiate/fill
+   * pass, and return both Infos (the second is null when its binding is
+   * absent from the jar metadata). One program, one session, shared CAFs:
+   * the two roots must never be linked by separate {@link #link} calls
+   * (re-instantiation trips double-build guards and drops newly reachable
+   * state). A present-but-broken second root (wrong shape, refused
+   * dependencies) refuses the launch like the main entry does; only true
+   * metadata absence skips.
+   */
+  public Info[] linkUnion(
+      String module, String name, int arity, List<String> argReps, List<String> resultReps,
+      String module2, String name2, int arity2, List<String> argReps2, List<String> resultReps2)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding entry = findEntry(module, name);
+    if (entry == null) {
+      throw new Refused("no exported binding " + module + "." + name);
+    }
+    Binding second = findEntry(module2, name2);
+    String entryKey = key(entry.entry().get("id"));
+    reach(entryKey);
+    checkEntryShape(entry, module, name, arity, argReps, resultReps);
+    if (second != null) {
+      checkEntryShape(second, module2, name2, arity2, argReps2, resultReps2);
+      reach(key(second.entry().get("id")));
+    }
+    Map<String, Object> e = entry.entry();
+    if (second != null) {
+      planStarts(java.util.List.of(module, second.module()));
+    } else {
+      plan(module);
+    }
+    Code entryCode = instance(module);
+    fillCafs();
+    checkFormalArity();
+    Info first = entryCode.info(Json.num(e.get("label"), "label"));
+    if (second == null) {
+      return new Info[] {first, null};
+    }
+    Code code2 = instances.get(second.module());
+    if (code2 == null) {
+      throw new Refused("entry " + module2 + "." + name2 + " module not instantiated");
+    }
+    return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
   }
 
   /**
@@ -406,6 +482,19 @@ public final class Linker {
     if (plans.containsKey(start)) {
       return;
     }
+    planStarts(java.util.List.of(start));
+  }
+
+  /**
+   * Tarjan plan over several entry modules with shared index/lowlink
+   * state. Each unvisited start is pushed and its DFS is exhausted
+   * before the next start begins (sequential per-root runs sharing
+   * state): no unprocessed unrelated root ever sits on the SCC stack,
+   * so a one-way cross-unit edge can never merge two units into a
+   * false cycle. Single start behaves exactly like the former {@link
+   * #plan}.
+   */
+  private void planStarts(java.util.List<String> starts) throws Refused, Loader.Rejected, Json.Refused {
     Map<String, Integer> index = new HashMap<>();
     Map<String, Integer> low = new HashMap<>();
     Map<String, Plan> checked = new HashMap<>();
@@ -413,23 +502,28 @@ public final class Linker {
     Set<String> onStack = new HashSet<>();
     int[] nextIndex = {0};
     Deque<ModuleFrame> stack = new ArrayDeque<>();
-    stack.push(visit(start, checked, index, low, sccStack, onStack, nextIndex));
-    while (!stack.isEmpty()) {
-      ModuleFrame frame = stack.peek();
-      if (frame.next < frame.successors.size()) {
-        String dep = frame.successors.get(frame.next++);
-        if (!index.containsKey(dep)) {
-          stack.push(visit(dep, checked, index, low, sccStack, onStack, nextIndex));
-        } else if (onStack.contains(dep)) {
-          low.put(frame.module, Math.min(low.get(frame.module), index.get(dep)));
-        }
-      } else {
-        stack.pop();
-        if (low.get(frame.module).equals(index.get(frame.module))) {
-          completeScc(frame.module, checked, sccStack, onStack);
-        } else if (!stack.isEmpty()) {
-          ModuleFrame parent = stack.peek();
-          low.put(parent.module, Math.min(low.get(parent.module), low.get(frame.module)));
+    for (String start : starts) {
+      if (index.containsKey(start)) {
+        continue;
+      }
+      stack.push(visit(start, checked, index, low, sccStack, onStack, nextIndex));
+      while (!stack.isEmpty()) {
+        ModuleFrame frame = stack.peek();
+        if (frame.next < frame.successors.size()) {
+          String dep = frame.successors.get(frame.next++);
+          if (!index.containsKey(dep)) {
+            stack.push(visit(dep, checked, index, low, sccStack, onStack, nextIndex));
+          } else if (onStack.contains(dep)) {
+            low.put(frame.module, Math.min(low.get(frame.module), index.get(dep)));
+          }
+        } else {
+          stack.pop();
+          if (low.get(frame.module).equals(index.get(frame.module))) {
+            completeScc(frame.module, checked, sccStack, onStack);
+          } else if (!stack.isEmpty()) {
+            ModuleFrame parent = stack.peek();
+            low.put(parent.module, Math.min(low.get(parent.module), low.get(frame.module)));
+          }
         }
       }
     }

@@ -276,20 +276,68 @@ public final class WeakTrace {
     public final int deaths;
     /** Immutable claimed deaths (empty when aborted). */
     public final List<Death> deathRecords;
+    /**
+     * M1 staged census evidence: the EXACT source snapshot this pass ran
+     * over, or {@code null} when aborted. The snapshot's existing {@code
+     * fiberOwners()} identity ordering parallels {@link #censusRetained}.
+     * Package-private and immutable: the snapshot is frozen and the flags
+     * below never escape except as a copy.
+     */
+    private final RootSnapshot censusSnapshot;
+    /**
+     * M1 staged census evidence: the final per-fiber semantic-retention
+     * flags, parallel to the source snapshot's fibers, or {@code null}
+     * when aborted. OWNERSHIP TRANSFER: the constructor takes the
+     * drive-owned array as-is (no clone, no budget charge); the caller
+     * surrenders all writes through its old alias after the handoff. The
+     * array never escapes: this field is private-final and the only
+     * accessor ({@link #censusRetainedCopy}) returns a defensive copy.
+     */
+    private final boolean[] censusRetained;
 
+    /**
+     * @param censusSnapshot the exact source snapshot this pass ran over,
+     *     or {@code null} when aborted (the snapshot is frozen upstream).
+     * @param censusRetained the drive-owned final retention bitmap,
+     *     ownership-transferred (stored as-is: no clone, so the caller
+     *     must never write through its old alias afterwards), or {@code
+     *     null} when aborted. The reference is kept in a private-final
+     *     field and never escapes except through the defensive-copy
+     *     accessor {@link #censusRetainedCopy}.
+     */
     PassResult(
         boolean aborted,
         String abortReason,
         int rounds,
         int markedCount,
         int deaths,
-        List<Death> deathRecords) {
+        List<Death> deathRecords,
+        RootSnapshot censusSnapshot,
+        boolean[] censusRetained) {
       this.aborted = aborted;
       this.abortReason = abortReason;
       this.rounds = rounds;
       this.markedCount = markedCount;
       this.deaths = deaths;
       this.deathRecords = deathRecords == null ? List.of() : List.copyOf(deathRecords);
+      this.censusSnapshot = censusSnapshot;
+      this.censusRetained = censusRetained;
+    }
+
+    /**
+     * The exact source snapshot this pass ran over, or {@code null} when
+     * aborted. Package-private M1 census evidence.
+     */
+    RootSnapshot censusSnapshot() {
+      return censusSnapshot;
+    }
+
+    /**
+     * Defensive copy of the final per-fiber retention flags, or {@code null}
+     * when aborted. Package-private M1 census evidence.
+     */
+    boolean[] censusRetainedCopy() {
+      return censusRetained == null ? null : censusRetained.clone();
     }
   }
 
@@ -499,6 +547,19 @@ public final class WeakTrace {
       // M3: pre-sized outputs (publishing grows nothing) plus the atomic
       // pre-staged claim (every allocation before the winning CAS, so
       // allocation failure leaves LIVE and never orphans claimed work).
+      // M1 census staging: transfer ownership of the final retention
+      // bitmap into the PassResult (no clone, no scan, no charge), so the
+      // pre-commit reservation below sees the exact pre-M1 ledger. Sound:
+      // the array is allocated wholly inside drive, shared only with the
+      // private per-pass TraceCtx, and never written after the
+      // fixed-point/selection phases complete above (the only write site
+      // is setRetained, reached solely from the root trace and the
+      // fixed-point loop; selection only reads via isKeyLive). Nothing
+      // below (commit reservation, claim, sweep, C finalizers, registry
+      // release) writes through the old alias. OBLIGATION on future
+      // edits: no write to fiberRetained/ctx.fiberRetained may be added
+      // after this handoff.
+      boolean[] censusRetained = fiberRetained;
       // R4-commit: reserve ALL claim cost plus the wall deadline before the
       // FIRST CAS; after this checkpoint the commit loop performs no
       // structured budget-abort.
@@ -523,7 +584,7 @@ public final class WeakTrace {
       int liveSize = Weak.snapshotRegistry().size();
       Weak.notePass(false, liveSize);
       return new PassResult(
-          false, null, rounds, marked.size(), claimed.size(), records);
+          false, null, rounds, marked.size(), claimed.size(), records, snap, censusRetained);
     } catch (UnsupportedRootException e) {
       return abort(weaks, e.getMessage());
     }
@@ -531,7 +592,7 @@ public final class WeakTrace {
 
   private static PassResult abort(List<Weak> weaks, String reason) {
     Weak.notePass(true, weaks.size());
-    return new PassResult(true, reason, 0, 0, 0, List.of());
+    return new PassResult(true, reason, 0, 0, 0, List.of(), null, null);
   }
 
   /**
@@ -1222,6 +1283,12 @@ public final class WeakTrace {
    * vector decides how many reference slots exist. A descriptor that
    * disagrees with storage aborts rather than reading out of bounds. A null
    * in a required reference slot aborts explicitly (M3).
+   *
+   * <p>Metadata leaves: additive {@code Info} semantic tags (when present)
+   * are size-accounting metadata only and are NEVER consulted here. In
+   * particular the carrier refs below are never filtered with {@code
+   * fieldIsClosure}: every non-word lane stays a lifetime edge (an {@code
+   * Addr} payload keeps its edge even though it is not a closure).
    */
   private static void pushConN(
       Con.ConN c, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {

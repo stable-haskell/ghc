@@ -42,11 +42,20 @@ public final class ApStack {
    * Total word slots needed to restore every captured frame (R3F-7: the
    * whole chunk is reserved before the blackholing claim, GHC
    * {@code Apply.cmm:683}).
+   *
+   * <p>S1-VT: the trailing resume snap replays through a two-slot marker
+   * (see {@link Enter#run}) instead of round-tripping its 64 words + 65
+   * refs through the slot-counted stack, which no 64-slot fiber could
+   * hold. The capture format is unchanged (the snap still holds the full
+   * register image on the heap); only the replay mechanism changed. Every
+   * other frame is counted exactly as pushed (R3FU-2).
    */
   int wordsToRestore() {
     int total = 0;
     for (FrameSnap snap : frames) {
-      total += snap.words.length;
+      if (snap.info != AsyncResume.frame()) {
+        total += snap.words.length;
+      }
     }
     return total;
   }
@@ -54,11 +63,18 @@ public final class ApStack {
   /**
    * Total reference slots needed to restore every captured frame, including
    * one Info slot per frame (R3F-7).
+   *
+   * <p>S1-VT: the trailing resume snap replays as a two-slot marker (the
+   * receiver plus its Info), so it contributes exactly 2 here.
    */
   int refsToRestore() {
     int total = 0;
     for (FrameSnap snap : frames) {
-      total += snap.refs.length + 1;
+      if (snap.info == AsyncResume.frame()) {
+        total += 2;
+      } else {
+        total += snap.refs.length + 1;
+      }
     }
     return total;
   }
@@ -76,6 +92,53 @@ public final class ApStack {
     }
   }
 
+  /**
+   * S1-VT: the two-slot frame a replayed resume snap leaves behind. The
+   * register image travels directly into the banks (see {@link Enter});
+   * this frame carries only the receiver under its Info so the restore
+   * still returns into a resume frame and a nested unwind still sees a
+   * well-formed top frame (re-captured by declared slots like any other
+   * frame). Structurally identical to {@link Thunk.EnterUpdatee}: one ref
+   * slot, popped on run and on unwind.
+   */
+  private static final class ResumeMarker extends Code {
+    private ResumeMarker() {}
+
+    private static final ResumeMarker CODE = new ResumeMarker();
+    // Full-bank args: the marker runs with the whole installed register
+    // image live (ReEnter precedent), so checking-mode live-extent accepts
+    // it and the snapshot live-prefix covers every installed root.
+    private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<apstack-resume>",
+        Abi.REGISTER_CAPACITY, Abi.REGISTER_CAPACITY, 0, 1);
+
+    static Info frame() {
+      return FRAME;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR();
+      Object raw = f.popR();
+      if (!(raw instanceof Info receiver)) {
+        return f.fault("async resume without an Info");
+      }
+      f.next = receiver;
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      f.popR();
+      f.popR();
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
+    }
+  }
+
   private final class Enter extends Code {
     @Override
     public int run(int label, Fiber f) {
@@ -83,7 +146,15 @@ public final class ApStack {
         return f.fault("ApStack entered twice");
       }
       entered = true;
-      for (FrameSnap snap : frames) {
+      for (int i = 0; i < frames.size(); i++) {
+        FrameSnap snap = frames.get(i);
+        if (snap.info == AsyncResume.frame()) {
+          int st = installResume(snap, i, f);
+          if (st != Abi.RETURN) {
+            return st;
+          }
+          continue;
+        }
         if (!f.reserve(snap.words.length, snap.refs.length + 1)) {
           return f.reserveFailed();
         }
@@ -95,6 +166,44 @@ public final class ApStack {
         }
         f.pushInfo(snap.info);
       }
+      return Abi.RETURN;
+    }
+
+    /**
+     * S1-VT: replay a captured resume snap without round-tripping its 64
+     * words + 65 refs through the slot-counted stack, which no 64-slot
+     * fiber could hold (every re-force of an async-suspended innermost
+     * thunk overflowed deterministically at the R3F-7 pre-reserve, and
+     * again at the per-frame restore). The register image is installed
+     * directly into the banks and a two-slot {@link ResumeMarker} carrying
+     * the receiver is pushed in the frame's place, so the restore still
+     * returns into a resume frame ({@link Abi#RETURN}) and a nested unwind
+     * still sees — and can re-capture — a well-formed top frame. The net
+     * effect is exactly {@link AsyncResume#run}: same banks, same {@code
+     * next}, {@link Abi#CONTINUE} at the receiver once the marker runs.
+     * The capture always places the snap last (top); anything else, or a
+     * register image of the wrong shape, is malformed and faults loudly.
+     */
+    private int installResume(FrameSnap snap, int index, Fiber f) {
+      if (index != frames.size() - 1) {
+        return f.fault("ApStack resume snap is not the top frame");
+      }
+      if (snap.words.length != Abi.REGISTER_CAPACITY
+          || snap.refs.length != Abi.REGISTER_CAPACITY + 1) {
+        return f.fault("ApStack resume snap has a bad register image");
+      }
+      Object receiver = snap.refs[Abi.REGISTER_CAPACITY];
+      if (!(receiver instanceof Info)) {
+        return f.fault("async resume without an Info");
+      }
+      if (!f.reserve(0, 2)) {
+        return f.reserveFailed();
+      }
+      System.arraycopy(snap.words, 0, f.w, 0, Abi.REGISTER_CAPACITY);
+      System.arraycopy(snap.refs, 0, f.r, 0, Abi.REGISTER_CAPACITY);
+      f.next = (Info) receiver;
+      f.pushR(receiver);
+      f.pushInfo(ResumeMarker.frame());
       return Abi.RETURN;
     }
 

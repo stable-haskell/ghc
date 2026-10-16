@@ -38,6 +38,16 @@ public final class Info {
   public final int tag;
   /** A constructor's field representations, in field order; empty otherwise. */
   private final byte[] fieldReps;
+  /**
+   * Additive per-field semantic tags, parallel to {@link #fieldReps}, or null
+   * when unavailable (every legacy descriptor, even empty ones). Tags are the
+   * EXACT manifest {@code field_reps} strings ({@code lifted}, {@code
+   * unlifted}, {@code boxed}, {@code addr}, numerics) — never a new
+   * vocabulary, never inferred from the byte lane. Lane geometry always comes
+   * from {@link #fieldReps}; these tags only refine closure-vs-payload
+   * meaning for size accounting. Never consulted by reachability (WeakTrace).
+   */
+  private final String[] semanticReps;
 
   public Info(
       Code code,
@@ -65,6 +75,22 @@ public final class Info {
       int refSlots,
       int tag,
       byte[] fieldReps) {
+    this(code, label, kind, name, wordArgs, refArgs, formalArity, wordSlots, refSlots, tag, fieldReps, null);
+  }
+
+  public Info(
+      Code code,
+      int label,
+      int kind,
+      String name,
+      int wordArgs,
+      int refArgs,
+      int formalArity,
+      int wordSlots,
+      int refSlots,
+      int tag,
+      byte[] fieldReps,
+      String[] semanticReps) {
     this.code = code;
     this.label = label;
     this.kind = kind;
@@ -76,6 +102,10 @@ public final class Info {
     this.refSlots = refSlots;
     this.tag = tag;
     this.fieldReps = fieldReps.clone();
+    if (semanticReps != null && semanticReps.length != fieldReps.length) {
+      throw new IllegalArgumentException("semanticReps must parallel fieldReps");
+    }
+    this.semanticReps = semanticReps == null ? null : semanticReps.clone();
   }
 
   /**
@@ -102,6 +132,15 @@ public final class Info {
     return new Info(null, 0, Abi.CONSTRUCTOR, name, 0, 0, 0, 0, tag, fieldReps);
   }
 
+  /**
+   * A constructor descriptor with additive per-field semantic tags parallel
+   * to {@code laneReps} (same length; both defensively copied). Lane
+   * geometry is unchanged; the tags only refine closure-vs-payload meaning.
+   */
+  public static Info constructor(String name, int tag, byte[] laneReps, String[] semanticReps) {
+    return new Info(null, 0, Abi.CONSTRUCTOR, name, 0, 0, 0, 0, 0, tag, laneReps, semanticReps);
+  }
+
   /** A thunk entry descriptor (Goal 0006). */
   public static Info thunk(Code code, int label, String name) {
     return new Info(code, label, Abi.THUNK, name, 0, 0, 0, 0, 0, new byte[0]);
@@ -121,6 +160,36 @@ public final class Info {
 
   public byte fieldRep(int i) {
     return fieldReps[i];
+  }
+
+  /** Whether additive per-field semantic tags are available (never for legacy descriptors). */
+  public boolean hasSemanticFieldReps() {
+    return semanticReps != null;
+  }
+
+  /**
+   * The semantic tag of field {@code i}.
+   *
+   * @throws IllegalStateException when semantic tags are unavailable
+   */
+  public String fieldSemanticRep(int i) {
+    if (semanticReps == null) {
+      throw new IllegalStateException("Info has no semantic field tags");
+    }
+    return semanticReps[i];
+  }
+
+  /**
+   * Whether field {@code i} is a GC-managed Haskell closure reference: true
+   * for exactly {@code lifted}, {@code unlifted}, {@code boxed}; false for
+   * {@code addr} and numerics. Size accounting only; never consulted by
+   * reachability.
+   *
+   * @throws IllegalStateException when semantic tags are unavailable
+   */
+  public boolean fieldIsClosure(int i) {
+    String rep = fieldSemanticRep(i);
+    return "lifted".equals(rep) || "unlifted".equals(rep) || "boxed".equals(rep);
   }
 
   @Override

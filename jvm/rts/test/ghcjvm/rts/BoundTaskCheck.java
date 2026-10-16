@@ -143,6 +143,155 @@ public final class BoundTaskCheck {
         kind, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, resource, f, 0L);
   }
 
+  // ---- bound park snapshots -------------------------------------------------
+
+  private static void snapshotBoundGroup() {
+    // A fiber parked on a bound lane with the installed slot naming its
+    // exact fiber/token is ALWAYS_LIVE (slot presence is the liveness
+    // fact; settled-ness is never consulted).
+    BoundTask t = attached();
+    t.offer();
+    BoundTask.BoundTaskLane lane = new BoundTask.BoundTaskLane(t);
+    Fiber f = t.boundFiber();
+    f.state = FiberState.RUNNING;
+    f.next = ContinueResume.frame();
+    WaitEdge e = edge(f, lane, WaitEdge.Kind.FD_READ);
+    BoundTask.Slot s = slot(BoundTask.OwnerKind.BOUND, e, null);
+    t.installSlot(s);
+    synchronized (RtsLock.LOCK) {
+      Fiber.park(f, lane, e);
+    }
+    RootSnapshot.ParkClass park = null;
+    String detail = "";
+    try {
+      park = parkOf(new RootSnapshot.Builder().addFiber(f).build(), f);
+    } catch (RootSnapshot.SnapshotFailedException failed) {
+      detail = String.valueOf(failed.getMessage());
+    }
+    check("snap.bound-live", park == RootSnapshot.ParkClass.ALWAYS_LIVE, detail);
+    synchronized (RtsLock.LOCK) {
+      lane.afterWake(f, e);
+    }
+
+    // A forged token kind on the same lane shape fails before any generic
+    // FD rejection: link accepts the kind, the classifier must not.
+    BoundTask u = attached();
+    u.offer();
+    BoundTask.BoundTaskLane ulane = new BoundTask.BoundTaskLane(u);
+    Fiber uf = u.boundFiber();
+    uf.state = FiberState.RUNNING;
+    uf.next = ContinueResume.frame();
+    WaitEdge ue = edge(uf, ulane, WaitEdge.Kind.TIMER);
+    BoundTask.Slot us = slot(BoundTask.OwnerKind.BOUND, ue, null);
+    u.installSlot(us);
+    synchronized (RtsLock.LOCK) {
+      Fiber.park(uf, ulane, ue);
+    }
+    RootSnapshot.ParkClass upark = null;
+    String udetail = "";
+    try {
+      upark = parkOf(new RootSnapshot.Builder().addFiber(uf).build(), uf);
+    } catch (RootSnapshot.SnapshotFailedException failed) {
+      udetail = String.valueOf(failed.getMessage());
+    }
+    check("snap.bound-kind-refuses",
+        upark == null && udetail.contains("unpaired bound park"), udetail);
+    synchronized (RtsLock.LOCK) {
+      ulane.afterWake(uf, ue);
+    }
+
+    // A POOL-owned slot installs and links (installSlot/link do not check
+    // ownership), but the classifier must not root it as a bound park.
+    BoundTask p = attached();
+    p.offer();
+    BoundTask.BoundTaskLane plane = new BoundTask.BoundTaskLane(p);
+    Fiber pf = p.boundFiber();
+    pf.state = FiberState.RUNNING;
+    pf.next = ContinueResume.frame();
+    WaitEdge pe = edge(pf, plane, WaitEdge.Kind.FD_WRITE);
+    BoundTask.Slot ps = slotOn(BoundTask.OwnerKind.POOL, pf, pe, null);
+    p.installSlot(ps);
+    synchronized (RtsLock.LOCK) {
+      Fiber.park(pf, plane, pe);
+    }
+    RootSnapshot.ParkClass ppark = null;
+    String pdetail = "";
+    try {
+      ppark = parkOf(new RootSnapshot.Builder().addFiber(pf).build(), pf);
+    } catch (RootSnapshot.SnapshotFailedException failed) {
+      pdetail = String.valueOf(failed.getMessage());
+    }
+    check("snap.bound-owner-refuses",
+        ppark == null && pdetail.contains("without an installed request"), pdetail);
+    synchronized (RtsLock.LOCK) {
+      plane.afterWake(pf, pe);
+    }
+
+    // A slot for a foreign fiber installs and links on this task's lane,
+    // but the classifier requires the task's attached fiber.
+    BoundTask g = attached();
+    g.offer();
+    BoundTask.BoundTaskLane glane = new BoundTask.BoundTaskLane(g);
+    Fiber gf = fiber(false, FiberState.RUNNING);
+    gf.next = ContinueResume.frame();
+    WaitEdge ge = edge(gf, glane, WaitEdge.Kind.FD_READ);
+    TestRequest greq = request(BoundTask.OwnerKind.BOUND, gf, ge, null);
+    BoundTask.Slot gs = new BoundTask.Slot(greq);
+    g.installSlot(gs);
+    synchronized (RtsLock.LOCK) {
+      Fiber.park(gf, glane, ge);
+    }
+    RootSnapshot.ParkClass gpark = null;
+    String gdetail = "";
+    try {
+      gpark = parkOf(new RootSnapshot.Builder().addFiber(gf).build(), gf);
+    } catch (RootSnapshot.SnapshotFailedException failed) {
+      gdetail = String.valueOf(failed.getMessage());
+    }
+    check("snap.bound-fiber-refuses",
+        gpark == null && gdetail.contains("without an installed request"), gdetail);
+    synchronized (RtsLock.LOCK) {
+      glane.afterWake(gf, ge);
+    }
+
+    // Settled-but-installed stays live: arbitration won before the park,
+    // so phase/settled-ness must never gate the root.
+    BoundTask v = attached();
+    v.offer();
+    BoundTask.BoundTaskLane vlane = new BoundTask.BoundTaskLane(v);
+    Fiber vf = v.boundFiber();
+    WaitEdge ve = edge(vf, vlane, WaitEdge.Kind.FD_READ);
+    TestRequest vreq = request(BoundTask.OwnerKind.BOUND, vf, ve, null);
+    BoundTask.Slot vs = new BoundTask.Slot(vreq);
+    v.installSlot(vs);
+    check("snap.bound-settled-wins", v.tryArbitrate(vs, ve), "lost");
+    vf.state = FiberState.RUNNING;
+    vf.next = ContinueResume.frame();
+    synchronized (RtsLock.LOCK) {
+      Fiber.park(vf, vlane, ve);
+    }
+    RootSnapshot.ParkClass vpark = null;
+    String vdetail = "";
+    try {
+      vpark = parkOf(new RootSnapshot.Builder().addFiber(vf).build(), vf);
+    } catch (RootSnapshot.SnapshotFailedException failed) {
+      vdetail = String.valueOf(failed.getMessage());
+    }
+    check("snap.bound-settled-live", vpark == RootSnapshot.ParkClass.ALWAYS_LIVE, vdetail);
+    synchronized (RtsLock.LOCK) {
+      vlane.afterWake(vf, ve);
+    }
+  }
+
+  private static RootSnapshot.ParkClass parkOf(RootSnapshot snap, Fiber f) {
+    for (RootSnapshot.FiberRoots roots : snap.fibers()) {
+      if (roots.fiberId == f.id) {
+        return roots.park;
+      }
+    }
+    throw new AssertionError("fiber " + f.id + " missing from snapshot");
+  }
+
   // ---- attachment ---------------------------------------------------------
 
   private static void attachGroup() {
@@ -1670,6 +1819,7 @@ public final class BoundTaskCheck {
     handbackGroup();
     outcomeGroup();
     budgetGroup();
+    snapshotBoundGroup();
     System.out.println("total=" + total + " failed=" + failed);
     if (failed != 0) {
       System.exit(1);
