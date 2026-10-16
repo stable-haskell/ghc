@@ -15,21 +15,27 @@ pinned GHC 9.14 with `-finfo-table-map` for the native HIT legs.
 
 Two local application thunks over opaque `NOINLINE` producers:
 
-- `t1 = mkT1 i box`: payload one pointer (`box`, a non-trivial local
-  `mkBox` application that can neither inline nor vanish) plus one
-  full-word `Int#` lane — shape (1,1), native type 19 (`THUNK_1_1`).
-  The trailing `box /= 42` guard (shared and `jvm-admit`, sequenced
-  after all observation) is load-bearing for this shape: it is a
-  second, strict, observable use that pins `box` as a sibling
-  let-bound closure captured by `t1`. Single-use `box` collapses
-  into `t1`'s body at both levels (measured native-O0 RED root
-  cause: O0 STG nests the `mkBox` application inside `t1`, O1 STG
-  evaluates `$wmkBox` strictly inside `t1`'s body — both leave a
-  genuine (0,1) with desc 17 and zero pointers). With two uses —
-  one lazy capture inside the never-entered `t1`, one strict demand
-  after observation — float-in has no single inward target (O0)
-  and the O1 inliner will not duplicate a non-trivial thunk RHS at
-  two sites; `t1`/`t2` themselves are never forced anywhere.
+- `t1 = mkT1 i ba`: payload one pointer (`ba`, a one-word
+  `ByteArray#` holding 42, allocated and frozen by state-threaded
+  primops inside `shared`/`jvm-admit` just before the observation
+  lets) plus one full-word `Int#` lane — shape (1,1), native type
+  19 (`THUNK_1_1`). `ByteArray#` is an unlifted GC-traced pointer,
+  so the capturing thunk keeps it alive from the pointer section
+  and `unpackClosure#` reports one pointer. The shape is pinned by
+  data dependence on IO-produced state at every `-O` level (the
+  allocation cannot float or fold, the primop read in `mkT1`'s body
+  cannot resolve against a runtime array, and floating the unlifted
+  read out of the never-entered `t1` would speculate evaluation),
+  not by demand. The trailing box-value guard (shared and
+  `jvm-admit`, sequenced after all observation) reads the array
+  through `w64` and pins the payload VALUE (42); `t1`/`t2`
+  themselves are never forced anywhere. An earlier lifted-`box`
+  sibling-pin design is RETIRED: single-use `box` collapsed into
+  `t1`'s body at both levels (phase-1 native-O0 RED root cause),
+  and the two-use guard variant still measured (0,1) at native
+  `-O1` (fresh `-O1` STG: `-ffull-laziness` floated the closed box
+  RHS to top level, leaving `t1` with free vars `{i}`; see the
+  `mkT1` note in `Main.hs`).
 - `t2 = mkT2 i w`: payload two full-word lanes (`Int#`, `Word#`), no
   pointers — shape (0,2), native type 20 (`THUNK_0_2`).
 
@@ -174,39 +180,66 @@ GHC_JVM_THUNKOBS_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_THUNKO
 
 ## Status and owed items
 
-Status: CORRECTION (option-a shape enforcement), RED-UNVERIFIED until
-coordinator qualification. Native-O0 RED was observed under the
-coordinator lease: `desc-t1` fired with directly printed `d1 = 17`
-(`THUNK_0_1`), the `d2 == 20` guard passed (inference), the `ptrs-t1`
-guard fired (`sizeofArray# ptrs1 = 0`, inference), and `f1 == f2 == 1`
-HITs passed. Phase-1 root-cause analysis proved this a disproven
-fixture assumption, NOT a backend bug: single-use `box` was floated
-into `t1`'s body (O0 STG) / specialized strictly into it (O1 STG), so
-`t1`'s genuine free variables were `{i}` = (0,1) at both levels —
-tag, asm, runtime, and unpack all agree; `t2` = (0,2) fully
-consistent. Dumps: `/tmp/obs-dump-20261016` (`stg-O0.txt`,
-`stg-O1.txt`, `asm-O0.txt`, `cmm-O0.txt`, `Dbg*` sources/binaries);
-full phase-1 report in the coordinator session dir.
+Status: CORRECTION (phase-3 frozen-array shape pin),
+RED-UNVERIFIED until coordinator qualification. Phase-1 RED: native
+`-O0` observed `desc-t1` with directly printed `d1 = 17`
+(`THUNK_0_1`), `ptrs-t1` firing (`sizeofArray# ptrs1 = 0`,
+inference), `f1 == f2 == 1` HITs passing. Root cause (proved from
+dumps, NOT a backend bug): single-use `box` collapsed into `t1`'s
+body at both levels (O0 STG nests the `mkBox` application inside
+`t1`; O1 STG evaluates `$wmkBox` strictly inside `t1`'s body), so
+`t1`'s genuine free variables were `{i}` = (0,1) — tag, asm,
+runtime, and unpack all agree; `t2` = (0,2) fully consistent.
+Dumps: `/tmp/obs-dump-20261016` (`stg-O0.txt`, `stg-O1.txt`,
+`asm-O0.txt`, `cmm-O0.txt`, `Dbg*` sources/binaries); full phase-1
+report in the coordinator session dir.
 
-The original RED reproducer (source `6b74b9c3`, test `d23afb68`) is
+The option-a correction (`085c5991`) added a trailing strict
+`box /= 42` guard as a second observable use. Leased qualification
+then measured native `-O0` PASS (`thunkobs:ok`, 12 bytes, genuine
+(1,1) with `d1 = 19`, `p1sz = 1`) but native `-O1` still RED with
+the full vector `f1=1 d1=17 p1sz=0 f2=1 d2=20 p2sz=0 bx=42` plus
+`ErrorCall desc-t1`. Fresh `-O1` STG of the corrected fixture
+(`/tmp/obs-dump-20261016-corrected/stg-O1.txt`) root-caused it:
+`-ffull-laziness` floated the CLOSED box RHS (`mkBox opaqueB`
+mentions no local) to top level (lines 318-322, `box = \u [] ...`
+among the top-level binds) while `t1` stays local (lines 373-378,
+`t1 = \u [] case box of ...`); a top-level reference is static,
+not payload, so `t1`'s local free variables are `{i}` = (0,1).
+The guard's strict demand made float-OUT profitable instead of
+pinning a sibling; `-O0` has no such float-out, hence the split.
+Evidence: coordinator outcome
+`/private/tmp/jvm-ghc-thunk-observation-corrected-qual-20261016-4a51dx11/outcome.json`
+(2 tests, 1 failure).
+
+Both RED records — the original reproducer (source `6b74b9c3`,
+test `d23afb68`) and the corrected-`085c5991` O1 RED — are
 IMMUTABLE and preserved in history; this revision is a new
-correction, never an overwrite of the RED record. The sealed binding
-(`install_fixture` exact-bytes assertion between this fixture and the
-test's embedded copy) is preserved: both copies were updated
-identically in this revision.
+correction, never an overwrite. The sealed binding
+(`install_fixture` exact-bytes assertion between this fixture and
+the test's embedded copy) is preserved: both copies were updated
+identically in this revision (verified byte-equal after
+unescaping).
 
-Correction (smallest runnable, Root-authorized): keep the intended
-genuine (1,1) `t1` via the trailing strict `box /= 42` guard in both
-`shared` and `jvm-admit` — a second observable use that pins `box`
-as a sibling free variable at O0 (float-in has no single inward
-target) and O1 (the inliner will not duplicate a non-trivial thunk
-RHS at two sites); see the `mkBox` note in `Main.hs`. All 19/20 and
-ptrs 1/0 expectations are kept, and a print-all diagnostic
-(`thunkobs:diag` / `thunkobs:jvm-diag`) is bound BEFORE the
-acceptance predicates so any RED carries the full observation vector
-together on stderr (success bytes unchanged). No (1,1)-Haskell
-coverage is lost; no shape is loosened; no observed thunk is forced;
-no IND is observed; no independent-oracle file is touched.
+Correction (phase 3, Root-authorized direction — more opacity):
+RETIRE the lifted-box sibling pin and give `t1` a runtime-frozen
+one-word `ByteArray#` pointer lane (`t1 = mkT1 i ba`;
+`mkT1 :: Int# -> ByteArray# -> Int` reads the word plus `i`).
+The (1,1) shape is pinned by data dependence on IO-produced state
+rather than demand (see the `mkT1` note in `Main.hs`); the
+trailing guard now pins the payload VALUE through a `w64` read.
+A `mkBox (I# i)` re-anchor was evaluated and REJECTED on STG
+grounds (wrapper unfolding would expose `case (I# i) of`, a
+manifest constructor the simplifier resolves, making the box
+trivial/duplicable). All 19/20 and ptrs 1/0 expectations, all
+numeric payload words, all refusal needles, and all success bytes
+are kept; the print-all diagnostic (`thunkobs:diag` /
+`thunkobs:jvm-diag`, `bx=` now from the array read, same value)
+stays bound BEFORE the acceptance predicates. No (1,1)-Haskell
+coverage is lost; no shape is loosened; no observed thunk is
+forced; no IND is observed; no independent-oracle file is
+touched. No 19-at-O1 claim is made until the leased window
+measures it.
 
 Authored against the frozen contract sections 1-9,
 `ThunkPapLayout.java`, both checks' headers and refusal needles, the
@@ -224,12 +257,16 @@ selectors produce explicit `SKIP (NOT ACCEPTANCE)` results; a skip is
 never a passed acceptance case.
 
 Load-bearing assumptions the leased window must confirm (recorded, not
-weakened): the trailing box guard pins a genuine (1,1) `t1` (desc 19,
-ptrs 1) at both `-O0` and `-O1` on both backends; pinned GHC emits
-specialized `THUNK_1_1`/`THUNK_0_2` info tables for (1,1)/(0,2)
-application thunks at both levels; native `whereFrom` HITs thunks
-under `-finfo-table-map`; the integrator's per-site width proof
-admits full-word `Int#`/`Word#` captures; fault framing keeps the
-`REFUSED` + `unpackClosure#` convention the checks assert. Any window
-RED —— native or JVM —— is a finding under the usual failing-first
-discipline (fixture corrected, never predicates weakened).
+weakened): data dependence on the runtime-frozen array pins a
+genuine (1,1) `t1` (desc 19, ptrs 1) at both `-O0` and `-O1` on both
+backends, with the trailing guard pinning the payload VALUE (42);
+pinned GHC emits specialized `THUNK_1_1`/`THUNK_0_2` info tables for
+(1,1)/(0,2) application thunks at both levels and keeps a
+`ByteArray#` capture in the pointer section (GC-traceability
+requires it); native `whereFrom` HITs thunks under
+`-finfo-table-map`; the integrator's per-site width proof admits
+full-word `Int#`/`Word#` captures and the whitelisted `ByteArray`
+guest pointer; fault framing keeps the `REFUSED` + `unpackClosure#`
+convention the checks assert. Any window RED —— native or JVM —— is
+a finding under the usual failing-first discipline (fixture
+corrected, never predicates weakened).
