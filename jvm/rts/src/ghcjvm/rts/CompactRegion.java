@@ -61,6 +61,12 @@ final class CompactRegion {
    * re-applies the delta to the <em>current</em> totals so concurrent appends never lose groups.
    * On total overflow the region is left unchanged and the preallocated reservation is dropped
    * for collection.
+   *
+   * <p>Publication order is load-bearing: the throwing exact arithmetic runs first, then the
+   * list append (whose amortized {@link ArrayList} backing growth can throw {@link
+   * OutOfMemoryError}), and only then the non-throwing counter stores. Counters therefore
+   * never publish capacity whose reservation failed to attach: an OOM during list growth
+   * leaves every counter unchanged.
    */
   synchronized void append(byte[] reservation, long groupDelta, long inventoryDelta, long auto) {
     if (reservation == null) {
@@ -80,10 +86,39 @@ final class CompactRegion {
     }
     long nextGroup = Math.addExact(totalGroupBlocks, groupDelta);
     long nextInventory = Math.addExact(totalInventoryBlocks, inventoryDelta);
+    groups.add(reservation);
     totalGroupBlocks = nextGroup;
     totalInventoryBlocks = nextInventory;
     autoBlockWords = auto;
+  }
+
+  /**
+   * Appends one preallocated auto-growth group reservation (the {@code allocateForCompact}
+   * slow path, whose totals come from {@link CompactBlockAccounting#autoAppend} with the
+   * autosize unchanged). Deltas re-apply to the <em>current</em> totals exactly like {@link
+   * #append}, with the same throw-before-publish order, so concurrent appends never lose
+   * groups and a failed commit publishes nothing. The autosize is never written here, so a
+   * growth commit racing an explicit {@code compactResize#} cannot clobber the resize's
+   * replacement autosize with a stale snapshot value.
+   */
+  synchronized void appendGrowth(byte[] reservation, long groupDelta, long inventoryDelta) {
+    if (reservation == null) {
+      throw new IllegalArgumentException("null group reservation");
+    }
+    if (groupDelta <= 0 || inventoryDelta <= 0) {
+      throw new IllegalArgumentException(
+          "non-positive append delta: group=" + groupDelta + " inventory=" + inventoryDelta);
+    }
+    long wantBytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
+    if (reservation.length != wantBytes) {
+      throw new IllegalArgumentException(
+          "reservation " + reservation.length + " does not cover delta " + wantBytes);
+    }
+    long nextGroup = Math.addExact(totalGroupBlocks, groupDelta);
+    long nextInventory = Math.addExact(totalInventoryBlocks, inventoryDelta);
     groups.add(reservation);
+    totalGroupBlocks = nextGroup;
+    totalInventoryBlocks = nextInventory;
   }
 
   /** Consistent accounting snapshot; the record constructor re-validates alignment. */

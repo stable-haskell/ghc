@@ -5,8 +5,8 @@ package ghcjvm.rts;
  * Standalone checks for the eight remaining compact primops ({@link CompactBlockOps}):
  * membership pins ({@code contains}/{@code containsAny} against the retained {@code
  * compactOwner} edge), lazy storage attach plus delegation agreement for {@code add}/
- * {@code addWithSharing} (sharing identity vs duplication, elision, thunk/legacy/
- * over-capacity refusals), block-walk pins over REAL region reservations ({@code
+ * {@code addWithSharing} (sharing identity vs duplication, elision, thunk/legacy
+ * refusals, over-capacity auto-growth), block-walk pins over REAL region reservations ({@code
  * firstBlock}/{@code nextBlock}: exact 104/24 utilized bytes, order, termination,
  * resize stability, cross-region and unknown-handle refusals, charged-region refusal),
  * exact pinned {@code BLOCK_ROUND_UP} sizing for {@code allocateBlock} (no clamp, no
@@ -283,12 +283,20 @@ public final class CompactBlockCheck {
     expectFault("add-sharing foreign region",
         CompactBlockOps.addWithSharing(f, "compact", original), f, "non-CompactRegion");
 
-    // Over capacity refuses loudly; a resize admits the same graph.
+    // Over capacity now grows (auto-growth). Parent-RED reproducer, source
+    // preserved: chain(300) needs 602 words against 499 usable first-group
+    // words (512 minus the 13-word header) and faulted "past region
+    // capacity" pre-autogrow; now it appends one 1-block group (mirrors the
+    // CompactGraphCheck 421-436 revision: requested behavior, not weakened).
     Object tight = freshRegion();
     Con big = chain(300, unit());
     f = fiber();
-    expectFault("add past capacity", CompactBlockOps.add(f, tight, big), f,
-        "past region capacity");
+    check("add past capacity grows status", CompactBlockOps.add(f, tight, big) == Abi.RETURN);
+    check("add past capacity grows member", CompactGraphOps.regionOf(f.r[0]) == tight);
+    CompactGraphStorage grown = CompactGraphStorage.forRegion(tight);
+    check("add past capacity grows capacity", grown.capacityWords() == 1024);
+    check("add past capacity grows words", grown.usedWords() == 300 * 2 + 2);
+    check("add past capacity grows members", grown.memberCount() == 301);
     CompactRegionOps.resize(tight, 0);
     f = fiber();
     check("add after resize status", CompactBlockOps.add(f, tight, big) == Abi.RETURN);

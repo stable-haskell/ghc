@@ -422,20 +422,42 @@ public final class CompactGraphCheck {
     Object region = freshRegion();
     CompactGraphStorage storage = attached(region);
     check("capacity initial blocks", storage.capacityWords() == 512);
+    // Parent-RED reproducer, source preserved: chain(300, unit) needs 602
+    // words against 499 usable first-group words (512 minus the 13-word
+    // header). Pre-autogrow this copy faulted past capacity; with
+    // auto-growth it appends one 1-block group (max(4096, roundUp(2*8+24))).
     Con chain300 = chain(300, unit());
     Fiber f = fiber();
     int over = CompactGraphOps.copyInto(f, region, chain300, CompactGraphOps.FLAG_SHARING);
-    expectFault("past-capacity", over, f, "capacity");
-    check("past-capacity words rolled back", storage.usedWords() == 0);
-    check("past-capacity members rolled back", storage.memberCount() == 0);
-    CompactRegionOps.resize(region, 4096);
-    check("capacity grown blocks", storage.capacityWords() == 1536);
-    Fiber g = fiber();
-    int fit = CompactGraphOps.copyInto(g, region, chain300, CompactGraphOps.FLAG_SHARING);
-    check("grown-copy status", fit == Abi.RETURN);
-    check("grown-copy depth", walkChain(g.r[0]) == 300);
+    check("grown-copy status", over == Abi.RETURN);
+    check("grown-copy size", CompactRegionOps.size(region) == 8192);
+    check("grown-copy capacity", storage.capacityWords() == 1024);
+    check("grown-copy depth", walkChain(f.r[0]) == 300);
     check("grown-copy words", storage.usedWords() == 300 * 2 + 2);
-    check("grown-copy holders", sweepHolders(g.r[0]) == 0);
+    check("grown-copy members", storage.memberCount() == 301);
+    check("grown-copy holders", sweepHolders(f.r[0]) == 0);
+    // Rollback pins preserved through a still-faulting refusal (unevaluated
+    // thunks still refuse): the failed session restores logical words and
+    // members exactly, leaving earlier copies untouched.
+    long keptWords = storage.usedWords();
+    int keptMembers = storage.memberCount();
+    Con doomed = pair(leaf(1), thunk("Check.doomed"));
+    Fiber h = fiber();
+    int doomedStatus =
+        CompactGraphOps.copyInto(h, region, doomed, CompactGraphOps.FLAG_SHARING);
+    expectFault("grown-rollback", doomedStatus, h, "thunk");
+    check("grown-rollback words", storage.usedWords() == keptWords);
+    check("grown-rollback members", storage.memberCount() == keptMembers);
+    // Explicit resize keeps append + autosize-change semantics on top of
+    // grown capacity: resize(4096) appends one 2-block group (+1024 words).
+    CompactRegionOps.resize(region, 4096);
+    check("capacity grown blocks", storage.capacityWords() == 2048);
+    check("grown-resize size", CompactRegionOps.size(region) == 16384);
+    Fiber g = fiber();
+    int fit = CompactGraphOps.copyInto(g, region, chain(10, unit()), CompactGraphOps.FLAG_SHARING);
+    check("grown-resize copy status", fit == Abi.RETURN);
+    check("grown-resize copy depth", walkChain(g.r[0]) == 10);
+    check("grown-resize copy holders", sweepHolders(g.r[0]) == 0);
   }
 
   private static void deepChain() {

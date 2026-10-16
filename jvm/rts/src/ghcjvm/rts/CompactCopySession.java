@@ -38,10 +38,14 @@ import java.util.IdentityHashMap;
  * Elided static scalars (see {@link CompactGraphOps#isEligibleStatic})
  * return the original untouched: no charge, no membership.
  *
- * <p>Placement charges every finished copy's {@code closureSize#} words
- * against the storage's pinned group capacity; over-capacity refuses loudly
- * (never silent overrun, never implicit resize). A fault rolls the session
- * back (words and members) and roots nothing: the result stays null and no
+ * <p>Placement reserves every validated copy's {@code closureSize#}
+ * words parent-first (at {@code Visit}, after validation and before any
+ * child places) against the storage's per-group nursery cursors, growing
+ * the region by the pinned unclamped {@code allocateForCompact} append when
+ * no group admits the node: routine full capacity grows, never refuses. A
+ * fault rolls the session's logical words and members back while committed
+ * physical growth and consumed cursor words persist as holes (the native
+ * no-copy-transaction), and roots nothing: the result stays null and no
  * unpublished holder escapes, because staged holders are reachable only
  * from the dropped session.
  *
@@ -178,10 +182,9 @@ public final class CompactCopySession {
     final boolean[] refIsClosure;
     /** Closure children to pop from the value stack, in field order. */
     final int childCount;
-    final long sizeWords;
 
     Build(Con src, Thunk holder, long[] words, Object[] refs, int[] refField,
-        boolean[] refIsClosure, int childCount, long sizeWords) {
+        boolean[] refIsClosure, int childCount) {
       this.src = src;
       this.holder = holder;
       this.words = words;
@@ -189,7 +192,6 @@ public final class CompactCopySession {
       this.refField = refField;
       this.refIsClosure = refIsClosure;
       this.childCount = childCount;
-      this.sizeWords = sizeWords;
     }
   }
 
@@ -265,6 +267,11 @@ public final class CompactCopySession {
     if (fields == null) {
       return;
     }
+    // Parent-first placement (pinned rts/Compact.cmm:242-267): a validated
+    // node reserves its words BEFORE any child places, so mixed
+    // fragmentation matches native. Grows the region when full; a resource
+    // failure propagates with this request unpublished.
+    storage.place(sizeWords);
     Thunk holder = null;
     if (sharing) {
       holder = Thunk.linkHolder();
@@ -272,7 +279,7 @@ public final class CompactCopySession {
       memo.put(con, holder);
     }
     work.push(new Build(con, holder, fields.words, fields.refs, fields.refField,
-        fields.refIsClosure, fields.closureSlots.length, sizeWords));
+        fields.refIsClosure, fields.closureSlots.length));
     for (int i = fields.closureSlots.length - 1; i >= 0; i--) {
       work.push(new Visit(fields.refs[fields.closureSlots[i]]));
     }
@@ -396,13 +403,6 @@ public final class CompactCopySession {
       }
     }
     Con copy = Con.make(build.src.info, build.words, refs);
-    if (!storage.tryCharge(build.sizeWords)) {
-      fault("REFUSED: compact graph copy of " + describeCon(build.src)
-          + " past region capacity (need " + build.sizeWords + " words, used "
-          + storage.usedWords() + " of " + storage.capacityWords()
-          + "; never silent overrun, never implicit resize)");
-      return;
-    }
     storage.addMember(copy);
     added.add(copy);
     if (build.holder != null) {
