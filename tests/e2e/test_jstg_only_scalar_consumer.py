@@ -30,6 +30,37 @@ def load_module(name: str, path: Path):
     return module
 
 
+def load_installed_driver(name, path):
+    """Import as the installed CLI does, without checkout helper leakage."""
+    previous_path = list(sys.path)
+    missing = object()
+    helper_names = ("build_root_guard", "procgroup", "agent_env")
+    previous_helpers = {key: sys.modules.pop(key, missing) for key in helper_names}
+    try:
+        clean_path = []
+        for entry in previous_path:
+            directory = Path(entry or os.getcwd()).resolve()
+            if directory == ROOT or ROOT in directory.parents:
+                continue
+            # Another checkout's scripts may also be on the caller's path.
+            if (directory / "build_root_guard.py").is_file():
+                continue
+            clean_path.append(entry)
+        sys.path[:] = [str(path.parent), *clean_path]
+        driver = load_module(name, path)
+        if driver._CHECKOUT_BUILD_ROOT is not None:
+            raise AssertionError("installed driver acquired a checkout build root")
+        if Path(driver.procgroup.__file__).resolve().parent != path.parent.resolve():
+            raise AssertionError("installed driver imported a foreign procgroup helper")
+        return driver
+    finally:
+        sys.path[:] = previous_path
+        for key, original in previous_helpers.items():
+            sys.modules.pop(key, None)
+            if original is not missing:
+                sys.modules[key] = original
+
+
 demo = load_module("source_to_jar_demo_for_jstg_scalar",
                    ROOT / "tests/e2e/test_source_to_jar_demo.py")
 import jvm_sandbox  # noqa: E402 -- demo adds the existing scripts directory
@@ -101,7 +132,7 @@ class JstgOnlyScalarConsumer(unittest.TestCase):
         home = cmd.parent.parent.resolve()
         driver_path = home / "libexec/ghc-jvm/ghc_jvm.py"
         self.assertTrue(driver_path.is_file(), f"missing installed driver: {driver_path}")
-        driver = load_module("installed_driver_for_jstg_scalar", driver_path)
+        driver = load_installed_driver("installed_driver_for_jstg_scalar", driver_path)
         tools, error = driver.discover_executable_tools(home)
         self.assertIsNone(error, error)
         boot, error = driver.load_bootlib_docs(tools["bootlib_index"])
