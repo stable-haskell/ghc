@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo install-demo \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage install-demo \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -408,17 +408,51 @@ jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (
 
 DEMO_BOOTLIB_SEED_LIST ?= /tmp/hello-keepalive1-docs.txt
 DEMO_JSTG_ABI ?= jstg-2.2-draft
-prepare-demo: frontend rts-build-fast compiler-build-fast ## Stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
-	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" >&2; exit 2; fi
+# DEMO_SNAPSHOT_FROM: reuse an accepted snapshot dir (bootlib.index.json +
+# docs/) instead of rebuilding + revalidating the library. Copy-integrity
+# (hash check) still runs; full JSTG validation is inherited, never
+# repeated for cosmetic/metadata-only changes. Empty = full build.
+DEMO_SNAPSHOT_FROM ?=
+prepare-demo: frontend rts-build-fast compiler-build-fast prepare-demo-stage ## Build + stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
+prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings)
+	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
-	@if [ ! -f "$(DEMO_BOOTLIB_SEED_LIST)" ]; then echo "prepare-demo: missing seed list $(DEMO_BOOTLIB_SEED_LIST)" >&2; exit 2; fi
+	@if [ -n "$(DEMO_SNAPSHOT_FROM)" ]; then \
+	  if [ ! -f "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" ] || [ ! -d "$(DEMO_SNAPSHOT_FROM)/docs" ]; then echo "prepare-demo: DEMO_SNAPSHOT_FROM=$(DEMO_SNAPSHOT_FROM) lacks bootlib.index.json/docs" >&2; exit 2; fi; \
+	else \
+	  if [ ! -f "$(DEMO_BOOTLIB_SEED_LIST)" ]; then echo "prepare-demo: missing seed list $(DEMO_BOOTLIB_SEED_LIST)" >&2; exit 2; fi; \
+	fi
 	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "prepare-demo: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
 	@set -eu; \
 	SNAP="$(BUILD_ROOT)/demo-bootlib"; rm -rf "$$SNAP"; mkdir -p "$$SNAP"; \
 	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
-	$(PYTHON) scripts/demo_bootlib_index.py build --docs-list "$(DEMO_BOOTLIB_SEED_LIST)" --snapshot-dir "$$SNAP" --ghc-version "$$GHC_VER" --ghc-src "$(GHC_PINNED_SRC)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --jstg-abi "$(DEMO_JSTG_ABI)" --out "$$SNAP/bootlib.index.json"; \
-	$(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
+	JSON_VER=$$($(PYTHON) -c 'import importlib.metadata; print(importlib.metadata.version("jsonschema"))'); \
+	echo "prepare-demo: REUSE qualified frontend $$(shasum -a 256 $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend | cut -d' ' -f1) (no rebuild; explicit setup when missing: make frontend)"; \
+	if [ -n "$(DEMO_SNAPSHOT_FROM)" ]; then \
+	  echo "prepare-demo: REUSE accepted snapshot $(DEMO_SNAPSHOT_FROM) (copy-integrity hash check only; library validation inherited)"; \
+	  cp "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" "$$SNAP/bootlib.index.json"; \
+	  cp -R "$(DEMO_SNAPSHOT_FROM)/docs" "$$SNAP/docs"; \
+	  { echo "snapshot_from=$(DEMO_SNAPSHOT_FROM)"; \
+	    echo "index_sha256=$$(shasum -a 256 "$$SNAP/bootlib.index.json" | cut -d' ' -f1)"; } > "$$SNAP/reuse.txt"; \
+	  $(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
+	else \
+	  LIB_LIST="$$SNAP/seed-lib-docs.txt"; grep -v '/Main\.jstg\.json$$' "$(DEMO_BOOTLIB_SEED_LIST)" > "$$LIB_LIST"; \
+	  echo "prepare-demo: seed $$(wc -l < "$(DEMO_BOOTLIB_SEED_LIST)" | tr -d ' ') docs, library $$(wc -l < "$$LIB_LIST" | tr -d ' ') docs (Main program docs filtered by name; the index tool still refuses any by content)"; \
+	  $(PYTHON) scripts/demo_bootlib_index.py build --docs-list "$$LIB_LIST" --snapshot-dir "$$SNAP" --ghc-version "$$GHC_VER" --ghc-src "$(GHC_PINNED_SRC)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --jstg-abi "$(DEMO_JSTG_ABI)" --out "$$SNAP/bootlib.index.json"; \
+	  $(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
+	  { echo "snapshot_from="; \
+	    echo "seed_list=$(DEMO_BOOTLIB_SEED_LIST) sha256=$$(shasum -a 256 "$(DEMO_BOOTLIB_SEED_LIST)" | cut -d' ' -f1)"; \
+	    echo "lib_list_filter=grep -v '/Main\.jstg\.json$$' lib_list_sha256=$$(shasum -a 256 "$$SNAP/seed-lib-docs.txt" | cut -d' ' -f1)"; \
+	    echo "index_sha256=$$(shasum -a 256 "$$SNAP/bootlib.index.json" | cut -d' ' -f1)"; } > "$$SNAP/reuse.txt"; \
+	fi; \
+	case "$$JAVA_HOME" in /*) ;; *) echo "prepare-demo: JAVA_HOME must be absolute" >&2; exit 2;; esac; \
+	echo "$$JAVA_HOME" > "$$SNAP/jdk-home.txt"; \
+	JAVA_LINE=$$("$$JAVA_HOME/bin/java" -version 2>&1 | head -1); \
+	VPP="$$($(PYTHON) -c 'import site,os; print(":".join(p for p in site.getsitepackages() if os.path.isdir(p)))')"; \
+	for p in $$(echo "$${PYTHONPATH:-}" | tr ':' ' '); do case "$$p" in /nix/store/*) VPP="$$VPP:$$p";; *) echo "prepare-demo: ignoring non-store PYTHONPATH entry $$p";; esac; done; \
+	echo "$$VPP" > "$$SNAP/validator-pythonpath.txt"; \
+	env -i PATH=/usr/bin:/bin PYTHONPATH="$$VPP" $(PYTHON) -c "import jsonschema" || { echo "prepare-demo: validator python cannot import jsonschema" >&2; exit 2; }; \
 	STAGE="$(BUILD_ROOT)/demo-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
 	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
 	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
@@ -444,10 +478,12 @@ prepare-demo: frontend rts-build-fast compiler-build-fast ## Stage the source-to
 	  echo "ghc=$(PINNED_GHC) version=$$GHC_VER"; \
 	  echo "ghc_src=$(GHC_PINNED_SRC)"; \
 	  echo "jstg_abi=$(DEMO_JSTG_ABI)"; \
+	  echo "validator_python=$(PYTHON) jsonschema=$$JSON_VER"; \
 	  echo "compiler_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar | cut -d' ' -f1)"; \
 	  echo "rts_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar | cut -d' ' -f1)"; \
 	  echo "bcprov_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar | cut -d' ' -f1)"; \
-	  echo "seed_list=$(DEMO_BOOTLIB_SEED_LIST)"; } > "$$SNAP/provenance.txt"; \
+	  echo "jdk_home=$$JAVA_HOME ($$JAVA_LINE)"; \
+	  cat "$$SNAP/reuse.txt"; } > "$$SNAP/provenance.txt"; \
 	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"
 install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
@@ -456,9 +492,17 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	@set -eu; \
 	P="$(PREFIX)"; mkdir -p "$$P/bin" "$$P/libexec/ghc-jvm" "$$P/share/ghc-jvm"; \
 	install -m 755 scripts/jvm_unknown_java25_ghc.py "$$P/bin/jvm-unknown-java25-ghc"; \
+	PYBIN=$$(command -v "$(PYTHON)"); \
+	case "$$PYBIN" in /*) ;; *) echo "install-demo: cannot resolve absolute python for $(PYTHON)" >&2; exit 2;; esac; \
+	{ echo "#!$$PYBIN"; tail -n +2 "$$P/bin/jvm-unknown-java25-ghc"; } > "$$P/bin/jvm-unknown-java25-ghc.new"; \
+	mv "$$P/bin/jvm-unknown-java25-ghc.new" "$$P/bin/jvm-unknown-java25-ghc"; \
+	chmod 755 "$$P/bin/jvm-unknown-java25-ghc"; \
 	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py "$$P/libexec/ghc-jvm/"; \
 	rm -rf "$$P/libexec/ghc-jvm/jstg2"; mkdir -p "$$P/libexec/ghc-jvm/jstg2"; \
 	for f in jstg2/*.py; do case "$$f" in *test_*) continue;; *) cp "$$f" "$$P/libexec/ghc-jvm/jstg2/";; esac; done; \
+	mkdir -p "$$P/libexec/ghc-jvm/schemas"; cp schemas/jstg-v2.schema.json "$$P/libexec/ghc-jvm/schemas/"; \
+	cp "$(BUILD_ROOT)/demo-bootlib/validator-pythonpath.txt" "$$P/libexec/ghc-jvm/validator-pythonpath.txt"; \
+	cp "$(BUILD_ROOT)/demo-bootlib/jdk-home.txt" "$$P/libexec/ghc-jvm/jdk-home.txt"; \
 	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
 	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
 	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$$P/libexec/ghc-jvm/jvm/"; \
@@ -470,6 +514,7 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	rm -rf "$$P/share/ghc-jvm/docs" "$$P/share/ghc-jvm/bootlib.index.json" "$$P/share/ghc-jvm/provenance.txt"; \
 	cp -R "$(BUILD_ROOT)/demo-bootlib/docs" "$$P/share/ghc-jvm/docs"; \
 	cp "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" "$(BUILD_ROOT)/demo-bootlib/provenance.txt" "$$P/share/ghc-jvm/"; \
+	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	"$$P/bin/jvm-unknown-java25-ghc" --version; \
 	echo "install-demo: installed to $$P"
 
