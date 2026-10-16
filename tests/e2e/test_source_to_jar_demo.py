@@ -47,15 +47,24 @@ command is absent, and a skip is NOT acceptance):
       the `jvm_sandbox.launch` `env_extra` seam (HOME-only); if the
       seam ever regresses, the leg records BLOCKED-ON-SHARED instead.
 
-Infrastructure: runs go through scripts/procgroup.py (a timeout ends
-the whole process group; the direct child is reaped or the run
-raises); child environments go through scripts/agent_env.py
-sanitize_env (no HELLO_* vars, no manual classpath, dev-tree
-GHC_JVM_* overrides stripped) plus owned TMPDIR/HOME scoping.
-scripts/jvm_sandbox.py is used only by leg 06 and only when the
-sandbox probe passes. Bounded timeouts everywhere. Each leg gets an
-exact log dir (argv/cwd/stdout/stderr/rc). No network. No historical
-/tmp artifacts at runtime: every leg uses fresh mkdtemp dirs.
+Infrastructure: children go through scripts/procgroup.py (a timeout
+ends the whole process group; the direct child is reaped or the run
+raises). EVERY `java -jar` run is prefixed with a deny-default
+sandbox-exec profile built by scripts/jvm_sandbox.py `profile()`
+(the copied jar FILE plus the observed JDK readable; the leg-owned
+TMPDIR writable; the child env with owned HOME + TMPDIR unchanged),
+so leak assertions inspect the owned dirs AFTER child exit. Observed
+bound, not hidden: this path gets the wall timeout, the
+process-group kill, and the launcher's own -Xmx1g /
+-XX:ActiveProcessorCount=4 defaults (Reexec caps uncapped
+dimensions), but no RLIMIT_CPU -- that stays a `launch()`-only
+feature, used by leg 06's direct probe-gated launch. Child
+environments go through scripts/agent_env.py sanitize_env (no
+HELLO_* vars, no manual classpath, dev-tree GHC_JVM_* overrides
+stripped) plus owned TMPDIR/HOME scoping. Bounded timeouts
+everywhere. Each leg gets an exact log dir (argv/cwd/stdout/stderr/rc).
+No network. No historical /tmp artifacts at runtime: every leg uses
+fresh mkdtemp dirs.
 """
 from __future__ import annotations
 
@@ -212,26 +221,124 @@ def clean_env(*, tmpdir: Path, homedir: Path) -> dict[str, str]:
     return env
 
 
+def is_java_jar_run(argv: list[str]) -> bool:
+    """True when argv is a generated-program run: `java -jar ...`."""
+    return (len(argv) >= 1 and os.path.basename(argv[0]) == "java"
+            and "-jar" in argv)
+
+
+_JDK_CACHE: dict[str, Path | None] = {}
+
+
+def cached_jdk_home(java: str, logdir: Path,
+                    env: dict[str, str]) -> Path | None:
+    """The JDK's home, observed once per java binary.
+
+    The first observation per binary goes through `jdk_home_of`
+    (exact logs, written once, so no two runs in one leg collide on
+    the log filenames); later runs reuse the cached home.
+    """
+    if java not in _JDK_CACHE:
+        _JDK_CACHE[java] = jdk_home_of(java, logdir, env)
+    return _JDK_CACHE[java]
+
+
+def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
+                   argv: list[str], cwd: Path,
+                   env: dict[str, str]) -> list[str]:
+    """Prefix a `java -jar` run with its deny-profile sandbox wrapper.
+
+    The profile is built by the committed `jvm_sandbox.profile()`
+    (file entries in `readable` get `literal` rules, dirs `subpath`):
+    readable covers ONLY the copied jar FILE plus the observed JDK,
+    the leg-owned TMPDIR is the writable work dir, and the child env
+    (owned HOME + TMPDIR) passes through unchanged, so leak
+    assertions inspect the owned dirs AFTER child exit. The profile
+    is written to the leg log dir as `{name}.sb`.
+    """
+    import jvm_sandbox  # noqa: E402  -- scripts/jvm_sandbox.py, sandbox branch only
+    java = argv[0]
+    if not os.path.isabs(java):
+        found = shutil.which(java)
+        test.assertIsNotNone(found, f"{name}: cannot resolve {java!r} on "
+                                   f"PATH for the profile exec rule\n"
+                                   f"log: {logdir}")
+        assert found is not None
+        java = found
+    jdk = cached_jdk_home(argv[0], logdir, env)
+    test.assertIsNotNone(jdk, f"{name}: cannot observe java.home for "
+                             f"{argv[0]}\nlog: {logdir}")
+    assert jdk is not None
+    jar_at = argv.index("-jar")
+    if jar_at + 1 >= len(argv):
+        test.fail(f"{name}: `-jar` without a jar in {argv}\nlog: {logdir}")
+    jar = Path(argv[jar_at + 1])
+    if not jar.is_absolute():
+        jar = cwd / jar
+    # Resolved (macOS TMPDIRs hide behind /var -> /private/var): the
+    # committed launch() resolves the same way before pasting paths
+    # into profile literals.
+    text = jvm_sandbox.profile(work=Path(env["TMPDIR"]).resolve(),
+                               executable=Path(java).resolve(),
+                               readable=[jar.resolve()], jdk=jdk)
+    profile_path = logdir / f"{name}.sb"
+    profile_path.write_text(text, encoding="utf-8")
+    (logdir / f"{name}.sandboxed.txt").write_text(
+        f"jar={jar}\n"
+        f"jdk={jdk}\n"
+        f"work={env['TMPDIR']}\n"
+        f"owned-home={env['HOME']}\n"
+        f"profile={profile_path}\n",
+        encoding="utf-8")
+    return [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *argv]
+
+
 def run_child(test: unittest.TestCase, logdir: Path, name: str,
               argv: list[str], cwd: Path, timeout: int,
               env: dict[str, str]) -> subprocess.CompletedProcess:
-    """One owned, reaped, logged child run (procgroup: timeout kills the group)."""
+    """One owned, reaped, logged child run (procgroup: timeout kills the group).
+
+    `java -jar ...` runs (generated programs) are prefixed with a
+    deny-default sandbox-exec profile (see `sandboxed_argv`); every
+    other child (demo-cmd compiles, pgrep, java probes) runs on bare
+    procgroup exactly as before. The run log records the effective
+    argv (identical to argv for non-jar children).
+    """
+    exec_argv = argv
+    if is_java_jar_run(argv):
+        exec_argv = sandboxed_argv(test, logdir, name, argv, cwd, env)
     try:
-        proc = procgroup.run(argv, timeout=timeout, cwd=str(cwd), env=env,
-                             text=False, capture_output=True)
+        proc = procgroup.run(exec_argv, timeout=timeout, cwd=str(cwd),
+                             env=env, text=False, capture_output=True)
     except subprocess.TimeoutExpired as exc:
         out = exc.output if isinstance(exc.output, bytes) else b""
         err = exc.stderr if isinstance(exc.stderr, bytes) else b""
-        write_run_log(logdir, name, argv=argv, cwd=cwd,
+        write_run_log(logdir, name, argv=exec_argv, cwd=cwd,
                       returncode="TIMEOUT", stdout=out, stderr=err, env=env)
         test.fail(f"{name}: timed out after {timeout}s (group killed)\n"
                   f"log: {logdir}")
         raise AssertionError("unreachable")
     assert isinstance(proc.stdout, bytes) and isinstance(proc.stderr, bytes)
-    write_run_log(logdir, name, argv=argv, cwd=cwd,
+    write_run_log(logdir, name, argv=exec_argv, cwd=cwd,
                   returncode=proc.returncode, stdout=proc.stdout,
                   stderr=proc.stderr, env=env)
     return proc
+
+
+def retain_build(logdir: Path, name: str, *paths: Path) -> None:
+    """Copy built jars/sources into the case log BEFORE any runtime step.
+
+    Work dirs are removed by cleanup even on failure; only the case log
+    (which has no cleanup) survives. Missing paths are recorded as
+    `<name>.retained-<base>.ABSENT` (never fatal: failure legs
+    legitimately produce no jar).
+    """
+    for src in paths:
+        if src.is_file():
+            shutil.copy(src, logdir / f"{name}.retained-{src.name}")
+        else:
+            (logdir / f"{name}.retained-{src.name}.ABSENT").write_text(
+                f"absent after {name}: {src}\n", encoding="utf-8")
 
 
 def fresh_work(test: unittest.TestCase, prefix: str) -> Path:
@@ -273,9 +380,9 @@ def snapshot_tree(root: Path) -> set[str]:
 def without_jvm_admin(entries: set[str]) -> list[str]:
     """Entries minus JVM-administrative residue (`hsperfdata_*`): the stock
     JVM writes its perf buffer under java.io.tmpdir on every run. That is
-    HotSpot's, not ours, and the run command stays a literal `java -jar`
-    (no -XX flags to hide it). Native-asset dirs and all other residue
-    are still asserted absent."""
+    HotSpot's, not ours, and the run adds no -XX flags to hide it (the
+    sandbox-exec prefix grants the deny profile, not JVM flags).
+    Native-asset dirs and all other residue are still asserted absent."""
     return sorted(p for p in entries
                   if not p.split("/")[0].startswith("hsperfdata_"))
 
@@ -368,6 +475,7 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0,
                          f"compile rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "Main.jar"
@@ -398,6 +506,7 @@ class DemoSourceToJar(unittest.TestCase):
         java = resolve_java()
         c1 = run_child(self, logdir, "compile-1", [cmd, "Main.hs"], work,
                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile-1", work / "Main.hs", work / "Main.jar")
         self.assertEqual(c1.returncode, 0)
         jar1 = (work / "Main.jar").read_bytes()
         run1 = run_child(self, logdir, "run-1", [java, "-jar", "Main.jar"],
@@ -407,6 +516,7 @@ class DemoSourceToJar(unittest.TestCase):
             HELLO_SRC.replace("Hello JVM!", CHANGED_GREETING), encoding="utf-8")
         c2 = run_child(self, logdir, "compile-2", [cmd, "Main.hs"], work,
                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile-2", work / "Main.hs", work / "Main.jar")
         self.assertEqual(c2.returncode, 0)
         jar2 = (work / "Main.jar").read_bytes()
         self.assertNotEqual(jar1, jar2, "recompile did not change jar bytes")
@@ -436,6 +546,7 @@ class DemoSourceToJar(unittest.TestCase):
         cpl = run_child(self, logdir, "compile",
                         [cmd, "-o", "spaced name.jar", "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "spaced name.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "spaced name.jar"
         self.assertTrue(jar.is_file(), f"spaced jar missing\nlog: {logdir}")
@@ -459,6 +570,7 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         elsewhere = fresh_work(self, "demo-args-run-")
         shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
@@ -485,6 +597,7 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Greeting.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         elsewhere = fresh_work(self, "demo-local-run-")
         shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
@@ -507,6 +620,7 @@ class DemoSourceToJar(unittest.TestCase):
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT,
                         clean_env(tmpdir=tmp, homedir=home))
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertNotEqual(cpl.returncode, 0, "bad source must fail")
         self.assertFalse((work / "Main.jar").exists(),
                          f"failed build left a FINAL jar\nlog: {logdir}")
@@ -542,6 +656,7 @@ class DemoSourceToJar(unittest.TestCase):
                         [cmd, "-o", "OUT.jar", "Main.hs"], work,
                         COMPILE_TIMEOUT,
                         clean_env(tmpdir=tmp, homedir=home))
+        retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
         self.assertNotEqual(cpl.returncode, 0, "bad source must fail")
         self.assertFalse((work / "OUT.jar").exists(),
                          f"failed build left OUT\nlog: {logdir}")
@@ -577,11 +692,13 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         ok = run_child(self, logdir, "compile-ok", [cmd, "Main.hs"], work,
                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile-ok", work / "Main.hs", work / "Main.jar")
         self.assertEqual(ok.returncode, 0)
         good = (work / "Main.jar").read_bytes()
         (work / "Main.hs").write_text(BAD_SRC, encoding="utf-8")
         bad = run_child(self, logdir, "compile-bad", [cmd, "Main.hs"],
                         work, COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile-bad", work / "Main.hs", work / "Main.jar")
         self.assertNotEqual(bad.returncode, 0)
         self.assertEqual((work / "Main.jar").read_bytes(), good,
                          f"failed rebuild clobbered the previous artifact\n"
@@ -614,6 +731,7 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0)
         elsewhere = fresh_work(self, "demo-cl-run-")
         # Unique per leg run: no stale carrier from an earlier crashed
@@ -712,7 +830,10 @@ class DemoSourceToJar(unittest.TestCase):
                             [java, "-jar", marker], elsewhere,
                             RUN_TIMEOUT, env)
             # procgroup.run returned: the direct child exited AND was
-            # reaped (else ProcessGroupNotReapedError). rc is reap evidence.
+            # reaped (else ProcessGroupNotReapedError). rc is reap
+            # evidence. The jar ran under the deny profile with owned
+            # TMPDIR/HOME, so the owned-dir inspection below observes
+            # post-exit leaks.
             self.assertEqual(run.returncode, 0,
                              f"run-{i} rc={run.returncode}\nlog: {logdir}")
             self.assertEqual(run.stdout, HELLO_OUT,
@@ -784,6 +905,7 @@ class DemoSourceToJar(unittest.TestCase):
         env = clean_env(tmpdir=tmp, homedir=home)
         cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
                         COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0)
         elsewhere = fresh_work(self, "demo-rt-run-")
         jar = elsewhere / "Main.jar"

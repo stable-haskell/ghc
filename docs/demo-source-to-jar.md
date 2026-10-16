@@ -86,22 +86,38 @@ program-args fixture (argv run asserted); 03c local-import fixture
 + no final jar; 04b unknown option → rc 2; 04c failed fresh build →
 no OUT/OUT.building/`*.staging-*`/partials/scratch; 04d failed
 rebuild → previous artifact bytes preserved and still runnable. 05
-two-launch cleanup (`pgrep -f <marker>` pattern-matched PIDs over the
-unique per-run copied-jar filename, validated by a positive control:
-an owned marker-carrying child is detected while live, then
-terminated+reaped and gone; owned-dir inspection + procgroup reaping
-execute; the sweep is OWED with reason ONLY when pgrep itself is
-unusable; owned facts only are logged, never the host table). 06
+two-launch cleanup (both `java -jar` runs under the deny profile
+with owned TMPDIR/HOME; `pgrep -f <marker>` pattern-matched PIDs
+over the unique per-run copied-jar filename, validated by a
+positive control: an owned marker-carrying child is detected while
+live, then terminated+reaped and gone; owned-dir inspection
+post-exit + procgroup reaping execute; the sweep is OWED with
+reason ONLY when pgrep itself is unusable; owned facts only are
+logged, never the host table). 06
 OWED-OUTER runtime independence under a deny profile with an owned
 HOME (this JDK crashed with HOME unset; TMPDIR scoped to the
 launch's private work dir) — the owned HOME rides the
 `jvm_sandbox.launch` `env_extra` seam (HOME-only allowlist; the leg
 still records BLOCKED-ON-SHARED if the seam ever regresses; Root
-runs it outside the nested sandbox).
+runs it outside the nested sandbox; the leg keeps its direct
+launch).
 Child envs pop `PYTHONPATH`/`JAVA_HOME` to prove self-contained
 install discovery (a leg failing for lack of ambient discovery is a
 real BLOCKED-ON-SHARED finding). Full leg text lives in the test
 module docstring.
+
+- Every generated-program run is sandboxed: each leg's `java -jar`
+  runs execute under the deny-default `jvm_sandbox` profile (the
+  copied jar file + observed JDK readable, owned TMPDIR writable,
+  owned HOME) via `run_child`, and leak assertions inspect the
+  owned dirs after child exit; compiles, pgrep sweeps, and java
+  probes stay on bare `procgroup`. Observed bound: wall timeout +
+  process-group kill only, no RLIMIT_CPU (that stays leg 06's
+  direct-`launch()` bound).
+- Every leg retains its built jar + sources into the surviving case
+  log immediately after compile (before any runtime step); work
+  dirs are removed by cleanup even on failure, so without this a
+  runtime failure deletes its own evidence.
 
 ## Demonstration (filled at qualification; REAL output only)
 
