@@ -12,6 +12,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,24 @@ assert SPEC is not None and SPEC.loader is not None
 pruner = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = pruner
 SPEC.loader.exec_module(pruner)
+
+# Reuse the maintained installed source-to-JAR suite's exact fixtures,
+# sanitized environments, owned child process groups, logging, and sandbox.
+DEMO_TEST = ROOT / "tests" / "e2e" / "test_source_to_jar_demo.py"
+DEMO_SPEC = importlib.util.spec_from_file_location("source_to_jar_demo_for_prune", DEMO_TEST)
+assert DEMO_SPEC is not None and DEMO_SPEC.loader is not None
+demo = importlib.util.module_from_spec(DEMO_SPEC)
+sys.modules[DEMO_SPEC.name] = demo
+DEMO_SPEC.loader.exec_module(demo)
+
+sys.path.insert(0, str(ROOT / "scripts"))
+DRIVER_SPEC = importlib.util.spec_from_file_location(
+    "ghc_jvm_for_prune_hook", ROOT / "scripts" / "ghc_jvm.py"
+)
+assert DRIVER_SPEC is not None and DRIVER_SPEC.loader is not None
+driver = importlib.util.module_from_spec(DRIVER_SPEC)
+sys.modules[DRIVER_SPEC.name] = driver
+DRIVER_SPEC.loader.exec_module(driver)
 
 RTS_ABI = "ghc-jvm-rts-0.4-draft"
 ENTRY = {
@@ -408,6 +428,194 @@ class ExecutableMetadataPruning(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr.decode())
         self.assertTrue(self.output.is_file())
+
+
+def _zip_payloads(path: Path) -> tuple[list[str], dict[str, bytes]]:
+    with zipfile.ZipFile(path, "r") as jar:
+        names = jar.namelist()
+        return names, {name: jar.read(name) for name in names}
+
+
+class InstalledExecutableMetadataPruning(unittest.TestCase):
+    """Opt-in real source -> installed executable -> sandboxed JAR run.
+
+    Set GHC_JVM_PRUNE_INSTALL_HOME to an already prepared install. This test
+    never installs or mutates it. The explicit GHC_JVM_HOME in the sanitized
+    child env makes the wrapper load only that install's driver; both driver
+    and prune helper must exist beside each other in its libexec tree.
+    """
+
+    maxDiff = 4096
+
+    def _prepared_install(self) -> tuple[Path, Path, Path]:
+        raw_home = os.environ.get("GHC_JVM_PRUNE_INSTALL_HOME")
+        if not raw_home:
+            self.skipTest(
+                "SKIP (NOT ACCEPTANCE): set GHC_JVM_PRUNE_INSTALL_HOME to an already prepared install"
+            )
+        home = Path(raw_home).resolve()
+        cmd = home / "bin" / "jvm-unknown-java25-ghc"
+        libexec = home / "libexec" / "ghc-jvm"
+        installed_driver = libexec / "ghc_jvm.py"
+        installed_helper = libexec / "prune_executable_metadata.py"
+        self.assertTrue(cmd.is_file(), f"missing installed command: {cmd}")
+        self.assertTrue(installed_driver.is_file(), f"missing installed driver: {installed_driver}")
+        self.assertTrue(installed_helper.is_file(), f"missing installed pruning helper: {installed_helper}")
+        self.assertEqual(installed_driver.resolve().parent, libexec.resolve())
+        self.assertEqual(installed_helper.resolve().parent, libexec.resolve())
+        self.assertEqual(
+            hashlib.sha256(installed_driver.read_bytes()).digest(),
+            hashlib.sha256((ROOT / "scripts" / "ghc_jvm.py").read_bytes()).digest(),
+            "prepared install driver is stale relative to this source tree",
+        )
+        self.assertEqual(
+            hashlib.sha256(installed_helper.read_bytes()).digest(),
+            hashlib.sha256(SCRIPT.read_bytes()).digest(),
+            "prepared install pruning helper is stale relative to this source tree",
+        )
+        return home, cmd, installed_helper
+
+    def test_installed_full_and_pruned_executables_match_and_preserve_assets(self) -> None:
+        home, cmd, _helper = self._prepared_install()
+        logdir = demo.case_log(self)
+        work = demo.fresh_work(self, "metadata-prune-src-")
+        tmp = demo.fresh_work(self, "metadata-prune-tmp-")
+        owned_home = demo.fresh_work(self, "metadata-prune-home-")
+        demo.install_fixture(self, demo.FIXTURES / "hello" / "Main.hs",
+                             work / "Main.hs", demo.HELLO_SRC)
+        env = demo.clean_env(tmpdir=tmp, homedir=owned_home)
+        # This explicit selector forbids the wrapper's checkout convenience path.
+        env["GHC_JVM_HOME"] = str(home)
+
+        full = work / "full.jar"
+        full_build = demo.run_child(
+            self, logdir, "compile-full", [str(cmd), "Main.hs", "-o", str(full)],
+            work, demo.COMPILE_TIMEOUT, env,
+        )
+        demo.retain_build(logdir, "compile-full", work / "Main.hs", full)
+        self.assertEqual(full_build.returncode, 0,
+                         f"full-export compile rc={full_build.returncode}\nlog: {logdir}")
+        self.assertTrue(full.is_file(), f"full-export JAR missing\nlog: {logdir}")
+
+        pruned = work / "pruned.jar"
+        pruned_build = demo.run_child(
+            self, logdir, "compile-pruned",
+            [str(cmd), "--prune-metadata", "Main.hs", "-o", str(pruned)],
+            work, demo.COMPILE_TIMEOUT, env,
+        )
+        demo.retain_build(logdir, "compile-pruned", work / "Main.hs", pruned)
+        self.assertEqual(pruned_build.returncode, 0,
+                         f"pruned compile rc={pruned_build.returncode}\nlog: {logdir}")
+        self.assertTrue(pruned.is_file(), f"pruned JAR missing\nlog: {logdir}")
+
+        full_names, full_entries = _zip_payloads(full)
+        pruned_names, pruned_entries = _zip_payloads(pruned)
+        self.assertEqual(full_names, pruned_names, "pruning changed ZIP entry names/order")
+        self.assertEqual(len(full_names), len(set(full_names)), "full JAR has duplicate ZIP names")
+        self.assertEqual(len(pruned_names), len(set(pruned_names)), "pruned JAR has duplicate ZIP names")
+        self.assertEqual(
+            full_entries[pruner.ENTRY_PATH], pruned_entries[pruner.ENTRY_PATH],
+            "compiler-recorded entry/runMainIO root changed",
+        )
+        nonmetadata = [name for name in full_names if not name.endswith(".link.json")]
+        self.assertTrue(nonmetadata)
+        for name in nonmetadata:
+            self.assertEqual(full_entries[name], pruned_entries[name], name)
+        native_names = [name for name in full_names
+                        if name.startswith("NATIVE/") or name == "META-INF/ghcjvm/native.json"]
+        license_names = [name for name in full_names if name.startswith("META-INF/ghcjvm/licenses/")]
+        self.assertTrue(native_names, "assembled executable omitted native payloads")
+        self.assertTrue(license_names, "assembled executable omitted dependency licenses")
+        for name in native_names + license_names:
+            self.assertEqual(full_entries[name], pruned_entries[name], name)
+
+        full_binding_count = 0
+        pruned_binding_count = 0
+        full_flush = set()
+        pruned_flush = set()
+        for name in full_names:
+            if not name.endswith(".link.json"):
+                continue
+            full_doc = json.loads(full_entries[name])
+            pruned_doc = json.loads(pruned_entries[name])
+            self.assertEqual(set(full_doc) - {"bindings", "static_defs"},
+                             set(pruned_doc) - {"bindings", "static_defs"}, name)
+            for key in set(full_doc) - {"bindings", "static_defs"}:
+                self.assertEqual(full_doc[key], pruned_doc[key], f"{name}:{key}")
+            full_binding_count += len(full_doc["bindings"])
+            pruned_binding_count += len(pruned_doc["bindings"])
+            for doc, target in ((full_doc, full_flush), (pruned_doc, pruned_flush)):
+                target.update(
+                    pruner._identity_key(binding["id"], name)
+                    for binding in doc["bindings"]
+                    if binding.get("id", {}).get("module") == "GHC.Internal.TopHandler"
+                    and binding.get("id", {}).get("name") == "flushStdHandles"
+                    and "ord" not in binding.get("id", {})
+                )
+        self.assertGreater(full_binding_count, pruned_binding_count,
+                           "opt-in pruning did not reduce exported link bindings")
+        self.assertTrue(full_flush, "unpruned executable has no canonical optional flush root")
+        self.assertEqual(full_flush, pruned_flush, "optional flush root was pruned")
+
+        java_record = (home / "libexec" / "ghc-jvm" / "jdk-home.txt").read_text(encoding="utf-8").strip()
+        java = str(Path(java_record) / "bin" / "java")
+        runs = []
+        for name, artifact in (("run-full", full), ("run-pruned", pruned)):
+            run_dir = demo.fresh_work(self, f"metadata-prune-{name}-")
+            shutil.copy2(artifact, run_dir / "Hello.jar")
+            run = demo.run_child(
+                self, logdir, name, [java, "-jar", "Hello.jar"], run_dir,
+                demo.RUN_TIMEOUT, demo.clean_env(tmpdir=tmp, homedir=owned_home),
+            )
+            self.assertEqual(run.returncode, 0, f"{name} rc={run.returncode}\nlog: {logdir}")
+            self.assertEqual(run.stdout, demo.HELLO_OUT, f"{name} stdout={run.stdout!r}\nlog: {logdir}")
+            self.assertEqual(len(run.stdout), 11)
+            self.assertEqual(run.stderr, b"", f"{name} stderr={run.stderr!r}\nlog: {logdir}")
+            runs.append((run.returncode, run.stdout, run.stderr))
+        self.assertEqual(runs[0], runs[1], "pruned and full executable outcomes differ")
+
+    def test_prune_hook_refusal_and_helper_failure_preserve_existing_output(self) -> None:
+        """The existing driver hook never publishes after either failed step."""
+        with tempfile.TemporaryDirectory(prefix="ghcjvm-prune-hook-") as raw:
+            root = Path(raw)
+            assembled = root / "original.jar"
+            assembled.write_bytes(b"unpruned-original")
+            out = root / "already-good.jar"
+            original_output = b"previous successful artifact"
+            out.write_bytes(original_output)
+            tools = {
+                "compiler_jar": root / "compiler.jar",
+                "rts_jar": root / "rts.jar",
+                "bcprov_jar": root / "bcprov.jar",
+                "validator_home": root,
+            }
+            refused = subprocess.CompletedProcess([], 3, "", "canonical Linker refusal\n")
+            with mock.patch.object(driver, "executable_step", return_value=refused) as step:
+                rc = driver.prune_validated_build(tools, assembled, out, "/pinned/java", 2)
+            self.assertEqual(rc, 5)
+            self.assertEqual(out.read_bytes(), original_output)
+            self.assertEqual(step.call_count, 1)
+            validate_argv = step.call_args.args[1]
+            self.assertIn("ghcjvm.rts.PrePruneValidate", validate_argv)
+            self.assertIn(str(assembled), validate_argv)
+
+            attestation = json.dumps({
+                "validated": True, "jar": str(assembled),
+                "sha256": hashlib.sha256(assembled.read_bytes()).hexdigest(),
+            }) + "\n"
+            steps = [
+                subprocess.CompletedProcess([], 0, attestation, ""),
+                subprocess.CompletedProcess([], 5, "", "pruner refusal\n"),
+            ]
+            with mock.patch.object(driver, "executable_step", side_effect=steps) as step:
+                rc = driver.prune_validated_build(tools, assembled, out, "/pinned/java", 2)
+            self.assertEqual(rc, 5)
+            self.assertEqual(out.read_bytes(), original_output)
+            self.assertEqual(step.call_count, 2)
+            prune_argv = step.call_args.args[1]
+            self.assertIn("--program", prune_argv)
+            self.assertIn(str(assembled), prune_argv)
+            self.assertEqual(list(root.glob("already-good.jar.prune-*")), [])
 
 
 if __name__ == "__main__":
