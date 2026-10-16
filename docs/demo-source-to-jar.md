@@ -46,20 +46,27 @@ JVM!` + LF (11 bytes), empty stderr, exit 0. The earlier cached
 `<prefix>/bin/jvm-unknown-java25-ghc`, `libexec/ghc-jvm/` (BUILD_ROOT
 shape: `frontend/`, `jvm/`, `deps/`, `native/`, `licenses/`, plus the
 `jstg2` validator package and the `ghc_jvm.py` shared driver),
-`share/ghc-jvm/` (`bootlib.index.json` + `docs/` snapshot).
+`share/ghc-jvm/` (`bootlib.index.json` + `docs/` snapshot +
+`validation-receipt.json`).
 `GHC_JVM_HOME` overrides discovery for dev trees. Setup: `make
-prepare-demo-stage` (qualified two ways: full build with per-doc
-`jstg2` validation, or `DEMO_SNAPSHOT_FROM=` reuse of the accepted
-204-doc snapshot with hash-integrity check only — validation
-inherited, never repeated cosmetically; + native/licenses staging +
-recorded validator path/JDK pins) then `make install-demo PREFIX=...`
-(PREFIX outside the checkout; pins the wrapper interpreter, records
-provenance). Setup is QUALIFIED (installs reproduce byte-identical
-drivers; `prepare-demo` full path also builds). After setup,
-compile/run need no manual classpath, entry, native properties, or
-`HELLO_*` variables (child envs pop `PYTHONPATH`/`JAVA_HOME` to prove
-it). The jar runtime needs only `java -jar` (no checkout/compiler
-install/boot cache/scratch).
+prepare-demo-stage`, then `make install-demo PREFIX=...` (PREFIX
+outside the checkout). Qualification is a full 207-doc per-doc
+`jstg2` validation minting an exact-bound receipt (ordered doc
+hashes, profile, frontend, validator bytes, interpreter, dependency
+closure), or reuse of a compatible snapshot that already carries a
+valid receipt (re-checked per compile; the driver fully validates on
+any doubt). A bare schema-1 index / hash-only carry can NEVER
+authorize skipping validation, and install refuses without a
+receipt. The prepared qualified frontend binary and library inputs
+are reused as-is (verified, never rebuilt here); a fresh frontend
+rebuild would be a new qualification, not this setup. `make
+install-demo` pins the wrapper interpreter, ships the receipt/tool
+records, and appends install provenance. Setup is QUALIFIED
+(installs reproduce byte-identical drivers; `prepare-demo` full path
+also builds). After setup, compile/run need no manual classpath,
+entry, native properties, or `HELLO_*` variables (child envs pop
+`PYTHONPATH`/`JAVA_HOME` to prove it). The jar runtime needs only
+`java -jar` (no checkout/compiler install/boot cache/scratch).
 
 ## Lane ownership (delivered; shared paths integrator-owned)
 
@@ -134,10 +141,11 @@ module docstring.
 ## Demonstration (REAL output only; see staged delivery below)
 
 Setup (qualified): `make prepare-demo-stage` (full 207-doc build
-with per-doc `jstg2` + receipt mint, or accepted-snapshot resume) +
-`make prepare-demo-tools` (records `NIX_CC/bin`) + `make install-demo
-PREFIX=<outside-checkout>` (pins interpreter, ships receipt/tools
-records, appends install provenance).
+with per-doc `jstg2` + receipt mint, or reuse of a compatible
+snapshot already carrying a valid receipt; records the `NIX_CC`
+tool dir automatically — no separate call needed) + `make
+install-demo PREFIX=<outside-checkout>` (pins interpreter, ships
+receipt/tools records, appends install provenance).
 
 Compile (bare installed command, minimal env — install/bin, JDK/bin,
 `/usr/bin`, `/bin` only; no `JAVA_HOME`/`PYTHONPATH`/Nix vars):
