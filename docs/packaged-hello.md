@@ -171,8 +171,10 @@ The `879e4931` baseline predates batch-11 deltas. Build:
 
 ```sh
 make jar-hello JAR_OUT=.build/dist/Hello.jar
-# then, from any cwd, no flags:
-java -jar .build/dist/Hello.jar
+# then, from a chosen directory outside the checkout, no flags:
+mkdir -p /tmp/hello-run && cp .build/dist/Hello.jar /tmp/hello-run/
+cd /tmp/hello-run && java -jar Hello.jar
+# (equivalently: java -jar /absolute/path/to/Hello.jar from any cwd)
 ```
 
 Assembled acceptance `tests/e2e/test_jar_packaged_hello.py`
