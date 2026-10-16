@@ -558,6 +558,61 @@ class ReceiptReuseTest(_BootlibCase):
         self.assertEqual(rc, 1)
         self.assertIn("STALE (validator:", line)
 
+    def test_validator_key_set_exact_fresh(self):
+        home = self.validator_home_copy()
+        _, index, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc()}
+        )
+        receipt = self.write_receipt(self.craft_receipt(index, profile, rows, home))
+        rc, line = self.reuse(index, receipt, home)
+        self.assertEqual((rc, line), (0, "receipt: FRESH (1 docs)"))
+
+    def test_validator_empty_key_set_stale_despite_mutation(self):
+        # The recorded subset alone must never decide: an emptied key
+        # set plus a mutated validator still refuses.
+        home = self.validator_home_copy()
+        _, index, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc()}
+        )
+        live = self.craft_receipt(index, profile, rows, home)
+        receipt = self.write_receipt(live)
+        rc, _ = self.reuse(index, receipt, home)
+        self.assertEqual(rc, 0)
+        live["validator"]["files"] = {}
+        receipt = self.write_receipt(live)
+        target = home / "jstg2" / "validate.py"
+        data = bytearray(target.read_bytes())
+        data[0] ^= 0x01
+        target.write_bytes(bytes(data))
+        rc, line = self.reuse(index, receipt, home)
+        self.assertEqual(rc, 1)
+        self.assertIn("STALE (validator:", line)
+
+    def test_validator_missing_key_stale(self):
+        home = self.validator_home_copy()
+        _, index, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc()}
+        )
+        live = self.craft_receipt(index, profile, rows, home)
+        live["validator"]["files"].pop("schemas/jstg-v2.schema.json")
+        receipt = self.write_receipt(live)
+        rc, line = self.reuse(index, receipt, home)
+        self.assertEqual(rc, 1)
+        self.assertIn("STALE (validator:", line)
+
+    def test_validator_extra_key_stale(self):
+        # Extra keys (including path escapes) never validate.
+        home = self.validator_home_copy()
+        _, index, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc()}
+        )
+        live = self.craft_receipt(index, profile, rows, home)
+        live["validator"]["files"]["../escape.py"] = "0" * 64
+        receipt = self.write_receipt(live)
+        rc, line = self.reuse(index, receipt, home)
+        self.assertEqual(rc, 1)
+        self.assertIn("STALE (validator:", line)
+
     def test_changed_interpreter_stale(self):
         home = self.validator_home_copy()
         _, index, profile, rows = self.stub_snapshot(

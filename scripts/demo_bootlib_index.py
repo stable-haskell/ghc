@@ -980,6 +980,9 @@ def _reuse_check(
     if frontend_digest != r_frontend.get("sha256"):
         return False, "receipt: STALE (frontend: bytes differ from receipt)"
     files = r_validator["files"]
+    want_keys = {f"jstg2/{m}" for m in VALIDATOR_MODULES} | {SCHEMA_REL}
+    if set(files.keys()) != want_keys:
+        return False, "receipt: STALE (validator: key set differs from expected)"
     home = _validator_home_for(validator_home_arg)
     for rel, want in files.items():
         if not isinstance(rel, str) or not isinstance(want, str):
