@@ -483,7 +483,8 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	VPP="$$($(PYTHON) -c 'import site,os; print(":".join(p for p in site.getsitepackages() if os.path.isdir(p)))')"; \
 	for p in $$(echo "$${PYTHONPATH:-}" | tr ':' ' '); do case "$$p" in /nix/store/*) VPP="$$VPP:$$p";; *) echo "prepare-demo: ignoring non-store PYTHONPATH entry $$p";; esac; done; \
 	echo "$$VPP" > "$$SNAP/validator-pythonpath.txt"; \
-	env -i PATH=/usr/bin:/bin PYTHONPATH="$$VPP" $(PYTHON) -c "import jsonschema" || { echo "prepare-demo: validator python cannot import jsonschema" >&2; exit 2; }; \
+	PY_ABS=$$(command -v $(PYTHON)); case "$$PY_ABS" in /*) ;; *) echo "prepare-demo: cannot resolve absolute $(PYTHON)" >&2; exit 2;; esac; \
+	env -i PATH=/usr/bin:/bin PYTHONPATH="$$VPP" "$$PY_ABS" -c "import jsonschema" || { echo "prepare-demo: validator python cannot import jsonschema" >&2; exit 2; }; \
 	$(MAKE) prepare-demo-tools; \
 	STAGE="$(BUILD_ROOT)/demo-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
 	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
