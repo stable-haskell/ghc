@@ -3,7 +3,8 @@
 {-# LANGUAGE UnboxedTuples #-}
 module Main where
 
-import GHC.Exts (Array#, ByteArray#, Double#, Int#, Word#,
+import GHC.Exts (Array#, ByteArray#, Double(D#), Double#,
+                 Int(I#), Int#, Word(W#), Word#,
                  indexWord64Array#, sizeofArray#, sizeofByteArray#,
                  unpackClosure#, word64ToWord#)
 
