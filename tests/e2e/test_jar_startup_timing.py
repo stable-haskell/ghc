@@ -152,6 +152,23 @@ class JarStartupTimingCheck(unittest.TestCase):
         self.assertTrue(run["timed_out"])
         self.assertFalse(run["accepted"])
 
+    def test_measurement_stops_after_first_rejected_launch(self) -> None:
+        output = self.root / "stop-after-rejection"
+        with mock.patch.object(measure_jar_startup, "source_binding", return_value=("test", False)), \
+             mock.patch.object(measure_jar_startup, "java_version", return_value="test JDK"), \
+             mock.patch.object(measure_jar_startup, "run_one",
+                               return_value={"launch_index": 1, "accepted": False}) as run_one:
+            result = measure_jar_startup.main([
+                "--java", str(JAVA), "--jar", str(self.jar), "--output", str(output),
+                "--runs", "5",
+            ])
+        self.assertEqual(result, 1)
+        run_one.assert_called_once()
+        summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["requested_launch_count"], 5)
+        self.assertTrue(summary["stopped_after_rejection"])
+        self.assertEqual(len(summary["runs"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

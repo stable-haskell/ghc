@@ -344,11 +344,17 @@ def main(argv: list[str] | None = None) -> int:
         "outer_wall_time": "driver monotonic wall time across complete java process and genuine exec",
         "phase_clock_policy": "each JVM image has local nanoTime; JVM startup/exec and other launcher/runtime work are not separately attributed",
         "cpu_measurement_scope": "RUSAGE_CHILDREN cumulative child usage delta includes completed ps samplers and wrapper children where collected; not Java-only CPU",
+        "requested_launch_count": opts.runs,
         "runs": [],
     }
-    runs = [run_one(java, jdk, jar, opts.output, i, opts.timeout, opts.heap_cap,
-                    opts.cpu_cap, opts.rss_cap_mib * 1024**2, args)
-            for i in range(1, opts.runs + 1)]
+    runs = []
+    for i in range(1, opts.runs + 1):
+        run = run_one(java, jdk, jar, opts.output, i, opts.timeout, opts.heap_cap,
+                      opts.cpu_cap, opts.rss_cap_mib * 1024**2, args)
+        runs.append(run)
+        if not run["accepted"]:
+            summary["stopped_after_rejection"] = True
+            break
     summary["runs"] = runs
     (opts.output / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     print(f"measure_jar_startup: {len(runs)} launches recorded; evidence={opts.output}")
