@@ -328,18 +328,58 @@ compiler-build-fast: ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (req
 # out of the repo at 86MB; override to reproduce from other inputs).
 # GHC_PINNED_SRC is read at BUILD time only; the runtime jar carries the
 # license texts and needs no store path.
+# Variants (frozen with the E2E driver): FIXTURE=<name> selects
+# tests/e2e/fixtures/jarhello/<name>/ case sources, OPT=O0|O1 selects
+# optimization, MAIN_IS=Other.start selects -main-is routing (only with
+# FIXTURE=othermain). The default FIXTURE=hello OPT=O1 uses the retained
+# Hello docs directly; any other variant exports per-case docs through
+# scripts/jarhello_case_export.py (pinned frontend + retained base docs).
 HELLO_DOCS_LIST ?= /tmp/hello-keepalive1-docs.txt
+# Variant closure extension (Environment, Exit, ExecutablePath), exported
+# per-build by the helper's bounded --extra-module mode at the exact
+# retained fd1 recipe (byte-identical to the hash-verified manual export,
+# 203/203 overlapping interface hashes). The default hello path never
+# reads these; the immutable 204 base docs are never modified.
+HELLO_EXTRA_MODULES ?= GHC.Internal.System.Environment GHC.Internal.System.Environment.ExecutablePath GHC.Internal.System.Exit
+# Explicit optional batch input: reuse an already-exported extra-docs list
+# (one path per line) instead of regenerating per variant. Empty by
+# default, in which case the helper exports reproducibly every build.
+HELLO_EXTRA_DOCS_LIST ?=
 GHC_PINNED_SRC ?= /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
-jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (JAR_OUT=<path> required; run: java -jar <path>)
+HELLO_BASE_DOCS_DIR ?= /tmp/hello-closure-fd2/out
+PINNED_GHC ?= /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+FIXTURE ?= hello
+OPT ?= O1
+MAIN_IS ?=
+jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (JAR_OUT=<path> required; FIXTURE/OPT/MAIN_IS select variants; run: java -jar <path>)
 	@if [ -z "$(JAR_OUT)" ]; then echo "jar-hello: JAR_OUT=<path> is required" >&2; exit 2; fi
 	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "jar-hello: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
-	@if [ ! -f "$(HELLO_DOCS_LIST)" ]; then echo "jar-hello: missing docs list $(HELLO_DOCS_LIST) (override HELLO_DOCS_LIST)" >&2; exit 2; fi
+	@if [ "$(OPT)" != "O0" ] && [ "$(OPT)" != "O1" ]; then echo "jar-hello: OPT must be O0|O1" >&2; exit 2; fi
+	@if [ -n "$(MAIN_IS)" ] && [ "$(FIXTURE)" != "othermain" ]; then echo "jar-hello: MAIN_IS is only valid with FIXTURE=othermain" >&2; exit 2; fi
+	@if [ -n "$(MAIN_IS)" ] && [ "$(MAIN_IS)" != "Other.start" ]; then echo "jar-hello: MAIN_IS must be Other.start" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "jar-hello: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
 	@set -eu; \
 	STAGE="$(BUILD_ROOT)/jar-hello-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
+	DOCS_LIST="$(HELLO_DOCS_LIST)"; \
+	if [ "$(FIXTURE)" != "hello" ] || [ "$(OPT)" != "O1" ] || [ -n "$(MAIN_IS)" ]; then \
+	  if [ ! -f scripts/jarhello_case_export.py ]; then echo "jar-hello: variant $(FIXTURE)/$(OPT)/$(MAIN_IS) needs scripts/jarhello_case_export.py" >&2; exit 2; fi; \
+	  if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "jar-hello: variant needs make frontend first" >&2; exit 2; fi; \
+	  if [ ! -d "$(HELLO_BASE_DOCS_DIR)" ]; then echo "jar-hello: missing base docs $(HELLO_BASE_DOCS_DIR)" >&2; exit 2; fi; \
+	  MAIN_IS_FLAG=""; if [ -n "$(MAIN_IS)" ]; then MAIN_IS_FLAG="--main-is $(MAIN_IS)"; fi; \
+	  EXTRA_FLAGS=""; for m in $(HELLO_EXTRA_MODULES); do EXTRA_FLAGS="$$EXTRA_FLAGS --extra-module $$m"; done; \
+	  if [ -n "$(HELLO_EXTRA_DOCS_LIST)" ]; then \
+	    [ -f "$(HELLO_EXTRA_DOCS_LIST)" ] || { echo "jar-hello: HELLO_EXTRA_DOCS_LIST=$(HELLO_EXTRA_DOCS_LIST) not found" >&2; exit 1; }; \
+	    $(PYTHON) scripts/jarhello_case_export.py --fixture "$(FIXTURE)" --opt "$(OPT)" $$MAIN_IS_FLAG --base-docs "$(HELLO_BASE_DOCS_DIR)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --ghc "$(PINNED_GHC)" --out "$$STAGE/case" --docs-list "$$STAGE/case-docs.txt"; \
+	    LC_ALL=C sort -u "$$STAGE/case-docs.txt" "$(HELLO_EXTRA_DOCS_LIST)" > "$$STAGE/variant-docs.txt"; DOCS_LIST="$$STAGE/variant-docs.txt"; \
+	  else \
+	    $(PYTHON) scripts/jarhello_case_export.py --fixture "$(FIXTURE)" --opt "$(OPT)" $$MAIN_IS_FLAG --base-docs "$(HELLO_BASE_DOCS_DIR)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --ghc "$(PINNED_GHC)" --out "$$STAGE/case" --docs-list "$$STAGE/case-docs.txt" $$EXTRA_FLAGS; \
+	    DOCS_LIST="$$STAGE/case-docs.txt"; \
+	  fi; \
+	fi; \
+	if [ ! -f "$$DOCS_LIST" ]; then echo "jar-hello: missing docs list $$DOCS_LIST" >&2; exit 2; fi; \
 	JAVA="$$JAVA_HOME/bin/java"; \
 	CP="$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar"; \
-	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --require-entry --jar "$$STAGE/hello205.jar" $$(cat "$(HELLO_DOCS_LIST)"); \
+	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --require-entry --jar "$$STAGE/hello205.jar" $$(cat "$$DOCS_LIST"); \
 	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
 	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
 	ASSET_SHA=$$(echo "$$ASSET_LINE" | sed 's/.*sha256=\([0-9a-f]*\).*/\1/'); \
@@ -355,8 +395,11 @@ jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (
 	  d="$$STAGE/licenses/ghc-9.14/$$(dirname $$f)"; mkdir -p "$$d"; cp "$(GHC_PINNED_SRC)/$$f" "$$d/"; \
 	done; \
 	{ echo "# Bundled license texts (build-time copies; the runtime jar needs no store path)"; \
+	  echo "# ghcjvm/LICENSE: Apache-2.0 (this repository)"; \
+	  echo "# bcprov-jdk18on-1.83/LICENSE.txt: Bouncy Castle MIT-style (see text)"; \
+	  echo "# ghc-9.14/*: GHC libraries BSD-3-Clause (see texts)"; \
 	  echo "# Pinned GHC source: $(GHC_PINNED_SRC)"; \
-	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f | sort)); } > "$$STAGE/licenses/README.md"; \
+	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f ! -name 'README.md' | sort)); } > "$$STAGE/licenses/README.md"; \
 	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.AssembleExecutable --program "$$STAGE/hello205.jar" --rts "$(BUILD_ROOT)/jvm/rts" --dep "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" --native "$$STAGE/nativedir" --licenses "$$STAGE/licenses" --out "$(JAR_OUT)"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test

@@ -1,0 +1,7 @@
+FIXTURE=uncaught: Uncaught exception ghc-internal:GHC.Internal.Exception.ErrorCall:
+
+jar-uncaught-boom
+
+HasCallStack backtrace:
+  error, called at UncaughtMain.hs:15:8 in main:Main
+

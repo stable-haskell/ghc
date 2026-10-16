@@ -195,6 +195,11 @@ public final class SignalInstallNativeChild {
     boolean havePrior = false;
     boolean restored = false;
     try {
+      // Full native selection first: selectSignalNative now also runs the
+      // SignalTerminal lane, which refuses without the proven PosixTermOps
+      // provider from selectNative (same order as JarMain/Main production
+      // startup and the SignalBoundary children).
+      NativeBootstrap.selectNative();
       NativeBootstrap.selectSignalNative();
       check("signal profile selected", NativeBootstrap.isSignalSelected(),
           "selector returned with the signal profile unselected?!");

@@ -451,6 +451,15 @@ public final class Linker {
       throw new Refused(
           "no exported root binding " + pretty(rootId) + " declared in " + declaringModule);
     }
+    if ("caf".equals(entry.entry().get("kind"))) {
+      // O0 roots are genuine updatable CAFs, not functions. The compiler
+      // records them truthfully; EXECUTION refuses loudly here because
+      // CAF entry (evaluate under update frames, then drive the
+      // resulting IO action) is a distinct owed semantic — never a
+      // silent mis-link, never a numbered-alias guess.
+      throw new Refused("program entry root " + pretty(rootId) + " declared in "
+          + declaringModule + " is a CAF; CAF-root execution is unsupported");
+    }
     Binding second = findEntry("GHC.Internal.TopHandler", "flushStdHandles");
     String entryKey = key(entry.entry().get("id"));
     reach(entryKey);

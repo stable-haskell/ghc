@@ -186,6 +186,9 @@ final class Codegen {
   static final ClassDesc CD_ERRORBELCHOPS = ClassDesc.of("ghcjvm.rts.ErrorBelchOps");
   static final MethodTypeDesc MT_ERRORBELCHOPS_BELCH2 =
       MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_Object);
+  static final ClassDesc CD_PROGRAMARGV = ClassDesc.of("ghcjvm.rts.ProgramArgv");
+  static final MethodTypeDesc MT_PROGRAMARGV_FILL =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object, CD_PROGRAMARGV);
   static final ClassDesc CD_HEAPOVERFLOWREPORTOPS =
       ClassDesc.of("ghcjvm.rts.HeapOverflowReportOps");
   static final MethodTypeDesc MT_HEAPOVERFLOWREPORTOPS_REPORT =
@@ -4118,6 +4121,9 @@ final class Codegen {
       emitReportStackOverflow(op, k, m);
     } else if (Admission.ERROR_BELCH_LABEL.equals(label)) {
       emitErrorBelch(op, k, m);
+    } else if (Admission.GET_PROG_ARGV_LABEL.equals(label)
+        || Admission.GET_FULL_PROG_ARGV_LABEL.equals(label)) {
+      emitProgArgv(op, k, m);
     } else if (Admission.REPORT_HEAP_OVERFLOW_LABEL.equals(label)) {
       emitReportHeapOverflow(op, k, m);
     } else if (Admission.SHUTDOWN_EXIT_LABEL.equals(label)) {
@@ -4873,6 +4879,55 @@ final class Codegen {
     load(fmt, cb);
     load(msg, cb);
     cb.invokestatic(CD_ERRORBELCHOPS, "errorBelch2", MT_ERRORBELCHOPS_BELCH2);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * HELLO-FFI argv rows: the exact {@code getProgArgv(argcOut, argvOut,
+   * void#) -> []} shape (and the identical {@code getFullProgArgv}
+   * shape) into the synchronous {@code ProgramArgv.fillArgv} leg. Both
+   * out-pointers ride reference lanes (Addr carriers, domain-gated at
+   * runtime by the leg, NULL outputs permitted); the holder comes from
+   * the running fiber's scheduler ({@code f.scheduler.programArgv},
+   * null when uncaptured — the leg FAULTs). The int status dispatches
+   * FAULT immediately (family-handler precedent); RETURN delivers the
+   * empty result. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitProgArgv(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if ((!Admission.GET_PROG_ARGV_LABEL.equals(label)
+            && !Admission.GET_FULL_PROG_ARGV_LABEL.equals(label))
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val argcOut = argVal(op.args().get(0), m);
+    Val argvOut = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!argcOut.ref() || !argvOut.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(argcOut, cb);
+    load(argvOut, cb);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "scheduler", CD_SCHEDULER);
+    cb.getfield(CD_SCHEDULER, "programArgv", CD_PROGRAMARGV);
+    cb.invokestatic(CD_PROGRAMARGV, "fillArgv", MT_PROGRAMARGV_FILL);
+    Label notFault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
     deliver(List.of(), k, m);
   }
 

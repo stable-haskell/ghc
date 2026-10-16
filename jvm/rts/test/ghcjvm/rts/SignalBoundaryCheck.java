@@ -53,21 +53,16 @@ import java.util.jar.JarOutputStream;
  * observes death-by-signal exclusively through the reaper's waitpid status,
  * never through a synthesized {@code 128+sig} code.
  *
- * <p>BASE-GAP-001 (missing production wire, pinned by the {@code basegap.*}
- * tripwire legs): at this base nothing selects the {@code SignalTerminal}
- * getpid/kill binding on the production path ({@code Main.run --profile
- * native} selects the fd/term/iconv/math lanes plus the signal pair, but
- * never {@code SignalTerminal.selectNativeProfile}), so a bare {@code
- * Main.main} child on the SIGNAL jar exits 4 with {@code signal terminal
- * delivery refused} AFTER the reset/unblock steps. The TRUE OUTER child is
- * therefore the documented equivalent packaged entry: it performs the one
- * missing selection and then calls the REAL {@code Main.main} (argv parse,
- * profile selection, link, {@code runIo}, {@code deliverSignalTerminal} all
- * execute as production). If production ever wires the selection, the {@code
- * basegap.*} legs observe death-by-signal instead of exit 4 and fail loudly:
- * that failure is the instruction to delete the tripwire, never to weaken
- * it. Integrator fix: select the {@code SignalTerminal} profile in {@code
- * Main.run}'s native branch (or extend the signal pair).
+ * <p>BASE-GAP-001 (CLOSED, pinned by the {@code basegap.*} legs):
+ * production now selects the {@code SignalTerminal} getpid/kill
+ * binding on the production path ({@code
+ * NativeBootstrap.selectSignalNative} runs the signal pair plus {@code
+ * SignalTerminal.selectNativeProfile} after {@code selectNative}), so a
+ * bare {@code Main.main} child on the SIGNAL jar dies BY the signal
+ * (reaper rc=-15, silent). The {@code basegap.*} legs were converted
+ * from the tripwire that fired on the wire landing; they pin the
+ * closed behavior against regression. The TRUE OUTER child remains
+ * the documented equivalent packaged entry.
  *
  * <p>Fixture strategy (all owned by this file; shared sources are read, never
  * edited): the in-process legs use a synthetic {@code Info.block} entry whose
@@ -708,12 +703,14 @@ public final class SignalBoundaryCheck {
   }
 
   /**
-   * BASE-GAP-001 tripwire: the BARE production boundary ({@code
-   * ghcjvm.rts.Main} as the child main class, no pre-selection) currently
-   * exits 4 with the loud refused-delivery diagnostic because nothing
-   * selects the {@code SignalTerminal} binding. If production ever wires
-   * the selection this leg observes death-by-signal and fails LOUDLY: that
-   * failure is the instruction to DELETE this leg, never to weaken it.
+   * BASE-GAP-001 (CLOSED): the BARE production boundary ({@code
+   * ghcjvm.rts.Main} as the child main class, no pre-selection) now
+   * selects the {@code SignalTerminal} binding through {@code
+   * NativeBootstrap.selectSignalNative}, so the child must DIE BY the
+   * signal (reaper rc=-15, silent) instead of the old exit-4
+   * refused-delivery route. Converted from the tripwire that fired on
+   * the production wire landing; it now pins the closed behavior
+   * against regression.
    */
   private static void basegapChild(String siglo, Path jar) throws Exception {
     Reaped r = runReaped(javaArgv(siglo, "ghcjvm.rts.Main",
@@ -722,16 +719,14 @@ public final class SignalBoundaryCheck {
     if (!r.done) {
       return;
     }
-    check("basegap.bare-main-exits-4-TRIPWIRE", r.rc == Abi.EXIT_FAULT,
-        "waitpid rc=" + r.rc + " want 4 (BASE-GAP-001: if this is -15 the production wire"
-            + " landed — DELETE this leg, do not weaken it). out=" + trunc(r.out)
-            + " err=" + trunc(r.err));
-    check("basegap.refusal-diagnostic",
-        r.err.contains("signal terminal delivery refused"), trunc(r.err));
+    check("basegap.bare-main-dies-by-signal", r.rc == -SIGTERM,
+        "waitpid rc=" + r.rc + " want -15 (BASE-GAP-001 is CLOSED: production wires"
+            + " SignalTerminal selection, so the bare Main.main child must die by"
+            + " the signal). out=" + trunc(r.out) + " err=" + trunc(r.err));
+    check("basegap.no-refusal-diagnostic",
+        !r.err.contains("signal terminal delivery refused"), trunc(r.err));
     check("basegap.streams-clean",
         childBytesMinusReaper(r.out).isEmpty(), "out=" + trunc(r.out));
-    check("basegap.no-death-by-signal", r.rc != -SIGTERM,
-        "bare Main.main died by the signal: BASE-GAP-001 closed — DELETE this leg");
   }
 
   /**

@@ -334,6 +334,21 @@ public final class Admission {
   static final String SIG_INSTALL_LABEL = "stg_sig_install";
 
   /**
+   * HELLO-FFI argv rows: exact labels for pinned {@code getProgArgv} /
+   * {@code getFullProgArgv} ({@code RtsFlags.c}, unsafe ccall static,
+   * {@code void (int *argc, char ***argv)}). Lower to the synchronous
+   * {@code ProgramArgv.fillArgv} leg against the scheduler-retained
+   * holder (argv0 = jar path, program args only; ordinary/full argv are
+   * identical in this slice, no RTS-option parsing). Only the exact
+   * {@code (ADDR, ADDR, VOID) -> []} shape admits; either output pointer
+   * may be NULL (native permits it); holder/owner/lifetime failures
+   * FAULT at runtime. Every other conv/safety/target/label/arity/rep
+   * stays refused.
+   */
+  static final String GET_PROG_ARGV_LABEL = "getProgArgv";
+  static final String GET_FULL_PROG_ARGV_LABEL = "getFullProgArgv";
+
+  /**
    * HELLO-FFI overflow row: exact label for pinned {@code
    * reportStackOverflow} ({@code rts/RtsUtils.c:191}, unsafe ccall
    * static). Lowers to the synchronous {@code
@@ -1172,7 +1187,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
@@ -2483,6 +2498,35 @@ public final class Admission {
     boolean errorBelch(OpE op) {
       Op o = op.op();
       if (!ERROR_BELCH_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI argv rows: exact {@code foreign ccall unsafe static}
+     * function {@code getProgArgv(argcOut, argvOut, void#) -> []} and
+     * the same shape for {@code getFullProgArgv} (System.Environment
+     * getArgs/fullArgs paths). Both out-pointers are {@code ADDR}
+     * (domain-gated at runtime by the leg, NULL outputs permitted);
+     * the empty result list is the observed report-only shape. Any
+     * other label, conv, safety, target, function flag, arity, or rep
+     * stays refused.
+     */
+    boolean progArgv(OpE op) {
+      Op o = op.op();
+      if ((!GET_PROG_ARGV_LABEL.equals(o.name()) && !GET_FULL_PROG_ARGV_LABEL.equals(o.name()))
           || !"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())

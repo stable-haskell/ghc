@@ -102,7 +102,18 @@ public final class JarMain {
         return Abi.EXIT_LINK;
       }
       byte[] raw = jar.getInputStream(entry).readAllBytes();
-      Map<String, Object> record = Json.obj(Json.parse(raw), "entry.json");
+      // Reader tolerance: the frozen fixture form is canonical bytes plus
+      // a trailing LF; strip trailing ASCII whitespace before the strict
+      // parse so whitespace never masks the intended semantic refusal.
+      // Content validation below stays exact (keys/identity/shape).
+      int end = raw.length;
+      while (end > 0
+          && (raw[end - 1] == ' ' || raw[end - 1] == '\t'
+              || raw[end - 1] == '\n' || raw[end - 1] == '\r')) {
+        end--;
+      }
+      Map<String, Object> record =
+          Json.obj(Json.parse(Arrays.copyOf(raw, end)), "entry.json");
       String entryRefusal = checkEntryRecord(record);
       if (entryRefusal != null) {
         System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
@@ -142,7 +153,13 @@ public final class JarMain {
    */
   static String checkEntryRecord(Map<String, Object> record) {
     if (!record.keySet().equals(Set.of("declaring_module", "entry", "io", "schema"))) {
-      return "top-level keys must be exactly declaring_module/entry/io/schema";
+      Set<String> unexpected = new java.util.TreeSet<>(record.keySet());
+      unexpected.removeAll(Set.of("declaring_module", "entry", "io", "schema"));
+      Set<String> missing = new java.util.TreeSet<>(
+          Set.of("declaring_module", "entry", "io", "schema"));
+      missing.removeAll(record.keySet());
+      return "top-level keys must be exactly declaring_module/entry/io/schema"
+          + " (unexpected " + unexpected + ", missing " + missing + ")";
     }
     if (!(record.get("schema") instanceof Integer schema) || schema != 1) {
       return "schema must be 1";
@@ -159,7 +176,9 @@ public final class JarMain {
     @SuppressWarnings("unchecked")
     Map<String, Object> id = (Map<String, Object>) record.get("entry");
     if (!id.keySet().equals(Set.of("entity", "module", "name", "ns", "unit"))) {
-      return "entry keys must be exactly entity/module/name/ns/unit (no ord)";
+      Set<String> unexpected = new java.util.TreeSet<>(id.keySet());
+      unexpected.removeAll(Set.of("entity", "module", "name", "ns", "unit"));
+      return "entry keys must be exactly entity/module/name/ns/unit, unexpected " + unexpected;
     }
     if (!"binding".equals(id.get("entity"))
         || !"main".equals(id.get("unit"))

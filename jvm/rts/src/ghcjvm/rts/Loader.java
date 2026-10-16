@@ -147,7 +147,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StackOverflowReportOps",
       "ghcjvm/rts/ErrorBelchOps",
       "ghcjvm/rts/HeapOverflowReportOps",
-      "ghcjvm/rts/RuntimeExitOps");
+      "ghcjvm/rts/RuntimeExitOps",
+      "ghcjvm/rts/ProgramArgv");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

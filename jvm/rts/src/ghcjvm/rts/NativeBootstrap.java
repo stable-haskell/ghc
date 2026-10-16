@@ -111,12 +111,14 @@ public final class NativeBootstrap {
 
   /**
    * One-way, idempotent signal-profile selection in the fixed order
-   * PosixSignalOps, SignalIngressDrain. The first failure throws {@code
-   * IllegalStateException} naming the failed selector with the cause chained;
-   * earlier selections stay selected (one-way, NOT all-or-nothing).
-   * Requires {@code -Dghcjvm.posi.lib} for the disposition lane; without it
-   * the PosixSignalOps selector refuses loudly. Package-private: startup
-   * wiring and same-package checks only.
+   * PosixSignalOps, SignalIngressDrain, SignalTerminal. The first failure
+   * throws {@code IllegalStateException} naming the failed selector with
+   * the cause chained; earlier selections stay selected (one-way, NOT
+   * all-or-nothing). Requires {@code -Dghcjvm.posi.lib} for the
+   * disposition lane; without it the PosixSignalOps selector refuses
+   * loudly. The terminal lane binds getpid/kill from the proven
+   * PosixTermOps provider, so this must run after {@link #selectNative}.
+   * Package-private: startup wiring and same-package checks only.
    */
   static void selectSignalNative() {
     try {
@@ -131,15 +133,23 @@ public final class NativeBootstrap {
       throw new IllegalStateException(
           "NativeBootstrap selectSignalNative failed at SignalIngressDrain: " + e, e);
     }
+    try {
+      SignalTerminal.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectSignalNative failed at SignalTerminal: " + e, e);
+    }
   }
 
   /**
-   * True once both signal lanes report their native profile. This is the
-   * observation the production runMainIO path guards install on: it observes,
-   * never binds. Package-private: startup wiring and same-package checks
-   * only.
+   * True once all three signal lanes report their native profile. This is
+   * the observation the production runMainIO path guards install on: it
+   * observes, never binds. Package-private: startup wiring and
+   * same-package checks only.
    */
   static boolean isSignalSelected() {
-    return PosixSignalOps.isNativeProfile() && SignalIngressDrain.isNativeProfile();
+    return PosixSignalOps.isNativeProfile()
+        && SignalIngressDrain.isNativeProfile()
+        && SignalTerminal.isNativeProfile();
   }
 }

@@ -227,8 +227,12 @@ public final class Main {
    * IS the proof, and the linker revalidates kind and shape. Missing
    * or ambiguous roots fail closed only for executable builds ({@code
    * --require-entry}); library compiles without a unique root skip
-   * the resource silently. A root-shaped binder that is not a
-   * function is a loud refusal under the flag (it names the binder).
+   * the resource silently. A root-shaped binder that is a genuine
+   * CAF/thunk (the O0 shape) is RECORDED like a function root: the
+   * metadata is truthful either way, and the LINKER refuses CAF-root
+   * execution loudly (CAF entry is a distinct owed semantic). Only a
+   * root-shaped binder that classifies as neither is a loud refusal
+   * under the flag (it names the binder).
    */
   private record RootHit(Doc doc, Jstg.Ident id) {}
 
@@ -236,7 +240,7 @@ public final class Main {
       Map<String, Doc> program, Admission admission, Map<String, byte[]> entries,
       boolean requireEntry) throws Json.Refused {
     List<RootHit> shaped = new ArrayList<>();
-    List<RootHit> functions = new ArrayList<>();
+    List<RootHit> runnable = new ArrayList<>();
     for (Doc d : program.values()) {
       for (Item item : d.bindings()) {
         if (!(item instanceof BindGroup g)) {
@@ -247,14 +251,24 @@ public final class Main {
           if (id == null || id.module() == null || id.ord() >= 0) {
             continue;
           }
-          if (!"v".equals(id.ns()) || !id.module().equals(":" + d.module())) {
+          // Exact GHC root identity (rOOT_MAIN, fixed module :Main even
+          // under -main-is: Tc/Module uses it regardless of the
+          // declaring module). The OWNING document is recorded
+          // separately from the hit; never expect :Other.
+          if (!"v".equals(id.ns())
+              || !"binding".equals(id.entity())
+              || !"main".equals(id.unit())
+              || !":Main".equals(id.module())
+              || !"main".equals(id.name())) {
             continue;
           }
           RootHit hit = new RootHit(d, id);
           shaped.add(hit);
           Admission.Top top = admission.topIn(d, id);
-          if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
-            functions.add(hit);
+          if (top != null
+              && (top.kind() == Admission.TopKind.FUNCTION
+                  || top.kind() == Admission.TopKind.THUNK)) {
+            runnable.add(hit);
           }
         }
       }
@@ -263,19 +277,19 @@ public final class Main {
       if (shaped.isEmpty()) {
         throw new Json.Refused("no program entry root (a :Module.main value binder is required)");
       }
-      if (functions.isEmpty()) {
+      if (runnable.isEmpty()) {
         RootHit bad = shaped.get(0);
         throw new Json.Refused("program entry root " + bad.id().pretty()
-            + " in " + bad.doc().module() + " is not a function");
+            + " in " + bad.doc().module() + " is neither a function nor a CAF");
       }
-      if (functions.size() > 1) {
+      if (runnable.size() > 1) {
         throw new Json.Refused("ambiguous program entry roots: "
-            + functions.stream().map(h -> h.id().pretty()).sorted().toList());
+            + runnable.stream().map(h -> h.id().pretty()).sorted().toList());
       }
-    } else if (functions.size() != 1) {
+    } else if (runnable.size() != 1) {
       return;
     }
-    RootHit root = functions.get(0);
+    RootHit root = runnable.get(0);
     Map<String, Object> idObj = new TreeMap<>();
     idObj.put("entity", root.id().entity());
     idObj.put("module", root.id().module());

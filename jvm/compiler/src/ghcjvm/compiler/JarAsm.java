@@ -112,8 +112,11 @@ public final class JarAsm {
   /** The native dir file that maps to {@value #NATIVE_JSON_PATH}. */
   public static final String NATIVE_JSON_FILE = "native.json";
 
-  /** License-text entry prefix (readable declared license resources). */
-  public static final String LICENSES_PREFIX = "META-INF/licenses/";
+  /**
+   * License-text entry prefix (readable declared license resources),
+   * alongside the other {@code META-INF/ghcjvm/} launcher metadata.
+   */
+  public static final String LICENSES_PREFIX = "META-INF/ghcjvm/licenses/";
 
   /** Exact manifest bytes: fixed order, CRLF, trailing blank line. */
   public static byte[] manifestBytes() {
