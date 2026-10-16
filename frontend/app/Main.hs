@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE GADTs #-}
 
 -- | ghc-jvm-frontend: the Goal 0020 oracle GHC with a JSTG v2 export hook.
 --
@@ -12,9 +14,35 @@
 -- the default codegen, so interfaces and objects are the oracle's own
 -- (ADR 0010 §1). @--jstg-no-hook@ runs the same driver without the hook, as the
 -- control for the transparency check.
+-- @--jstg-only@ is a separately identified producer route: it exports the
+-- actual post-STG bindings and derives top-level LFInfo from GHC's pure
+-- STG-to-Cmm helpers, but the STG-to-Cmm hook emits no Cmm groups.
+-- The native pipeline downstream still executes on the empty Cmm stream:
+-- Cmm pipeline, Cmm-to-raw-Cmm, code output (assembly/LLVM text),
+-- assembler/LLVM toolchain, foreign-stub emission, interface writing,
+-- and object writing. This route is NOT artifact-free or toolchain-free:
+-- every module writes .hi/.o/.hie/stub/dump/tmp/hpc outputs, isolated to
+-- owned scratch dirs under @--jstg-out@ (see 'isolateJstgOnlyArtifacts'),
+-- never the source tree or shared build dirs. CAF/SRT/IPE metadata
+-- remains conservative; this route does not promise native
+-- interface/object transparency. Only the oracle default object backend
+-- is accepted; any effective bytecode, no-code, mixed bytecode+object
+-- (-fbyte-code-and-object-code, pinned Execute.hs:605-608 generates
+-- bytecode while the object backend stays selected), or alternate object
+-- backend is refused per module (see 'refusedJstgOnlyBackend' and
+-- 'refusedFlags'). Intermediate keep modes (-keep-s/hc/hscpp/llvm-files)
+-- are refused: pinned Execute.hs:911,925-956 writes persistent
+-- intermediate basenames beside the source, bypassing @objectDir@
+-- (only final objects use @odir_persistent@). Enforcement happens twice:
+-- a @runPhaseHook@ wrapping @T_FileArgs@ before depanal-driven
+-- preprocessing (pinned Pipeline.hs:721 precedes CPP at 726, 727
+-- precedes HsPp at 733, so pragma tmpdir writes would otherwise precede
+-- refusal) and the post-depanal per-module check; @T_Unlit@ before the
+-- first @T_FileArgs@ uses already-isolated session flags.
 --
 -- A refused flag is refused on the command line and in any module's
--- @OPTIONS_GHC@ pragma, naming the module.
+-- @OPTIONS_GHC@ pragma, naming the module (post-depanal) or the
+-- preprocessed file path (pre-depanal hook).
 --
 -- Exit status: 0 success; 1 compilation failed; 2 usage error or refused flag;
 -- 3 a module failed to serialize or produced no document.
@@ -33,28 +61,48 @@ import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 
 import qualified GHC as G
+import GHC.Driver.Backend (backendName)
+import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Env (hsc_HUG, hsc_hooks, hsc_logger, hsc_tmpfs)
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (getSession, modifySession, reflectGhc, reifyGhc)
+import GHC.Driver.Pipeline (runPhase)
+import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
   , ParMakeCount (..)
+  , addGlobalInclude
   , gopt
   , gopt_set
+  , isNoLink
+  , xopt
   )
+import qualified GHC.LanguageExtensions.Type as LangExt
+import GHC.Platform (Platform)
 import GHC.Platform.Ways (Way (..), hasWay)
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.StgToCmm (codeGen)
-import GHC.StgToCmm.Config (stgToCmmThisModule)
+import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
+import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
+import GHC.StgToCmm.Layout (mkArgDescr)
+import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
 import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.Basic (TopLevelFlag (TopLevel))
+import GHC.Types.Id (Id, idName, idType)
+import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Unique.Supply (initUniqSupply)
+import GHC.Types.Var.Set (isEmptyDVarSet)
+import GHC.Utils.Outputable (ppr, text, (<+>))
+import GHC.Utils.Panic (assertPpr)
+import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_iface)
 import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Module.Graph (mgModSummaries)
 import GHC.Unit.Module.ModIface (mi_mod_hash)
 import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
+import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
 import GHC.Version (cProjectVersion)
 
 import GhcJvm.Frontend.Export
@@ -68,35 +116,53 @@ data Opts = Opts
   { optLibdir :: Maybe FilePath
   , optOut :: Maybe FilePath
   , optHook :: Bool
+  , optJstgOnly :: Bool
   , optRest :: [String]
   }
 
 parseOpts :: [String] -> Either String Opts
-parseOpts = go (Opts Nothing Nothing True [])
+parseOpts = go (Opts Nothing Nothing True False [])
   where
     go o = \case
       [] -> Right o {optRest = reverse (optRest o)}
       "--ghc-libdir" : d : xs -> go o {optLibdir = Just d} xs
       "--jstg-out" : d : xs -> go o {optOut = Just d} xs
       "--jstg-no-hook" : xs -> go o {optHook = False} xs
+      "--jstg-only" : xs -> go o {optJstgOnly = True} xs
       [flag] | flag `elem` ["--ghc-libdir", "--jstg-out"] -> Left (flag ++ " needs an argument")
       x : xs -> go o {optRest = x : optRest o} xs
 
 usage :: String -> IO a
 usage msg = do
   hPutStrLn stderr ("ghc-jvm-frontend: " ++ msg)
-  hPutStrLn stderr "usage: ghc-jvm-frontend [--ghc-libdir DIR] --jstg-out DIR [--jstg-no-hook] GHC-FLAGS... MODULES..."
+  hPutStrLn stderr "usage: ghc-jvm-frontend [--ghc-libdir DIR] --jstg-out DIR [--jstg-no-hook | --jstg-only] GHC-FLAGS... MODULES..."
   exitWith (ExitFailure 2)
 
 -- | Flags whose effect on the hook path has not been measured (ADR 0010 §1).
-refusedFlags :: DynFlags -> [String]
-refusedFlags df =
+refusedFlags :: Bool -> DynFlags -> [String]
+refusedFlags jstgOnly df =
   concat
     [ ["-fobject-determinism" | gopt Opt_ObjectDeterminism df]
     , ["-prof" | hasWay (targetWays_ df) WayProf]
     , ["-g" | debugLevel df > 0]
     , ["-fhpc" | gopt Opt_Hpc df]
     , ["-j (more than one job)" | parallel (parMakeCount df)]
+    , ["--jstg-only requires effective -no-link" | jstgOnly && not (isNoLink (ghcLink df))]
+    , ["-dcmm-lint is unsupported with --jstg-only" | jstgOnly && gopt Opt_DoCmmLinting df]
+    , ["home-module Template Haskell/QuasiQuotes are unsupported with --jstg-only"
+      | jstgOnly && (xopt LangExt.TemplateHaskell df || xopt LangExt.QuasiQuotes df)]
+    , ["-fbyte-code-and-object-code is unsupported with --jstg-only"
+      | jstgOnly && gopt Opt_ByteCodeAndObjectCode df]
+    , ["--jstg-only refuses byte-code interpreter backend (effective -fbyte-code)"
+      | jstgOnly && gopt Opt_ByteCode df]
+    , ["-keep-s-files is unsupported with --jstg-only (artifact isolation)"
+      | jstgOnly && gopt Opt_KeepSFiles df]
+    , ["-keep-hc-files is unsupported with --jstg-only (artifact isolation)"
+      | jstgOnly && gopt Opt_KeepHcFiles df]
+    , ["-keep-hscpp-files is unsupported with --jstg-only (artifact isolation)"
+      | jstgOnly && gopt Opt_KeepHscppFiles df]
+    , ["-keep-llvm-files is unsupported with --jstg-only (artifact isolation)"
+      | jstgOnly && gopt Opt_KeepLlvmFiles df]
     ]
   where
     parallel = \case
@@ -104,9 +170,140 @@ refusedFlags df =
       Just (ParMakeThisMany n) -> n > 1
       Just _ -> True
 
+-- | Effective-backend boundary for @--jstg-only@.
+-- The literal @-fno-code@ argv guard misses pragma and effective settings
+-- (e.g. @-fbyte-code@, @-fllvm@, or @OPTIONS_GHC -fno-code@). Any effective
+-- backend other than the oracle default object backend captured before user
+-- flags is refused loudly.
+refusedJstgOnlyBackend :: BackendName -> DynFlags -> [String]
+refusedJstgOnlyBackend allowed df =
+  case backendName (backend df) of
+    name
+      | name == allowed -> []
+      | name == NoBackend ->
+          ["--jstg-only refuses effective no-code backend (effective -fno-code)"]
+      | name == Interpreter ->
+          ["--jstg-only refuses byte-code interpreter backend (effective -fbyte-code)"]
+      | otherwise ->
+          [ "--jstg-only refuses effective backend "
+              ++ show name
+              ++ " (expected "
+              ++ show allowed
+              ++ ")"
+          ]
+
+-- | Per-module output-path boundary for @--jstg-only@.
+-- Session dirs are forced to owned scratch (see 'isolateJstgOnlyArtifacts');
+-- a module pragma that redirects any output path outside owned scratch is
+-- refused loudly, naming the module at the call site.
+refusedJstgOnlyPaths :: FilePath -> DynFlags -> [String]
+refusedJstgOnlyPaths outDir df =
+  concat
+    [ ["-odir escapes owned scratch" | objectDir df /= Just objDir]
+    , ["-hidir escapes owned scratch" | hiDir df /= Just hi]
+    , ["-hiedir escapes owned scratch" | hieDir df /= Just hie]
+    , ["-stubdir escapes owned scratch" | stubDir df /= Just stub]
+    , ["-dumpdir escapes owned scratch" | dumpDir df /= Just dump]
+    , ["-tmpdir escapes owned scratch" | tmpPath /= tmp]
+    , ["-hpcdir escapes owned scratch" | hpcDir df /= hpc]
+    , ["-o escapes owned scratch" | outputFile_ df /= Nothing]
+    , ["-dyno escapes owned scratch" | dynOutputFile_ df /= Nothing]
+    , ["-ohi escapes owned scratch" | outputHi df /= Nothing]
+    , ["-dynohi escapes owned scratch" | dynOutputHi df /= Nothing]
+    , ["-ddump-file-prefix escapes owned scratch" | dumpPrefixForce df /= Nothing]
+    ]
+  where
+    root = outDir </> "ghc-artifacts"
+    objDir = root </> "obj"
+    hi = root </> "hi"
+    hie = root </> "hie"
+    stub = root </> "stub"
+    dump = root </> "dump"
+    tmp = root </> "tmp"
+    hpc = root </> "hpc"
+    tmpPath = case tmpDir df of TempDir p -> p
+
+-- | Force all GHC file outputs of the @--jstg-only@ route to owned scratch
+-- dirs under @--jstg-out@, never the source tree or shared build dirs.
+-- Native stages that still execute on the empty Cmm stream and their owned
+-- destinations: Cmm pipeline/Cmm-to-raw-Cmm (in-memory; dumps to @dump/@ if
+-- enabled), code output (assembly/LLVM text via @tmp/@), assembler/LLVM/C
+-- toolchain (objects to @obj/@), foreign stubs (headers to @stub/@, C to
+-- @tmp/@), interface writing (.hi to @hi/@), HIE (.hie to @hie/@), HPC
+-- (.mix to @hpc/@). Explicit @-outputdir@/@-odir@/@-hidir@/@-stubdir@/
+-- @-dumpdir@/@-tmpdir@/@-hpcdir@/@-o@/@-ohi@/@-ddump-file-prefix@ are
+-- overridden, not honored.
+isolateJstgOnlyArtifacts :: FilePath -> DynFlags -> IO DynFlags
+isolateJstgOnlyArtifacts outDir df = do
+  let root = outDir </> "ghc-artifacts"
+      objDir = root </> "obj"
+      hi = root </> "hi"
+      hie = root </> "hie"
+      stub = root </> "stub"
+      dump = root </> "dump"
+      tmp = root </> "tmp"
+      hpc = root </> "hpc"
+  forM_ [root, objDir, hi, hie, stub, dump, tmp, hpc] $ \d ->
+    createDirectoryIfMissing True d
+  pure
+    df
+      { objectDir = Just objDir
+      , hiDir = Just hi
+      , hieDir = Just hie
+      , stubDir = Just stub
+      , includePaths = addGlobalInclude (includePaths df) [stub]
+      , dumpDir = Just dump
+      , tmpDir = TempDir tmp
+      , hpcDir = hpc
+      , outputFile_ = Nothing
+      , dynOutputFile_ = Nothing
+      , outputHi = Nothing
+      , dynOutputHi = Nothing
+      , dumpPrefixForce = Nothing
+      , prelinkCacheDir = Nothing
+      }
+
+-- | Pre-depanal enforcement for @--jstg-only@ via @runPhaseHook@.
+-- Wraps @T_FileArgs@: delegates to the prior captured hook (or 'runPhase'
+-- when none), inspects the returned effective 'DynFlags', enforces the
+-- backend/path/keep boundary, then returns the tuple unchanged.
+-- Installed before 'G.depanal' so pragma tmpdir/keep/backend writes can
+-- never precede refusal (pinned Pipeline.hs:721 FileArgs precedes CPP at
+-- 726; 727 precedes HsPp at 733). 'T_Unlit' before the first 'T_FileArgs'
+-- uses already-isolated session flags; no module pragmas exist yet there.
+installJstgOnlyPhaseHook :: BackendName -> FilePath -> G.Ghc ()
+installJstgOnlyPhaseHook allowed outDir = do
+  env <- getSession
+  let prior = runPhaseHook (hsc_hooks env)
+      runPrior :: TPhase a -> IO a
+      runPrior tp = case prior of
+        Nothing -> runPhase tp
+        Just (PhaseHook h) -> h tp
+      hooked :: TPhase a -> IO a
+      hooked tp = case tp of
+        T_FileArgs hsc_env inp_path -> do
+          r@(dflags', _, _) <- runPrior (T_FileArgs hsc_env inp_path)
+          let refused =
+                refusedFlags True dflags'
+                  ++ refusedJstgOnlyBackend allowed dflags'
+                  ++ refusedJstgOnlyPaths outDir dflags'
+          unless (null refused) $
+            usage (inp_path ++ ": refused file-args: " ++ unwords refused)
+          pure r
+        _ -> runPrior tp
+  modifySession $ \e ->
+    e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}}
+
 main :: IO ()
 main = do
   opts <- either usage pure . parseOpts =<< getArgs
+  when (optJstgOnly opts && not (optHook opts)) $
+    usage "--jstg-only cannot be combined with --jstg-no-hook"
+  let linkFlags = filter (`elem` ["-link", "-no-link"]) (optRest opts)
+  when (optJstgOnly opts && (null linkFlags || last linkFlags /= "-no-link")) $
+    usage "--jstg-only requires explicit -no-link"
+  when (optJstgOnly opts && "-fno-code" `elem` optRest opts) $
+    usage "--jstg-only is incompatible with -fno-code"
   libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
   outDir <- case (optHook opts, optOut opts) of
     (True, Nothing) -> usage "--jstg-out is required"
@@ -117,28 +314,48 @@ main = do
   (ok, compiled) <- G.runGhc (Just libdir) $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
+    let allowedBackend = backendName (backend df0)
     (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
-    let refused = refusedFlags df1
+    let refused = refusedFlags (optJstgOnly opts) df1
     unless (null refused) $ liftIO (usage ("refused flags: " ++ unwords refused))
+    let refusedBackend = if optJstgOnly opts then refusedJstgOnlyBackend allowedBackend df1 else []
+    unless (null refusedBackend) $ liftIO (usage ("refused backend: " ++ unwords refusedBackend))
     -- As ghc/Main.hs does after parsing flags: without this, -dinitial-unique
     -- and -dunique-increment are silently ignored (regression test in
     -- tests/e2e/test_frontend.py).
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
-    _ <- G.setSessionDynFlags (gopt_set df1 Opt_ForceRecomp)
+    dfIsolated <- case (optJstgOnly opts, outDir) of
+      (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1)
+      _ -> pure df1
+    _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
     forM_ outDir $ \dir -> do
       liftIO (createDirectoryIfMissing True dir)
-      installHook optArg pending failures
+      installHook (optJstgOnly opts) optArg pending failures
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
     G.setTargets targets
+    -- Pre-depanal boundary: pragma flags are applied by T_FileArgs before
+    -- CPP/HsPp (pinned Pipeline.hs:721-733), so refuse there, before any
+    -- pragma-driven preprocessing write. Post-depanal checks below remain
+    -- as the module-naming backstop.
+    when (optJstgOnly opts) $ forM_ outDir $ \dir ->
+      installJstgOnlyPhaseHook allowedBackend dir
     -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
     -- which the command line never shows (Goal 0005 freeze section 11, N11).
     -- A module that does not parse is left to G.load, which reports it.
     graph0 <- G.handleSourceError (const (pure Nothing)) (Just <$> G.depanal [] False)
     forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
-      let refusedHere = refusedFlags (ms_hspp_opts ms)
+      let refusedHere = refusedFlags (optJstgOnly opts) (ms_hspp_opts ms)
       unless (null refusedHere) $
         liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused flags: " ++ unwords refusedHere))
+      when (optJstgOnly opts) $ do
+        let refusedBackendHere = refusedJstgOnlyBackend allowedBackend (ms_hspp_opts ms)
+        unless (null refusedBackendHere) $
+          liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused backend: " ++ unwords refusedBackendHere))
+        forM_ outDir $ \dir -> do
+          let refusedPathsHere = refusedJstgOnlyPaths dir (ms_hspp_opts ms)
+          unless (null refusedPathsHere) $
+            liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused paths: " ++ unwords refusedPathsHere))
     res <- G.load G.LoadAllTargets
     -- A module's interface, and with it its ABI hash, is made after codegen,
     -- so the documents are completed and written here (spec V2.7).
@@ -193,8 +410,8 @@ writeDocument dir written name doc = do
   renameFile tmp final
   modifyIORef' written (name :)
 
-installHook :: String -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
-installHook optArg pending failures = do
+installHook :: Bool -> String -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
+installHook jstgOnly optArg pending failures = do
   env <- getSession
   session <- reifyGhc pure
   let logger = hsc_logger env
@@ -207,12 +424,42 @@ installHook optArg pending failures = do
         -- compiles (GHC.Driver.Make).
         graph <- liftIO (reflectGhc G.getModuleGraph session)
         liftIO $ case [ms | ms <- mgModSummaries graph, ms_mod ms == this, ms_hsc_src ms == HsSrcFile] of
-          [ms] -> case exportModule (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion frontendVersion tycons binds) of
+          [ms] -> case exportModule (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion (producerVersion jstgOnly) tycons binds) of
             Left msgs -> modifyIORef' failures ((name, msgs) :)
             Right doc -> modifyIORef' pending ((name, this, [mkModule (moduleUnit this) (unLoc n) | (_, _, n) <- ms_home_imps ms], doc) :)
           found -> modifyIORef' failures ((name, ["expected one module summary, found " ++ show (length found)]) :)
-        fst <$> codeGen logger tmpfs cfg ipm tycons ccs binds
+        if jstgOnly
+          then pure $ if stgToCmmOmitIfPragmas cfg
+            then mkNameEnv []
+            else stgLFInfos (stgToCmmPlatform cfg) binds
+          else fst <$> codeGen logger tmpfs cfg ipm tycons ccs binds
   modifySession $ \e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}}
+
+-- The optional producer route derives LFInfo from the actual post-STG bindings
+-- using the pinned pure helpers. It still skips Cmm lowering, so CAF/SRT/IPE
+-- facts remain conservative and this is not the normal native-transparent route.
+stgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
+stgLFInfos platform = mkNameEnv . concatMap lfInfos
+  where
+    lfInfos = \case
+      StgTopLifted (StgNonRec binder rhs) -> [(idName binder, stgRhsLFInfo platform binder rhs)]
+      StgTopLifted (StgRec bindings) ->
+        [(idName binder, stgRhsLFInfo platform binder rhs) | (binder, rhs) <- bindings]
+      StgTopStringLit binder _ -> [(idName binder, mkLFStringLit)]
+
+stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
+stgRhsLFInfo platform binder = \case
+  StgRhsClosure fvs _ update args _ _ ->
+    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
+      if null args
+        then mkLFThunk (idType binder) TopLevel [] update
+        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
+  StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+
+producerVersion :: Bool -> String
+producerVersion jstgOnly
+  | jstgOnly = frontendVersion ++ " (conservative-jstg-only)"
+  | otherwise = frontendVersion
 
 -- Silence an unused-import warning on platforms where throwIO is not needed.
 _unused :: IO ()
