@@ -194,8 +194,16 @@ GHC_JVM_THUNKOBS_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_THUNKO
 
 ## Status and owed items
 
-Status: CORRECTION (phase-3 frozen-array shape pin),
-RED-UNVERIFIED until coordinator qualification. Phase-1 RED: native
+Status: QUALIFIED 4/4 (2026-10-16, exec75658 TERMINAL0, 154.34s,
+stable, no skips): native O0/O1 + installed JVM O1/O0 ALL PASS on
+install 04b4a06c-nullary (rts d2208cf4/compiler 9bab343a) — shared
+12B, typed PAP admit 22B, both CAF/PAP refusals nonzero with named
+needles. Binding `e1ce66cbbc335e5e`
+(`out/thunk-observation-all4-20261016/`). Failing-first history
+retained below (each RED with cause and fix); no reruns on
+unchanged relevant inputs.
+
+History (preserved). Phase-1 RED: native
 `-O0` observed `desc-t1` with directly printed `d1 = 17`
 (`THUNK_0_1`), `ptrs-t1` firing (`sizeofArray# ptrs1 = 0`,
 inference), `f1 == f2 == 1` HITs passing. Root cause (proved from
