@@ -755,15 +755,14 @@ public final class Main {
     // never hold this root (hasPendingFor is scheduler-scoped; the
     // timer scan is service-scoped via edge.resource == s.timers()).
     // Timer pending is owned-handle persistence, NOT edge BLOCKED state:
-    // fireDue/cancel settle the edge before postWake, so an edge-list
+    // selection settles the edge before posting, so an edge-list
     // predicate would misread the in-flight completion gap. The
-    // handle/token (blockedOn/waitToken) persists until owner applyWake
-    // clears it. A cancelled handle is excluded ONLY when its exact
-    // wake is already posted to the owner inbox: the producer settles
-    // before it posts, so a bare cancelled flag with no posted wake is
-    // still pending and the beat holds across that gap. An excluded
-    // (posted) wake is applied by the caller's release re-step, and due
-    // timers fire via the caller's re-step poll ingress.
+    // handle/token (blockedOn/waitToken) persists until the owner
+    // applyWake/close-apply clears it, and the root holds across that
+    // whole gap regardless of edge state or posted flags: a selected
+    // completion (fired, cancelled, or closed) is still pending until
+    // the owner applies it. Due timers fire via the caller's re-step
+    // poll ingress.
     boolean waiting;
     synchronized (RtsLock.LOCK) {
       boolean timerPending = false;
@@ -777,8 +776,7 @@ public final class Main {
                 && h.edge != null
                 && g.waitToken == h.edge
                 && h.fiber == g
-                && h.edge.resource == ts
-                && (!h.cancelled || !hasPostedWake(s, g, h.edge))) {
+                && h.edge.resource == ts) {
               timerPending = true;
               break;
             }
@@ -800,28 +798,6 @@ public final class Main {
     LockSupport.parkNanos(1_000_000L);
     s.drainOwnerInbox(s.caps.get(0));
     return true;
-  }
-
-  /**
-   * True when the owner-capability inbox already holds the exact wake
-   * for the cancelled timer waiter {@code g} on {@code edge}
-   * (target/token identity, WE-9). Caller holds {@link RtsLock#LOCK}:
-   * the inbox append path ({@code Scheduler.postToOwner}) takes the
-   * same lock and the owner-only drain runs on this carrier, so the
-   * scan is stable. A foreign cap id fails closed (no posted wake),
-   * which can only over-hold one beat.
-   */
-  private static boolean hasPostedWake(Scheduler s, Fiber g, WaitEdge edge) {
-    int cap = g.capId;
-    if (cap < 0 || cap >= s.caps.size()) {
-      return false;
-    }
-    for (Message m : s.caps.get(cap).inbox) {
-      if (m instanceof MessageWakeup w && w.target() == g && w.token() == edge) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**

@@ -406,6 +406,7 @@ public final class OwnershipCheck {
     Scheduler s = new Scheduler(1);
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s.trace);
     Fiber ft = s.newFiber(0);
+    ft.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     ts.arm(ft, 100);
     check("O2R-5: timer parked", ft.state == FiberState.BLOCKED, "got " + ft.state);
     ts.shutdown();
@@ -930,6 +931,7 @@ public final class OwnershipCheck {
     Scheduler s = new Scheduler(1);
     s.bindCarrier(0);
     Fiber ft = s.newFiber(0);
+    ft.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s.trace);
     ts.arm(ft, 100);
     check("O2T-2: timer BLOCKED", ft.state == FiberState.BLOCKED, "got " + ft.state);
@@ -992,6 +994,7 @@ public final class OwnershipCheck {
         s4.trace.stream().anyMatch(t -> t.startsWith("post MessageThrowTo")),
         "trace=" + s4.trace);
     TimerService ts4 = new TimerService(TimerService.Mode.VIRTUAL, s4.trace);
+    target.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     ts4.arm(target, 50);
     check("O2T-2: after arm still BLOCKED", target.state == FiberState.BLOCKED, "got " + target.state);
     synchronized (RtsLock.LOCK) {

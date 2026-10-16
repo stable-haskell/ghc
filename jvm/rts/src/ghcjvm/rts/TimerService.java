@@ -8,14 +8,30 @@ import java.util.PriorityQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Timer service (Goal 0010). Virtual-time mode is deterministic; real-time
- * mode uses {@link System#nanoTime()} with test tolerances declared in the
- * freeze (±50 ms). REAL mode is driven by {@link #fireDue()} from the
- * scheduler ingress or test harness — no private driver thread.
+ * Timer service (Goal 0010; Goal 0023/0024 Blocker migration). Virtual-time
+ * mode is deterministic; real-time mode uses {@link System#nanoTime()} with
+ * test tolerances declared in the freeze (±50 ms). REAL mode is driven by
+ * {@link #fireDue()} from the scheduler ingress or test harness — no private
+ * driver thread.
  *
  * <p>W1.2 Decision 2: close/shutdown never clears {@code blockedOn} from a
  * foreign thread; unsettled waiters receive {@link MessageBlockedIndefinitely}
  * with {@link HsException#RESOURCE_CLOSED} via {@link Waker#postToOwner}.
+ *
+ * <p>Blocker shape (Goal 0024 TIMERSERVICE-BLOCKER-ADOPTED): the per-wait
+ * {@link Handle} is the {@link Blocker}, so {@code blockedOn} stays a {@code
+ * Handle} and every instanceof classifier (interruptibility, thread status,
+ * snapshot park class, idle pump) keeps working. MVar-style unlink-in-cancel
+ * for genuinely live waits: {@link Handle#cancel} unlinks a BLOCKED-edge
+ * wait. A shutdown-selected close is settled at selection (edge to CANCELLED
+ * under {@link RtsLock#LOCK}, retained in traced state), so a late-async
+ * cancel observes a settled edge and reports {@link CancelResult#LOST}
+ * without mutation. Settled-but-unapplied completions stay in the explicitly
+ * traced {@code edges} list until the owner applies them; the accepted
+ * exact-token owner close-apply invokes the captured {@link
+ * Handle#afterWake} after detach, which prunes the deadline queue and the
+ * traced edge — never only in a Java-local batch, and never from a
+ * late-async cancel.
  */
 public final class TimerService {
   public enum Mode {
@@ -23,7 +39,9 @@ public final class TimerService {
     REAL
   }
 
-  public static final class Handle {
+  public static final class Handle implements Blocker {
+    /** Owning service; null only for direct-constructed orphans (tests). */
+    final TimerService service;
     final long id;
     final long deadline;
     final Fiber fiber;
@@ -31,13 +49,97 @@ public final class TimerService {
     boolean cancelled;
 
     Handle(long id, long deadline, Fiber fiber, WaitEdge edge) {
+      this(null, id, deadline, fiber, edge);
+    }
+
+    Handle(TimerService service, long id, long deadline, Fiber fiber, WaitEdge edge) {
+      this.service = service;
       this.id = id;
       this.deadline = deadline;
       this.fiber = fiber;
       this.edge = edge;
     }
 
-    /** Async/delivery cancel: settle edge without clearing blockedOn. */
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    /**
+     * Link this wait into the service deadline queue and traced edges.
+     * Called by {@link Fiber#park} under {@link RtsLock#LOCK} after all park
+     * validation, so a refused park enqueues nothing.
+     */
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {
+      if (fiber != this.fiber || edge != this.edge) {
+        throw new IllegalStateException("timer link without the armed (fiber, edge)");
+      }
+      if (service == null) {
+        throw new IllegalStateException("timer link without a service");
+      }
+      service.q.add(this);
+      service.edges.add(edge);
+    }
+
+    /**
+     * Owner/async cancel with exact {@code (fiber, token)} identity. A live
+     * (BLOCKED-edge) wait is settled, unlinked from the deadline queue, and
+     * pruned from traced state ({@link CancelResult#REMOVED}). Anything else —
+     * identity mismatch, a settled edge (fired, publicly cancelled, or
+     * shutdown-selected), or an orphan handle — reports {@link
+     * CancelResult#LOST} without mutation, so a selected-but-unapplied
+     * completion is never undone and stays traced for the owner apply. The
+     * owner close-apply's {@code cancel} likewise observes {@code LOST}; the
+     * accepted exact-token close completes cleanup via {@link #afterWake}
+     * after detach. A late-async cancel never calls {@code afterWake}.
+     */
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      TimerService svc = service;
+      if (svc == null) {
+        return CancelResult.LOST;
+      }
+      synchronized (RtsLock.LOCK) {
+        if (fiber != this.fiber || token != this.edge) {
+          return CancelResult.LOST;
+        }
+        if (edge.state() != WaitEdge.State.BLOCKED) {
+          return CancelResult.LOST;
+        }
+        cancelled = true;
+        edge.tryCancel();
+        svc.q.remove(this);
+        svc.pruneEdgeLocked(edge);
+        svc.trace.add("timer-cancel");
+        return CancelResult.REMOVED;
+      }
+    }
+
+    /**
+     * Owner completion-application prune: removes exactly this {@code (fiber,
+     * token)} wait from the deadline queue and traced state. Invoked by the
+     * owner after detach on both the wake path and the accepted exact-token
+     * close path (a late-async cancel never calls this). Foreign identities
+     * are a no-op.
+     */
+    @Override
+    public void afterWake(Fiber fiber, Object token) {
+      TimerService svc = service;
+      if (svc == null || fiber != this.fiber || token != this.edge) {
+        return;
+      }
+      synchronized (RtsLock.LOCK) {
+        svc.q.remove(this);
+        svc.pruneEdgeLocked(this.edge);
+      }
+    }
+
+    /**
+     * Async/delivery settlement: settle edge without clearing blockedOn.
+     * Caller holds {@link RtsLock#LOCK} (select/cancel/terminal-under-guard,
+     * post-outside discipline).
+     */
     boolean cancelSelf() {
       if (cancelled) {
         return false;
@@ -49,8 +151,15 @@ public final class TimerService {
 
   private final Mode mode;
   private final List<String> trace;
+  /** Deadline queue; guarded by {@link RtsLock#LOCK}. */
   private final PriorityQueue<Handle> q =
       new PriorityQueue<>((a, b) -> Long.compare(a.deadline, b.deadline));
+  /**
+   * Explicitly traced service state: live waits plus selected-but-unapplied
+   * completions (fired wakes, public-cancel wakes, posted closes). Guarded by
+   * {@link RtsLock#LOCK}; pruned exactly at owner apply/unlink, never at
+   * selection.
+   */
   private final List<WaitEdge> edges = new ArrayList<>();
   private long virtualNow;
   private final AtomicLong nextId = new AtomicLong(1L);
@@ -79,9 +188,10 @@ public final class TimerService {
   /**
    * Owner discipline for the park path (P1-4, O2T-2). A bound carrier that
    * does not own the fiber's capability is refused loudly with no mutation.
-   * The bound owner and the unbound/schedulerless legacy path park as before;
-   * RUNNING/ResumePoint preconditions arrive with the Goal 0023 Blocker
-   * migration (O2T-2 pins owner parks without a ResumePoint today).
+   * The bound owner and the unbound/schedulerless legacy path park as before.
+   * RUNNING/ResumePoint preconditions are enforced by {@link Fiber#park}
+   * (Goal 0023 Blocker migration); O2T-2-era probes that park without a
+   * ResumePoint now observe the refusal.
    */
   private void refuseForeignCarrier(Fiber fiber) {
     if (fiber == null) {
@@ -105,6 +215,13 @@ public final class TimerService {
     throw new IllegalStateException("timer: foreign carrier parks fiber " + fiber.id);
   }
 
+  /**
+   * Park {@code fiber} until {@code delayMs} elapses. Validation (foreign
+   * carrier, ResumePoint, RUNNING) precedes every mutation: a refused arm
+   * throws {@link IllegalStateException} and leaves the run queue, the
+   * service queue, and the fiber fields unchanged. A valid arm links via
+   * {@link Fiber#park} (BLOCKED + dequeue under {@link RtsLock#LOCK}).
+   */
   public Handle arm(Fiber fiber, long delayMs) {
     refuseForeignCarrier(fiber);
     long deadline = now() + delayMs;
@@ -116,71 +233,62 @@ public final class TimerService {
             this,
             fiber,
             id);
-    Handle h = new Handle(id, deadline, fiber, edge);
-    synchronized (q) {
-      q.add(h);
-      edges.add(edge);
-    }
-    // BLOCKED + dequeue under RtsLock (same path as MVar.parkLocked / O2T-2).
+    Handle h = new Handle(this, id, deadline, fiber, edge);
     synchronized (RtsLock.LOCK) {
-      fiber.blockedOn = h;
-      fiber.waitToken = edge;
-      if (fiber.state == FiberState.RUNNING) {
-        fiber.state = FiberState.BLOCKED;
-      }
+      Fiber.park(fiber, h, edge);
       trace.add("timer-arm");
-      if (fiber.scheduler != null) {
-        fiber.scheduler.block(fiber);
-      }
     }
     return h;
   }
 
   /**
-   * Cancel a timer. Settles the edge and posts a wake so cancel cannot strand
-   * a fiber (adversarial M4). Owner apply clears {@code blockedOn}.
+   * Cancel a timer. Settlement plus the deadline-queue change run under
+   * {@link RtsLock#LOCK}; the wake posts outside the guard so cancel cannot
+   * strand a fiber (adversarial M4). Owner apply clears {@code blockedOn}
+   * and prunes the retained edge ({@link Handle#afterWake}); already-settled
+   * handles report {@code false} and post nothing (exactly-once completion).
    */
   public boolean cancel(Handle h) {
-    if (!h.cancelSelf()) {
-      return false;
-    }
-    synchronized (q) {
-      pruneEdgesLocked();
-    }
+    TimerService svc = h.service;
     synchronized (RtsLock.LOCK) {
+      if (!h.cancelSelf()) {
+        return false;
+      }
+      if (svc != null) {
+        svc.q.remove(h);
+      }
       trace.add("timer-cancel");
     }
     postWake(h);
     return true;
   }
 
-  /** Fire all due timers; call from virtual advance, scheduler ingress, or real poll. */
+  /**
+   * Fire all due timers; call from virtual advance, scheduler ingress, or
+   * real poll. Selection (deadline scan, edge settle, trace) runs under
+   * {@link RtsLock#LOCK}; the wake posts run outside the guard. A selected
+   * completion stays in traced service state until the owner applies it.
+   */
   public int fireDue() {
-    int n = 0;
     long t = now();
     List<Handle> due = new ArrayList<>();
-    synchronized (q) {
+    synchronized (RtsLock.LOCK) {
       while (!q.isEmpty() && q.peek().deadline <= t) {
-        due.add(q.poll());
+        Handle h = q.poll();
+        if (h.cancelled) {
+          continue;
+        }
+        if (!h.edge.tryAwake()) {
+          continue;
+        }
+        trace.add("timer-fire");
+        due.add(h);
       }
     }
     for (Handle h : due) {
-      if (h.cancelled) {
-        continue;
-      }
-      if (!h.edge.tryAwake()) {
-        continue;
-      }
-      synchronized (RtsLock.LOCK) {
-        trace.add("timer-fire");
-      }
       postWake(h);
-      n++;
     }
-    synchronized (q) {
-      pruneEdgesLocked();
-    }
-    return n;
+    return due.size();
   }
 
   private void postWake(Handle h) {
@@ -193,20 +301,28 @@ public final class TimerService {
   }
 
   /**
-   * Tear down: post {@link HsException#RESOURCE_CLOSED} for every unsettled
-   * waiter via {@link Waker#postToOwner}; never clear {@code blockedOn} here.
+   * Tear down: post {@link HsException#RESOURCE_CLOSED} for every live waiter
+   * via {@link Waker#postToOwner}; never clear {@code blockedOn} here.
+   * Selection runs under {@link RtsLock#LOCK}, posts outside. Already-settled
+   * handles are skipped, so each live wait posts exactly once. Selection
+   * settles the edge (BLOCKED to CANCELLED), so a before-owner late-async
+   * cancel reports {@link CancelResult#LOST} with the wait and the traced
+   * root retained; a selected close stays traced until the owner close-apply
+   * prunes it via {@link Handle#afterWake}.
    */
   public void shutdown() {
     List<Handle> pending = new ArrayList<>();
-    synchronized (q) {
+    synchronized (RtsLock.LOCK) {
       for (Iterator<Handle> it = q.iterator(); it.hasNext(); ) {
         Handle h = it.next();
+        if (h.cancelled || h.edge.state() != WaitEdge.State.BLOCKED) {
+          continue;
+        }
         h.cancelled = true;
         h.edge.tryCancel();
         pending.add(h);
         it.remove();
       }
-      pruneEdgesLocked();
     }
     for (Handle h : pending) {
       postClosed(h);
@@ -224,20 +340,20 @@ public final class TimerService {
             f, new HsException(HsException.RESOURCE_CLOSED, null), h.edge));
   }
 
-  /** Live BLOCKED edges only (M3). */
+  /**
+   * Explicitly traced service state (M3 plus selected-unapplied retention):
+   * live BLOCKED edges and completions selected but not yet applied by the
+   * owner (fired wakes, public-cancel wakes, posted closes). Pruned exactly
+   * at owner apply/unlink.
+   */
   public List<WaitEdge> waitEdges() {
-    synchronized (q) {
-      List<WaitEdge> live = new ArrayList<>();
-      for (WaitEdge e : edges) {
-        if (e.state() == WaitEdge.State.BLOCKED) {
-          live.add(e);
-        }
-      }
-      return List.copyOf(live);
+    synchronized (RtsLock.LOCK) {
+      return List.copyOf(edges);
     }
   }
 
-  private void pruneEdgesLocked() {
-    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
+  /** Caller holds {@link RtsLock#LOCK}. Removes exactly {@code e} by identity. */
+  private void pruneEdgeLocked(WaitEdge e) {
+    edges.removeIf(x -> x == e);
   }
 }

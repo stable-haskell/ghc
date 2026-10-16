@@ -895,6 +895,13 @@ public final class Scheduler implements Waker {
       }
       target.enqueueAsync(new AsyncReq(0L, msg.exception(), "blocked-indefinitely", null));
       enqueueLocked(target);
+      if (msgToken != null && blocker instanceof Blocker b2 && token != null) {
+        // Exact-token close: owner-completion cleanup reuses the existing
+        // afterWake hook (mirrors applyWake; shutdown already does this).
+        // Lets a lane return LOST+retain for late-async cancel while the
+        // owner close still unlinks exactly. Null-token path unchanged.
+        b2.afterWake(target, token);
+      }
       trace.add("blocked-indef " + target.id);
     }
   }

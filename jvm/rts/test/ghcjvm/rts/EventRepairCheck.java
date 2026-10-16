@@ -329,9 +329,11 @@ public final class EventRepairCheck {
   }
 
   /**
-   * Owned park keeps working (positive control), with or without a
-   * ResumePoint: O2T-2 pins owner parks without one, so RUNNING/ResumePoint
-   * preconditions stay with the Goal 0023 Blocker migration, not this fix.
+   * Owned park keeps working (positive control): a bound owner with a
+   * ResumePoint parks. The O2T-2 no-ResumePoint Timer park is retired by the
+   * adopted arm-validation contract (RC-2 early refusal, no effects); the
+   * NIO no-ResumePoint legs keep their legacy shape until the separate NIO
+   * migration.
    */
   private static void p1d4OwnedParkWorks() throws Exception {
     Scheduler s = new Scheduler(1);
@@ -356,11 +358,36 @@ public final class EventRepairCheck {
         s.caps.get(0).drainInbox();
       }
 
-      // O2T-2 shape: bound owner, no ResumePoint — still parks (legacy path).
+      // Adopted arm-validation contract (RC-2): a bound-owner Timer arm without
+      // a ResumePoint refuses early with no effects. The O2T-2 no-ResumePoint
+      // Timer park is retired; NIO keeps its legacy shape below.
       Fiber bare = s.newFiber(0);
-      TimerService.Handle h2 = ts.arm(bare, 100);
-      check("p1-4: owned timer arm without ResumePoint parks (O2T-2)",
-          bare.state == FiberState.BLOCKED && bare.blockedOn == h2, "state=" + bare.state);
+      RuntimeException timerRefused = null;
+      try {
+        ts.arm(bare, 100);
+      } catch (RuntimeException t) {
+        timerRefused = t;
+      }
+      check("p1-4: owned timer arm without ResumePoint refuses (RC-2)",
+          timerRefused instanceof IllegalStateException
+              && timerRefused.getMessage() != null
+              && timerRefused.getMessage().contains("RC-2"),
+          "thrown=" + timerRefused);
+      synchronized (RtsLock.LOCK) {
+        check("p1-4: refused timer arm leaves fiber queued and unbound",
+            bare.state == FiberState.RUNNING && bare.blockedOn == null && bare.waitToken == null
+                && s.caps.get(0).runq.contains(bare),
+            "state=" + bare.state + " blockedOn=" + bare.blockedOn);
+      }
+      check("p1-4: refused timer arm leaves no service edge",
+          ts.waitEdges().isEmpty(), "edges=" + ts.waitEdges().size());
+
+      // Valid-next positive beside it: bound owner with a ResumePoint parks.
+      Fiber rok = s.newFiber(0);
+      rok.next = ReEnter.frame();
+      TimerService.Handle h2 = ts.arm(rok, 100);
+      check("p1-4: owned timer arm with ResumePoint parks",
+          rok.state == FiberState.BLOCKED && rok.blockedOn == h2, "state=" + rok.state);
       ts.cancel(h2);
       s.caps.get(0).drainInbox();
 
@@ -378,15 +405,17 @@ public final class EventRepairCheck {
   }
 
   /**
-   * Unbound single-threaded harness path keeps working (no carrier bound, no
-   * ResumePoint): existing OwnershipCheck/StmCheck/ThrowToDeliveryCheck probes
-   * arm this way, so refusal here would regress the gate. Deliberate residual:
-   * full Blocker/park migration is Goal 0023's.
+   * Unbound single-threaded harness path keeps working (no carrier bound):
+   * existing OwnershipCheck/StmCheck/ThrowToDeliveryCheck probes arm this way,
+   * so refusal here would regress the gate. The Timer leg carries a ResumePoint
+   * under the adopted arm-validation contract (RC-2); the NIO leg keeps its
+   * legacy no-ResumePoint shape until the separate NIO migration.
    */
   private static void p1d4UnboundLegacyArmWorks() throws Exception {
     Scheduler s = new Scheduler(1); // never bound
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s.trace);
     Fiber f = s.newFiber(0);
+    f.next = ReEnter.frame(); // adopted arm validation (RC-2): ResumePoint required
     ts.arm(f, 100);
     check("p1-4: unbound legacy timer arm parks", f.state == FiberState.BLOCKED, "state=" + f.state);
     try (NioWait nio = new NioWait(s.trace)) {

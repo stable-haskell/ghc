@@ -15,9 +15,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * precedent), the throwTo-vs-delay matrix ({@code UNMASKED}, {@code
  * MI}, {@code MU} x pre/post-fire, plus the MI non-interruptible
  * different-wait), shutdown {@code RESOURCE_CLOSED} settlement, the
- * fail-closed entry faults, and the RC-2 failing-first pair (arm without
- * a ResumePoint {@code f.next} faults naming RC-2; next-before-arm
- * blocks and resumes to DONE). {@code matrix} prints the bare {@code
+ * fail-closed entry faults, and the RC-2 pair (arm without
+ * a ResumePoint {@code f.next} refuses early naming RC-2 with no
+ * mutation; next-before-arm blocks and resumes to DONE). {@code matrix}
+ * prints the bare {@code
  * us -> ms} mapping lines for the native-differential runner.
  *
  * <p>Run: {@code timeout 120 java -Xmx1g -cp <classes> ghcjvm.rts.DelayCheck [all|matrix]}.
@@ -539,15 +540,29 @@ public final class DelayCheck {
     Fiber f = checkingFiber(s);
     DelayNoNext block = new DelayNoNext();
     f.next = block.self;
-    int st = Dispatcher.run(f);
-    check("rc2-red: BLOCK without ResumePoint next faults",
-        st == Abi.FAULT, "st=" + st);
-    check("rc2-red: fault names RC-2",
-        f.faultMessage() != null && f.faultMessage().contains("RC-2"),
-        "fault=" + f.faultMessage());
-    check("rc2-red: fiber parked despite the fault",
-        f.state == FiberState.BLOCKED && f.waitToken != null,
-        "state=" + f.state + " waitToken=" + f.waitToken);
+    // Adopted arm-validation contract: TimerService.arm routes through
+    // Fiber.park, so the missing ResumePoint refuses EARLY with
+    // IllegalStateException (RC-2) instead of parking-then-faulting.
+    RuntimeException thrown = null;
+    try {
+      Dispatcher.run(f);
+    } catch (RuntimeException t) {
+      thrown = t;
+    }
+    check("rc2-red: BLOCK without ResumePoint next refuses early",
+        thrown instanceof IllegalStateException, "thrown=" + thrown);
+    check("rc2-red: refusal names RC-2",
+        thrown != null && thrown.getMessage() != null && thrown.getMessage().contains("RC-2"),
+        "thrown=" + thrown);
+    check("rc2-red: refused park binds no wait",
+        f.state == FiberState.RUNNING && f.blockedOn == null && f.waitToken == null,
+        "state=" + f.state + " blockedOn=" + f.blockedOn + " waitToken=" + f.waitToken);
+    synchronized (RtsLock.LOCK) {
+      check("rc2-red: refused park leaves runq unchanged",
+          s.caps.get(0).runq.contains(f), "fiber dequeued by a refused park");
+    }
+    check("rc2-red: refused park leaves no service edge",
+        ts.waitEdges().isEmpty(), "edges=" + ts.waitEdges().size());
   }
 
   private static void rc2Green() {
