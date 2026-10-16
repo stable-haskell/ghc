@@ -59,6 +59,11 @@ import os
 import sys
 from pathlib import Path
 
+# The installed tree is fingerprinted before/after every acceptance run:
+# this process (and every local import it performs) must never write
+# __pycache__ anywhere. Set before any local import happens.
+sys.dont_write_bytecode = True
+
 # No sibling imports here: --help/--version must work with no git/checkout.
 
 PROG = "jvm-unknown-java25-ghc"

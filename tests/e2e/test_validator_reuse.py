@@ -116,8 +116,9 @@ class Dispatch(unittest.TestCase):
 
     def docs_of_call(self, i: int) -> list[str]:
         argv = self.calls[i][1:]
-        self.assertEqual(argv[1:3], ["-m", "jstg2"])
-        return argv[3:]
+        self.assertIn("-B", argv)
+        self.assertEqual(argv[2:4], ["-m", "jstg2"])
+        return argv[4:]
 
     def test_missing_receipt_validates_all(self) -> None:
         rc = ghc_jvm.validate_docs(self.tools, [str(self.lib)], [str(self.lib)],
@@ -194,7 +195,8 @@ class PositiveReuse(unittest.TestCase):
                                        120.0, lambda p: None, lambda p: None)
         self.assertEqual(rc, 0)
         self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0][3:], [str(self.user)])
+        self.assertIn("-B", seen[0])
+        self.assertEqual(seen[0][4:], [str(self.user)])
 
     def test_mutation_falls_back_to_full(self) -> None:
         seen: list[list[str]] = []
@@ -214,8 +216,10 @@ class PositiveReuse(unittest.TestCase):
                                        120.0, lambda p: None, lambda p: None)
         self.assertEqual(rc, 0)
         self.assertEqual(len(seen), 2)
-        self.assertEqual(seen[0][3:], [str(self.user)])
-        self.assertEqual(seen[1][3:], self.lib_docs + [str(self.user)])
+        self.assertIn("-B", seen[0])
+        self.assertIn("-B", seen[1])
+        self.assertEqual(seen[0][4:], [str(self.user)])
+        self.assertEqual(seen[1][4:], self.lib_docs + [str(self.user)])
 
     def test_mutation_across_full_refuses(self) -> None:
         before = ghc_jvm.docs_fingerprint(self.lib_docs)

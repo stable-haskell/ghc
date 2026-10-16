@@ -604,7 +604,7 @@ def check_receipt(tools: dict[str, Path]) -> tuple[bool, str]:
     helper = Path(__file__).resolve().parent / "demo_bootlib_index.py"
     try:
         r = procgroup.run(
-            [sys.executable, str(helper), "reuse",
+            [sys.executable, "-B", str(helper), "reuse",
              "--index", str(tools["bootlib_index"]),
              "--receipt", str(receipt),
              "--frontend", str(tools["frontend"]),
@@ -634,7 +634,9 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
         if not user_docs:
             return 0 if docs_fingerprint(lib_docs) == before else 3
         mark("validator[receipt]")
-        v = executable_step("validator", [sys.executable, "-m", "jstg2", *user_docs],
+        # -B: the validator imports live in the installed tree, which is
+        # fingerprinted before/after acceptance; it must never gain caches.
+        v = executable_step("validator", [sys.executable, "-B", "-m", "jstg2", *user_docs],
                             tools["validator_home"], timeout, validator_env(tools))
         done("validator[receipt]")
         if v.returncode != 0:
@@ -644,7 +646,7 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
         print(f"{DEMO_PROG}: library changed during validation; falling back to full validation",
               file=sys.stderr, flush=True)
     mark("validator[full]")
-    v = executable_step("validator", [sys.executable, "-m", "jstg2", *lib_docs, *user_docs],
+    v = executable_step("validator", [sys.executable, "-B", "-m", "jstg2", *lib_docs, *user_docs],
                         tools["validator_home"], timeout, validator_env(tools))
     done("validator[full]")
     if v.returncode != 0:
@@ -853,7 +855,8 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
         print(f"{prog}: {err}", file=sys.stderr)
         return 2
     try:
-        probe = procgroup.run([sys.executable, "-c", "import jsonschema"], timeout=60, env=validator_env(tools))
+        probe = procgroup.run([sys.executable, "-B", "-c", "import jsonschema"], timeout=60,
+                              env=validator_env(tools))
     except (OSError, subprocess.TimeoutExpired):
         probe = None
     if probe is None or probe.returncode != 0:
