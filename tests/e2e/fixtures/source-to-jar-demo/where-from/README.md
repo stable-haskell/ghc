@@ -101,7 +101,9 @@ GHC_JVM_WHEREFROM_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_WHERE
 - Native hit-path observation with `-finfo-table-map` (without the flag
   native always misses; the flag is intentionally not passed here so the
   legs mirror clock/timer exactly). Owned by the `WhereFromEntry` corpus
-  capture procedure with expected-output files.
+  capture procedure with expected-output files. `-finfo-table-map` HIT
+  qualification is OWED later: conditional-marker scope here, not a
+  full-domain claim.
 - `GHC.InfoProv.whereFrom` / `GHC.Internal.InfoProv` wrapper-module
   snapshot extension for JVM linking, if a later goal adopts it.
 - `peekInfoProv` / `ipeProv` CString materialization (`readAddrOffAddr#`,
