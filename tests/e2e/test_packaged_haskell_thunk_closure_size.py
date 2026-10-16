@@ -339,30 +339,44 @@ jvmAdmit = case opaqueI of
 -- (forced thunks are INDs and INDs refuse without chasing). Never
 -- run natively: native closureSize# on an IND returns 2
 -- (sizeofW(StgInd)) instead of faulting, so this mode diverges by
--- design. The as-pattern (heapclosure precedent) keeps the reference
--- to the updated carrier; the expected value is opaqueI + word2Int#
--- maxBound = -1234567890123456789 + (-1). A wrong result errors
--- WITHOUT the refusal needles (fail-closed RED, carrying the
--- observed value); the fallback marker exists only to fail the
--- run-admit check loudly if the refusal ever stops firing.
+-- design. The ORIGINAL carrier reference is pinned in an owned
+-- MutVar# (newMutVar# BEFORE forcing, readMutVar# AFTER): the cell
+-- still designates the same heap object after the update, so the
+-- saved reference measures the post-update IND, and the
+-- state-threaded store/load blocks case-binder substitution. The
+-- earlier as-pattern form was WRONG: `case t0 of t@(I# r)` binds t
+-- to the CASE RESULT (the evaluated I# Con) -- an as-pattern does
+-- not preserve the IND object -- so codegen received the payload
+-- Con. The expected value is opaqueI + word2Int# maxBound =
+-- -1234567890123456789 + (-1). A wrong result errors WITHOUT the
+-- refusal needles (fail-closed RED, carrying the observed value);
+-- the fallback marker exists only to fail the run-admit check
+-- loudly if the refusal ever stops firing.
 jvmRefuseForced :: IO ()
 jvmRefuseForced = case opaqueI of
   I# i -> case opaqueW of
     W# w ->
       let t0 = mkT0 i w
-      in case t0 of
-        t@(I# r) ->
-          if I# r /= (-1234567890123456790)
-            then error ("thunksize:force-result r=" ++ show (I# r))
-            -- The size result is DEMANDED into the fallback output: a
-            -- wildcard-only case lets GHC dead-code-eliminate the pure
-            -- primop (measured obs lesson: jvmRefuseCaf/Pap rc0 with
-            -- exact fallback bytes and the operand absent from the
-            -- emitted code). Here the observation provably executes: on
-            -- the expected path it FAULTs first; on an admit bug the
-            -- printed size fails the nonzero-exit assertion honestly.
-            else case closureSize# t of
-              s -> putStrLn ("thunksize:forced-admitted " ++ show (I# s))
+      in IO $ \\s0 ->
+        case newMutVar# t0 s0 of
+          (# s1, mv #) ->
+            case t0 of
+              I# r ->
+                if I# r /= (-1234567890123456790)
+                  then error ("thunksize:force-result r=" ++ show (I# r))
+                  -- The size result is DEMANDED into the fallback output: a
+                  -- wildcard-only case lets GHC dead-code-eliminate the pure
+                  -- primop (measured obs lesson: jvmRefuseCaf/Pap rc0 with
+                  -- exact fallback bytes and the operand absent from the
+                  -- emitted code). Here the observation provably executes: on
+                  -- the expected path it FAULTs first; on an admit bug the
+                  -- printed size fails the nonzero-exit assertion honestly.
+                  -- The operand is the SAVED MutVar# reference (post-update
+                  -- IND), never the case binder (which is the I# Con).
+                  else case readMutVar# mv s1 of
+                    (# s2, saved #) ->
+                      case closureSize# saved of
+                        s -> unIO (putStrLn ("thunksize:forced-admitted " ++ show (I# s))) s2
 
 main :: IO ()
 main = do
