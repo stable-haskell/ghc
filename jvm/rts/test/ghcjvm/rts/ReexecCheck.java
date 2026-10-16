@@ -60,7 +60,8 @@ import java.util.jar.Manifest;
  * reexec=CONTINUE}, argv exact). (8) In-process default-caps pin: an
  * empty selection gains {@code -Xmx1g} + {@code
  * -XX:ActiveProcessorCount=4}; each user-capped dimension suppresses
- * only its own default.
+ * only its own default. (9) In-process tmpdir-fallback pin: explicit
+ * -D wins, else the owned standard TMPDIR ships, else null.
  *
  * <p>There is deliberately NO timeout/kill leg for {@code ensureGrants}
  * itself: genuine exec is one atomic syscall — no child, no wait, nothing
@@ -241,6 +242,7 @@ public final class ReexecCheck {
       validationNegatives();
       hasXrsPin();
       capsDefaultsPin();
+      tmpDirFallbackPin();
       Path fixtureDir =
           Files.createTempDirectory(
               Path.of(System.getProperty("java.io.tmpdir", "")), "reexec-check-");
@@ -415,6 +417,32 @@ public final class ReexecCheck {
                 List.of("-Xmxbanana", "-XX:ActiveProcessorCount=0", "-Xmx1g",
                     "-XX:ActiveProcessorCount=4")),
         "invalid forms never read as user caps");
+  }
+
+  /**
+   * In-process tmpdir-fallback pin: explicit -D wins; else the owned
+   * standard TMPDIR ships to the exec'd image (this JDK ignores $TMPDIR
+   * otherwise); blank/relative/NUL values fall back to null (VM default).
+   */
+  private static void tmpDirFallbackPin() {
+    check(
+        "tmpdir.selected-wins",
+        "/explicit".equals(Reexec.orOwnedTmpDir("/explicit", "/owned/tmp")),
+        "explicit -D must win");
+    check(
+        "tmpdir.blank-selected-falls-through",
+        "/owned/tmp".equals(Reexec.orOwnedTmpDir("  ", "/owned/tmp")),
+        "blank selected must fall through");
+    check(
+        "tmpdir.owned-honored",
+        "/owned/tmp".equals(Reexec.orOwnedTmpDir(null, "/owned/tmp")),
+        "owned TMPDIR must ship");
+    check("tmpdir.null-owned", Reexec.orOwnedTmpDir(null, null) == null, "want null");
+    check("tmpdir.blank-owned", Reexec.orOwnedTmpDir(null, "  ") == null, "want null");
+    check("tmpdir.relative-owned", Reexec.orOwnedTmpDir(null, "rel/tmp") == null, "want null");
+    check(
+        "tmpdir.nul-owned",
+        Reexec.orOwnedTmpDir(null, "/owned/tmp\0evil") == null, "want null");
   }
 
   /**

@@ -192,7 +192,8 @@ public final class Reexec {
     String javaBin = javaBin();
     String trace = System.getProperty("ghcjvm.startup.trace");
     List<String> argv = execArgv(javaBin, selfJar, args,
-        selectedResourceFlags(), trace, selectedPathProperty("java.io.tmpdir"),
+        selectedResourceFlags(), trace,
+        orOwnedTmpDir(selectedPathProperty("java.io.tmpdir"), System.getenv("TMPDIR")),
         selectedPathProperty("user.home"));
     System.out.flush();
     System.err.flush();
@@ -346,6 +347,24 @@ public final class Reexec {
       }
     }
     return selected;
+  }
+
+  /**
+   * Explicit {@code -Djava.io.tmpdir} wins; else the owned standard
+   * {@code TMPDIR}. This JDK ignores {@code $TMPDIR} when computing
+   * {@code java.io.tmpdir} (it resolves system temp instead), so without
+   * explicit forwarding the exec'd image extracts native assets outside
+   * the owned dir — fatal under a deny profile. Blank/relative/NUL
+   * values fall back to null (VM default); never throws. An image that
+   * skips the exec (explicit user {@code -Xrs}) gets no forwarding:
+   * the VM resolves temp itself there (documented launcher behavior).
+   * Package-private for the checks.
+   */
+  static String orOwnedTmpDir(String selected, String ownedTmpDir) {
+    if (selected != null && !selected.isBlank()) return selected;
+    if (ownedTmpDir == null || ownedTmpDir.isBlank() || !ownedTmpDir.startsWith("/")) return null;
+    if (ownedTmpDir.indexOf('\0') >= 0) return null;
+    return ownedTmpDir;
   }
 
   static boolean allowlistedResourceFlag(String arg) {
