@@ -127,13 +127,22 @@ live, then terminated+reaped and gone; owned-dir inspection
 post-exit + procgroup reaping execute; the sweep is OWED with
 reason ONLY when pgrep itself is unusable; owned facts only are
 logged, never the host table). 06
-OWED-OUTER runtime independence under a deny profile with an owned
-HOME (this JDK crashed with HOME unset; TMPDIR scoped to the
-launch's private work dir) — the owned HOME rides the
-`jvm_sandbox.launch` `env_extra` seam (HOME-only allowlist; the leg
-still records BLOCKED-ON-SHARED if the seam ever regresses; Root
-runs it outside the nested sandbox; the leg keeps its direct
-launch).
+ACCEPTED-OUTER runtime independence (2026-10-16, Root window; no
+rerun owed): archived aff21248 jar +
+exact-byte relocated pinned Temurin (400 files/307977796B copied
+unchanged outside Nix; no Nix refs/Mach-O deps) under explicit deny
+ALL /nix/store reads — positive-control `cat` of an allowed pinned
+file denied, proving the denial active — then plain relocated
+`java -jar` exact 11B/empty-err/0 TWICE (21.893s + 16.436s wall;
+not speedup comparisons). 3 owned groups/runtime dirs gone, no
+extracted-asset/HOME residue, inputs stable, exit 0. Outcome
+`/private/tmp/jvm-ghc-relocated-jdk-20261017-dd93m7a_/outcome.json`;
+concise proof archived under `out/source-to-jar-demo-20261016`.
+Scope: same pinned JDK bytes relocated ONLY — no alternate-JDK or
+platform compatibility claim, no Java-driver migration completion.
+(The nested-sandbox JDK crashed with HOME unset; owned HOME rides
+the `jvm_sandbox.launch` `env_extra` seam; the leg keeps direct
+launch; BLOCKED-ON-SHARED still recorded if the seam regresses.)
 Child envs pop `PYTHONPATH`/`JAVA_HOME` to prove self-contained
 install discovery (a leg failing for lack of ambient discovery is a
 real BLOCKED-ON-SHARED finding). Full leg text lives in the test
