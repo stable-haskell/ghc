@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Compact-region graph copy entry points (Goal 0028 bounded slice).
+ *
+ * <p>{@link #copyInto} copies one evaluated ordinary constructor graph into
+ * an attached region: sharing (flag bit 0) memoizes repeats and stages
+ * cycle backedges as published link holders; without sharing, repeats are
+ * recopied and a cycle diverges until {@link #MAX_TOTAL_STEPS} faults
+ * naming the cycle. {@link #regionOf} is the pure membership query.
+ *
+ * <p>Elision ports the pinned {@code rts/Compact.cmm:271-280} static rule:
+ * only a linker static constructor with zero GC-pointer fields (counted
+ * via {@link Info#fieldIsClosure} over manifest semantic tags) elides and
+ * returns the original; every other value copies, including
+ * pointer-bearing statics. Copies keep the SAME canonical {@link Info}.
+ * Ordinary unevaluated thunks, non-constructor values, legacy descriptors,
+ * and unknown lanes refuse loudly with named diagnostics. Block import is
+ * out of scope.
+ *
+ * <p>Real-seam binding: static provenance is the linker-published {@link
+ * Con#guestStatic} bit (a {@link Con} built by hand reads false);
+ * membership is the copy-written {@link Con#compactOwner} edge;
+ * placement charges {@link HeapClosureOps#constructorSizeWords} per node
+ * with exact refusal propagation; resize reaches {@link
+ * CompactGraphStorage} through its one registered region listener. No shim
+ * maps, no test-only markings.
+ */
+public final class CompactGraphOps {
+  private CompactGraphOps() {}
+
+  /** Flag bit 0: memoize shared subvalues; without it repeats are recopied. */
+  public static final int FLAG_SHARING = 1;
+
+  /** Frames per session quantum while {@link #copyInto} drives the copy. */
+  public static final int STEP_QUANTUM = 1024;
+
+  /**
+   * Explicit total step cap per copy. Bounds time and deque memory; in
+   * particular a no-sharing cycle faults here instead of diverging
+   * forever. Sharing copies terminate in graph-size steps well under it.
+   */
+  public static final long MAX_TOTAL_STEPS = 1L << 18;
+
+  /**
+   * Copy {@code root} into the region {@code region} is attached to.
+   *
+   * <p>The driver loop below is flat, not a nested pump: it advances the
+   * session's explicit deque in bounded quanta on this thread and never
+   * re-enters the scheduler or dispatcher.
+   *
+   * @param f the running fiber; non-null
+   * @param region the attached region carrier; non-null
+   * @param root the value to copy
+   * @param flags only {@link #FLAG_SHARING} is known; other bits refuse
+   * @return {@link Abi#RETURN} with the copied root in {@code f.r[0]}, or
+   *     {@link Abi#FAULT} with a named diagnostic (and {@code f.r[0]}
+   *     cleared, so a fault roots no partial copy)
+   */
+  public static int copyInto(Fiber f, Object region, Object root, int flags) {
+    if (f == null) {
+      throw new NullPointerException("CompactGraphOps.copyInto fiber");
+    }
+    if (region == null) {
+      return faultNull(f, "REFUSED: compact graph copy with a null region");
+    }
+    if ((flags & ~FLAG_SHARING) != 0) {
+      return faultNull(f, "REFUSED: compact graph copy with unknown flag bits " + flags
+          + " (known: FLAG_SHARING=1)");
+    }
+    CompactGraphStorage storage = CompactGraphStorage.forRegion(region);
+    if (storage == null) {
+      return faultNull(f, "REFUSED: compact graph copy into a region with no CompactGraphStorage"
+          + " (attach once via new CompactGraphStorage; never implicit)");
+    }
+    CompactCopySession session =
+        new CompactCopySession(storage, root, (flags & FLAG_SHARING) != 0);
+    CompactCopyResume resume = session.advance(STEP_QUANTUM);
+    while (resume != null) {
+      resume = resume.resume(STEP_QUANTUM);
+    }
+    if (session.isFault()) {
+      return faultNull(f, session.faultMessage());
+    }
+    f.r[0] = session.result();
+    return Abi.RETURN;
+  }
+
+  private static int faultNull(Fiber f, String message) {
+    f.r[0] = null;
+    return f.fault(message);
+  }
+
+  /**
+   * The pure membership query: the region carrier owning {@code value}, or
+   * null for the originals, unrelated values, and non-constructors. Reads
+   * the copy-written {@link Con#compactOwner} edge: copies point at their
+   * carrier, everything else reads null.
+   */
+  public static Object regionOf(Object value) {
+    if (!(value instanceof Con con)) {
+      return null;
+    }
+    return con.compactOwner;
+  }
+
+  /**
+   * Whether {@code con} may elide copying: a linker static constructor
+   * with manifest semantic tags and zero GC-pointer fields. Everything
+   * else copies, including pointer-bearing statics and any static that
+   * cannot prove zero pointers (legacy descriptors included: a name never
+   * admits elision, mirroring the {@code closureSize#} provenance rule).
+   */
+  static boolean isEligibleStatic(Con con) {
+    if (!isStaticLinker(con)) {
+      return false;
+    }
+    Info info = con.info;
+    if (info == null || info.kind != Abi.CONSTRUCTOR) {
+      return false;
+    }
+    if (!info.hasSemanticFieldReps()) {
+      return false;
+    }
+    for (int i = 0; i < info.fieldCount(); i++) {
+      if (info.fieldIsClosure(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether {@code candidate} is a linker-built static constructor: the
+   * linker-published {@link Con#guestStatic} bit, written once by the
+   * linker before publication and never mutated after. A {@link Con} built
+   * by hand reads false.
+   */
+  static boolean isStaticLinker(Con candidate) {
+    return candidate != null && candidate.guestStatic;
+  }
+}

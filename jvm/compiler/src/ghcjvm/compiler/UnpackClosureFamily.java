@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_int;
+
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code unpackclosure} family (Goal 0028 slice): the partial
+ * {@code unpackClosure#} primop over {@link
+ * ghcjvm.rts.UnpackClosureOps}.
+ *
+ * <p>Shape: {@code a -> (# Addr#, ByteArray#, Array# b #)} (one
+ * lev-polymorphic reference operand, three reference results, {@code
+ * NoEffect}). The primop never enters or forces its argument: the RTS
+ * entry returns the pinned triple on the reference bank ({@code r[0]}
+ * the {@code Addr#} info struct base, {@code r[1]} the whole-closure
+ * {@code ByteArray#}, {@code r[2]} the payload {@code Array#}) or
+ * refuses with {@code FAULT}.
+ *
+ * <p>Codegen-owned handler (never a plain emitter): the RTS entry can
+ * refuse with {@link Abi#FAULT}, so the call needs status dispatch.
+ * Straight-line like {@code deRefWeak#}: no bounce, no resume frame,
+ * no parking. The handler pushes the return frame when non-tail,
+ * dispatches {@code FAULT} immediately, and delivers {@code r[0..2]}
+ * into the continuation on {@code RETURN}. No argument is checked by
+ * cast: the RTS kind gates refuse precisely ({@code REFUSED}) while a
+ * {@code checkcast} would throw an uncaught Java exception.
+ *
+ * <p>First profile only (the RTS slice's current legs): pointer-free
+ * nonempty full-word {@code Int#}/{@code Word#}/{@code Double#}
+ * constructors. Every other carrier refuses loudly in the RTS and
+ * that refusal propagates here; this family adds no carrier, no
+ * fallback bytes, and no native-equivalence claim beyond the
+ * authored legs.
+ *
+ * <p>Pre-registration: the {@code Primops}, {@code Admission}, and
+ * {@code Loader} rows plus table implemented-flags are
+ * coordinator-owned and land at integration. The exact Spec row for
+ * the integrator is {@code new Spec(1, 3, List.of(Rep.LIFTED),
+ * List.of(Rep.ADDR, Rep.UNLIFTED, Rep.UNLIFTED), need(e,
+ * "unpackClosure#"))} (see {@code UnpackClosureFamilyCheck}).
+ */
+public final class UnpackClosureFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "unpackclosure";
+  }
+
+  private static final Map<String, Handler> HANDLERS = buildHandlers();
+
+  private static Map<String, Handler> buildHandlers() {
+    Map<String, Handler> out = new LinkedHashMap<>();
+    out.put("unpackClosure#", UnpackClosureFamily::emitUnpackClosure);
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return HANDLERS;
+  }
+
+  private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.UnpackClosureOps");
+  private static final MethodTypeDesc MT_UNPACK =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    for (String name : HANDLERS.keySet()) {
+      final String op = name;
+      out.put(op, (cb, a, r) -> {
+        throw new IllegalStateException("unpackclosure " + op + " must be emitted by Codegen");
+      });
+    }
+    return Map.copyOf(out);
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return HANDLERS.keySet();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+
+  /** Resolve a reference-lane argument to its local, failing closed otherwise. */
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
+      throws Codegen.Failure {
+    Codegen.Val v = ctx.argVal(args.get(i), m);
+    if (!v.ref() || v.local() == null) {
+      throw new Codegen.Failure(what + " expects a reference local");
+    }
+    return v.local().slot();
+  }
+
+  /** Dispatch a straight-line RTS status on the stack: {@code FAULT} returns. */
+  private static void dispatchSimple(CodeBuilder cb) {
+    Label notFault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+  }
+
+  /** Read {@code f.r[index]} into a fresh reference local. */
+  private static Codegen.Local readRef(CodeBuilder cb, Codegen.Method m, int index) {
+    Codegen.Local r = m.alloc(true);
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.ldc(index);
+    cb.aaload();
+    cb.astore(r.slot());
+    return r;
+  }
+
+  /**
+   * {@code unpackClosure#}: {@code a -> (# Addr#, ByteArray#,
+   * Array# b #)}. Straight-line: the pinned triple arrives on {@code
+   * r[0..2]}; never enters, never bounces.
+   */
+  private static void emitUnpackClosure(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
+      throws Codegen.Failure {
+    String name = "unpackClosure#";
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    if (args.size() != 1) {
+      throw new Codegen.Failure(name + " expects one argument");
+    }
+    int closure = refArg(ctx, args, 0, m, name + " closure");
+    boolean nonTail = !(k instanceof Codegen.Tail);
+    ctx.pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(closure);
+    cb.invokestatic(CD_OPS, "unpack", MT_UNPACK);
+    dispatchSimple(cb);
+    if (nonTail) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+    List<Codegen.Val> results = new ArrayList<>();
+    results.add(new Codegen.Val(readRef(cb, m, 0), null));
+    results.add(new Codegen.Val(readRef(cb, m, 1), null));
+    results.add(new Codegen.Val(readRef(cb, m, 2), null));
+    ctx.deliver(results, k, m);
+  }
+}
