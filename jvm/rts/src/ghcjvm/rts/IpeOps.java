@@ -186,4 +186,25 @@ public final class IpeOps {
       throw new IllegalStateException("REFUSED: lookupIPE snapshot address overflow");
     }
   }
+
+  /**
+   * THUNK/PAP IPE publication (Goal 0024 contract §6). THUNK entries use
+   * descriptor identity ({@code tableName}/{@code label} are the
+   * descriptor name); PAP entries use the FIXED generic {@code PAP/PAP}
+   * pair (one immutable entry per shared image owner — per-value
+   * descriptor names would conflict, so no per-PAP provenance is
+   * claimed). Type/unit/module/source stay explicitly empty (unknown,
+   * never invented); {@code closureDescU32} is the native type.
+   */
+  static void publishThunkPapIpe(Addr keyAddr, int kind, String name, int closureDescU32) {
+    if (kind == Abi.THUNK) {
+      Objects.requireNonNull(name, "null THUNK descriptor name");
+      IpeRegistry.publish(keyAddr, name, "", name, "", "", "", "", closureDescU32);
+    } else if (kind == Abi.PAP) {
+      IpeRegistry.publish(keyAddr, "PAP", "", "PAP", "", "", "", "", closureDescU32);
+    } else {
+      throw new IllegalArgumentException(
+          "publishThunkPapIpe needs THUNK or PAP, have kind " + kind);
+    }
+  }
 }

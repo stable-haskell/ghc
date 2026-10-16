@@ -18,13 +18,17 @@ package ghcjvm.rts;
  *
  * <p>Accepted carriers: {@link Con} (evaluated constructors) whose {@link
  * Info#kind} is {@link Abi#CONSTRUCTOR} and whose {@link Info#heapInfo} is
- * present (Linker-attached). The lookup key is the CURRENT {@code
- * heapInfo.keyAddr()}; the call below is a pure inspection: no enter, no
+ * present (Linker-attached); dynamic UNEVALUATED non-CAF {@link Thunk}
+ * closures (Goal 0024 THUNK/PAP seam: validated, lazily attached, and
+ * published on first observation); and {@link Pap} values (shared canonical
+ * image plus the fixed generic entry, trust-exempt). The lookup key is the
+ * CURRENT key address; the call below is a pure inspection: no enter, no
  * {@link Thunk#touch}, no state change on the closure. Every other carrier
- * (thunks, PAPs, cells, administrative handles, JDK values, null, a {@code
- * Con} of a non-constructor kind, a constructor without heap info) is
- * LOUDLY REFUSED with a named {@code REFUSED} fiber fault — never a faked
- * native miss.
+ * (BLACKHOLE/INDIRECTION thunks, CAF/static thunks, untrusted or drifted
+ * thunks, cells, administrative handles, JDK values, null, a {@code Con} of
+ * a non-constructor kind, a constructor without heap info) is LOUDLY
+ * REFUSED with a named {@code REFUSED} fiber fault — never a faked native
+ * miss.
  *
  * <p>Miss-before-output-validation order is retained exactly: {@link
  * IpeOps#lookup} runs first, so a miss returns {@link Abi#RETURN} with
@@ -51,6 +55,12 @@ public final class WhereFromOps {
     if (f == null) {
       throw new NullPointerException("whereFrom# fiber");
     }
+    if (closure instanceof Thunk thunk) {
+      return whereFromThunk(f, thunk, out);
+    }
+    if (closure instanceof Pap) {
+      return whereFromPap(f, out);
+    }
     if (!(closure instanceof Con con)) {
       return f.fault("REFUSED: whereFrom# on a non-constructor value"
           + (closure == null ? " (null)" : " (" + closure.getClass().getName() + ")"));
@@ -64,9 +74,62 @@ public final class WhereFromOps {
       return f.fault(
           "REFUSED: whereFrom# needs Linker-attached heap info for " + con.info.name);
     }
+    return lookupAndFill(f, heap.keyAddr(), out);
+  }
+
+  /**
+   * {@code whereFrom#} over a THUNK carrier: full no-force validation,
+   * then lazy attach plus entry publish on first observation, then the
+   * shared lookup. Every valid observation hits.
+   */
+  private static int whereFromThunk(Fiber f, Thunk thunk, Addr out) {
+    StackDecodeItbl.ThunkObservation obs;
+    try {
+      obs = StackDecodeItbl.validateThunk(thunk, "whereFrom#");
+    } catch (StackDecodeItbl.ThunkGateRefusal refused) {
+      return f.fault(refused.getMessage());
+    }
+    Info.HeapInfo heap;
+    try {
+      heap = StackDecodeItbl.attachThunkInfo(thunk.info, obs.ptrs, obs.nonptrs);
+    } catch (StackClone.CloneFailedException
+        | IllegalStateException
+        | IllegalArgumentException attachFailed) {
+      // IllegalArgumentException covers a hostile descriptor name the IPE
+      // encoder refuses (e.g. an unpaired surrogate): fail closed with a
+      // named fault, never an uncaught throw. The record stays null: the
+      // publish precedes the attach, so nothing is half-published.
+      return f.fault("REFUSED: whereFrom# on a THUNK: attach failed (" + attachFailed.getMessage()
+          + ")");
+    }
+    return lookupAndFill(f, heap.keyAddr(), out);
+  }
+
+  /**
+   * {@code whereFrom#} over a PAP carrier: the ONE shared canonical image
+   * plus the fixed generic entry, published lazily (trust-exempt: PAP
+   * descriptors are per-value). Bare-FUN values observe identically
+   * (target-defined). Every valid observation hits.
+   */
+  private static int whereFromPap(Fiber f, Addr out) {
+    Addr key;
+    try {
+      key = StackDecodeItbl.papKeyAddr();
+    } catch (StackClone.CloneFailedException | IllegalStateException attachFailed) {
+      return f.fault(
+          "REFUSED: whereFrom# on a PAP: attach failed (" + attachFailed.getMessage() + ")");
+    }
+    return lookupAndFill(f, key, out);
+  }
+
+  /**
+   * Shared hit path: miss-before-output lookup, then hit-path buffer
+   * validation, then flag publish with cleared reference lanes.
+   */
+  private static int lookupAndFill(Fiber f, Addr key, Addr out) {
     boolean hit;
     try {
-      hit = IpeOps.lookup(heap.keyAddr(), out);
+      hit = IpeOps.lookup(key, out);
     } catch (NullPointerException | IllegalStateException | IndexOutOfBoundsException badOut) {
       // Hit-path buffer validation only (IpeOps.lookup never throws on a
       // miss): convert to a named fiber fault, never an uncaught throw.

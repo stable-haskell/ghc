@@ -867,6 +867,9 @@ public final class Linker {
           } catch (ReflectiveOperationException e) {
             throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
           }
+          // THUNK/PAP seam (contract §5): trust-mark immediately after
+          // construction, before any fiber can observe this instance.
+          code.markTrusted();
           instances.put(module, code);
           importTables.put(module, imports);
         }
@@ -1007,7 +1010,7 @@ public final class Linker {
       throw new Refused(context + " names CAF " + prettyKey(key) + ", which labels a " + infoKindName(info.kind)
           + " info, not a THUNK");
     }
-    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), new Thunk(info));
+    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), Thunk.cafThunk(info));
   }
 
   /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */

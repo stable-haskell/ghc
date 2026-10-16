@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.HashMap;
+import java.util.WeakHashMap;
 
 /**
  * First faithful {@code unpackClosure#} source slice (Goal 0028).
@@ -18,6 +18,12 @@ import java.util.HashMap;
  * {@code r[3..]} are nulled (live extent) and the word bank is untouched.
  * The explicit stack is never touched. Nothing is entered, forced,
  * parked, or scheduled.
+ *
+ * <p>SECOND CARRIER (Goal 0024 THUNK/PAP seam): dynamic UNEVALUATED
+ * non-CAF {@link Thunk} closures unpack through the no-force gate
+ * ({@link #unpack} dispatches to the THUNK path: validated, lazily
+ * attached, two-header-word data image, fresh frozen payload array).
+ * {@link Pap} values refuse named (fun is a descriptor, not a closure).
  *
  * <p>FIRST SLICE: pointer-free NONEMPTY full-word {@code Int#}/{@code
  * Word#}/{@code Double#} constructors only (every field 8 bytes at
@@ -67,11 +73,13 @@ import java.util.HashMap;
  *
  * <p>Registries: exactly ONE private static map ({@code Info} identity
  * to frozen-header ordinal), guarded by one lock. Values are plain
- * ordinals; keys are RTS descriptors, never guest closures or
- * snapshots. No addresses are retained here (the struct/key pair lives
- * in the seam-owned heap record), so this map holds no guest edges and
- * no storage. Canonicalization is fully synchronized, so ordinals are
- * deterministic within a run.
+ * ordinals; keys are WEAK references to RTS descriptors (never strong:
+ * a strong static key would pin the descriptor's {@code Code} and its
+ * statics with no lifecycle clear), never guest closures or snapshots.
+ * No addresses are retained here (the struct/key pair lives in the
+ * seam-owned heap record), so this map holds no guest edges and no
+ * storage. Canonicalization is fully synchronized, so ordinals are
+ * deterministic within a run for live descriptors.
  *
  * <p>Known first-slice limitation: {@link Con.ConN} exposes no lane
  * lengths, so a {@code ConN} carrying MORE words than the descriptor
@@ -88,11 +96,17 @@ public final class UnpackClosureOps {
   /** Guard for {@link #ORDINALS} and {@link #nextOrdinal}. */
   private static final Object ORDINAL_LOCK = new Object();
   /**
-   * Frozen-header ordinals by exact {@code Info} identity ({@code Info}
-   * defines no equality, so this is identity-keyed). The single private
-   * registry of this slice; see the class javadoc.
+   * Frozen-header ordinals by exact {@code Info} identity ({@code Info} is
+   * final and defines no equality, so this is identity-keyed). WEAK keys
+   * (RO-HIGH-3): a strong static entry would pin {@code Info.code} and the
+   * generated {@code Code}'s statics indefinitely with no lifecycle clear,
+   * violating the no-guest-globals invariant. Values are plain {@code
+   * Long} ordinals with no back-reference, so collection of an unreachable
+   * descriptor drops its entry; live descriptors keep stable ordinals.
+   * Still guarded by {@link #ORDINAL_LOCK} ({@code WeakHashMap} is not
+   * thread-safe). The single private registry of this slice.
    */
-  private static final HashMap<Info, Long> ORDINALS = new HashMap<>();
+  private static final WeakHashMap<Info, Long> ORDINALS = new WeakHashMap<>();
   /** Next frozen-header ordinal; starts at 1 (0 is never a header). */
   private static long nextOrdinal = 1;
 
@@ -114,6 +128,13 @@ public final class UnpackClosureOps {
   public static int unpack(Fiber f, Object closure) {
     if (f == null) {
       throw new NullPointerException("UnpackClosureOps.unpack fiber");
+    }
+    if (closure instanceof Thunk thunk) {
+      return unpackThunk(f, thunk);
+    }
+    if (closure instanceof Pap) {
+      return f.fault("REFUSED: unpackClosure# on a PAP"
+          + " (fun is a descriptor, not a closure; no honest mapping exists)");
     }
     if (!(closure instanceof Con con)) {
       return f.fault("REFUSED: unpackClosure# on a non-constructor value"
@@ -182,6 +203,78 @@ public final class UnpackClosureOps {
     try {
       ptrs = new HsArray(0);
       ptrs.unsafeFreeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload array allocation failed");
+    }
+    f.r[0] = heap.structAddr();
+    f.r[1] = bytes;
+    f.r[2] = ptrs;
+    for (int i = 3; i < f.r.length; i++) {
+      f.r[i] = null;
+    }
+    return Abi.RETURN;
+  }
+
+  /**
+   * {@code unpackClosure#} over a THUNK carrier (Goal 0024 THUNK/PAP seam):
+   * full no-force validation, then lazy attach, then the pinned triple
+   * with the TWO-header-word THUNK data image ({@code [ordinal@0,
+   * reserved0@8, ptrs x 8 ZERO bytes, ...words]}, total {@code
+   * 8*(2+ptrs+nptrs)}; ptr slots are NON-ADDRESSES, never interpreted)
+   * and a fresh frozen payload {@code Array#} holding the classified
+   * pointers in slot order (never forced). Ordinals share the canonical
+   * per-{@code Info} map with constructors. On any fault both banks keep
+   * their prior values; the explicit stack is never touched.
+   */
+  private static int unpackThunk(Fiber f, Thunk thunk) {
+    StackDecodeItbl.ThunkObservation obs;
+    try {
+      obs = StackDecodeItbl.validateThunk(thunk, "unpackClosure#");
+    } catch (StackDecodeItbl.ThunkGateRefusal refused) {
+      return f.fault(refused.getMessage());
+    }
+    long total = 16L + 8L * obs.ptrs + 8L * obs.nonptrs;
+    if (total > Integer.MAX_VALUE) {
+      return f.fault("REFUSED: unpackClosure# on a THUNK with " + obs.ptrs + "p/"
+          + obs.nonptrs + "n (payload exceeds addressable bytes)");
+    }
+    Info.HeapInfo heap;
+    try {
+      heap = StackDecodeItbl.attachThunkInfo(thunk.info, obs.ptrs, obs.nonptrs);
+    } catch (StackClone.CloneFailedException
+        | IllegalStateException
+        | IllegalArgumentException attachFailed) {
+      // IllegalArgumentException covers a hostile descriptor name the IPE
+      // encoder refuses (e.g. an unpaired surrogate): fail closed with a
+      // named fault, never an uncaught throw. The record stays null: the
+      // publish precedes the attach, so nothing is half-published.
+      return f.fault(
+          "REFUSED: unpackClosure# on a THUNK: attach failed (" + attachFailed.getMessage() + ")");
+    }
+    long ordinal = ordinal(thunk.info);
+    ByteArray bytes;
+    try {
+      ByteArray out = new ByteArray(ThunkPapLayout.dataSizeBytes(obs.ptrs, obs.nonptrs));
+      out.writeInt64(0, ordinal);
+      out.writeInt64(8, ThunkPapLayout.THUNK_HEADER_RESERVED);
+      for (int k = 0; k < obs.ptrs; k++) {
+        out.writeInt64(16 + 8 * k, 0L);
+      }
+      int base = ThunkPapLayout.numericBase(obs.ptrs);
+      for (int j = 0; j < obs.nonptrs; j++) {
+        out.writeInt64(base + 8 * j, obs.words[j]);
+      }
+      bytes = out.freeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload allocation failed");
+    }
+    HsArray ptrs;
+    try {
+      HsArray arr = new HsArray(obs.ptrs);
+      for (int k = 0; k < obs.ptrs; k++) {
+        arr.write(k, obs.refs[k]);
+      }
+      ptrs = arr.unsafeFreeze();
     } catch (OutOfMemoryError oom) {
       return f.fault("REFUSED: unpackClosure# payload array allocation failed");
     }

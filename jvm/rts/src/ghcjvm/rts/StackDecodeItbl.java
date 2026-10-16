@@ -526,4 +526,323 @@ public final class StackDecodeItbl {
   private static String describeCarrier(Object carrier) {
     return carrier == null ? "null" : carrier.getClass().getName();
   }
+
+  // ============================================================ THUNK/PAP seam
+  // No-force THUNK/PAP observation gates (Goal 0024 contract §1-9). The
+  // WhereFrom/Unpack gates validate through {@link #validateThunk} (every
+  // check before any image/record allocation), then attach lazily via
+  // {@link #attachThunkInfo} or share via {@link #papKeyAddr}. Nothing here
+  // enters, forces, publishes, reverts, reads payloads, or chases.
+
+  /** Guard for the lazy PAP image and the THUNK attach-once discipline. */
+  private static final Object THUNKPAP_LOCK = new Object();
+
+  /**
+   * The ONE canonical shared PAP image (contract §2, mirrors native's single
+   * {@code stg_PAP_info}; PAP descriptors are per-value so per-Info images
+   * would leak). Struct {@code 0/0/25/0}: zero shape (no per-PAP shape
+   * claim; PAP unpack is refused), type 25, reserved tag slot 0.
+   */
+  private static ImagePair papImage;
+
+  /** A named gate refusal: the message is the full fiber-fault diagnostic. */
+  static final class ThunkGateRefusal extends Exception {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    ThunkGateRefusal(String message) {
+      super(message);
+    }
+  }
+
+  /**
+   * A validated THUNK observation: the copied env snapshots plus the
+   * classified counts. Snapshots are captured ONCE from the live carrier
+   * and copied; every length below comes from the copies.
+   */
+  static final class ThunkObservation {
+    final long[] words;
+    final Object[] refs;
+    final int ptrs;
+    final int nonptrs;
+
+    ThunkObservation(long[] words, Object[] refs, int ptrs, int nonptrs) {
+      this.words = words;
+      this.refs = refs;
+      this.ptrs = ptrs;
+      this.nonptrs = nonptrs;
+    }
+  }
+
+  /**
+   * Canonical image for one THUNK shape (contract §2 as corrected by
+   * RO-HIGH-3: NO {@code FORWARD} entry). The standard struct carries ptrs
+   * u32@0, nptrs u32@4, the THUNK shape-rule native type u32@8, and the
+   * reserved 0 tag u32@12. THUNK canonicality lives in {@link
+   * Info#heapInfo} under {@link #THUNKPAP_LOCK} (attach-once per {@code
+   * Info}; the caller rechecks there): a static strong {@code ShapeKey}
+   * entry would pin {@code Info.code} and the generated {@code Code}'s
+   * statics indefinitely with no lifecycle clear, violating the
+   * no-guest-globals invariant. Only the storage-owner reverse registry
+   * ({@link #BY_OWNER}, address-keyed, storage-only values) is updated
+   * here, so key lookups still roundtrip.
+   */
+  static ImagePair imageForThunk(Info info, int ptrs, int nonptrs, int nativeType)
+      throws StackClone.CloneFailedException {
+    if (info == null || info.kind != Abi.THUNK) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "thunk image needs a THUNK info");
+    }
+    if (ptrs < 0 || nonptrs < 0) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "thunk image out of range: ptrs " + ptrs + " nonptrs " + nonptrs);
+    }
+    if (nativeType != ThunkPapLayout.thunkNativeType(ptrs, nonptrs)) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "thunk image type " + nativeType + " mismatches shape " + ptrs + "p/" + nonptrs + "n");
+    }
+    ImagePair fresh =
+        materializeWords(ptrs, nonptrs, nativeType, ThunkPapLayout.IMAGE_TAG_SLOT);
+    BY_OWNER.put(ownerOf(fresh), fresh);
+    return fresh;
+  }
+
+  /**
+   * Check seam: whether the static forward map retains any entry keyed by
+   * {@code info} identity. THUNK attaches must never register there
+   * (RO-HIGH-3); constructor/frame canonicality keeps its existing path.
+   * Package-private for the focused retention check; not primop ABI.
+   */
+  static boolean forwardRetains(Info info) {
+    if (info == null) {
+      return false;
+    }
+    for (ShapeKey key : FORWARD.keySet()) {
+      if (key.info() == info) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The ONE canonical shared PAP image, published lazily under the seam
+   * lock on first PAP observation. Repeated calls return the same pair.
+   */
+  static ImagePair imageForPap() throws StackClone.CloneFailedException {
+    synchronized (THUNKPAP_LOCK) {
+      if (papImage == null) {
+        ImagePair fresh =
+            materializeWords(0, 0, ThunkPapLayout.TAG_PAP, ThunkPapLayout.IMAGE_TAG_SLOT);
+        BY_OWNER.put(ownerOf(fresh), fresh);
+        papImage = fresh;
+      }
+      return papImage;
+    }
+  }
+
+  /**
+   * Lazy per-Info THUNK attach (contract §5). The caller has FULLY
+   * validated the observation ({@link #validateThunk}); this method only
+   * runs the attach-once discipline under the seam lock with a recheck,
+   * so repeats reuse and a first malformed value (refused by the caller
+   * before this call) can never choose a shape. Materializes the image,
+   * publishes the entry, then attaches the heap record, exactly once;
+   * the record (not a static forward entry) is the THUNK canonicality
+   * point, so no global map pins the descriptor (RO-HIGH-3).
+   */
+  static Info.HeapInfo attachThunkInfo(Info info, int ptrs, int nonptrs)
+      throws StackClone.CloneFailedException {
+    Info.HeapInfo hit = info.heapInfo();
+    if (hit != null) {
+      return hit;
+    }
+    synchronized (THUNKPAP_LOCK) {
+      Info.HeapInfo raced = info.heapInfo();
+      if (raced != null) {
+        return raced;
+      }
+      // Malformed-metadata prevalidation (RO-MED): the descriptor name
+      // must be IPE-encodable BEFORE any image is registered, so hostile
+      // retries cannot grow storage owners one orphan image per attempt.
+      // The transient encoding below is validation garbage only: it is
+      // discarded, registers nothing, and keys nothing strongly.
+      if (info.name == null) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT, "THUNK descriptor name is null");
+      }
+      try {
+        encodeCString(info.name);
+      } catch (IllegalArgumentException badName) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.CORRUPT_EXTENT,
+            "THUNK descriptor name not IPE-encodable: " + badName.getMessage());
+      }
+      int nativeType = ThunkPapLayout.thunkNativeType(ptrs, nonptrs);
+      ImagePair image = imageForThunk(info, ptrs, nonptrs, nativeType);
+      // Publish-before-attach (RO-HIGH): the IPE entry must be ready BEFORE
+      // the volatile heapInfo release below, so any observer that sees a
+      // heap record also hits the registry. A failed publish throws here,
+      // leaving no record behind and therefore no permanent miss shortcut;
+      // a later retry re-materializes (malformed names never reach this
+      // far, so hostile retries register no images).
+      IpeOps.publishThunkPapIpe(image.keyAddr, Abi.THUNK, info.name, nativeType);
+      Info.HeapInfo heap =
+          new Info.HeapInfo(
+              image.structAddr,
+              image.keyAddr,
+              nativeType,
+              ThunkPapLayout.NON_CONSTRUCTOR_TAG,
+              ptrs,
+              nonptrs,
+              ThunkPapLayout.offsetsFor(ptrs, nonptrs));
+      info.attachHeapInfo(heap);
+      return heap;
+    }
+  }
+
+  /**
+   * The shared PAP key, publishing the ONE fixed generic entry lazily on
+   * first PAP observation. {@link IpeRegistry#publish} is idempotent for
+   * equal entries, so concurrent first observations are race-safe.
+   */
+  static Addr papKeyAddr() throws StackClone.CloneFailedException {
+    ImagePair image = imageForPap();
+    IpeOps.publishThunkPapIpe(image.keyAddr, Abi.PAP, null, ThunkPapLayout.TAG_PAP);
+    return image.keyAddr;
+  }
+
+  /**
+   * Full no-force validation of one THUNK observation (contract §1, §4,
+   * §5). Straight-line, cheapest checks first; the volatile trust mark is
+   * read before the virtual self-lookup so unmarked code is refused
+   * without ever executing (RO-MED). Every refusal carries a named
+   * diagnostic; NO image, record, or entry is allocated on any refusal
+   * path (the env copies below are validation inputs, not published
+   * state). Never reads the payload, never enters, never chases: the
+   * state legs pin payload/owner identity across.
+   *
+   * @param primop the calling primop name for diagnostics
+   *     ({@code whereFrom#} or {@code unpackClosure#})
+   */
+  static ThunkObservation validateThunk(Thunk t, String primop) throws ThunkGateRefusal {
+    Info info = t.info;
+    if (info == null || info.kind != Abi.THUNK) {
+      throw new ThunkGateRefusal("REFUSED: " + primop + " on a THUNK carrier without a THUNK info");
+    }
+    int state = t.stateAcquire();
+    if (state == Thunk.BLACKHOLE) {
+      throw new ThunkGateRefusal(
+          "REFUSED: " + primop + " on a THUNK in BLACKHOLE state (no entry, no wait)");
+    }
+    if (state == Thunk.INDIRECTION) {
+      throw new ThunkGateRefusal(
+          "REFUSED: " + primop + " on a THUNK in INDIRECTION state (no chase)");
+    }
+    if (state != Thunk.UNEVALUATED) {
+      throw new ThunkGateRefusal(
+          "REFUSED: " + primop + " on a THUNK in unknown state " + state);
+    }
+    if (t.caf) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a CAF/static thunk: THUNK_STATIC semantics outstanding");
+    }
+    Code code = info.code;
+    if (code == null) {
+      throw new ThunkGateRefusal(
+          "REFUSED: " + primop + " on a THUNK with null code (" + info.name + ")");
+    }
+    long[] words = t.words().clone();
+    Object[] refs = t.refs().clone();
+    if (words.length != info.wordArgs || refs.length != info.refArgs) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK with env drift: captured "
+              + words.length
+              + "w/"
+              + refs.length
+              + "r but Info "
+              + info.name
+              + " declares "
+              + info.wordArgs
+              + "w/"
+              + info.refArgs
+              + "r");
+    }
+    if (!ThunkPapLayout.widthGateSatisfied(words.length, info.captureWordsFullWidth)) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK with "
+              + words.length
+              + " word lane(s) of unproven width"
+              + " (per-site full-width proof missing for "
+              + info.name
+              + ")");
+    }
+    for (int i = 0; i < refs.length; i++) {
+      Object slot = refs[i];
+      if (!ThunkPapLayout.isGuestPointer(slot)) {
+        throw new ThunkGateRefusal(
+            "REFUSED: "
+                + primop
+                + " on a THUNK with a non-pointer env slot "
+                + i
+                + " ("
+                + (slot == null ? "null" : slot.getClass().getName())
+                + ")");
+      }
+    }
+    // Trust-before-lookup (RO-MED): the volatile mark is read FIRST so
+    // unmarked (untrusted) code is refused WITHOUT invoking its virtual
+    // info() — untrusted code must never execute as a side effect of
+    // observation. Only marked code reaches the canonical self-lookup,
+    // and only RuntimeException there refuses (Errors propagate: never
+    // invoked on unmarked code, never hidden on marked code).
+    if (!code.isTrusted()) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK whose code is unmarked (Linker never trusted "
+              + info.name
+              + ")");
+    }
+    Info seen;
+    try {
+      seen = code.info(info.label);
+    } catch (RuntimeException lookupFailed) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK whose info self-lookup failed ("
+              + info.name
+              + "): "
+              + lookupFailed);
+    }
+    if (seen == null) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK with unregistered info "
+              + info.name
+              + " (label "
+              + info.label
+              + " resolves to no descriptor)");
+    }
+    if (seen != info) {
+      throw new ThunkGateRefusal(
+          "REFUSED: "
+              + primop
+              + " on a THUNK with info self-lookup mismatch ("
+              + info.name
+              + " label "
+              + info.label
+              + " resolves to a different descriptor)");
+    }
+    return new ThunkObservation(words, refs, ThunkPapLayout.ptrCount(refs), words.length);
+  }
 }

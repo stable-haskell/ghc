@@ -69,7 +69,13 @@ public final class UnpackClosureCheck {
     return new Fiber(1000, 1000, false);
   }
 
-  /** Thunk code that fails loud if the probe ever enters it. */
+  /**
+   * Thunk code that fails loud if the probe is ever entered or its
+   * descriptor lookup ever invoked. Under trust-before-lookup the gate
+   * refuses unmarked code before calling {@code info()}, so both throws
+   * are zero-invocation tripwires (any call is an uncaught test error,
+   * never hidden: the gate catches only {@code RuntimeException}).
+   */
   private static final class NeverEntered extends Code {
     @Override
     public int run(int label, Fiber f) {
@@ -348,7 +354,11 @@ public final class UnpackClosureCheck {
     Info thunkInfo = Info.thunk(new NeverEntered(), 0, "unpackclosure-probe");
     Thunk thunk = new Thunk(thunkInfo);
     check("thunk starts unevaluated", thunk.stateAcquire() == Thunk.UNEVALUATED);
-    expectRefused("thunk", thunk, "non-constructor");
+    // THUNK/PAP seam: dynamic thunks are a gated carrier now, so the
+    // hand-built unmarked probe refuses at the trust gate (never at the
+    // old non-constructor arm), still unevaluated, still unentered, and
+    // with its throwing info() never invoked (trust-before-lookup).
+    expectRefused("thunk", thunk, "unmarked");
     check("thunk still unevaluated", thunk.stateAcquire() == Thunk.UNEVALUATED);
     // A Con carrying a non-CONSTRUCTOR descriptor refuses.
     Info fun = Info.block(null, 0, Abi.FUNCTION, "unpackclosure-fun", 0, 0, 0, 0);

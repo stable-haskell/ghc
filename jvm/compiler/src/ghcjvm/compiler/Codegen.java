@@ -281,6 +281,10 @@ final class Codegen {
       MethodTypeDesc.of(
           CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int, CD_int);
   static final MethodTypeDesc MT_THUNK_INFO = MethodTypeDesc.of(CD_void, CD_INFO);
+  static final MethodTypeDesc MT_INFO_THUNK_BLOCK =
+      MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int,
+          CD_boolean);
+  static final MethodTypeDesc MT_THUNK_CAF = MethodTypeDesc.of(CD_THUNK, CD_INFO);
   static final MethodTypeDesc MT_THUNK_ENV =
       MethodTypeDesc.of(CD_void, CD_long.arrayType(), CD_OBJECT_ARR);
   static final MethodTypeDesc MT_PAP_INIT =
@@ -372,6 +376,12 @@ final class Codegen {
     int formalArity;
     int wordSlots;
     int refSlots;
+    /**
+     * Per-site proof for THUNK kinds (Goal 0024 THUNK/PAP seam): every
+     * captured WORD lane is full machine-word width. Computed at the
+     * allocation site from binder reps; default false.
+     */
+    boolean captureWordsFullWidth;
     java.util.function.Consumer<CodeBuilder> body;
     /** The top-level binding this block belongs to. */
     final Ident owner;
@@ -427,6 +437,14 @@ final class Codegen {
   final class Method {
     final CodeBuilder cb;
     final Map<String, Local> locals = new HashMap<>();
+    /**
+     * Binder representation per local key (Goal 0024 THUNK/PAP seam):
+     * populated by {@link #bind} and propagated at every copy/restore
+     * site alongside {@link #locals}, so thunk capture sites can prove
+     * full-word width. Keys mirror {@link #locals}; temporaries that are
+     * never put in {@link #locals} are never captured and need no entry.
+     */
+    final Map<String, Rep> repEnv = new HashMap<>();
     final Map<String, Join> joins;
     final Map<String, LocalFn> fns;
     /** The local known functions of the enclosing top-level body. */
@@ -463,6 +481,7 @@ final class Codegen {
       }
       Local l = alloc(b.reps().get(0).isRef());
       locals.put(b.id().key(), l);
+      repEnv.put(b.id().key(), b.reps().get(0));
       return l;
     }
 
@@ -504,6 +523,9 @@ final class Codegen {
             entryLabel.put(b.binder().id().key(), spec.label);
             if (kind == Abi.THUNK) {
               cafLabels.put(b.binder().id().key(), spec.label);
+              // Closed top-level CAF: zero captures, so the full-width
+              // proof holds vacuously (CAFs refuse before metadata anyway).
+              spec.captureWordsFullWidth = true;
             }
           }
         }
@@ -634,13 +656,11 @@ final class Codegen {
         cb.ldc(index);
         cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY);
         cb.ldc(doc.module() + "." + e.getKey());
-        cb.new_(CD_THUNK);
-        cb.dup();
         cb.aload(0);
         cb.getfield(thisClass, "infos", CD_INFO_ARR);
         cb.ldc(e.getValue());
         cb.aaload();
-        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.invokestatic(CD_THUNK, "cafThunk", MT_THUNK_CAF);
         cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT);
         cb.aastore();
       }
@@ -707,6 +727,10 @@ final class Codegen {
    * by {@code CompilerAbiCheck}, not merely pinned).
    */
   static void emitBlockInfo(CodeBuilder cb, BlockSpec b) {
+    if (b.kind == Abi.THUNK) {
+      emitThunkBlockInfo(cb, b);
+      return;
+    }
     cb.ldc(b.label);
     cb.aload(0);
     cb.ldc(b.label);
@@ -726,6 +750,26 @@ final class Codegen {
       cb.ldc(b.refSlots);
       cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
     }
+    cb.aastore();
+  }
+
+  /**
+   * THUNK/PAP seam: THUNK descriptors build through {@code
+   * Info.thunkBlock} with the per-site proof bit. Same 8-constant fill
+   * shape as the generic path (the kind constant is replaced by the
+   * proof bit), so the derived per-block bound is unchanged.
+   */
+  private static void emitThunkBlockInfo(CodeBuilder cb, BlockSpec b) {
+    cb.ldc(b.label);
+    cb.aload(0);
+    cb.ldc(b.label);
+    cb.ldc(b.name);
+    cb.ldc(b.wordArgs);
+    cb.ldc(b.refArgs);
+    cb.ldc(b.wordSlots);
+    cb.ldc(b.refSlots);
+    cb.ldc(b.captureWordsFullWidth ? 1 : 0);
+    cb.invokestatic(CD_INFO, "thunkBlock", MT_INFO_THUNK_BLOCK);
     cb.aastore();
   }
 
@@ -753,13 +797,11 @@ final class Codegen {
         cb.ldc(index);
         cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY);
         cb.ldc(doc.module() + "." + e.getKey());
-        cb.new_(CD_THUNK);
-        cb.dup();
         cb.aload(0);
         cb.getfield(thisClass, "infos", CD_INFO_ARR);
         cb.ldc(e.getValue());
         cb.aaload();
-        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.invokestatic(CD_THUNK, "cafThunk", MT_THUNK_CAF);
         cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT);
         cb.aastore();
       }
@@ -1142,6 +1184,7 @@ final class Codegen {
         paramReps.addAll(a.reps());
       }
       Map<String, Local> outerLocals = new HashMap<>(m.locals);
+      Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
       for (Ident v : freeList) {
         paramReps.add(repOf(v, outerLocals));
       }
@@ -1164,6 +1207,7 @@ final class Codegen {
         for (Ident v : freeList) {
           Local l = jm.alloc(outerLocals.get(v.key()).ref());
           jm.locals.put(v.key(), l);
+          jm.repEnv.put(v.key(), outerReps.get(v.key()));
           loadParam(cb, l, c);
         }
         expr(cl.body(), k, jm);
@@ -1224,6 +1268,7 @@ final class Codegen {
     }
     m.fns.putAll(scope);
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     LocalFunctions known = m.known;
     for (int i = 0; i < fns.size(); i++) {
       Bind b = fns.get(i);
@@ -1257,6 +1302,7 @@ final class Codegen {
         for (Ident v : fn.lifted()) {
           Local l = fm.alloc(outerLocals.get(v.key()).ref());
           fm.locals.put(v.key(), l);
+          fm.repEnv.put(v.key(), outerReps.get(v.key()));
           loadParam(cb, l, c);
           extra.add(l);
         }
@@ -1279,6 +1325,39 @@ final class Codegen {
    * recursive mix with fun-values can construct every Pap first (R-1).
    */
   private record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+
+  /**
+   * Per-site full-width proof for one local thunk (Goal 0024 THUNK/PAP
+   * seam): true iff every captured WORD-lane free variable has a full
+   * machine-word representation. Reference lanes are classified at
+   * runtime and need no proof. A missing rep record is a loud internal
+   * failure, never a silent false (which would refuse future
+   * observations mysteriously).
+   */
+  private boolean captureWordsFullWidth(Method m, Set<Ident> free, Ident owner) throws Failure {
+    for (Ident v : free) {
+      Local loc = m.locals.get(v.key());
+      if (loc.ref()) {
+        continue;
+      }
+      Rep rep = m.repEnv.get(v.key());
+      if (rep == null) {
+        throw new Failure("no recorded rep for captured " + v + " of thunk " + owner);
+      }
+      if (!isFullWordRep(rep)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Full machine-word width: INT/INT64/WORD/WORD64/DOUBLE (narrow lanes and FLOAT are not). */
+  private static boolean isFullWordRep(Rep rep) {
+    return switch (rep.kind()) {
+      case INT, INT64, WORD, WORD64, DOUBLE -> true;
+      default -> false;
+    };
+  }
 
   private List<ThunkPlan> allocateLocalThunks(LetE let, Method m) throws Failure {
     List<Bind> thunks = new ArrayList<>();
@@ -1316,6 +1395,7 @@ final class Codegen {
         }
         free.add(v);
       }
+      p.spec().captureWordsFullWidth = captureWordsFullWidth(m, free, p.bind().binder().id());
       withFree.add(new ThunkPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
     }
     plans = withFree;
@@ -1335,6 +1415,7 @@ final class Codegen {
       BlockSpec spec = p.spec();
       List<Rep> paramReps = new ArrayList<>();
       Map<String, Local> envLocals = new HashMap<>(m.locals);
+      Map<String, Rep> envReps = new HashMap<>(m.repEnv);
       for (Ident v : p.free()) {
         Local loc = envLocals.get(v.key());
         paramReps.add(loc.ref() ? Rep.LIFTED : Rep.INT);
@@ -1351,6 +1432,7 @@ final class Codegen {
           Local outer = envLocals.get(v.key());
           Local l = tm.alloc(outer.ref());
           tm.locals.put(v.key(), l);
+          tm.repEnv.put(v.key(), envReps.get(v.key()));
           loadParam(cb, l, c);
         }
         expr(cl.body(), new Tail(), tm);
@@ -1472,6 +1554,7 @@ final class Codegen {
       List<Binder> formals = cl.args();
       List<Rep> paramReps = new ArrayList<>();
       Map<String, Local> envLocals = new HashMap<>(m.locals);
+      Map<String, Rep> envReps = new HashMap<>(m.repEnv);
       for (Ident v : p.free()) {
         Local loc = envLocals.get(v.key());
         paramReps.add(loc.ref() ? Rep.LIFTED : Rep.INT);
@@ -1492,6 +1575,7 @@ final class Codegen {
           Local outer = envLocals.get(v.key());
           Local l = fm.alloc(outer.ref());
           fm.locals.put(v.key(), l);
+          fm.repEnv.put(v.key(), envReps.get(v.key()));
           loadParam(cb, l, c);
         }
         for (Binder a : formals) {
@@ -2520,6 +2604,7 @@ final class Codegen {
     spec.wordSlots = savedLanes[0];
     spec.refSlots = savedLanes[1];
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
@@ -2536,6 +2621,7 @@ final class Codegen {
       for (int i = refs.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(true);
         rm.locals.put(refs.get(i).key(), l);
+        rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
         cb.astore(l.slot());
@@ -2543,6 +2629,7 @@ final class Codegen {
       for (int i = words.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(false);
         rm.locals.put(words.get(i).key(), l);
+        rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
         cb.lstore(l.slot());
@@ -3042,6 +3129,7 @@ final class Codegen {
     spec.wordSlots = savedLanes[0];
     spec.refSlots = savedLanes[1];
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
@@ -3058,6 +3146,7 @@ final class Codegen {
       for (int i = refs.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(true);
         rm.locals.put(refs.get(i).key(), l);
+        rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
         cb.astore(l.slot());
@@ -3065,6 +3154,7 @@ final class Codegen {
       for (int i = words.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(false);
         rm.locals.put(words.get(i).key(), l);
+        rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
         cb.lstore(l.slot());
@@ -3263,6 +3353,7 @@ final class Codegen {
     List<Ident> free = List.copyOf(freeCont(s, m));
     List<Rep> valueReps = valueReps(s);
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     List<Rep> freeReps = new ArrayList<>();
     for (Ident v : free) {
       freeReps.add(repOf(v, outerLocals));
@@ -3297,6 +3388,7 @@ final class Codegen {
       for (Ident v : free) {
         Local l = jm.alloc(outerLocals.get(v.key()).ref());
         jm.locals.put(v.key(), l);
+        jm.repEnv.put(v.key(), outerReps.get(v.key()));
         loadParam(cb, l, c);
       }
       bindAndDispatch(s.caseE(), vals, s.outer(), jm);
@@ -3314,6 +3406,7 @@ final class Codegen {
     spec.wordSlots = savedLanes[0];
     spec.refSlots = savedLanes[1];
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
@@ -3330,6 +3423,7 @@ final class Codegen {
       for (int i = refs.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(true);
         rm.locals.put(refs.get(i).key(), l);
+        rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
         cb.astore(l.slot());
@@ -3337,6 +3431,7 @@ final class Codegen {
       for (int i = words.size() - 1; i >= 0; i--) {
         Local l = rm.alloc(false);
         rm.locals.put(words.get(i).key(), l);
+        rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
         cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
         cb.lstore(l.slot());

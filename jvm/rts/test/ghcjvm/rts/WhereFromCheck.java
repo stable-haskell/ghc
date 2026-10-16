@@ -214,6 +214,124 @@ public final class WhereFromCheck {
         f.faultMessage() != null && f.faultMessage().contains("REFUSED"));
   }
 
+  /** Whole reference-bank identity: every lane still the same object. */
+  private static boolean refsIdentical(Object[] a, Object[] b) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Minimal table-backed test Code stub with an {@code info()} call
+   * counter. Loud failure on enter (never entered); canonical
+   * descriptors by label for trust self-lookup.
+   */
+  private static final class TableCode extends Code {
+    private final Info[] table;
+    int infoCalls;
+
+    TableCode(int size) {
+      table = new Info[size];
+    }
+
+    void bind(int label, Info info) {
+      table[label] = info;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      throw new AssertionError("WhereFromCheck: entered");
+    }
+
+    @Override
+    public Info info(int label) {
+      infoCalls++;
+      return table[label];
+    }
+  }
+
+  /**
+   * Trust-before-lookup order (RO-MED canary): an unmarked Code whose
+   * self-lookup WOULD succeed is refused WITHOUT invoking its virtual
+   * {@code info()} — untrusted code must never execute as a side effect
+   * of observation. Refusal alone does not discriminate (both orders
+   * refuse); the zero call count does.
+   */
+  private static void trustOrderLeg() {
+    TableCode unmarked = new TableCode(1);
+    Info info = Info.thunkBlock(unmarked, 0, "wf-trust-order", 0, 0, 0, 0, false);
+    unmarked.bind(0, info);
+    // Deliberately never marked.
+    Thunk probe = new Thunk(info, new long[0], new Object[0]);
+    try (NativeSegment out = new NativeSegment(IpeOps.ENT_BYTES)) {
+      out.fill(0, IpeOps.ENT_BYTES, (byte) 0x5A);
+      byte[] before = snapBytes(out);
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, true);
+      poisonLanes(f);
+      long[] wordsBefore = f.w.clone();
+      Object[] refsBefore = f.r.clone();
+      int status = WhereFromOps.whereFrom(f, probe, out.addr(0));
+      check("trust-order-status-fault", status == Abi.FAULT);
+      check("trust-order-unmarked",
+          f.faultMessage() != null && f.faultMessage().contains("unmarked"));
+      check("trust-order-zero-info-calls", unmarked.infoCalls == 0);
+      check("trust-order-word-bank-preserved", Arrays.equals(wordsBefore, f.w));
+      check("trust-order-ref-bank-preserved", refsIdentical(refsBefore, f.r));
+      check("trust-order-buffer-untouched", Arrays.equals(before, snapBytes(out)));
+    }
+    check("trust-order-no-heap", info.heapInfo() == null);
+    check("trust-order-no-forward", !StackDecodeItbl.forwardRetains(info));
+  }
+
+  /**
+   * Deterministic IPE-publication-failure regression (adapted per review:
+   * owner-local images materialize fresh keys per attach, so a
+   * conflicting pre-publish cannot target the attach key without a seam;
+   * a hostile descriptor name exercises the metadata-rejection path with
+   * no new production hook and no shared-state poisoning). The unpaired
+   * surrogate is rejected by prevalidation BEFORE any image registers,
+   * so this leg proves malformed-metadata/zero-image rejection with the
+   * record still null and output/banks byte-identical — not an
+   * independent publish-before-attach proof (that order is covered by
+   * source review of the attach sequence plus the first-observer race
+   * legs). The old attach-before-publish order fails the null assertion.
+   */
+  private static void publishFailureLeg() {
+    TableCode trusted = new TableCode(1);
+    // Lone high surrogate built explicitly in Java (a literal would risk
+    // JSON/tool Unicode normalization into a valid paired surrogate).
+    String hostile = "wf-surrogate-" + (char) 0xD800 + "-tail";
+    Info info = Info.thunkBlock(trusted, 0, hostile, 0, 0, 0, 0, false);
+    trusted.bind(0, info);
+    trusted.markTrusted();
+    Thunk probe = new Thunk(info, new long[0], new Object[0]);
+    try (NativeSegment out = new NativeSegment(IpeOps.ENT_BYTES)) {
+      out.fill(0, IpeOps.ENT_BYTES, (byte) 0x5A);
+      byte[] before = snapBytes(out);
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, true);
+      poisonLanes(f);
+      long[] wordsBefore = f.w.clone();
+      Object[] refsBefore = f.r.clone();
+      int status = WhereFromOps.whereFrom(f, probe, out.addr(0));
+      check("publish-failure-status-fault", status == Abi.FAULT);
+      check("publish-failure-named",
+          f.faultMessage() != null
+              && f.faultMessage().contains("REFUSED")
+              && f.faultMessage().contains("attach failed"));
+      check("publish-failure-word-bank-preserved", Arrays.equals(wordsBefore, f.w));
+      check("publish-failure-ref-bank-preserved", refsIdentical(refsBefore, f.r));
+      check("publish-failure-buffer-untouched", Arrays.equals(before, snapBytes(out)));
+    }
+    check("publish-failure-no-heap", info.heapInfo() == null);
+    check("publish-failure-no-forward", !StackDecodeItbl.forwardRetains(info));
+  }
+
   private static void refusalLegs() {
     Con hitProbe = conFor(kHitStruct, kOut);
     try (NativeSegment out = new NativeSegment(IpeOps.ENT_BYTES)) {
@@ -284,6 +402,8 @@ public final class WhereFromCheck {
     hitLeg();
     missLegs();
     refusalLegs();
+    trustOrderLeg();
+    publishFailureLeg();
     System.out.println("WhereFromCheck: " + checks + " checks passed");
   }
 }
