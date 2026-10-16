@@ -30,5 +30,5 @@ bytes); code unchanged by qualification.
 
 Packaged JVM leg qualified (`tests/e2e/test_packaged_haskell_timer.py`
 installed leg). Native differential leg separately owed: its harness
-needs the declared-Nix compile environment + sandboxed launch
-correction before it can run.
+carries the sandboxed-launch correction source-only (UNVERIFIED);
+capture/comparison runs in a later leased window.

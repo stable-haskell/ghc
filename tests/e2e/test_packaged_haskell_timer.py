@@ -23,8 +23,9 @@ QUALIFIED 2026-10-16 (packaged JVM leg; documented, NOT encoded
 as xfail/skip): high-level threadDelay links and runs via the flag-0
 raw-delay route (SAME-jar outer run, exact 48B/empty/0, 17.2 s);
 NOT a full TimerManager startup claim. This test stays the true
-acceptance. Native differential leg separately owed (harness needs
-the declared-Nix/sandboxed correction first).
+acceptance. Native differential leg separately owed (sandboxed-launch
+correction implemented source-only here, UNVERIFIED; capture/comparison
+runs in a later leased window).
 
 Infrastructure mirrors tests/e2e/test_executable_metadata_pruning.py
 InstalledExecutableMetadataPruning: the maintained installed
@@ -52,6 +53,8 @@ assert DEMO_SPEC is not None and DEMO_SPEC.loader is not None
 demo = importlib.util.module_from_spec(DEMO_SPEC)
 sys.modules[DEMO_SPEC.name] = demo
 DEMO_SPEC.loader.exec_module(demo)
+
+import jvm_sandbox  # noqa: E402 -- demo adds the existing scripts directory
 
 TIMER_FIXTURE = demo.FIXTURES / "timer-delay" / "Main.hs"
 
@@ -210,18 +213,40 @@ class InstalledPackagedHaskellTimer(unittest.TestCase):
             cpl.returncode, 0, f"native compile rc={cpl.returncode}\nlog: {logdir}"
         )
         self.assertTrue(binary.is_file(), f"native binary missing\nlog: {logdir}")
-        run = demo.run_child(
-            self, logdir, "native-run", [str(binary)], work,
-            demo.RUN_TIMEOUT, demo.clean_env(tmpdir=tmp, homedir=owned_home),
+        observed: dict[str, Path] = {}
+
+        def retain_launch(proc, sandbox_work: Path) -> None:
+            observed["cwd"] = sandbox_work
+            shutil.copy2(sandbox_work.parent / "profile.sb", logdir / "native-run.sb")
+            (logdir / "native-run.owned-process.txt").write_text(
+                f"pid={proc.pid}\npgid={os.getpgid(proc.pid)}\n"
+                f"cwd={sandbox_work}\n", encoding="utf-8",
+            )
+            print(f"[timer] native pid={proc.pid} pgid={os.getpgid(proc.pid)}", flush=True)
+
+        argv = [str(binary)]
+        rec = jvm_sandbox.launch(
+            argv, readable=jvm_sandbox.native_inputs(binary), jdk=None,
+            timeout=float(demo.RUN_TIMEOUT), cpu_seconds=60,
+            env_extra={"HOME": str(owned_home)}, started=retain_launch,
+        )
+        demo.write_run_log(
+            logdir, "native-run", argv=argv, cwd=observed["cwd"],
+            returncode=rec.status, stdout=rec.stdout, stderr=rec.stderr,
+        )
+        (logdir / "native-run.status.txt").write_text(
+            f"ended={rec.ended}\nfatal_error_report={rec.fatal_error_report!r}\n",
+            encoding="utf-8",
+        )
+        self.assertIsNone(rec.ended, f"native run ended: {rec.ended}\nlog: {logdir}")
+        self.assertEqual(
+            rec.status, 0, f"native run status={rec.status}\nlog: {logdir}"
         )
         self.assertEqual(
-            run.returncode, 0, f"native run rc={run.returncode}\nlog: {logdir}"
+            rec.stdout, TIMER_OUT, f"native stdout={rec.stdout!r}\nlog: {logdir}"
         )
-        self.assertEqual(
-            run.stdout, TIMER_OUT, f"native stdout={run.stdout!r}\nlog: {logdir}"
-        )
-        self.assertEqual(len(run.stdout), 48)
-        self.assertEqual(run.stderr, b"", f"native stderr={run.stderr!r}\nlog: {logdir}")
+        self.assertEqual(len(rec.stdout), 48)
+        self.assertEqual(rec.stderr, b"", f"native stderr={rec.stderr!r}\nlog: {logdir}")
 
 
 if __name__ == "__main__":
