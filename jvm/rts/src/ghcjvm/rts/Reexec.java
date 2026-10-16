@@ -56,11 +56,14 @@ import java.util.regex.Pattern;
  * {@link #CONTINUE_IN_PROCESS} (after verifying native access; loud refusal
  * when the manifest/VM grant is broken). A forged marker WITHOUT {@code
  * -Xrs} falls through to the exec path and re-execs exactly once with argv
- * {@code [javaBin, -Xrs, -Dghcjvm.reexec.xrs=true, -jar, selfJar, ...args]}
- * (validating the jar/args first; invalid input refuses loudly). An unmarked
- * image always execs once. Termination: the exec argv ALWAYS adds {@code
- * -Xrs}, so the post-exec image observes {@code -Xrs} and continues; exec
- * failure throws once with errno (no retry, no spawn fallback).
+ * {@code [javaBin, -Xrs, -Dghcjvm.reexec.xrs=true, resourceFlags...,
+ * -jar, selfJar, ...args]} (validating the jar/args first; invalid input
+ * refuses loudly). {@code resourceFlags} are the user's allowlisted caps
+ * plus lease defaults ({@code -Xmx1g}, {@code -XX:ActiveProcessorCount=4})
+ * per dimension the user did not cap. An unmarked image always execs once.
+ * Termination: the exec argv ALWAYS adds {@code -Xrs}, so the post-exec
+ * image observes {@code -Xrs} and continues; exec failure throws once with
+ * errno (no retry, no spawn fallback).
  *
  * <p>Environment is inherited unchanged ({@code execv}, same trust domain as
  * the launcher itself). The old image's JVM shutdown hooks do NOT run across
@@ -96,6 +99,16 @@ public final class Reexec {
 
   /** Marker flag word placed in the exec argv. */
   static final String MARKER_FLAG = "-Dghcjvm.reexec.xrs=true";
+
+  /**
+   * Default caps for the exec'd image (declared runtime lease: heap 1g,
+   * CPU 4). Applied per-dimension ONLY when the user selected no cap of
+   * their own (see {@link #withDefaultCaps}): a plain {@code java -jar}
+   * runs capped without any user flags, and explicit user caps always
+   * win (never duplicated or overridden).
+   */
+  static final String DEFAULT_HEAP_FLAG = "-Xmx1g";
+  static final String DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4";
   private static final Pattern SIZE_FLAG =
       Pattern.compile("-X(?:mx|ms)[0-9]+[kKmMgGtT]?");
   private static final Pattern CPU_FLAG =
@@ -268,22 +281,50 @@ public final class Reexec {
     return Collections.unmodifiableList(argv);
   }
 
-  /** Preserve only resource caps selected as actual VM input arguments. */
+  /**
+   * Preserve resource caps selected as actual VM input arguments, plus
+   * defaults for every dimension the user did not cap.
+   */
   private static List<String> selectedResourceFlags() {
     List<String> selected = new ArrayList<>();
     List<String> inputArgs;
     try {
       inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
     } catch (RuntimeException e) {
-      return List.of();
+      inputArgs = null;
     }
-    if (inputArgs == null) return List.of();
-    for (String arg : inputArgs) {
-      if (allowlistedResourceFlag(arg)) {
-        selected.add(arg);
+    if (inputArgs != null) {
+      for (String arg : inputArgs) {
+        if (allowlistedResourceFlag(arg)) {
+          selected.add(arg);
+        }
       }
     }
-    return List.copyOf(selected);
+    return withDefaultCaps(selected);
+  }
+
+  /**
+   * {@code selected} plus {@link #DEFAULT_HEAP_FLAG} / {@link
+   * #DEFAULT_CPU_FLAG} for dimensions the user did not cap. A heap cap
+   * is a valid {@code -Xmx} or a valid {@code MaxRAMPercentage} ({@code
+   * -Xms} sizes the floor, not the ceiling, so it never suppresses the
+   * default); a CPU cap is a valid {@code ActiveProcessorCount}.
+   * Package-private for the checks.
+   */
+  static List<String> withDefaultCaps(List<String> selected) {
+    boolean heap = false;
+    boolean cpu = false;
+    for (String flag : selected) {
+      if (flag == null) continue;
+      if (flag.startsWith("-Xmx") && SIZE_FLAG.matcher(flag).matches()) heap = true;
+      if (flag.startsWith("-XX:MaxRAMPercentage=") && allowlistedResourceFlag(flag)) heap = true;
+      if (CPU_FLAG.matcher(flag).matches()) cpu = true;
+    }
+    if (heap && cpu) return List.copyOf(selected);
+    List<String> out = new ArrayList<>(selected);
+    if (!heap) out.add(DEFAULT_HEAP_FLAG);
+    if (!cpu) out.add(DEFAULT_CPU_FLAG);
+    return List.copyOf(out);
   }
 
   /** Preserve only explicitly selected paths, never all VM properties. */

@@ -57,7 +57,10 @@ import java.util.jar.Manifest;
  * OS-visible outcome of the exec'd image itself). (7) Forged-marker re-exec:
  * the launcher runs WITH the marker but WITHOUT {@code -Xrs}; the parent
  * asserts it still execs (PID chain, {@code -Xrs} once post-exec, {@code
- * reexec=CONTINUE}, argv exact).
+ * reexec=CONTINUE}, argv exact). (8) In-process default-caps pin: an
+ * empty selection gains {@code -Xmx1g} + {@code
+ * -XX:ActiveProcessorCount=4}; each user-capped dimension suppresses
+ * only its own default.
  *
  * <p>There is deliberately NO timeout/kill leg for {@code ensureGrants}
  * itself: genuine exec is one atomic syscall — no child, no wait, nothing
@@ -237,6 +240,7 @@ public final class ReexecCheck {
       argvPin();
       validationNegatives();
       hasXrsPin();
+      capsDefaultsPin();
       Path fixtureDir =
           Files.createTempDirectory(
               Path.of(System.getProperty("java.io.tmpdir", "")), "reexec-check-");
@@ -365,6 +369,52 @@ public final class ReexecCheck {
     } catch (Throwable t) {
       check("neg.null-element", false, "wrong throwable: " + t);
     }
+  }
+
+  /**
+   * In-process default-caps pin: an empty selection gains both lease
+   * defaults; each user-capped dimension suppresses only its own default
+   * (never duplicated, never overridden). {@code -Xms} sizes the floor,
+   * not the ceiling, so it never suppresses the heap default.
+   */
+  private static void capsDefaultsPin() {
+    check(
+        "caps.empty-gains-both",
+        Reexec.withDefaultCaps(List.of())
+            .equals(List.of("-Xmx1g", "-XX:ActiveProcessorCount=4")),
+        "empty=" + Reexec.withDefaultCaps(List.of()));
+    check(
+        "caps.user-heap-wins",
+        Reexec.withDefaultCaps(List.of("-Xmx2g"))
+            .equals(List.of("-Xmx2g", "-XX:ActiveProcessorCount=4")),
+        "heap=" + Reexec.withDefaultCaps(List.of("-Xmx2g")));
+    check(
+        "caps.user-cpu-wins",
+        Reexec.withDefaultCaps(List.of("-XX:ActiveProcessorCount=8"))
+            .equals(List.of("-XX:ActiveProcessorCount=8", "-Xmx1g")),
+        "cpu=" + Reexec.withDefaultCaps(List.of("-XX:ActiveProcessorCount=8")));
+    check(
+        "caps.user-both-no-defaults",
+        Reexec.withDefaultCaps(List.of("-Xmx2g", "-XX:ActiveProcessorCount=8"))
+            .equals(List.of("-Xmx2g", "-XX:ActiveProcessorCount=8")),
+        "both capped, want no defaults");
+    check(
+        "caps.xms-does-not-cap",
+        Reexec.withDefaultCaps(List.of("-Xms512m"))
+            .equals(List.of("-Xms512m", "-Xmx1g", "-XX:ActiveProcessorCount=4")),
+        "xms=" + Reexec.withDefaultCaps(List.of("-Xms512m")));
+    check(
+        "caps.ram-percent-caps-heap",
+        Reexec.withDefaultCaps(List.of("-XX:MaxRAMPercentage=50.0"))
+            .equals(List.of("-XX:MaxRAMPercentage=50.0", "-XX:ActiveProcessorCount=4")),
+        "ram%=" + Reexec.withDefaultCaps(List.of("-XX:MaxRAMPercentage=50.0")));
+    check(
+        "caps.invalid-selection-still-defaulted",
+        Reexec.withDefaultCaps(List.of("-Xmxbanana", "-XX:ActiveProcessorCount=0"))
+            .equals(
+                List.of("-Xmxbanana", "-XX:ActiveProcessorCount=0", "-Xmx1g",
+                    "-XX:ActiveProcessorCount=4")),
+        "invalid forms never read as user caps");
   }
 
   /**
