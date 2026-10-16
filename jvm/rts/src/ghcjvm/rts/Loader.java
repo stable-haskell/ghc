@@ -141,7 +141,13 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/LocaleIconvOwner",
       "ghcjvm/rts/IconvOps",
       "ghcjvm/rts/DeviceErrno",
-      "ghcjvm/rts/StrerrorOps");
+      "ghcjvm/rts/StrerrorOps",
+      "ghcjvm/rts/HeapClosureOps",
+      "ghcjvm/rts/SignalInstallOps",
+      "ghcjvm/rts/StackOverflowReportOps",
+      "ghcjvm/rts/ErrorBelchOps",
+      "ghcjvm/rts/HeapOverflowReportOps",
+      "ghcjvm/rts/RuntimeExitOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

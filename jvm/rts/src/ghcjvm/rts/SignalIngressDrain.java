@@ -1,0 +1,484 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Carrier-verified single-owner drain for the signal self-pipe (Goal 0028
+ * signal delivery acceptance).
+ *
+ * <p>This is the ingress DISCIPLINE helper, not the scheduler-owner ingress
+ * itself: one consumer, zero-timeout readiness, bounded read, fiber errno
+ * preserved. It is NOT an unconditional {@code Scheduler.pollIngress} (which
+ * drains timers/NIO only and never touches the signal pipe): every drain
+ * here verifies the calling carrier is the claimed owner, probes readiness
+ * with a zero-timeout {@code poll(2)}, and performs at most one bounded
+ * {@code read(2)}. It never blocks, never spins, and never touches {@link
+ * DeviceErrno} — delivery failures are reported in the returned {@link
+ * Outcome}, never in the fiber cell.
+ *
+ * <p>Ownership is explicit and one-way: {@link #claimOwner} records the
+ * calling thread as the single drain owner for the JVM lifetime (a second
+ * distinct claimant refuses loudly); {@link #drain} refuses when called
+ * from any other carrier. At most one drain is ever in flight (a
+ * concurrent drain refuses loudly). Ownership is about carrier identity,
+ * not fd validity: after the terminal {@link PosixSignalOps#close} detach,
+ * {@link #drain} refuses loudly through the frozen {@link
+ * PosixSignalOps#pipeReadFd} accessor (the managed ingress is gone), while
+ * the owner claim itself stands.
+ *
+ * <p>Readiness is a real zero-timeout {@code poll(2)} ({@code POLLIN},
+ * timeout 0) on the process-lifetime read fd from the frozen {@link
+ * PosixSignalOps#pipeReadFd} API: {@code 0} returns {@link Outcome#EMPTY}
+ * without reading; {@code >0} performs exactly one {@code read(2)} of at
+ * most {@code maxBytes} bytes clamped to {@link #MAX_DRAIN_BYTES}; {@code
+ * <0} returns an {@link Outcome#ERROR} carrying the native errno. The
+ * {@code revents} bits are intentionally uninterpreted: the single bounded
+ * read is the classifier. A {@code 0}-byte read (write end closed, which
+ * the process-lifetime contract says never happens) is an {@link
+ * Outcome#ERROR} with the EOF marker, never a spin. A {@code -1} read with
+ * {@code EINTR}/{@code EAGAIN} (spurious readiness, or a second delivery
+ * interrupting the read — {@code SA_RESTART} is never set) returns {@link
+ * Outcome#EMPTY} so the owner retries at its next safe point; any other
+ * read errno is an {@link Outcome#ERROR}. No path loops, blocks, or
+ * retries internally.
+ *
+ * <p>Fiber errno is preserved by construction: native errnos are captured
+ * only into the FFM call-state segment, and no method in this file calls
+ * {@code DeviceErrno.set} (grep-verifiable). The delivery fixtures assert
+ * {@code DeviceErrno.get()} is unchanged across drains, both unbound
+ * (host cell) and with a scratch fiber bound.
+ *
+ * <p>FFM discipline mirrors {@link PosixSignalOps}: explicit {@code
+ * libraryLookup} against frozen absolute libc paths only (duplicated, not
+ * shared, so this helper compiles and selects with no dependency on
+ * facility internals beyond the frozen public {@code pipeReadFd}; the
+ * lists are kept in step by inspection), a fail-closed native-access
+ * gate, one-way idempotent {@link #selectNativeProfile}, and downcalls
+ * with errno capture. The pure profile (before selection) refuses
+ * loudly. Only {@code poll} and {@code read} are bound; the {@code
+ * pollfd} layout ({@code int fd; short events; short revents}, 8 bytes)
+ * and {@code POLLIN=0x1} are POSIX pins shared by both profiles, and the
+ * OS gate ({@code EAGAIN}/{@code EWOULDBLOCK} identity, {@code nfds_t}
+ * width) admits Darwin and Linux only. No C is compiled at run time.
+ *
+ * <p>PAYLOAD LIMIT (frozen contract): bytes crossing here are delivered
+ * signo octets only — the C trampoline emits one signo byte per delivery.
+ * A well-shaped {@code ForeignPtr(nullAddr,FinalPtr)} suffices ONLY for
+ * the bounded Hello default path; full siginfo support is OWED and no
+ * sentinel-compat beyond that path is claimed. The runHandlers-table
+ * bridge, the signal-store binding, and the Admission/Codegen row/leg are
+ * integrator-owned and are not stubbed here: this helper stops at bytes.
+ *
+ * <p>Ordering (INV-RTS-004): the owner claim serializes on one private
+ * lock; the in-flight guard is a lock-free {@link AtomicBoolean} (single
+ * CAS, no spin); no other RTS lock participates. This helper is regular-
+ * thread only and is never called from async context.
+ */
+public final class SignalIngressDrain {
+  private SignalIngressDrain() {}
+
+  /**
+   * Hard cap on bytes per {@link #drain} call. Larger requests are clamped,
+   * never honored: every drain is one bounded read.
+   */
+  public static final int MAX_DRAIN_BYTES = 4096;
+
+  /** Drain outcome kinds (see {@link Outcome#kind}). */
+  public static final int EMPTY = 0;
+
+  /** Drain outcome kinds (see {@link Outcome#kind}). */
+  public static final int DELIVERED = 1;
+
+  /** Drain outcome kinds (see {@link Outcome#kind}). */
+  public static final int ERROR = 2;
+
+  /**
+   * A single drain result. {@link #EMPTY}: nothing ready (no read, no
+   * errno); {@link #DELIVERED}: {@link #payload} holds the signo bytes;
+   * {@link #ERROR}: {@link #errno} holds the native errno (0 with {@link
+   * #eof} for the impossible EOF). The fiber errno cell is never involved.
+   */
+  public static final class Outcome {
+    /** One of {@link #EMPTY}, {@link #DELIVERED}, {@link #ERROR}. */
+    public final int kind;
+
+    /** Delivered signo bytes (non-null; non-empty exactly when DELIVERED). */
+    public final byte[] payload;
+
+    /** Native errno when {@link #ERROR} (0 otherwise, and 0 with EOF). */
+    public final int errno;
+
+    /** True only for the impossible 0-byte read on the live pipe. */
+    public final boolean eof;
+
+    private Outcome(int kind, byte[] payload, int errno, boolean eof) {
+      this.kind = kind;
+      this.payload = payload;
+      this.errno = errno;
+      this.eof = eof;
+    }
+
+    static Outcome empty() {
+      return new Outcome(EMPTY, new byte[0], 0, false);
+    }
+
+    static Outcome delivered(byte[] payload) {
+      return new Outcome(DELIVERED, payload, 0, false);
+    }
+
+    static Outcome error(int errno) {
+      return new Outcome(ERROR, new byte[0], errno, false);
+    }
+
+    static Outcome eof() {
+      return new Outcome(ERROR, new byte[0], 0, true);
+    }
+
+    @Override
+    public String toString() {
+      return "Outcome(kind=" + kind + " bytes=" + payload.length
+          + " errno=" + errno + " eof=" + eof + ")";
+    }
+  }
+
+  /** {@code POLLIN}: {@code 0x1} on both profiles (POSIX). */
+  private static final short POLLIN = 0x1;
+
+  /** {@code struct pollfd} is 8 bytes: {@code int fd}, {@code short events}, {@code short revents}. */
+  private static final int POLLFD_BYTES = 8;
+
+  private static final long POLLFD_OFF_FD = 0;
+  private static final long POLLFD_OFF_EVENTS = 4;
+
+  /**
+   * Frozen libc candidates, absolute paths only, tried in order. Duplicated
+   * from {@link PosixSignalOps} (not shared) so this helper compiles and
+   * selects with no facility-internal dependency; the lists must be kept in
+   * step by inspection. First entry is Darwin libSystem; the rest are glibc
+   * locations (Linux, predicted, unverified on this host).
+   */
+  private static final String[] LIBRARY_CANDIDATES = {
+    "/usr/lib/libSystem.B.dylib",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+    "/usr/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+  };
+
+  /** Interrupted call (4 on Linux and Darwin). */
+  private static final int EINTR = 4;
+
+  /**
+   * Try-again (35 Darwin, 11 Linux). {@code EWOULDBLOCK} equals {@code
+   * EAGAIN} on both profiles, so one pin covers both spellings.
+   */
+  private static int eagain() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 35;
+    }
+    if (os.equals("Linux")) {
+      return 11;
+    }
+    throw new IllegalStateException(
+        "REFUSED: SignalIngressDrain unknown os.name '" + os + "': no EAGAIN pinned");
+  }
+
+  /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
+  private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
+
+  /** All-or-nothing native binding: {@code poll} + {@code read} + provenance. */
+  private static final class Binding {
+    final MethodHandle hPoll;
+    final MethodHandle hRead;
+    final String libc;
+
+    Binding(MethodHandle hPoll, MethodHandle hRead, String libc) {
+      this.hPoll = hPoll;
+      this.hRead = hRead;
+      this.libc = libc;
+    }
+  }
+
+  private static final Object SELECT_LOCK = new Object();
+
+  /** Null until {@link #selectNativeProfile} succeeds; never cleared. */
+  private static volatile Binding nativeBinding;
+
+  /**
+   * True once {@link #selectNativeProfile} has succeeded. Never unsets.
+   * Package-private: trusted in-package callers only.
+   */
+  static boolean isNativeProfile() {
+    return nativeBinding != null;
+  }
+
+  /**
+   * The bound libc path (provenance). Requires the native profile.
+   * Package-private: checks and records only.
+   */
+  static String boundLibrary() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: SignalIngressDrain boundLibrary requires the native profile");
+    }
+    return binding.libc;
+  }
+
+  /**
+   * Fail-closed native-access gate. Package-private: trusted in-package
+   * callers only.
+   */
+  static void requireNativeAccess() {
+    if (!SignalIngressDrain.class.getModule().isNativeAccessEnabled()) {
+      throw new IllegalStateException(
+          "REFUSED: SignalIngressDrain requires JVM native access for this module"
+              + " (--enable-native-access=ALL-UNNAMED); refusing to bind libc"
+              + " without the grant");
+    }
+  }
+
+  /**
+   * One-way, idempotent native-profile selection. Passes the gate and the
+   * OS gate, then binds libc ({@code poll}+{@code read}) all-or-nothing,
+   * or throws leaving the pure profile (and its refusal behavior) in
+   * force. Package-private: startup selection and same-package checks
+   * only.
+   */
+  static void selectNativeProfile() {
+    if (nativeBinding != null) {
+      return;
+    }
+    synchronized (SELECT_LOCK) {
+      if (nativeBinding != null) {
+        return;
+      }
+      requireNativeAccess();
+      eagain();
+      nativeBinding = bind();
+    }
+  }
+
+  // The restricted calls below (explicit library loads + downcall links)
+  // are the entire native surface of this helper; the suppression is
+  // scoped to this method only, and the JVM still requires
+  // --enable-native-access at run time.
+  @SuppressWarnings("restricted")
+  private static Binding bind() {
+    Linker linker = Linker.nativeLinker();
+    RuntimeException last = null;
+    String winLibc = null;
+    MemorySegment pollAddr = null;
+    MemorySegment readAddr = null;
+    for (String candidate : LIBRARY_CANDIDATES) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (RuntimeException e) {
+        last = e;
+        continue;
+      }
+      var poll = lookup.find("poll");
+      var read = lookup.find("read");
+      if (poll.isEmpty() || read.isEmpty()) {
+        continue;
+      }
+      winLibc = candidate;
+      pollAddr = poll.get();
+      readAddr = read.get();
+      break;
+    }
+    if (winLibc == null) {
+      throw new IllegalStateException(
+          "SignalIngressDrain native-profile selection failed: no frozen libc candidate"
+              + " provided poll+read"
+              + (last == null ? "" : ": " + last),
+          last);
+    }
+    try {
+      // int poll(struct pollfd *fds, nfds_t nfds, int timeout):
+      // nfds_t is 64-bit unsigned on both profiles.
+      MethodHandle hPoll =
+          linker.downcallHandle(
+              pollAddr,
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.ADDRESS,
+                  ValueLayout.JAVA_LONG,
+                  ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"));
+      MethodHandle hRead =
+          linker.downcallHandle(
+              readAddr,
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_LONG,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.ADDRESS,
+                  ValueLayout.JAVA_LONG),
+              Linker.Option.captureCallState("errno"));
+      return new Binding(hPoll, hRead, winLibc);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "SignalIngressDrain native-profile selection failed while linking: " + e, e);
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "SignalIngressDrain native-profile selection failed while linking: " + t, t);
+    }
+  }
+
+  private static int capturedErrno(MemorySegment state) {
+    return state.get(ValueLayout.JAVA_INT, 0);
+  }
+
+  private static IllegalStateException failed(String symbol, Throwable cause) {
+    return new IllegalStateException(
+        "SignalIngressDrain downcall failed: " + symbol + ": " + cause, cause);
+  }
+
+  /** Serializes the one-way owner claim. */
+  private static final Object OWNER_LOCK = new Object();
+
+  /** The claimed drain owner; null until {@link #claimOwner}. Never unset. */
+  private static Thread owner;
+
+  /** True while a drain is in flight (single CAS guard, no spin). */
+  private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
+
+  /**
+   * Claim the calling thread as the single drain owner for the JVM
+   * lifetime. Idempotent for the owning carrier; a distinct second
+   * claimant refuses loudly. Total in every profile (claim is carrier
+   * identity, not native contact).
+   */
+  public static void claimOwner() {
+    synchronized (OWNER_LOCK) {
+      Thread self = Thread.currentThread();
+      if (owner == null) {
+        owner = self;
+        return;
+      }
+      if (owner != self) {
+        throw new IllegalStateException(
+            "REFUSED: SignalIngressDrain owner is " + owner.getName()
+                + "; carrier " + self.getName() + " is not the drain owner");
+      }
+    }
+  }
+
+  /**
+   * Whether the calling carrier is the claimed owner. Package-private:
+   * checks assert the negative leg without draining.
+   */
+  static boolean isOwner() {
+    synchronized (OWNER_LOCK) {
+      return owner != null && owner == Thread.currentThread();
+    }
+  }
+
+  /**
+   * Carrier-verified single-owner drain: at most one bounded read, only
+   * when a zero-timeout {@code poll(2)} reports ready. Empty when nothing
+   * is ready; the delivered signo bytes when ready; a native-errno error
+   * otherwise. Never blocks, never spins, never touches {@link
+   * DeviceErrno}.
+   *
+   * <p>Refuses loudly (no {@link Outcome}, an exception) when the native
+   * profile is unselected, when the caller is not the claimed owner, when
+   * another drain is in flight, when {@code maxBytes} is non-positive, or
+   * when the facility has terminally detached (via the frozen {@link
+   * PosixSignalOps#pipeReadFd} refusal). Requests larger than {@link
+   * #MAX_DRAIN_BYTES} are clamped to the cap.
+   *
+   * @param maxBytes upper bound on bytes read by this call (positive;
+   *     clamped to {@link #MAX_DRAIN_BYTES})
+   * @return the drain outcome (never null)
+   */
+  public static Outcome drain(int maxBytes) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: SignalIngressDrain drain requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    if (maxBytes <= 0) {
+      throw new IllegalStateException(
+          "REFUSED: SignalIngressDrain drain maxBytes=" + maxBytes + " is not positive");
+    }
+    synchronized (OWNER_LOCK) {
+      if (owner == null || owner != Thread.currentThread()) {
+        throw new IllegalStateException(
+            "REFUSED: SignalIngressDrain drain from non-owner carrier"
+                + " (claimOwner first, drain only on the owner)");
+      }
+    }
+    if (!IN_FLIGHT.compareAndSet(false, true)) {
+      throw new IllegalStateException(
+          "REFUSED: SignalIngressDrain drain already in flight (one consumer only)");
+    }
+    try {
+      // Frozen public API only: stable for the JVM lifetime; refuses loudly
+      // after the terminal detach (the managed ingress is gone).
+      int rfd = PosixSignalOps.pipeReadFd();
+      int want = Math.min(maxBytes, MAX_DRAIN_BYTES);
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+        MemorySegment pfd = arena.allocate(POLLFD_BYTES);
+        pfd.fill((byte) 0);
+        pfd.set(ValueLayout.JAVA_INT, POLLFD_OFF_FD, rfd);
+        pfd.set(ValueLayout.JAVA_SHORT, POLLFD_OFF_EVENTS, POLLIN);
+        int prc;
+        try {
+          prc = (int) binding.hPoll.invokeExact(state, pfd, 1L, 0);
+        } catch (Throwable t) {
+          throw failed("poll", t);
+        }
+        if (prc < 0) {
+          return Outcome.error(capturedErrno(state));
+        }
+        if (prc == 0) {
+          return Outcome.empty();
+        }
+        // Ready: exactly one bounded read classifies. The revents bits are
+        // intentionally uninterpreted.
+        MemorySegment buf = arena.allocate(want);
+        long rrc;
+        try {
+          rrc = (long) binding.hRead.invokeExact(state, rfd, buf, (long) want);
+        } catch (Throwable t) {
+          throw failed("read", t);
+        }
+        if (rrc > 0) {
+          return Outcome.delivered(buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE));
+        }
+        if (rrc == 0) {
+          // Write end closed: impossible under the process-lifetime
+          // contract. An error, never a spin.
+          return Outcome.eof();
+        }
+        int errno = capturedErrno(state);
+        if (errno == EINTR || errno == eagain()) {
+          // Spurious readiness, or a second delivery interrupting this
+          // read (SA_RESTART is never set): no data, no error, no errno
+          // touch. The owner retries at its next safe point.
+          return Outcome.empty();
+        }
+        return Outcome.error(errno);
+      }
+    } finally {
+      IN_FLIGHT.set(false);
+    }
+  }
+}

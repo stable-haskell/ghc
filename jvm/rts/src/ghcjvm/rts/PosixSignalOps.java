@@ -1,0 +1,981 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+
+/**
+ * Ordinary-C self-pipe + disposition helper for the signal facility (Goal 0028).
+ *
+ * <p>Frozen API v1: {@link #install}, {@link #pipeReadFd}, {@link #close}.
+ * The logical table half is {@link SignalHandlerStore}. All native contact
+ * is ordinary C ABI through the public pinned JDK Foreign Function &amp;
+ * Memory API (ADR 0005 decision line; no exception ADR needed): no JNI, no
+ * {@code Unsafe}, no private JVM APIs, no generated native code, and no FFM
+ * Java upcall anywhere near the async handler. Binding discipline follows
+ * {@link PosixFdOps}: explicit {@code libraryLookup} against frozen
+ * absolute paths only, a fail-closed native-access gate, one-way idempotent
+ * profile selection, and downcalls with errno capture (plus {@code
+ * firstVariadicArg} for the one variadic call, {@code fcntl}).
+ *
+ * <p>Split of duties: the hand-authored C library ({@code
+ * jvm/rts/native/posix_signal.c}) owns every POSIX signal struct ({@code
+ * struct sigaction}, {@code sigset_t}), the install/uninstall/describe
+ * entry points, and the async trampoline. This class owns the frozen API,
+ * the pipe lifecycle (plain-fd libc calls only: {@code pipe}, {@code
+ * fcntl}, {@code close}), and the FFM bindings. No {@code struct
+ * sigaction} layout appears on the Java side at all — observation crosses
+ * as classified ints and opaque byte bitmaps ({@link #describe}, {@link
+ * #maskSnapshot}).
+ *
+ * <p>FACT (pinned native, {@code rts/posix/Signals.c} @ {@code 2c2ebfa8}):
+ * {@code stg_sig_install(sig, spi, mask)} blocks the signal, grows the
+ * logical table ({@code STG_SIG_DFL} fill), and installs: {@code SIG_IGN}
+ * for {@code STG_SIG_IGN}, {@code SIG_DFL} for {@code STG_SIG_DFL}, or the
+ * C {@code generic_handler} with {@code SA_SIGINFO} (plus {@code
+ * SA_RESETHAND} for {@code STG_SIG_RST}) for handler SPIs; the mask is
+ * empty when the mask argument is {@code NULL}; {@code SA_RESTART} is never
+ * set. It records the SPI only after a successful {@code sigaction} and
+ * returns the prior logical SPI ({@code STG_SIG_ERR} on failure, without
+ * recording). The pinned observed site is
+ * {@code stg_sig_install(SIGINT=2, STG_SIG_RST=-5, NULL)}: one-shot
+ * {@code SA_RESETHAND|SA_SIGINFO} handler, empty mask, no {@code
+ * SA_RESTART}; prior logical SPI returned; a second SIGINT observes OS
+ * default. The threaded-RTS handler body is an async-safe pipe write only
+ * (a full pipe reports {@code EAGAIN} loudly as a lost signal, never
+ * silently).
+ *
+ * <p>The C library implements exactly that shape: {@code posi_install}
+ * blocks, builds the action (empty mask, no {@code SA_RESTART}, pinned
+ * {@code nocldstop=0} so no {@code SA_NOCLDSTOP}), installs, restores the
+ * mask, and reports {@code 0}/{@code -1} (plus the installed-but-failed
+ * code when the disposition is installed but the mask restore fails).
+ * {@link #install} records the SPI in {@link SignalHandlerStore} after the
+ * C call succeeds — and also on the installed-but-restore-failed outcome,
+ * which still returns {@code STG_SIG_ERR} (pinned native order) — and
+ * returns the prior (or {@code STG_SIG_ERR}, with the loud reason in {@link
+ * #lastInstallError}). HAN/RST installs auto-open the pipe so the async
+ * writer always has a valid write end; a pipe-open failure inside {@link
+ * #install} returns {@code STG_SIG_ERR} (never a quiet success). OBSERVED
+ * Darwin: sigaction-get reports an armed RST install as {@code SA_SIGINFO}
+ * only (XNU synthesizes get-flags without {@code SA_RESETHAND} while the
+ * set path arms one-shot delivery); one-shot arming is delivery-proven
+ * only (integration phase, owned children).
+ *
+ * <p>Trampoline body (C, async-signal-safe only): load the published
+ * write-end fd; when nonnegative, a single nonblocking {@code write(2)} of
+ * the signo byte with {@code errno} saved and restored; {@code EAGAIN}
+ * and other write failures increment lock-free counters ({@link
+ * #lostEagain}, {@link #lostError}) instead of touching stdio. No Java, no
+ * upcall, no {@code NioWait.signal} (monitor + allocation + NIO — none
+ * async-signal-safe), no allocation, no monitor operation.
+ *
+ * <p>PROCESS-LIFETIME lifecycle (adopted): one pipe, one library, fixed
+ * 2 fds, created lazily by {@link #pipeReadFd} (and the in-package {@link
+ * #pipeWriteFd}) and by HAN/RST {@link #install}. The write end is {@code
+ * O_NONBLOCK} (verified by reading the flags back: a missing bit fails
+ * closed loudly); the read end stays blocking, matching the native
+ * timer-manager control pipe whose writer handles {@code EAGAIN}. There is
+ * NO fd replacement, NO native close/unload, and NO reopen after any
+ * handler publication: the pipe and the library stay alive until the owned
+ * JVM exits (one program per JVM). Only failed prepublication init may
+ * clean up (a just-created pipe whose {@code O_NONBLOCK} setup failed is
+ * closed before any handler could reference it — publication implies an
+ * open pipe, so creation failure is provably prepublication). DFL/IGN/HAN/
+ * RST changes and reinstalls reuse the SAME pipe and remain supported at
+ * all times, including after {@link #close}.
+ *
+ * <p>{@link #close} is TERMINAL idempotent managed-ingress detach, NOT an
+ * uninstall: it sets a one-way latch, stops handing out the pipe fds (the
+ * accessors refuse after detach), and touches nothing native — no
+ * disposition is uninstalled, no fd is closed or invalidated, no library
+ * is unloaded. Late handler writes (a delivery preempted across detach,
+ * or any post-detach delivery) still occur and are safely ignored precisely
+ * because the pipe and the code remain alive: bytes are absorbed by the
+ * bounded pipe, or EAGAIN-counted when it is full. Disposition replacement
+ * is NOT claimed to quiesce in-flight delivery, here or anywhere — no such
+ * proof is pretended. The staged scheduler-owner ingress must tolerate
+ * stray bytes. Deferred native-reclamation/reuse qualification is
+ * explicitly UNPASSED.
+ *
+ * <p>Overflow discipline: the {@code O_NONBLOCK} write end reports a full
+ * pipe as {@code EAGAIN}, counted loudly ({@link #lostEagain}) with the
+ * loss confined to the undelivered byte and {@code errno} preserved. The
+ * checks exercise overflow synthetically — never via a delivered signal —
+ * by filling the pipe from the write end until {@code EAGAIN} and draining
+ * the exact counted bytes back. Async overflow accounting is an
+ * integration-phase proof (owned children only).
+ *
+ * <p>JDK 25 / {@code -Xrs}, RECORDED, not implemented here: HotSpot owns
+ * SIGINT on a stock launcher (console handler; Java-level dispatch). A
+ * {@code sigaction(SIGINT, ...)} performed after VM init REPLACES the JVM
+ * handler with no chaining back to it — the JVM chains only to dispositions
+ * predating VM init — so stock-launcher SIGINT ownership would silently move
+ * to the program. Under {@code -Xrs} the JVM suppresses its documented
+ * OPTIONAL handlers (the console/shutdown-hook signal handling, including
+ * SIGINT dispatch) and the program owns those signals fully, matching
+ * native RTS expectations; required JVM machinery handlers (SEGV and
+ * stack-overflow/crash handling) are NOT suppressed — {@code -Xrs} does
+ * not mean "the JVM installs no handlers". The launch-flag choice, and
+ * any signal-chaining facility, are integrator/operator-owned. The checks
+ * use per-OS scratch signals with
+ * exact save/restore and never touch the SIGINT disposition; the pinned
+ * {@code stg_sig_install(2,-5,NULL)} call shape is proven on scratch
+ * signals, with owned-child SIGINT delivery staged to the integration
+ * phase. The scheduler-owner ingress, the runHandlers-table bridge, and
+ * the Admission/Codegen row are integrator-staged and are not stubbed here.
+ *
+ * <p>{@link DeviceErrno} is deliberately untouched: no JSTG lane owns
+ * {@code stg_sig_install} yet (the row is integrator-staged), and writing
+ * the errno cell without a lane would be untestable speculation. The
+ * integrator decides whether the row maps {@code -3} directly or also
+ * consults the cell. The pure profile (before {@link #selectNativeProfile})
+ * refuses loudly on {@link #install} and {@link #pipeReadFd}; {@link #close}
+ * sets the detach latch in every profile (no native contact, so the call
+ * is total and identical before and after selection).
+ *
+ * <p>Ordering (INV-RTS-004): disposition changes, pipe open, and {@link
+ * #close} are serialized on one private lock; the lock is held across the
+ * store update, so the fixed order is this lock first, then {@link
+ * SignalHandlerStore} (which takes no other lock). The C library's async
+ * state is lock-free atomics (no lock participates on the delivery path).
+ * No other RTS lock participates.
+ *
+ * <p>FFM notes. {@code fcntl} is variadic: it is linked with {@code
+ * firstVariadicArg(2)} in both arities (get/set) — OBSERVED on
+ * Darwin/arm64 that a fixed-descriptor downcall delivers garbage for the
+ * third argument (junk flags {@code 0x4000c1} read back), while the
+ * variadic linkage round-trips exactly (verified against python-fcntl
+ * behavior). {@code O_NONBLOCK} is the only remaining Java-side OS pin
+ * ({@code 0x4} Darwin FACT from the SDK headers, {@code 04000} Linux
+ * RECORDED from POSIX/glibc, anything else refuses); the read-back
+ * verification proves the active value on the host.
+ *
+ * <p>C library resolution, pre-wiring seam: the library path comes from
+ * the absolute-path system property {@link #LIB_PROPERTY} (checks pass
+ * {@code -Dghcjvm.posi.lib=<abs path>} for the just-built library); unset
+ * or unbindable refuses loudly. The staged Make/Nix driver wires the fixed
+ * installed path with hash/provenance; the ABI version gate ({@code
+ * posi_abi_version() == 1}) fails closed on a wrong library. No C is ever
+ * compiled at run time.
+ *
+ * <p>TARGET-DEFINED divergences from pinned native, both documented: (1)
+ * native leaks the transient signal block when {@code sigaction} fails
+ * (returns without restoring the mask); the C library restores the mask
+ * before every failure return, so no host-process block can leak —
+ * verified by mask-unchanged assertions on the {@code -3} paths. (2)
+ * Native {@code barf}s (fatal) on a non-SPI value; {@link #install} throws
+ * {@code IllegalStateException} ({@code REFUSED}) instead of killing the
+ * host JVM.
+ */
+public final class PosixSignalOps {
+  private PosixSignalOps() {}
+
+  /**
+   * System property naming the absolute path of the built {@code
+   * libposixsignal} shared library (pre-wiring seam; the staged Make/Nix
+   * driver wires the fixed installed path with hash/provenance).
+   * Package-private: the in-package checks share this single seam.
+   */
+  static final String LIB_PROPERTY = "ghcjvm.posi.lib";
+
+  /** Expected {@code posi_abi_version()}; anything else fails closed. */
+  private static final int POSI_ABI = 1;
+
+  /** Disposition kinds, mirroring {@code POSI_KIND_*} in posix_signal.h. */
+  static final int KIND_DFL = 0;
+  static final int KIND_IGN = 1;
+  static final int KIND_TRAMP = 2;
+  static final int KIND_OTHER = 3;
+
+  /**
+   * Installed-but-restore-failed install outcome, mirroring {@code
+   * POSI_INSTALLED_RESTORE_FAILED} in posix_signal.h. Outside the
+   * {@code -1..-5} SPI vocabulary: unmistakable in every domain.
+   */
+  static final int INSTALLED_RESTORE_FAILED = -6;
+
+  /**
+   * Frozen libc candidates, absolute paths only, tried in order. Same frozen
+   * list as {@link PosixFdOps} (duplicated, not shared, so this facility
+   * compiles and selects with no lane dependency; the two lists must be kept
+   * in step by inspection). First entry is Darwin libSystem; the rest are
+   * glibc locations (Linux, predicted, unverified on this host). The first
+   * library providing every frozen symbol wins; none means selection fails
+   * closed.
+   */
+  static final String[] LIBRARY_CANDIDATES = {
+    "/usr/lib/libSystem.B.dylib",
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
+    "/usr/lib/aarch64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+  };
+
+  /** {@code fcntl} commands, 3/4 on every profile (POSIX). */
+  private static final int F_GETFL = 3;
+  private static final int F_SETFL = 4;
+
+  /** Frozen libc symbols. */
+  private static final String[] LIBC_NAMES = {"pipe", "fcntl", "close"};
+
+  private static final int LIBC_PIPE = 0;
+  private static final int LIBC_FCNTL = 1;
+  private static final int LIBC_CLOSE = 2;
+
+  /** Frozen libposixsignal symbols, dispatch order. */
+  private static final String[] POSI_NAMES = {
+    "posi_abi_version",
+    "posi_install",
+    "posi_restore",
+    "posi_describe",
+    "posi_mask_snapshot",
+    "posi_lost_eagain",
+    "posi_lost_error",
+  };
+
+  private static final int POSI_ABI_VERSION = 0;
+  private static final int POSI_INSTALL = 1;
+  private static final int POSI_RESTORE = 2;
+  private static final int POSI_DESCRIBE = 3;
+  private static final int POSI_MASK_SNAPSHOT = 4;
+  private static final int POSI_LOST_EAGAIN = 5;
+  private static final int POSI_LOST_ERROR = 6;
+
+  /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
+  private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
+
+  /**
+   * All-or-nothing native binding: libc handles (pipe, fcntl-get, fcntl-set,
+   * close), libposixsignal handles in {@link #POSI_NAMES} order, and both
+   * library paths for provenance.
+   */
+  private static final class Binding {
+    final MethodHandle hPipe;
+    final MethodHandle hFcntlGet;
+    final MethodHandle hFcntlSet;
+    final MethodHandle hClose;
+    final MethodHandle[] posi;
+    final String libc;
+    final String siglo;
+
+    Binding(
+        MethodHandle hPipe,
+        MethodHandle hFcntlGet,
+        MethodHandle hFcntlSet,
+        MethodHandle hClose,
+        MethodHandle[] posi,
+        String libc,
+        String siglo) {
+      this.hPipe = hPipe;
+      this.hFcntlGet = hFcntlGet;
+      this.hFcntlSet = hFcntlSet;
+      this.hClose = hClose;
+      this.posi = posi;
+      this.libc = libc;
+      this.siglo = siglo;
+    }
+  }
+
+  private static final Object SELECT_LOCK = new Object();
+
+  /** Null until {@link #selectNativeProfile} succeeds; never cleared. */
+  private static volatile Binding nativeBinding;
+
+  /**
+   * True once {@link #selectNativeProfile} has succeeded. Never unsets.
+   * Package-private: trusted in-package callers only.
+   */
+  static boolean isNativeProfile() {
+    return nativeBinding != null;
+  }
+
+  /**
+   * The bound library paths ({@code libc | siglo}). Requires the native
+   * profile. Package-private: binding provenance for checks and records.
+   */
+  static String boundLibrary() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps boundLibrary requires the native profile");
+    }
+    return binding.libc + " | " + binding.siglo;
+  }
+
+  /**
+   * Fail-closed native-access gate. Package-private: trusted in-package
+   * callers only.
+   */
+  static void requireNativeAccess() {
+    if (!PosixSignalOps.class.getModule().isNativeAccessEnabled()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps requires JVM native access for this module"
+              + " (--enable-native-access=ALL-UNNAMED); refusing to bind libc"
+              + " without the grant");
+    }
+  }
+
+  /**
+   * The only Java-side OS pin: {@code O_NONBLOCK} ({@code 0x4} Darwin FACT,
+   * {@code 04000} Linux RECORDED). Anything else refuses. Proved on the
+   * host by the read-back verification in the pipe-open path.
+   */
+  private static int oNonblock() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 0x4;
+    }
+    if (os.equals("Linux")) {
+      return 04000;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_NONBLOCK pinned");
+  }
+
+  /**
+   * One-way, idempotent native-profile selection. Passes the gate and the
+   * OS gate, then binds libc (pipe/fcntl/close) and libposixsignal
+   * (all-or-nothing, plus the ABI version gate), or throws leaving the pure
+   * profile (and its refusal behavior) in force. Package-private: startup
+   * selection and same-package checks only.
+   */
+  static void selectNativeProfile() {
+    if (nativeBinding != null) {
+      return;
+    }
+    synchronized (SELECT_LOCK) {
+      if (nativeBinding != null) {
+        return;
+      }
+      requireNativeAccess();
+      oNonblock();
+      nativeBinding = bind();
+    }
+  }
+
+  // The restricted calls below (explicit library loads + downcall links)
+  // are the entire native surface of this seam; the suppression is scoped
+  // to this method only, and the JVM still requires
+  // --enable-native-access at run time.
+  @SuppressWarnings("restricted")
+  private static Binding bind() {
+    Linker linker = Linker.nativeLinker();
+    RuntimeException last = null;
+    String winLibc = null;
+    MemorySegment[] libcAddrs = null;
+    for (String candidate : LIBRARY_CANDIDATES) {
+      SymbolLookup lookup;
+      try {
+        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+      } catch (RuntimeException e) {
+        last = e;
+        continue;
+      }
+      MemorySegment[] addrs = new MemorySegment[LIBC_NAMES.length];
+      boolean complete = true;
+      for (int i = 0; i < LIBC_NAMES.length; i++) {
+        var found = lookup.find(LIBC_NAMES[i]);
+        if (found.isEmpty()) {
+          complete = false;
+          break;
+        }
+        addrs[i] = found.get();
+      }
+      if (!complete) {
+        continue;
+      }
+      winLibc = candidate;
+      libcAddrs = addrs;
+      break;
+    }
+    if (winLibc == null) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed: no frozen libc candidate"
+              + " provided pipe+fcntl+close"
+              + (last == null ? "" : ": " + last),
+          last);
+    }
+    String sigloPath = System.getProperty(LIB_PROPERTY, "");
+    if (sigloPath.isEmpty()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps native-profile selection needs -D" + LIB_PROPERTY
+              + "=<absolute libposixsignal path>; the staged Make/Nix driver wires"
+              + " the fixed installed path with hash/provenance");
+    }
+    SymbolLookup sigloLookup;
+    try {
+      sigloLookup = SymbolLookup.libraryLookup(sigloPath, Arena.global());
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps siglo load denied while linking: " + e, e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed: cannot load " + sigloPath + ": " + e,
+          e);
+    }
+    MemorySegment[] posiAddrs = new MemorySegment[POSI_NAMES.length];
+    for (int i = 0; i < POSI_NAMES.length; i++) {
+      String name = POSI_NAMES[i];
+      posiAddrs[i] =
+          sigloLookup
+              .find(name)
+              .orElseThrow(
+                  () ->
+                      new IllegalStateException(
+                          "PosixSignalOps native-profile selection failed: missing symbol "
+                              + name
+                              + " in "
+                              + sigloPath));
+    }
+    try {
+      MethodHandle hPipe =
+          linker.downcallHandle(
+              libcAddrs[LIBC_PIPE],
+              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+              Linker.Option.captureCallState("errno"));
+      // fcntl is variadic: both arities link with firstVariadicArg(2). A
+      // fixed-descriptor linkage delivers garbage varargs on Darwin/arm64
+      // (observed); the variadic linkage round-trips exactly.
+      MethodHandle hFcntlGet =
+          linker.downcallHandle(
+              libcAddrs[LIBC_FCNTL],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"),
+              Linker.Option.firstVariadicArg(2));
+      MethodHandle hFcntlSet =
+          linker.downcallHandle(
+              libcAddrs[LIBC_FCNTL],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"),
+              Linker.Option.firstVariadicArg(2));
+      MethodHandle hClose =
+          linker.downcallHandle(
+              libcAddrs[LIBC_CLOSE],
+              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"));
+      MethodHandle[] posi = new MethodHandle[POSI_NAMES.length];
+      posi[POSI_ABI_VERSION] =
+          linker.downcallHandle(
+              posiAddrs[POSI_ABI_VERSION],
+              FunctionDescriptor.of(ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_INSTALL] =
+          linker.downcallHandle(
+              posiAddrs[POSI_INSTALL],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_RESTORE] =
+          linker.downcallHandle(
+              posiAddrs[POSI_RESTORE],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_DESCRIBE] =
+          linker.downcallHandle(
+              posiAddrs[POSI_DESCRIBE],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.ADDRESS,
+                  ValueLayout.ADDRESS,
+                  ValueLayout.ADDRESS),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_MASK_SNAPSHOT] =
+          linker.downcallHandle(
+              posiAddrs[POSI_MASK_SNAPSHOT],
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.ADDRESS,
+                  ValueLayout.JAVA_INT,
+                  ValueLayout.ADDRESS),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_LOST_EAGAIN] =
+          linker.downcallHandle(
+              posiAddrs[POSI_LOST_EAGAIN],
+              FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+              Linker.Option.captureCallState("errno"));
+      posi[POSI_LOST_ERROR] =
+          linker.downcallHandle(
+              posiAddrs[POSI_LOST_ERROR],
+              FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+              Linker.Option.captureCallState("errno"));
+      Binding binding =
+          new Binding(hPipe, hFcntlGet, hFcntlSet, hClose, posi, winLibc, sigloPath);
+      int abi = checkAbi(binding);
+      if (abi != POSI_ABI) {
+        throw new IllegalStateException(
+            "REFUSED: PosixSignalOps siglo ABI mismatch: got " + abi + ", want " + POSI_ABI);
+      }
+      return binding;
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps native-profile selection denied while linking: " + e, e);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed while linking: " + e, e);
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed on the ABI gate: " + t, t);
+    }
+  }
+
+  /** Calls {@code posi_abi_version()} on a fully linked binding. */
+  private static int checkAbi(Binding binding) throws Throwable {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      return (int) binding.posi[POSI_ABI_VERSION].invokeExact(state);
+    }
+  }
+
+  private static int capturedErrno(MemorySegment state) {
+    return state.get(ValueLayout.JAVA_INT, 0);
+  }
+
+  private static IllegalStateException failed(String symbol, Throwable cause) {
+    return new IllegalStateException(
+        "PosixSignalOps downcall failed: " + symbol + ": " + cause, cause);
+  }
+
+  /** Serializes disposition changes, pipe open, and detach (see class javadoc). */
+  private static final Object LOCK = new Object();
+
+  private static boolean pipeOpen;
+  private static int pipeReadFd = -1;
+  private static int pipeWriteFd = -1;
+
+  /** Terminal detach latch, set by {@link #close}; never unset. */
+  private static boolean detached;
+
+  /**
+   * Loud reason recorded by the most recent {@code STG_SIG_ERR} return
+   * (volatile: set under {@link #LOCK}, readable anywhere). Null when no
+   * install has failed yet in this JVM. Every {@code -3} carries a reason;
+   * no failure leg is quiet.
+   */
+  private static volatile String lastInstallError;
+
+  /**
+   * The loud reason for the most recent install failure. Package-private:
+   * checks assert its presence and content.
+   */
+  static String lastInstallError() {
+    return lastInstallError;
+  }
+
+  /**
+   * Whether {@link #close} detached the managed ingress. Package-private:
+   * checks assert the latch (terminal, idempotent).
+   */
+  static boolean isDetached() {
+    synchronized (LOCK) {
+      return detached;
+    }
+  }
+
+  /**
+   * Install the disposition for {@code sig} named by the logical SPI {@code
+   * spi}, mirroring pinned {@code stg_sig_install} (without its mask
+   * argument: the C library always installs the empty mask, the {@code
+   * NULL}-mask path).
+   *
+   * <ul>
+   *   <li>{@code STG_SIG_DFL}/{@code STG_SIG_IGN}: real install via {@code
+   *   posi_install}; returns the prior logical SPI from {@link
+   *   SignalHandlerStore}.</li>
+   *   <li>{@code STG_SIG_HAN}/{@code STG_SIG_RST}: real install of the C
+   *   async trampoline ({@code SA_SIGINFO}, plus {@code SA_RESETHAND} for
+   *   RST) writing signo bytes to the process-lifetime self-pipe (opened
+   *   first when needed); returns the prior logical SPI.</li>
+   *   <li>Out-of-range signo, unsettable signo ({@code SIGKILL}/{@code
+   *   SIGSTOP}, reported by the kernel), pipe-open failure, or any failing
+   *   step: {@code STG_SIG_ERR}, store untouched, reason in {@link
+   *   #lastInstallError}.</li>
+   *   <li>Installed-but-restore-failed (the C call installed the
+   *   disposition but its mask restore failed): {@code STG_SIG_ERR} with
+   *   the new SPI nevertheless recorded (pinned native order — the record
+   *   belongs to the installed disposition) and the installed fact loud in
+   *   {@link #lastInstallError}.</li>
+   * </ul>
+   *
+   * <p>A non-SPI value throws {@code REFUSED} (the native-{@code barf}
+   * analog, without killing the host); the pure profile throws {@code
+   * REFUSED}. Works before and after {@link #close}: detach never disables
+   * disposition changes or reinstalls, which reuse the same pipe.
+   *
+   * @return the prior logical SPI, or {@code STG_SIG_ERR} ({@code -3})
+   */
+  public static int install(int sig, int spi) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps install requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    synchronized (LOCK) {
+      if (sig < 1 || sig >= SignalHandlerStore.nsig()) {
+        lastInstallError =
+            "PosixSignalOps install sig=" + sig + " out of range 1.." + (SignalHandlerStore.nsig()
+                - 1);
+        return SignalHandlerStore.STG_SIG_ERR;
+      }
+      boolean handler;
+      if (spi == SignalHandlerStore.STG_SIG_DFL || spi == SignalHandlerStore.STG_SIG_IGN) {
+        handler = false;
+      } else if (spi == SignalHandlerStore.STG_SIG_HAN
+          || spi == SignalHandlerStore.STG_SIG_RST) {
+        handler = true;
+      } else {
+        throw new IllegalStateException(
+            "REFUSED: PosixSignalOps install bad spi " + spi + " (want one of -1,-2,-4,-5)");
+      }
+      int writeFd = -1;
+      if (handler) {
+        try {
+          ensureOpenLocked(binding);
+        } catch (IllegalStateException e) {
+          lastInstallError =
+              "PosixSignalOps install sig=" + sig + " spi=" + spi + " pipe open failed: " + e;
+          return SignalHandlerStore.STG_SIG_ERR;
+        } catch (Throwable t) {
+          throw failed("install", t);
+        }
+        writeFd = pipeWriteFd;
+      }
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+        int rc = (int) binding.posi[POSI_INSTALL].invokeExact(state, sig, spi, writeFd);
+        if (rc == INSTALLED_RESTORE_FAILED) {
+          // Installed-but-restore-failed (pinned native order: the record
+          // belongs to the installed disposition): record the new SPI while
+          // still reporting STG_SIG_ERR, with the installed fact loud.
+          int prior = SignalHandlerStore.record(sig, spi);
+          lastInstallError =
+              "PosixSignalOps install sig=" + sig + " spi=" + spi + " INSTALLED"
+                  + " but mask restore failed, C errno=" + capturedErrno(state)
+                  + " (store records the installed spi; prior was " + prior + ")";
+          return SignalHandlerStore.STG_SIG_ERR;
+        }
+        if (rc != 0) {
+          lastInstallError =
+              "PosixSignalOps install sig=" + sig + " spi=" + spi + " C errno="
+                  + capturedErrno(state);
+          return SignalHandlerStore.STG_SIG_ERR;
+        }
+        return SignalHandlerStore.record(sig, spi);
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("install", t);
+      }
+    }
+  }
+
+  /**
+   * The read end of the process-lifetime self-pipe, opening the pipe on
+   * first use. The write end is {@code O_NONBLOCK} and read-back verified;
+   * the read end stays blocking. Requires the native profile; refuses after
+   * {@link #close} (terminal detach stops handing out the fds). This is the
+   * fd the staged scheduler-owner ingress will drain; bytes are delivered
+   * signo octets written by the async trampoline.
+   *
+   * @return the read-end fd (nonnegative, stable for the JVM lifetime)
+   */
+  public static int pipeReadFd() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps pipeReadFd requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    synchronized (LOCK) {
+      if (detached) {
+        throw new IllegalStateException(
+            "REFUSED: PosixSignalOps pipeReadFd after terminal detach;"
+                + " the managed ingress is gone and the fds stay with the pipe");
+      }
+      ensureOpenLocked(binding);
+      return pipeReadFd;
+    }
+  }
+
+  /**
+   * The write end of the process-lifetime self-pipe, opening the pipe on
+   * first use. Package-private: the synthetic producer for checks (the
+   * async trampoline publishes the fd through the C library instead).
+   * Requires the native profile; refuses after {@link #close}, like {@link
+   * #pipeReadFd}.
+   *
+   * @return the write-end fd (nonnegative, distinct from {@link #pipeReadFd})
+   */
+  static int pipeWriteFd() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps pipeWriteFd requires the native profile;"
+              + " pure profile has no libc binding");
+    }
+    synchronized (LOCK) {
+      if (detached) {
+        throw new IllegalStateException(
+            "REFUSED: PosixSignalOps pipeWriteFd after terminal detach;"
+                + " the managed ingress is gone and the fds stay with the pipe");
+      }
+      ensureOpenLocked(binding);
+      return pipeWriteFd;
+    }
+  }
+
+  /**
+   * Opens the process-lifetime pipe when not yet open. Callers hold {@link
+   * #LOCK}. A creation failure closes the just-created fds and throws: that
+   * cleanup is provably prepublication (publication implies an open pipe,
+   * so a failed creation means no handler was ever published). A
+   * successfully opened pipe is never closed or replaced.
+   */
+  private static void ensureOpenLocked(Binding binding) {
+    if (pipeOpen) {
+      return;
+    }
+    int nonblock = oNonblock();
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment fds = arena.allocate(8);
+      fds.fill((byte) 0);
+      int rc = (int) binding.hPipe.invokeExact(state, fds);
+      if (rc != 0) {
+        throw new IllegalStateException(
+            "PosixSignalOps pipe failed, errno=" + capturedErrno(state));
+      }
+      int rd = fds.get(ValueLayout.JAVA_INT, 0);
+      int wr = fds.get(ValueLayout.JAVA_INT, 4);
+      if (rd < 0 || wr < 0 || rd == wr) {
+        closeBestEffort(binding, state, rd);
+        closeBestEffort(binding, state, wr);
+        throw new IllegalStateException(
+            "PosixSignalOps pipe returned unusable fds rd=" + rd + " wr=" + wr);
+      }
+      int flags = (int) binding.hFcntlGet.invokeExact(state, wr, F_GETFL);
+      if (flags < 0) {
+        int errno = capturedErrno(state);
+        closeBestEffort(binding, state, rd);
+        closeBestEffort(binding, state, wr);
+        throw new IllegalStateException(
+            "PosixSignalOps fcntl F_GETFL failed, errno=" + errno);
+      }
+      rc = (int) binding.hFcntlSet.invokeExact(state, wr, F_SETFL, flags | nonblock);
+      if (rc != 0) {
+        int errno = capturedErrno(state);
+        closeBestEffort(binding, state, rd);
+        closeBestEffort(binding, state, wr);
+        throw new IllegalStateException(
+            "PosixSignalOps fcntl F_SETFL failed, errno=" + errno);
+      }
+      int check = (int) binding.hFcntlGet.invokeExact(state, wr, F_GETFL);
+      if (check < 0 || (check & nonblock) == 0) {
+        closeBestEffort(binding, state, rd);
+        closeBestEffort(binding, state, wr);
+        throw new IllegalStateException(
+            "REFUSED: PosixSignalOps O_NONBLOCK bit did not read back on the write end"
+                + " (flags=" + check + "); refusing a blocking self-pipe");
+      }
+      pipeReadFd = rd;
+      pipeWriteFd = wr;
+      pipeOpen = true;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("pipeReadFd", t);
+    }
+  }
+
+  /** Single best-effort {@code close(2)}; ignores negative fds and failures. */
+  private static void closeBestEffort(Binding binding, MemorySegment state, int fd) {
+    if (fd < 0) {
+      return;
+    }
+    try {
+      // Assigned for the exact invokeExact signature; the value is ignored.
+      int closeRc = (int) binding.hClose.invokeExact(state, fd);
+    } catch (Throwable ignored) {
+      // Best effort only.
+    }
+  }
+
+  /**
+   * TERMINAL idempotent managed-ingress detach. Sets a one-way latch and
+   * returns; touches nothing native (no uninstall, no fd close or
+   * invalidation, no unload — the pipe, the dispositions, and the library
+   * stay alive until the owned JVM exits). After detach the fd accessors
+   * refuse, while {@link #install} keeps supporting all disposition changes
+   * and reinstalls on the same pipe. Late handler writes still occur and
+   * are safely ignored (absorbed by the live bounded pipe, or
+   * EAGAIN-counted when full). Total in every profile.
+   */
+  public static void close() {
+    synchronized (LOCK) {
+      detached = true;
+    }
+  }
+
+  /**
+   * Observes the current disposition of {@code sig} without changing it.
+   * Package-private: in-package observation for checks and diagnostics.
+   * Requires the native profile.
+   *
+   * @return {@code {kind, flags, maskEmpty}} with kind one of {@link
+   *     #KIND_DFL}, {@link #KIND_IGN}, {@link #KIND_TRAMP}, {@link
+   *     #KIND_OTHER}
+   */
+  static int[] describe(int sig) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps describe requires the native profile");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment kind = arena.allocate(ValueLayout.JAVA_INT);
+      MemorySegment flags = arena.allocate(ValueLayout.JAVA_INT);
+      MemorySegment empty = arena.allocate(ValueLayout.JAVA_INT);
+      int rc =
+          (int) binding.posi[POSI_DESCRIBE].invokeExact(state, sig, kind, flags, empty);
+      if (rc != 0) {
+        throw new IllegalStateException(
+            "PosixSignalOps describe sig=" + sig + " failed, errno=" + capturedErrno(state));
+      }
+      return new int[] {
+        kind.get(ValueLayout.JAVA_INT, 0),
+        flags.get(ValueLayout.JAVA_INT, 0),
+        empty.get(ValueLayout.JAVA_INT, 0),
+      };
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("describe", t);
+    }
+  }
+
+  /**
+   * Snapshots the calling thread's signal mask as an opaque bitmap (byte
+   * {@code i} is 1 iff sig {@code i} is blocked). Package-private:
+   * in-package observation for checks; snapshots compare with plain byte
+   * equality (no layout is interpreted). Requires the native profile.
+   */
+  static byte[] maskSnapshot() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps maskSnapshot requires the native profile");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment out = arena.allocate(128);
+      out.fill((byte) 0);
+      MemorySegment len = arena.allocate(ValueLayout.JAVA_INT);
+      int rc = (int) binding.posi[POSI_MASK_SNAPSHOT].invokeExact(state, out, 128, len);
+      if (rc != 0) {
+        throw new IllegalStateException(
+            "PosixSignalOps maskSnapshot failed, errno=" + capturedErrno(state));
+      }
+      int n = len.get(ValueLayout.JAVA_INT, 0);
+      if (n < 0 || n > 128) {
+        throw new IllegalStateException("PosixSignalOps maskSnapshot bad length " + n);
+      }
+      return out.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("maskSnapshot", t);
+    }
+  }
+
+  /**
+   * Restores a previously observed DFL/IGN disposition with its exact
+   * flags. Package-private: in-package diagnostic/restore (checks restore
+   * scratch signals exactly, since close() deliberately never uninstalls).
+   * Requires the native profile.
+   */
+  static void restoreDisposition(int sig, int kind, int flags) {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps restoreDisposition requires the native profile");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      int rc = (int) binding.posi[POSI_RESTORE].invokeExact(state, sig, kind, flags);
+      if (rc != 0) {
+        throw new IllegalStateException(
+            "PosixSignalOps restoreDisposition sig=" + sig + " failed, errno="
+                + capturedErrno(state));
+      }
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("restoreDisposition", t);
+    }
+  }
+
+  /**
+   * Cumulative async full-pipe drops. Package-private: checks assert zero
+   * before any delivery; the integration phase proves the accounting.
+   * Requires the native profile.
+   */
+  static long lostEagain() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps lostEagain requires the native profile");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      return (long) binding.posi[POSI_LOST_EAGAIN].invokeExact(state);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("lostEagain", t);
+    }
+  }
+
+  /**
+   * Cumulative async non-EAGAIN write failures. Package-private: checks
+   * assert zero before any delivery. Requires the native profile.
+   */
+  static long lostError() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps lostError requires the native profile");
+    }
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      return (long) binding.posi[POSI_LOST_ERROR].invokeExact(state);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("lostError", t);
+    }
+  }
+}

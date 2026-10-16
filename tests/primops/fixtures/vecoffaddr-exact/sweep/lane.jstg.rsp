@@ -1,0 +1,7 @@
+# sweep-jstg-set v1 id=lane rows=925 entry=VecOffAddrLaneEntry.entry
+# Lane-exact OffAddr sweep: O0+O1 JSTG documents for VecOffAddrLaneEntry.
+# Paths are relative to the repo root; hashes are SHA-256 of file bytes.
+# Row contract: 925 oracle rows "sel value", selectors 0..923 dense plus
+# the default probe row "924 -1". No UNDEF rows.
+d43e4d6c1a8914f7dc5ebd9e9a00024bc706aeb96d159a0f1e06860bbf0a6b88  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneEntry-O0.jstg.json
+d1217c11a0bfb8c95e2f99ce6a009c485811390edaf2e42a966f04c6fa8b211d  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneEntry-O1.jstg.json

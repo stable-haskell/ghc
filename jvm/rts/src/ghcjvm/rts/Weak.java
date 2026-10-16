@@ -665,6 +665,54 @@ public final class Weak {
     }
   }
 
+  /**
+   * M1 hook: record an explicitly requested pass (the {@code performGC}
+   * route half). Sets the same owed flag the registry trigger sets, so the
+   * next BLOCK-boundary service ({@link #servicePassIfOwed}) runs one real
+   * collection even with an empty registry. The requesting primop itself
+   * (Spec/Primops/admission/dispatch) stays coordinator-owned: it must call
+   * here and then reach a BLOCK boundary — never collect in mutator
+   * context. Idempotent: coalesces with a trigger-owed pass.
+   */
+  static void requestPass() {
+    synchronized (REGISTRY) {
+      pendingPass = true;
+    }
+  }
+
+  /**
+   * M1 hook: run one owed collection at a BLOCK boundary, or do nothing.
+   * When a pass is owed (registry trigger or {@link #requestPass}), runs
+   * the real semantic pass over the live scheduler via {@link
+   * ThreadCensus#collect} and returns its result (claimed deaths ride in
+   * {@code result.pass.deathRecords} for the coordinator-owned finalizer
+   * follow-up; C finalizers already ran synchronously inside the pass).
+   * When no pass is owed, returns {@code null} without running anything.
+   *
+   * <p>Call only with the world stopped at a GC safe point: the
+   * single-cap owner at the BLOCK boundary first, holding no locks.
+   * {@code parked} is the BLOCK-boundary fiber ({@link FiberState#BLOCKED}
+   * with a resume descriptor); anything else is refused loudly by the pass
+   * gate and propagates. Never call in mutator context (in particular,
+   * never from {@code mk}/{@code mkNoFinalizer}/{@code addC}): crossing
+   * the trigger only records the owed pass, and collection waits for the
+   * BLOCK boundary.
+   *
+   * @return the collection result, or {@code null} when no pass was owed
+   * @throws NullPointerException when {@code sched} or {@code parked} is null
+   * @throws IllegalStateException when a pass is owed but the pass gate
+   *     refuses {@code parked}
+   */
+  static ThreadCensus.CollectResult servicePassIfOwed(Scheduler sched, Fiber parked) {
+    if (sched == null || parked == null) {
+      throw new NullPointerException("Weak.servicePassIfOwed");
+    }
+    if (!pendingPass) {
+      return null;
+    }
+    return ThreadCensus.collect(sched, parked);
+  }
+
   /** Test isolation: drop the registry and reset pass bookkeeping. */
   static void resetForTest() {
     synchronized (REGISTRY) {

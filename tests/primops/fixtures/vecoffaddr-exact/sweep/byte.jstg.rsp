@@ -1,0 +1,7 @@
+# sweep-jstg-set v1 id=byte rows=241 entry=VecOffAddrByteEntry.entry
+# Byte-exact OffAddr sweep: O0+O1 JSTG documents for VecOffAddrByteEntry.
+# Paths are relative to the repo root; hashes are SHA-256 of file bytes.
+# Row contract: 241 oracle rows "sel value", selectors 0..239 dense plus
+# the default probe row "240 -1". No UNDEF rows.
+6f4ac7ea8f6c1dbfbeeb1bb64d017da93326e842831b45445b4545964b7da8bc  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteEntry-O0.jstg.json
+107a438fee23e6ea0ff292940d3c1d36933d418fd6f5015e3e2da9aa435d2c26  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteEntry-O1.jstg.json

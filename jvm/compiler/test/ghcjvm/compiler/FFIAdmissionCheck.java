@@ -46,6 +46,14 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
   }
 
+  static Path posixSignalFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-signal/" + name);
+  }
+
+  static Path overflowFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/overflow/" + name);
+  }
+
   static Path stableFixture(String name) {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stable/" + name);
   }
@@ -585,6 +593,356 @@ public final class FFIAdmissionCheck {
         mutate(base, "\"result_reps\":[\"int64\"]", "\"result_reps\":[\"int\"]", "result rep"),
         "foreign operation " + label,
         "fd-read int result");
+  }
+
+  static void refuseMutatedSigInstall(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "SigInstallOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("SigInstallOk", "entry", 2, List.of("int32", "int32"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void sigInstall() throws Exception {
+    Map<String, byte[]> jar = compileJar(posixSignalFixture("SigInstallOk.jstg.json"), "ffi-siginstall-ok-");
+    String manifest = manifestOf(jar, "SigInstallOk");
+    check(
+        "sig-install ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/SigInstallOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "sig-install ok lowers to SignalInstallOps.installNullMask",
+        blob.contains("ghcjvm/rts/SignalInstallOps")
+            && blob.contains("installNullMask")
+            && blob.contains("(JJLjava/lang/Object;)J")
+            && !blob.contains("ghcjvm/rts/PosixSignalOps"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("SigInstallOk", "entry", 2, List.of("int32", "int32"), List.of("lifted"));
+    check("sig-install ok links", entry != null, "entry is null");
+
+    Map<String, byte[]> maskJar = compileJar(posixSignalFixture("SigInstallMask.jstg.json"), "ffi-siginstall-mask-");
+    String maskManifest = manifestOf(maskJar, "SigInstallMask");
+    check(
+        "sig-install-mask refusal is recorded",
+        maskManifest != null && maskManifest.contains("foreign operation"),
+        String.valueOf(maskManifest));
+
+    String base = Files.readString(posixSignalFixture("SigInstallOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "stg_sig_install";
+    refuseMutatedSigInstall(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "sig-install safe safety");
+    refuseMutatedSigInstall(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "sig-install capi conv");
+    refuseMutatedSigInstall(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "sig-install non-function");
+    refuseMutatedSigInstall(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "sig-install bogus label");
+    refuseMutatedSigInstall(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "sig-install int result");
+  }
+
+  static void refuseMutatedReportOverflow(String mutated, String needle, String label)
+      throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "ReportOverflowOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("ReportOverflowOk", "entry", 1, List.of("unlifted"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void reportOverflow() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("ReportOverflowOk.jstg.json"), "ffi-overflow-ok-");
+    String manifest = manifestOf(jar, "ReportOverflowOk");
+    check(
+        "report-overflow ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/ReportOverflowOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "report-overflow ok lowers to StackOverflowReportOps.reportOverflow",
+        blob.contains("ghcjvm/rts/StackOverflowReportOps")
+            && blob.contains("reportOverflow")
+            && blob.contains("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)V"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("ReportOverflowOk", "entry", 1, List.of("unlifted"), List.of("int"));
+    check("report-overflow ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("ReportOverflowOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "reportStackOverflow";
+    refuseMutatedReportOverflow(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "report-overflow safe safety");
+    refuseMutatedReportOverflow(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "report-overflow capi conv");
+    refuseMutatedReportOverflow(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "report-overflow non-function");
+    refuseMutatedReportOverflow(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "report-overflow bogus label");
+    refuseMutatedReportOverflow(
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "report-overflow int result");
+  }
+
+  static void refuseMutatedErrorBelch(String mutated, String needle, String label)
+      throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "ErrorBelchOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("ErrorBelchOk", "entry", 2, List.of("addr", "addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void errorBelch() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("ErrorBelchOk.jstg.json"), "ffi-belch-ok-");
+    String manifest = manifestOf(jar, "ErrorBelchOk");
+    check(
+        "error-belch ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/ErrorBelchOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "error-belch ok lowers to ErrorBelchOps.errorBelch2",
+        blob.contains("ghcjvm/rts/ErrorBelchOps")
+            && blob.contains("errorBelch2")
+            && blob.contains("(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("ErrorBelchOk", "entry", 2, List.of("addr", "addr"), List.of("int"));
+    check("error-belch ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("ErrorBelchOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "errorBelch2";
+    refuseMutatedErrorBelch(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "error-belch safe safety");
+    refuseMutatedErrorBelch(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "error-belch capi conv");
+    refuseMutatedErrorBelch(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "error-belch non-function");
+    refuseMutatedErrorBelch(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "error-belch bogus label");
+    refuseMutatedErrorBelch(
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "error-belch int result");
+  }
+
+  static void refuseMutatedHeapOverflow(String mutated, String needle, String label)
+      throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "HeapOverflowOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("HeapOverflowOk", "entry", 1, List.of("int"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void heapOverflow() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("HeapOverflowOk.jstg.json"), "ffi-heap-ok-");
+    String manifest = manifestOf(jar, "HeapOverflowOk");
+    check(
+        "heap-overflow ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/HeapOverflowOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "heap-overflow ok lowers to HeapOverflowReportOps.reportOverflow",
+        blob.contains("ghcjvm/rts/HeapOverflowReportOps")
+            && blob.contains("reportOverflow")
+            && blob.contains("(Lghcjvm/rts/Fiber;)V"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("HeapOverflowOk", "entry", 1, List.of("int"), List.of("int"));
+    check("heap-overflow ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("HeapOverflowOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "reportHeapOverflow";
+    refuseMutatedHeapOverflow(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "heap-overflow safe safety");
+    refuseMutatedHeapOverflow(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "heap-overflow capi conv");
+    refuseMutatedHeapOverflow(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "heap-overflow non-function");
+    refuseMutatedHeapOverflow(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "heap-overflow bogus label");
+    refuseMutatedHeapOverflow(
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "heap-overflow int result");
+  }
+
+  static void refuseMutatedShutdown(
+      String module, String fixture, String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, module);
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link(module, "entry", 2, List.of("int32", "int32"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void shutdownExit() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("ShutdownExitOk.jstg.json"), "ffi-exit-ok-");
+    String manifest = manifestOf(jar, "ShutdownExitOk");
+    check(
+        "shutdown-exit ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/ShutdownExitOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "shutdown-exit ok lowers to RuntimeExitOps.shutdownAndExit",
+        blob.contains("ghcjvm/rts/RuntimeExitOps")
+            && blob.contains("shutdownAndExit")
+            && blob.contains("(Lghcjvm/rts/Fiber;JJ)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("ShutdownExitOk", "entry", 2, List.of("int32", "int32"), List.of("int"));
+    check("shutdown-exit ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("ShutdownExitOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "shutdownHaskellAndExit";
+    refuseMutatedShutdown("ShutdownExitOk", "ShutdownExitOk.jstg.json",
+        mutate(base, "\"safety\":\"safe\"", "\"safety\":\"unsafe\"", "safety"),
+        "foreign operation " + label,
+        "shutdown-exit unsafe safety");
+    refuseMutatedShutdown("ShutdownExitOk", "ShutdownExitOk.jstg.json",
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "shutdown-exit capi conv");
+    refuseMutatedShutdown("ShutdownExitOk", "ShutdownExitOk.jstg.json",
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "shutdown-exit non-function");
+    refuseMutatedShutdown("ShutdownExitOk", "ShutdownExitOk.jstg.json",
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "shutdown-exit bogus label");
+    refuseMutatedShutdown("ShutdownExitOk", "ShutdownExitOk.jstg.json",
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "shutdown-exit int result");
+  }
+
+  static void shutdownSignal() throws Exception {
+    Map<String, byte[]> jar = compileJar(overflowFixture("ShutdownSignalOk.jstg.json"), "ffi-signal-ok-");
+    String manifest = manifestOf(jar, "ShutdownSignalOk");
+    check(
+        "shutdown-signal ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/ShutdownSignalOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "shutdown-signal ok lowers to RuntimeExitOps.shutdownAndSignal",
+        blob.contains("ghcjvm/rts/RuntimeExitOps")
+            && blob.contains("shutdownAndSignal")
+            && blob.contains("(Lghcjvm/rts/Fiber;JJ)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("ShutdownSignalOk", "entry", 2, List.of("int32", "int32"), List.of("int"));
+    check("shutdown-signal ok links", entry != null, "entry is null");
+
+    String base = Files.readString(overflowFixture("ShutdownSignalOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "shutdownHaskellAndSignal";
+    refuseMutatedShutdown("ShutdownSignalOk", "ShutdownSignalOk.jstg.json",
+        mutate(base, "\"safety\":\"safe\"", "\"safety\":\"unsafe\"", "safety"),
+        "foreign operation " + label,
+        "shutdown-signal unsafe safety");
+    refuseMutatedShutdown("ShutdownSignalOk", "ShutdownSignalOk.jstg.json",
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation " + label,
+        "shutdown-signal capi conv");
+    refuseMutatedShutdown("ShutdownSignalOk", "ShutdownSignalOk.jstg.json",
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation " + label,
+        "shutdown-signal non-function");
+    refuseMutatedShutdown("ShutdownSignalOk", "ShutdownSignalOk.jstg.json",
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "shutdown-signal bogus label");
+    refuseMutatedShutdown("ShutdownSignalOk", "ShutdownSignalOk.jstg.json",
+        mutate(base, "\"result_reps\":[]", "\"result_reps\":[\"int\"]", "result rep"),
+        "foreign operation " + label,
+        "shutdown-signal int result");
   }
 
   static void fdWriteUnsafe() throws Exception {
@@ -1529,6 +1887,36 @@ public final class FFIAdmissionCheck {
       fdWriteSafe();
     } catch (Exception e) {
       check("fd-write-safe section runs", false, String.valueOf(e));
+    }
+    try {
+      sigInstall();
+    } catch (Exception e) {
+      check("sig-install section runs", false, String.valueOf(e));
+    }
+    try {
+      reportOverflow();
+    } catch (Exception e) {
+      check("report-overflow section runs", false, String.valueOf(e));
+    }
+    try {
+      errorBelch();
+    } catch (Exception e) {
+      check("error-belch section runs", false, String.valueOf(e));
+    }
+    try {
+      heapOverflow();
+    } catch (Exception e) {
+      check("heap-overflow section runs", false, String.valueOf(e));
+    }
+    try {
+      shutdownExit();
+    } catch (Exception e) {
+      check("shutdown-exit section runs", false, String.valueOf(e));
+    }
+    try {
+      shutdownSignal();
+    } catch (Exception e) {
+      check("shutdown-signal section runs", false, String.valueOf(e));
     }
     try {
       fdReadyUnsafe();

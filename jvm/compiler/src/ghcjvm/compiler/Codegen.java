@@ -176,6 +176,25 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_DUP =
       MethodTypeDesc.of(CD_int, CD_long);
+  static final ClassDesc CD_SIGNALINSTALLOPS = ClassDesc.of("ghcjvm.rts.SignalInstallOps");
+  static final MethodTypeDesc MT_SIGNALINSTALLOPS_INSTALL_NULL_MASK =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_Object);
+  static final ClassDesc CD_STACKOVERFLOWREPORTOPS =
+      ClassDesc.of("ghcjvm.rts.StackOverflowReportOps");
+  static final MethodTypeDesc MT_STACKOVERFLOWREPORTOPS_REPORT =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object);
+  static final ClassDesc CD_ERRORBELCHOPS = ClassDesc.of("ghcjvm.rts.ErrorBelchOps");
+  static final MethodTypeDesc MT_ERRORBELCHOPS_BELCH2 =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_Object, CD_Object);
+  static final ClassDesc CD_HEAPOVERFLOWREPORTOPS =
+      ClassDesc.of("ghcjvm.rts.HeapOverflowReportOps");
+  static final MethodTypeDesc MT_HEAPOVERFLOWREPORTOPS_REPORT =
+      MethodTypeDesc.of(CD_void, CD_FIBER);
+  static final ClassDesc CD_RUNTIMEEXITOPS = ClassDesc.of("ghcjvm.rts.RuntimeExitOps");
+  static final MethodTypeDesc MT_RUNTIMEEXITOPS_EXIT =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long);
+  static final MethodTypeDesc MT_RUNTIMEEXITOPS_SIGNAL =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_long, CD_long);
   static final ClassDesc CD_POSIXFDTABLE = ClassDesc.of("ghcjvm.rts.PosixFdTable");
   static final MethodTypeDesc MT_POSIXFDTABLE_UNLOCK =
       MethodTypeDesc.of(CD_int, CD_long);
@@ -2258,7 +2277,7 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 16 families by external primop name. */
+  /** S2 dispatch: the handler registries of the 27 families by external primop name. */
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
@@ -2275,6 +2294,7 @@ final class Codegen {
         new FdWaitFamily(),
         new FloatFamily(),
         new ForkFamily(),
+        new HeapClosureFamily(),
         new IntFamily(),
         new KeepAliveFamily(),
         new MutVarFamily(),
@@ -4092,6 +4112,18 @@ final class Codegen {
       emitFdFtruncate(op, k, m);
     } else if (Admission.FD_DUP2_LABEL.equals(label)) {
       emitFdDup2(op, k, m);
+    } else if (Admission.SIG_INSTALL_LABEL.equals(label)) {
+      emitSigInstall(op, k, m);
+    } else if (Admission.REPORT_STACK_OVERFLOW_LABEL.equals(label)) {
+      emitReportStackOverflow(op, k, m);
+    } else if (Admission.ERROR_BELCH_LABEL.equals(label)) {
+      emitErrorBelch(op, k, m);
+    } else if (Admission.REPORT_HEAP_OVERFLOW_LABEL.equals(label)) {
+      emitReportHeapOverflow(op, k, m);
+    } else if (Admission.SHUTDOWN_EXIT_LABEL.equals(label)) {
+      emitShutdown(op, k, m, true);
+    } else if (Admission.SHUTDOWN_SIGNAL_LABEL.equals(label)) {
+      emitShutdown(op, k, m, false);
     } else if (Admission.TERMIOS_LFLAG_LABEL.equals(label)
         || Admission.TERMIOS_POKE_LFLAG_LABEL.equals(label)
         || Admission.TERMIOS_PTR_C_CC_LABEL.equals(label)) {
@@ -4726,6 +4758,195 @@ final class Codegen {
     cb.i2l();
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI signal row: the exact {@code stg_sig_install(int32,
+   * int32, addr, void#) -> int32} shape with a null-addr mask literal
+   * into the synchronous {@code SignalInstallOps.installNullMask}
+   * facade (NULL-mask path; prior SPI or -3 maps directly, no
+   * errno-cell consult). The INT32 lanes ride through as longs with NO
+   * narrowing in generated code (AR-7 clean: the facade validates the
+   * signed C-int ranges before narrowing); the null-addr literal
+   * materializes as the actual PURE/token0 {@code Addr.nullAddr()}
+   * object, never Java null. The facade returns the sign-extended C
+   * int as a long. Admission has already refused every other shape;
+   * the guards below stay as backstops.
+   */
+  private void emitSigInstall(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SIG_INSTALL_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!(op.args().get(2) instanceof LitArg la) || !"null-addr".equals(la.lit().kind())) {
+      throw new Failure(label + " mask is not the null-addr literal");
+    }
+    Val sig = argVal(op.args().get(0), m);
+    Val spi = argVal(op.args().get(1), m);
+    Arg token = op.args().get(3);
+    if (sig.ref() || spi.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(sig, cb);
+    load(spi, cb);
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_ADDR_NULLADDR);
+    cb.invokestatic(
+        CD_SIGNALINSTALLOPS, "installNullMask", MT_SIGNALINSTALLOPS_INSTALL_NULL_MASK);
+    Local result = m.alloc(false);
+    // The facade returns the C int already sign-extended to long.
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * HELLO-FFI overflow row: the exact {@code reportStackOverflow(threadid,
+   * void#) -> []} shape into the synchronous {@code
+   * StackOverflowReportOps.reportOverflow} leg (stderr size line, no
+   * exit: the Haskell caller exits 2). The ThreadId# rides a reference
+   * lane (shape-gated to a {@code ThreadId} carrier at runtime by the
+   * leg); the running fiber (local slot 1, myThreadId# precedent)
+   * supplies the guest stack size. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitReportStackOverflow(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.REPORT_STACK_OVERFLOW_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val tid = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!tid.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(tid, cb);
+    cb.invokestatic(
+        CD_STACKOVERFLOWREPORTOPS, "reportOverflow", MT_STACKOVERFLOWREPORTOPS_REPORT);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * HELLO-FFI belch row: the exact {@code errorBelch2(fmt, msg, void#)
+   * -> []} shape into the synchronous {@code ErrorBelchOps.errorBelch2}
+   * leg (stderr message line, no exit). Both string args ride reference
+   * lanes (CString carriers, domain-gated at runtime by the leg); the
+   * running fiber (local slot 1) supplies the scheduler program-name
+   * metadata. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitErrorBelch(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.ERROR_BELCH_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val fmt = argVal(op.args().get(0), m);
+    Val msg = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (!fmt.ref() || !msg.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(fmt, cb);
+    load(msg, cb);
+    cb.invokestatic(CD_ERRORBELCHOPS, "errorBelch2", MT_ERRORBELCHOPS_BELCH2);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * HELLO-FFI heap row: the exact {@code reportHeapOverflow(void#) -> []}
+   * shape into the synchronous {@code HeapOverflowReportOps.reportOverflow}
+   * leg (stderr report, no exit: the Haskell caller exits 251). The
+   * running fiber (local slot 1) supplies the scheduler program-name
+   * metadata. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitReportHeapOverflow(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.REPORT_HEAP_OVERFLOW_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.invokestatic(
+        CD_HEAPOVERFLOWREPORTOPS, "reportOverflow", MT_HEAPOVERFLOWREPORTOPS_REPORT);
+    deliver(List.of(), k, m);
+  }
+
+  /**
+   * HELLO-FFI shutdown rows: the exact {@code shutdownHaskellAndExit} /
+   * {@code shutdownHaskellAndSignal} {@code (int32, int32, void#) -> []}
+   * shapes into {@code RuntimeExitOps.shutdownAndExit} /
+   * {@code shutdownAndSignal}. The INT32 lanes ride through as longs
+   * (the leg does the CInt conversion; {@code fast} is any-nonzero);
+   * the running fiber (local slot 1) owns the request publication. The
+   * leg's int result ({@code EXIT_REQUEST}) returns directly from the
+   * block: no continuation is emitted (the successor is unreachable by
+   * construction, never returned to). Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitShutdown(OpE op, Cont k, Method m, boolean exit) throws Failure {
+    String want = exit ? Admission.SHUTDOWN_EXIT_LABEL : Admission.SHUTDOWN_SIGNAL_LABEL;
+    String label = op.op().name();
+    if (!want.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 3
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val a0 = argVal(op.args().get(0), m);
+    Val a1 = argVal(op.args().get(1), m);
+    Arg token = op.args().get(2);
+    if (a0.ref() || a1.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(a0, cb);
+    load(a1, cb);
+    cb.invokestatic(
+        CD_RUNTIMEEXITOPS,
+        exit ? "shutdownAndExit" : "shutdownAndSignal",
+        exit ? MT_RUNTIMEEXITOPS_EXIT : MT_RUNTIMEEXITOPS_SIGNAL);
+    cb.ireturn();
   }
 
   /**

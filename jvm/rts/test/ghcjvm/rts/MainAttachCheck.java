@@ -74,6 +74,7 @@ public final class MainAttachCheck {
     attachNullMaps(fdOk);
     rootFirstUsage(fdOk);
     runIoSuccess(fdOk);
+    outcomePrecedence();
     forkExhaust();
     forkProvider();
     if (!FAILURES.isEmpty()) {
@@ -145,11 +146,11 @@ public final class MainAttachCheck {
   private static void rootFirstUsage(boolean fdOk) {
     Info entry = yieldEntry();
     // Warmup outside the measured window.
-    Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker());
+    Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker());
     for (long[] params : new long[][] {{0, 100}, {100, 0}}) {
       long before = fdCount();
       final int[] rc = new int[1];
-      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, params[0], (int) params[1], false, false, programLinker()));
+      String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, params[0], (int) params[1], false, false, programLinker()));
       String tag = "fuel=" + params[0] + " limit=" + params[1];
       check("attach: invalid root (" + tag + ") returns usage", rc[0] == 2, "rc=" + rc[0] + " " + err.trim());
       check("attach: invalid root (" + tag + ") emits no host trace", !err.contains("\tat "), err.trim());
@@ -160,11 +161,69 @@ public final class MainAttachCheck {
     }
   }
 
+  /**
+   * Flush-shutdown outcome precedence: a failed main keeps its own
+   * exit even when the best-effort post-failure flush leaves
+   * diagnostics (cap exhaustion included); only a clean main adopts
+   * flush failure. Pins the mapIoOutcome priority the runIo flush
+   * drive relies on (uncaught 2 before fault 4; diagnostics never
+   * override a primary failure).
+   */
+  private static void outcomePrecedence() {
+    Fiber f = new Fiber(100, 100, false);
+    // Uncaught main + post-failure flush diags stays exit 2 with the
+    // top-handler rendering (never 4, never "startup clean but
+    // cleanup failed").
+    Main.IoOutcome uncaught = new Main.IoOutcome();
+    uncaught.owned = true;
+    uncaught.saved = true;
+    uncaught.uncaught = true;
+    uncaught.payload = RtsExceptions.divZero();
+    uncaught.cleanupDiags.add("post-failure flush step cap exhausted");
+    final int[] rcUncaught = new int[1];
+    String errUncaught =
+        captureErr(() -> rcUncaught[0] = Main.mapIoOutcome("/tmp/x.jar", f, uncaught, false));
+    check("outcome: uncaught + flush diags stays exit 2",
+        rcUncaught[0] == Abi.EXIT_UNCAUGHT, "rc=" + rcUncaught[0]);
+    check("outcome: uncaught + flush diags keeps top rendering",
+        errUncaught.contains("divide by zero"), errUncaught.trim());
+    check("outcome: uncaught + flush diags not cleanup-failed",
+        !errUncaught.contains("startup clean but cleanup failed"), errUncaught.trim());
+    // Fault main + post-failure flush diags stays exit 4 on the
+    // primary fault (same rule, fault arm).
+    Main.IoOutcome faulted = new Main.IoOutcome();
+    faulted.owned = true;
+    faulted.saved = true;
+    faulted.lastReturned = Abi.FAULT;
+    faulted.state = FiberState.RUNNING;
+    faulted.fault = "boom";
+    faulted.cleanupDiags.add("post-failure flush did not complete clean: status=9");
+    final int[] rcFault = new int[1];
+    String errFault =
+        captureErr(() -> rcFault[0] = Main.mapIoOutcome("/tmp/x.jar", f, faulted, false));
+    check("outcome: fault + flush diags stays exit 4", rcFault[0] == Abi.EXIT_FAULT,
+        "rc=" + rcFault[0]);
+    check("outcome: fault + flush diags keeps primary fault",
+        errFault.contains("ghc-jvm: fault: boom"), errFault.trim());
+    // Guard breach still outranks everything (existing priority the
+    // flush drive preserves by recording post-failure cap exhaustion
+    // as a diagnostic instead of setting the breach).
+    Main.IoOutcome breach = new Main.IoOutcome();
+    breach.owned = true;
+    breach.guardBreach = true;
+    breach.uncaught = true;
+    breach.payload = RtsExceptions.divZero();
+    final int[] rcBreach = new int[1];
+    captureErr(() -> rcBreach[0] = Main.mapIoOutcome("/tmp/x.jar", f, breach, false));
+    check("outcome: guard breach outranks uncaught", rcBreach[0] == Abi.EXIT_FAULT,
+        "rc=" + rcBreach[0]);
+  }
+
   private static void runIoSuccess(boolean fdOk) {
     Info entry = yieldEntry();
     long before = fdCount();
     final int[] rc = new int[1];
-    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker()));
+    String err = captureErr(() -> rc[0] = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker()));
     check("attach: success run returns 0", rc[0] == Abi.EXIT_OK, "rc=" + rc[0] + " " + err.trim());
     if (fdOk) {
       check("attach: success run leaves zero FD delta", fdCount() == before, "delta=" + (fdCount() - before));
@@ -273,7 +332,7 @@ public final class MainAttachCheck {
     // classpath-jar FDs, and initializes the management bean while FDs
     // are still free.
     Info warmEntry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-    Main.runIo("/tmp/x.jar", warmEntry, 100, 100, false, false, programLinker());
+    Main.runIo("/tmp/x.jar", warmEntry, null, 100, 100, false, false, programLinker());
     fdCount();
     try {
       if (mode.equals("exhaust")) {
@@ -297,7 +356,7 @@ public final class MainAttachCheck {
       }
       long before = fdCount();
       Info entry = Info.block(new YieldOnce(), 0, Abi.FUNCTION, "yield-once", 0, 0, 0, 0);
-      int rc = Main.runIo("/tmp/x.jar", entry, 100, 100, false, false, programLinker());
+      int rc = Main.runIo("/tmp/x.jar", entry, null, 100, 100, false, false, programLinker());
       long after = fdCount();
       System.out.println("EXIT=" + rc + " FDDELTA=" + (before < 0 ? "nobase" : (after - before))
           + " EXHAUSTED=" + exhausted + " HOGS=" + hogs.size());

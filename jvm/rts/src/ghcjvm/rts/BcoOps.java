@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * The REAL first BCO dialect entries: partial {@code newBCO#} and {@code
+ * mkApUpd0#} (Goal 0028 slice {@code 0028-bco-dialect}). PARTIAL DIALECT:
+ * exactly the two-op program ({@code PUSH_G 0; ENTER} over one ptr-table
+ * entry, empty literals, arity 0, copied {@code Word64[0]}); no
+ * general-interpreter and no general-BCO claim.
+ *
+ * <p>Status entries ({@link HeapClosureOps} pattern): both methods return
+ * {@link Abi#RETURN} with the payload in {@code f.r[0]} (stale reference
+ * lanes above {@code r[0]} cleared, the result-bank duty behind {@link
+ * Fiber#liveExtentViolation}), or {@link Abi#FAULT} with a naming {@code
+ * REFUSED} diagnostic. Neither enters, forces, nor parks: every shape
+ * outside the two-op dialect refuses explicitly without entering.
+ *
+ * <p>{@link #newBCO} mirrors native {@code stg_newBCOzh} (pinned {@code
+ * rts/PrimOps.cmm:2156-77}): it preserves the original
+ * instr/literal/ptr aliases (no defensive reshape that would break
+ * aliasing) and COPIES the bitmap words into the {@link Bco}. {@link
+ * #mkApUpd0} mirrors native {@code stg_mkApUpd0zh}: it rechecks the live
+ * dialect shapes at entry and wraps the BCO in an EXISTING {@link Thunk}
+ * carrying the EXACT synthetic AP_UPD {@link Info} (built with the existing
+ * {@link Info#blockWithFormal}, 0W/1REF/formal 0 — no {@code Info.java} edit
+ * needed or allowed) over a one-BCO environment. Bounded entry ({@link Ap0})
+ * rechecks the live shapes, sets the selected ptr into {@code r[0]}, and
+ * returns {@link Abi#ENTER}; the EXISTING explicit UPDATE machinery (update
+ * frame, black hole, unwind) handles everything after that and is never
+ * reimplemented here.
+ *
+ * <p>Concurrency note: shape checks read the caller's arrays, which stay
+ * mutable by GHC aliasing semantics, so a concurrent mutation between check
+ * and publish fails loud (at the recheck, the carrier constructor, or entry)
+ * rather than silently. Single-threaded construction is exact.
+ */
+public final class BcoOps {
+  private BcoOps() {}
+
+  /**
+   * Partial {@code newBCO#}: {@code ByteArray# -> ByteArray# -> Array# ->
+   * Int# -> ByteArray# -> State# -> (# State#, BCO #)} over exactly the
+   * two-op program.
+   *
+   * @param f the running fiber; non-null
+   * @param instr the instruction {@code ByteArray#} (aliased, never reshaped)
+   * @param lits the literal {@code ByteArray#} (aliased; must be empty)
+   * @param ptrs the ptr-table {@code Array#} (aliased; must hold one closure)
+   * @param arity the arity (must be 0)
+   * @param bitmap the bitmap {@code ByteArray#} (COPIED per native; must hold
+   *     8 zero bytes)
+   * @return {@link Abi#RETURN} with the {@link Bco} in {@code f.r[0]}, or
+   *     {@link Abi#FAULT} with a naming {@code REFUSED} diagnostic
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static int newBCO(Fiber f, Object instr, Object lits, Object ptrs, long arity, Object bitmap) {
+    if (f == null) {
+      throw new NullPointerException("BcoOps.newBCO fiber");
+    }
+    if (!(instr instanceof ByteArray instrs)) {
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# instrs"
+          + " (partial dialect: the 6 instruction bytes 0b0000003a00)");
+    }
+    if (!(lits instanceof ByteArray literals)) {
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# literals"
+          + " (partial dialect: empty literals)");
+    }
+    if (!(ptrs instanceof HsArray table)) {
+      return f.fault("REFUSED: newBCO# on a non-Array# ptrs"
+          + " (partial dialect: one ptr-table entry)");
+    }
+    if (!(bitmap instanceof ByteArray bitmapArr)) {
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# bitmap"
+          + " (partial dialect: copied Word64[0])");
+    }
+    if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
+      return f.fault("REFUSED: newBCO# with bitmap length " + bitmapArr.length()
+          + " (partial dialect: 8 zero bytes copied to Word64[0])");
+    }
+    long word = 0L;
+    for (int i = 0; i < Bco.DIALECT_BITMAP_BYTES; i++) {
+      word |= ((long) (bitmapArr.readInt8(i) & 0xff)) << (8 * i);
+    }
+    if (word != Bco.DIALECT_BITMAP_WORD) {
+      return f.fault("REFUSED: newBCO# with nonzero bitmap word " + word
+          + " (partial dialect: copied Word64[0] stack slots)");
+    }
+    String shapes = Bco.dialectRefusal(instrs, literals, table, arity, new long[] {word});
+    if (shapes != null) {
+      return f.fault("REFUSED: newBCO# " + shapes);
+    }
+    Bco bco;
+    try {
+      bco = new Bco(instrs, literals, table, arity, new long[] {word});
+    } catch (IllegalArgumentException concurrent) {
+      return f.fault("REFUSED: newBCO# " + concurrent.getMessage());
+    }
+    f.r[0] = bco;
+    clearStaleRefsAbove0(f);
+    return Abi.RETURN;
+  }
+
+  /**
+   * Partial {@code mkApUpd0#}: {@code BCO -> (# a #)}. Rechecks the live
+   * dialect shapes at entry, then wraps the BCO in an EXISTING {@link Thunk}
+   * with the EXACT synthetic AP_UPD {@link Info} over a one-BCO environment.
+   *
+   * @param f the running fiber; non-null
+   * @param bco the {@link Bco} to wrap; must still carry the two-op program
+   * @return {@link Abi#RETURN} with the updatable {@link Thunk} in {@code
+   *     f.r[0]}, or {@link Abi#FAULT} with a naming {@code REFUSED}
+   *     diagnostic
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static int mkApUpd0(Fiber f, Object bco) {
+    if (f == null) {
+      throw new NullPointerException("BcoOps.mkApUpd0 fiber");
+    }
+    if (!(bco instanceof Bco dialect)) {
+      return f.fault("REFUSED: mkApUpd0# on a non-BCO value"
+          + " (partial dialect: wrap exactly a two-op BCO)");
+    }
+    String drift = dialect.recheck();
+    if (drift != null) {
+      return f.fault("REFUSED: mkApUpd0# " + drift);
+    }
+    Thunk ap;
+    try {
+      ap = new Thunk(AP0_INFO, new long[0], new Object[] {dialect});
+    } catch (IllegalArgumentException | IllegalStateException refused) {
+      return f.fault("REFUSED: mkApUpd0# cannot wrap (" + refused.getMessage() + ")");
+    }
+    f.r[0] = ap;
+    clearStaleRefsAbove0(f);
+    return Abi.RETURN;
+  }
+
+  /** The result carries one ref: stale reference lanes above {@code r[0]} are cleared. */
+  private static void clearStaleRefsAbove0(Fiber f) {
+    for (int i = 1; i < f.r.length; i++) {
+      f.r[i] = null;
+    }
+  }
+
+  /**
+   * The EXACT synthetic AP_UPD thunk descriptor: {@link Abi#THUNK} kind, tag
+   * 0 (a block descriptor, never a constructor), 0 word args, 1 reference
+   * arg (the BCO env on entry), formal arity 0, no frame slots — built with
+   * the EXISTING {@link Info#blockWithFormal} (no {@code Info.java} edit).
+   * Identity-compared by checks; update, black-hole, and unwind behavior all
+   * come from the EXISTING {@link Thunk} machinery keyed off this Info.
+   */
+  private static final Info AP0_INFO = Info.blockWithFormal(
+      Ap0.CODE, 0, Abi.THUNK, "stg_AP_info:bco-ap0(partial-dialect)", 0, 1, 0, 0, 0);
+
+  /** The synthetic AP_UPD descriptor (identity-compared; see {@link #AP0_INFO}). */
+  public static Info ap0Info() {
+    return AP0_INFO;
+  }
+
+  /**
+   * Bounded entry for the AP_UPD thunk (PARTIAL DIALECT: no general
+   * interpreter). The existing {@link Thunk#enter} claims the thunk, pushes
+   * the UPDATE frame, and installs the one-BCO env in {@code r[0]} before
+   * this block runs; this block rechecks the live shapes, sets the selected
+   * ptr ({@code PUSH_G 0}) into {@code r[0]}, and returns {@link Abi#ENTER}
+   * (native {@code bci_ENTER}). A drifted table refuses with a naming FAULT;
+   * a non-closure value left in the table by post-hoc mutation reaches the
+   * dispatcher's existing {@code ENTER} refusal.
+   */
+  static final class Ap0 extends Code {
+    private Ap0() {}
+
+    private static final Ap0 CODE = new Ap0();
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object env = f.r[0];
+      if (!(env instanceof Bco dialect)) {
+        return f.fault("bco AP_UPD entry without a BCO env (partial dialect: one-BCO env)");
+      }
+      String drift = dialect.recheck();
+      if (drift != null) {
+        return f.fault("bco AP_UPD entry refused: " + drift);
+      }
+      f.r[0] = dialect.ptrs().read(0);
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return AP0_INFO;
+    }
+  }
+}

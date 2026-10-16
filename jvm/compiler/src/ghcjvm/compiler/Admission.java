@@ -323,6 +323,68 @@ public final class Admission {
   static final String FD_DUP2_LABEL = "dup2";
 
   /**
+   * HELLO-FFI signal row: exact label for pinned {@code stg_sig_install}
+   * (TopHandler installHandler, unsafe ccall static). Lowers to the
+   * synchronous {@code PosixSignalOps.install} leg (NULL-mask path only:
+   * the mask arg must be the null-addr literal). Only the exact {@code
+   * (INT32, INT32, ADDR-null, VOID) -> [INT32]} shape admits; -3 maps
+   * directly (no errno-cell consult); every other conv/safety/target/
+   * label/arity/rep stays refused.
+   */
+  static final String SIG_INSTALL_LABEL = "stg_sig_install";
+
+  /**
+   * HELLO-FFI overflow row: exact label for pinned {@code
+   * reportStackOverflow} ({@code rts/RtsUtils.c:191}, unsafe ccall
+   * static). Lowers to the synchronous {@code
+   * StackOverflowReportOps.reportOverflow} leg (stderr size line, no
+   * exit: the Haskell caller exits 2). Only the exact {@code
+   * (UNLIFTED-ThreadId, VOID) -> []} shape admits; every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String REPORT_STACK_OVERFLOW_LABEL = "reportStackOverflow";
+
+  /**
+   * HELLO-FFI belch row: exact label for pinned {@code errorBelch2}
+   * ({@code PrelIOUtils.c:12}, unsafe ccall static). Lowers to the
+   * synchronous {@code ErrorBelchOps.errorBelch2} leg (stderr message
+   * line, no exit). Only the exact {@code (ADDR, ADDR, VOID) -> []}
+   * shape admits; every other conv/safety/target/label/arity/rep stays
+   * refused.
+   */
+  static final String ERROR_BELCH_LABEL = "errorBelch2";
+
+  /**
+   * HELLO-FFI heap row: exact label for pinned {@code reportHeapOverflow}
+   * ({@code rts/RtsUtils.c:204}, unsafe ccall static). Lowers to the
+   * synchronous {@code HeapOverflowReportOps.reportOverflow} leg (stderr
+   * report, no exit: the Haskell caller exits 251). Only the exact
+   * {@code (VOID) -> []} shape admits; every other conv/safety/target/
+   * label/arity/rep stays refused.
+   */
+  static final String REPORT_HEAP_OVERFLOW_LABEL = "reportHeapOverflow";
+
+  /**
+   * HELLO-FFI exit row: exact label for pinned {@code
+   * shutdownHaskellAndExit} ({@code rts/RtsStartup.c:845}, safe ccall
+   * static). Lowers to {@code RuntimeExitOps.shutdownAndExit} (publishes
+   * the non-catchable request, returns {@code EXIT_REQUEST}). Only the
+   * exact {@code (INT32, INT32, VOID) -> []} shape admits; every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String SHUTDOWN_EXIT_LABEL = "shutdownHaskellAndExit";
+
+  /**
+   * HELLO-FFI signal row: exact label for pinned {@code
+   * shutdownHaskellAndSignal} ({@code rts/RtsStartup.c:857}, safe ccall
+   * static). Lowers to {@code RuntimeExitOps.shutdownAndSignal} (same
+   * control with signal terminal kind). Only the exact {@code (INT32,
+   * INT32, VOID) -> []} shape admits; every other conv/safety/target/
+   * label/arity/rep stays refused.
+   */
+  static final String SHUTDOWN_SIGNAL_LABEL = "shutdownHaskellAndSignal";
+
+  /**
    * HELLO-FFI stable row: exact label for pinned {@code
    * hs_free_stable_ptr} (Internal/Stable.hs:81, unsafe ccall static).
    * Lowers to the synchronous {@code StablePtrOps.free} leg (no
@@ -1082,7 +1144,8 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op)) {
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op)
+          || shutdownExit(op) || shutdownSignal(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -2123,6 +2186,36 @@ public final class Admission {
     }
 
     /**
+     * HELLO-FFI signal row: exact {@code foreign ccall unsafe static}
+     * function {@code stg_sig_install(int32, int32, addr, void#) ->
+     * int32} with a null-addr mask literal (the NULL-mask path). Any
+     * other label, conv, safety, target, function flag, arity, rep,
+     * or non-null mask stays refused.
+     */
+    boolean sigInstall(OpE op) {
+      Op o = op.op();
+      if (!SIG_INSTALL_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      if (!(op.args().get(2) instanceof LitArg la) || !"null-addr".equals(la.lit().kind())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * HELLO-FFI fd row: exact {@code foreign ccall unsafe
      * static} function {@code unlockFile(word64, void#) ->
      * int32}. Any other label, conv, safety, target, function
@@ -2320,6 +2413,135 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI overflow row: exact {@code foreign ccall unsafe
+     * static} function {@code reportStackOverflow(threadid, void#) ->
+     * []} (TopHandler StackOverflow branch, {@code
+     * GHC.Internal.Conc.Sync:929}). The unlifted argument is the
+     * {@code ThreadId#} (shape-gated to a {@code ThreadId} carrier at
+     * runtime by the leg); the empty result list is the observed
+     * report-only shape. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean reportStackOverflow(OpE op) {
+      Op o = op.op();
+      if (!REPORT_STACK_OVERFLOW_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI belch row: exact {@code foreign ccall unsafe static}
+     * function {@code errorBelch2(fmt, msg, void#) -> []} (TopHandler
+     * disaster/uncatch paths). Both string args are {@code ADDR} (CString
+     * carriers, domain-gated at runtime by the leg); the empty result
+     * list is the observed report-only shape. Any other label, conv,
+     * safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean errorBelch(OpE op) {
+      Op o = op.op();
+      if (!ERROR_BELCH_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI heap row: exact {@code foreign ccall unsafe static}
+     * function {@code reportHeapOverflow(void#) -> []} (TopHandler
+     * HeapOverflow branch, {@code GHC.Internal.Conc.Sync:941}). The
+     * empty result list is the observed report-only shape. Any other
+     * label, conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean reportHeapOverflow(OpE op) {
+      Op o = op.op();
+      if (!REPORT_HEAP_OVERFLOW_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI exit row: exact {@code foreign ccall safe static}
+     * function {@code shutdownHaskellAndExit(code, fast, void#) -> []}
+     * (TopHandler exitHelper). Both value args are {@code INT32}; the
+     * empty result list is the observed terminal shape. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays refused.
+     */
+    boolean shutdownExit(OpE op) {
+      Op o = op.op();
+      if (!SHUTDOWN_EXIT_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * HELLO-FFI signal row: exact {@code foreign ccall safe static}
+     * function {@code shutdownHaskellAndSignal(sig, fast, void#) -> []}
+     * (TopHandler exitHelper). Same shape gate as {@link #shutdownExit};
+     * the signal terminal kind is selected by the label.
+     */
+    boolean shutdownSignal(OpE op) {
+      Op o = op.op();
+      if (!SHUTDOWN_SIGNAL_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 3
+          || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(2));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

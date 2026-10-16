@@ -48,6 +48,15 @@ package ghcjvm.rts;
  * only), because the guest-code loader validates class names, not members,
  * and a public selector would be reachable from guest bytecode and would
  * defeat pure-profile refusal.
+ *
+ * <p>Signal selection is an EXPLICIT second pair ({@link #selectSignalNative},
+ * {@link #isSignalSelected}), not a fifth/sixth lane of {@link #selectNative}:
+ * {@link PosixSignalOps} selection needs {@code -Dghcjvm.posi.lib=<absolute
+ * libposixsignal path>} (the just-built C library), a prerequisite the four
+ * libc/libm lanes do not share; folding it in would break the four-lane
+ * fail-fast contract. Startup calls both pairs; nothing is lazy. The drain
+ * ({@link SignalIngressDrain}) is selected here but runs only on the pinned
+ * owner thread/capability at safe points — selection never starts polling.
  */
 public final class NativeBootstrap {
   private NativeBootstrap() {}
@@ -98,5 +107,39 @@ public final class NativeBootstrap {
         && PosixTermOps.isNativeProfile()
         && IconvOps.isNativeProfile()
         && NativeMath.isNativeProfile();
+  }
+
+  /**
+   * One-way, idempotent signal-profile selection in the fixed order
+   * PosixSignalOps, SignalIngressDrain. The first failure throws {@code
+   * IllegalStateException} naming the failed selector with the cause chained;
+   * earlier selections stay selected (one-way, NOT all-or-nothing).
+   * Requires {@code -Dghcjvm.posi.lib} for the disposition lane; without it
+   * the PosixSignalOps selector refuses loudly. Package-private: startup
+   * wiring and same-package checks only.
+   */
+  static void selectSignalNative() {
+    try {
+      PosixSignalOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectSignalNative failed at PosixSignalOps: " + e, e);
+    }
+    try {
+      SignalIngressDrain.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectSignalNative failed at SignalIngressDrain: " + e, e);
+    }
+  }
+
+  /**
+   * True once both signal lanes report their native profile. This is the
+   * observation the production runMainIO path guards install on: it observes,
+   * never binds. Package-private: startup wiring and same-package checks
+   * only.
+   */
+  static boolean isSignalSelected() {
+    return PosixSignalOps.isNativeProfile() && SignalIngressDrain.isNativeProfile();
   }
 }

@@ -27,6 +27,13 @@ public final class Abi {
   public static final int TRACE = 7;
   public static final int DONE = 8;
   public static final int FAULT = 9;
+  /**
+   * Non-catchable terminal outcome: a block requested process exit (or
+   * signal death) via {@link RuntimeExitControl}. Passed directly by
+   * the dispatcher and {@code runOne} to the driver; never delivered to
+   * Haskell catch/finally, never rewritten to DONE/FAULT/RAISE.
+   */
+  public static final int EXIT_REQUEST = 10;
 
   // Info kinds. THUNK/PAP/BLACKHOLE/INDIRECTION are Goal 0006.
   public static final int FUNCTION = 1;

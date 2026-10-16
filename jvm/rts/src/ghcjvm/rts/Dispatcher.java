@@ -22,7 +22,8 @@ public final class Dispatcher {
   private Dispatcher() {}
 
   /**
-   * Run until the fiber is done or faults. Returns DONE or FAULT. Binds the
+   * Run until the fiber is done, faults, or requests exit. Returns DONE,
+   * FAULT, or EXIT_REQUEST (passed directly, never rewritten). Binds the
    * fiber as the carrier's running Haskell thread for the device errno cell
    * (ADR 0015 version 3) and restores the previous binding on return; the
    * bind touches no Fiber field, so the WE-1 park window is unaffected.
@@ -128,6 +129,9 @@ public final class Dispatcher {
         }
         case Abi.FAULT -> {
           return Abi.FAULT;
+        }
+        case Abi.EXIT_REQUEST -> {
+          return Abi.EXIT_REQUEST;
         }
         case Abi.RAISE -> {
           if (f.deliveringAsync) {

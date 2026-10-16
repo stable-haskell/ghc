@@ -37,6 +37,15 @@ public final class Fiber implements Stack {
 
   private long[] ws = new long[Abi.INITIAL_STACK];
   private Object[] rs = new Object[Abi.INITIAL_STACK];
+
+  /**
+   * Allocated stack slots across the attached chain (words + refs).
+   * Maintained at the existing bank mutations only: reserve grow adds
+   * new-minus-old, spill adds the combined new banks, restore subtracts
+   * the departing banks. Failed reserves mutate nothing and leave this
+   * unchanged. Volatile for remote-coherent publication.
+   */
+  private volatile long allocatedStackSlots = 2L * Abi.INITIAL_STACK;
   private int wsp;
   private int rsp;
   /**
@@ -257,6 +266,20 @@ public final class Fiber implements Stack {
     this.checking = checking;
   }
 
+  /**
+   * TARGET-DEFINED guest capacity mapping for the overflow report leg:
+   * 8 bytes per word/ref slot across the attached segment chain ({@code
+   * allocatedStackSlots * 8}), mirroring native all-chunks allocated
+   * accounting ({@code rts/Threads.c:89,113,645-648,783-784}) read from
+   * the PASSED target thread. Excludes registers, JVM object headers,
+   * and detached snapshots; no claim of native chunk geometry. The
+   * volatile scalar gives remote-coherent completed publication, not a
+   * stopped-target snapshot. Package-visible: reporting only.
+   */
+  long allocatedStackBytes() {
+    return allocatedStackSlots * 8L;
+  }
+
   /** Goal 0007 freeze AC3 negative control: grow past the logical limit. */
   void disableLimitForTest() {
     limitDisabledForTest = true;
@@ -288,12 +311,28 @@ public final class Fiber implements Stack {
    * Make room for {@code words} word slots and {@code refs} reference slots.
    * Spills into a new segment when the current one is full. Returns false and
    * raises {@link HsException#STACK_OVERFLOW} when the logical limit would be
-   * passed. A block that gets false should return {@link Abi#RAISE} when
-   * {@link #raised} is non-null, otherwise {@link Abi#FAULT}.
+   * passed, counting a prospective spill's link pair. A block that gets false
+   * should return {@link Abi#RAISE} when {@link #raised} is non-null,
+   * otherwise {@link Abi#FAULT}.
    */
   public boolean reserve(int words, int refs) {
+    int needW = wsp + words;
+    int needR = rsp + refs;
+    int seg = Abi.INITIAL_STACK;
+    // Spill when this segment cannot hold the request within INITIAL_STACK, and
+    // a fresh segment (plus the underflow frame) can. Otherwise grow.
+    boolean spill =
+        (needW > seg || needR > seg)
+            && words <= seg
+            && refs + 2 <= seg
+            && (wsp > 0 || rsp > 0)
+            && ws.length <= seg
+            && rs.length <= seg;
     int totalW = committedW + wsp + words;
-    int totalR = committedR + rsp + refs;
+    // A spill installs a SavedSegment plus Underflow Info pair, both counted
+    // by stackDepthRefs. Charge the pair before mutating so a capped fiber
+    // refuses instead of landing past its logical limit.
+    int totalR = committedR + rsp + refs + (spill ? 2 : 0);
     if (!limitDisabledForTest && (totalW > stackLimit || totalR > stackLimit)) {
       fault =
           "stack limit exceeded: "
@@ -306,20 +345,10 @@ public final class Fiber implements Stack {
       raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
       return false;
     }
-    int needW = wsp + words;
-    int needR = rsp + refs;
-    int seg = Abi.INITIAL_STACK;
     if (needW <= ws.length && needR <= rs.length) {
       return true;
     }
-    // Spill when this segment cannot hold the request within INITIAL_STACK, and
-    // a fresh segment (plus the underflow frame) can. Otherwise grow.
-    if ((needW > seg || needR > seg)
-        && words <= seg
-        && refs + 2 <= seg
-        && (wsp > 0 || rsp > 0)
-        && ws.length <= seg
-        && rs.length <= seg) {
+    if (spill) {
       spillSegment();
       needW = wsp + words;
       needR = rsp + refs;
@@ -328,10 +357,14 @@ public final class Fiber implements Stack {
       }
     }
     if (needW > ws.length) {
-      ws = Arrays.copyOf(ws, grow(ws.length, needW));
+      int grown = grow(ws.length, needW);
+      allocatedStackSlots += (long) grown - (long) ws.length;
+      ws = Arrays.copyOf(ws, grown);
     }
     if (needR > rs.length) {
-      rs = Arrays.copyOf(rs, grow(rs.length, needR));
+      int grown = grow(rs.length, needR);
+      allocatedStackSlots += (long) grown - (long) rs.length;
+      rs = Arrays.copyOf(rs, grown);
     }
     return true;
   }
@@ -342,6 +375,8 @@ public final class Fiber implements Stack {
     committedR += rsp;
     ws = new long[Abi.INITIAL_STACK];
     rs = new Object[Abi.INITIAL_STACK];
+    // The old banks stay live in the saved segment; the new banks add.
+    allocatedStackSlots += 2L * Abi.INITIAL_STACK;
     wsp = 0;
     rsp = 0;
     rhw = 0;
@@ -355,8 +390,12 @@ public final class Fiber implements Stack {
   void restoreSegment(SavedSegment prev) {
     committedW -= prev.wsp;
     committedR -= prev.rsp;
+    long departing = (long) ws.length + (long) rs.length;
     ws = prev.ws;
     rs = prev.rs;
+    // The departing current banks detach; the restored banks were counted
+    // when installed.
+    allocatedStackSlots -= departing;
     wsp = prev.wsp;
     rsp = prev.rsp;
     rhw = prev.rhw;
@@ -758,10 +797,81 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * The opaque receiver whose declared result geometry governs the checking
+   * live extent at a safe point. Transparent {@link MaskFrame}s resolve to
+   * the frame below them (recursively, through underflow links into saved
+   * segments), so validation uses the exact in-flight result geometry and
+   * still rejects stale registers above it. A mask with no opaque frame
+   * below falls back to its own (strict, empty) extent: fail closed.
+   * Canonical {@link UnderflowFrame} entries resolve the same way, through
+   * saved segments and any transparent masks there (nested alternations in
+   * either direction), so an Underflow-&gt;Mask link uses the opaque frame
+   * below the mask, never the mask's empty extent.
+   *
+   * <p>Only the checking path uses this rule. {@link #resumeSnap} keeps the
+   * canonical receiver ({@link #effectiveReceiverInfo}), which already
+   * copies the whole register bank (pre-existing baseline).
+   */
+  private Info liveExtentReceiver(Info entry) {
+    if (entry != MaskFrame.frame() && entry != UnderflowFrame.frame()) {
+      return entry;
+    }
+    Object[] refs = rs;
+    int pos = rsp;
+    Info cur = entry;
+    IdentityHashMap<SavedSegment, Boolean> seen = null;
+    while (true) {
+      while (cur == MaskFrame.frame()) {
+        if (refs == null || pos <= 0 || pos > refs.length || refs[pos - 1] != cur) {
+          return entry;
+        }
+        pos -= 1 + cur.refSlots;
+        if (pos <= 0 || pos > refs.length) {
+          return entry;
+        }
+        Object below = refs[pos - 1];
+        if (!(below instanceof Info next) || next.code == null) {
+          return entry;
+        }
+        cur = next;
+      }
+      if (cur != UnderflowFrame.frame()) {
+        return cur;
+      }
+      // Mirror the canonical segment-transfer rule at this virtual link.
+      if (refs == null || pos != 2 || refs.length < 2 || refs[1] != cur
+          || !(refs[0] instanceof SavedSegment saved)) {
+        throw new IllegalStateException("underflow receiver: malformed segment link");
+      }
+      if (seen == null) {
+        seen = new IdentityHashMap<>();
+      }
+      if (seen.put(saved, Boolean.TRUE) != null) {
+        throw new IllegalStateException("underflow receiver: cyclic segment chain");
+      }
+      if (saved.rs == null || saved.ws == null || saved.rsp <= 0
+          || saved.rsp > saved.rs.length || saved.wsp < 0 || saved.wsp > saved.ws.length
+          || saved.rhw < saved.rsp || saved.rhw > saved.rs.length
+          || !(saved.rs[saved.rsp - 1] instanceof Info receiver)
+          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > r.length
+          || receiver.wordArgs < 0 || receiver.wordArgs > w.length
+          || receiver.refSlots < 0 || receiver.refSlots >= saved.rsp
+          || receiver.wordSlots < 0 || receiver.wordSlots > saved.wsp) {
+        throw new IllegalStateException("underflow receiver: malformed saved top");
+      }
+      cur = receiver;
+      refs = saved.rs;
+      pos = saved.rsp;
+    }
+  }
+
+  /**
    * The live-extent rule at a safe point, for the Info about to run: no
    * reference register at or above its reference arguments, and no reference
    * slot above the stack pointer, holds a value. Returns null when it holds.
-   * Canonical UNDERFLOW uses the eventual receiver's exact reference extent.
+   * Transparent masks resolve to the opaque frame below and canonical
+   * UNDERFLOW to the eventual receiver, so both use the exact reference
+   * extent of the in-flight result.
    *
    * <p>The stack scan stops at {@code rhw}, above which every slot is null, and
    * a passing check lowers {@code rhw} to the stack pointer. A check so costs
@@ -770,7 +880,7 @@ public final class Fiber implements Stack {
    * (Goal 0005, finding F7).
    */
   String liveExtentViolation(Info i) {
-    Info receiver = effectiveReceiverInfo(i);
+    Info receiver = liveExtentReceiver(i);
     for (int k = receiver.refArgs; k < r.length; k++) {
       if (r[k] != null) {
         return "reference register " + k + " is stale before " + i.name;

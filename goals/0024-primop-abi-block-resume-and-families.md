@@ -4887,3 +4887,270 @@ no qual claims until real run). AWAITING: freeexpr AFTER
 (fixed 1g, needs FP release + exact jar), intdivsel differential
 (behind FP). SELF: BOUND ownership guard + negatives (fixing
 test typos); Hello classifier done.
+ROSTER4 2026-10-16T00:36Z (4 live + SELF = 5 TOTAL, one headroom;
+heavy HELD by measurement; no push). HEAD 0f81ceb0 (batch4, 49 files)
+after d2363cd8 closure fix (PromptTag/Frame + AnnotateStackFamily;
+operator frontend_reuse staging preserved). LIVE IMPL:
+queue6-casqual 01a14215 (W5 lineage; CAS family/RTS/litmus battery
+repro + ghc fixtures + staged heavy sweep; Addr/AtomicStorage/
+Primops/Codegen integrator-owned, overlay baseline sent); fp-regress
+01a14217 (NEW 30-slice partition check + durable runner + staged
+exports; 601 O1 carried, no rerun; overlay baseline sent);
+compact-acct 01a1421f (NEW CompactBlockAccounting helper/check +
+fixture from pinned CNF/BlockAlloc/Block; no existing-file edits).
+LIVE MEASUREMENT (not impl writer): freeexpr-AB 01a14221 (heavy;
+matched control-vs-adapted fixed-1g A/B on take2-verified seed:
+HEAD + pack Primops/names + 8 families, 0-refusal preflight;
+take1 CONFOUNDED by 84 pack refusals, take2 preflight FAIL by
+8 missing families, both evidence intaken, no claim). TERMINAL
+INTAKEN: fpexec (35 files; 8064 accounting verified, exec per
+lease run), strucths (lane check 121x2 + msg fix), s1vtprobe
+(29+13), heapclosurefix (104+26; fixture uncompiled, native
+coordinator-leased). TERMINAL NO-WRITE: int-fullcov (dense/edge
+carried, 9 ghc fixtures green, native staged), struct-unpack
+(Entry import fix intaken, 3698 carried). SELF (source-only):
+bound main-task startup (startBoundRoot + installMainTask guards,
+18 cases green; attach/MainAttach/Bound331/SafeIo136 clean;
+affinity/flush/runMainIO still partial); 339-name inventory
+gap closed (control0/newPromptTag/prompt rows added, check
+PASS 1470, regen byte-identical) but COMMIT WAITS queue6
+return (CAS family loans frozen). QUEUED (heavy order):
+heapclosure compile, CAS/INT/STRUCT native captures, slice
+jstg exports. Superseded terminal: 0028-w5narrow-haskell
+(BLOCKED-oracle delivery), 0028-w5addrptr, 0028-fpexec,
+0028-intdivsel/dense, 0028-strucths, 0028-s1vtprobe,
+0028-freeexpr-after/take2, 0028-int-fullcov,
+0028-struct-unpack.
+ROSTER5 2026-10-16T00:48Z (3 live + SELF = 4 TOTAL, two headroom;
+heavy HELD by measurement; no push). HEAD 19936059: batch5 b9ded463
+(FP partition 6/6 + runner + doc, Compact helper/check/fixtures),
+inventory 17847729 (1470 names + gate closure: Primops/families/
+names/specs/generated/PIN/generator + AtomicStorage/NativeSegment/
+NarrowOps/SubwordOps; Addr.java gate wrap + AddrPointerAtomicOps
+rework + campaign tests + spec_gen/S2B golden deliberately follow-up),
+closure 19936059 (LaneCheck + 2 catalogs; scratch-HEAD verified 4
+modules + check PASS + CAS56). Operator frontend_reuse staging intact
+(2 files). LIVE IMPL: fp-runnerfix 01a14226 (SAME FP author; empty/
+descending selection refusal, 1g/600s cap clamp + pinned route,
+FFM flag + stderr; probes only, no rerun); queue4-offaddr 01a1422d
+(W3 lineage; byte/lane acceptance: registration confirm, fno-code,
+model cross-check, REAL repairs only, native capture staged; no
+duplicate emitters). LIVE MEASUREMENT: freeexpr-AB 01a14221 (heavy;
+matched A/B). TERMINAL: queue6-casqual GREEN no-repair (loans
+released, battery exact-match, fixtures typecheck); fp-regress
+(intaken, correction dispatched); compact-acct (intaken, constants
+verified). SELF (source-only): bound-startup 18 green, still
+partial (affinity/flush/runMainIO owed). NEXT SELF: s2b_golden
+233 live_only reclassify (keep check_compiles) + 56 link.json
+ABI0.4->0.3 substitution proof before accepting replacements
+(bindings adf4aeeb/8678b8e2/bbc29641); mkApUpd0# NOT dispatched
+(no BCO carrier, per prep). QUEUED (heavy order): heapclosure
+compile, CAS/INT/STRUCT/OffAddr native captures, slice jstg
+exports. Superseded terminal add: 0028-queue6-casqual,
+0028-fp-regress, 0028-compact-acct.
+ROSTER6 2026-10-16T00:53Z (2 live + SELF = 3 TOTAL, three headroom;
+heavy HELD by measurement; no push). HEAD ab06ef62 (runnerfix 2-file
+commit; operator staging intact after one more caught sweep). LIVE:
+freeexpr-AB 01a14221 (heavy; matched A/B), queue4-offaddr 01a1422d
+(byte/lane acceptance). TERMINAL INTAKEN: fp-runnerfix (26/26, exit-2
+refusals + cap clamps verified). HELLO EMPIRICAL: H1 Main.main1 runs
+end-to-end on this tree (frontend rc0, compile rc0, link rc0, run rc0,
+stdout exact Hello JVM!; FFM warnings only, as in suite) WITH bound
+main-task startup live -- jstg2 validation skipped locally (nix
+unreachable from sandbox; suite still qualifies under nix). H3 REAL
+GAP: main2 refused (runMainIO1 from ghc-internal not in program);
+full-closure/multi-unit linking is the concrete dependency (Goal
+0025 territory), not a Main/Scheduler defect. AFFINITY DECIDED-
+DEFERRED: strict takeNext eligibility deadlocks the 1-cap bootstrap
+(unbound flush/children starve on the sole bound carrier); one-way
+protection is dead code with one driver; needs helper carriers/cap
+migration first -- documented, not dropped. SELF (source-only):
+bound-startup 18 green; commit needs hunk separation (mine: Scheduler
+mainTask+install+javadoc, Main startBoundRoot+callsite; rest
+pre-session). NEXT SELF: s2b 233 reclassify + 56-hash proof ON HOLD
+per Root probe (0/56 proven, capture manifests later); Hello H3
+blocked as above. QUEUED (heavy order): heapclosure compile,
+CAS/INT/STRUCT/OffAddr captures, slice exports. Superseded terminal
+add: 0028-fp-runnerfix.
+ROSTER7 2026-10-16T01:01Z (4 live + SELF = 5 TOTAL, one headroom;
+heavy HELD by heapclosure-compile; no push). HEAD 88f00dcf (batch-6
+repaired: 9 files, corrected AB text -- FreeExpr did NOT eliminate
+OOM, no speedup, freeInto involvement NOT disproven, BEFORE JFR
+stands; operator staging intact). CORRECTIONS TO ROSTER6: (1) H3
+diagnosis was wrong -- single-doc omission, not a gap; full 205
+retained inputs exist and link rc0. (2) Affinity deferred was wrong
+-- helper handoff is owed implementation (BoundTaskHelper/Park/
+Eligibility reuse), not deferred. PRODUCTION 205 STATUS: compile
+rc0 (197 per-binding refusals incl 2 expected primcalls, ZERO
+Stack.Decode refusals -- lowering committed); link rc0; RAW
+Main.main run rc0 native-profile exact 10B (pure correctly refuses
+libc). TRUE production entry Main.main4 (runMainIO1 bridge) link/
+run PENDING heapclosure heavy release (serialization; my 205
+compile overlapped its window -- noted, not repeated). LIVE:
+s2b-harness 01a14234 (test-only, independent); heapclosure-compile
+01a14237 (heavy; native+JVM capture, no qual claim); campaign-qual
+01a1423a (27 checks + bridges verdict sweep, test-only repairs);
+decode-qual 01a1423a (NEW decode fixtures + exec check). TERMINAL
+INTAKEN: freeexpr-AB (control TIMEOUT@600 vs adapted OOM@257,
+0 refusals, arms verified; evidence 52), queue4-offaddr (byte
+model 240/240, corpus committed). SELF: bound-startup source-only
+(hunk separation owed); S2B 56-hash ON HOLD per probe. QUEUED
+(heavy order): main4 link/run (mine, after release), slice
+exports, offaddr sweep, CAS/INT/STRUCT captures. Superseded
+terminal add: 0028-freeexpr-AB, 0028-queue4-offaddr.
+AFFINITY-DESIGN 2026-10-16T01:05Z (frozen skeleton, implement next):
+trigger in Main.waitForeignRoot (bound fiber BLOCKED on live BOUND
+lane + task IDLE -> offer + spawn one daemon platform helper; never
+in Fiber.park -- nested parks must not throw); helper runs Session
+acquire/bind, steps HELPER-site takeNext (new site param; owner keeps
+legacy path when IDLE) charging shared Budget (Main adopts Budget for
+SR1, behavior-neutral swap first), stops on slot settle/budget/terminal,
+finally-ACK; owner continues drain, applies wake on completion, joins
+helper (timeout), consumes terminalCause + RELEASED. Open: helper stop
+vs multiple outstanding parks (generation scope rule); owner/helper
+capability-ownership split (no bind fight); flush routing (owner-direct
+when IDLE vs bound second root); bound-fiber skip-ahead on IDLE owner
+(order-pin risk in MainAttach). ADR owed at implementation (JMM).
+ROSTER8 2026-10-16T01:25Z (3 live + SELF = 4 TOTAL, two headroom;
+heavy FREE). LIVE: 0028-compactregion 01a1424e-1bc8 (NEW
+CompactRegion/Ops/Family/checks/compact-region fixture; empty-region
+slice only, 8 other compact ops refused); 0028-campaignfix
+01a1424e-30e8 (SOLE Main.java loan, seed e9ad9029; waitForeignRoot:493
+cancelled/settled-edge scan fix; W1SchedAccept --pump failing-first;
+SELF Main.java FROZEN until return); 0028-primfloat-native
+01a1424e-46f2 (retained 3 owned paths; prep + INT64_MIN pinned-source
+analysis; native capture QUEUED, no execution until heavy grant).
+TERMINAL INTAKEN/PENDING: queue5-controlcov (10 NEW files, 0 existing;
+intake next), campaign-qual (19 pass + --pump regression -> fix task),
+primfloat-encode (source-only -> native task). SELF: SigInstall row
+(Admission/Codegen/NativeBootstrap ONLY during Main.java loan) then
+production Main.main4 link/run under heavy; Main.java untouched until
+campaignfix returns. QUEUED (heavy order): main4 (mine, next),
+primfloat native, slice exports, CAS/INT/STRUCT captures. Stale text
+corrected: full205 closure EXISTS (Main+204 docs, jar 5340617B, raw
+10B run); Stack.Decode lowering FIXED (Codegen:216/1028/3835/3842);
+affinity helper-handoff OWED (design frozen above), not deferred.
+Superseded terminal add: 0028-queue5-controlcov, 0028-campaign-qual,
+0028-primfloat-encode, 0028-heapclosure-compile, 0028-s2b-harness,
+0028-decode-qual.
+ROSTER9 2026-10-16T02:10Z (SELF ALONE live, 5 headroom; heavy MINE).
+TERMINAL INTAKEN THIS WINDOW (all new agents via file-copy lineage):
+0028-canceldrive-probe (Main-only fix: awaitForeignRoot release-guard
+drain+re-step SR1-charged + hasPostedWake inbox-gated exclusion; --pump
+7/7, --canceldrive 2/2; Main.java loan RETURNED, freeze lifted);
+0028-compact-policyfix (u64 add/round/clamp normalize before helper,
+zero-block sub-case refused [-4199,-104]/[-4119,-24]; Check 84,
+FamilyCheck 45; native edge capture queued); 0028-heapclosure-
+haskellcheck (2 NEW files; STAGED loud refusal, needs Entry JSTG
+export window); 0028-primfloat-capture (86 lanes, sha c0b4e72a, MIN
+rows ALL POSITIVE, wrap CONFIRMED) + 0028-primfloat-correction
+(cAbs convert/scale/sign fix + cited comments; Check 80088);
+0028-signalinstall (facade 21/21) + 0028-signalinstall-native
+(selftest 26/26, native run queued). SELF: SigInstall row COMPLETE
+(Admission exact + Codegen facade route (JJL)J AR-7-clean + Loader
+facade-only + NativeBootstrap explicit signal pair + FFI 312/312 +
+Bootstrap 23/23); HeapClosure registration wired (EmitCheck
+registered 28). COUNTS: committed 1470/1491 inventory SEPARATE from
+uncommitted: closureSize# registered (Primops+Codegen+Loader),
+compact 3 ops UNREGISTERED (family/checks only,8 refused),
+PrimFloat/Compact/Signal foreign helpers source-only. QUALIFIED
+SUBSETS: signal pure-shape refusal (not native delivery),
+PrimFloat oracle bytes (not JVM acceptance: 4 adapter rows OWED),
+compact arithmetic (not native/graph). NEXT (heavy mine): build
+libposixsignal per RO Clang recipe + PosixSignalNativeCheck, then
+production Main.main4 native-profile link/run. Main startup
+signal-selection call + affinity helper-handoff still owed post-loan.
+Superseded terminal add: all 0028-canceldrive-probe, -compact-
+policyfix, -heapclosure-haskellcheck, -primfloat-capture,
+-primfloat-correction, -signalinstall, -signalinstall-native,
+-compactregion, -campaignfix, -primfloat-native.
+ROSTER10 2026-10-16T02:09Z (6 TOTAL live: SELF + 5 children; heavy MINE).
+IMPLEMENTATION writers (5 incl SELF): SELF (shared Admission/Codegen/
+Loader/Main/Scheduler/Abi/Fiber + FFI rows + exit control + 205);
+0028-stackoverflow-report 01a1426b (StackOverflowReportOps+Check+
+stackreport/ fixtures; mapping corrected to target-allocated +
+scheduler prog prefix; next: delivery); 0028-errorbelch 01a14273
+(ErrorBelchOps.errorBelch2(Fiber,2Addr)+Check+errorbelch/; %s-only +
+NativeOpLease + prefix; next: delivery); 0028-heap-report 01a14274
+(HeapOverflowReportOps.reportOverflow(Fiber)+Check+heapreport/;
+Out-of-memory-double-LF + prefix + two-Xmx probe; next: delivery);
+0028-bco-dialect 01a14276 (Bco/Ops/Family/checks/bco0; PUSH_G0/ENTER
+two-op dialect, AP0 via blockWithFormal; native+JVM legs queued;
+next: delivery, then MY WeakTrace/registration wiring). PREP (1, NOT
+implementation): 0028-simd-sweepprep 01a14271 (turnkey OffAddr sweep
+package, zero execution). QUEUED behind first return: exit-helper
+(RuntimeExitOps on adopted control), compact-graph (B seam), heap-info
+(C seam). SELF DONE since ROSTER9: reportStackOverflow (FFI 325/325)
++ errorBelch2 + reportHeapOverflow rows (Admission/Codegen/Loader/
+fixtures/checks; FFI run in flight); Fiber.allocatedStackSlots
+mapping; Scheduler.programName + Main wiring; libposixsignal built
+(46bbb7c6) + PosixSignalNativeCheck 67/67; Main signal-selection
+call; fresh205 compile rc0 (195 refusals, 0 signal/decode/runMainIO)
++ link DIAGNOSED (topHandler3/reportStackOverflow; 5-refusal set in
+ROOT-HELLO205 doc, jar ac011ba0). COUNTS: committed 1470/1491
+SEPARATE from working: closureSize# registered; compact3 UNREG;
+belch/heap/overflow rows uncommitted; report-Ops/BCO pending.
+NEXT: exit control adoption (Abi.EXIT_REQUEST + RuntimeExitControl +
+Scheduler hook + Dispatcher/runOne + C-finalizer drain + Main
+mapping/Re-entry) -> exit-helper dispatch -> 205 recompile+link.
+Commits anchor on explicit local agent/grok branches when coherent,
+no push. Failing repros preserved: link.log (topHandler3), 195-
+refusal compile.log, native.txt c0b4e72a, capture logs.
+ROSTER11 2026-10-16T02:24Z (5 TOTAL live: SELF + 4 children; heavy
+LOANED to sweep-exec; 1 free slot). IMPLEMENTATION writers (4 incl
+SELF): SELF (shared seams + exit control ADOPTED + report intake +
+205 next); 0028-errorbelch 01a14273 (ErrorBelchOps+Check+errorbelch/,
+live); 0028-bco-dialect 01a14276 (Bco/Ops/Family/checks/bco0, live);
+0028-exit-helper 01a14282 (NEW RuntimeExitOps+Check+exit/ fixtures on
+frozen Scheduler.exitRequest volatile + Request(value,fast,Kind) +
+Abi.EXIT_REQUEST seam; CInt pre-narrow validation, overtake publish,
+SIGNAL stays real kind; dispatched this window, live). QUAL
+EXECUTOR (1, NOT implementation): 0028-sweep-exec 01a1427e (bounded
+OffAddr native/JVM acceptance slice from delivered sweep package;
+holds the single heavy lease; no second 205 until release).
+TERMINAL-INTAKEN since ROSTER10: 0028-stackoverflow-report 01a1426b
+(StackOverflowReportOps target-via-ThreadId.fiber +
+allocatedStackBytes, fd2 line, +RTS omitted as documented gap;
+StackOverflowReportCheck 34/34) and 0028-heap-report 01a14274
+(HeapOverflowReportOps Out-of-memory-double-LF + scheduler prefix,
+two-Xmx probe; HeapOverflowReportCheck 23/23) — owned NEW paths
+only, verified contracts before copy. SELF DONE: exit control full
+adoption (RuntimeExitControl Kind EXIT/SIGNAL + Scheduler
+exitRequest volatile + Dispatcher/runOne EXIT_REQUEST pass-through
++ Main TERMINATED_EXIT fast/safe branch + drainCFinalizersOnce
+takeover/overtake-aware + IoOutcome/0xff fallback + re-entry
+overtake) with exit FFI rows (shutdownExit/Unsafe/Argc/SignalOk:
+26 rows; FFI 377/377 rc0). QUEUED: compact-graph (B), heap-info
+(C) — need MY seam adoption before consumer dispatch; 205
+recompile+link+Main.main4 waits sweep-exec heavy release.
+COUNTS: committed 1470/1491 SEPARATE from working exit/report
+rows + Ops. ROSTER10 timing note: header reads 02:09Z in this
+file, no 02:15Z future stamp present — no correction applied.
+ROSTER12 2026-10-16T02:50Z (3 TOTAL live: SELF + 2 children; heavy
+LOANED to simd-llvm; 3 free slots). MILESTONE: production Main.main4
+RUNS native-profile rc0, exactly 10B "Hello JVM!" stdout, empty
+stderr (jar 40ed60d2; compile rc0 188 refusals, down from 195; link
+rc0 empty stderr; retained 205 docs). IMPLEMENTATION writers (2 incl
+SELF): SELF (shared seams + exit/overtake fixes + intakes + 205);
+0028-signal-terminal 01a14289 (NEW SignalTerminal.java +
+Check + signalterm/ fixtures; exitBySignal reset/unblock/kill
+order, Loader-UNLISTED, owned-child acceptance; dispatched, live).
+QUAL EXECUTOR (1): 0028-simd-llvm-repair 01a1428b (LLVM-backend
+OffAddr repair/probe on loaned sweep scripts; NCG W128 panic
+preserved as backend blocker, no NCG repeat; holds heavy).
+TERMINAL-INTAKEN since ROSTER11: 0028-errorbelch 01a14273
+(ErrorBelchOps %s-only + leases + prefix; 70/70), 0028-bco-dialect
+01a14276 (PUSH_G0/ENTER two-op; BcoCheck 385 + emit 43),
+0028-exit-helper 01a14282 (RuntimeExitOps CInt/overtake/SIGNAL-kind;
+51/51). SELF DONE: awaitForeignRoot overtake identity gate +
+--exitovertake 2/2 (boundary + drain-abandon; pump 7 + canceldrive 2
+regressions green); SIGNAL 255 reclassified loud UNSUPPORTED
+stopgap (code + RuntimeExitControl docs; terminal route = active
+signal-terminal writer); sweep ROOT 5-climb setup deltas intaken;
+FFI 377/377. BATCH-8 commit: 77 explicit paths (exit control +
+report/exit/signal rows + helpers + BCO + probes + sweep scripts +
+roster); operator frontend_reuse staging preserved via --only;
+S2B 56-hash replacements still HELD. QUEUED: compact-graph (B) +
+heap-info (C) consumers after MY seam adoption (next source
+refills); sweep NCG-BLOCKER/LLVM-PROBE owned by simd-llvm. COUNTS:
+committed 1470/1491 SEPARATE from working batch-8 additions.

@@ -39,6 +39,26 @@ public final class Scheduler implements Waker {
   public final List<String> trace = Collections.synchronizedList(new ArrayList<>());
 
   public final List<Capability> caps = new ArrayList<>();
+
+  /**
+   * Scheduler-owned program-name metadata for the belch/report legs (the
+   * default-hook {@code "prog: "} prefix). Set once by {@link Main} at
+   * startup from the program jar basename; never a mutable global, never
+   * reset. Null or empty omits the prefix (direct-constructed schedulers
+   * in checks). Volatile: set-before-start publication plus explicit
+   * cross-thread reads from report legs on any carrier.
+   */
+  public volatile String programName;
+
+  /**
+   * Process-owned exit request ({@link RuntimeExitControl}): published by
+   * the requesting fiber's exit leg, replacing any earlier request
+   * (overtake, never first-wins). Observable even when a child fiber
+   * requests exit. Read by the driver loops (prompt termination) and the
+   * shutdown phases (overtake checks). Volatile: set-before-observe
+   * publication across carriers.
+   */
+  public volatile RuntimeExitControl.Request exitRequest;
   /**
    * Cap-0 harness alias for single-capability callers. Multi-cap delivery uses
    * {@link #harnessOf(Fiber)} / {@link Capability#async} (DN-3 / TD-2).
@@ -60,6 +80,38 @@ public final class Scheduler implements Waker {
    * Guarded by {@link RtsLock#LOCK}. Non-root fibers are never recorded.
    */
   private final Map<Fiber, Integer> rootStatus = new IdentityHashMap<>();
+  /**
+   * The startup main task (Goal 0028 Hello slice). Installed once by {@code
+   * Main} when the startup root is created OS-bound; boundSAFE adapters
+   * resolve the main task here instead of inventing one. Guarded by {@link
+   * RtsLock#LOCK}. Null until the startup path installs it; shutdown
+   * detach stays open (no detach API yet).
+   */
+  private BoundTask mainTask;
+  /**
+   * M1 listThreads census (NON-SEMANTIC, INV-HEAP-002): per-fiber DONE
+   * eligibility overrides from the last published semantic collection.
+   * Identity-keyed (==, never equals); absent means eligible. Guarded by
+   * {@link RtsLock#LOCK}. Never a pass root: {@link ThreadCensus} publishes
+   * here, {@link ThreadObserveOps} reads through {@link
+   * #censusEligibleSnapshot}, and the registry itself is never pruned.
+   */
+  private final Map<Fiber, Boolean> censusEligibility = new IdentityHashMap<>();
+  /**
+   * M1 census epoch generation. Every {@link #censusOpenEpoch} supersedes
+   * earlier un-published epochs; only the latest generation can publish via
+   * {@link #censusPublish}. Guarded by {@link RtsLock#LOCK}.
+   */
+  private long censusEpoch;
+  /**
+   * M1 hook: retained weak-death delivery records from BLOCK-boundary pass
+   * service ({@link #serviceBlockBoundaryPass}). The pass claims deaths and
+   * runs their C finalizers synchronously; each death's Haskell action still
+   * needs an RTS fiber, and that scheduling follow-up stays
+   * coordinator-owned, so the records wait here instead of being dropped.
+   * Guarded by {@link RtsLock#LOCK}. Drain via {@link #drainWeakDeaths}.
+   */
+  private final ArrayList<WeakTrace.Death> pendingWeakDeaths = new ArrayList<>();
   /** Optional timer completion ingress (interface map §2 / M1). */
   private TimerService timers;
   /** Optional NIO completion ingress (interface map §2 / M1). */
@@ -116,6 +168,81 @@ public final class Scheduler implements Waker {
 
   public List<MessageThrowTo> throwToPendingSnapshot() {
     return new ArrayList<>(throwToRequests.keySet());
+  }
+
+  /**
+   * M1 census accessor: spawn-ordered census-eligible fibers. Every
+   * registered fiber starts eligible and all non-DONE fibers stay eligible;
+   * only a DONE fiber whose last published collection left it unretained is
+   * excluded. Takes {@link RtsLock#LOCK}; the registry is never pruned here.
+   */
+  List<Fiber> censusEligibleSnapshot() {
+    synchronized (RtsLock.LOCK) {
+      ArrayList<Fiber> out = new ArrayList<>(registry.size());
+      for (Fiber f : registry) {
+        if (f.state != FiberState.DONE || censusEligibility.getOrDefault(f, Boolean.TRUE)) {
+          out.add(f);
+        }
+      }
+      return out;
+    }
+  }
+
+  /**
+   * M1 census epoch support: open a single-use publication generation,
+   * superseding earlier un-published epochs. Takes {@link RtsLock#LOCK}.
+   */
+  long censusOpenEpoch() {
+    synchronized (RtsLock.LOCK) {
+      return ++censusEpoch;
+    }
+  }
+
+  /**
+   * M1 census publication: apply staged evidence from one successful semantic
+   * collection. The generation check and the eligibility update are atomic
+   * under {@link RtsLock#LOCK}: a superseded generation returns {@code false}
+   * and preserves the old eligibility. Otherwise, for each captured index, a
+   * fiber captured DONE becomes eligible exactly when {@code retained[i]} is
+   * true, a fiber captured non-DONE resets to eligible, and uncaptured fibers
+   * keep their prior eligibility.
+   *
+   * @return {@code true} exactly when the census changed
+   * @throws NullPointerException when {@code snap} or {@code retained} is null
+   * @throws IllegalArgumentException when the evidence lengths disagree or an
+   *     owner is null (caller bug; nothing is applied)
+   */
+  boolean censusPublish(long generation, RootSnapshot snap, boolean[] retained) {
+    if (snap == null) {
+      throw new NullPointerException("censusPublish snapshot");
+    }
+    if (retained == null) {
+      throw new NullPointerException("censusPublish retained");
+    }
+    synchronized (RtsLock.LOCK) {
+      if (generation != censusEpoch) {
+        return false;
+      }
+      List<Fiber> owners = snap.fiberOwners();
+      List<RootSnapshot.FiberRoots> fibers = snap.fibers();
+      if (owners.size() != fibers.size() || retained.length != fibers.size()) {
+        throw new IllegalArgumentException(
+            "censusPublish: evidence lengths disagree (owners " + owners.size()
+                + ", fibers " + fibers.size() + ", retained " + retained.length + ")");
+      }
+      for (int i = 0; i < fibers.size(); i++) {
+        Fiber f = owners.get(i);
+        if (f == null) {
+          throw new IllegalArgumentException("censusPublish: null owner at " + i);
+        }
+        if (fibers.get(i).state == FiberState.DONE) {
+          censusEligibility.put(f, retained[i]);
+        } else {
+          censusEligibility.remove(f);
+        }
+      }
+      return true;
+    }
   }
 
   /**
@@ -320,9 +447,8 @@ public final class Scheduler implements Waker {
    * yield-to-scheduler, then publishes atomically (id from the shared
    * exhaustion-guarded domain, registry, run queue, trace, status {@link
    * Abi#CONTINUE}) under {@link RtsLock#LOCK}. The binding is an explicit
-   * startup-path decision (H1-startup honesty): no bound-task machinery
-   * exists yet, so current startup passes false (recorded deviation
-   * D-STARTUP-BIND from a native threaded main, which is bound).
+   * startup-path decision: {@link Main#startBoundRoot} passes true and
+   * attaches the main task (D-STARTUP-BIND closed for the --io bootstrap).
    */
   Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry,
       boolean osBound) {
@@ -352,6 +478,57 @@ public final class Scheduler implements Waker {
       rootStatus.put(f, Abi.CONTINUE);
     }
     return f;
+  }
+
+  /**
+   * Install the startup main task (Goal 0028 Hello slice). Startup-only:
+   * the task must be attached to an OS-bound cap-0 root of THIS scheduler
+   * and to the calling startup carrier, which must be a platform thread.
+   * One-shot: a second install refuses. Foreign scheduler/root/cap/carrier
+   * refuses. Guarded by {@link RtsLock#LOCK} (lock order RtsLock -&gt; task
+   * monitor via the task accessors); package-visible for {@code Main} and
+   * its checks. Partial claim: installing the main task does not wire
+   * two-way task affinity (takeNext still polls unconditionally, the
+   * shutdown flush stays unbound on the same carrier); eligibility/driver
+   * handoff and unbound child+flush ownership stay open.
+   */
+  void installMainTask(BoundTask task) {
+    if (task == null) {
+      throw new NullPointerException("installMainTask task");
+    }
+    Thread caller = Thread.currentThread();
+    if (caller.isVirtual()) {
+      throw new IllegalStateException("installMainTask: startup carrier must be a platform thread");
+    }
+    synchronized (RtsLock.LOCK) {
+      if (mainTask != null) {
+        throw new IllegalStateException("installMainTask: already installed");
+      }
+      Fiber bound = task.boundFiber();
+      if (bound == null) {
+        throw new IllegalStateException("installMainTask: task is not attached");
+      }
+      if (bound.scheduler != this) {
+        throw new IllegalStateException("installMainTask: foreign scheduler root");
+      }
+      if (bound.capId != 0) {
+        throw new IllegalStateException("installMainTask: root is not cap 0");
+      }
+      if (!bound.osBound) {
+        throw new IllegalStateException("installMainTask: root is not OS-bound");
+      }
+      if (task.boundCarrier() != caller) {
+        throw new IllegalStateException("installMainTask: foreign carrier");
+      }
+      mainTask = task;
+    }
+  }
+
+  /** The installed startup main task, or null before the startup path installs it. */
+  BoundTask mainTask() {
+    synchronized (RtsLock.LOCK) {
+      return mainTask;
+    }
   }
 
   /**
@@ -1000,6 +1177,65 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * M1 hook: take and clear the retained weak-death delivery records (see
+   * {@link #pendingWeakDeaths}) for the coordinator-owned Haskell-finalizer
+   * scheduling follow-up. Takes {@link RtsLock#LOCK}. Never null; empty when
+   * no serviced pass has claimed deaths since the last drain.
+   */
+  List<WeakTrace.Death> drainWeakDeaths() {
+    synchronized (RtsLock.LOCK) {
+      if (pendingWeakDeaths.isEmpty()) {
+        return List.of();
+      }
+      List<WeakTrace.Death> out = new ArrayList<>(pendingWeakDeaths);
+      pendingWeakDeaths.clear();
+      return out;
+    }
+  }
+
+  /**
+   * M1 hook: the production BLOCK-boundary pass-service caller. Runs one
+   * stopped-world collection ({@link Weak#servicePassIfOwed}, reusing {@link
+   * WeakSnapshotTaker#take} / {@link WeakTrace#runPass} / {@link
+   * ThreadCensus#collect} exactly) when a pass is owed, then retains any
+   * claimed deaths for the coordinator-owned finalizer follow-up (see
+   * {@link #drainWeakDeaths}).
+   *
+   * <p>Stopped-world contract: services only single-capability schedulers
+   * (the single owner at the BLOCK boundary; the multi-cap handshake makes
+   * this a real stop later), and only when {@code blocked} is a
+   * well-formed boundary ({@link FiberState#BLOCKED} with a resume
+   * descriptor). A multi-cap scheduler, a malformed boundary, or no owed
+   * pass skips service and preserves the owed pass for a later boundary;
+   * nothing throws, nothing publishes, nothing is dropped.
+   *
+   * <p>Caller holds no {@link RtsLock#LOCK}.
+   *
+   * @return the collection result, or {@code null} when service was
+   *     skipped or no pass was owed
+   * @throws NullPointerException when {@code blocked} is null
+   */
+  ThreadCensus.CollectResult serviceBlockBoundaryPass(Fiber blocked) {
+    if (blocked == null) {
+      throw new NullPointerException("serviceBlockBoundaryPass fiber");
+    }
+    if (caps.size() != 1) {
+      return null;
+    }
+    if (blocked.state != FiberState.BLOCKED || !Dispatcher.hasResumeNext(blocked.next)) {
+      return null;
+    }
+    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, blocked);
+    if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
+      return result;
+    }
+    synchronized (RtsLock.LOCK) {
+      pendingWeakDeaths.addAll(result.pass.deathRecords);
+    }
+    return result;
+  }
+
+  /**
    * Owner-step phase: {@link Dispatcher#run} plus status arms (YIELD/BLOCK /
    * DONE/FAULT). Named drains after BLOCK return and at DONE. Caller holds no
    * {@link RtsLock#LOCK}.
@@ -1071,6 +1307,10 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         trace.add("block " + f.id);
       }
+      // M1 hook: BLOCK-boundary pass service (single-cap stopped world only;
+      // malformed boundaries skip with the owed pass preserved). Claimed
+      // deaths are retained for the coordinator-owned finalizer follow-up.
+      serviceBlockBoundaryPass(f);
     } else if (st == Abi.DONE) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
@@ -1084,6 +1324,17 @@ public final class Scheduler implements Waker {
         trace.add("fault " + f.id);
       }
       f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+    } else if (st == Abi.EXIT_REQUEST) {
+      // Non-catchable terminal: the request is already published on this
+      // scheduler by the exit leg. Mark DONE with no Haskell unwind, no
+      // catch/finally delivery, no status rewrite; the driver observes
+      // exitRequest and performs the ordered shutdown.
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        trace.add("exit-request " + f.id);
+      }
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
     } else {

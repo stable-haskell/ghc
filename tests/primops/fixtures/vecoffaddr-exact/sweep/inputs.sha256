@@ -1,0 +1,12 @@
+# OffAddr byte+lane sweep input manifest (SHA-256 of file bytes).
+# Paths relative to the repo root. Verified by sweep/validate.py.
+f59b4612e267e516611c6f6726770f7637d8f160f7d90ef7bf0cb2256bdf8888  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteEntry.hs
+6bb7a6035894a66292675d2ad22814238a20812d6495f4ec32d12d70e8fcafaa  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteNativeMain.hs
+6f4ac7ea8f6c1dbfbeeb1bb64d017da93326e842831b45445b4545964b7da8bc  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteEntry-O0.jstg.json
+107a438fee23e6ea0ff292940d3c1d36933d418fd6f5015e3e2da9aa435d2c26  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteEntry-O1.jstg.json
+a681d4657500d3692779319ae5f60c6289a19eba8bb843ac5d5e454a1d5b8f75  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneEntry.hs
+9923c5270e9ef6a7a5984bf5e656e17001ced6066db3776c9c3d3bf9701c516a  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneNativeMain.hs
+d43e4d6c1a8914f7dc5ebd9e9a00024bc706aeb96d159a0f1e06860bbf0a6b88  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneEntry-O0.jstg.json
+d1217c11a0bfb8c95e2f99ce6a009c485811390edaf2e42a966f04c6fa8b211d  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrLaneEntry-O1.jstg.json
+6e57c14d4076b3e23f7bc53d7efba61c867b3bca748e201b31cfa88873dbdc62  tests/primops/fixtures/vecoffaddr-exact/VecOffAddrByteModel.py
+45fd67591db59032bfbe7d3d449b0268e0d31bfb81f695cd486aad40c8da083b  tests/primops/fixtures/vecoffaddr/VecOffAddrEntry.hs

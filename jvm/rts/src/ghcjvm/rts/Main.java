@@ -43,10 +43,13 @@ import java.util.jar.JarFile;
  * <p>Every exit path flushes {@code System.out} and {@code System.err} via
  * {@link #hsExit} before the status is returned. That is the launcher's
  * own Java streams only (decimal results, diagnostics, usage); it is not
- * GHC's {@code hs_exit}, which runs the Haskell {@code flushStdHandles}
- * action over the {@code stdout}/{@code stderr} Handle buffers. Flushing
- * the Haskell Handles is H3's job (XU-D5); until then a block-buffered
- * {@code putStr} to a pipe is still lost at exit. Device writes
+ * GHC's {@code hs_exit}. The Haskell {@code flushStdHandles} action
+ * over the {@code stdout}/{@code stderr} Handle buffers runs as a
+ * second IO root before teardown (see {@code runIo}): the actual
+ * compiled {@code GHC.Internal.TopHandler.flushStdHandles} closure
+ * from the program's own closure, on the same live session. Programs
+ * whose closure lacks that binding skip flushing (stats-only note);
+ * their block-buffered Handles behave as before. Device writes
  * (FdWrite/DeviceWrite) are unbuffered host streams and need no flush.
  */
 public final class Main {
@@ -100,12 +103,14 @@ public final class Main {
       return hsExit(usage("profile must be pure|native"));
     }
     // Explicit profile choice only: pure (default) selects nothing, native
-    // binds the four lanes once on the startup thread, before link and long
-    // before any capability exists. A selection failure is an environment
-    // failure (fail-closed gates, missing libc), never a silent pure run.
+    // binds the four lanes plus the explicit signal pair once on the startup
+    // thread, before link and long before any capability exists. A selection
+    // failure is an environment failure (fail-closed gates, missing libc,
+    // missing -Dghcjvm.posi.lib), never a silent pure run.
     if (profile.equals("native")) {
       try {
         NativeBootstrap.selectNative();
+        NativeBootstrap.selectSignalNative();
       } catch (IllegalStateException e) {
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
         return hsExit(Abi.EXIT_LOAD);
@@ -133,11 +138,19 @@ public final class Main {
       return hsExit(usage("entry must be Module.name"));
     }
     Info entryInfo;
+    Info flushInfo = null;
     Linker linker;
     try {
       linker = new Linker(readJar(jar));
       if (io) {
-        entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of(), List.of("lifted"));
+        // Union link: the shutdown flush root (when the program
+        // exports it) joins main's reachability in this single
+        // plan/instantiate/fill pass, sharing one session/CAFs.
+        Info[] roots = linker.linkUnion(
+            entry.substring(0, dot), entry.substring(dot + 1), 1, List.of(), List.of("lifted"),
+            "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+        entryInfo = roots[0];
+        flushInfo = roots[1];
       } else {
         entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"), List.of("int"));
       }
@@ -165,7 +178,7 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (io) {
-      return hsExit(runIo(jar, entryInfo, fuel, stackLimit, checking, stats, linker));
+      return hsExit(runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker));
     }
     Fiber f;
     try {
@@ -206,11 +219,24 @@ public final class Main {
     return hsExit(Abi.EXIT_OK);
   }
 
-  /** Mutable outcome of one --io bootstrap attempt (Goal 0024 D2/D5). */
-  private static final class IoOutcome {
+  /**
+   * Mutable root-drive cursor for {@link #awaitForeignRoot} (Goal 0028
+   * cancel-drive): the shared step count plus the terminal step flag the
+   * SR1 guard reads. Package-visible for the {@code W1SchedAcceptBridge}
+   * cancel-drive probes, which enter the real wait-beat loop at the
+   * documented pre-state (run queue idle, {@code more == false}).
+   */
+  static final class DriveState {
+    int steps;
+    boolean more;
+  }
+
+  /** Mutable outcome of one --io bootstrap attempt (Goal 0024 D2/D5). Package-visible for {@code MainAttachCheck} outcome-precedence pins. */
+  static final class IoOutcome {
     boolean owned;
     Throwable loopCause;
     boolean guardBreach;
+    RuntimeExitControl.Request exitRequest;
     boolean saved;
     boolean snapshotFailed;
     String snapshotDiag;
@@ -257,6 +283,43 @@ public final class Main {
   }
 
   /**
+   * Create the startup root OS-bound and attach the main task (Goal 0028
+   * Hello slice). Closes D-STARTUP-BIND for the synthetic --io bootstrap:
+   * a native threaded main is bound (RtsMain:74-77, RtsAPI:563-564,
+   * Schedule:2696-2705). The startup carrier thread is the main task
+   * carrier in this single-capability bootstrap. Precheck, root creation,
+   * attach, and install publish in one {@link RtsLock#LOCK} window with
+   * all fallible prerequisites validated first, so a duplicate start
+   * refuses without leaking an extra READY root (lock order RtsLock -&gt;
+   * task monitor). Package-visible for {@code BoundMainStartupCheck}.
+   */
+  static Fiber startBoundRoot(
+      Scheduler s, long fuel, int stackLimit, boolean checking, Info entry) {
+    if (s == null) {
+      throw new NullPointerException("startBoundRoot scheduler");
+    }
+    if (fuel <= 0 || stackLimit <= 0) {
+      throw new IllegalArgumentException("fuel and stack limit must be positive");
+    }
+    if (entry == null) {
+      throw new IllegalArgumentException("startBoundRoot entry");
+    }
+    if (Thread.currentThread().isVirtual()) {
+      throw new IllegalStateException("startBoundRoot: startup carrier must be a platform thread");
+    }
+    synchronized (RtsLock.LOCK) {
+      if (s.mainTask() != null) {
+        throw new IllegalStateException("startBoundRoot: main task already started");
+      }
+      Fiber f = s.newRoot(0, fuel, stackLimit, checking, entry, true);
+      BoundTask main = new BoundTask();
+      main.attach(f, Thread.currentThread());
+      s.installMainTask(main);
+      return f;
+    }
+  }
+
+  /**
    * Synthetic single-capability --io bootstrap (Goal 0024 D2/D3-final/D4/
    * D5). Builds Scheduler(1), spawns the configured root, runs the guarded
    * self-binding stepCapability(0) loop (100000-step cap), snapshots the
@@ -266,8 +329,8 @@ public final class Main {
    * {@code MainAttachCheck}.
    */
   static int runIo(
-      String jar, Info entryInfo, long fuel, int stackLimit, boolean checking, boolean stats,
-      Linker linker) {
+      String jar, Info entryInfo, Info flushInfo, long fuel, int stackLimit, boolean checking,
+      boolean stats, Linker linker) {
     Scheduler s;
     try {
       s = new Scheduler(1);
@@ -279,13 +342,11 @@ public final class Main {
     // from the attached linker. (The non-io path has no Scheduler, so
     // weak passes need --io context; explicit finalize stays available.)
     s.attachProgram(linker);
+    // Belch program-name metadata (default-hook "prog: " prefix source).
+    s.programName = jarBase(jar);
     Fiber f;
     try {
-      // Explicit startup binding (H1-startup honesty): no bound-task
-      // machinery exists yet, so the startup root is unbound. Recorded
-      // deviation D-STARTUP-BIND: a native threaded main IS bound
-      // (RtsMain:74-77, RtsAPI:563-564, Schedule:2696-2705).
-      f = s.newRoot(0, fuel, stackLimit, checking, entryInfo, false);
+      f = startBoundRoot(s, fuel, stackLimit, checking, entryInfo);
     } catch (IllegalArgumentException e) {
       return usage(e.getMessage());
     }
@@ -299,23 +360,13 @@ public final class Main {
     IoOutcome o = new IoOutcome();
     try {
       try {
-        int steps = 0;
+        DriveState d = new DriveState();
         try {
-          boolean more = false;
-          while (steps < 100000 && (more = s.stepCapability(0))) {
-            steps++;
+          while (d.steps < 100000 && s.exitRequest == null && (d.more = s.stepCapability(0))) {
+            d.steps++;
           }
-          // SAFE-foreign rootdrive: the step loop ends when no run-queue
-          // work remains, but the root may be BLOCKED on a live foreign
-          // lane whose completion re-enqueues it. Wait (drain + re-step)
-          // until the root is terminal; any other idle-nonterminal root
-          // still faults at mapping below.
-          while (steps < 100000 && !more && waitForeignRoot(s, f)) {
-            while (steps < 100000 && (more = s.stepCapability(0))) {
-              steps++;
-            }
-          }
-          if (steps >= 100000 && more && !s.caps.get(0).runq.isEmpty()) {
+          awaitForeignRoot(s, f, d);
+          if (d.steps >= 100000 && d.more && !s.caps.get(0).runq.isEmpty()) {
             // 100000 successes executed with work still pending: breach without
             // executing step 100001 (SR1; frozen cap is exactly 100000).
             o.guardBreach = true;
@@ -330,6 +381,80 @@ public final class Main {
           } catch (Throwable t) {
             o.snapshotFailed = true;
             o.snapshotDiag = "snapshot failed: " + t;
+          }
+        }
+        // Pinned shutdown order (RtsStartup.c:628-650, :813-819): the
+        // actual compiled GHC.Internal.TopHandler.flushStdHandles IO
+        // (TopHandler.hs:253-270: flushes BOTH stdout/stderr with its
+        // exception/finalizer semantics; normal runMainIO does not
+        // itself flush, TopHandler.hs:105) runs BEFORE
+        // event-manager/scheduler teardown, on the same live session:
+        // same Scheduler, same CAFs, same global state. Its Info
+        // comes from the union pre-execution link (no second link:
+        // re-linking re-instantiates and trips double-build guards).
+        // A null flushInfo (binding absent from the jar metadata)
+        // skips flushing with a stats-only note: closure-absent
+        // programs keep behaving exactly as before this slice (known
+        // limitation, not a fault). The flush shares main's
+        // 100000-step SR1 cap (steps keeps counting) and the same
+        // fuel/stack-limit/checking root shape. On a clean main the
+        // flush outcome is adopted (EPIPE-silent and uncaught rules
+        // flow through the same mapIoOutcome); after a failed main
+        // the flush is best-effort and never masks the primary
+        // outcome (cap exhaustion included: diagnostic only).
+        if (flushInfo == null) {
+          if (stats) {
+            System.err.println("ghc-jvm: no flushStdHandles closure; skip shutdown flush");
+          }
+        } else if (ownedBySelf(s)
+            && o.loopCause == null
+            && !o.guardBreach
+            && (s.exitRequest == null || !s.exitRequest.fast())) {
+          // Fast exit skips the compiled flush entirely (native fast skips
+          // hs_exit_); safe exit runs it with overtake checks below.
+          RuntimeExitControl.Request exitReq = s.exitRequest;
+          boolean mainClean = o.saved
+              && o.lastReturned == Abi.DONE
+              && o.state == FiberState.DONE
+              && o.fault == null
+              && !o.uncaught;
+          try {
+            Fiber ff = s.newRoot(0, fuel, stackLimit, checking, flushInfo, false);
+            DriveState fd = new DriveState();
+            fd.steps = d.steps;
+            while (fd.steps < 100000
+                && s.exitRequest == exitReq
+                && (fd.more = s.stepCapability(0))) {
+              fd.steps++;
+            }
+            awaitForeignRoot(s, ff, fd, exitReq);
+            d.steps = fd.steps;
+            boolean flushBreach =
+                fd.steps >= 100000 && fd.more && !s.caps.get(0).runq.isEmpty();
+            if (flushBreach && mainClean) {
+              o.guardBreach = true;
+            } else if (flushBreach) {
+              o.cleanupDiags.add("post-failure flush step cap exhausted");
+            } else if (mainClean) {
+              takeSnapshot(s, ff, o);
+            } else {
+              IoOutcome fo = new IoOutcome();
+              takeSnapshot(s, ff, fo);
+              if (!(fo.lastReturned == Abi.DONE
+                  && fo.state == FiberState.DONE
+                  && fo.fault == null
+                  && !fo.uncaught)) {
+                o.cleanupDiags.add("post-failure flush did not complete clean: status="
+                    + fo.lastReturned + " state=" + fo.state
+                    + (fo.fault == null ? "" : " fault=" + fo.fault));
+              }
+            }
+          } catch (Throwable t) {
+            if (mainClean) {
+              o.loopCause = t;
+            } else {
+              o.cleanupDiags.add("post-failure flush threw: " + t);
+            }
           }
         }
       } finally {
@@ -355,6 +480,19 @@ public final class Main {
           } catch (Throwable t) {
             o.cleanupDiags.add("shutdown failed: " + t);
           }
+          // Safe-exit C-finalizer drain (native hs_exit_ order: flush,
+          // stop, active C finalizers, then status). Fast skips it.
+          // Overtake-aware: a newer request abandons remaining cleanup.
+          RuntimeExitControl.Request termReq = s.exitRequest;
+          if (termReq != null && !termReq.fast()) {
+            drainCFinalizersOnce(s, o, termReq);
+            termReq = s.exitRequest;
+          }
+          o.exitRequest = termReq;
+          if (termReq != null && termReq.kind() == RuntimeExitControl.Kind.SIGNAL) {
+            o.cleanupDiags.add("signal death delivery unbound"
+                + " (native kill path owed; no 128+sig synthesis)");
+          }
         }
       }
       return mapIoOutcome(jar, f, o, stats);
@@ -364,33 +502,133 @@ public final class Main {
   }
 
   /**
+   * Wait-beat loop for a run-queue-idle root: take one {@link
+   * #waitForeignRoot} beat per iteration and re-step after every hold,
+   * charging each successful dispatch to the shared 100000-step SR1 cap
+   * in {@code d}. Terminal {@code d.more} keeps the exact meaning the
+   * SR1 guard reads (set only by the last step). Package-visible: the
+   * {@code W1SchedAcceptBridge} cancel-drive probes enter here at the
+   * documented pre-state instead of duplicating the caller path.
+   */
+  static void awaitForeignRoot(Scheduler s, Fiber f, DriveState d) {
+    awaitForeignRoot(s, f, d, null);
+  }
+
+  /**
+   * Identity-aware wait: breaks early only when the published exit request
+   * differs from {@code active} (overtake). A pre-existing safe request
+   * still waits normally; only a NEWER request terminates the wait.
+   */
+  static void awaitForeignRoot(
+      Scheduler s, Fiber f, DriveState d, RuntimeExitControl.Request active) {
+    // SAFE-foreign rootdrive: the step loop ends when no run-queue
+    // work remains, but the root may be BLOCKED on a live foreign
+    // lane whose completion re-enqueues it. Wait (drain + re-step)
+    // until the root is terminal; any other idle-nonterminal root
+    // still faults at mapping below.
+    for (;;) {
+      while (d.steps < 100000 && !d.more && s.exitRequest == active && waitForeignRoot(s, f)) {
+        while (d.steps < 100000 && s.exitRequest == active && (d.more = s.stepCapability(0))) {
+          d.steps++;
+        }
+      }
+      if (d.steps >= 100000 || d.more) {
+        return;
+      }
+      // Cancel-drive release guard: the beat releases on a cancelled
+      // timer whose wake is posted-but-unapplied (C3b), and on every
+      // other idle root. A posted wake can still complete a root
+      // BLOCKED behind the cancelled waiter, so drain the owner inbox
+      // and re-step before releasing: only a pass with no dispatch
+      // releases. Each dispatch charges the shared SR1 cap and
+      // re-enters the beat, since fresh waits may hold again. A
+      // cleanup drain after the snapshot could not repair the verdict;
+      // this one precedes it. Drain/dispatch run outside RtsLock, as
+      // in the beat.
+      // Overtake: an exit that arrived at the false-wait/
+      // cancel-release boundary ends the wait NOW. The release
+      // guard below must not drain or dispatch unrelated Haskell
+      // work up to the cap after a NEWER request published; the
+      // caller re-reads s.exitRequest and terminates instead. The
+      // final re-step loop is identity-gated for the same reason:
+      // an exit published mid-drain stops further dispatch,
+      // including safe-flush overtake.
+      if (s.exitRequest != active) {
+        return;
+      }
+      boolean progressed = false;
+      s.drainOwnerInbox(s.caps.get(0));
+      while (d.steps < 100000 && s.exitRequest == active && (d.more = s.stepCapability(0))) {
+        d.steps++;
+        progressed = true;
+      }
+      if (!progressed) {
+        return;
+      }
+    }
+  }
+
+  /**
    * One foreign-wait beat for a run-queue-idle root. Returns true when
    * the root is BLOCKED on a live foreign lane (row-specific until a
-   * generic pending registry exists) after draining the owner inbox,
-   * so the caller re-steps; false otherwise. The wait ends when the
-   * lane completes (re-enqueue), faults (DONE via owner cleanup), or
-   * dies (DONE via owner cleanup). No product timeout is invented
-   * here: bounding a stuck launch is the external driver's job
-   * (process timeouts, supervision caps), not product semantics, and
-   * the first-use bind path (library load plus probes) is cold work
-   * the product must not pretend is bounded. Runs on the bound
+   * generic pending registry exists) or its scheduler owns a pending
+   * timer (owned-handle scan, child timers included) after draining
+   * the owner inbox, so the caller re-steps; false otherwise. The wait
+   * ends when the lane completes (re-enqueue), the timer fires
+   * (re-enqueue via the re-step poll ingress), faults (DONE via owner
+   * cleanup), or dies (DONE via owner cleanup). No product timeout is
+   * invented here: bounding a stuck launch is the external driver's
+   * job (process timeouts, supervision caps), not product semantics,
+   * and the first-use bind path (library load plus probes) is cold
+   * work the product must not pretend is bounded. Runs on the bound
    * carrier; the drain is owner-legal. Package-visible test seam.
    */
   static boolean waitForeignRoot(Scheduler s, Fiber f) {
-    // Scheduler-owned fd/safeio pending holds an idle NONTERMINAL root only:
-    // a DONE root with a never-ready forked child must still complete
+    // Scheduler-owned fd/safeio/timer pending holds an idle NONTERMINAL root
+    // only: a DONE root with a never-ready forked child must still complete
     // (shutdown detaches the children); otherwise Main would wait
     // forever past main completion. Unrelated schedulers' requests
-    // never hold this root (hasPendingFor is scheduler-scoped).
+    // never hold this root (hasPendingFor is scheduler-scoped; the
+    // timer scan is service-scoped via edge.resource == s.timers()).
+    // Timer pending is owned-handle persistence, NOT edge BLOCKED state:
+    // fireDue/cancel settle the edge before postWake, so an edge-list
+    // predicate would misread the in-flight completion gap. The
+    // handle/token (blockedOn/waitToken) persists until owner applyWake
+    // clears it. A cancelled handle is excluded ONLY when its exact
+    // wake is already posted to the owner inbox: the producer settles
+    // before it posts, so a bare cancelled flag with no posted wake is
+    // still pending and the beat holds across that gap. An excluded
+    // (posted) wake is applied by the caller's release re-step, and due
+    // timers fire via the caller's re-step poll ingress.
     boolean waiting;
     synchronized (RtsLock.LOCK) {
+      boolean timerPending = false;
+      if (f.state != FiberState.DONE) {
+        TimerService ts = s.timers();
+        if (ts != null) {
+          for (Fiber g : s.fibersSnapshot()) {
+            if (g.state == FiberState.BLOCKED
+                && g.scheduler == s
+                && g.blockedOn instanceof TimerService.Handle h
+                && h.edge != null
+                && g.waitToken == h.edge
+                && h.fiber == g
+                && h.edge.resource == ts
+                && (!h.cancelled || !hasPostedWake(s, g, h.edge))) {
+              timerPending = true;
+              break;
+            }
+          }
+        }
+      }
       waiting =
           (f.state == FiberState.BLOCKED
                   && (f.blockedOn instanceof StrerrorOps.StrerrorLane
                       || f.blockedOn instanceof FdWaitOps.FdWaitLane
                       || f.blockedOn instanceof SafeIoOps.SafeIoLane))
               || (f.state != FiberState.DONE && FdWaitOps.hasPendingFor(s))
-              || (f.state != FiberState.DONE && SafeIoOps.hasPendingFor(s));
+              || (f.state != FiberState.DONE && SafeIoOps.hasPendingFor(s))
+              || timerPending;
     }
     if (!waiting) {
       return false;
@@ -400,8 +638,67 @@ public final class Main {
     return true;
   }
 
-  /** D2 snapshot: raw status + state + fault + uncaught evidence, pre-cleanup. */
-  private static void takeSnapshot(Scheduler s, Fiber f, IoOutcome o) {
+  /**
+   * True when the owner-capability inbox already holds the exact wake
+   * for the cancelled timer waiter {@code g} on {@code edge}
+   * (target/token identity, WE-9). Caller holds {@link RtsLock#LOCK}:
+   * the inbox append path ({@code Scheduler.postToOwner}) takes the
+   * same lock and the owner-only drain runs on this carrier, so the
+   * scan is stable. A foreign cap id fails closed (no posted wake),
+   * which can only over-hold one beat.
+   */
+  private static boolean hasPostedWake(Scheduler s, Fiber g, WaitEdge edge) {
+    int cap = g.capId;
+    if (cap < 0 || cap >= s.caps.size()) {
+      return false;
+    }
+    for (Message m : s.caps.get(cap).inbox) {
+      if (m instanceof MessageWakeup w && w.target() == g && w.token() == edge) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Safe-exit active C-finalizer drain: take-and-clear each registered
+   * weak's C finalizers exactly once (takeover: a second take observes
+   * empty) and run them newest-first. Overtake-aware: abandons remaining
+   * entries when a newer exit request publishes. Failures are cleanup
+   * diagnostics, never masking the requested status; this drains C
+   * finalizers only, not every Haskell finalizer.
+   */
+  static void drainCFinalizersOnce(
+      Scheduler s, IoOutcome o, RuntimeExitControl.Request active) {
+    for (Weak w : Weak.snapshotRegistry()) {
+      if (s.exitRequest != active) {
+        o.cleanupDiags.add("exit overtake during C-finalizer drain; remaining skipped");
+        return;
+      }
+      java.util.List<Weak.CFinalizer> due;
+      try {
+        due = Weak.takeCFinalizers(w);
+      } catch (Throwable t) {
+        o.cleanupDiags.add("C-finalizer take failed: " + t);
+        continue;
+      }
+      if (due.isEmpty()) {
+        continue;
+      }
+      try {
+        Weak.runCFinalizers(due);
+      } catch (Throwable t) {
+        o.cleanupDiags.add("C finalizer failed: " + t);
+      }
+    }
+  }
+
+  /**
+   * D2 snapshot: raw status + state + fault + uncaught evidence, pre-cleanup.
+   * Package-visible for the {@code W1SchedAcceptBridge} cancel-drive probes,
+   * which assert the real snapshot/mapping verdict for the driven root.
+   */
+  static void takeSnapshot(Scheduler s, Fiber f, IoOutcome o) {
     o.lastReturned = s.rootDispatchStatus(f);
     o.state = f.state;
     o.fault = f.faultMessage();
@@ -414,8 +711,9 @@ public final class Main {
    * wins; snapshot failure counts cleanup-phase; a retry-captured primary
    * survives snapshot-failure-ever (SR4) while failure-ever still turns a
    * clean 0 into 4. Unsaved-at-mapping is never inferred clean.
+   * Package-visible for {@code MainAttachCheck} outcome-precedence pins.
    */
-  private static int mapIoOutcome(String jar, Fiber f, IoOutcome o, boolean stats) {
+  static int mapIoOutcome(String jar, Fiber f, IoOutcome o, boolean stats) {
     if (stats) {
       System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
     }
@@ -432,6 +730,23 @@ public final class Main {
       System.err.println(
           "ghc-jvm: fault: " + (o.snapshotDiag == null ? "snapshot unsaved" : o.snapshotDiag));
       exit = Abi.EXIT_FAULT;
+    } else if (o.exitRequest != null
+        && o.exitRequest.kind() == RuntimeExitControl.Kind.EXIT) {
+      exit = o.exitRequest.value();
+    } else if (o.exitRequest != null) {
+      // UNSUPPORTED stopgap: real signal-terminal delivery (reset/
+      // unblock/kill + exitBySignal) is not implemented yet. Native
+      // 0xff is the fallback AFTER attempting the signal (or for
+      // explicit stop/continue exclusions), so this 255 must NOT be
+      // qualified as native fallback — it only keeps the process
+      // boundary total until the signal-terminal route lands. The
+      // requested signal is reported exactly; the exit-vs-signal
+      // distinction is preserved end-to-end.
+      System.err.println(
+          "ghc-jvm: UNSUPPORTED: signal terminal SIG"
+              + o.exitRequest.value()
+              + " has no delivery route; stopgap exit 0xff (not native fallback)");
+      exit = 0xff;
     } else if (o.lastReturned == Abi.DONE
         && o.state == FiberState.DONE
         && o.fault == null
@@ -464,8 +779,12 @@ public final class Main {
     return exit;
   }
 
-  /** F7 ownership check via existing fields only; shared normal/finally guardrail. */
-  private static boolean ownedBySelf(Scheduler s) {
+  /**
+   * F7 ownership check via existing fields only; shared normal/finally guardrail.
+   * Package-visible for the {@code W1SchedAcceptBridge} cancel-drive probes,
+   * which replicate runIo's owned-path snapshot verdict for the driven root.
+   */
+  static boolean ownedBySelf(Scheduler s) {
     return s.caps.get(0).carrier == Thread.currentThread();
   }
 

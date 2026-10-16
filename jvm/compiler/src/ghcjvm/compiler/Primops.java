@@ -798,6 +798,13 @@ public final class Primops {
     // no Word8 OffAddr RTS entry point exists). Lives under the current
     // hand block per D13.
     registerWriteWord8OffAddrFamily();
+    // HEAPCLOSURE closureSize# (Goal 0028 constructor slice): a ->
+    // Int# over the ordinary lane ABI (reference) -> word; the emitter
+    // on HeapClosureFamily calls ghcjvm.rts.HeapClosureOps.closureSize
+    // for ordinary manifest-linked DataCons only (1+max(1,packed),
+    // legacy/unsupported carriers refuse). This file keeps the Spec
+    // shape.
+    registerHeapClosureFamily();
     // INDEXCHAR indexCharOffAddr# (Goal 0024 named memory family for real
     // CString): Addr# + byte offset -> Char# over the ordinary lane ABI
     // (reference, word) -> word; Char width is 1 so the index is the byte
@@ -1723,6 +1730,12 @@ public final class Primops {
     Map<String, Emitter> e = new TagToEnumFamily().emitters();
     SPECS.put("tagToEnum#", new Spec(1, 1,
         List.of(Rep.INT), List.of(Rep.LIFTED), need(e, "tagToEnum#")));
+  }
+
+  private static void registerHeapClosureFamily() {
+    Map<String, Emitter> e = new HeapClosureFamily().emitters();
+    SPECS.put("closureSize#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.INT), need(e, "closureSize#")));
   }
 
   /**
