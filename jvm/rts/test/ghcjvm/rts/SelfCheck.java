@@ -1289,25 +1289,45 @@ public final class SelfCheck {
   }
 
   private static void syncFrames() {
-    TakesException handler = new TakesException();
-    handler.expectUserPayload("payload");
-    handler.self = Info.block(handler, 0, Abi.FUNCTION, "handler", 0, 1, 0, 0);
-    Fiber caught = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-    caught.pushInfo(Stop.frame(0, 0));
-    caught.mask = 1;
-    CatchFrame.push(caught, handler.self, 0);
-    caught.next = new Raiser(new HsException(HsException.USER, "payload")).self;
+    String payload = new String("payload");
+    ReturningCatch handler = new ReturningCatch();
+    Fiber caught = new Fiber(Abi.DEFAULT_FUEL, 64, true);
+    caught.pushInfo(Stop.frame(0, 1));
+    caught.pushInfo(handler.caller);
+    if (!MaskFrame.push(caught, Abi.UNMASKED)) {
+      throw new AssertionError("catch outer mask push failed: " + caught.faultMessage());
+    }
+    // Preserve the original raise-mask 1 / saved-mask 0 regression. The
+    // raise context controls handler entry; the outer frame restores 0.
+    caught.mask = Abi.MASKED_UNINTERRUPTIBLE;
+    if (!CatchFrame.push(caught, handler.entry, Abi.UNMASKED)) {
+      throw new AssertionError("catch push failed: " + caught.faultMessage());
+    }
+    caught.next = new Raiser(new HsException(HsException.USER, payload)).self;
     int caughtStatus = Dispatcher.run(caught);
-    check("catch: unwind delivers the USER payload and restores the mask",
+    check("catch: unwind delivers the USER payload and returns through mask restoration",
         caughtStatus == Abi.DONE
-            && handler.ran
-            && handler.saw
+            && handler.handlerCalls == 1
+            && handler.seen == payload
             && "payload".equals(handler.seen)
             && !(handler.seen instanceof HsException)
-            && handler.maskSeen == 0
-            && caught.mask == 0,
-        "status " + caughtStatus + " ran=" + handler.ran + " saw=" + handler.saw
-            + " seen=" + handler.seen + " mask=" + handler.maskSeen);
+            && handler.handlerMask == Abi.MASKED_UNINTERRUPTIBLE
+            && handler.callerCalls == 1
+            && handler.result == payload
+            && handler.callerMask == Abi.UNMASKED
+            && handler.callerWords == 0
+            && handler.callerRefs == 2 // Only this caller and Stop remain.
+            && caught.r[0] == payload
+            && caught.raised == null
+            && caught.mask == Abi.UNMASKED
+            && caught.stackDepthWords() == 0
+            && caught.stackDepthRefs() == 0,
+        "status " + caughtStatus + " handlerCalls=" + handler.handlerCalls
+            + " seen=" + handler.seen + " handlerMask=" + handler.handlerMask
+            + " callerCalls=" + handler.callerCalls + " callerMask=" + handler.callerMask
+            + " callerStack=" + handler.callerWords + "/" + handler.callerRefs
+            + " finalMask=" + caught.mask + " finalStack=" + caught.stackDepthWords()
+            + "/" + caught.stackDepthRefs() + " fault=" + caught.faultMessage());
 
     Fiber retry = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     retry.pushInfo(Stop.frame(0, 0));
@@ -1485,6 +1505,42 @@ public final class SelfCheck {
     @Override
     public Info info(int label) {
       return self;
+    }
+  }
+
+  /** Returns normally so the catch's restore, outer restore, and caller all run. */
+  private static final class ReturningCatch extends Code {
+    final Info entry = Info.block(this, 0, Abi.FUNCTION, "returning-handler", 0, 1, 0, 0);
+    final Info caller = Info.block(this, 1, Abi.RETURN_POINT, "after-catch", 0, 1, 0, 0);
+    int handlerCalls;
+    int callerCalls;
+    Object seen;
+    Object result;
+    int handlerMask = -1;
+    int callerMask = -1;
+    int callerWords = -1;
+    int callerRefs = -1;
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 0) {
+        handlerCalls++;
+        seen = f.r[0];
+        handlerMask = f.mask;
+      } else {
+        callerCalls++;
+        result = f.r[0];
+        callerMask = f.mask;
+        callerWords = f.stackDepthWords();
+        callerRefs = f.stackDepthRefs();
+        f.popR();
+      }
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 0 ? entry : caller;
     }
   }
 
