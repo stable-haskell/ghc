@@ -35,8 +35,11 @@ payloads are compared.
    `stm:commit-value` (in-transaction readback is 41),
    `stm:commit-readback` (post-commit read is 41).
 2. `stm:orelse` -- the left alternative writes 111 then `retry`s, so
-   its effects roll back; the right alternative writes 222 and reads
-   it back; a post-commit read observes 222, never 111.
+   its effects roll back; the right alternative first reads v
+   (pristine 0 -- rolled-back 111 absent before the fallback
+   writes), then writes 222 and reads it back; a post-commit read
+   observes 222, never 111.
+   `stm:orelse-pristine` (pre-write read is 0),
    `stm:orelse-value` (fallback result is 222),
    `stm:orelse-rollback` (rolled-back 111 is absent post-commit).
    This mirrors the protected raw-corpus rollback property

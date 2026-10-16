@@ -101,18 +101,22 @@ STM_SRC = (
     "caseOrElse :: IO ()\n"
     "caseOrElse = do\n"
     "  v <- newTVarIO (0 :: Int)\n"
-    "  x <- atomically $\n"
+    "  (p, x) <- atomically $\n"
     "    (do writeTVar v 111\n"
     "        retry)\n"
     "    `orElse`\n"
-    "    (do writeTVar v 222\n"
-    "        readTVar v)\n"
+    "    (do p <- readTVar v\n"
+    "        writeTVar v 222\n"
+    "        x <- readTVar v\n"
+    "        pure (p, x))\n"
     "  y <- atomically (readTVar v)\n"
-    "  if x /= 222\n"
-    '    then error "stm:orelse-value"\n'
-    "    else if y /= 222\n"
-    '      then error "stm:orelse-rollback"\n'
-    '      else putStrLn "stm:orelse"\n'
+    "  if p /= 0\n"
+    '    then error "stm:orelse-pristine"\n'
+    "    else if x /= 222\n"
+    '      then error "stm:orelse-value"\n'
+    "      else if y /= 222\n"
+    '        then error "stm:orelse-rollback"\n'
+    '        else putStrLn "stm:orelse"\n'
     "\n"
     "caseNested :: IO ()\n"
     "caseNested = do\n"

@@ -40,18 +40,22 @@ caseCommit = do
 caseOrElse :: IO ()
 caseOrElse = do
   v <- newTVarIO (0 :: Int)
-  x <- atomically $
+  (p, x) <- atomically $
     (do writeTVar v 111
         retry)
     `orElse`
-    (do writeTVar v 222
-        readTVar v)
+    (do p <- readTVar v
+        writeTVar v 222
+        x <- readTVar v
+        pure (p, x))
   y <- atomically (readTVar v)
-  if x /= 222
-    then error "stm:orelse-value"
-    else if y /= 222
-      then error "stm:orelse-rollback"
-      else putStrLn "stm:orelse"
+  if p /= 0
+    then error "stm:orelse-pristine"
+    else if x /= 222
+      then error "stm:orelse-value"
+      else if y /= 222
+        then error "stm:orelse-rollback"
+        else putStrLn "stm:orelse"
 
 caseNested :: IO ()
 caseNested = do
