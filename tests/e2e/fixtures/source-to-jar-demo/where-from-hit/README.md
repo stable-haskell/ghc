@@ -121,8 +121,10 @@ GHC_JVM_WHEREFROM_HIT_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_W
   native inspects any current info pointer), so HIT qualification
   here covers the single-word constructor domain only.
 
-Status: PREP (source-only) 2026-10-17 — UNRUN: qualification on all
-four legs (native `-O0`/`-O1` with `-finfo-table-map`, installed JVM
-`-O1`, opt-in JVM `-O0`) is OWED to the integrator's leased window.
-Missing selectors produce explicit `SKIP (NOT ACCEPTANCE)` results;
-a skip is never a passed acceptance case.
+Status: QUALIFIED 4/4 2026-10-16 (native `-O0`/`-O1` with
+`-finfo-table-map`, installed JVM `-O1`, JVM `-O0` opt-in; exact
+17B/empty/0; proof in `out/wherefrom-hit-bound-20261016/`).
+Establishes actual HIT + typed decode; no non-Con,
+public-wrapper, or full-heap claim. Missing selectors produce
+explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
+acceptance case.
