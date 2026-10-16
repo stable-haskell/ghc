@@ -14,7 +14,31 @@ package ghcjvm.rts;
  * fiber only after the constructor returns, on the linking thread.
  */
 public abstract class Code {
+  /**
+   * Linker trust mark (Goal 0024 THUNK/PAP seam). False until the {@code
+   * Linker} calls {@link #markTrusted} once, immediately after reflective
+   * construction; hand-built Codes stay unmarked and their thunks refuse
+   * observation fail-closed. Volatile: the mark is written on the linking
+   * thread before publication and read by observing fibers. No global
+   * registry, no class-name trust.
+   */
+  private volatile boolean trusted;
+
   protected Code() {}
+
+  /**
+   * Mark this Code as linker-constructed. Called once by the {@code
+   * Linker} immediately after reflective construction; never called for
+   * hand-built Codes.
+   */
+  void markTrusted() {
+    trusted = true;
+  }
+
+  /** Whether this Code carries the {@link #markTrusted} trust mark. */
+  boolean isTrusted() {
+    return trusted;
+  }
 
   /** Run block {@code label} on {@code f} and return its status. */
   public abstract int run(int label, Fiber f);

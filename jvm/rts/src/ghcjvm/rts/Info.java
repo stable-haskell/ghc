@@ -37,6 +37,18 @@ public final class Info {
   public final int refSlots;
   /** The constructor tag, from 1; 0 for other kinds. */
   public final int tag;
+  /**
+   * Compiler-recorded per-site proof that every captured WORD lane of a
+   * THUNK value is full machine-word width (Goal 0024 THUNK/PAP seam).
+   * False everywhere except descriptors built with an explicit per-site
+   * computation (integrator-owned codegen); {@link #thunkBlock} is the
+   * only factory that can set it true, and all existing constructors
+   * and factories default it to false. The word-lane admission gate
+   * consults this bit together with the compiler-authoritative capture
+   * counts ({@link #wordArgs}/{@link #refArgs}); it is never inferred
+   * at runtime.
+   */
+  public final boolean captureWordsFullWidth;
   /** A constructor's field representations, in field order; empty otherwise. */
   private final byte[] fieldReps;
   /**
@@ -193,6 +205,36 @@ public final class Info {
       int tag,
       byte[] fieldReps,
       String[] semanticReps) {
+    this(
+        code,
+        label,
+        kind,
+        name,
+        wordArgs,
+        refArgs,
+        formalArity,
+        wordSlots,
+        refSlots,
+        tag,
+        fieldReps,
+        semanticReps,
+        false);
+  }
+
+  private Info(
+      Code code,
+      int label,
+      int kind,
+      String name,
+      int wordArgs,
+      int refArgs,
+      int formalArity,
+      int wordSlots,
+      int refSlots,
+      int tag,
+      byte[] fieldReps,
+      String[] semanticReps,
+      boolean captureWordsFullWidth) {
     this.code = code;
     this.label = label;
     this.kind = kind;
@@ -203,6 +245,7 @@ public final class Info {
     this.wordSlots = wordSlots;
     this.refSlots = refSlots;
     this.tag = tag;
+    this.captureWordsFullWidth = captureWordsFullWidth;
     this.fieldReps = fieldReps.clone();
     if (semanticReps != null && semanticReps.length != fieldReps.length) {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");
@@ -246,6 +289,41 @@ public final class Info {
   /** A thunk entry descriptor (Goal 0006). */
   public static Info thunk(Code code, int label, String name) {
     return new Info(code, label, Abi.THUNK, name, 0, 0, 0, 0, 0, new byte[0]);
+  }
+
+  /**
+   * A thunk-block descriptor with compiler-authoritative capture counts
+   * and the per-site full-width word proof (Goal 0024 THUNK/PAP seam).
+   * Kind is {@link Abi#THUNK}, tag 0, empty field representations; the
+   * formal arity defaults to the lanes sum ({@code wordArgs + refArgs},
+   * same rule as {@link #block}). The counts are the compiler's exact
+   * capture counts for this site: observation gates validate snapshot
+   * lengths against them and consult {@code captureWordsFullWidth}
+   * before admitting word lanes.
+   */
+  public static Info thunkBlock(
+      Code code,
+      int label,
+      String name,
+      int wordArgs,
+      int refArgs,
+      int wordSlots,
+      int refSlots,
+      boolean captureWordsFullWidth) {
+    return new Info(
+        code,
+        label,
+        Abi.THUNK,
+        name,
+        wordArgs,
+        refArgs,
+        wordArgs + refArgs,
+        wordSlots,
+        refSlots,
+        0,
+        new byte[0],
+        null,
+        captureWordsFullWidth);
   }
 
   /**

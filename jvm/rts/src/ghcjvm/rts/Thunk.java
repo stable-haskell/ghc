@@ -72,6 +72,18 @@ public final class Thunk implements Blocker {
   /** Entry descriptor; kind {@link Abi#THUNK}. */
   public final Info info;
 
+  /**
+   * True exactly for a static-origin (CAF) thunk cell, false for a dynamic
+   * thunk. Set once at construction ({@code caf=false} by the plain
+   * constructors, {@code caf=true} only via the trusted {@link #cafThunk}
+   * factory); final-field safe publication covers every reader. Empty env
+   * is not a discriminator: a dynamic thunk may capture nothing and a CAF
+   * cell still carries this bit. Only the three integrator-owned CAF call
+   * sites (the two Codegen CAF emission sites plus {@code Linker.cafCell})
+   * use {@link #cafThunk}; {@link #linkHolder} stays dynamic.
+   */
+  public final boolean caf;
+
   /** Free word-lane variables captured at allocation (empty for a closed CAF). */
   private long[] words;
   /** Free reference-lane variables captured at allocation. */
@@ -102,13 +114,41 @@ public final class Thunk implements Blocker {
   }
 
   public Thunk(Info info, long[] words, Object[] refs) {
+    this(info, words, refs, false);
+  }
+
+  private Thunk(Info info, long[] words, Object[] refs, boolean caf) {
     if (info == null || info.kind != Abi.THUNK || info.code == null) {
       throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
     }
     this.info = info;
+    this.caf = caf;
     this.words = words == null ? new long[0] : words.clone();
     this.refs = refs == null ? new Object[0] : refs.clone();
     this.state = UNEVALUATED;
+  }
+
+  /**
+   * Trusted factory for a static-origin (CAF) thunk cell with an empty
+   * captured environment. Same validation as the plain constructors;
+   * sets {@link #caf} to true. Reserved for the three integrator-owned
+   * CAF call sites (the two Codegen CAF emission sites plus {@code
+   * Linker.cafCell}); every other caller uses the plain constructors,
+   * which stay dynamic.
+   */
+  public static Thunk cafThunk(Info info) {
+    return cafThunk(info, new long[0], new Object[0]);
+  }
+
+  /**
+   * Trusted factory for a static-origin (CAF) thunk cell with the given
+   * captured environment (null arrays become empty; defensive clones).
+   * Same validation as the plain constructors; sets {@link #caf} to
+   * true. Reserved for the three integrator-owned CAF call sites (the
+   * two Codegen CAF emission sites plus {@code Linker.cafCell}).
+   */
+  public static Thunk cafThunk(Info info, long[] words, Object[] refs) {
+    return new Thunk(info, words, refs, true);
   }
 
   /**
