@@ -64,6 +64,9 @@ GHC_JVM_IO_MANAGER_STORE_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JV
   python3 -m unittest tests.e2e.test_packaged_io_manager_thread_store.PackagedIOManagerThreadStore.test_02_installed_O0 -v
 ```
 
-Status: source preparation only; every native/JVM execution leg is owed.
+Status: QUALIFIED 2026-10-16 — native -O0/-O1 2/2 (exact 9B/empty/0)
+plus installed JVM -O1 SAME-source replay 1/1 (18.2 s, exact
+`store:ok` 9B, empty stderr, exit 0, stable inputs) on the
+null-marker production build. Explicit JVM -O0 follows separately.
 Missing selectors produce explicit `SKIP (NOT ACCEPTANCE)` results. A skip
 is never passed acceptance, and selected execution failures remain failures.
