@@ -85,10 +85,8 @@ GHC_JVM_STM_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_STM_O0=1 \
 
 ## Status
 
-Prep-only, OWED: packaged JVM `-O1`/`-O0` builds, `java -jar` runs,
-and the native `-O0`/`-O1` differential all run in the integrator's
-leased window. Import resolution verified source-only against the
-pinned ghc-internal revision and the shipped 207-document index (see
-above); the six-primop lowering coverage is source-level only and
-unverified at runtime. No shared-helper, oracle, or runtime change was
-made or needed for this prep.
+QUALIFIED 4/4 2026-10-16 in ONE fail-fast job (native
+`-O0`/`-O1` + installed JVM `-O1` + explicit `-O0` opt-in, ordered;
+exact 52B/empty/0; proof in `out/stm-bound-20261016/`). Deterministic
+commit/rollback/nested-bias only; no contention, wakeup, catchSTM,
+or full-STM claim.
