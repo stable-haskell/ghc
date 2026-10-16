@@ -488,6 +488,7 @@ def discover_executable_tools(home: Path) -> tuple[dict[str, Path], str | None]:
         "validator_pythonpath": lib / "validator-pythonpath.txt",
         "validator_schema": lib / "schemas" / "jstg-v2.schema.json",
         "jdk_home": lib / "jdk-home.txt",
+        "frontend_tools": lib / "frontend-tools-path.txt",
     }
     missing = [k for k, p in tools.items() if not p.exists()]
     if missing:
@@ -495,6 +496,42 @@ def discover_executable_tools(home: Path) -> tuple[dict[str, Path], str | None]:
     if not (lib / "jstg2").is_dir():
         return tools, f"install tree {home} is missing: jstg2 validator package"
     return tools, None
+
+
+def read_frontend_tools(lib: Path) -> tuple[list[str], str | None]:
+    """The recorded frontend tool PATH (one colon-separated line of absolute
+    dirs). Malformed or missing entries fail closed with a reason; the
+    caller (never the tool lookup) decides how to report it."""
+    try:
+        raw = (lib / "frontend-tools-path.txt").read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return [], f"frontend tools record unreadable: {exc}"
+    dirs = [d for d in raw.split(os.pathsep) if d]
+    if not dirs:
+        return [], "frontend tools record is empty"
+    for d in dirs:
+        if not os.path.isabs(d):
+            return [], f"frontend tools record has a non-absolute entry: {d}"
+        if not Path(d).is_dir():
+            return [], f"frontend tools record names a missing dir: {d}"
+    return dirs, None
+
+
+def frontend_env(tools: dict[str, Path]) -> dict[str, str]:
+    """Child env for the frontend step: sanitized, with the RECORDED pinned
+    tool roots prepended to PATH (so a bare `clang` resolves to the
+    declared Nix toolchain even under a minimal ambient PATH). Raises
+    ValueError on a malformed record; executable_command pre-validates
+    and reports rc 2 instead."""
+    base = build_env()
+    env = dict(base) if base is not None else dict(os.environ)
+    lib = tools["frontend_tools"].parent
+    dirs, err = read_frontend_tools(lib)
+    if err is not None:
+        raise ValueError(err)
+    prior = env.get("PATH")
+    env["PATH"] = os.pathsep.join(dirs) if not prior else os.pathsep.join(dirs) + os.pathsep + prior
+    return env
 
 
 def validator_env(tools: dict[str, Path]) -> dict[str, str]:
@@ -707,7 +744,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         mark("frontend")
         fe = executable_step("frontend", [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
                                           "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)], tmp,
-                           args.timeout)
+                           args.timeout, frontend_env(tools))
         done("frontend")
         if fe.returncode != 0:
             return 1
@@ -842,6 +879,10 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     a.opt = a.opt or "-O1"
     home = install_home(a.home)
     tools, err = discover_executable_tools(home)
+    if err:
+        print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    _, err = read_frontend_tools(tools["frontend_tools"].parent)
     if err:
         print(f"{prog}: {err}", file=sys.stderr)
         return 2

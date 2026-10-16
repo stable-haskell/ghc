@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage install-demo \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -419,6 +419,15 @@ DEMO_EXTRA_DOCS_DIR ?= $(BUILD_ROOT)/jar-hello-stage/case
 # repeated for cosmetic/metadata-only changes. Empty = full build.
 DEMO_SNAPSHOT_FROM ?=
 prepare-demo: frontend rts-build-fast compiler-build-fast prepare-demo-stage ## Build + stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
+prepare-demo-tools: ## Record the declared frontend tool PATH (NIX_CC) into the demo snapshot
+	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-demo-tools: no snapshot; run prepare-demo-stage first" >&2; exit 2; fi
+	@if [ -z "$${NIX_CC:-}" ]; then echo "prepare-demo-tools: NIX_CC is unset; run inside the pinned Nix environment" >&2; exit 2; fi
+	@set -eu; \
+	case "$$NIX_CC" in /nix/store/*) ;; *) echo "prepare-demo-tools: NIX_CC is not a store path: $$NIX_CC" >&2; exit 2;; esac; \
+	if [ ! -x "$$NIX_CC/bin/clang" ]; then echo "prepare-demo-tools: no clang under $$NIX_CC/bin" >&2; exit 2; fi; \
+	CLANG_LINE=$$("$$NIX_CC/bin/clang" --version 2>&1 | head -1); \
+	echo "$$NIX_CC/bin" > "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"; \
+	echo "prepare-demo-tools: NIX_CC=$$NIX_CC ($$CLANG_LINE)"
 prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings)
 	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
@@ -475,6 +484,7 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	for p in $$(echo "$${PYTHONPATH:-}" | tr ':' ' '); do case "$$p" in /nix/store/*) VPP="$$VPP:$$p";; *) echo "prepare-demo: ignoring non-store PYTHONPATH entry $$p";; esac; done; \
 	echo "$$VPP" > "$$SNAP/validator-pythonpath.txt"; \
 	env -i PATH=/usr/bin:/bin PYTHONPATH="$$VPP" $(PYTHON) -c "import jsonschema" || { echo "prepare-demo: validator python cannot import jsonschema" >&2; exit 2; }; \
+	$(MAKE) prepare-demo-tools; \
 	STAGE="$(BUILD_ROOT)/demo-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
 	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
 	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
@@ -525,6 +535,8 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	mkdir -p "$$P/libexec/ghc-jvm/schemas"; cp schemas/jstg-v2.schema.json "$$P/libexec/ghc-jvm/schemas/"; \
 	cp "$(BUILD_ROOT)/demo-bootlib/validator-pythonpath.txt" "$$P/libexec/ghc-jvm/validator-pythonpath.txt"; \
 	cp "$(BUILD_ROOT)/demo-bootlib/jdk-home.txt" "$$P/libexec/ghc-jvm/jdk-home.txt"; \
+	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" ]; then echo "install-demo: no frontend-tools record; run prepare-demo-tools" >&2; exit 2; fi; \
+	cp "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" "$$P/libexec/ghc-jvm/frontend-tools-path.txt"; \
 	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
 	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
 	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$$P/libexec/ghc-jvm/jvm/"; \
@@ -541,7 +553,9 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	else \
 	  echo "install-demo: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
 	fi; \
-	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
+	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
+	CLANG_VER=$$("$$TOOLS_DIR/bin/clang" --version 2>&1 | head -1); \
+	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; echo "frontend_tools=$$TOOLS_DIR ($$CLANG_VER)"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	"$$P/bin/jvm-unknown-java25-ghc" --version; \
 	echo "install-demo: installed to $$P"
 
