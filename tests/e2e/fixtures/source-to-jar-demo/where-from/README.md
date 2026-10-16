@@ -116,6 +116,10 @@ GHC_JVM_WHEREFROM_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_WHERE
   registers and implements the primop; re-admission is the integrator's
   runtime gate.
 
-Status: PREP-ONLY, UNVERIFIED. Written source-only at HEAD d67e8374 with
-no build or run. Missing selectors still produce explicit
-`SKIP (NOT ACCEPTANCE)` results; a skip is never a passed acceptance case.
+Status: RED STANDS 2026-10-16 (native `-O0`/`-O1` 2/2 PASS,
+exact 13B/empty/0, carried; installed JVM `-O1` runtime rc 1
+`wherefrom:image-unstable`, stdout 0/stderr 252B; proof +
+reproducer in `out/wherefrom-bound-20261016/`). Predicates NOT
+weakened; no JVM retry until diagnosis establishes the cause.
+Missing selectors still produce explicit `SKIP (NOT ACCEPTANCE)`
+results; a skip is never a passed acceptance case.
