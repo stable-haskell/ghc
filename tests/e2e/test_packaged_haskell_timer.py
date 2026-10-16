@@ -23,9 +23,9 @@ QUALIFIED 2026-10-16 (packaged JVM leg; documented, NOT encoded
 as xfail/skip): high-level threadDelay links and runs via the flag-0
 raw-delay route (SAME-jar outer run, exact 48B/empty/0, 17.2 s);
 NOT a full TimerManager startup claim. This test stays the true
-acceptance. Native differential leg separately owed (sandboxed-launch
-correction implemented source-only here, UNVERIFIED; capture/comparison
-runs in a later leased window).
+acceptance. Native differential leg qualified 2026-10-16 (1/1,
+exact 48B/empty/0, 1.54 s) on the current commented source;
+code identical to the JVM-executed bytes.
 
 Infrastructure mirrors tests/e2e/test_executable_metadata_pruning.py
 InstalledExecutableMetadataPruning: the maintained installed
@@ -82,8 +82,9 @@ TIMER_SRC = (
     "-- links and runs via the flag-0 raw-delay route (rtsSupportsBoundThreads\n"
     "-- lowers to 0; the retained TimerManager arm links but never runs).\n"
     "-- Exact 48B markers, empty stderr, rc 0; NOT a full TimerManager\n"
-    "-- startup claim. Executed bytes ffffa808 (pre-comment sha); code below\n"
-    "-- unchanged by qualification. Native differential leg separately owed.\n"
+    "-- startup claim. JVM-executed bytes ffffa808 (pre-comment sha); code below\n"
+    "-- unchanged by qualification. Native leg PASS 2026-10-16 on the 170bd04a\n"
+    "-- comment version (comments-only delta; code identical across versions).\n"
     "main :: IO ()\n"
     "main = do\n"
     '  putStrLn "timer:start"\n'

@@ -20,8 +20,9 @@ import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar, thread
 -- links and runs via the flag-0 raw-delay route (rtsSupportsBoundThreads
 -- lowers to 0; the retained TimerManager arm links but never runs).
 -- Exact 48B markers, empty stderr, rc 0; NOT a full TimerManager
--- startup claim. Executed bytes ffffa808 (pre-comment sha); code below
--- unchanged by qualification. Native differential leg separately owed.
+-- startup claim. JVM-executed bytes ffffa808 (pre-comment sha); code below
+-- unchanged by qualification. Native leg PASS 2026-10-16 on the 170bd04a
+-- comment version (comments-only delta; code identical across versions).
 main :: IO ()
 main = do
   putStrLn "timer:start"

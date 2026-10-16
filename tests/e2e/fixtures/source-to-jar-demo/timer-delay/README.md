@@ -29,6 +29,6 @@ bytes); code unchanged by qualification.
 ## Status
 
 Packaged JVM leg qualified (`tests/e2e/test_packaged_haskell_timer.py`
-installed leg). Native differential leg separately owed: its harness
-carries the sandboxed-launch correction source-only (UNVERIFIED);
-capture/comparison runs in a later leased window.
+installed leg, SAME-jar outer run). Native differential leg qualified
+2026-10-16: 1/1, 1.54 s, exact 48B/empty/0 on the 170bd04a source
+(comments-only delta vs JVM-executed ffffa808; code identical).
