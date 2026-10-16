@@ -39,9 +39,28 @@ mkT2 :: Int# -> Word# -> Int
 mkT2 i w = I# (i +# word2Int# w)
 
 -- Non-trivial local box. `let box = mkBox opaqueB` can neither inline
--- (NOINLINE) nor vanish (an application), so t1 captures exactly one
--- lifted free variable. Binding box directly to the top-level id would
--- let the simplifier substitute the static id and shrink t1 to (0,1).
+-- the producer (NOINLINE) nor vanish (an application). The trailing
+-- `box /= 42` guard in shared/jvmAdmit is load-bearing for t1's shape:
+-- it is a second, strict, observable use of box sequenced after all
+-- observation, and it pins box as a sibling let-bound closure captured
+-- by t1 -- hence t1 is a genuine (1,1). Without it, single-use box
+-- collapses into t1's body at both levels (measured native-O0 RED root
+-- cause, phase-1 dumps /tmp/obs-dump-20261016: O0 STG nests the
+-- `t1_shared_sat = mkBox opaqueB` application inside t1's body, leaving
+-- t1 with free vars {i}; O1 STG evaluates $wmkBox strictly inside t1's
+-- body, again free vars {i}), leaving a genuine (0,1) (desc 17,
+-- ptrs 0). With two uses -- one lazy capture inside the never-entered
+-- t1, one strict demand after observation -- float-in has no single
+-- inward target (O0), and the O1 inliner will not duplicate a
+-- non-trivial thunk RHS at two sites (it would duplicate allocation
+-- and work); NOINLINE opacity on mkBox/opaqueB further blocks
+-- case-of-known-constructor through the producer, and floating box
+-- outward past the case binders would still leave it a local let-bound
+-- variable captured by reference. Binding box directly to the
+-- top-level id would let the simplifier substitute the static id and
+-- shrink t1 to (0,1). box is forced only by the trailing guard, after
+-- all observation; t1/t2 themselves are never forced anywhere in this
+-- program, so no IND can arise from observation.
 {-# NOINLINE mkBox #-}
 mkBox :: Int -> Int
 mkBox x = x
@@ -109,8 +128,13 @@ whereFromEntry x = IO $ \s0 ->
 -- (19 for (1,1), 20 for (0,2)), and the pointer counts (1, 0). The
 -- specialized descs pin the full (ptrs, nonptrs) shape on both backends
 -- without touching backend-defined header words, sizes, or offsets.
--- Both thunks are observed before any forcing (nothing here ever forces
--- them), so both backends observe dynamic UNEVALUATED suspensions.
+-- Both thunks are observed before any forcing (t1/t2 are never forced
+-- anywhere in this program), so both backends observe dynamic
+-- UNEVALUATED suspensions. The diag vector is bound BEFORE the
+-- predicate chain and every failure carries it (deny): success legs
+-- keep exact stdout bytes and empty stderr, while any RED retains all
+-- observed values together in the stderr log. The trailing box-value
+-- guard is load-bearing for t1's (1,1) shape (see the mkBox note).
 shared :: IO ()
 shared = case opaqueI of
   I# i -> case opaqueW of
@@ -123,19 +147,31 @@ shared = case opaqueI of
               case unpackClosure# t1 of
                 (# _, _, ptrs1 #) -> case unpackClosure# t2 of
                   (# _, _, ptrs2 #) ->
+                    let p1sz = I# (sizeofArray# ptrs1)
+                        p2sz = I# (sizeofArray# ptrs2)
+                        diag = "thunkobs:diag"
+                          ++ " f1=" ++ show f1 ++ " d1=" ++ show d1
+                          ++ " p1sz=" ++ show p1sz
+                          ++ " f2=" ++ show f2 ++ " d2=" ++ show d2
+                          ++ " p2sz=" ++ show p2sz
+                          ++ " bx=" ++ show box
+                        deny tag = error (tag ++ " " ++ diag)
+                    in
                     if f1 /= 1
-                      then error "thunkobs:wherefrom-t1-miss"
+                      then deny "thunkobs:wherefrom-t1-miss"
                       else if f2 /= 1
-                        then error "thunkobs:wherefrom-t2-miss"
+                        then deny "thunkobs:wherefrom-t2-miss"
                         else if d1 /= 19
-                          then error "thunkobs:desc-t1"
+                          then deny "thunkobs:desc-t1"
                           else if d2 /= 20
-                            then error "thunkobs:desc-t2"
-                            else if I# (sizeofArray# ptrs1) /= 1
-                              then error "thunkobs:ptrs-t1"
-                              else if I# (sizeofArray# ptrs2) /= 0
-                                then error "thunkobs:ptrs-t2"
-                                else putStrLn "thunkobs:ok"
+                            then deny "thunkobs:desc-t2"
+                            else if p1sz /= 1
+                              then deny "thunkobs:ptrs-t1"
+                              else if p2sz /= 0
+                                then deny "thunkobs:ptrs-t2"
+                                else if box /= 42
+                                  then deny "thunkobs:box-value"
+                                  else putStrLn "thunkobs:ok"
 
 -- JVM-only admits (never run natively; all target-defined): THUNK
 -- data-image layout -- two-word header, stable per-image ordinals,
@@ -146,7 +182,11 @@ shared = case opaqueI of
 -- Expected payload words are pure functions of the opaque bodies above
 -- (same derivation as the unpack-closure fixture). t2's two word lanes
 -- are asserted as a set: capture order follows an implementation-keyed
--- sort the source cannot pin, so no lane order is asserted.
+-- sort the source cannot pin, so no lane order is asserted. t1's (1,1)
+-- layout (size 32, one ptr slot holding zero at index 2, payload at
+-- index 3) is pinned by the same trailing box-value guard as shared
+-- (see the mkBox note). The jvm-diag vector is bound BEFORE the
+-- predicate chain and every failure carries it, same as shared.
 jvmAdmit :: IO ()
 jvmAdmit = case opaqueI of
   I# i -> case opaqueW of
@@ -167,40 +207,66 @@ jvmAdmit = case opaqueI of
                         o2 = w64 d2 0#
                         u2 = w64 d2 2#
                         v2 = w64 d2 3#
-                    if I# (sizeofByteArray# d1a) /= 32
-                      then error "thunkobs:jvm-size-t1"
-                      else if I# (sizeofByteArray# d2) /= 32
-                        then error "thunkobs:jvm-size-t2"
-                        else if I# (sizeofArray# p1a) /= 1
-                          then error "thunkobs:jvm-ptrs-t1"
-                          else if I# (sizeofArray# p2) /= 0
-                            then error "thunkobs:jvm-ptrs-t2"
+                        s1 = I# (sizeofByteArray# d1a)
+                        s2 = I# (sizeofByteArray# d2)
+                        q1 = I# (sizeofArray# p1a)
+                        q2 = I# (sizeofArray# p2)
+                        r1 = w64 d1a 1#
+                        r2 = w64 d2 1#
+                        ps = w64 d1a 2#
+                        pl1 = w64 d1a 3#
+                        diag = "thunkobs:jvm-diag"
+                          ++ " s1=" ++ show s1 ++ " s2=" ++ show s2
+                          ++ " q1=" ++ show q1 ++ " q2=" ++ show q2
+                          ++ " o1a=" ++ show o1a ++ " o1b=" ++ show o1b
+                          ++ " o2=" ++ show o2
+                          ++ " r1=" ++ show r1 ++ " r2=" ++ show r2
+                          ++ " ps=" ++ show ps ++ " pl1=" ++ show pl1
+                          ++ " u2=" ++ show u2 ++ " v2=" ++ show v2
+                          ++ " g1=" ++ show g1 ++ " n1=" ++ show n1
+                          ++ " e1=" ++ show e1 ++ " tn1=" ++ show tn1
+                          ++ " lb1=" ++ show lb1
+                          ++ " g2=" ++ show g2 ++ " n2=" ++ show n2
+                          ++ " e2=" ++ show e2 ++ " tn2=" ++ show tn2
+                          ++ " lb2=" ++ show lb2
+                          ++ " bx=" ++ show box
+                        deny tag = error (tag ++ " " ++ diag)
+                    if s1 /= 32
+                      then deny "thunkobs:jvm-size-t1"
+                      else if s2 /= 32
+                        then deny "thunkobs:jvm-size-t2"
+                        else if q1 /= 1
+                          then deny "thunkobs:jvm-ptrs-t1"
+                          else if q2 /= 0
+                            then deny "thunkobs:jvm-ptrs-t2"
                             else if o1a == 0 || o2 == 0
-                              then error "thunkobs:jvm-ordinal-zero"
+                              then deny "thunkobs:jvm-ordinal-zero"
                               else if o1a /= o1b
-                                then error "thunkobs:jvm-ordinal-unstable"
+                                then deny "thunkobs:jvm-ordinal-unstable"
                                 else if o1a == o2
-                                  then error "thunkobs:jvm-ordinal-shared"
-                                  else if w64 d1a 1# /= 0 || w64 d2 1# /= 0
-                                    then error "thunkobs:jvm-reserved"
-                                    else if w64 d1a 2# /= 0
-                                      then error "thunkobs:jvm-ptr-slot"
-                                      else if w64 d1a 3# /= 17212176183586094827
-                                        then error "thunkobs:jvm-word-t1"
+                                  then deny "thunkobs:jvm-ordinal-shared"
+                                  else if r1 /= 0 || r2 /= 0
+                                    then deny "thunkobs:jvm-reserved"
+                                    else if ps /= 0
+                                      then deny "thunkobs:jvm-ptr-slot"
+                                      else if pl1 /= 17212176183586094827
+                                        then deny "thunkobs:jvm-word-t1"
                                         else if (u2 /= 17212176183586094827 || v2 /= 18446744073709551615)
                                               && (u2 /= 18446744073709551615 || v2 /= 17212176183586094827)
-                                          then error "thunkobs:jvm-words-t2"
+                                          then deny "thunkobs:jvm-words-t2"
                                           else if g1 /= 1 || g2 /= 1
-                                            then error "thunkobs:jvm-pap-miss"
+                                            then deny "thunkobs:jvm-pap-miss"
                                             else if n1 /= 25 || n2 /= 25
-                                              then error "thunkobs:jvm-pap-desc"
+                                              then deny "thunkobs:jvm-pap-desc"
                                               else if e1 == 0 || e1 /= e2
-                                                then error "thunkobs:jvm-pap-image"
+                                                then deny "thunkobs:jvm-pap-image"
                                                 else if tn1 == 0 || tn1 /= tn2
-                                                  then error "thunkobs:jvm-pap-table"
+                                                  then deny "thunkobs:jvm-pap-table"
                                                   else if lb1 == 0 || lb1 /= lb2
-                                                    then error "thunkobs:jvm-pap-label"
-                                                    else putStrLn "thunkobs:jvm-admit-ok"
+                                                    then deny "thunkobs:jvm-pap-label"
+                                                    else if box /= 42
+                                                      then deny "thunkobs:jvm-box-value"
+                                                      else putStrLn "thunkobs:jvm-admit-ok"
 
 -- JVM-only refusal: unpacking the (never forced) CAF dies with the named
 -- CAF diagnostic. Never run natively (native unpacks CAFs fine). The

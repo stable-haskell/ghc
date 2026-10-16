@@ -18,6 +18,18 @@ Two local application thunks over opaque `NOINLINE` producers:
 - `t1 = mkT1 i box`: payload one pointer (`box`, a non-trivial local
   `mkBox` application that can neither inline nor vanish) plus one
   full-word `Int#` lane — shape (1,1), native type 19 (`THUNK_1_1`).
+  The trailing `box /= 42` guard (shared and `jvm-admit`, sequenced
+  after all observation) is load-bearing for this shape: it is a
+  second, strict, observable use that pins `box` as a sibling
+  let-bound closure captured by `t1`. Single-use `box` collapses
+  into `t1`'s body at both levels (measured native-O0 RED root
+  cause: O0 STG nests the `mkBox` application inside `t1`, O1 STG
+  evaluates `$wmkBox` strictly inside `t1`'s body — both leave a
+  genuine (0,1) with desc 17 and zero pointers). With two uses —
+  one lazy capture inside the never-entered `t1`, one strict demand
+  after observation — float-in has no single inward target (O0)
+  and the O1 inliner will not duplicate a non-trivial thunk RHS at
+  two sites; `t1`/`t2` themselves are never forced anywhere.
 - `t2 = mkT2 i w`: payload two full-word lanes (`Int#`, `Word#`), no
   pointers — shape (0,2), native type 20 (`THUNK_0_2`).
 
@@ -43,10 +55,17 @@ section 9), so the fixture never forces for PAP observation.
 `main` dispatches on `argv` (`getArgs`, precedented by the `args`
 fixture). Native runs pass no arguments and always execute `shared`.
 
-- `shared` (no arguments): six backend-agnostic predicates, exit 0 with
-  exactly `thunkobs:ok\n` (12 bytes), empty stderr.
-- `jvm-admit`: JVM-only admits, exit 0 with exactly
-  `thunkobs:jvm-admit-ok\n` (22 bytes), empty stderr. Never run natively.
+- `shared` (no arguments): six backend-agnostic predicates plus the
+  load-bearing box-value guard, exit 0 with exactly `thunkobs:ok\n`
+  (12 bytes), empty stderr. Any predicate failure carries the full
+  `thunkobs:diag` observation vector (flags, descs, pointer counts,
+  box value) on stderr; success bytes are unchanged.
+- `jvm-admit`: JVM-only admits plus the load-bearing box-value guard,
+  exit 0 with exactly `thunkobs:jvm-admit-ok\n` (22 bytes), empty
+  stderr. Never run natively. Any predicate failure carries the full
+  `thunkobs:jvm-diag` vector (sizes, pointer counts, ordinals,
+  reserved words, ptr slot, payload words, PAP words, box value)
+  on stderr; success bytes are unchanged.
 - `jvm-refuse-caf`: unpacks the never-forced top-level CAF; must die
   with the named CAF diagnostic on stderr and nonzero exit. The
   `thunkobs:caf-admitted` fallback exists only to fail loudly if the
@@ -155,10 +174,43 @@ GHC_JVM_THUNKOBS_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_THUNKO
 
 ## Status and owed items
 
-Status: PREP-ONLY, all legs OWED (authored without any build or test
-run at HEAD `bc2f6a27`). Authored against the frozen contract sections
-1-9, `ThunkPapLayout.java`, both checks' headers and refusal needles,
-the pinned primop rows (`WhereFromOp` row 714, `UnpackClosureOp`),
+Status: CORRECTION (option-a shape enforcement), RED-UNVERIFIED until
+coordinator qualification. Native-O0 RED was observed under the
+coordinator lease: `desc-t1` fired with directly printed `d1 = 17`
+(`THUNK_0_1`), the `d2 == 20` guard passed (inference), the `ptrs-t1`
+guard fired (`sizeofArray# ptrs1 = 0`, inference), and `f1 == f2 == 1`
+HITs passed. Phase-1 root-cause analysis proved this a disproven
+fixture assumption, NOT a backend bug: single-use `box` was floated
+into `t1`'s body (O0 STG) / specialized strictly into it (O1 STG), so
+`t1`'s genuine free variables were `{i}` = (0,1) at both levels —
+tag, asm, runtime, and unpack all agree; `t2` = (0,2) fully
+consistent. Dumps: `/tmp/obs-dump-20261016` (`stg-O0.txt`,
+`stg-O1.txt`, `asm-O0.txt`, `cmm-O0.txt`, `Dbg*` sources/binaries);
+full phase-1 report in the coordinator session dir.
+
+The original RED reproducer (source `6b74b9c3`, test `d23afb68`) is
+IMMUTABLE and preserved in history; this revision is a new
+correction, never an overwrite of the RED record. The sealed binding
+(`install_fixture` exact-bytes assertion between this fixture and the
+test's embedded copy) is preserved: both copies were updated
+identically in this revision.
+
+Correction (smallest runnable, Root-authorized): keep the intended
+genuine (1,1) `t1` via the trailing strict `box /= 42` guard in both
+`shared` and `jvm-admit` — a second observable use that pins `box`
+as a sibling free variable at O0 (float-in has no single inward
+target) and O1 (the inliner will not duplicate a non-trivial thunk
+RHS at two sites); see the `mkBox` note in `Main.hs`. All 19/20 and
+ptrs 1/0 expectations are kept, and a print-all diagnostic
+(`thunkobs:diag` / `thunkobs:jvm-diag`) is bound BEFORE the
+acceptance predicates so any RED carries the full observation vector
+together on stderr (success bytes unchanged). No (1,1)-Haskell
+coverage is lost; no shape is loosened; no observed thunk is forced;
+no IND is observed; no independent-oracle file is touched.
+
+Authored against the frozen contract sections 1-9,
+`ThunkPapLayout.java`, both checks' headers and refusal needles, the
+pinned primop rows (`WhereFromOp` row 714, `UnpackClosureOp`),
 `WhereFromOps`/`UnpackClosureOps` javadoc (`PrimOps.cmm` notes), and
 `Codegen` `allocateLocalThunks`/`fillLocalThunkEnvs` plus
 `Admission.isThunkShape` (verified: local lets over application/lambda
@@ -167,16 +219,17 @@ the pinned primop rows (`WhereFromOp` row 714, `UnpackClosureOp`),
 
 Owed until the integrator's wiring batch lands (genuine dependency, not
 a re-run): every JVM leg (shared admit, `jvm-admit`, both refusals).
-Native legs are fixture-validating (no JVM dependency) but likewise
-unrun. Missing selectors produce explicit `SKIP (NOT ACCEPTANCE)`
-results; a skip is never a passed acceptance case.
+Native legs are fixture-validating (no JVM dependency). Missing
+selectors produce explicit `SKIP (NOT ACCEPTANCE)` results; a skip is
+never a passed acceptance case.
 
 Load-bearing assumptions the leased window must confirm (recorded, not
-weakened): pinned GHC emits specialized `THUNK_1_1`/`THUNK_0_2` info
-tables for (1,1)/(0,2) application thunks at both `-O0` and `-O1`;
-native `whereFrom` HITs thunks under `-finfo-table-map`; the
-integrator's per-site width proof admits full-word `Int#`/`Word#`
-captures; fault framing keeps the `REFUSED` + `unpackClosure#`
-convention the checks assert. Any window RED —— native or JVM —— is a
-finding under the usual failing-first discipline (fixture corrected,
-never predicates weakened).
+weakened): the trailing box guard pins a genuine (1,1) `t1` (desc 19,
+ptrs 1) at both `-O0` and `-O1` on both backends; pinned GHC emits
+specialized `THUNK_1_1`/`THUNK_0_2` info tables for (1,1)/(0,2)
+application thunks at both levels; native `whereFrom` HITs thunks
+under `-finfo-table-map`; the integrator's per-site width proof
+admits full-word `Int#`/`Word#` captures; fault framing keeps the
+`REFUSED` + `unpackClosure#` convention the checks assert. Any window
+RED —— native or JVM —— is a finding under the usual failing-first
+discipline (fixture corrected, never predicates weakened).
