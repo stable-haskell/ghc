@@ -39,9 +39,13 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>The wakeup feed is bounded synchronization, not timing: the
  * fixture writes {@code RDY} {@code \n} to stderr strictly before
- * the parked wait, and the feeder feeds only after observing the
- * marker (slow-start immune; the run wall cap bounds a marker that
- * never arrives). No fixed sleep anywhere on this path.
+ * the wait, and the feeder feeds only after observing the marker
+ * (slow-start immune; the run wall cap bounds a marker that never
+ * arrives). No fixed sleep anywhere on this path. Scope: the feed
+ * proves feed-after-marker, NOT park-before-readiness (a byte that
+ * lands before {@code waitRead#} executes observes ready without
+ * parking, with identical bytes). Parked-state observation needs an
+ * RTS-emitted park-registration event: product-owned, open gap.
  *
  * <p>Collection is hang-bounded: stdout drains on a daemon thread
  * while the driver waits with a wall cap, so a stuck child (a missed
@@ -135,10 +139,12 @@ public final class W1SchedAcceptBridge {
   /**
    * Ready-synced stdin feed for the wakeup probe: one byte written
    * down a live-empty pipe only after the child's stderr ready
-   * marker is observed, then stdin closed. The pipe is empty at wait
-   * time, so the child's {@code waitRead#} parks; the byte's arrival
-   * completes it through the fd worker. Causal order, no fixed
+   * marker is observed, then stdin closed. Causal order, no fixed
    * sleep; the run wall cap bounds a marker that never arrives.
+   * Scope: feed-after-marker only. Whether {@code waitRead#} had
+   * parked before the byte's arrival is unobserved from outside the
+   * child (no RTS park event exists on stderr); the parked-state
+   * handshake is an open product-owned gap, not claimed here.
    *
    * @param marker stderr bytes the child writes strictly before the
    *     parked wait (pinned {@code RDY\n})
@@ -169,6 +175,7 @@ public final class W1SchedAcceptBridge {
     argv.add("-Xverify:all");
     argv.add("-XX:-UsePerfData");
     argv.add("-Xmx1g");
+    argv.add("-XX:ActiveProcessorCount=4");
     argv.add("-cp");
     argv.add(String.join(File.pathSeparator, classpath));
     argv.add("ghcjvm.rts.Main");
