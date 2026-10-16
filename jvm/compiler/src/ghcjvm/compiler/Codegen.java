@@ -125,6 +125,9 @@ final class Codegen {
   static final ClassDesc CD_EVENTMANAGERSTORE = ClassDesc.of("ghcjvm.rts.EventManagerStore");
   static final MethodTypeDesc MT_EVENTMANAGERSTORE_GETORSET =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  static final ClassDesc CD_IOMANAGERTHREADSTORE = ClassDesc.of("ghcjvm.rts.IOManagerThreadStore");
+  static final MethodTypeDesc MT_IOMANAGERTHREADSTORE_GETORSET =
+      MethodTypeDesc.of(CD_Object, CD_Object);
   static final ClassDesc CD_SAVEDTERMIOSSTORE = ClassDesc.of("ghcjvm.rts.SavedTermiosStore");
   static final MethodTypeDesc MT_SAVEDTERMIOSSTORE_GET =
       MethodTypeDesc.of(CD_ADDR, CD_long);
@@ -4284,6 +4287,9 @@ final class Codegen {
         || Admission.TIMER_MANAGER_STORE_LABEL.equals(label)
         || Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
       emitEventManagerStore(op, k, m);
+    } else if (Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)
+        || Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+      emitIOManagerThreadStore(op, k, m);
     } else if (Admission.HS_FREE_STABLE_PTR_LABEL.equals(label)) {
       emitHsFreeStablePtr(op, k, m);
     } else if (Admission.FD_WRITE_SAFE_LABEL.equals(label)) {
@@ -5827,6 +5833,48 @@ final class Codegen {
     load(v, cb);
     cb.checkcast(CD_Object);
     cb.invokestatic(CD_EVENTMANAGERSTORE, method, MT_EVENTMANAGERSTORE_GETORSET);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * IO-manager-thread store rows: the exact event/timer {@code (addr,
+   * void#)} shapes into the {@code IOManagerThreadStore} legs
+   * (synchronous first-winner get-or-set; the carrier lane is
+   * Object, validated inside the legs).
+   */
+  private void emitIOManagerThreadStore(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+      method = "getOrSetSystemEventThreadIOManagerThreadStore";
+    } else if (Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
+      method = "getOrSetSystemTimerThreadIOManagerThreadStore";
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(1);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    Val v = argVal(op.args().get(0), m);
+    if (!v.ref()) {
+      throw new Failure(label + " carrier lane");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(v, cb);
+    cb.checkcast(CD_Object);
+    cb.invokestatic(CD_IOMANAGERTHREADSTORE, method, MT_IOMANAGERTHREADSTORE_GETORSET);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);

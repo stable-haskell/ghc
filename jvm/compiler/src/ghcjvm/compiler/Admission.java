@@ -468,6 +468,21 @@ public final class Admission {
   static final String SIGNAL_HANDLER_STORE_LABEL = "getOrSetGHCConcSignalSignalHandlerStore";
 
   /**
+   * IO-manager-thread store rows: exact labels for the pinned RTS
+   * IO-manager-thread globals (Globals.c IO-manager-thread stores,
+   * Thread.hs timerManagerThreadVar/eventManagerThreadVar unsafe ccall
+   * Ptr -&gt; IO Ptr). DISTINCT native keys from the event-manager
+   * stores above. Lower to the synchronous {@code
+   * IOManagerThreadStore} legs over the frozen {@code
+   * RuntimeGlobalStore} IO slots (no park: table get-or-set, never a
+   * downcall). Only the exact {@code (ADDR, VOID) -&gt; [ADDR]} shape
+   * admits per label; every other conv/safety/target/label/arity/rep
+   * stays refused.
+   */
+  static final String EVENT_IO_MANAGER_THREAD_STORE_LABEL = "getOrSetSystemEventThreadIOManagerThreadStore";
+  static final String TIMER_IO_MANAGER_THREAD_STORE_LABEL = "getOrSetSystemTimerThreadIOManagerThreadStore";
+
+  /**
    * HELLO-FFI termios rows: exact labels for the pinned {@code
    * c_lflag} field accessors and the {@code c_cc} address (HsBase
    * termios wrappers). Lower to the synchronous {@code PosixTermOps}
@@ -1234,7 +1249,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -2740,6 +2755,32 @@ public final class Admission {
       if ((!EVENT_MANAGER_STORE_LABEL.equals(o.name())
               && !TIMER_MANAGER_STORE_LABEL.equals(o.name())
               && !SIGNAL_HANDLER_STORE_LABEL.equals(o.name()))
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * IO-manager-thread store rows: exact {@code foreign ccall unsafe
+     * static} event/timer IO-manager-thread stores with an ADDR
+     * carrier, the VOID token, and an ADDR result. Any other label,
+     * conv, safety, target, function flag, arity, or rep stays
+     * refused.
+     */
+    boolean ioManagerThreadStore(OpE op) {
+      Op o = op.op();
+      if ((!EVENT_IO_MANAGER_THREAD_STORE_LABEL.equals(o.name())
+              && !TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(o.name()))
           || !"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())

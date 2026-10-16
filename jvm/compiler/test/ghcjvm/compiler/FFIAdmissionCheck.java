@@ -1389,6 +1389,66 @@ public final class FFIAdmissionCheck {
         "storesignal bogus label");
   }
 
+  static void ioManagerThreadStore() throws Exception {
+    Map<String, byte[]> jar = compileJar(storeFixture("StoreEventIoOk.jstg.json"), "ffi-storeeventio-ok-");
+    String manifest = manifestOf(jar, "StoreEventIoOk");
+    check(
+        "storeeventio ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/StoreEventIoOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "storeeventio ok lowers to IOManagerThreadStore.getOrSetSystemEventThreadIOManagerThreadStore",
+        blob.contains("ghcjvm/rts/IOManagerThreadStore")
+            && blob.contains("getOrSetSystemEventThreadIOManagerThreadStore")
+            && blob.contains("(Ljava/lang/Object;)Ljava/lang/Object;"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar)
+        .link("StoreEventIoOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("storeeventio ok links", entry != null, "entry is null");
+
+    String base = Files.readString(storeFixture("StoreEventIoOk.jstg.json"), StandardCharsets.UTF_8);
+    String label = "getOrSetSystemEventThreadIOManagerThreadStore";
+    refuseMutatedStoreEventIo(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + label,
+        "storeeventio safe safety");
+    refuseMutatedStoreEventIo(
+        mutate(base, "\"label\":\"" + label + "\"", "\"label\":\"" + label + "Bogus\"", "label"),
+        "foreign operation " + label + "Bogus",
+        "storeeventio bogus label");
+
+    Map<String, byte[]> tjar = compileJar(storeFixture("StoreTimerIoOk.jstg.json"), "ffi-storetimerio-ok-");
+    String tmanifest = manifestOf(tjar, "StoreTimerIoOk");
+    check(
+        "storetimerio ok admits",
+        tmanifest != null && !tmanifest.contains("foreign operation"),
+        String.valueOf(tmanifest));
+    byte[] tcode = tjar.get("hs/main/StoreTimerIoOk.class");
+    String tblob = tcode == null ? "" : new String(tcode, StandardCharsets.ISO_8859_1);
+    check(
+        "storetimerio ok lowers to IOManagerThreadStore.getOrSetSystemTimerThreadIOManagerThreadStore",
+        tblob.contains("ghcjvm/rts/IOManagerThreadStore")
+            && tblob.contains("getOrSetSystemTimerThreadIOManagerThreadStore")
+            && tblob.contains("(Ljava/lang/Object;)Ljava/lang/Object;"),
+        "missing runtime target/descriptor");
+    Object tentry = new Linker(tjar)
+        .link("StoreTimerIoOk", "entry", 1, List.of("addr"), List.of("int"));
+    check("storetimerio ok links", tentry != null, "tentry is null");
+
+    String tbase = Files.readString(storeFixture("StoreTimerIoOk.jstg.json"), StandardCharsets.UTF_8);
+    String tlabel = "getOrSetSystemTimerThreadIOManagerThreadStore";
+    refuseMutatedStoreTimerIo(
+        mutate(tbase, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation " + tlabel,
+        "storetimerio safe safety");
+    refuseMutatedStoreTimerIo(
+        mutate(tbase, "\"label\":\"" + tlabel + "\"", "\"label\":\"" + tlabel + "Bogus\"", "label"),
+        "foreign operation " + tlabel + "Bogus",
+        "storetimerio bogus label");
+  }
+
   static void refuseMutatedStoreEvent(String mutated, String needle, String label) throws Exception {
     Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
     Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
@@ -1430,6 +1490,38 @@ public final class FFIAdmissionCheck {
     String rejected;
     try {
       new Linker(jar).link("StoreSignalOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void refuseMutatedStoreEventIo(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "StoreEventIoOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("StoreEventIoOk", "entry", 1, List.of("addr"), List.of("int"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
+  }
+
+  static void refuseMutatedStoreTimerIo(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "StoreTimerIoOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("StoreTimerIoOk", "entry", 1, List.of("addr"), List.of("int"));
       rejected = null;
     } catch (Linker.Refused bad) {
       rejected = bad.getMessage();
@@ -1867,6 +1959,11 @@ public final class FFIAdmissionCheck {
       eventManagerStore();
     } catch (Exception e) {
       check("storemanager section runs", false, String.valueOf(e));
+    }
+    try {
+      ioManagerThreadStore();
+    } catch (Exception e) {
+      check("iomanagerthreadstore section runs", false, String.valueOf(e));
     }
     try {
       hsFreeStablePtr();
