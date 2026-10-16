@@ -10,12 +10,12 @@ import java.util.Arrays;
  * THUNK-CLOSURE-SIZE-ADOPTED narrow extension).
  *
  * <p>Positives (direct-Java only, each measured twice for stability
- * with state and env pinned unchanged): {@code (0,2)=>4}, {@code
- * (1,0)=>3} with a real {@link ByteArray} guest pointer, {@code
- * (1,1)=>4}, and zero-env {@code (0,0)=>2}. Trusted stub code via the
- * existing {@code markTrusted}; zero-word legs carry proof {@code
- * false} (the refs-only path is first-class) and word legs carry the
- * per-site full-width proof.
+ * with state and env pinned unchanged): {@code (2,0)=>4}, {@code
+ * (0,2)=>4}, {@code (1,0)=>3} with a real {@link ByteArray} guest
+ * pointer, {@code (1,1)=>4}, and zero-env {@code (0,0)=>2}. Trusted
+ * stub code via the existing {@code markTrusted}; zero-word legs
+ * carry proof {@code false} (the refs-only path is first-class) and
+ * word legs carry the per-site full-width proof.
  *
  * <p>Negatives (each pins {@code REFUSED} + {@code closureSize#} + its
  * exact named needle, and throws {@link IllegalStateException} — never
@@ -135,8 +135,9 @@ public final class HeapClosureThunkSizeCheck {
   private static final String NULL_NEEDLE = "REFUSED: closureSize# on a null THUNK carrier";
 
   private static final long WORD_BITS = 0xEDCBA9876543210FL;
+  private static final long WORD_BITS_2 = 0x0123456789ABCDEFL;
 
-  private static final int L_02 = 0;
+  private static final int L_20 = 0;
   private static final int L_10 = 1;
   private static final int L_11 = 2;
   private static final int L_00 = 3;
@@ -148,13 +149,16 @@ public final class HeapClosureThunkSizeCheck {
   private static final int L_GEO = 9;
   private static final int L_MM = 10;
   private static final int L_UX = 11;
+  private static final int L_02 = 12;
 
   private static final CanonicalCode TRUSTED = new CanonicalCode(16);
   private static final CountingUnmarked COUNTING = new CountingUnmarked();
   private static final ThrowingMarked THROWING = new ThrowingMarked();
 
+  private static final Info SZ_20 =
+      Info.thunkBlock(TRUSTED, L_20, "hcts-2-0", 0, 2, 0, 2, false);
   private static final Info SZ_02 =
-      Info.thunkBlock(TRUSTED, L_02, "hcts-0-2", 0, 2, 0, 2, false);
+      Info.thunkBlock(TRUSTED, L_02, "hcts-0-2", 2, 0, 2, 0, true);
   private static final Info SZ_10 =
       Info.thunkBlock(TRUSTED, L_10, "hcts-1-0", 0, 1, 0, 1, false);
   private static final Info SZ_11 =
@@ -190,7 +194,7 @@ public final class HeapClosureThunkSizeCheck {
   private static final MutVar ELEM_MV = new MutVar("hcts");
 
   static {
-    TRUSTED.bind(L_02, SZ_02);
+    TRUSTED.bind(L_20, SZ_20);
     TRUSTED.bind(L_10, SZ_10);
     TRUSTED.bind(L_11, SZ_11);
     TRUSTED.bind(L_00, SZ_00);
@@ -201,6 +205,7 @@ public final class HeapClosureThunkSizeCheck {
     TRUSTED.bind(L_UNPROVEN, SZ_UNPROVEN);
     TRUSTED.bind(L_GEO, SZ_GEO);
     TRUSTED.bind(L_MM, SZ_M2);
+    TRUSTED.bind(L_02, SZ_02);
     TRUSTED.markTrusted();
     // COUNTING is deliberately never marked; L_UX is deliberately never bound.
     THROWING.markTrusted();
@@ -287,8 +292,8 @@ public final class HeapClosureThunkSizeCheck {
 
   /** Fixture wiring audit (not gate behavior): bindings resolve as designed. */
   private static void trustAuditLeg() {
-    Info[] bound = {SZ_02, SZ_10, SZ_11, SZ_00, SZ_CAF, SZ_BH, SZ_IND, SZ_DRIFT,
-        SZ_UNPROVEN, SZ_GEO, SZ_M2};
+    Info[] bound = {SZ_20, SZ_02, SZ_10, SZ_11, SZ_00, SZ_CAF, SZ_BH, SZ_IND,
+        SZ_DRIFT, SZ_UNPROVEN, SZ_GEO, SZ_M2};
     for (Info info : bound) {
       check("audit-self-" + info.name, info.code.info(info.label) == info);
     }
@@ -300,8 +305,10 @@ public final class HeapClosureThunkSizeCheck {
   }
 
   private static void positiveLegs() {
+    expectSize("size-2-0", SZ_20,
+        new Thunk(SZ_20, new long[0], new Object[] {ELEM_CON, ELEM_BYTES}), 4);
     expectSize("size-0-2", SZ_02,
-        new Thunk(SZ_02, new long[0], new Object[] {ELEM_CON, ELEM_BYTES}), 4);
+        new Thunk(SZ_02, new long[] {WORD_BITS, WORD_BITS_2}, new Object[0]), 4);
     expectSize("size-1-0", SZ_10,
         new Thunk(SZ_10, new long[0], new Object[] {new ByteArray(8)}), 3);
     expectSize("size-1-1", SZ_11,
