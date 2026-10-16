@@ -72,7 +72,8 @@ public final class Admission {
    * ADR 0015 allowlist version 5: {@link #H1_WRITE_LABEL}, the three MD5
    * rows, the four no-libdw call rows, and the two no-libdw function-label
    * literals below. Any other label, conv, safety, arity, result, or lane
-   * stays a refusal.
+   * stays a refusal. ADR 0015 v6 adds the clock row on new constants and a
+   * new predicate below; the v5 text and carriers stay unchanged.
    */
   static final String H1_WRITE_LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite";
 
@@ -85,6 +86,15 @@ public final class Admission {
   static final String MD5_INIT_LABEL = "__hsbase_MD5Init";
   static final String MD5_UPDATE_LABEL = "__hsbase_MD5Update";
   static final String MD5_FINAL_LABEL = "__hsbase_MD5Final";
+
+  /**
+   * ADR 0015 v6 clock row: the exact {@code getMonotonicNSec} foreign label.
+   * The predicate below admits the compiled helper path only: {@code ccall
+   * unsafe static} function with one void# state token and one WORD64
+   * result. Native clock contract is pinned in the decision lease; this is
+   * the admission seam, not the behavior proof.
+   */
+  static final String CLOCK_MONOTONIC_NSEC_LABEL = "getMonotonicNSec";
 
   /**
    * ADR 0015 v5 no-libdw disabled-profile rows: the four exact {@code ccall
@@ -1223,7 +1233,8 @@ public final class Admission {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
-          || shutdownExit(op) || shutdownSignal(op) || primFloat(op)) {
+          || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
+      || clockMonotonicNsec(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1729,6 +1740,27 @@ public final class Admission {
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
           || !List.of(Rep.INT).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * ADR 0015 v6 clock row: exact {@code foreign ccall unsafe static}
+     * {@code getMonotonicNSec} with the VOID token only and a WORD64
+     * result. Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean clockMonotonicNsec(OpE op) {
+      Op o = op.op();
+      if (!CLOCK_MONOTONIC_NSEC_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 1
+          || !List.of(Rep.WORD64).equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));

@@ -103,6 +103,8 @@ final class Codegen {
   static final ClassDesc CD_FD_WRITE = ClassDesc.of("ghcjvm.rts.FdWrite");
   static final MethodTypeDesc MT_FD_WRITE =
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
+  static final ClassDesc CD_MONOTONIC_CLOCK = ClassDesc.of("ghcjvm.rts.MonotonicClock");
+  static final MethodTypeDesc MT_MONOTONIC_CLOCK_NOW_NANOS = MethodTypeDesc.of(CD_long);
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   static final ClassDesc CD_SCHEDULER = ClassDesc.of("ghcjvm.rts.Scheduler");
   static final MethodTypeDesc MT_SCHEDULER_ENABLED_CAPABILITIES =
@@ -4152,7 +4154,7 @@ final class Codegen {
   }
 
   /**
-   * ADR 0015 v5 foreign dispatch. Admission has already refused every
+   * ADR 0015 v6 foreign dispatch (v5 arms carried). Admission has already refused every
    * non-allowlisted foreign op; the per-label guards below stay as backstops.
    */
   private void emitForeign(OpE op, Cont k, Method m) throws Failure {
@@ -4180,6 +4182,8 @@ final class Codegen {
       emitIconvConvert(op, k, m);
     } else if (Admission.FD_ERRNO_LABEL.equals(label)) {
       emitFdGetErrno(op, k, m);
+    } else if (Admission.CLOCK_MONOTONIC_NSEC_LABEL.equals(label)) {
+      emitClockMonotonicNsec(op, k, m);
     } else if (Admission.FD_BOUND_LABEL.equals(label)) {
       emitFdBoundThreads(op, k, m);
     } else if (Admission.FD_STRERROR_LABEL.equals(label)) {
@@ -4539,6 +4543,35 @@ final class Codegen {
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * ADR 0015 v6 clock row: the exact {@code getMonotonicNSec(void#)}
+   * shape into {@code MonotonicClock.nowNanos} (raw 64 bits on one word
+   * lane; JVM-wide epoch origin). Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitClockMonotonicNsec(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.CLOCK_MONOTONIC_NSEC_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !List.of(Rep.WORD64).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Arg token = op.args().get(0);
+    if (!zeroWidthArg(token, m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.invokestatic(CD_MONOTONIC_CLOCK, "nowNanos", MT_MONOTONIC_CLOCK_NOW_NANOS);
+    Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }
