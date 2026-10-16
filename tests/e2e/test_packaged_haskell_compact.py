@@ -42,9 +42,9 @@ import GHC.IO (IO (..))
 -- CompactRegionEntry discipline in tests/primops/fixtures/compact-region/):
 -- NOINLINE helpers plus literal Word# sizes keep every size a runtime
 -- compactNew#/compactResize#/compactSize# call at -O0 and -O1. Only the
--- three implemented empty-region primops appear here; graph operations
--- (add/contains/fixup/sharing, block walks, allocation) stay refused and
--- out of this slice.
+-- three empty-region primops appear here; graph operations
+-- (add/contains/fixup/sharing, block walks, allocation) are outside
+-- this acceptance (their own compact-graph slice) and not exercised here.
 {-# NOINLINE newSize #-}
 newSize :: Word# -> IO Int
 newSize req = IO $ \\s0 -> case compactNew# req s0 of

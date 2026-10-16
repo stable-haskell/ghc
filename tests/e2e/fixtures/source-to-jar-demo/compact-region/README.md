@@ -57,7 +57,7 @@ No size, region count, or address appears in stdout: only the fixed
 
 ## Scope
 
-Empty regions only, matching the implemented slice. Explicitly excluded
+Empty regions only. Explicitly excluded from this acceptance
 — no fake full coverage is claimed:
 
 - Graph operations `compactAdd#` and `compactAddWithSharing#`.
@@ -104,16 +104,18 @@ GHC_JVM_COMPACT_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_COMPACT
 
 ## OWED (not claimed by this fixture)
 
-- Leased qualification itself: native `-O0`/`-O1` plus installed JVM
-  `-O1` and the explicit JVM `-O0` opt-in (this prep was written
-  source-only, with no build or run).
-- The eight refused graph/block primops above; each needs its own
-  implementation slice and acceptance before any full-compact claim.
+- Leased qualification: DONE 4/4 actual PASS 2026-10-16 (native
+  `-O0`/`-O1` + installed JVM `-O1` + explicit JVM `-O0` opt-in;
+  exact 11B/empty/0; proof in `out/compact-bound-20261016/`).
+- The eight graph/block primops above (genuinely implemented; their
+  own compact-graph acceptance prep, OWED) before any full-compact
+  claim.
 - High-bit wrap/clamp differential arms (pending a leased native
   capture, per `CompactRegionEntry`).
 - Zero-block JVM-only negative runs from the `CompactRegionNegative`
   sites (expecting an exception, never a value).
 
-Status: PREP-ONLY, UNVERIFIED. Written source-only at HEAD 9bda3a43 with
-no build or run. Missing selectors still produce explicit
-`SKIP (NOT ACCEPTANCE)` results; a skip is never a passed acceptance case.
+Status: QUALIFIED 4/4 2026-10-16 (native `-O0`/`-O1`, installed JVM
+`-O1`, JVM `-O0` opt-in; exact 11B/empty/0). Missing selectors still
+produce explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a
+passed acceptance case.

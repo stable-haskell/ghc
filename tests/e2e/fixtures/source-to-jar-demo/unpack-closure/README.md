@@ -74,8 +74,8 @@ GHC_JVM_UNPACK_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_UNPACK_O
   python3 -m unittest tests.e2e.test_packaged_haskell_unpack.PackagedHaskellUnpackClosure.test_02_installed_O0 -v
 ```
 
-Status: PREP-ONLY (OWED). Authored source-only at HEAD `d67e8374`
-without any build or test run. No qualification claim: native `-O0`/
-`-O1` and installed JVM `-O1`/`-O0` legs all await the integrator's
-leased window. Missing selectors produce explicit `SKIP (NOT
-ACCEPTANCE)` results; a skip is never a passed acceptance case.
+Status: QUALIFIED 4/4 2026-10-16 (native `-O0`/`-O1`, installed JVM
+`-O1`, JVM `-O0` opt-in; exact 10B/empty/0; proof in
+`out/unpack-bound-20261016/`). Missing selectors produce explicit
+`SKIP (NOT ACCEPTANCE)` results; a skip is never a passed acceptance
+case.
