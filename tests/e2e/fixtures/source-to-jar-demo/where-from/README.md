@@ -149,12 +149,12 @@ always misses and the suite exercises the miss leg only.
   registers and implements the primop; re-admission is the integrator's
   runtime gate.
 
-Status: REPAIRED (source-only) 2026-10-17 — the semantic repair above is
-applied but UNRUN: re-qualification on all four legs (native `-O0`/`-O1`,
-installed JVM `-O1`, opt-in JVM `-O0`) is OWED to the integrator's leased
-window. The original d37/`3310255a` RED stands preserved, unmodified, in
-`out/wherefrom-bound-20261016/` (native `-O0`/`-O1` 2/2 PASS, exact
-13B/empty/0; installed JVM `-O1` runtime rc 1
-`wherefrom:image-unstable`, stdout 0/stderr 252B). Missing selectors still
-produce explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
-acceptance case.
+Status: QUALIFIED 4/4 2026-10-16 on the TYPED repair (native
+`-O0`/`-O1`, installed JVM `-O1`, JVM `-O0` opt-in; exact
+13B/empty/0; proof in `out/wherefrom-bound-20261016/typed-4-4/`).
+Original byte-identity RED (JVM `-O1` `wherefrom:image-unstable`)
+and typed-draft native type RED preserved unmodified in
+`out/wherefrom-bound-20261016/`. Conditional scope does NOT prove
+native HIT (separate HIT fixture active). Missing selectors still
+produce explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never
+a passed acceptance case.
