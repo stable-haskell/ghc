@@ -17,6 +17,7 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -206,9 +207,14 @@ public final class NullAddrLiteralCheck {
   private static void markerRefusals(Map<String, byte[]> entries) throws Exception {
     for (String rep : List.of("lifted", "unlifted", "boxed", "int", "word", "void")) {
       Map<String, Object> doc = manifest(entries, "NullAddrStatic");
-      Map<String, Object> con = Json.obj(Json.arr(doc.get("constructors"), "constructors").getFirst(), "constructor");
+      // Json.obj views are unmodifiable: copy the constructors chain.
+      List<Object> cons = new ArrayList<>(Json.arr(doc.get("constructors"), "constructors"));
+      Map<String, Object> con = new LinkedHashMap<>(Json.obj(cons.getFirst(), "constructor"));
       con.put("field_reps", List.of(rep));
-      refused("null marker in " + rep + " field", replaceManifest(entries, "NullAddrStatic", doc),
+      cons.set(0, con);
+      Map<String, Object> changed = new LinkedHashMap<>(doc);
+      changed.put("constructors", cons);
+      refused("null marker in " + rep + " field", replaceManifest(entries, "NullAddrStatic", changed),
           "NullAddrStatic", rep.equals("void") ? "representation void" : "puts a null address in a non-addr field");
     }
     List<Map<String, Object>> malformed = List.of(
@@ -222,8 +228,24 @@ public final class NullAddrLiteralCheck {
             "module", "NullAddrStatic", "ns", "v", "name", "value"), "kind", "binding"));
     for (Map<String, Object> arg : malformed) {
       Map<String, Object> doc = manifest(entries, "NullAddrStatic");
-      named(doc.get("static_defs"), "value").put("args", List.of(arg));
-      refused("malformed marker " + Json.render(arg), replaceManifest(entries, "NullAddrStatic", doc),
+      // Json.obj views are unmodifiable: copy the static_defs chain.
+      List<Object> defs = new ArrayList<>(Json.arr(doc.get("static_defs"), "static_defs"));
+      int at = -1;
+      for (int i = 0; i < defs.size(); i++) {
+        Map<String, Object> row = Json.obj(defs.get(i), "row");
+        if ("value".equals(Json.obj(row.get("id"), "id").get("name"))) {
+          at = i;
+        }
+      }
+      if (at < 0) {
+        throw new AssertionError("missing manifest row value");
+      }
+      Map<String, Object> row = new LinkedHashMap<>(Json.obj(defs.get(at), "row"));
+      row.put("args", List.of(arg));
+      defs.set(at, row);
+      Map<String, Object> changed = new LinkedHashMap<>(doc);
+      changed.put("static_defs", defs);
+      refused("malformed marker " + Json.render(arg), replaceManifest(entries, "NullAddrStatic", changed),
           "NullAddrStatic", "has a malformed null-addr marker");
     }
   }
