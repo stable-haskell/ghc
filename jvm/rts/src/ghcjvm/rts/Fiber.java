@@ -46,6 +46,16 @@ public final class Fiber implements Stack {
    * unchanged. Volatile for remote-coherent publication.
    */
   private volatile long allocatedStackSlots = 2L * Abi.INITIAL_STACK;
+  /**
+   * Guest logical allocation counter (signed Int64 bytes, initially 0).
+   * Native contract: charge subtracts with wrap, the setter replaces,
+   * getters read. Per-Fiber (thread), never duplicated by spill/restore:
+   * it lives on the Fiber, not in the banks. Wired by the integrator
+   * (callsite charges, foreign getters); primop families access this
+   * field directly. FROZEN SEAM for AllocationCounterOps.
+   */
+  public final java.util.concurrent.atomic.AtomicLong allocCounter =
+      new java.util.concurrent.atomic.AtomicLong();
   private int wsp;
   private int rsp;
   /**
