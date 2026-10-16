@@ -417,6 +417,25 @@ final class Codegen {
 
   record Scrut(CaseE caseE, Cont outer) implements Cont {}
 
+  /**
+   * Single-cell schedule for otherwise-tail chaining (STRUCT spine fix).
+   * The {@link #otherwise} driver loop owns one cell per iteration: a level
+   * whose bindAndDispatch arm ends in an otherwise-tail stashes the next
+   * default here ({@code advanced=true}) instead of recursing, and the
+   * driver advances to it with flat Java stack. Levels that complete
+   * inline (multi/poly arms, ENTER path, terminal tails) leave {@code
+   * advanced} false and the driver stops. At most one stash happens per
+   * iteration (a prim/alg arm stashes exactly once); nested otherwise
+   * chains inside alternative right-hand sides drive their own cells, so
+   * no cell is ever shared or clobbered. A {@code null} slot selects the
+   * legacy recursive path (used by every overload default).
+   */
+  private static final class ChainSlot {
+    Alt next;
+    Cont outer;
+    boolean advanced;
+  }
+
   /** Deliver values to join block {@code label}, followed by {@code free}. */
   record ToBlock(int label, List<Ident> free, List<Rep> valueReps) implements Cont {}
 
@@ -1081,6 +1100,21 @@ final class Codegen {
   // ================================================================ expressions
 
   private void expr(Expr e, Cont k, Method m) throws Failure {
+    expr(e, k, m, null);
+  }
+
+  /**
+   * Expression lowering with otherwise-tail scheduling. A non-{@code null}
+   * {@code slot} threads only through strict-primop scrutinee descents
+   * (Case arm with an {@code OpE} scrutinee, Op arm plain primops): every
+   * other arm lowers with a {@code null} slot, so literal/constructor/
+   * application/let scrutinees, foreign/primcall ops, and nested
+   * alternative bodies keep the legacy recursive behavior (nested {@code
+   * otherwise} drivers where they chain, fail-closed overflow where they
+   * nest deeply). A {@code null} slot behaves exactly like the legacy
+   * entry.
+   */
+  private void expr(Expr e, Cont k, Method m, ChainSlot slot) throws Failure {
     switch (e) {
       // SHOW-A1 F3: an empty case evaluates the scrutinee in the case's OWN
       // continuation — enter, never return. Exactly GHC CoreToStg (Note [Empty
@@ -1092,15 +1126,16 @@ final class Codegen {
       // below-intake tests drive this arm with empty alts.
       // A1-TODO(SDR) SDR-3/SDA-5: the V6.4'b per-binding re-check plugs in at Admission.
       case CaseE c -> {
+        ChainSlot down = (slot != null && c.scrut() instanceof OpE) ? slot : null;
         if (c.alts().isEmpty()) {
-          expr(c.scrut(), k, m);
+          expr(c.scrut(), k, m, down);
         } else {
-          expr(c.scrut(), new Scrut(c, k), m);
+          expr(c.scrut(), new Scrut(c, k), m, down);
         }
       }
       case LetE let -> let(let, k, m);
       case App app -> app(app, k, m);
-      case LitE l -> deliver(List.of(litVal(l.lit(), m)), k, m);
+      case LitE l -> deliver(List.of(litVal(l.lit(), m)), k, m, null);
       case ConE c -> conApp(c, k, m);
       case OpE op -> {
         if ("foreign".equals(op.op().k())) {
@@ -1115,7 +1150,7 @@ final class Codegen {
             emitStackDecode(op, k, m);
           }
         } else {
-          primop(op, k, m);
+          primop(op, k, m, slot);
         }
       }
       case TickE t -> throw new Failure("tick reached code generation");
@@ -2526,6 +2561,16 @@ final class Codegen {
    * return an Abi status and skip ordinary delivery.
    */
   private void primop(OpE op, Cont k, Method m) throws Failure {
+    primop(op, k, m, null);
+  }
+
+  /**
+   * Primop lowering with otherwise-tail scheduling. The {@code h.lower}
+   * handler path keeps the shared legacy context; only the direct lower
+   * path threads {@code slot} to its terminal delivery. A {@code null}
+   * slot behaves exactly like the legacy entry.
+   */
+  private void primop(OpE op, Cont k, Method m, ChainSlot slot) throws Failure {
     Primops.Spec spec = Primops.spec(op.op().name());
     List<Arg> args = op.args();
     if (args.size() != spec.arity()) {
@@ -2582,7 +2627,7 @@ final class Codegen {
         owner == null ? op.op().name() : owner.pretty(),
         32 + argSlots.length * 8 + resultSlots.length * 8);
     spec.emitter().emit(m.cb, argSlots, resultSlots);
-    deliver(results, k, m);
+    deliver(results, k, m, slot);
   }
 
   /**
@@ -3001,6 +3046,15 @@ final class Codegen {
   // ============================================================= delivery
 
   private void deliver(List<Val> vals, Cont k, Method m) throws Failure {
+    deliver(vals, k, m, null);
+  }
+
+  /**
+   * Value delivery with otherwise-tail scheduling. Only the {@code Scrut}
+   * arm threads {@code slot}; terminal arms are unchanged. A {@code null}
+   * slot behaves exactly like the legacy entry.
+   */
+  private void deliver(List<Val> vals, Cont k, Method m, ChainSlot slot) throws Failure {
     switch (k) {
       case Tail t -> {
         writeResults(vals, m);
@@ -3008,7 +3062,7 @@ final class Codegen {
         m.cb.ireturn();
       }
       case ToBlock tb -> transfer(tb.label(), vals, tb.free(), m, Abi.CONTINUE);
-      case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), m);
+      case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), m, false, slot);
     }
   }
 
@@ -3065,7 +3119,7 @@ final class Codegen {
   }
 
   private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m) throws Failure {
-    bindAndDispatch(c, vals, outer, m, false);
+    bindAndDispatch(c, vals, outer, m, false, null);
   }
 
   /**
@@ -3176,6 +3230,23 @@ final class Codegen {
    *     constructor or other evaluated value); do not ENTER again.
    */
   private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m, boolean entered) throws Failure {
+    bindAndDispatch(c, vals, outer, m, entered, null);
+  }
+
+  /**
+   * Case dispatch with otherwise-tail scheduling.
+   *
+   * @param entered when true, {@code vals} are already the result of ENTER (a
+   *     constructor or other evaluated value); do not ENTER again.
+   * @param slot when non-{@code null}, a prim/alg arm ending in an
+   *     otherwise-tail stashes its next default here ({@code advanced=true})
+   *     and returns instead of recursing, for the {@link #otherwise}
+   *     driver to advance to; a {@code null} slot takes the legacy
+   *     recursive path. Alternative bodies always lower with a {@code
+   *     null} slot.
+   */
+  private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m, boolean entered,
+      ChainSlot slot) throws Failure {
     CodeBuilder cb = m.cb;
     // A continuation shared by several alternatives becomes a join block, so
     // it is emitted once rather than once per alternative.
@@ -3234,7 +3305,7 @@ final class Codegen {
           store(l, cb);
         }
       }
-      expr(alt.rhs(), outer, m);
+      expr(alt.rhs(), outer, m, null);
       return;
     }
     Local scrut = null;
@@ -3260,15 +3331,21 @@ final class Codegen {
         if (deflt == null) {
           throw new Failure("polymorphic case without a default");
         }
-        expr(deflt.rhs(), outer, m);
+        expr(deflt.rhs(), outer, m, null);
       }
       case "prim" -> {
         for (Alt a : alts) {
           Label next = cb.newLabel();
           compareLiteral(cb, scrut, a.lit());
           cb.ifne(next);
-          expr(a.rhs(), outer, m);
+          expr(a.rhs(), outer, m, null);
           cb.labelBinding(next);
+        }
+        if (slot != null) {
+          slot.next = deflt;
+          slot.outer = outer;
+          slot.advanced = true;
+          return;
         }
         otherwise(deflt, outer, m);
       }
@@ -3291,8 +3368,14 @@ final class Codegen {
           cb.lcmp();
           cb.ifne(next);
           readFields(scrut, con, a.binders(), m);
-          expr(a.rhs(), outer, m);
+          expr(a.rhs(), outer, m, null);
           cb.labelBinding(next);
+        }
+        if (slot != null) {
+          slot.next = deflt;
+          slot.outer = outer;
+          slot.advanced = true;
+          return;
         }
         otherwise(deflt, outer, m);
       }
@@ -3330,15 +3413,42 @@ final class Codegen {
     }
   }
 
+  /**
+   * Otherwise-tail driver (STRUCT spine fix): default right-hand sides
+   * that are themselves cases are scheduled iteratively with flat Java
+   * stack instead of recursing otherwise→expr per level. Each iteration
+   * emits exactly one chain level through the existing descent ({@code
+   * expr}→{@code primop}→{@code deliver}→{@code bindAndDispatch} with a
+   * fresh slot); a level ending in an otherwise-tail stashes its next
+   * default and the driver advances, while levels completing inline
+   * (multi/poly arms, ENTER path, terminal tails) stop it. Emission
+   * order, binders, and branch checks are identical to the recursive
+   * form; only the Java-stack shape changes. Non-Case tails lower
+   * inline exactly as before.
+   */
   private void otherwise(Alt deflt, Cont outer, Method m) throws Failure {
-    if (deflt != null) {
-      expr(deflt.rhs(), outer, m);
-      return;
+    Alt cur = deflt;
+    Cont curOuter = outer;
+    for (;;) {
+      if (cur == null) {
+        m.cb.aload(1);
+        m.cb.ldc("no case alternative matched");
+        m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        m.cb.ireturn();
+        return;
+      }
+      if (!(cur.rhs() instanceof CaseE next)) {
+        expr(cur.rhs(), curOuter, m);
+        return;
+      }
+      ChainSlot slot = new ChainSlot();
+      expr(next, curOuter, m, slot);
+      if (!slot.advanced) {
+        return;
+      }
+      cur = slot.next;
+      curOuter = slot.outer;
     }
-    m.cb.aload(1);
-    m.cb.ldc("no case alternative matched");
-    m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
-    m.cb.ireturn();
   }
 
   /**
