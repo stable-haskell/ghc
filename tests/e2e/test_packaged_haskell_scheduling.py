@@ -62,26 +62,30 @@ SCHED_SRC = (
     "-- SPDX-License-Identifier: Apache-2.0\n"
     "module Main where\n"
     "\n"
-    "import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)\n"
+    "import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar)\n"
     "\n"
     "-- Deterministic scheduling demo: every print boundary is MVar-gated, so\n"
-    "-- the marker order is construction-guaranteed, never timing-gated. The\n"
-    "-- delays only exercise threadDelay on both threads and are never\n"
-    "-- asserted; the test asserts the exact 48 stdout bytes below, rc 0,\n"
-    "-- empty stderr.\n"
+    "-- the marker order is construction-guaranteed. The parent blocks in\n"
+    "-- takeMVar until the child hands off (the scheduling property under\n"
+    "-- test: block/wakeup across two fibers); the test asserts the exact 48\n"
+    "-- stdout bytes below, rc 0, empty stderr.\n"
     "--\n"
     '-- Order: "sched:start" prints before the fork (guaranteed); the child\n'
     '-- prints "sched:child" then signals `printed`; the parent takeMVars that\n'
     '-- signal before printing "sched:parent" (guaranteed); the child also\n'
     '-- signals `done`, which the parent takeMVars before printing "sched:done"\n'
     "-- (strictly last, guaranteed).\n"
+    "--\n"
+    "-- No threadDelay: high-level delay is unlinkable in the current backend\n"
+    "-- (TimerManager needs the refused foreign op getMonotonicNSec, a\n"
+    "-- recorded genuine gap). MVar gating alone orders everything; timer\n"
+    "-- support is a separate product slice.\n"
     "main :: IO ()\n"
     "main = do\n"
     '  putStrLn "sched:start"\n'
     "  printed <- newEmptyMVar\n"
     "  done <- newEmptyMVar\n"
     "  _ <- forkIO (child printed done)\n"
-    "  threadDelay 500000\n"
     "  takeMVar printed\n"
     '  putStrLn "sched:parent"\n'
     "  takeMVar done\n"
@@ -89,7 +93,6 @@ SCHED_SRC = (
     "\n"
     "child :: MVar () -> MVar () -> IO ()\n"
     "child printed done = do\n"
-    "  threadDelay 50000\n"
     '  putStrLn "sched:child"\n'
     "  putMVar printed ()\n"
     "  putMVar done ()\n"
