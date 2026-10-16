@@ -5391,11 +5391,14 @@ and the current `WhereFromOps`/`UnpackClosureOps`/`StackDecodeItbl`/
 `Linker`/`Info`/`Thunk`/`Pap`/`IpeRegistry` sources (no new registries,
 no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
 
-1. Scope: THUNK full (whereFrom + unpack); PAP whereFrom-only; IND,
-   BLACKHOLE, and all other carriers stay LOUDLY refused (named).
+1. Scope: THUNK full (whereFrom + unpack) for DYNAMIC UNEVALUATED
+   thunks only; PAP whereFrom-only; all else LOUDLY refused (named):
+   CAF/static thunks (THUNK_STATIC semantics outstanding — pinned
+   `Layout` selects 21 from `SMRep.isStatic`; never silently exposed
+   as dynamic), BLACKHOLE and INDIRECTION states (no chase; native
+   reports IND, a different closure), and all other carriers.
    Pinned no-force kept: `topDmd`/`NoEffect`, no `enter`/`publish`/
-   `revertBlackhole`, no INDirection chase (native reports IND, a
-   different closure), `payload()` never read, straight-line handlers.
+   `revertBlackhole`, `payload()` never read, straight-line handlers.
 2. Image: canonical per `(Info, ptrs, nonptrs)` in the existing
    `ShapeKey`/`FORWARD`/`BY_OWNER` maps. New integrator-owned
    `StackDecodeItbl.imageForThunk/imageForPap` (kind-checked); struct
@@ -5421,7 +5424,13 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    pointer, so no honest mapping exists). Header ordinal: existing
    identity map.
 5. HeapInfo: REUSED record; `constrTag` = -1 documents n/a for
-   non-constructors (image tag slot stays 0). Attach (integrator):
+   non-constructors (image tag slot stays 0). Origin (integrator):
+   per-value final `caf` flag on Thunk (default false = dynamic),
+   set only via a package-private overload used solely at
+   `Linker.cafCell` (the single static site; BcoOps/MutVar/codegen
+   dynamics unchanged); per-Info metadata always describes the
+   dynamic interpretation, and CAF values refuse BEFORE consulting
+   it. Empty env is not a discriminator. Attach (integrator):
    Linker per canonical THUNK Info at link, best-effort like
    constructors (gap leaves null, consumers refuse); PAP canonical
    image + entry published lazily on first PAP whereFrom under lock
