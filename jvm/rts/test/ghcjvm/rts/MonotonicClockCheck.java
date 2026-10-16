@@ -23,8 +23,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Predicates only: no absolute origin value is ever asserted here
  * (upstream T23687 is the independent clock oracle). Elapsed
- * predicates use plain {@code long} subtraction and {@link
- * Long#compareUnsigned}, the exact operations consumers rely on.
+ * predicates route through {@code MonotonicClock.elapsed}, the exact
+ * production operation consumers rely on, with {@link
+ * Long#compareUnsigned} for the unsigned reading.
  *
  * <p>Run: {@code timeout 120 java -Xmx1g -cp <classes>
  * ghcjvm.rts.MonotonicClockCheck}. Prints {@code ok <name>} / {@code
@@ -53,7 +54,7 @@ public final class MonotonicClockCheck {
     boolean ordered = true;
     for (int i = 0; i < 10_000; i++) {
       long cur = MonotonicClock.nowNanos();
-      long delta = cur - prev;
+      long delta = MonotonicClock.elapsed(cur, prev);
       if (delta < 0) {
         ordered = false;
         break;
@@ -63,21 +64,21 @@ public final class MonotonicClockCheck {
     check("repeated-nondecreasing", ordered, "live reads went backwards");
   }
 
-  /** (2) Negative-origin elapsed identity on synthetic pairs. */
+  /** (2) Negative-origin elapsed identity via the production seam. */
   private static void negativeOriginIdentity() {
     long start = -100L;
     long end = -90L;
-    long delta = end - start;
+    long delta = MonotonicClock.elapsed(end, start);
     check("negative-origin-elapsed", delta == 10L, "delta=" + delta);
     check("negative-origin-unsigned",
         Long.compareUnsigned(delta, 10L) == 0, "delta=" + delta);
   }
 
-  /** (3) Signed raw rollover wraps through the exact consumer operation. */
+  /** (3) Signed raw rollover wraps through the production seam. */
   private static void signedRollover() {
     long start = Long.MAX_VALUE - 5L;
     long end = Long.MIN_VALUE + 4L;
-    long delta = end - start;
+    long delta = MonotonicClock.elapsed(end, start);
     check("signed-rollover", delta == 10L, "delta=" + delta);
     check("signed-rollover-unsigned",
         Long.compareUnsigned(delta, 10L) == 0, "delta=" + delta);
@@ -86,11 +87,11 @@ public final class MonotonicClockCheck {
   /** (4) Deltas wider than 2^32 are preserved exactly (no 32-bit lane). */
   private static void wideDeltaPreserved() {
     long big = (1L << 32) + 5L;
-    long delta = big - 0L;
+    long delta = MonotonicClock.elapsed(big, 0L);
     check("wide-delta-exact", delta == 0x1_0000_0005L, "delta=" + delta);
     check("wide-delta-unsigned",
         Long.compareUnsigned(delta, 0x1_0000_0005L) == 0, "delta=" + delta);
-    long crossed = (1L << 32) - (-1L);
+    long crossed = MonotonicClock.elapsed(1L << 32, -1L);
     check("wide-delta-crosses-zero",
         crossed == 0x1_0000_0001L, "crossed=" + crossed);
   }
@@ -124,28 +125,34 @@ public final class MonotonicClockCheck {
     second.join();
     check("ordered-threads-joined", !first.isAlive() && !second.isAlive(),
         "first-alive=" + first.isAlive() + " second-alive=" + second.isAlive());
-    long d1 = t1.get() - t0;
-    long d2 = t2.get() - t1.get();
+    long d1 = MonotonicClock.elapsed(t1.get(), t0);
+    long d2 = MonotonicClock.elapsed(t2.get(), t1.get());
     check("ordered-threads-t1-after-t0", d1 >= 0, "d1=" + d1);
     check("ordered-threads-t2-after-t1", d2 >= 0, "d2=" + d2);
   }
 
   /**
-   * (6) Errno canary. A pure JVM clock read performs no native call,
-   * so it is errno-neutral by construction: there is no native
-   * boundary at which this read could observe or disturb {@code
-   * errno}. This row records that contract and asserts its load-bearing
-   * half, that {@link MonotonicClock} declares no native method.
+   * (6) Errno canary. {@code System.nanoTime} is a host call, so
+   * modifier inspection cannot prove errno neutrality. This row
+   * proves it behaviorally instead: plant a known sentinel in the
+   * calling thread's {@link DeviceErrno} cell, read the clock, and
+   * assert the cell is unchanged. The prior value is always
+   * restored, so the canary leaves no trace.
    */
   private static void errnoCanary() {
-    boolean anyNative = false;
-    for (Method m : MonotonicClock.class.getDeclaredMethods()) {
-      if (Modifier.isNative(m.getModifiers())) {
-        anyNative = true;
-      }
+    int prior = DeviceErrno.get();
+    int sentinel = prior == 0x5EED ? 0xE117 : 0x5EED;
+    DeviceErrno.set(sentinel);
+    try {
+      MonotonicClock.nowNanos();
+      int after = DeviceErrno.get();
+      check("errno-neutral-clock-read", after == sentinel,
+          "prior=" + prior + " sentinel=" + sentinel + " after=" + after);
+    } finally {
+      DeviceErrno.set(prior);
     }
-    check("errno-neutral-no-native", !anyNative,
-        "MonotonicClock must declare no native methods");
+    check("errno-canary-restored", DeviceErrno.get() == prior,
+        "prior=" + prior + " now=" + DeviceErrno.get());
   }
 
   /** Reflective seam: descriptor, finality, and constructor shape. */
@@ -165,9 +172,28 @@ public final class MonotonicClockCheck {
     // ()J: no parameters, long return, static entry.
     check("seam-nowNanos-descriptor-J", shape, "method=" + m);
     Method[] declared = MonotonicClock.class.getDeclaredMethods();
-    check("seam-only-method",
-        declared.length == 1 && declared[0].getName().equals("nowNanos"),
-        "declared=" + declared.length);
+    List<String> pub = new ArrayList<>();
+    for (Method d : declared) {
+      if (Modifier.isPublic(d.getModifiers())) {
+        pub.add(d.getName());
+      }
+    }
+    check("seam-public-only-nowNanos",
+        pub.size() == 1 && pub.get(0).equals("nowNanos"), "public=" + pub);
+    Method e;
+    try {
+      e = MonotonicClock.class.getDeclaredMethod("elapsed", long.class, long.class);
+    } catch (NoSuchMethodException ex) {
+      e = null;
+    }
+    check("seam-elapsed-helper",
+        e != null
+            && e.getReturnType() == long.class
+            && Modifier.isStatic(e.getModifiers())
+            && !Modifier.isPublic(e.getModifiers())
+            && !Modifier.isProtected(e.getModifiers())
+            && !Modifier.isPrivate(e.getModifiers()),
+        "elapsed=" + e);
   }
 
   public static void main(String[] args) throws Exception {

@@ -46,7 +46,14 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # HELLO-FFI iconv open/close rows: + 1 (IconvOps allowlist positive).
 # HELLO-FFI fd errno row: + 1 (DeviceErrno allowlist positive).
 # HELLO-FFI fd strerror row: + 1 (StrerrorOps allowlist positive).
-EXPECTED_CHECKS = 317
+# Pre-existing drift reconciled to exact source checks (5 checks, 4 commits):
+# b3a9b42a + 1 (SafeIoOps allowlist positive),
+# 8caec067 + 1 (EventManagerStore allowlist positive),
+# b4ef3517 + 1 (PosixTermOps allowlist positive),
+# 99309a9f + 2 (Delay allowlist positive AND TimerService-rejected negative).
+# 33e43700 SelfCheck repair is count-neutral; c716df51 clock slice adds none.
+# 317 + 5 = 322, measured.
+EXPECTED_CHECKS = 322
 
 
 def java() -> str:
@@ -77,7 +84,12 @@ class RuntimeSelfCheck(unittest.TestCase):
                        "absent own-namespace superclass is rejected",
                        "unknown representation exits 3",
                        "final String superclass exits 5",
-                       "absent superclass exits 5"):
+                       "absent superclass exits 5",
+                       "SafeIoOps is on the runtime allowlist",
+                       "EventManagerStore is on the runtime allowlist",
+                       "PosixTermOps is on the runtime allowlist",
+                       "Delay is on the runtime allowlist",
+                       "TimerService outside the runtime allowlist is rejected"):
             self.assertTrue(any(needed in line for line in lines), f"missing check: {needed}")
 
 

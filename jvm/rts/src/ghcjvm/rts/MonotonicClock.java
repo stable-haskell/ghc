@@ -34,6 +34,16 @@ public final class MonotonicClock {
    * @return {@code System.nanoTime() - EPOCH}
    */
   public static long nowNanos() {
-    return System.nanoTime() - EPOCH;
+    return elapsed(System.nanoTime(), EPOCH);
+  }
+
+  /**
+   * Pure elapsed seam: {@code now - epoch} with no scaling, abs, clamp,
+   * or lane narrowing. Package-private so deterministic edge vectors
+   * exercise the exact production operation; the only public entry
+   * remains {@link #nowNanos}.
+   */
+  static long elapsed(long now, long epoch) {
+    return now - epoch;
   }
 }

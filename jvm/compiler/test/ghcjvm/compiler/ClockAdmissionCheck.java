@@ -138,6 +138,27 @@ public final class ClockAdmissionCheck {
         negRejected != null && negRejected.contains("foreign operation getMonotonicNSec"),
         String.valueOf(negRejected));
 
+    // The clock call stays valid; the outer case scrutinizes a forbidden
+    // DATA label independently, so the refusal must name the label gate.
+    Map<String, byte[]> labelJar =
+        compileJar(clockFixture("ClockMonotonicDataLabel.jstg.json"), "clock-label-");
+    String labelManifest = manifestOf(labelJar, "ClockMonotonicDataLabel");
+    check(
+        "clock data label refusal is recorded",
+        labelManifest != null && labelManifest.contains("literal label is not supported"),
+        String.valueOf(labelManifest));
+    String labelRejected;
+    try {
+      new Linker(labelJar).link("ClockMonotonicDataLabel", "entry", 1, List.of("int"), List.of("lifted"));
+      labelRejected = null;
+    } catch (Linker.Refused bad) {
+      labelRejected = bad.getMessage();
+    }
+    check(
+        "clock data label link is refused",
+        labelRejected != null && labelRejected.contains("literal label is not supported"),
+        String.valueOf(labelRejected));
+
     String base = Files.readString(clockFixture("ClockMonotonicOk.jstg.json"), StandardCharsets.UTF_8);
     String voidVar =
         "{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}";
@@ -185,6 +206,10 @@ public final class ClockAdmissionCheck {
             "dynamic reshape"),
         "foreign operation <dynamic>",
         "clock dynamic target");
+    // Prepending a data label makes arity 2: the clock arity guard
+    // refuses before literal validation, so the foreign-arity message is
+    // the correct explicit expectation (the label gate itself is covered
+    // by the ClockMonotonicDataLabel fixture above).
     refuseMutated(
         mutate(
             base,
@@ -192,9 +217,9 @@ public final class ClockAdmissionCheck {
             "\"args\":[{\"lit\":{\"l\":\"label\",\"name\":\"libdwPoolRelease\",\"what\":\"data\"}},"
                 + voidVar
                 + "]",
-            "data label arg"),
-        "literal label is not supported",
-        "clock data label arg");
+            "data label arity"),
+        "foreign operation getMonotonicNSec",
+        "clock data label arity");
   }
 
   /** Runs the clock section. Exits nonzero on any failure. */
