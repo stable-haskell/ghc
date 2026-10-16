@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ClosureSizeOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "heapclosure",
+  "java_class": "HeapClosureFamily",
+  "schema_version": 1
+}

@@ -425,6 +425,7 @@ public final class W1SchedAcceptCheck {
   private static void exitovertake() {
     runCancel("release-boundary", W1SchedAcceptBridge::exitOvertakeAtReleaseBoundary);
     runCancel("drain-abandon", W1SchedAcceptBridge::exitOvertakeAbandonsCFinalizerDrain);
+    runCancel("signal-routing", W1SchedAcceptBridge::exitSignalTerminalRouting);
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);

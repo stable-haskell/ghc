@@ -6,7 +6,8 @@ package ghcjvm.rts;
  * constructor or stop frame (ADR 0012 section 1).
  *
  * <p>Every field is final and set in the constructor, so an Info is safely
- * published once constructed.
+ * published once constructed — except the link-time {@link #heapInfo}
+ * descriptor, attached once under a volatile write before publication.
  */
 public final class Info {
   /** The Code instance holding the block; null for a constructor. */
@@ -48,6 +49,107 @@ public final class Info {
    * meaning for size accounting. Never consulted by reachability (WeakTrace).
    */
   private final String[] semanticReps;
+
+  /**
+   * Immutable constructor heap-info descriptor (Goal 0028 heap seam),
+   * attached once by the {@link Linker} to canonical manifest
+   * constructor Infos. Null means unavailable (every non-manifest
+   * descriptor and any manifest shape the layout cannot represent —
+   * consumers refuse, nothing is inferred). Volatile: written once on
+   * the linking thread before the descriptor is published.
+   */
+  private volatile HeapInfo heapInfo;
+
+  /**
+   * Constructor heap identity: the canonical info-table image addresses
+   * plus the pinned native layout facts, built by the {@link Linker}
+   * from structured constructor identity and the exact manifest {@code
+   * field_reps} (never name parsing).
+   *
+   * @param structAddr standard-struct base (ptrs u32@0, nptrs u32@4,
+   *     native type u32@8, zero-based constructor tag u32@12)
+   * @param keyAddr info key at {@code struct + 16} (the {@code whereFrom#}
+   *     / IPE lookup key)
+   * @param nativeType pinned native closure type ({@code CONSTR} family)
+   * @param constrTag zero-based constructor tag ({@code Info.tag - 1})
+   * @param ptrCount GC-pointer fields (one word each)
+   * @param nonptrCount payload NON-POINTER WORDS (packed per the pinned
+   *     size rule, never field counts)
+   * @param fieldOffsets payload byte offset per field index, in field
+   *     order (pointers first, then payload with native alignment)
+   */
+  public record HeapInfo(
+      Addr structAddr,
+      Addr keyAddr,
+      int nativeType,
+      int constrTag,
+      int ptrCount,
+      int nonptrCount,
+      int[] fieldOffsets) {
+    public HeapInfo {
+      if (structAddr == null || keyAddr == null || fieldOffsets == null) {
+        throw new NullPointerException("HeapInfo null member");
+      }
+      fieldOffsets = fieldOffsets.clone();
+    }
+
+    @Override
+    public int[] fieldOffsets() {
+      return fieldOffsets.clone();
+    }
+  }
+
+  /** The attached heap-info descriptor, or null when unavailable. */
+  public HeapInfo heapInfo() {
+    return heapInfo;
+  }
+
+  /**
+   * Attach the heap-info descriptor once, on the linking thread.
+   *
+   * @throws NullPointerException when {@code heapInfo} is null
+   * @throws IllegalStateException when a descriptor is already attached
+   */
+  void attachHeapInfo(HeapInfo heapInfo) {
+    if (heapInfo == null) {
+      throw new NullPointerException("Info.attachHeapInfo null");
+    }
+    if (this.heapInfo != null) {
+      throw new IllegalStateException("Info heap descriptor already attached: " + name);
+    }
+    this.heapInfo = heapInfo;
+  }
+
+  /**
+   * Pinned native constructor closure type for a pointer/non-pointer
+   * shape (Goal 0028 heap seam). Exact port of {@code rtsClosureType}
+   * for {@code Constr} (pinned {@code compiler/GHC/Runtime/Heap/
+   * Layout.hs:452-459}; numbers from pinned {@code rts-headers/include/
+   * rts/storage/ClosureTypes.h:27-34}): specialized while the shape is
+   * small, {@code CONSTR_NOCAF} for pointer-free shapes past two
+   * non-pointers, else generic {@code CONSTR}.
+   */
+  public static int constrNativeType(int ptrs, int nonptrs) {
+    if (ptrs == 1 && nonptrs == 0) {
+      return 2; // CONSTR_1_0
+    }
+    if (ptrs == 0 && nonptrs == 1) {
+      return 3; // CONSTR_0_1
+    }
+    if (ptrs == 2 && nonptrs == 0) {
+      return 4; // CONSTR_2_0
+    }
+    if (ptrs == 1 && nonptrs == 1) {
+      return 5; // CONSTR_1_1
+    }
+    if (ptrs == 0 && nonptrs == 2) {
+      return 6; // CONSTR_0_2
+    }
+    if (ptrs == 0) {
+      return 7; // CONSTR_NOCAF
+    }
+    return 1; // CONSTR
+  }
 
   public Info(
       Code code,

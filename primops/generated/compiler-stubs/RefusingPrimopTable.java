@@ -51,7 +51,6 @@ public final class RefusingPrimopTable {
     m.put("MkApUpd0_Op", new Row("MkApUpd0_Op", "mkApUpd0#", new String[] {"BCO"}, new String[] {"a"}, false, "NoEffect", false));
     m.put("NewBCOOp", new Row("NewBCOOp", "newBCO#", new String[] {"ByteArray#", "ByteArray#", "Array# a", "Int#", "ByteArray#", "State# s"}, new String[] {"State# s", "BCO"}, false, "ReadWriteEffect", false));
     m.put("UnpackClosureOp", new Row("UnpackClosureOp", "unpackClosure#", new String[] {"a"}, new String[] {"Addr#", "ByteArray#", "Array# b"}, false, "NoEffect", false));
-    m.put("ClosureSizeOp", new Row("ClosureSizeOp", "closureSize#", new String[] {"a"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("GetApStackValOp", new Row("GetApStackValOp", "getApStackVal#", new String[] {"a", "Int#"}, new String[] {"Int#", "b"}, false, "NoEffect", false));
     m.put("WhereFromOp", new Row("WhereFromOp", "whereFrom#", new String[] {"a", "Addr#", "State# s"}, new String[] {"State# s", "Int#"}, false, "NoEffect", false));
     m.put("SetThreadAllocationCounter", new Row("SetThreadAllocationCounter", "setThreadAllocationCounter#", new String[] {"Int64#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));

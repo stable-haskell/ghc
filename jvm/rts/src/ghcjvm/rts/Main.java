@@ -178,7 +178,11 @@ public final class Main {
       return hsExit(Abi.EXIT_OK);
     }
     if (io) {
-      return hsExit(runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker));
+      int status = runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker);
+      if (status == SIGNAL_TERMINAL_PENDING) {
+        return hsExit(deliverSignalTerminal());
+      }
+      return hsExit(status);
     }
     Fiber f;
     try {
@@ -230,6 +234,21 @@ public final class Main {
     int steps;
     boolean more;
   }
+
+  /**
+   * In-process sentinel: runIo finished cleanup for a SIGNAL exit and the
+   * outer CLI boundary must deliver it. Never a real exit status, never
+   * mapped in-process.
+   */
+  static final int SIGNAL_TERMINAL_PENDING = Integer.MIN_VALUE;
+
+  /**
+   * Process-owned pending signal terminal, published by runIo alongside
+   * {@link #SIGNAL_TERMINAL_PENDING} and consumed once by {@link
+   * #deliverSignalTerminal}. Volatile: written before runIo returns,
+   * read after the carrier unbind.
+   */
+  static volatile RuntimeExitControl.Request signalTerminalRequest;
 
   /** Mutable outcome of one --io bootstrap attempt (Goal 0024 D2/D5). Package-visible for {@code MainAttachCheck} outcome-precedence pins. */
   static final class IoOutcome {
@@ -489,11 +508,18 @@ public final class Main {
             termReq = s.exitRequest;
           }
           o.exitRequest = termReq;
-          if (termReq != null && termReq.kind() == RuntimeExitControl.Kind.SIGNAL) {
-            o.cleanupDiags.add("signal death delivery unbound"
-                + " (native kill path owed; no 128+sig synthesis)");
-          }
         }
+      }
+      if (o.exitRequest != null && o.exitRequest.kind() == RuntimeExitControl.Kind.SIGNAL) {
+        // Real signal terminal: cleanup done, carrier unbinds in the
+        // finally below; the outer CLI boundary delivers after that.
+        // In-process mapping must never see (or pretend) this outcome.
+        if (stats) {
+          System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+        }
+        printCleanupDiags(o);
+        signalTerminalRequest = o.exitRequest;
+        return SIGNAL_TERMINAL_PENDING;
       }
       return mapIoOutcome(jar, f, o, stats);
     } finally {
@@ -734,19 +760,12 @@ public final class Main {
         && o.exitRequest.kind() == RuntimeExitControl.Kind.EXIT) {
       exit = o.exitRequest.value();
     } else if (o.exitRequest != null) {
-      // UNSUPPORTED stopgap: real signal-terminal delivery (reset/
-      // unblock/kill + exitBySignal) is not implemented yet. Native
-      // 0xff is the fallback AFTER attempting the signal (or for
-      // explicit stop/continue exclusions), so this 255 must NOT be
-      // qualified as native fallback — it only keeps the process
-      // boundary total until the signal-terminal route lands. The
-      // requested signal is reported exactly; the exit-vs-signal
-      // distinction is preserved end-to-end.
-      System.err.println(
-          "ghc-jvm: UNSUPPORTED: signal terminal SIG"
-              + o.exitRequest.value()
-              + " has no delivery route; stopgap exit 0xff (not native fallback)");
-      exit = 0xff;
+      // Signal terminals never map in-process: runIo routes them to
+      // the outer CLI boundary (cleanup + unbind first, then
+      // deliverSignalTerminal). Reaching here is a routing bug — fail
+      // closed rather than silently pretending an exit status.
+      throw new AssertionError(
+          "SIGNAL exit reached in-process mapping (SIG " + o.exitRequest.value() + ")");
     } else if (o.lastReturned == Abi.DONE
         && o.state == FiberState.DONE
         && o.fault == null
@@ -773,10 +792,40 @@ public final class Main {
       System.err.println("ghc-jvm: fault: startup clean but cleanup failed");
       exit = Abi.EXIT_FAULT;
     }
+    printCleanupDiags(o);
+    return exit;
+  }
+
+  /** Print one outcome's cleanup diagnostics, shared by mapping and the signal route. */
+  private static void printCleanupDiags(IoOutcome o) {
     for (String d : o.cleanupDiags) {
       System.err.println("ghc-jvm: cleanup: " + d);
     }
-    return exit;
+  }
+
+  /**
+   * Outer-CLI signal-terminal delivery (Goal 0028 exit path): consume
+   * the pending SIGNAL request published by runIo (cleanup done,
+   * carrier unbound) and die BY the signal via {@link SignalTerminal}.
+   * The ONLY caller is the {@code --io} CLI boundary. A missing
+   * request or a refused delivery route is a loud fault, never a
+   * silent status: surviving delivery returns the helper's 255.
+   * Package-visible for the routing probes (which never kill: they
+   * cover the null-cell and pure-profile legs only).
+   */
+  static int deliverSignalTerminal() {
+    RuntimeExitControl.Request req = signalTerminalRequest;
+    signalTerminalRequest = null;
+    if (req == null || req.kind() != RuntimeExitControl.Kind.SIGNAL) {
+      System.err.println("ghc-jvm: fault: signal terminal delivery with no SIGNAL request");
+      return Abi.EXIT_FAULT;
+    }
+    try {
+      return SignalTerminal.exitBySignal(req.value());
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: fault: signal terminal delivery refused: " + e.getMessage());
+      return Abi.EXIT_FAULT;
+    }
   }
 
   /**

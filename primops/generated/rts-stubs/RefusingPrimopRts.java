@@ -30,7 +30,6 @@ public final class RefusingPrimopRts {
     s.add("mkApUpd0#");
     s.add("newBCO#");
     s.add("unpackClosure#");
-    s.add("closureSize#");
     s.add("getApStackVal#");
     s.add("whereFrom#");
     s.add("setThreadAllocationCounter#");

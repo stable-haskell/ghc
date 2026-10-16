@@ -275,8 +275,10 @@ public final class Linker {
           // Retain the EXACT manifest strings as additive semantic tags
           // (lane bytes unchanged); link-time descriptors thus carry
           // closure-vs-payload meaning for size accounting.
-          constructors.put(k, Info.constructor(pretty(cm.get("id")), tag, rb, sem));
+          Info fresh = Info.constructor(pretty(cm.get("id")), tag, rb, sem);
+          constructors.put(k, fresh);
           constructorReps.put(k, reps);
+          attachHeapInfo(fresh, cm);
         }
       }
     }
@@ -820,6 +822,7 @@ public final class Linker {
       w[i] = words.get(i);
     }
     Con value = Con.make(n.info(), w, refs.toArray());
+    value.guestStatic = true;
     staticValues.put(key, value);
     List<Slot> slots = staticSlots.get(key);
     if (slots != null) {
@@ -1117,7 +1120,11 @@ public final class Linker {
     if (info == null) {
       throw new Refused("missing constructor " + prettyKey(k));
     }
-    return nullary.computeIfAbsent(k, x -> Con.make(info, new long[0], new Object[0]));
+    return nullary.computeIfAbsent(k, x -> {
+      Con value = Con.make(info, new long[0], new Object[0]);
+      value.guestStatic = true;
+      return value;
+    });
   }
 
   /**
@@ -1139,6 +1146,65 @@ public final class Linker {
       case "float" -> Abi.REP_FLOAT;
       default -> throw new Refused("representation " + rep);
     };
+  }
+
+  /**
+   * Build and attach the constructor heap-info descriptor for one
+   * canonical manifest Info (Goal 0028 heap seam): pointer/payload
+   * counts and field offsets from the exact manifest {@code field_reps}
+   * (never name parsing), the pinned native constructor type, the
+   * canonical info-table image, and binder-derived IPE provenance from
+   * the structured constructor id. Best-effort: any unsupported shape
+   * leaves the descriptor unavailable (null) instead of failing the
+   * link — consumers refuse, nothing is inferred. The manifest tag is
+   * 1-based; the native image carries the zero-based tag. Non-pointer
+   * counts are PACKED WORDS from the pinned size rule (never field
+   * counts): four {@code Int8} fields are one non-pointer word, and an
+   * ordinary nullary carries one payload word.
+   */
+  private static void attachHeapInfo(Info info, Map<String, Object> cm) {
+    try {
+      int ptrs = 0;
+      int fields = info.fieldCount();
+      for (int i = 0; i < fields; i++) {
+        if (info.fieldIsClosure(i)) {
+          ptrs++;
+        }
+      }
+      int payloadWords = HeapClosureOps.constructorSizeWords(info) - HeapClosureOps.HEADER_WORDS;
+      int nonptrWords = payloadWords - ptrs;
+      int[] offsets = HeapClosureOps.fieldOffsets(info);
+      int nativeType = Info.constrNativeType(ptrs, nonptrWords);
+      int zeroTag = info.tag - 1;
+      StackDecodeItbl.ImagePair image =
+          StackDecodeItbl.imageForConstructor(info, ptrs, nonptrWords, zeroTag, nativeType);
+      info.attachHeapInfo(new Info.HeapInfo(
+          image.structAddr, image.keyAddr, nativeType, zeroTag, ptrs, nonptrWords, offsets));
+      publishConstructorIpe(cm, image.keyAddr, nativeType);
+    } catch (IllegalStateException | StackClone.CloneFailedException e) {
+      // Heap info unavailable for this descriptor; the link stands.
+    }
+  }
+
+  /**
+   * Binder-derived IPE provenance for one constructor image, from the
+   * STRUCTURED manifest id (unit/module/name) — never parsed from the
+   * pretty {@link Info#name}. Best-effort like the descriptor: any
+   * gap skips publication, and {@code whereFrom#} honestly misses.
+   * Unknown type/source details stay explicitly empty, never invented.
+   */
+  private static void publishConstructorIpe(
+      Map<String, Object> cm, Addr keyAddr, int nativeType) {
+    try {
+      Map<String, Object> id = Json.obj(cm.get("id"), "id");
+      String unit = Json.str(id.get("unit"), "unit");
+      String module = Json.str(id.get("module"), "module");
+      String name = Json.str(id.get("name"), "name");
+      IpeRegistry.publish(
+          keyAddr, module + "." + name, "", name, unit, module, "", "", nativeType);
+    } catch (IllegalStateException | Json.Refused e) {
+      // Provenance unavailable; the descriptor (if attached) stands alone.
+    }
   }
 
   /**

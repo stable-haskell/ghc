@@ -5154,3 +5154,58 @@ S2B 56-hash replacements still HELD. QUEUED: compact-graph (B) +
 heap-info (C) consumers after MY seam adoption (next source
 refills); sweep NCG-BLOCKER/LLVM-PROBE owned by simd-llvm. COUNTS:
 committed 1470/1491 SEPARATE from working batch-8 additions.
+ROSTER13 2026-10-16T03:20Z (3 TOTAL live: SELF + 2 consumers; heavy
+FREE). SEAMS ADOPTED (mine, verified): (B) Con.guestStatic +
+compactOwner, CompactRegion.ResizeListener + notifyResized (outside
+monitor; Ops.resize notifies), HeapClosureOps.constructorSizeWords
++ fieldOffsets (exact refusal texts preserved; HeapClosureSizeCheck
+104 green), linkHolder/publish/derefLinkHolder adoption (no code
+change); (C) Info.HeapInfo record + attach/getter +
+constrNativeType (pinned Layout.hs:452-459 + ClosureTypes.h:27-34),
+StackDecodeItbl.imageForConstructor (ptrs/nptrs/type/zero-tag,
+canonical + reverse registry, no new roots), Linker attach +
+guestStatic marking + binder-derived IPE publish (structured
+unit/module/name; tyDesc/srcFile/srcSpan explicitly empty).
+CORRECTION applied pre-dispatch: nonptr counts are PACKED WORDS
+(size rule; 4xInt8 => 1 word, nullary => CONSTR_0_1); offsets
+payload-relative (+8 header for raw bytes). SeamProbe 28/28
+(scratch, uncommitted); 205 link rc0 empty stderr with attach+IPE
+over all constructors; production run still rc0 10B.
+CONSUMERS (dispatched, live): 0028-compact-graph 01a1429a (NEW
+GraphStorage/CopySession/CopyResume/GraphOps/Check +
+compact-graph/) and 0028-unpack-closure 01a1429b (NEW
+UnpackClosureOps/Check + unpackclosure/; frozen header decision:
+stable per-image ordinal, LE u64, target-defined; key stays the
+Addr pair). SEED FINDING: both seeded at 2e7c581d WITHOUT the
+uncommitted seams; compact-graph returned 133/133 against adapted
+copies — batch-9 commits the seams first, then a correction turn
+rebases the author onto the committed seam (no shim acceptance).
+SIGNAL TERMINAL (intaken): SignalTerminal 482 lines +
+SignalTerminalCheck 35/35 queued=0 (owned-child waitpid legs;
+fixed child argv: -Xrs + -Dghcjvm.posi.lib propagation) +
+signalterm/ fixture; reflective sibling seam simplified to direct
+calls (sibling committed). Main outer-boundary wiring: SIGNAL
+cleanup + unbind in runIo, sentinel + process-owned cell, outer
+deliverSignalTerminal via exitBySignal; in-process mapping throws
+on SIGNAL (fail-closed); --exitovertake 3/3 (routing probe:
+null/wrong-kind/pure-refused legs, kill-free). RuntimeExitControl
+docs updated (stopgap retired).
+LLVM SIMD (terminal, intaken): NCG panic preserved
+(NCG-BLOCKER.md); LLVM probe RED on a NEW superseding blocker —
+GHC 9.14 STG->Cmm refuses W256+ on AArch64 backend-independently
+(LLVM-PROBE.md; 0 rows both legs); repaired scripts (LLVM route +
+enforced caps) intaken. W128 LLVM PASS stands as width boundary.
+INVENTORY REFRESH: heapclosure.json claims ClosureSizeOp; names +
+specs + regen => 1471 PASS (delta +1 EXPLICIT). PENDING DELTA
+(not claimed): BCO2 (newBCO#/mkApUpd0# source committed, ZERO
+Spec rows) + compact3 (source uncommitted, ZERO Spec rows).
+BATCH-9: seams + signal terminal + boundary wiring + probes +
+sweep evidence + inventory + roster (explicit paths, --only,
+staging preserved, S2B held, no push). QUEUED: consumer seam-
+rebase corrections; BCO2/compact3 Spec registration batch;
+whereFrom# (C2) after IPE-consumer design.
+ROSTER13b (batch-9 scope): 31 explicit paths; SignalTerminalCheck
++ signalterm/ EXCLUDED (loaned to 0028-signal-correction 01a142a5
+for the 4 review findings: parent-kill move, fixture ALIVE
+semantics, signal domain, settle race; product SignalTerminal.java
+included to build Main; NO signal acceptance claimed until 9b).

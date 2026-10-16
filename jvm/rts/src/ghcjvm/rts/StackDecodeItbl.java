@@ -98,6 +98,15 @@ public final class StackDecodeItbl {
 
   /** Largest small-bitmap payload in bits (64-bit profile, 6 size bits). */
   public static final int SMALL_BITMAP_MAX = 58;
+
+  /** Pinned native constructor closure types (Goal 0028 heap seam). */
+  public static final int TAG_CONSTR = 1;
+  public static final int TAG_CONSTR_1_0 = 2;
+  public static final int TAG_CONSTR_0_1 = 3;
+  public static final int TAG_CONSTR_2_0 = 4;
+  public static final int TAG_CONSTR_1_1 = 5;
+  public static final int TAG_CONSTR_0_2 = 6;
+  public static final int TAG_CONSTR_NOCAF = 7;
   /** Bitmap shift in {@code MK_SMALL_BITMAP} ({@code Constants.h}). */
   public static final int BITMAP_BITS_SHIFT = 6;
   /** Standard info-table struct size in bytes (layout/type/srt, no code). */
@@ -423,18 +432,79 @@ public final class StackDecodeItbl {
   }
 
   /**
+   * Canonical image for one constructor shape (Goal 0028 heap seam).
+   * The standard struct carries ptrs u32@0, nptrs u32@4, the pinned
+   * native constructor type u32@8, and the zero-based constructor tag
+   * u32@12 (pinned {@code StgInfoTable}: {@code layout.payload} half
+   * words are u32 on 64-bit; a CONSTR's tag field is zero-based).
+   * Canonical per {@code (Info, ptrs, nonptrs)} in the same forward
+   * map (constructor and frame Infos never alias by identity) and
+   * registered in the same storage-owner reverse registry — no new
+   * global roots. Races materialize independently and the loser is
+   * discarded unregistered. {@code nonptrs} counts PACKED payload
+   * words (narrow lanes share words; nullary padding counts).
+   *
+   * @param constrTag zero-based constructor tag ({@code Info.tag - 1})
+   */
+  static ImagePair imageForConstructor(
+      Info info, int ptrs, int nonptrs, int constrTag, int nativeType)
+      throws StackClone.CloneFailedException {
+    if (info == null || info.kind != Abi.CONSTRUCTOR) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "constructor image needs a CONSTRUCTOR info");
+    }
+    if (ptrs < 0 || nonptrs < 0 || constrTag < 0) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "constructor image out of range: ptrs " + ptrs + " nonptrs " + nonptrs
+              + " tag " + constrTag);
+    }
+    if (nativeType != infoTagForShape(ptrs, nonptrs)) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "constructor image type " + nativeType + " mismatches shape "
+              + ptrs + "p/" + nonptrs + "n");
+    }
+    ShapeKey key = new ShapeKey(info, ptrs, nonptrs);
+    ImagePair hit = FORWARD.get(key);
+    if (hit != null) {
+      return hit;
+    }
+    ImagePair fresh = materializeWords(ptrs, nonptrs, nativeType, constrTag);
+    ImagePair raced = FORWARD.putIfAbsent(key, fresh);
+    if (raced != null) {
+      return raced;
+    }
+    BY_OWNER.put(ownerOf(fresh), fresh);
+    return fresh;
+  }
+
+  /** Pinned constructor type for a shape; delegates to {@link Info#constrNativeType}. */
+  private static int infoTagForShape(int ptrs, int nonptrs) {
+    return Info.constrNativeType(ptrs, nonptrs);
+  }
+
+  /**
    * Materializes one 16-byte standard-struct image through the pinned
    * ByteArray contents bridge and pairs it with its end-exact key. The
    * frozen ByteArray wrapper is dropped on return; the Addrs retain their
    * storage (automatic scope, no close) with no guest edges.
    */
   private static ImagePair materialize(int tag, long layout) throws StackClone.CloneFailedException {
+    return materializeWords(
+        (int) (layout & 0xFFFF_FFFFL), (int) (layout >>> 32), tag, 0);
+  }
+
+  /** Four-word standard-struct materialization shared by frames and constructors. */
+  private static ImagePair materializeWords(int w0, int w1, int w2, int w3)
+      throws StackClone.CloneFailedException {
+    int tag = w2;
     try {
       ByteArray img = new ByteArray(STD_ITBL_BYTES, true);
-      img.writeInt32(0, (int) (layout & 0xFFFF_FFFFL));
-      img.writeInt32(4, (int) (layout >>> 32));
-      img.writeInt32(8, tag);
-      img.writeInt32(12, 0);
+      img.writeInt32(0, w0);
+      img.writeInt32(4, w1);
+      img.writeInt32(8, w2);
+      img.writeInt32(12, w3);
       Addr structAddr = img.freeze().immutableContents();
       if (!(structAddr.owner instanceof NativeSegment seg)
           || seg.isClosed()

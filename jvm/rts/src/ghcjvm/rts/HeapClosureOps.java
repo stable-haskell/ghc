@@ -62,13 +62,33 @@ public final class HeapClosureOps {
       return f.fault("REFUSED: closureSize# on a non-constructor value"
           + " (partial: ordinary manifest-linked boxed DataCons only)");
     }
-    Info info = con.info;
+    final int words;
+    try {
+      words = constructorSizeWords(con.info);
+    } catch (IllegalStateException refused) {
+      return f.fault(refused.getMessage());
+    }
+    f.w[0] = words;
+    clearStaleRefs(f);
+    return Abi.RETURN;
+  }
+
+  /**
+   * Pure logical constructor size in machine words for one descriptor
+   * (Goal 0028 compact/heap seam; no fiber, no fault channel). Ordinary
+   * manifest-linked boxed DataCons only, including static/nullary:
+   * {@code 1 + max(1, packedPayloadWords)}. Unsupported descriptors
+   * throw {@code IllegalStateException} with the exact {@code
+   * closureSize#} refusal text (callers map it to their own fault
+   * channel); nothing is inferred for legacy descriptors.
+   */
+  public static int constructorSizeWords(Info info) {
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
-      return f.fault("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
+      throw new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
           + " (partial: ordinary manifest-linked boxed DataCons only)");
     }
     if (!info.hasSemanticFieldReps()) {
-      return f.fault("REFUSED: closureSize# on a legacy constructor descriptor"
+      throw new IllegalStateException("REFUSED: closureSize# on a legacy constructor descriptor"
           + " without manifest semantic tags (never inferred)");
     }
     int pointers = 0;
@@ -81,16 +101,57 @@ public final class HeapClosureOps {
       }
       int bytes = fieldBytes(info.fieldRep(i));
       if (bytes < 0) {
-        return f.fault("REFUSED: closureSize# on a constructor descriptor"
+        throw new IllegalStateException("REFUSED: closureSize# on a constructor descriptor"
             + " with unknown lane " + info.fieldRep(i) + " at field " + i);
       }
       int align = Math.min(WORD_BYTES, bytes);
       sectionBytes = alignUp(sectionBytes, align) + bytes;
     }
     long payloadWords = (long) pointers + (sectionBytes + WORD_BYTES - 1) / WORD_BYTES;
-    f.w[0] = HEADER_WORDS + Math.max(1, payloadWords);
-    clearStaleRefs(f);
-    return Abi.RETURN;
+    return HEADER_WORDS + (int) Math.max(1, payloadWords);
+  }
+
+  /**
+   * Payload byte offset of every field from the closure payload base
+   * (after the header), in field index order (Goal 0028 heap seam).
+   * Pointers pack first in field order (8 bytes each), then payload
+   * fields in field order with {@code min(8, width)} alignment — the
+   * same layout {@link #constructorSizeWords} measures. Throws {@code
+   * IllegalStateException} with the exact {@code closureSize#} refusal
+   * text for legacy descriptors and unknown lanes.
+   */
+  static int[] fieldOffsets(Info info) {
+    if (info == null || info.kind != Abi.CONSTRUCTOR) {
+      throw new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
+          + " (partial: ordinary manifest-linked boxed DataCons only)");
+    }
+    if (!info.hasSemanticFieldReps()) {
+      throw new IllegalStateException("REFUSED: closureSize# on a legacy constructor descriptor"
+          + " without manifest semantic tags (never inferred)");
+    }
+    int fields = info.fieldCount();
+    int[] offsets = new int[fields];
+    long next = 0;
+    for (int i = 0; i < fields; i++) {
+      if (info.fieldIsClosure(i)) {
+        offsets[i] = (int) next;
+        next += WORD_BYTES;
+      }
+    }
+    for (int i = 0; i < fields; i++) {
+      if (!info.fieldIsClosure(i)) {
+        int bytes = fieldBytes(info.fieldRep(i));
+        if (bytes < 0) {
+          throw new IllegalStateException("REFUSED: closureSize# on a constructor descriptor"
+              + " with unknown lane " + info.fieldRep(i) + " at field " + i);
+        }
+        int align = Math.min(WORD_BYTES, bytes);
+        next = alignUp(next, align);
+        offsets[i] = (int) next;
+        next += bytes;
+      }
+    }
+    return offsets;
   }
 
   /**

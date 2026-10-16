@@ -997,6 +997,38 @@ public final class W1SchedAcceptBridge {
   }
 
   /**
+   * Signal-terminal outer-boundary routing (kill-free legs only): a
+   * null or non-SIGNAL cell faults loudly, and a SIGNAL cell in the
+   * pure profile faults loudly on the refused delivery route (the
+   * profile gate throws before any setup is touched). Every leg
+   * consumes the cell. Real delivery dies by the signal and is
+   * covered by the owned-child legs of {@code SignalTerminalCheck},
+   * never here: this probe refuses to run native-selected.
+   */
+  public static void exitSignalTerminalRouting() {
+    String tag = "exitsignal-routing";
+    require(!SignalTerminal.isNativeProfile(),
+        "FAIL " + tag + ": probe needs the pure profile (never kill the harness)");
+    Main.signalTerminalRequest = null;
+    require(Main.deliverSignalTerminal() == Abi.EXIT_FAULT,
+        "FAIL " + tag + ": null cell must fault");
+    require(Main.signalTerminalRequest == null,
+        "FAIL " + tag + ": null leg must leave the cell clear");
+    Main.signalTerminalRequest =
+        new RuntimeExitControl.Request(0, false, RuntimeExitControl.Kind.EXIT);
+    require(Main.deliverSignalTerminal() == Abi.EXIT_FAULT,
+        "FAIL " + tag + ": non-SIGNAL cell must fault");
+    require(Main.signalTerminalRequest == null,
+        "FAIL " + tag + ": wrong-kind leg must consume the cell");
+    Main.signalTerminalRequest =
+        new RuntimeExitControl.Request(15, false, RuntimeExitControl.Kind.SIGNAL);
+    require(Main.deliverSignalTerminal() == Abi.EXIT_FAULT,
+        "FAIL " + tag + ": pure-profile SIGNAL must fault on the refused route");
+    require(Main.signalTerminalRequest == null,
+        "FAIL " + tag + ": refused leg must consume the cell");
+  }
+
+  /**
    * Exit-overtake abandons the safe-exit C-finalizer drain: one real C
    * finalizer is planted (test-known function address, never executed
    * here), the drain runs under a stale request while a newer one is

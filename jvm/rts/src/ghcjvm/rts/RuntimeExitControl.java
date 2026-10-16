@@ -22,13 +22,12 @@ package ghcjvm.rts;
  * for the latest request: overtake terminates, never first-wins, never
  * ignored, never deadlock, never recursive cleanup.
  *
- * <p>SIGNAL requests stay a real signal terminal kind: the terminal
- * delivers the signal to the process (native {@code exitBySignal}), never
- * a synthesized {@code 128+sig} status. Until the signal-terminal route
- * (reset/unblock/kill) is implemented, the terminal records the explicit
- * dependency and returns an explicit UNSUPPORTED {@code 0xff} stopgap,
- * which must NOT be qualified as native fallback: native {@code 0xff}
- * follows an attempted signal.
+ * <p>SIGNAL requests stay a real signal terminal kind: after cleanup
+ * and the carrier unbind, the outer CLI boundary delivers the signal to
+ * the process ({@code SignalTerminal.exitBySignal}), never a synthesized
+ * {@code 128+sig} status. In-process outcome mapping never sees a SIGNAL
+ * request (routing bug if it does); a refused delivery route at the
+ * boundary is a loud fault. A surviving delivery returns 255.
  */
 public final class RuntimeExitControl {
   private RuntimeExitControl() {}

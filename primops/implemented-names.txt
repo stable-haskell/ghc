@@ -118,6 +118,7 @@ cloneArray#
 cloneMutableArray#
 cloneSmallArray#
 cloneSmallMutableArray#
+closureSize#
 clz#
 clz16#
 clz32#

@@ -11,6 +11,26 @@ package ghcjvm.rts;
 public abstract class Con {
   public final Info info;
 
+  /**
+   * True for linker-built static constructors (Goal 0028 compact seam).
+   * Written once by the linker before publication, never mutated after;
+   * copied (compacted or freshly allocated) constructors stay dynamic
+   * ({@code false}) and share the same canonical {@link Info}. Only a
+   * static constructor with zero GC pointers may elide copying
+   * (pinned {@code Compact.cmm:271-280}, adopted by the graph writer).
+   */
+  public boolean guestStatic;
+
+  /**
+   * Owning compact region carrier once this constructor is copied into
+   * one (Goal 0028 compact seam), else null. Written once at copy time
+   * under the copy session, read by region-membership tracing
+   * ({@code Con -> region -> members}); the edge points region-ward
+   * only and creates no global roots. Volatile for safe publication of
+   * the completed copy.
+   */
+  public volatile Object compactOwner;
+
   protected Con(Info info) {
     this.info = info;
   }

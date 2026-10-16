@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 1521. Implemented: 1470. CanFail: 316. can_fail_warning: 430. Target-defined: 42.
+Rows: 1521. Implemented: 1471. CanFail: 316. can_fail_warning: 430. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -714,7 +714,7 @@ Rows: 1521. Implemented: 1470. CanFail: 316. can_fail_warning: 430. Target-defin
 | 705 | `mkApUpd0#` | `BCO` | `a` | N | — | NoEffect | N | N | Bytecode operations |
 | 706 | `newBCO#` | `ByteArray#, ByteArray#, Array# a, Int#, ByteArray#, State# s` | `State# s, BCO` | N | — | ReadWriteEffect | N | N | Bytecode operations |
 | 707 | `unpackClosure#` | `a` | `Addr#, ByteArray#, Array# b` | N | — | NoEffect | N | N | Bytecode operations |
-| 708 | `closureSize#` | `a` | `Int#` | N | — | NoEffect | N | N | Bytecode operations |
+| 708 | `closureSize#` | `a` | `Int#` | N | — | NoEffect | N | Y | Bytecode operations |
 | 709 | `getApStackVal#` | `a, Int#` | `Int#, b` | N | — | NoEffect | N | N | Bytecode operations |
 | 710 | `getCCSOf#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 711 | `getCurrentCCS#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |

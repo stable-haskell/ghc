@@ -28,7 +28,6 @@ UNIMPLEMENTED = [
     "mkApUpd0#",
     "newBCO#",
     "unpackClosure#",
-    "closureSize#",
     "getApStackVal#",
     "whereFrom#",
     "setThreadAllocationCounter#",
@@ -68,7 +67,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 51)
+        self.assertEqual(len(UNIMPLEMENTED), 50)
 
     def test_unimplemented_compactNew_(self) -> None:
         self.fail(
@@ -163,12 +162,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_unpackClosure_(self) -> None:
         self.fail(
             'primop unpackClosure# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_closureSize_(self) -> None:
-        self.fail(
-            'primop closureSize# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
