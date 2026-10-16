@@ -3,7 +3,8 @@ package ghcjvm.rts;
 
 /**
  * Program-wide single-winner global slots: the RTS event-manager and timer threads,
- * plus the GHC.Conc.Signal handler-table store (Goal 0028 signal CAF).
+ * plus the GHC.Conc.Signal handler-table store (Goal 0028 signal CAF), plus the two
+ * IO-manager-thread slots below (distinct native keys from the event-manager slots).
  *
  * <p>Mirrors the pinned native semantics of {@code rts/Globals.c} (rev {@code 2c2ebfa8},
  * lines 75-102): {@code getOrSet} installs the FIRST NONZERO pointer, returns the WINNER
@@ -23,6 +24,8 @@ public final class RuntimeGlobalStore {
   private static final RuntimeGlobalStore EVENT = new RuntimeGlobalStore();
   private static final RuntimeGlobalStore TIMER = new RuntimeGlobalStore();
   private static final RuntimeGlobalStore SIGNAL = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore EVENT_IO = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore TIMER_IO = new RuntimeGlobalStore();
 
   /** The system event-manager thread slot. */
   public static RuntimeGlobalStore systemEventThread() {
@@ -44,6 +47,28 @@ public final class RuntimeGlobalStore {
    */
   public static RuntimeGlobalStore systemSignalHandlerStore() {
     return SIGNAL;
+  }
+
+  /**
+   * The system event IO-manager-thread slot (FROZEN seam name).
+   *
+   * <p>Distinct from {@link #systemEventThread}: the native side keeps
+   * separate keys for the event-manager store and the IO-manager-thread
+   * store. Same first-winner mechanism; the {@code IOManagerThreadStore}
+   * facade (separate file) owns the leg-level protocol.
+   */
+  public static RuntimeGlobalStore systemEventIOManagerThread() {
+    return EVENT_IO;
+  }
+
+  /**
+   * The system timer IO-manager-thread slot (FROZEN seam name).
+   *
+   * <p>Distinct from {@link #systemTimerThread}: same split as {@link
+   * #systemEventIOManagerThread}. Same first-winner mechanism.
+   */
+  public static RuntimeGlobalStore systemTimerIOManagerThread() {
+    return TIMER_IO;
   }
 
   private StableTable.StablePtr winner;
