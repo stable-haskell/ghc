@@ -554,7 +554,8 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	  echo "install-demo: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
 	fi; \
 	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
-	CLANG_VER=$$("$$TOOLS_DIR/bin/clang" --version 2>&1 | head -1); \
+	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
+	CLANG_VER=$$("$$TOOLS_DIR/clang" --version 2>&1 | head -1); \
 	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; echo "frontend_tools=$$TOOLS_DIR ($$CLANG_VER)"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	"$$P/bin/jvm-unknown-java25-ghc" --version; \
 	echo "install-demo: installed to $$P"
