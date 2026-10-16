@@ -179,8 +179,10 @@ public final class VecStructHaskellCheck {
     } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
       throw new AssertionError("FAIL " + origin
           + ": vecstruct entry refused at link: " + e.getMessage()
-          + " [STRUCT programs additionally require the shared-wiring"
-          + " Spec/family/Codegen registration]", e);
+          + " [need the VecStructEntry+Slice closure documents with the STRUCT"
+          + " shared-wiring Spec/family/Codegen registration; the retained lane"
+          + " corpus (VecStructLaneEntry) is driven by VecStructLaneCheck, not"
+          + " this entry driver]", e);
     }
   }
 

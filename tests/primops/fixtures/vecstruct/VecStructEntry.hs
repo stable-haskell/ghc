@@ -23,7 +23,8 @@
 module VecStructEntry (entry) where
 
 import GHC.Exts
-import VecStructSlice
+import VecStructSlice hiding (entry)
+import qualified VecStructSlice
 
 {-# NOINLINE entry #-}
 entry :: Int# -> Int#

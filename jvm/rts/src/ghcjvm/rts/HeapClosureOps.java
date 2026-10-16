@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Partial {@code closureSize#}: pinned 64-bit nonprofiling logical native
+ * constructor size for ORDINARY manifest-linked boxed DataCons only.
+ *
+ * <p>Status entry: {@link #closureSize} returns {@link Abi#RETURN} with the
+ * size in machine words in {@code f.w[0]}, or {@link Abi#FAULT} with a
+ * {@code REFUSED} diagnostic. It never enters, forces, or parks: every other
+ * carrier refuses explicitly without entering.
+ *
+ * <p>Accepted input is exactly: a {@link Con} whose {@link Info#kind} is
+ * {@link Abi#CONSTRUCTOR} and which carries additive manifest semantic tags
+ * ({@link Info#hasSemanticFieldReps}). Lane geometry comes from {@link
+ * Info#fieldRep} only; closure-vs-payload meaning comes from {@link
+ * Info#fieldIsClosure} only (closure is exactly {@code lifted}, {@code
+ * unlifted}, {@code boxed}; {@code addr} and numerics are payload).
+ * Reachability is never consulted and never changes here.
+ *
+ * <p>Pinned layout (64-bit, nonprofiling, logical native constructor):
+ * {@code 1 + max(1, packedPayloadWords)}. The header is one standard word.
+ * Payload is pointers-first: one word per closure field in field order, then
+ * the non-pointer section laid out in field order with each field at {@code
+ * min(8, fieldBytes)} alignment, the section rounded up to whole words.
+ * Static and nullary constructors share the rule with NO static-link
+ * trailer; a nullary constructor is 2 words. Sizes are machine words, never
+ * JVM object sizes. Claims stay PARTIAL: no unpackClosure, compact, BCO, or
+ * full-closureSize claim.
+ *
+ * <p>No name-based exception: a descriptor name never admits a size. A
+ * legacy intrinsic descriptor (no manifest semantic tags, whatever its
+ * name, including {@code stg_NO_FINALIZER}) refuses; the same name as an
+ * EXPLICIT ordinary nullary (empty semantic array) measures 2 words via
+ * the ordinary path. Name match is not provenance.
+ */
+public final class HeapClosureOps {
+  private HeapClosureOps() {}
+
+  /** Standard nonprofiling 64-bit constructor header, in machine words. */
+  public static final int HEADER_WORDS = 1;
+
+  /** Machine word size in bytes. */
+  private static final int WORD_BYTES = 8;
+
+  /**
+   * {@code closureSize#} over one heap value.
+   *
+   * @param f the running fiber; non-null
+   * @param closure the value to measure; only ordinary manifest-linked
+   *     boxed DataCons admit, everything else refuses
+   * @return {@link Abi#RETURN} with the size in machine words in {@code
+   *     f.w[0]} (stale reference registers cleared, the result carries no
+   *     refs), or {@link Abi#FAULT} with a {@code REFUSED} diagnostic
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static int closureSize(Fiber f, Object closure) {
+    if (f == null) {
+      throw new NullPointerException("HeapClosureOps.closureSize fiber");
+    }
+    if (!(closure instanceof Con con)) {
+      return f.fault("REFUSED: closureSize# on a non-constructor value"
+          + " (partial: ordinary manifest-linked boxed DataCons only)");
+    }
+    Info info = con.info;
+    if (info == null || info.kind != Abi.CONSTRUCTOR) {
+      return f.fault("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
+          + " (partial: ordinary manifest-linked boxed DataCons only)");
+    }
+    if (!info.hasSemanticFieldReps()) {
+      return f.fault("REFUSED: closureSize# on a legacy constructor descriptor"
+          + " without manifest semantic tags (never inferred)");
+    }
+    int pointers = 0;
+    long sectionBytes = 0;
+    int fields = info.fieldCount();
+    for (int i = 0; i < fields; i++) {
+      if (info.fieldIsClosure(i)) {
+        pointers++;
+        continue;
+      }
+      int bytes = fieldBytes(info.fieldRep(i));
+      if (bytes < 0) {
+        return f.fault("REFUSED: closureSize# on a constructor descriptor"
+            + " with unknown lane " + info.fieldRep(i) + " at field " + i);
+      }
+      int align = Math.min(WORD_BYTES, bytes);
+      sectionBytes = alignUp(sectionBytes, align) + bytes;
+    }
+    long payloadWords = (long) pointers + (sectionBytes + WORD_BYTES - 1) / WORD_BYTES;
+    f.w[0] = HEADER_WORDS + Math.max(1, payloadWords);
+    clearStaleRefs(f);
+    return Abi.RETURN;
+  }
+
+  /**
+   * Payload byte width of one non-pointer lane byte: word lanes by
+   * representation, any reference lane by machine word ({@code addr} is
+   * payload, never a pointer). Returns -1 for an unknown lane.
+   */
+  private static int fieldBytes(byte rep) {
+    return switch (rep) {
+      case Abi.REP_REF -> WORD_BYTES;
+      case Abi.REP_INT, Abi.REP_WORD, Abi.REP_DOUBLE -> WORD_BYTES;
+      case Abi.REP_INT32, Abi.REP_WORD32, Abi.REP_FLOAT -> 4;
+      case Abi.REP_INT16, Abi.REP_WORD16 -> 2;
+      case Abi.REP_INT8, Abi.REP_WORD8 -> 1;
+      default -> -1;
+    };
+  }
+
+  private static long alignUp(long offset, int align) {
+    return ((offset + align - 1) / align) * align;
+  }
+
+  /** The result carries no refs: stale reference registers are cleared. */
+  private static void clearStaleRefs(Fiber f) {
+    for (int i = 0; i < f.r.length; i++) {
+      f.r[i] = null;
+    }
+  }
+}
