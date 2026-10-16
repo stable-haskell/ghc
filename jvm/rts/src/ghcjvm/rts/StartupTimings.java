@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.UUID;
+
+/** Optional bounded per-image timing for packaged executable startup. */
+public final class StartupTimings {
+  /** Explicit opt-in; Reexec forwards only this property. */
+  public static final String TRACE_PROPERTY = "ghcjvm.startup.trace";
+
+  private enum Phase {
+    JAR_READ("jar_read"),
+    METADATA_PARSE("metadata_parse"),
+    REACHABILITY_LINKING("reachability_linking"),
+    GENERATED_CLASS_LOAD_INIT("generated_class_load_init"),
+    RTS_INIT("rts_init"),
+    HASKELL_RUN_MAIN_IO("haskell_run_main_io"),
+    SHUTDOWN("shutdown");
+
+    private final String label;
+
+    Phase(String label) {
+      this.label = label;
+    }
+
+    private static Phase parse(String value) {
+      for (Phase phase : values()) {
+        if (phase.label.equals(value)) return phase;
+      }
+      return null;
+    }
+  }
+
+  private static final StartupTimings INSTANCE = configured();
+  private final Path destination;
+  private final String imageId;
+  private final Deque<Scope> active = new ArrayDeque<>();
+  private final EnumMap<Phase, Totals> totals = new EnumMap<>(Phase.class);
+  private long imageStartNanos;
+  private boolean checkpointed;
+  private boolean finished;
+
+  private StartupTimings(Path destination) {
+    this.destination = destination;
+    this.imageId = destination == null ? "" : UUID.randomUUID().toString();
+    this.imageStartNanos = destination == null ? 0L : System.nanoTime();
+  }
+
+  private static StartupTimings configured() {
+    String value = System.getProperty(TRACE_PROPERTY);
+    if (value == null || value.isBlank()) return new StartupTimings(null);
+    try {
+      return new StartupTimings(Path.of(value).toAbsolutePath());
+    } catch (RuntimeException e) {
+      return new StartupTimings(null);
+    }
+  }
+
+  /** Start one of the fixed phase aggregates; unknown labels are ignored. */
+  public static Scope begin(String phaseName) {
+    Phase phase = phaseName == null ? null : Phase.parse(phaseName);
+    if (INSTANCE.destination == null || phase == null) return Scope.NOOP;
+    return INSTANCE.open(phase);
+  }
+
+  /** Initialize the image-local clock before any packaged work begins. */
+  public static void startImage() {
+    // Access forces the opt-in configuration and local clock to be sampled.
+    if (INSTANCE.destination != null) INSTANCE.imageStartNanos = System.nanoTime();
+  }
+
+  /**
+   * Persist the current image before a genuine exec replaces it. The record
+   * has no exit status because this image did not exit; its clock is local.
+   */
+  public static void checkpointBeforeExec() {
+    INSTANCE.checkpoint();
+  }
+
+  /** Persist the final record for this JVM image. */
+  public static void finish(int exitStatus) {
+    INSTANCE.finishImage("image_exit", exitStatus);
+  }
+
+  /** Record cleanup-complete signal delivery without inventing an OS status. */
+  public static void finishSignalPending() {
+    INSTANCE.finishImage("signal_delivery_pending", null);
+  }
+
+  private synchronized Scope open(Phase phase) {
+    if (finished || checkpointed) return Scope.NOOP;
+    Scope parent = active.peekLast();
+    Scope scope = new Scope(this, phase, parent, System.nanoTime());
+    active.addLast(scope);
+    return scope;
+  }
+
+  private synchronized void close(Scope scope, long endNanos) {
+    if (scope.closed) return;
+    scope.closed = true;
+    scope.endNanos = endNanos;
+    long inclusive = Math.max(0L, endNanos - scope.startNanos);
+    long exclusive = Math.max(0L, inclusive - scope.childNanos);
+    Totals aggregate = totals.computeIfAbsent(scope.phase, unused -> new Totals());
+    aggregate.count++;
+    aggregate.inclusiveNanos += inclusive;
+    aggregate.exclusiveNanos += exclusive;
+    if (scope.parent != null) scope.parent.childNanos += inclusive;
+    active.removeLastOccurrence(scope);
+  }
+
+  private void closeActive(long endNanos) {
+    while (!active.isEmpty()) close(active.peekLast(), endNanos);
+  }
+
+  private synchronized void checkpoint() {
+    if (destination == null || finished || checkpointed) return;
+    closeActive(System.nanoTime());
+    appendRecord("before_exec", null, System.nanoTime() - imageStartNanos);
+    checkpointed = true;
+  }
+
+  private synchronized void finishImage(String boundary, Integer exitStatus) {
+    if (destination == null || finished) return;
+    long endNanos = System.nanoTime();
+    closeActive(endNanos);
+    appendRecord(boundary, exitStatus, Math.max(0L, endNanos - imageStartNanos));
+    finished = true;
+  }
+
+  private void appendRecord(String boundary, Integer exitStatus, long observedNanos) {
+    StringBuilder record = new StringBuilder(512);
+    record.append("{\"image_id\":\"").append(imageId)
+        .append("\",\"pid\":").append(processId())
+        .append(",\"boundary\":\"").append(boundary).append('"')
+        .append(",\"clock\":\"local_System.nanoTime\"")
+        .append(",\"observed_image_nanos\":").append(Math.max(0L, observedNanos))
+        .append(",\"exit_status\":");
+    if (exitStatus == null) record.append("null");
+    else record.append(exitStatus);
+    record.append(",\"safe_vm_flags\":").append(safeVmFlags())
+        .append(",\"trace_configured\":true")
+        .append(",\"unattributed\":\"JVM startup/exec overhead and other untimed launcher/runtime work; compare only outer wall time\"")
+        .append(",\"phases\":[");
+    boolean first = true;
+    for (Phase phase : Phase.values()) {
+      Totals value = totals.get(phase);
+      if (value == null) continue;
+      if (!first) record.append(',');
+      first = false;
+      record.append("{\"name\":\"").append(phase.label)
+          .append("\",\"count\":").append(value.count)
+          .append(",\"inclusive_ns\":").append(value.inclusiveNanos)
+          .append(",\"exclusive_ns\":").append(value.exclusiveNanos).append('}');
+    }
+    record.append("]}\n");
+    try (FileChannel channel = FileChannel.open(destination,
+        StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+      ByteBuffer bytes = StandardCharsets.UTF_8.encode(record.toString());
+      while (bytes.hasRemaining()) channel.write(bytes);
+      channel.force(true);
+    } catch (IOException | SecurityException ignored) {
+      // Diagnostics cannot alter application streams, status, or Haskell outcome.
+    }
+  }
+
+  private static long processId() {
+    try {
+      return ProcessHandle.current().pid();
+    } catch (RuntimeException ignored) {
+      try {
+        String runtimeName = ManagementFactory.getRuntimeMXBean().getName();
+        int at = runtimeName.indexOf('@');
+        return Long.parseLong(at < 0 ? runtimeName : runtimeName.substring(0, at));
+      } catch (RuntimeException unavailable) {
+        return 0L;
+      }
+    }
+  }
+
+  /** Record reviewed resource caps only; arbitrary properties and agents stay private. */
+  private static String safeVmFlags() {
+    List<String> flags = new ArrayList<>();
+    try {
+      List<String> inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+      if (inputArgs != null) {
+        for (String arg : inputArgs) {
+          if ("-Xrs".equals(arg)
+              || "-Dghcjvm.reexec.xrs=true".equals(arg)
+              || Reexec.allowlistedResourceFlag(arg)) {
+            flags.add(arg);
+          }
+        }
+      }
+    } catch (RuntimeException ignored) {
+      // Missing MXBean details do not interfere with measurements.
+    }
+    StringBuilder out = new StringBuilder("[");
+    for (int i = 0; i < flags.size(); i++) {
+      if (i != 0) out.append(',');
+      out.append('"').append(flags.get(i)).append('"');
+    }
+    return out.append(']').toString();
+  }
+
+  private static final class Totals {
+    private long count;
+    private long inclusiveNanos;
+    private long exclusiveNanos;
+  }
+
+  /** A nestable phase scope; exclusive time subtracts child scopes. */
+  public static final class Scope implements AutoCloseable {
+    private static final Scope NOOP = new Scope(null, null, null, 0L);
+    private final StartupTimings owner;
+    private final Phase phase;
+    private final Scope parent;
+    private final long startNanos;
+    private long childNanos;
+    private long endNanos;
+    private boolean closed;
+
+    private Scope(StartupTimings owner, Phase phase, Scope parent, long startNanos) {
+      this.owner = owner;
+      this.phase = phase;
+      this.parent = parent;
+      this.startNanos = startNanos;
+    }
+
+    @Override
+    public void close() {
+      if (owner != null) owner.close(this, System.nanoTime());
+    }
+  }
+}

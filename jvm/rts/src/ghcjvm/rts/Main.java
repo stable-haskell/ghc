@@ -272,12 +272,15 @@ public final class Main {
       return hsExit(usage("profile must be pure|native"));
     }
     if (profile.equals("native")) {
+      StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
       try {
         NativeBootstrap.selectNative();
         NativeBootstrap.selectSignalNative();
       } catch (IllegalStateException e) {
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
         return hsExit(Abi.EXIT_LOAD);
+      } finally {
+        nativePhase.close();
       }
     }
     // Program argv capture (argv0 = jar path, program args only): fail
@@ -294,11 +297,28 @@ public final class Main {
     Info flushInfo;
     Linker linker;
     try {
-      linker = new Linker(readJar(jarPath));
+      Map<String, byte[]> files;
+      StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
+      try {
+        files = readJar(jarPath);
+      } finally {
+        jarReadPhase.close();
+      }
+      StartupTimings.Scope metadataPhase = StartupTimings.begin("metadata_parse");
+      try {
+        linker = new Linker(files);
+      } finally {
+        metadataPhase.close();
+      }
+      StartupTimings.Scope linkPhase = StartupTimings.begin("reachability_linking");
+      try {
       Info[] roots = linker.linkRoot(
           rootId, declaringModule, 1, List.of(), List.of("lifted"));
       entryInfo = roots[0];
       flushInfo = roots[1];
+      } finally {
+        linkPhase.close();
+      }
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return hsExit(Abi.EXIT_LINK);
@@ -451,38 +471,46 @@ public final class Main {
   static int runIo(
       String jar, Info entryInfo, Info flushInfo, long fuel, int stackLimit, boolean checking,
       boolean stats, Linker linker, ProgramArgv programArgv) {
+    StartupTimings.Scope rtsInitPhase = StartupTimings.begin("rts_init");
     Scheduler s;
-    try {
-      s = new Scheduler(1);
-    } catch (RuntimeException e) {
-      System.err.println("ghc-jvm: fault: " + e);
-      return Abi.EXIT_FAULT;
-    }
-    // Goal 0024 weak family: the snapshot taker reads program statics
-    // from the attached linker. (The non-io path has no Scheduler, so
-    // weak passes need --io context; explicit finalize stays available.)
-    s.attachProgram(linker);
-    // Belch program-name metadata (default-hook "prog: " prefix source).
-    s.programName = jarBase(jar);
-    // Captured argv retained for the whole run (null when uncaptured).
-    s.programArgv = programArgv;
     Fiber f;
     try {
-      f = startBoundRoot(s, fuel, stackLimit, checking, entryInfo);
-    } catch (IllegalArgumentException e) {
-      return usage(e.getMessage());
-    }
-    // Root validated first: invalid fuel/stack-limit returns usage before
-    // any event resource exists (sched-repair review). Attach faults map
-    // to the typed status-4 path with bootstrap cleanup.
-    int attached = attachEvents(s);
-    if (attached != 0) {
-      return attached;
+      try {
+        s = new Scheduler(1);
+      } catch (RuntimeException e) {
+        System.err.println("ghc-jvm: fault: " + e);
+        return Abi.EXIT_FAULT;
+      }
+      // Goal 0024 weak family: the snapshot taker reads program statics
+      // from the attached linker. (The non-io path has no Scheduler, so
+      // weak passes need --io context; explicit finalize stays available.)
+      s.attachProgram(linker);
+      // Belch program-name metadata (default-hook "prog: " prefix source).
+      s.programName = jarBase(jar);
+      // Captured argv retained for the whole run (null when uncaptured).
+      s.programArgv = programArgv;
+      try {
+        f = startBoundRoot(s, fuel, stackLimit, checking, entryInfo);
+      } catch (IllegalArgumentException e) {
+        return usage(e.getMessage());
+      }
+      // Root validated first: invalid fuel/stack-limit returns usage before
+      // any event resource exists (sched-repair review). Attach faults map
+      // to the typed status-4 path with bootstrap cleanup.
+      int attached = attachEvents(s);
+      if (attached != 0) {
+        return attached;
+      }
+    } finally {
+      rtsInitPhase.close();
     }
     IoOutcome o = new IoOutcome();
+    StartupTimings.Scope shutdownPhase = null;
     try {
       try {
         DriveState d = new DriveState();
+        StartupTimings.Scope runMainPhase =
+            StartupTimings.begin("haskell_run_main_io");
         try {
           while (d.steps < 100000 && s.exitRequest == null && (d.more = s.stepCapability(0))) {
             d.steps++;
@@ -495,6 +523,8 @@ public final class Main {
           }
         } catch (Throwable t) {
           o.loopCause = t;
+        } finally {
+          runMainPhase.close();
         }
         if (ownedBySelf(s)) {
           try {
@@ -524,6 +554,7 @@ public final class Main {
         // flow through the same mapIoOutcome); after a failed main
         // the flush is best-effort and never masks the primary
         // outcome (cap exhaustion included: diagnostic only).
+        shutdownPhase = StartupTimings.begin("shutdown");
         if (flushInfo == null) {
           if (stats) {
             System.err.println("ghc-jvm: no flushStdHandles closure; skip shutdown flush");
@@ -626,7 +657,11 @@ public final class Main {
       }
       return mapIoOutcome(jar, f, o, stats);
     } finally {
-      s.unbindCarrier(0);
+      try {
+        s.unbindCarrier(0);
+      } finally {
+        if (shutdownPhase != null) shutdownPhase.close();
+      }
     }
   }
 

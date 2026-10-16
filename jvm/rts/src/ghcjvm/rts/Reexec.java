@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Launcher-internal genuine-exec re-grant for {@code -Xrs} (Goal 0028 packaging).
@@ -95,6 +96,18 @@ public final class Reexec {
 
   /** Marker flag word placed in the exec argv. */
   static final String MARKER_FLAG = "-Dghcjvm.reexec.xrs=true";
+  private static final Pattern SIZE_FLAG =
+      Pattern.compile("-X(?:mx|ms)[0-9]+[kKmMgGtT]?");
+  private static final Pattern CPU_FLAG =
+      Pattern.compile("-XX:ActiveProcessorCount=[1-9][0-9]*");
+  private static final Pattern RAM_PERCENT_FLAG =
+      Pattern.compile("-XX:MaxRAMPercentage=(?:[0-9]+)(?:\\.[0-9]+)?");
+  private static final Pattern DIRECT_MEMORY_FLAG =
+      Pattern.compile("-XX:MaxDirectMemorySize=[0-9]+[kKmMgGtT]?");
+  private static final Pattern METASPACE_FLAG =
+      Pattern.compile("-XX:MaxMetaspaceSize=[0-9]+[kKmMgGtT]?");
+  private static final Pattern CODE_CACHE_FLAG =
+      Pattern.compile("-XX:ReservedCodeCacheSize=[0-9]+[kKmMgGtT]?");
 
   /**
    * Frozen libc candidates, absolute paths only, tried in order — the same
@@ -164,9 +177,16 @@ public final class Reexec {
       }
     }
     String javaBin = javaBin();
-    List<String> argv = execArgv(javaBin, selfJar, args);
+    String trace = System.getProperty("ghcjvm.startup.trace");
+    List<String> argv = execArgv(javaBin, selfJar, args,
+        selectedResourceFlags(), trace, System.getProperty("java.io.tmpdir"));
     System.out.flush();
     System.err.flush();
+    // exec replaces this image and never returns. Persist its local timing
+    // checkpoint after user streams are flushed and before the image changes.
+    if (trace != null && !trace.isBlank()) {
+      StartupTimings.checkpointBeforeExec();
+    }
     exec(argv);
     throw new IllegalStateException(
         "REFUSED: Reexec exec returned without replacing the image (unreachable): " + argv);
@@ -202,14 +222,75 @@ public final class Reexec {
    * ReexecCheck}; production callers go through {@link #ensureGrants}.
    */
   static List<String> execArgv(String javaBin, Path selfJar, List<String> args) {
-    List<String> argv = new ArrayList<>(5 + args.size());
+    return execArgv(javaBin, selfJar, args, List.of(), null, null);
+  }
+
+  /** Build the exec argv with only reviewed resource flags and the trace path. */
+  static List<String> execArgv(
+      String javaBin, Path selfJar, List<String> args,
+      List<String> resourceFlags, String tracePath) {
+    return execArgv(javaBin, selfJar, args, resourceFlags, tracePath, null);
+  }
+
+  /** Build the exec argv with reviewed flags and selected owned paths only. */
+  static List<String> execArgv(
+      String javaBin, Path selfJar, List<String> args,
+      List<String> resourceFlags, String tracePath, String javaTmpDir) {
+    List<String> argv = new ArrayList<>(8 + resourceFlags.size() + args.size());
     argv.add(javaBin);
     argv.add("-Xrs");
     argv.add(MARKER_FLAG);
+    for (String flag : resourceFlags) {
+      if (allowlistedResourceFlag(flag)) argv.add(flag);
+    }
+    if (tracePath != null && !tracePath.isBlank()) {
+      argv.add("-Dghcjvm.startup.trace=" + tracePath);
+      if (javaTmpDir != null && !javaTmpDir.isBlank()) {
+        argv.add("-Djava.io.tmpdir=" + javaTmpDir);
+      }
+      String userHome = System.getProperty("user.home");
+      if (userHome != null && !userHome.isBlank()) {
+        argv.add("-Duser.home=" + userHome);
+      }
+    }
     argv.add("-jar");
     argv.add(selfJar.toAbsolutePath().toString());
     argv.addAll(args);
     return Collections.unmodifiableList(argv);
+  }
+
+  /** Preserve only resource caps selected as actual VM input arguments. */
+  private static List<String> selectedResourceFlags() {
+    List<String> selected = new ArrayList<>();
+    List<String> inputArgs;
+    try {
+      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+    } catch (RuntimeException e) {
+      return List.of();
+    }
+    if (inputArgs == null) return List.of();
+    for (String arg : inputArgs) {
+      if (allowlistedResourceFlag(arg)) {
+        selected.add(arg);
+      }
+    }
+    return List.copyOf(selected);
+  }
+
+  static boolean allowlistedResourceFlag(String arg) {
+    if (arg == null) return false;
+    if (SIZE_FLAG.matcher(arg).matches()
+        || CPU_FLAG.matcher(arg).matches()
+        || DIRECT_MEMORY_FLAG.matcher(arg).matches()
+        || METASPACE_FLAG.matcher(arg).matches()) return true;
+    if (CODE_CACHE_FLAG.matcher(arg).matches() || "-XX:-UsePerfData".equals(arg)) return true;
+    if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;
+    try {
+      double value = Double.parseDouble(arg.substring(arg.indexOf('=') + 1));
+      return value > 0.0 && value <= 100.0;
+    } catch (NumberFormatException e) {
+      return false;
+    }
   }
 
   /**

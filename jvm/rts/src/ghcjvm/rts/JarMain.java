@@ -42,7 +42,12 @@ public final class JarMain {
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
 
   public static void main(String[] argv) {
-    System.exit(run(argv));
+    StartupTimings.startImage();
+    int status = run(argv);
+    System.out.flush();
+    System.err.flush();
+    StartupTimings.finish(status);
+    System.exit(status);
   }
 
   static int run(String[] argv) {
@@ -77,24 +82,30 @@ public final class JarMain {
     // leaves zero residue with no hook dependence. Failure paths after
     // a successful bind release too.
     Path ownedDir;
+    StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
     try {
-      ownedDir = NativeAssets.bindPackagedAssets(selfJar);
-    } catch (IllegalStateException | NullPointerException e) {
-      System.err.println("ghc-jvm: " + e.getMessage());
-      return Abi.EXIT_LOAD;
-    }
-    try {
-      NativeBootstrap.selectNative();
-      NativeBootstrap.selectSignalNative();
-    } catch (IllegalStateException e) {
+      try {
+        ownedDir = NativeAssets.bindPackagedAssets(selfJar);
+      } catch (IllegalStateException | NullPointerException e) {
+        System.err.println("ghc-jvm: " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      }
+      try {
+        NativeBootstrap.selectNative();
+        NativeBootstrap.selectSignalNative();
+      } catch (IllegalStateException e) {
+        NativeAssets.releasePackagedAssets(ownedDir);
+        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      }
       NativeAssets.releasePackagedAssets(ownedDir);
-      System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
-      return Abi.EXIT_LOAD;
+    } finally {
+      nativePhase.close();
     }
-    NativeAssets.releasePackagedAssets(ownedDir);
     // (3) Recorded program entry.
     Map<String, Object> rootId;
     String declaringModule;
+    StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
     try (JarFile jar = new JarFile(selfJar.toFile())) {
       JarEntry entry = jar.getJarEntry(ENTRY_RESOURCE);
       if (entry == null) {
@@ -127,6 +138,8 @@ public final class JarMain {
     } catch (Json.Refused e) {
       System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
       return Abi.EXIT_LINK;
+    } finally {
+      entryMetadataPhase.close();
     }
     // (4) The program, through the recorded root. argv0 = jar path.
     // (Native selection already succeeded above; runPackaged re-selects
@@ -137,6 +150,9 @@ public final class JarMain {
     if (status == Main.SIGNAL_TERMINAL_PENDING) {
       // SOLE packaged delivery site (with Main.main): cleanup done and
       // carrier unbound inside runIo; die by the signal now.
+      System.out.flush();
+      System.err.flush();
+      StartupTimings.finishSignalPending();
       status = Main.deliverSignalTerminal();
     }
     return Main.hsExit(status);

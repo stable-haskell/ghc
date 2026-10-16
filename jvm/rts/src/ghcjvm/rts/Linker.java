@@ -763,7 +763,13 @@ public final class Linker {
     if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
       throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
     }
-    loader.verify(className, modulePrefix);
+    StartupTimings.Scope generatedVerifyPhase =
+        StartupTimings.begin("generated_class_load_init");
+    try {
+      loader.verify(className, modulePrefix);
+    } finally {
+      generatedVerifyPhase.close();
+    }
     checked.put(module,
         new Plan(className, modulePrefix, importModules, importLabels, statics, cons, List.copyOf(cafFills),
             List.copyOf(ownCafs), List.copyOf(staticOwners)));
@@ -838,29 +844,36 @@ public final class Linker {
    * A plain loop over the recorded order (RC-10): no Java recursion.
    */
   private Code instance(String start) throws Loader.Rejected {
-    for (List<String> scc : sccOrder) {
-      for (String module : scc) {
-        Plan p = plans.get(module);
-        int self = sccOf.get(module);
-        Info[] imports = new Info[p.importModules().length];
-        for (int j = 0; j < imports.length; j++) {
-          String dep = p.importModules()[j];
-          if (dep != null && sccOf.get(dep) != self) {
-            imports[j] = instances.get(dep).info(p.importLabels()[j]);
+    StartupTimings.Scope generatedPhase =
+        StartupTimings.begin("generated_class_load_init");
+    try {
+      for (List<String> scc : sccOrder) {
+        for (String module : scc) {
+          Plan p = plans.get(module);
+          int self = sccOf.get(module);
+          Info[] imports = new Info[p.importModules().length];
+          for (int j = 0; j < imports.length; j++) {
+            String dep = p.importModules()[j];
+            if (dep != null && sccOf.get(dep) != self) {
+              imports[j] = instances.get(dep).info(p.importLabels()[j]);
+            }
           }
+          Class<?> cls = loader.load(p.className(), p.modulePrefix());
+          Code code;
+          try {
+            code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
+                .newInstance(imports, p.statics(), p.constructors());
+          } catch (ReflectiveOperationException e) {
+            throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+          }
+          instances.put(module, code);
+          importTables.put(module, imports);
         }
-        Class<?> cls = loader.load(p.className(), p.modulePrefix());
-        Code code;
-        try {
-          code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(imports, p.statics(), p.constructors());
-        } catch (ReflectiveOperationException e) {
-          throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
-        }
-        instances.put(module, code);
-        importTables.put(module, imports);
       }
+      return instances.get(start);
+    } finally {
+      generatedPhase.close();
     }
-    return instances.get(start);
   }
 
   /**
