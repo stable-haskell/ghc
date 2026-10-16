@@ -570,6 +570,92 @@ def load_bootlib_docs(index_path: Path) -> tuple[list[Path], str | None]:
     return docs, None
 
 
+# Build JVMs (compiler, assembler, prune prevalidation) run under the same
+# declared lease as the product: heap 1g + four CPUs. (The OLD build/link
+# path keeps its frozen flags; Reexec bounds only the exec'd product.)
+BUILD_JVM_OPTS = ["-Xmx1g", "-XX:ActiveProcessorCount=4"]
+
+
+def jvm_build_argv(exe: str, cp: str, extra: list[str] | None = None) -> list[str]:
+    """[exe, *extra, lease flags, -cp, cp] for every executable-op build JVM."""
+    return [exe, *(extra or []), *BUILD_JVM_OPTS, "-cp", cp]
+
+
+def docs_fingerprint(paths: list[str]) -> list[str] | None:
+    """Ordered sha256 of doc bytes, or None when any file is unreadable."""
+    out = []
+    for p in paths:
+        try:
+            out.append(hashlib.sha256(Path(p).read_bytes()).hexdigest())
+        except OSError:
+            return None
+    return out
+
+
+def check_receipt(tools: dict[str, Path]) -> tuple[bool, str]:
+    """Ask the index tool whether the installed receipt exactly covers the
+    current library + validator + interpreter + frontend. The verdict line
+    is echoed to stderr either way (it explains a full revalidation).
+    Any doubt (no receipt file, probe failure, stale) returns False and
+    the caller fully validates. Never raises for tool failures."""
+    receipt = tools["bootlib_index"].parent / "validation-receipt.json"
+    if not receipt.is_file():
+        return False, "no receipt"
+    helper = Path(__file__).resolve().parent / "demo_bootlib_index.py"
+    try:
+        r = procgroup.run(
+            [sys.executable, str(helper), "reuse",
+             "--index", str(tools["bootlib_index"]),
+             "--receipt", str(receipt),
+             "--frontend", str(tools["frontend"]),
+             "--validator-home", str(tools["validator_home"])],
+            timeout=300, env=validator_env(tools))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"reuse probe failed: {exc}"
+    line = next((ln.strip() for ln in reversed((r.stdout or "").splitlines()) if ln.strip()),
+                f"rc={r.returncode}")
+    print(f"{DEMO_PROG}: {line}", file=sys.stderr, flush=True)
+    return r.returncode == 0, line
+
+
+def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[str], timeout: float,
+                  mark, done) -> int:
+    """Validate library + fresh user docs; 0 on success, 3 on refusal.
+
+    A FRESH receipt proves the library bytes were already validated by
+    this exact validator stack, so only the fresh user docs run jstg2;
+    anything else (no/stale receipt, library mutation mid-run) falls
+    back to full validation, and a mutation across full validation
+    refuses. The compiler ALWAYS receives every doc either way.
+    """
+    before = docs_fingerprint(lib_docs)
+    fresh, _ = check_receipt(tools)
+    if fresh and before is not None:
+        if not user_docs:
+            return 0 if docs_fingerprint(lib_docs) == before else 3
+        mark("validator[receipt]")
+        v = executable_step("validator", [sys.executable, "-m", "jstg2", *user_docs],
+                            tools["validator_home"], timeout, validator_env(tools))
+        done("validator[receipt]")
+        if v.returncode != 0:
+            return 3
+        if docs_fingerprint(lib_docs) == before:
+            return 0
+        print(f"{DEMO_PROG}: library changed during validation; falling back to full validation",
+              file=sys.stderr, flush=True)
+    mark("validator[full]")
+    v = executable_step("validator", [sys.executable, "-m", "jstg2", *lib_docs, *user_docs],
+                        tools["validator_home"], timeout, validator_env(tools))
+    done("validator[full]")
+    if v.returncode != 0:
+        return 3
+    if docs_fingerprint(lib_docs) != before:
+        print(f"{DEMO_PROG}: library unreadable or changed during validation; refusing",
+              file=sys.stderr, flush=True)
+        return 3
+    return 0
+
+
 def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
                   env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One executable-pipeline step; a timeout ends the whole process group."""
@@ -628,23 +714,19 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
         all_docs = [str(p) for p in boot_docs] + user_docs
-        mark("validator")
-        v = executable_step("validator", [sys.executable, "-m", "jstg2", *all_docs], tools["validator_home"],
-                            args.timeout, validator_env(tools))
-        done("validator")
-        if v.returncode != 0:
+        if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done) != 0:
             return 3
         prog = tmp / "program.jar"
         cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
         mark("compiler")
-        c = executable_step("compiler", [exe, "-Xmx1g", "-cp", cp, "ghcjvm.compiler.Main", "--require-entry", "--jar",
-                                         str(prog), *all_docs], tools["validator_home"], args.timeout)
+        c = executable_step("compiler", [*jvm_build_argv(exe, cp), "ghcjvm.compiler.Main", "--require-entry",
+                                         "--jar", str(prog), *all_docs], tools["validator_home"], args.timeout)
         done("compiler")
         if c.returncode != 0:
             return 4
         print(f"Linking {out.name}", flush=True)
         mark("assembly")
-        a = executable_step("assembly", [exe, "--enable-native-access=ALL-UNNAMED", "-Xmx1g", "-cp", cp,
+        a = executable_step("assembly", [*jvm_build_argv(exe, cp, ["--enable-native-access=ALL-UNNAMED"]),
                                          "ghcjvm.compiler.AssembleExecutable", "--program", str(prog), "--rts",
                                          str(tools["rts_classes"]), "--dep", str(tools["bcprov_jar"]), "--native",
                                          str(tools["nativedir"]), "--licenses", str(tools["licenses"]), "--out",
@@ -698,7 +780,7 @@ def prune_validated_build(tools: dict[str, Path], assembled: Path, out: Path, ex
     """
     cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
     v = executable_step("prune-validate",
-                        [exe, "-Xmx1g", "-cp", cp, "ghcjvm.rts.PrePruneValidate", "--jar", str(assembled)],
+                        [*jvm_build_argv(exe, cp), "ghcjvm.rts.PrePruneValidate", "--jar", str(assembled)],
                         tools["validator_home"], timeout)
     if v.returncode != 0:
         return 5
