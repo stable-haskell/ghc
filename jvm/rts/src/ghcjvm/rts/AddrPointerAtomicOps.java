@@ -15,13 +15,15 @@ import java.util.Map;
  * <p>Each op is one atomic F-A2-word RMW on the 8-byte lane at the base
  * token, performed atomically with its pointer-cell publication under the
  * source monitor — the same lock {@link NativePointerStoreOps} holds for a
- * plain typed store. The raw {@code VarHandle} RMW ({@code
+ * plain typed store — and under the allocation's storage-only gate inside
+ * it (Goal 0024 narrow-Addr gate). The raw {@code VarHandle} RMW ({@code
  * compareAndExchange} / {@code getAndSet} on the little-endian long lane)
  * stays the single linearization point; the conditional table publication
  * joins its critical section, so no typed writer (plain store, CAS, or
- * exchange) can interleave between the RMW and the publish. A blind
- * post-CAS table write would be insufficient: it reorders against the next
- * RMW and loses exactly the coherence this class exists to provide.
+ * exchange) and no overlapping participating atomic of any width can
+ * interleave between the RMW and the publish. A blind post-CAS table write
+ * would be insufficient: it reorders against the next RMW and loses exactly
+ * the coherence this class exists to provide.
  *
  * <p>Winner/loser rule: a CAS that wins on the raw comparison, and every
  * exchange, publishes the update exactly as the plain typed store would —
@@ -52,8 +54,9 @@ import java.util.Map;
  * the raw RMW is irrevocable, so an optimistic publish that failed
  * re-validation could not unswap the word (retrying the raw op would
  * apply the swap twice). Pessimistic mutual exclusion on the existing
- * source monitor is the correct extension; the critical sections hold no
- * other lock (never the target's), so no new lock ordering exists.
+ * source monitor plus the storage-only gate beneath it is the correct
+ * extension; the critical sections hold no other lock (never the target's),
+ * and the gate is always a leaf, so no new deadlock cycle exists.
  *
  * <p>Lane guards (NATIVE-only, open owner, 8-aligned absolute address, full
  * 8-byte cell in span, span checks mirroring {@code Addr.atomicLane});
@@ -98,14 +101,15 @@ import java.util.Map;
  * <p>Ordering: one {@code VarHandle} volatile RMW ({@code
  * compareAndExchange} / {@code getAndSet}) on the little-endian long
  * lane — the same handle shape as the frozen word lane — inside the
- * source monitor; the F-A2 table acquire is the release/acquire
- * publication edge of the immutable-table discipline. Inherited
- * UNQUALIFIED races (frozen seam, unchanged): owner close racing the op
- * from another thread, raw-word/narrow atomics or unsynchronized
- * raw-native mutation versus the table (D5 raw/native-sharing boundary),
- * and the setup-time full-table {@code installPointerCells} racing any
- * concurrent typed op (a replacing install by design, never for
- * concurrent use).
+ * source monitor and the storage gate beneath it (added monitor
+ * acquire/release per {@link AtomicStorage}); the F-A2 table acquire is
+ * the release/acquire publication edge of the immutable-table discipline.
+ * Participating word/narrow atomics share the gate, so overlapping widths
+ * linearize. Inherited UNQUALIFIED races: owner close racing the op from
+ * another thread, unsynchronized raw-native mutation versus the table (D5
+ * raw/native-sharing boundary), and the setup-time full-table {@code
+ * installPointerCells} racing any concurrent typed op (a replacing install
+ * by design, never for concurrent use).
  */
 public final class AddrPointerAtomicOps {
   /** Aligned little-endian long handle: pointer-word atomics (word-lane shape). */
@@ -147,11 +151,13 @@ public final class AddrPointerAtomicOps {
   /**
    * One atomic step — raw RMW plus conditional table publication — under
    * the source monitor. Pre-lock work is dispatch-only (null/profile
-   * checks over final fields to locate the source owner); every guard,
-   * the value-word computation, the pre-RMW table acquire, the single
-   * volatile RMW, the winner's publication, and the witness decode run
-   * inside the critical section, so the decode observes the entry that
-   * was live at the RMW instant and no typed writer can interleave.
+   * checks over final fields to locate the source owner); every guard and
+   * the value-word computation run inside the source critical section,
+   * while the pre-RMW table acquire, the single volatile RMW, the
+   * winner's publication, and the witness decode additionally run inside
+   * the storage gate beneath it, so the decode observes the entry that
+   * was live at the RMW instant and neither a typed writer nor an
+   * overlapping participating atomic can interleave.
    * {@code expected} is null for the exchange shape.
    */
   private static Addr rmw(
@@ -208,24 +214,31 @@ public final class AddrPointerAtomicOps {
       address.refuseIfLiftedIntersect(op, address.token, 8);
       long expectBits = compareAndSwap ? valueBits(expected, op) : 0L;
       UpdateWord uw = updateWord(update, op);
-      // Pre-RMW table: the entries live at the RMW instant. The witness
-      // decodes against exactly this table, so the returned Addr keeps
-      // the prior owner while the table retains the new target.
-      NativeSegment.PointerCellTable pre = src.pointerCells();
-      final long witness;
-      final boolean won;
-      if (compareAndSwap) {
-        witness = (long) VH_PTR_ATOMIC.compareAndExchange(
-            src.segment(), address.token, expectBits, uw.bits);
-        won = (witness == expectBits);
-      } else {
-        witness = (long) VH_PTR_ATOMIC.getAndSet(src.segment(), address.token, uw.bits);
-        won = true;
+      // Storage gate inside the source monitor (Goal 0024 narrow-Addr
+      // gate): the pre-RMW table acquire, the single raw RMW, the
+      // winner's publication, and the witness decode against that original
+      // table all run inside it, so no overlapping participating atomic
+      // (any width, either entrypoint) can interleave.
+      synchronized (src.atomicStorage().gate()) {
+        // Pre-RMW table: the entries live at the RMW instant. The witness
+        // decodes against exactly this table, so the returned Addr keeps
+        // the prior owner while the table retains the new target.
+        NativeSegment.PointerCellTable pre = src.pointerCells();
+        final long witness;
+        final boolean won;
+        if (compareAndSwap) {
+          witness = (long) VH_PTR_ATOMIC.compareAndExchange(
+              src.segment(), address.token, expectBits, uw.bits);
+          won = (witness == expectBits);
+        } else {
+          witness = (long) VH_PTR_ATOMIC.getAndSet(src.segment(), address.token, uw.bits);
+          won = true;
+        }
+        if (won) {
+          publishAfterRmw(src, address.token, uw, pre);
+        }
+        return decodeWitness(address, witness, pre, op);
       }
-      if (won) {
-        publishAfterRmw(src, address.token, uw, pre);
-      }
-      return decodeWitness(address, witness, pre, op);
     }
   }
 

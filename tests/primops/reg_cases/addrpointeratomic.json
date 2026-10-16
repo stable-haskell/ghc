@@ -1,0 +1,49 @@
+{
+  "evidence": "W5 reconcile @a7e972ef (OUTROOT /tmp/w5-cas-out, Temurin 25.0.3, javac --release 25 -Xlint:all -Werror exit 0 all 4 modules, timeout 120 java -Xmx1g -Xverify:all --enable-native-access=ALL-UNNAMED; RTS compiled from source minus FingerprintMd5.java, the sole bcprov importer, whose other references are strings/comments): Ops+Check from S4 (absolute-alignment correction 103c4c1e), Family+emitcheck+litmus+fixtures from S3 (1eb0c9f4), plus one W5 test-only fix (two-lane outsideUnchanged2 helper; the seed conjunction excusing one lane per call could never pass once both lanes changed). ghcjvm.rts.AddrPointerAtomicCheck addrpointeratomic-rts-checks 96; ghcjvm.rts.AddrPointerAtomicLitmusCheck addrpointeratomic-litmus-cases 1 (torn=0/200000); ghcjvm.compiler.AddrPointerAtomicCheck family addrpointeratomic-checks 52. Registered mode red pre-wiring: IllegalArgumentException unsupported primop atomicCasAddrAddr#. NOT passing: registered + native differential legs. Seed evidence (S3 @1eb0c9f4, OUTROOT /tmp/ptrcas-out, pinned bcprov-jdk18on-1.83.jar SHA82cf3a2a): rts-checks 61, litmus-cases 1, emitcheck 52.",
+  "families": [
+    "addrpointeratomic"
+  ],
+  "id": "addrpointeratomic",
+  "legs": [
+    {
+      "args": [],
+      "class": "ghcjvm.rts.AddrPointerAtomicCheck",
+      "expect_stdout_has": "addrpointeratomic-rts-checks 96",
+      "kind": "java",
+      "name": "atomiccheck"
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.rts.AddrPointerAtomicLitmusCheck",
+      "expect_stdout_has": "addrpointeratomic-litmus-cases 1",
+      "kind": "java",
+      "name": "litmuscheck"
+    },
+    {
+      "args": [],
+      "class": "ghcjvm.compiler.AddrPointerAtomicCheck",
+      "expect_stdout_has": "addrpointeratomic-checks 52",
+      "kind": "java",
+      "name": "emitcheck"
+    },
+    {
+      "kind": "pending",
+      "name": "registered",
+      "reason": "Primops.spec shapes + Codegen family wiring are coordinator-owned at READY (shared-file edits out of slice scope). Currently red: registered mode throws IllegalArgumentException unsupported primop atomicCasAddrAddr#. Add a registered java leg expecting addrpointeratomic-registered 2 once wired."
+    },
+    {
+      "kind": "pending",
+      "name": "main-diff",
+      "reason": "Native/JVM differential owed: fixtures/addrpointeratomic/AtomicCasAddrAddr.hs is a source record only (no GHC invocation authorized in this slice). Add native + febuild + haskell-diff legs when the entry corpus links."
+    }
+  ],
+  "modules": [
+    "rts",
+    "rts-test",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "Addr pointer atomics: CAS/exchange (2 rows), witness-decode + contention litmus"
+}

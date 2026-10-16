@@ -1,0 +1,95 @@
+{
+  "evidence": "Canonical delivery (primops/families/narrowbacas.json, tests/primops/reg_cases/narrowbacas.json, jvm/compiler/src NarrowByteArrayCasFamily; family/claims/reg-case relocated from staged dirs byte-identical, family javadoc repointed to canonical paths). Direct-java family+runtime GREEN from scratch (OUTROOT /tmp/narrowcas-reloc-out, javac --release 25 -Xlint:all -Werror exit 0 all 4 modules, timeout 120 java -Xmx1g -Xverify:all --enable-native-access=ALL-UNNAMED, pinned bcprov 1.83 sha256 82cf3a2a verified): family 'ok narrowbacas classfile shape for two rows', runtime heap/pinned CAS witnesses pinned=false/true; RTS NarrowByteArrayCasCheck exit 0 'narrowbacas-checks 169'. registered-parent-red GREEN exit 0 (both Specs absent, Admission refuses). Registered leg RED pre-registration (unsupported primop casInt8Array#, expected; Primops/Admission/Loader rows, table implemented-flags, implemented-names/specs, reg_suite FAMILIES entries coordinator-owned). Native/febuild/diff legs pending post-integration runs (need nix/GHC; not run here). W5 reconcile @a7e972ef (S1 1eb0c9f4 files byte-identical; OUTROOT /tmp/w5-cas-out, Temurin 25.0.3, javac --release 25 -Xlint:all -Werror exit 0 all 4 modules, RTS minus FingerprintMd5.java): re-verified GREEN family+runtime+registered-parent-red, RTS checks 169/114, registered RED pre-wiring.",
+  "families": [
+    "narrowbacas"
+  ],
+  "id": "narrowbacas",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.NarrowByteArrayCasFamilyCheck",
+      "expect_stdout_has": "ok narrowbacas classfile shape for two rows",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "runtime"
+      ],
+      "class": "ghcjvm.compiler.NarrowByteArrayCasFamilyCheck",
+      "expect_stdout_has": "ok narrowbacas runtime heap/pinned CAS witnesses pinned=true",
+      "kind": "java",
+      "name": "runtime"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.NarrowByteArrayCasFamilyCheck",
+      "expect_stdout_has": "ok registered casInt8Array#",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "NarrowByteArrayCasNativeMain.hs",
+      "name": "native-narrowbacas",
+      "sources": [
+        "{fixtures}/narrowbacas/NarrowByteArrayCasEntry.hs",
+        "{fixtures}/narrowbacas/NarrowByteArrayCasNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "NarrowByteArrayCasEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/narrowbacas/NarrowByteArrayCasEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "NarrowByteArrayCasEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/narrowbacas/NarrowByteArrayCasEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.NarrowByteArrayCasFamilyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-narrowbacas",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.NarrowByteArrayCasFamilyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-narrowbacas",
+      "program": "febuild-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "Narrow ByteArray CAS 8/16 differential (heap+pinned)"
+}

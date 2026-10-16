@@ -53,6 +53,14 @@ import java.nio.ByteOrder;
  * roundUp8}, pinned {@code roundUp4}); the full-width cover CX stores padding.
  * Concurrent native-pointer (Addr/plain-native) sharing against guest
  * atomics/lifecycle is UNQUALIFIED, explicitly not language UB.
+ *
+ * <p>Goal 0024 narrow-Addr gate: every guest atomic above additionally takes
+ * the allocation's storage-only gate under the Pin monitor (Pin {@code ->}
+ * gate, never reversed; see {@link AtomicStorage} for the ordering contract).
+ * Pinned atomics share that gate object with borrowed {@code Addr} atomics on
+ * the same envelope, so overlapping widths cohere across entrypoints; heap
+ * atomics re-enter the Pin monitor as their own gate (heap storage is never
+ * borrowed). Replacement and unpin install a fresh gate with the fresh view.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
@@ -118,6 +126,16 @@ public final class ByteArray {
      * CAS-only envelope. Replacing/dropping the view clears it.
      */
     NativeSegment nativeOwner;
+    /**
+     * Dedicated storage-only gate for the current native allocation (Goal
+     * 0024 narrow-Addr gate; fresh identity per install). Pinned guest
+     * atomics take this gate under the Pin monitor (Pin {@code ->} gate,
+     * never reversed); borrowed {@code Addr} atomics take the same gate
+     * object through the shared {@link AtomicStorage}, so overlapping
+     * widths cohere across entrypoints. Null iff no live view. A bare
+     * monitor, never a guest/backreference edge.
+     */
+    Object atomicGate;
 
     Pin(boolean pinned) {
       this.pinned = pinned;
@@ -125,6 +143,7 @@ public final class ByteArray {
       this.atomicView = null;
       this.nativeEnvelope = null;
       this.atomicEnvelope = null;
+      this.atomicGate = null;
     }
 
     /** Requires this Pin's monitor. Old owners remain usable through Addr. */
@@ -134,6 +153,7 @@ public final class ByteArray {
       nativeEnvelope = envelope;
       atomicEnvelope =
           envelope == null ? null : MemorySegment.ofBuffer(envelope.duplicate().clear());
+      atomicGate = view == null ? null : new Object();
       nativeOwner = null;
     }
   }
@@ -489,7 +509,10 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       align(i, 8);
-      return (long) VH_I64_ATOMIC.getVolatile(selectAtomicLocked(), (long) i);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+      }
     }
   }
 
@@ -500,7 +523,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("atomicWriteWord", i, 8);
-      VH_I64_ATOMIC.setVolatile(selectAtomicLocked(), (long) i, v);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        VH_I64_ATOMIC.setVolatile(view, (long) i, v);
+      }
     }
   }
 
@@ -514,8 +540,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("casWord", i, 8);
-      return (long)
-          VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.compareAndExchange(view, (long) i, expected, desired);
+      }
     }
   }
 
@@ -526,8 +554,10 @@ public final class ByteArray {
       bounds(i, 4);
       align(i, 4);
       refuseIfLiftedIntersect("casInt32", i, 4);
-      return (int)
-          VH_I32_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (int) VH_I32_ATOMIC.compareAndExchange(view, (long) i, expected, desired);
+      }
     }
   }
 
@@ -538,8 +568,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("casInt64", i, 8);
-      return (long)
-          VH_I64_ATOMIC.compareAndExchange(selectAtomicLocked(), (long) i, expected, desired);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.compareAndExchange(view, (long) i, expected, desired);
+      }
     }
   }
 
@@ -550,7 +582,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("fetchAddWord", i, 8);
-      return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, operand);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndAdd(view, (long) i, operand);
+      }
     }
   }
 
@@ -564,7 +599,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("fetchSubWord", i, 8);
-      return (long) VH_I64_ATOMIC.getAndAdd(selectAtomicLocked(), (long) i, -operand);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndAdd(view, (long) i, -operand);
+      }
     }
   }
 
@@ -575,7 +613,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("fetchAndWord", i, 8);
-      return (long) VH_I64_ATOMIC.getAndBitwiseAnd(selectAtomicLocked(), (long) i, operand);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndBitwiseAnd(view, (long) i, operand);
+      }
     }
   }
 
@@ -586,7 +627,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("fetchOrWord", i, 8);
-      return (long) VH_I64_ATOMIC.getAndBitwiseOr(selectAtomicLocked(), (long) i, operand);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndBitwiseOr(view, (long) i, operand);
+      }
     }
   }
 
@@ -597,7 +641,10 @@ public final class ByteArray {
       bounds(i, 8);
       align(i, 8);
       refuseIfLiftedIntersect("fetchXorWord", i, 8);
-      return (long) VH_I64_ATOMIC.getAndBitwiseXor(selectAtomicLocked(), (long) i, operand);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndBitwiseXor(view, (long) i, operand);
+      }
     }
   }
 
@@ -623,8 +670,10 @@ public final class ByteArray {
       int d = desired & 0xFF;
       int desiredCover =
           (((guess >>> shift) & 0xFF) == e) ? ((guess & ~mask) | (d << shift)) : guess;
-      return (int)
-          VH_I32_ATOMIC.compareAndExchange(selectEnvelopeLocked(), (long) cover, guess, desiredCover);
+      MemorySegment envelope = selectEnvelopeLocked();
+      synchronized (selectGateLocked()) {
+        return (int) VH_I32_ATOMIC.compareAndExchange(envelope, (long) cover, guess, desiredCover);
+      }
     }
   }
 
@@ -647,8 +696,10 @@ public final class ByteArray {
       int d = desired & 0xFFFF;
       int desiredCover =
           (((guess >>> shift) & 0xFFFF) == e) ? ((guess & ~mask) | (d << shift)) : guess;
-      return (int)
-          VH_I32_ATOMIC.compareAndExchange(selectEnvelopeLocked(), (long) cover, guess, desiredCover);
+      MemorySegment envelope = selectEnvelopeLocked();
+      synchronized (selectGateLocked()) {
+        return (int) VH_I32_ATOMIC.compareAndExchange(envelope, (long) cover, guess, desiredCover);
+      }
     }
   }
 
@@ -972,7 +1023,11 @@ public final class ByteArray {
     if (pin.nativeOwner == null) {
       // Exact logical/allocation-capacity view span; the padded envelope stays
       // private to narrow cover CX (atomicEnvelope) and never leaks via Addr.
-      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(pin.nativeView);
+      // The proven envelope plus the identical allocation gate pass through,
+      // so borrowed Addr atomics cohere with pinned guest atomics; no
+      // Pin/ByteArray backreference crosses (storage-only leaf edges).
+      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(
+          pin.nativeView, new AtomicStorage(pin.atomicEnvelope, pin.atomicGate));
     }
     return pin.nativeOwner.addr(0);
   }
@@ -1124,6 +1179,26 @@ public final class ByteArray {
       return pin.atomicEnvelope;
     }
     return heapEnvelope;
+  }
+
+  /**
+   * Storage gate for one atomic op (Goal 0024 narrow-Addr gate). Requires the
+   * Pin monitor, after {@link #selectAtomicLocked} / {@link
+   * #selectEnvelopeLocked} materialized the view. Pinned storage returns the
+   * envelope's dedicated gate, shared with borrowed {@code Addr} atomics
+   * through {@link AtomicStorage}; heap storage is Pin-private (never
+   * borrowed), so the Pin monitor is its own gate — re-entering it nests
+   * trivially and no cross-entrypoint exclusion is owed.
+   */
+  private Object selectGateLocked() {
+    if (!pin.pinned) {
+      return pin;
+    }
+    Object gate = pin.atomicGate;
+    if (gate == null) {
+      throw new AssertionError("pinned atomic view without a storage gate");
+    }
+    return gate;
   }
 
   /** Requires the shared Pin monitor. */

@@ -1,0 +1,146 @@
+{
+  "evidence": "Canonical delivery (primops/families/subwordaddrcas.json, tests/primops/reg_cases/subwordaddrcas.json, jvm/compiler/src SubwordAddrCasFamily; family/claims/reg-case relocated from staged dirs byte-identical, family javadoc repointed to canonical paths). Direct-java family+runtime GREEN from scratch (OUTROOT /tmp/narrowcas-reloc-out, javac --release 25 -Xlint:all -Werror exit 0 all 4 modules, timeout 120 java -Xmx1g -Xverify:all --enable-native-access=ALL-UNNAMED, pinned bcprov 1.83 sha256 82cf3a2a verified): family 'ok subwordaddrcas classfile shape for two rows', runtime 'ok subwordaddrcas runtime native CAS witnesses'; RTS SubwordAddrCasCheck exit 0 'subwordaddrcas-checks 114'. registered-parent-red GREEN exit 0 (both Specs absent, Admission refuses). Registered leg RED pre-registration (unsupported primop, expected; Primops/Admission/Loader rows, table implemented-flags, implemented-names/specs, reg_suite FAMILIES entries coordinator-owned). Native/febuild/diff legs pending post-integration runs (need nix/GHC; not run here). W5 reconcile @a7e972ef (S1 1eb0c9f4 files byte-identical; OUTROOT /tmp/w5-cas-out, Temurin 25.0.3, javac --release 25 -Xlint:all -Werror exit 0 all 4 modules, RTS minus FingerprintMd5.java): re-verified GREEN family+runtime+registered-parent-red, RTS checks 169/114, registered RED pre-wiring.",
+  "families": [
+    "subwordaddrcas"
+  ],
+  "id": "subwordaddrcas",
+  "legs": [
+    {
+      "args": [
+        "family"
+      ],
+      "class": "ghcjvm.compiler.SubwordAddrCasFamilyCheck",
+      "expect_stdout_has": "ok subwordaddrcas classfile shape for two rows",
+      "kind": "java",
+      "name": "direct"
+    },
+    {
+      "args": [
+        "runtime"
+      ],
+      "class": "ghcjvm.compiler.SubwordAddrCasFamilyCheck",
+      "expect_stdout_has": "ok subwordaddrcas runtime native CAS witnesses",
+      "kind": "java",
+      "name": "runtime"
+    },
+    {
+      "args": [
+        "registered"
+      ],
+      "class": "ghcjvm.compiler.SubwordAddrCasFamilyCheck",
+      "expect_stdout_has": "ok registered atomicCasWord8Addr#",
+      "kind": "java",
+      "name": "registered"
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "SubwordAddrCasNativeMain.hs",
+      "name": "native-subwordaddrcas",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasEntry.hs",
+        "{fixtures}/subwordaddrcas/SubwordAddrCasNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SubwordAddrCasEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SubwordAddrCasEntry.entry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.SubwordAddrCasFamilyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O0",
+      "native": "native-subwordaddrcas",
+      "program": "febuild-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.SubwordAddrCasFamilyCheck",
+      "kind": "haskell-diff",
+      "name": "diff-O1",
+      "native": "native-subwordaddrcas",
+      "program": "febuild-O1",
+      "undef": null
+    },
+    {
+      "ghc_extra": [],
+      "ghc_opt": "-O1",
+      "heavy": true,
+      "kind": "native",
+      "main": "SubwordAddrCasExactSpanNativeMain.hs",
+      "name": "native-subwordaddrcas-exactspan",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasExactSpanEntry.hs",
+        "{fixtures}/subwordaddrcas/SubwordAddrCasExactSpanNativeMain.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SubwordAddrCasExactSpanEntry.exactSpanEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-exactspan-O0",
+      "opt": "-O0",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasExactSpanEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "entry": "SubwordAddrCasExactSpanEntry.exactSpanEntry",
+      "heavy": true,
+      "kind": "febuild",
+      "name": "febuild-exactspan-O1",
+      "opt": "-O1",
+      "sources": [
+        "{fixtures}/subwordaddrcas/SubwordAddrCasExactSpanEntry.hs"
+      ],
+      "timeout": 180
+    },
+    {
+      "class": "ghcjvm.compiler.SubwordAddrCasExactSpanHaskellCheck",
+      "kind": "haskell-diff",
+      "name": "diff-exactspan-O0",
+      "native": "native-subwordaddrcas-exactspan",
+      "program": "febuild-exactspan-O0",
+      "undef": null
+    },
+    {
+      "class": "ghcjvm.compiler.SubwordAddrCasExactSpanHaskellCheck",
+      "kind": "haskell-diff",
+      "name": "diff-exactspan-O1",
+      "native": "native-subwordaddrcas-exactspan",
+      "program": "febuild-exactspan-O1",
+      "undef": null
+    }
+  ],
+  "modules": [
+    "rts",
+    "compiler",
+    "compiler-test"
+  ],
+  "schema_version": 1,
+  "status": "wired-unproven",
+  "title": "Sub-word Addr CAS 8/16 differential (native)"
+}
