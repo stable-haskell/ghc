@@ -154,12 +154,21 @@ module docstring.
 
 ## Demonstration (REAL output only; see staged delivery below)
 
-Setup (qualified): `make prepare-demo-stage` (full 207-doc build
-with per-doc `jstg2` + receipt mint, or reuse of a compatible
-snapshot already carrying a valid receipt; records the `NIX_CC`
-tool dir automatically — no separate call needed) + `make
+Setup (qualified): from a prepared tree (`nix develop` with the
+pinned JDK + Nix python on `PATH`, and a built `BUILD_ROOT`
+carrying frontend + RTS/compiler jars), `make prepare-demo-stage
+DEMO_SNAPSHOT_FROM=<accepted-snapshot-dir>` (reuses a compatible
+207-doc snapshot already carrying a valid receipt —
+copy-integrity only, library validation inherited; records the
+`NIX_CC` tool dir automatically — no separate call needed) + `make
 install-demo PREFIX=<outside-checkout>` (pins interpreter, ships
-receipt/tools records, appends install provenance).
+receipt/tools records, appends install provenance). This is
+qualified staging from prepared inputs, NOT a fresh-checkout
+bootstrap: it requires the accepted snapshot/receipt and a built
+tree, and rebuilds nothing. The stage validator probe resolves the
+selected `$(PYTHON)` to an absolute path before its sanitized-`PATH`
+`import jsonschema` check, so the default `python3` keeps the
+pinned Nix interpreter instead of macOS system python.
 
 Compile (bare installed command, minimal env — install/bin, JDK/bin,
 `/usr/bin`, `/bin` only; no `JAVA_HOME`/`PYTHONPATH`/Nix vars):
