@@ -1,17 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Compiled Haskell compact-graph acceptance
 
-`Main.hs` drives the seven genuinely implemented graph/block primops
+`Main.hs` drives the six genuinely implemented graph/block primops
 `compactAdd#`, `compactAddWithSharing#`, `compactContains#`,
-`compactContainsAny#`, `compactGetFirstBlock#`,
-`compactGetNextBlock#`, and `compactAllocateBlock#` through an
-ordinary `main :: IO ()`. It checks graph copies equal their
-originals, membership bits read 1 inside and 0 outside (including
-cross-region), block walks report the pinned 104/24/0 utilized bytes
-with a null terminator and stable handles, and import blocks are real
-writable chained memory. Success prints exactly `compact-graph:ok\n`
-(17 bytes). Each failed predicate has a distinct error label and must
-fail the run.
+`compactContainsAny#`, `compactGetFirstBlock#`, and
+`compactGetNextBlock#` through an ordinary `main :: IO ()`. It checks
+graph copies equal their originals, membership bits read 1 inside and
+0 outside (roots and both pair children, including cross-region),
+shared children keep their identity, and block walks report the
+pinned 104/24/0 utilized bytes with a null terminator and stable
+handles. Success prints exactly `compact-graph:ok\n` (17 bytes). Each
+failed predicate has a distinct error label and must fail the run.
 
 ## Surface (reachability evidence, HEAD cfc92ad8)
 
@@ -25,18 +24,17 @@ fail the run.
   State# RealWorld -> (# State# RealWorld, Int# #)`),
   `CompactGetFirstBlockOp "compactGetFirstBlock#"` (row 3541,
   `Compact# -> State# RealWorld -> (# State# RealWorld, Addr#,
-  Word# #)`), `CompactGetNextBlockOp "compactGetNextBlock#"` (row
-  3548, `Compact# -> Addr# -> State# RealWorld -> (# State#
-  RealWorld, Addr#, Word# #)`), and `CompactAllocateBlockOp
-  "compactAllocateBlock#"` (row 3556, `Word# -> Addr# -> State#
-  RealWorld -> (# State# RealWorld, Addr# #)`), all `GenPrimOp`.
+  Word# #)`), and `CompactGetNextBlockOp "compactGetNextBlock#"`
+  (row 3548, `Compact# -> Addr# -> State# RealWorld -> (# State#
+  RealWorld, Addr#, Word# #)`), all `GenPrimOp`.
 - Real Haskell surface: `import GHC.Exts` with `MagicHash` and
   `UnboxedTuples`, following the `CompactRegionEntry`/`Probe`
   discipline (NOINLINE helpers, custom manifest constructors,
-  case-forced graphs so no thunk reaches a copy). Aux primops are
-  landed scaffolding only: `eqAddr#`, the `nullAddr#` literal
-  pseudoop, `readWord8OffAddr#`/`writeWord8OffAddr#` with
-  `wordToWord8#`/`word8ToWord#` (the where-from fill/snap idiom).
+  as-pattern-bound case-forced graphs so no thunk reaches a copy or
+  membership test). Aux primops are landed scaffolding only:
+  `eqAddr#`, the `nullAddr#` literal pseudoop, and
+  `makeStableName#`/`eqStableName#` for the sharing-identity
+  differential.
 - JVM implementation: the eight `CompactRegionFamily` codegen-owned
   handlers dispatching into `CompactBlockOps` (registered in
   `Primops`, wired in `Codegen`), with copies running the retained
@@ -62,41 +60,44 @@ installed JVM jar must agree exactly.
 7. `g:add-pair-left` — added pair left field equals.
 8. `g:add-pair-right` — added pair right field equals.
 9. `g:add-pair-contains` — contains of the pair copy `== 1`.
-10. `g:sharing-left` — sharing-added dag left field equals.
-11. `g:sharing-right` — sharing-added dag right field equals.
-12. `g:sharing-contains` — contains of the sharing copy `== 1`.
-13. `g:sharing-contains-any` — containsAny of the sharing copy `== 1`.
-14. `g:cross-region-outside` — copy owned by A reads `0` in B.
-15. `g:walk-first-size` — first-block utilized `== 104`.
-16. `g:walk-first-stable` — repeated first handles `eqAddr#`-equal.
-17. `g:walk-second-size` — next-block utilized `== 24`.
-18. `g:walk-second-nonnull` — second handle is not null.
-19. `g:walk-past-last-size` — past-last size `== 0`.
-20. `g:walk-past-last-null` — past-last handle is null.
-21. `g:alloc-nonnull` — import block handle is not null.
-22. `g:alloc-roundtrip` — byte 90 written at offset 32 reads back.
-23. `g:alloc-chain-nonnull` — chained second block is not null.
+10. `g:add-pair-left-contains` — contains of the copied left child `== 1`.
+11. `g:add-pair-right-contains` — contains of the copied right child `== 1`.
+12. `g:sharing-left` — sharing-added dag left field equals.
+13. `g:sharing-right` — sharing-added dag right field equals.
+14. `g:sharing-contains` — contains of the sharing copy `== 1`.
+15. `g:sharing-contains-any` — containsAny of the sharing copy `== 1`.
+16. `g:sharing-identity` — copied shared children are `eqStableName#`-equal.
+17. `g:cross-region-outside` — copy owned by A reads `0` in B.
+18. `g:walk-first-size` — first-block utilized `== 104`.
+19. `g:walk-first-stable` — repeated first handles `eqAddr#`-equal.
+20. `g:walk-second-size` — next-block utilized `== 24`.
+21. `g:walk-second-nonnull` — second handle is not null.
+22. `g:walk-past-last-size` — past-last size `== 0`.
+23. `g:walk-past-last-null` — past-last handle is null.
 
 No size, region count, or address appears in stdout: only the fixed
 `compact-graph:ok` marker (the clock pattern).
 
 ## Scope
 
-Seven graph/block primops over evaluated constructor graphs and
+Six graph/block primops over evaluated constructor graphs and
 graph-free regions, matching the implemented slice. Explicitly
 excluded — no fake full coverage is claimed:
 
 - `compactFixupPointers#`: always refusing by design (serialized-CNF
   import has no JVM counterpart); no positive predicate exists.
+- Import allocation (`compactAllocateBlock#`): excluded from this
+  slice (native import-block addresses dropped without valid
+  `compactFixupPointers#` are lost, and JVM fixup always refuses, so
+  no runnable differential exists); unsupported fixup stays explicit.
 - Unevaluated thunks anywhere in an added graph (JVM refuses loudly;
-  native copies them): every graph here is case-forced first.
+  native copies them): every graph here is as-pattern-bound
+  post-case.
 - Cyclic graphs (the no-sharing copy diverges boundedly by design).
 - Static/nullary elision legs (static-sensitive; covered by
   `CompactGraphCheck`/`CompactBlockCheck`, never run here).
 - Over-capacity and other refusal negatives (faults, not values;
   covered by the RTS checks).
-- Sharing identity itself (reference identity is unobservable from
-  Haskell; both variants assert equal copies plus membership).
 - Block walks on regions holding copied graphs (refuse loudly by
   design); walks here use dedicated graph-free regions.
 - Import-block sizing (unobservable from Haskell; exact
@@ -150,7 +151,10 @@ GHC_JVM_COMPACT_GRAPH_INSTALL_HOME=/absolute/path/to/refreshed/install GHC_JVM_C
 - Over-capacity, thunk, and cycle JVM-only negative runs (expecting
   a fault, never a value).
 
-Status: PREP-ONLY, UNVERIFIED. Written source-only at HEAD cfc92ad8
-with no build or run. Missing selectors still produce explicit
-`SKIP (NOT ACCEPTANCE)` results; a skip is never a passed acceptance
-case.
+Status: PREP-ONLY, UNQUALIFIED. All seven operations have real
+bodies and dispatch (verified by RO — genuine implementation, not
+registration alone), but this draft stays unqualified until corrected
+fresh compiled-Haskell runs prove it. Written source-only at HEAD
+cfc92ad8 with no build or run. Missing selectors still produce
+explicit `SKIP (NOT ACCEPTANCE)` results; a skip is never a passed
+acceptance case.
