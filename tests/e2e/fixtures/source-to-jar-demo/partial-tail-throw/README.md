@@ -3,32 +3,36 @@
 
 `Main.hs` drives the tail-bottom exemption surface through an ordinary
 `main :: IO ()`: a partial worker `pair :: [Int] -> (# Int#, Int# #)`
-(`NOINLINE`, one equation `pair (I# n : _) = (# n, n +# 1# #)`) is
-called in TAIL position by `caller :: [Int] -> Int` (`NOINLINE`,
-`case pair xs of (# a, b #) -> ...`), whose result rep (lifted `Int`)
-differs from the worker's declared reps (`(# Int#, Int# #)`). That rep
-mismatch at a tail call is the tail-bottom geometry; the throwing path
-never returns a value, so the exemption admits it. Without the
-exemption this program does not compile on the JVM backend -- the
-compile itself is the first assertion.
+(`NOINLINE`, one equation `pair (I# n : _) = (# n, n +# 1# #)`)
+appears as the case scrutinee `pair xs` in `caller :: [Int] -> Int`
+(`NOINLINE`, `case pair xs of (# a, b #) -> ...`) -- the scrutinee
+itself is not the tail call. The targeted bottom tail is the
+generated `patError` inside the partial `pair` worker, whose declared
+reps (`(# Int#, Int# #)`) differ from the tail result flowing to the
+caller (lifted `Int`). That rep mismatch at an unreachable-after-raise
+tail is the tail-bottom geometry; the throwing path never returns a
+value, so the exemption admits it. Without the exemption this program
+does not compile on the JVM backend -- the compile itself is the
+first assertion.
 
 `main` runs both legs. The normal leg checks the exact tuple content
 through the caller (`caller [41] == 41042`, i.e. `(# 41#, 42# #)`).
 The throwing leg forces `caller []` outside the caller with
-`try (evaluate ...)` (`Control.Exception`, `SomeException`,
+`try (evaluate ...)` (`Control.Exception`, `PatternMatchFail`,
 `conformance/exception/CatchEvaluate` convention) and requires a
-caught `Left`: no crash, no hang, no forged `Right` return. There is
-no handler inside the caller or the worker. Success prints exactly
+caught `Left` carrying `PatternMatchFail`: no crash, no hang, no
+forged `Right` return, and no unrelated backend/primitive failure
+mistaken for the intended `patError` unwind. There is no handler
+inside the caller or the worker. Success prints exactly
 `tailthrow:ok\n` (13 bytes). Each failed predicate has a distinct
 `tailthrow:*` error label and must fail the run.
 
-Shared-vs-target-defined: the caught-vs-uncaught outcome, the exact
-good-leg value, the 13 stdout bytes, empty stderr, and exit 0 are
-semantically shared and asserted identically on native GHC and the
-JVM. The exception's identity, message text, and carrier
-(pattern-match failure natively; whatever the backend raises for a
-fall-through unboxed-tuple worker) are target-defined and never
-compared -- only catchability outside the caller is observed.
+Shared-vs-target-defined: the caught-`PatternMatchFail` outcome, the
+exact good-leg value, the 13 stdout bytes, empty stderr, and exit 0
+are semantically shared and asserted identically on native GHC and
+the JVM. The exception's message text and carrier are target-defined
+and never compared -- only the `PatternMatchFail` identity caught
+outside the caller is observed.
 
 Scope is runtime evidence only: compile-admits plus catchable-outside
 on the four cells (native `-O0`/`-O1`, installed JVM `-O1`, JVM `-O0`
