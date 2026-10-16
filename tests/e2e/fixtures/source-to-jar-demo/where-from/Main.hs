@@ -42,7 +42,7 @@ rawEntry p = IO $ \s0 ->
   case newPinnedByteArray# 72# s0 of
     (# s1, mba #) -> keepAlive# mba s1 (body mba)
   where
-    body :: MutableByteArray# s -> State# s -> (# State# s, (Int, [Word], Maybe InfoProv) #)
+    body :: MutableByteArray# RealWorld -> State# RealWorld -> (# State# RealWorld, (Int, [Word], Maybe InfoProv) #)
     body mba s = case fill mba 0# s of
       s2 -> case whereFrom# p (mutableByteArrayContents# mba) s2 of
         (# s3, flag #)
