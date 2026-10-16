@@ -6911,11 +6911,11 @@ final class Codegen {
       for (Object a : d.args()) {
         if (a instanceof Long w) {
           args.add(Map.of("word", Long.toString(w)));
-        } else if (a instanceof Map<?, ?> m && m.containsKey("null_addr")) {
+        } else if (a instanceof Map<?, ?> mark && mark.containsKey("null_addr")) {
           // Static null address marker: exact singleton, boolean TRUE
           // only. Carried verbatim; the Linker re-validates shape and
           // field rep before materializing Addr.nullAddr().
-          if (m.size() != 1 || !Boolean.TRUE.equals(m.get("null_addr"))) {
+          if (mark.size() != 1 || !Boolean.TRUE.equals(mark.get("null_addr"))) {
             throw new Failure("static null-addr marker shape");
           }
           args.add(Map.of("null_addr", Boolean.TRUE));
