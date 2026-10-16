@@ -408,6 +408,11 @@ jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (
 
 DEMO_BOOTLIB_SEED_LIST ?= /tmp/hello-keepalive1-docs.txt
 DEMO_JSTG_ABI ?= jstg-2.2-draft
+# The 3 verified O1 extras (args-case dependencies) bound from the
+# jar-hello case export. Base 204 + these 3 = 207 library docs, no Main.
+# SHAs are pinned below and fail closed; the index tool additionally
+# validates every doc (jstg2 + producer/ABI pins + Main refusal).
+DEMO_EXTRA_DOCS_DIR ?= $(BUILD_ROOT)/jar-hello-stage/case
 # DEMO_SNAPSHOT_FROM: reuse an accepted snapshot dir (bootlib.index.json +
 # docs/) instead of rebuilding + revalidating the library. Copy-integrity
 # (hash check) still runs; full JSTG validation is inherited, never
@@ -433,12 +438,29 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  echo "prepare-demo: REUSE accepted snapshot $(DEMO_SNAPSHOT_FROM) (copy-integrity hash check only; library validation inherited)"; \
 	  cp "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" "$$SNAP/bootlib.index.json"; \
 	  cp -R "$(DEMO_SNAPSHOT_FROM)/docs" "$$SNAP/docs"; \
+	  if [ -f "$(DEMO_SNAPSHOT_FROM)/validation-receipt.json" ]; then \
+	    cp "$(DEMO_SNAPSHOT_FROM)/validation-receipt.json" "$$SNAP/validation-receipt.json"; \
+	    echo "prepare-demo: carried validation receipt along (driver re-checks it per compile)"; \
+	  else \
+	    echo "prepare-demo: no carried receipt; compiles will fully validate until one is minted"; \
+	  fi; \
 	  { echo "snapshot_from=$(DEMO_SNAPSHOT_FROM)"; \
 	    echo "index_sha256=$$(shasum -a 256 "$$SNAP/bootlib.index.json" | cut -d' ' -f1)"; } > "$$SNAP/reuse.txt"; \
 	  $(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
 	else \
 	  LIB_LIST="$$SNAP/seed-lib-docs.txt"; grep -v '/Main\.jstg\.json$$' "$(DEMO_BOOTLIB_SEED_LIST)" > "$$LIB_LIST"; \
-	  echo "prepare-demo: seed $$(wc -l < "$(DEMO_BOOTLIB_SEED_LIST)" | tr -d ' ') docs, library $$(wc -l < "$$LIB_LIST" | tr -d ' ') docs (Main program docs filtered by name; the index tool still refuses any by content)"; \
+	  BASE_N=$$(wc -l < "$$LIB_LIST" | tr -d ' '); \
+	  if [ "$$BASE_N" != "204" ]; then echo "prepare-demo: base library count drift: want 204, got $$BASE_N" >&2; exit 2; fi; \
+	  for f in GHC.Internal.System.Environment.jstg.json GHC.Internal.System.Environment.ExecutablePath.jstg.json GHC.Internal.System.Exit.jstg.json; do \
+	    if [ ! -f "$(DEMO_EXTRA_DOCS_DIR)/$$f" ]; then echo "prepare-demo: missing extra $$f" >&2; exit 2; fi; \
+	    echo "$(DEMO_EXTRA_DOCS_DIR)/$$f" >> "$$LIB_LIST"; \
+	  done; \
+	  [ "$$(shasum -a 256 "$(DEMO_EXTRA_DOCS_DIR)/GHC.Internal.System.Environment.jstg.json" | cut -d' ' -f1)" = "b90ef29f8d4b5f08d298b40bbb39ec7bbefcacbc4af66462e437219f16225c0f" ] || { echo "prepare-demo: Environment extra sha drift" >&2; exit 2; }; \
+	  [ "$$(shasum -a 256 "$(DEMO_EXTRA_DOCS_DIR)/GHC.Internal.System.Environment.ExecutablePath.jstg.json" | cut -d' ' -f1)" = "2a6d0348990f230d9102279250d64bd7db60dc0ffa35c5e4c7f66dba35d83bc2" ] || { echo "prepare-demo: ExecutablePath extra sha drift" >&2; exit 2; }; \
+	  [ "$$(shasum -a 256 "$(DEMO_EXTRA_DOCS_DIR)/GHC.Internal.System.Exit.jstg.json" | cut -d' ' -f1)" = "c9a76d3d416a67166db888f20321d61bf4d52f47bf331f43964ede9e431842f7" ] || { echo "prepare-demo: Exit extra sha drift" >&2; exit 2; }; \
+	  LIB_N=$$(wc -l < "$$LIB_LIST" | tr -d ' '); \
+	  if [ "$$LIB_N" != "207" ]; then echo "prepare-demo: library count drift: want 207, got $$LIB_N" >&2; exit 2; fi; \
+	  echo "prepare-demo: seed $$(wc -l < "$(DEMO_BOOTLIB_SEED_LIST)" | tr -d ' ') docs, base 204 + 3 verified O1 extras = 207 library docs (Main program docs filtered by name; the index tool still refuses any by content)"; \
 	  $(PYTHON) scripts/demo_bootlib_index.py build --docs-list "$$LIB_LIST" --snapshot-dir "$$SNAP" --ghc-version "$$GHC_VER" --ghc-src "$(GHC_PINNED_SRC)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --jstg-abi "$(DEMO_JSTG_ABI)" --out "$$SNAP/bootlib.index.json"; \
 	  $(PYTHON) scripts/demo_bootlib_index.py validate --index "$$SNAP/bootlib.index.json"; \
 	  { echo "snapshot_from="; \
@@ -514,6 +536,11 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	rm -rf "$$P/share/ghc-jvm/docs" "$$P/share/ghc-jvm/bootlib.index.json" "$$P/share/ghc-jvm/provenance.txt"; \
 	cp -R "$(BUILD_ROOT)/demo-bootlib/docs" "$$P/share/ghc-jvm/docs"; \
 	cp "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" "$(BUILD_ROOT)/demo-bootlib/provenance.txt" "$$P/share/ghc-jvm/"; \
+	if [ -f "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" ]; then \
+	  cp "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" "$$P/share/ghc-jvm/validation-receipt.json"; \
+	else \
+	  echo "install-demo: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
+	fi; \
 	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	"$$P/bin/jvm-unknown-java25-ghc" --version; \
 	echo "install-demo: installed to $$P"
