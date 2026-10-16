@@ -304,14 +304,86 @@ class StreamTap:
 
 
 def _pump(stream, tap: StreamTap) -> None:
+    # read1, not read: BufferedReader.read(n) blocks until n bytes or
+    # EOF, hiding an already-emitted tiny marker while the child still
+    # holds stdin open; read1 returns available bytes promptly (empty
+    # only at EOF). Regressed by StreamTapPumpRegression below.
     try:
         while True:
-            data = stream.read(65536)
+            data = stream.read1(65536)
             if not data:
                 return
             tap.feed(data)
     except (OSError, ValueError):
         return
+
+
+class StreamTapPumpRegression(unittest.TestCase):
+    """Pure pump regression (no Java, no install): a stub child emits a
+    tiny flushed stderr marker while holding stdin open; the tap must
+    surface the marker BEFORE the host feeds, then feed/reap cleanly.
+    Guards the read1 pump against BufferedReader.read(n), which would
+    hide the marker until EOF/exit."""
+
+    def test_marker_visible_before_feed(self) -> None:
+        stub = (
+            "import sys;"
+            "sys.stderr.write('RDY\\n');sys.stderr.flush();"
+            "data=sys.stdin.read(1);"
+            "sys.stdout.write('woke:'+data+'\\n');sys.stdout.flush()"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", stub],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self._reap_stub, proc)
+        out_tap, err_tap = StreamTap(), StreamTap()
+        threads = []
+        for stream, tap in ((proc.stdout, out_tap),
+                            (proc.stderr, err_tap)):
+            thread = threading.Thread(target=_pump, args=(stream, tap),
+                                      daemon=True)
+            thread.start()
+            threads.append(thread)
+        deadline = time.monotonic() + 30
+        seen = False
+        while time.monotonic() < deadline:
+            if RDY_NEEDLE in err_tap.snapshot():
+                seen = True
+                break
+            self.assertIsNone(
+                proc.poll(), "stub exited before the marker surfaced")
+            time.sleep(POLL_SLICE)
+        self.assertTrue(
+            seen, "marker not visible pre-feed within 30s (pump hid it)")
+        self.assertEqual(out_tap.snapshot(), b"",
+                         "stub stdout before feed")
+        assert proc.stdin is not None
+        proc.stdin.write(FEED_BYTE)
+        proc.stdin.flush()
+        proc.stdin.close()
+        try:
+            rc = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("stub did not exit within 30s after the feed")
+            raise AssertionError("unreachable")
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(rc, 0, f"stub rc={rc}")
+        self.assertEqual(out_tap.snapshot(), b"woke:x\n")
+        self.assertIn(RDY_NEEDLE, err_tap.snapshot())
+
+    @staticmethod
+    def _reap_stub(proc: subprocess.Popen) -> None:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=procgroup.CLEANUP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 class PackagedStdinWakeup(unittest.TestCase):
