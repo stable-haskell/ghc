@@ -5399,6 +5399,16 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    reports IND, a different closure), and all other carriers.
    Pinned no-force kept: `topDmd`/`NoEffect`, no `enter`/`publish`/
    `revertBlackhole`, `payload()` never read, straight-line handlers.
+   Gate: `stateAcquire()` == UNEVALUATED (acquire) + non-caf +
+   capture classification (§4); BH/IND refuse WITHOUT payload read,
+   entry, or chase. Observation captures each `refs()`/`words()`
+   array ONCE and copies (lengths from the copies; no TOCTOU);
+   same-fiber program order covers visibility; `setEnv` is
+   single-threaded pre-share construction (sole runtime caller is
+   generated construction code), so concurrent cross-fiber `setEnv`
+   is a construction-protocol violation outside the model; freeze
+   (`ByteArray`/`HsArray`) is a type-state transition, NOT a JMM
+   publication fence, and no cross-thread publication is claimed.
 2. Image: canonical per `(Info, ptrs, nonptrs)` in the existing
    `ShapeKey`/`FORWARD`/`BY_OWNER` maps. New integrator-owned
    `StackDecodeItbl.imageForThunk/imageForPap` (kind-checked); struct
@@ -5408,21 +5418,35 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    `Code.info(label)` returns canonical descriptors). PAP uses ONE
    canonical shared image (mirrors native's single `stg_PAP_info`;
    PAP descriptors are per-value, so per-Info images would leak).
+   PAP-vs-bare-FUN needs no distinction here: canonical image +
+   generic entry + unpack refusal are lane-independent, so
+   `Pap.ofFunction` wrappers and real PAPs observe identically;
+   VOID-aware lane semantics is an explicit later concern.
 3. nativeType: THUNK shape rule (15 baseline; 16-20 on exact
    1_0/0_1/2_0/1_1/0_2 match, else 15); PAP always 25.
-4. Layout (unpack): THUNK ptrs = refs.length, nonptrs = words.length;
-   offsets refs-first then words (8B stride, payload-relative); data
-   words = words[] in order; ptrs array = refs[] copied as-is via
-   `HsArray(n)` + `write` + `unsafeFreeze`, never forced. Env reads
-   need no state gate (immutable post-construction). THUNK data image
-   has TWO header words (pinned `StgThunkHeader` = `StgHeader` + smp;
-   `Closures.h:77-85`, `ClosureMacros.h:385-389`): ordinal @0,
-   reserved-zero @8 (no smp counterpart, explicitly 0), payload at
-   byte 16; helper exposes `headerWords()` (CONSTRUCTOR 1, THUNK 2);
-   constructor single-header path untouched. PAP unpack stays REFUSED
-   named (fun is a descriptor, not a closure; native includes the fun
-   pointer, so no honest mapping exists). Header ordinal: existing
-   identity map.
+4. Layout (unpack): capture reps are ERASED to LIFTED/INT at
+   `Codegen:1340` and dropped at `Info:218-219`, and `isRef` buckets
+   Addr#/vectors into refs — so `refs.length` is NOT a pointer count
+   and the runtime CLASSIFIES, never assumes. POINTER slots = refs[]
+   entries that are `instanceof Con/Pap/Thunk/MutVar/MVar/TVar/
+   HsArray/ByteArray` ONLY, in slot order, into `Array#` (never
+   forced); ANYTHING else (Addr, vectors, JDK values, descriptors,
+   Weak, HsException, ThreadId, ApStack, RaiseClosure, null) fails
+   the WHOLE observation with a named refusal (slot + class).
+   Guest-pointer-ness is fail-closed positive; exact-rep threading
+   is an explicit later slice. words[] copied as-is (NO
+   narrow-packing claim; corpus uses full-word captures only;
+   narrow differential OWED). Offsets payload-relative refs-first
+   (constructor precedent, not source order): ref slot k -> 8k,
+   word slot j -> 8*ptrs+8j. Data array = [ordinal, 0-reserved,
+   ...nonptrs] (THUNK TWO header words: pinned `StgThunkHeader` =
+   `StgHeader` + smp, `Closures.h:77-85`; reserved @8 explicitly 0,
+   no smp counterpart); numeric payload at byte 16+8*ptrs in native
+   image terms; TOTAL identity 2+ptrs+nptrs words asserted.
+   Constructor single-header path untouched. PAP unpack stays
+   REFUSED named (fun is a descriptor, not a closure; native
+   includes the fun pointer, so no honest mapping exists). Header
+   ordinal: existing identity map.
 5. HeapInfo: REUSED record; `constrTag` = -1 documents n/a for
    non-constructors (image tag slot stays 0). Origin (integrator):
    per-value final `caf` flag on Thunk (default false = dynamic),
@@ -5431,10 +5455,19 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    dynamics unchanged); per-Info metadata always describes the
    dynamic interpretation, and CAF values refuse BEFORE consulting
    it. Empty env is not a discriminator. Attach (integrator):
-   Linker per canonical THUNK Info at link, best-effort like
-   constructors (gap leaves null, consumers refuse); PAP canonical
-   image + entry published lazily on first PAP whereFrom under lock
-   (`IpeRegistry.publish` is idempotent for equal entries: race-safe).
+   THUNK counts live in VALUES, not Info, so link-time attach is
+   impossible: LAZY attach on first observation under a dedicated
+   lock — validate (kind THUNK + non-null code), capture env ONCE,
+   classify (§4), allocate image, attach; EVERY observation
+   revalidates captured lengths against the attached counts and
+   REFUSES on drift. Attach races resolve via lock + recheck
+   (attach-once; never replaced). Only an Info that completed the
+   attach-once discipline backs an image (repeats reuse; per-value
+   descriptors never attach); images/HeapInfo hold addrs+ints only
+   (no guest refs in globals); repeated-key-no-growth regressed.
+   PAP canonical image + generic entry published lazily on first
+   PAP whereFrom under the same lock (`IpeRegistry.publish` is
+   idempotent for equal entries: race-safe).
 6. IPE: `publishThunkPapIpe` (integrator). THUNK entries from
    descriptor identity: tableName/label = descriptor name.
    PAP entry uses FIXED generic tableName/label `"PAP"`/`"PAP"`
@@ -5449,13 +5482,22 @@ no entry/forcing/IND chase, explicit stacks, documented JMM ordering).
    and banks protocol kept. No admission row, handler shape, or
    `Primops.Spec` change.
 8. Ownership: writer owns NEW `ThunkPapLayout.java` (pure layout facts:
-   counts/offsets/native-type/tag-slot from carrier facts; no RTS
-   state, no forcing) + NEW `WhereFromThunkPapCheck.java` +
-   `UnpackThunkPapCheck.java` (full-behavior; documented RED until
-   wiring lands). Integrator owns image entries, attach, publish,
-   gate widening (all existing files). Milestone: helper + checks
-   delivered (pure layout green standalone); integrator wires in one
-   leased batch -> checks green; then Haskell-level acceptance prep.
+   `isGuestPointer` classifier, counts, refs-first offsets, header
+   words, native-type, tag-slot; no RTS state, no forcing) + NEW
+   `WhereFromThunkPapCheck.java` + `UnpackThunkPapCheck.java`
+   (full-behavior; documented RED until wiring lands). Required
+   vectors: exact header offsets; Addr/vector classification/refusal;
+   CAF vs dynamic-empty; U/BH/IND no-entry canary; bare-fun vs
+   real/VOID PAP; two PAP descriptor names + first-lookup race;
+   repeated-key no growth; independent snapshot ownership.
+   Integrator owns image entries, lazy attach, publish, gate
+   widening, `caf` flag + overload (all existing files). Milestone:
+   helper + checks delivered (pure legs green standalone);
+   integrator wires in one leased batch -> checks green; then
+   Haskell-level acceptance prep.
 9. NOT claimed: source registration completion, PAP unpack, IND/
-   BLACKHOLE observation, native differential arms (future), or
-   per-PAP provenance (generic shared entry).
+   BLACKHOLE observation, THUNK_STATIC header/extent, narrow-capture
+   packing differential, Addr/vector placement, exact-rep threading,
+   VOID lane semantics, native differential arms (future),
+   per-PAP provenance (generic shared entry), or cross-fiber
+   construction races (protocol violation, outside the model).
