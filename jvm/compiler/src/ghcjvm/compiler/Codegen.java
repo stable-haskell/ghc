@@ -6651,9 +6651,45 @@ final class Codegen {
     cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
   }
 
+  /**
+   * True for an admitted boxed nullary constructor application: a
+   * present descriptor with representation arity 0, no declared
+   * fields, no application arguments, and no unboxed marker. Only
+   * positively-declared nullaries share the static slot; degenerate
+   * descriptors (missing, null fields) and malformed applications
+   * keep the existing fresh-allocation path unchanged.
+   */
+  private static boolean isSharedNullary(Constructor con, List<Arg> args) {
+    return con != null
+        && args.isEmpty()
+        && con.repArity() == 0
+        && con.fieldReps() != null
+        && con.fieldReps().isEmpty()
+        && con.unboxed() == null;
+  }
+
   private void allocate(Ident conId, List<Arg> args, Method m) throws Failure {
     Constructor con = doc.constructors().get(conId.key());
     int ci = cons.computeIfAbsent(conId.key(), x -> cons.size());
+    if (isSharedNullary(con, args)) {
+      // NULLARY-STATIC-REUSE (Goal 0024): an admitted boxed nullary
+      // application reuses the linker's canonical constructor slot
+      // instead of a fresh dynamic Con: no allocation, no charge. The
+      // slot key is the constructor identity itself, which renders
+      // identically to Admission.conKeyOfWorker for real-producer
+      // identities (exact 5-field ids, canonical Json.render), so
+      // ConE/ConRhs/tagToEnum uses share one carrier with
+      // worker-var/staticVal uses. The cons[] entry above is still
+      // required: the linker resolves the slot through it.
+      int index = statics.computeIfAbsent(conId.key(), x -> statics.size());
+      staticKinds.put(conId.key(), "constructor");
+      CodeBuilder cb = m.cb;
+      cb.aload(0);
+      cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+      cb.ldc(index);
+      cb.aaload();
+      return;
+    }
     List<Val> words = new ArrayList<>();
     List<Val> refs = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {

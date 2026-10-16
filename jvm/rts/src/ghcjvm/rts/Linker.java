@@ -113,7 +113,7 @@ public final class Linker {
   }
 
   /** A validated static constructor: its descriptor and its arguments in field order. */
-  private record StaticPlan(Info info, List<StaticArg> args) {}
+  private record StaticPlan(Info info, List<StaticArg> args, String conKey) {}
 
   /** Iterative Tarjan frame: a static under validation and its next static successor to visit. */
   private static final class TarjanFrame {
@@ -168,14 +168,20 @@ public final class Linker {
   /**
    * GC-trace accessor (Goal 0024 weak family). Snapshot of the fully
    * built static values (constructors, addresses, function PAPs) for
-   * the snapshot's statics roots. Values are non-null by construction
-   * (unbuilt statics refuse at link); CAF cells live in {@link
-   * CafRegistry} and generated infos arrays stay administrative. Valid
-   * only after {@link #link} completes; the table is never mutated
-   * afterwards.
+   * the snapshot's statics roots. Linker-owned nullary constructor
+   * constants (the canonical constructor-slot carriers) are included
+   * as semantic roots alongside the built values
+   * (NULLARY-STATIC-REUSE): every guestStatic carrier the copy seam
+   * may elide must stay traceable, and no cache implies liveness.
+   * Values are non-null by construction (unbuilt statics refuse at
+   * link); CAF cells live in {@link CafRegistry} and generated infos
+   * arrays stay administrative. Valid only after {@link #link}
+   * completes; neither table is mutated afterwards.
    */
   public List<Object> staticsSnapshot() {
-    return new ArrayList<>(staticValues.values());
+    List<Object> out = new ArrayList<>(staticValues.values());
+    out.addAll(nullary.values());
+    return out;
   }
   private final Map<String, Con> nullary = new HashMap<>();
   /** Validated static constructors by key. */
@@ -984,7 +990,11 @@ public final class Linker {
     for (int i = 0; i < w.length; i++) {
       w[i] = words.get(i);
     }
-    Con value = Con.make(n.info(), w, refs.toArray());
+    // NULLARY-STATIC-REUSE (Goal 0024): a fieldless static aliases the
+    // canonical constructor slot instead of minting a second carrier.
+    // Shape-identical to the Con.make below (empty words/refs); only the
+    // identity is unified, which reallyUnsafePtrEquality# observes.
+    Con value = n.args().isEmpty() ? nullaryValue(n.conKey()) : Con.make(n.info(), w, refs.toArray());
     value.guestStatic = true;
     staticValues.put(key, value);
     List<Slot> slots = staticSlots.get(key);
@@ -1281,7 +1291,7 @@ public final class Linker {
       }
       resolved.add(resolvedArg);
     }
-    staticPlans.put(k, new StaticPlan(info, List.copyOf(resolved)));
+    staticPlans.put(k, new StaticPlan(info, List.copyOf(resolved), conKey));
     tarjanIndex.put(k, tarjanNextIndex);
     tarjanLowlink.put(k, tarjanNextIndex);
     tarjanNextIndex++;
