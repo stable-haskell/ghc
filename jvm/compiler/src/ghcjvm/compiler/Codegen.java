@@ -3804,9 +3804,10 @@ final class Codegen {
 
   /**
    * The {@code nullAddr#} pseudoop literal (HELLO-NULLADDR): the RTS pure
-   * zero address ({@code Addr.nullAddr()}, PURE profile, token 0). Admission
-   * refuses static-position use, so this only serves expression and argument
-   * positions, on the ordinary literal path (no primop dispatch).
+   * zero address ({@code Addr.nullAddr()}, PURE profile, token 0). This
+   * serves expression and argument positions on the ordinary literal
+   * path (no primop dispatch); static positions use the exact
+   * {"null_addr":true} marker via staticDef, validated by the Linker.
    */
   private Val loadNullAddr(Method m) {
     Local l = m.alloc(true);
@@ -6778,6 +6779,13 @@ final class Codegen {
             } catch (Failure f) {
               failures.add(f);
             }
+          } else if ("null-addr".equals(la.lit().kind())) {
+            // Static null address: the exact marker, emitted ONLY for
+            // actual null-addr literals. The manifest serializer carries
+            // it verbatim below; the Linker validates the singleton
+            // shape plus the exact addr field rep, then materializes
+            // Addr.nullAddr() (PURE/token0).
+            args.add(Map.of("null_addr", Boolean.TRUE));
           } else {
             try {
               args.add(literal(la.lit()).word());
@@ -6903,6 +6911,14 @@ final class Codegen {
       for (Object a : d.args()) {
         if (a instanceof Long w) {
           args.add(Map.of("word", Long.toString(w)));
+        } else if (a instanceof Map<?, ?> m && m.containsKey("null_addr")) {
+          // Static null address marker: exact singleton, boolean TRUE
+          // only. Carried verbatim; the Linker re-validates shape and
+          // field rep before materializing Addr.nullAddr().
+          if (m.size() != 1 || !Boolean.TRUE.equals(m.get("null_addr"))) {
+            throw new Failure("static null-addr marker shape");
+          }
+          args.add(Map.of("null_addr", Boolean.TRUE));
         } else {
           @SuppressWarnings("unchecked")
           Map<String, String> ref = (Map<String, String>) a;

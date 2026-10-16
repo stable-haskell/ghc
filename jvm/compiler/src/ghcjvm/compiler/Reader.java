@@ -404,7 +404,14 @@ public final class Reader {
       case "char" -> new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
       case "float", "double" -> new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
       case "string" -> new Lit(l, null, null, null, HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")), null, null, null);
-      case "null-addr" -> new Lit(l, null, null, null, null, null, null, null);
+      case "null-addr" -> {
+        // Exact shape: {l:null-addr} with no extra keys ("l" presence
+        // was already enforced above, so size != 1 means extras).
+        if (m.size() != 1) {
+          throw new Refused("null-addr literal must be exactly {l:null-addr}");
+        }
+        yield new Lit(l, null, null, null, null, null, null, null);
+      }
       case "rubbish" -> new Lit(l, null, null, null, null, reps(get(m, "reps", "rubbish")), null, null);
       case "label" -> {
         String what = str(get(m, "what", "label"), "what");

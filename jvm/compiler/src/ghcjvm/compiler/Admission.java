@@ -1076,8 +1076,9 @@ public final class Admission {
         case "char", "float", "double" -> {}
         // HELLO-NULLADDR: the nullAddr# pseudoop literal (primops.txt.pp:2390)
         // is an Addr# value in expression and argument positions. Static
-        // constructors keep refusing it (staticArg below): the linker cannot
-        // materialize a PURE address without a Linker change (governor-owned).
+        // constructors admit it through the exact {"null_addr":true}
+        // marker (staticArg below flows here; Codegen emits the marker
+        // and the Linker validates + materializes Addr.nullAddr()).
         case "null-addr" -> {}
         case "string" -> {
           if (l.bytes() == null) {
@@ -1131,11 +1132,11 @@ public final class Admission {
     void staticArg(Arg a) throws Refusal {
       switch (a) {
         case LitArg la -> {
-          if ("null-addr".equals(la.lit().kind())) {
-            // The census diagnostic verbatim: statics (nullPtr, nullFunPtr)
-            // stay refused until the linker can materialize a PURE address.
-            refuse("literal null-addr is not supported");
-          }
+          // Static null-addr admits: Codegen emits the exact
+          // {"null_addr":true} marker and the Linker validates the
+          // singleton shape plus the exact addr field rep, then
+          // materializes Addr.nullAddr() (PURE/token0). No Java null,
+          // no word 0.
           if ("label".equals(la.lit().kind()) && "data".equals(la.lit().labelWhat())) {
             // Scheduler-relative data labels need a fiber in scope; no
             // scheduler exists at static materialization. Function labels

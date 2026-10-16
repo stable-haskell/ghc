@@ -87,6 +87,7 @@ public final class Linker {
     static final int CAF = 4;
     static final int STATIC = 5;
     static final int LABEL = 6;
+    static final int NULL_ADDR = 7;
 
     final int flavor;
     final long word;
@@ -972,6 +973,7 @@ public final class Linker {
           refs.add(v);
         }
         case StaticArg.LABEL -> refs.add(labelValue(key, a.key));
+        case StaticArg.NULL_ADDR -> refs.add(Addr.nullAddr());
         default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
       }
     }
@@ -1197,6 +1199,19 @@ public final class Linker {
       Map<String, Object> am = Json.obj(args.get(i), "arg");
       String repName = Json.str(reps.get(i), "rep");
       boolean ref = repCode(repName) == Abi.REP_REF;
+      if (am.containsKey("null_addr")) {
+        // Static null address marker: exact singleton {"null_addr":true}
+        // in an EXACT addr field (rep name, not generic REF). Anything
+        // else is refused; materialization is Addr.nullAddr() only.
+        if (am.size() != 1 || !Boolean.TRUE.equals(am.get("null_addr"))) {
+          throw new Refused("static " + prettyKey(k) + " has a malformed null-addr marker");
+        }
+        if (!"addr".equals(repName)) {
+          throw new Refused("static " + prettyKey(k) + " puts a null address in a non-addr field");
+        }
+        resolved.add(StaticArg.target(StaticArg.NULL_ADDR, null, null, -1));
+        continue;
+      }
       if (am.containsKey("word")) {
         // C1: a word in a reference field was accepted and shifted ConN lanes.
         if (ref) {
