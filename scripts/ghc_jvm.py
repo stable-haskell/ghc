@@ -49,6 +49,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -483,6 +484,9 @@ def discover_executable_tools(home: Path) -> tuple[dict[str, Path], str | None]:
         "licenses": lib / "licenses",
         "bootlib_index": share / "bootlib.index.json",
         "validator_home": lib,
+        "validator_pythonpath": lib / "validator-pythonpath.txt",
+        "validator_schema": lib / "schemas" / "jstg-v2.schema.json",
+        "jdk_home": lib / "jdk-home.txt",
     }
     missing = [k for k, p in tools.items() if not p.exists()]
     if missing:
@@ -492,17 +496,51 @@ def discover_executable_tools(home: Path) -> tuple[dict[str, Path], str | None]:
     return tools, None
 
 
+def validator_env(tools: dict[str, Path]) -> dict[str, str]:
+    """Child env for the validator step: sanitized, plus the install's
+    recorded jsonschema path (a compile-time Nix dep, never ambient)."""
+    base = build_env()
+    env = dict(base) if base is not None else dict(os.environ)
+    recorded = tools["validator_pythonpath"].read_text(encoding="utf-8").strip()
+    if recorded:
+        prior = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = recorded if not prior else recorded + os.pathsep + prior
+    return env
+
+
 def check_java25(exe: str) -> str | None:
-    """Refuse every JDK that is not the pinned Java 25 profile."""
+    """Refuse every JDK that is not the pinned Java 25 profile.
+
+    Exact: the version probe must exit 0 and its first line must name
+    major 25 (`version "25..."`). Substring matching is NOT used: it
+    would accept JDK 250 or stray `25.` diagnostics.
+    """
     try:
         r = procgroup.run([exe, "-version"], timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return f"{exe} is not runnable; set JAVA_HOME to pinned Temurin 25"
     out = (r.stderr or "") + (r.stdout or "")
     first = next((ln for ln in out.splitlines() if ln.strip()), "")
-    if f'"{REQUIRED_JAVA_MAJOR}' not in first and f" {REQUIRED_JAVA_MAJOR}." not in first:
+    if r.returncode != 0:
+        return f"{exe} -version failed (rc={r.returncode}); refusing this JDK"
+    if not re.search(rf'version "{REQUIRED_JAVA_MAJOR}(?:[.\"]|$)', first):
         return f"requires Java 25 (got: {first.strip() or 'no version output'}); refusing other JDKs"
     return None
+
+
+def resolve_java(home: Path) -> str:
+    """The demo JDK: JAVA_HOME wins when set, else the install's recorded
+    JDK, else PATH. Works with no inherited JAVA_HOME after setup."""
+    jh = os.environ.get("JAVA_HOME")
+    if jh:
+        return str(Path(jh) / "bin" / "java")
+    try:
+        recorded = (home / "libexec" / "ghc-jvm" / "jdk-home.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        recorded = ""
+    if recorded:
+        return str(Path(recorded) / "bin" / "java")
+    return "java"
 
 
 def load_bootlib_docs(index_path: Path) -> tuple[list[Path], str | None]:
@@ -531,10 +569,13 @@ def load_bootlib_docs(index_path: Path) -> tuple[list[Path], str | None]:
     return docs, None
 
 
-def executable_step(name: str, argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
+def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
+                  env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One executable-pipeline step; a timeout ends the whole process group."""
+    if env is None:
+        env = build_env()
     try:
-        r = procgroup.run(argv, cwd=cwd, timeout=timeout, env=build_env())
+        r = procgroup.run(argv, cwd=cwd, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         print(f"{DEMO_PROG}: {name} timed out after {timeout:g} s", file=sys.stderr)
         raise SystemExit(TIMED_OUT)
@@ -545,8 +586,12 @@ def executable_step(name: str, argv: list[str], cwd: Path, timeout: float) -> su
 
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
-    building = out.parent / (out.name + ".building")
-    building.unlink(missing_ok=True)
+    # Atomic publish through a unique owned staging dir on the OUTPUT
+    # filesystem (same dir => same filesystem => atomic os.replace). We
+    # never delete a predictable OUT.building we do not own; the previous
+    # successful artifact stays untouched until the rename.
+    stage = Path(tempfile.mkdtemp(prefix=out.name + ".staging-", dir=out.parent))
+    building = stage / "out.jar"
     tmp = Path(tempfile.mkdtemp(prefix="jvm-unknown-java25-"))
     try:
         jstg = tmp / "jstg"
@@ -568,7 +613,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             return 1
         all_docs = [str(p) for p in boot_docs] + user_docs
         v = executable_step("validator", [sys.executable, "-m", "jstg2", *all_docs], tools["validator_home"],
-                            args.timeout)
+                            args.timeout, validator_env(tools))
         if v.returncode != 0:
             return 3
         prog = tmp / "program.jar"
@@ -591,7 +636,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        building.unlink(missing_ok=True)
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
@@ -626,7 +671,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     if err:
         print(f"{prog}: {err}", file=sys.stderr)
         return 2
-    exe = java()
+    exe = resolve_java(home)
     err = check_java25(exe)
     if err:
         print(f"{prog}: {err}", file=sys.stderr)
@@ -634,6 +679,14 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     boot_docs, err = load_bootlib_docs(tools["bootlib_index"])
     if err:
         print(f"{prog}: {err}", file=sys.stderr)
+        return 2
+    try:
+        probe = procgroup.run([sys.executable, "-c", "import jsonschema"], timeout=60, env=validator_env(tools))
+    except (OSError, subprocess.TimeoutExpired):
+        probe = None
+    if probe is None or probe.returncode != 0:
+        print(f"{prog}: {sys.executable} cannot import jsonschema with the install's recorded path; "
+              f"the validator needs the pinned python environment", file=sys.stderr)
         return 2
     return executable_build(a, tools, boot_docs, exe)
 
