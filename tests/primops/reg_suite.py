@@ -70,7 +70,12 @@ FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "delay", "bytearrayatomic", "stableptr", "offaddr64", "offaddr32byte",
             "offaddr16", "concurrency", "offaddratomic",
             "addrcopy", "bytearrayaddrcopy", "etctrace", "nativemath", "minmax",
-            "vecbytearray", "wait")
+            "vecbytearray", "wait",
+            "wherefrom", "unpackclosure", "compactregion", "compactblock",
+            "heapaddr", "apstackval", "allocationcounter", "bco",
+            # Pre-existing reg_cases tags (other lanes' pending manifests).
+            "addrpointeratomic", "annotatestack", "narrowbacas",
+            "subwordaddrcas", "threadobserve", "vecfmaminmax")
 
 # Pinned native-link directory for oracle GHC harnesses (task brief; literal,
 # never a store search). Verified to exist before any native leg runs.
