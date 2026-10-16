@@ -131,20 +131,50 @@ module docstring.
   dirs are removed by cleanup even on failure, so without this a
   runtime failure deletes its own evidence.
 
-## Demonstration (filled at qualification; REAL output only)
+## Demonstration (REAL output only; see staged delivery below)
 
-Proven so far (Root outer runs, real output): fresh-source compile
-rc 0 with stdout exactly `Compiling Main.hs` / `Linking Main.jar`
-(timed baseline 460.224 s: frontend 0.8, validator 417.5, compiler
-29.8, assembly 11.6); SAME retained jar
-(`run-only/Main.jar`, sha
-`2eb27a26f68d0a6f127f671a68c9d489515fe8dca8188291f3b5632beec4c398`,
-13929859 bytes) under the restricted profile: exact `Hello JVM!` +
-LF (11 B), empty stderr, exit 0, 29.33 s; sandbox work removed,
-PIDs absent. JDK: Temurin 25.0.3; host Darwin arm64 (EARLYDEMO JDK25
-Darwin arm64). Status: first fresh-source Hello MILESTONE, NOT full
-acceptance. Remaining: common-profile retained-JAR proof (cwd
-literal fix, no recompile) + full 11-leg zero-skip suite + PTY
-transcript. Screenshot BLOCKED (terminal capture policy-denied).
-Runtime dynamic checks are refreshed at run time; nothing here
-waives qualification.
+Setup (qualified): `make prepare-demo-stage` (full 207-doc build
+with per-doc `jstg2` + receipt mint, or accepted-snapshot resume) +
+`make prepare-demo-tools` (records `NIX_CC/bin`) + `make install-demo
+PREFIX=<outside-checkout>` (pins interpreter, ships receipt/tools
+records, appends install provenance).
+
+Compile (bare installed command, minimal env — install/bin, JDK/bin,
+`/usr/bin`, `/bin` only; no `JAVA_HOME`/`PYTHONPATH`/Nix vars):
+
+```sh
+$ cat Main.hs
+module Main where
+main :: IO ()
+main = putStrLn "Hello JVM!"
+$ jvm-unknown-java25-ghc Main.hs
+Compiling Main.hs
+Linking Main.jar
+```
+
+Run (only the jar copied elsewhere):
+
+```sh
+$ java -jar Main.jar
+Hello JVM!
+```
+
+Observed final capture (Root outer run, 2026-10-16): compile rc 0
+(53.105 s), run rc 0 with exact `Hello JVM!` + LF (11 B), empty
+stderr; install/suite/helper file sets and bytes UNCHANGED
+(`stable_inputs`, added/removed/changed all empty); no owned
+TMPDIR/HOME residue; source sha `c49df793…`, jar sha
+`aff21248…` (13946729 bytes) — BYTE IDENTICAL to the full-11 Hello
+jar, so the carried 11/11 functional pass stands. Prior strict-guard
+exit 1 (9 `__pycache__` adds, each verified equal to a fresh compile
+of bound source) was product-fixed (no cache writes) before this
+capture; both records preserved. JDK Temurin 25.0.3, Darwin 25.5.0
+arm64 (EARLYDEMO JDK25 Darwin arm64). Full profile/entry/manifest/
+native/licenses in the staged `profile-and-packaging.json`.
+
+Staged delivery (ignored `out/`, never committed):
+`out/source-to-jar-demo-20261016/` — `Main.hs`, `Main.jar`,
+`terminal.log`, `outcome.json`, `profile-and-packaging.json`,
+`bindings-before/after.json`, `SHA256SUMS`. Screenshot BLOCKED
+(terminal capture policy-denied); the PTY `terminal.log` is the
+record. This is the EARLY DEMO claim only, not broad compatibility.
