@@ -31,15 +31,30 @@ or via pytest collection. To verify against a reference tree (e.g. the
 fpexec lineage worktree before slice intake lands in this checkout):
 `python3 ..._partition.py --fixtures-dir <path-to-vecminmax-exact>`
 or `VECMINMAX_FIXTURES_DIR=<path> python3 ...`.
+
+Runner-correction probes (`RunnerCorrectionTest`, same file, no fixtures
+needed): negative/CLI probes for the sibling sweep runner
+`run_vecminmaxexact_slices.py` -- strict shape selection (empty,
+descending, and malformed selections refuse LOUD, never `SWEEP PASS: 0
+slices`), fixed `--xmx`/`--timeout` caps (lower values only, never above
+1g/600s), pinned `$JAVA_HOME` java (never PATH java), the
+`--enable-native-access=ALL-UNNAMED` leg flag, and the unexpected-stderr
+gate. Run standalone:
+`python3 ..._partition.py RunnerCorrectionTest`
 """
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -337,6 +352,298 @@ class SlicePartitionTest(unittest.TestCase):
             )
         total_with_probes = sum(sl["count"] for sl in self.slices)
         self.assertEqual(total_with_probes, TOTAL_ROWS)
+
+
+RUNNER_PATH = HERE / "run_vecminmaxexact_slices.py"
+
+
+def load_runner():
+    """Load the sibling sweep runner without importing the fixtures dir."""
+    spec = importlib.util.spec_from_file_location(
+        "vecminmax_slice_runner", RUNNER_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["vecminmax_slice_runner"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeRecord:
+    """Minimal stand-in for scripts/jvm_sandbox.Record."""
+
+    def __init__(self, status, stdout, stderr, ended=None, report=None):
+        self.status = status
+        self.stdout = stdout
+        self.stderr = stderr
+        self.ended = ended
+        self.fatal_error_report = report
+
+
+class FakeLauncher:
+    """Records its call and replays one canned record (no JVM)."""
+
+    def __init__(self, record):
+        self.record = record
+        self.calls = []
+
+    def __call__(self, argv, *, readable, timeout, cpu_seconds, jdk,
+                 sandbox=True):
+        self.calls.append(
+            {
+                "argv": list(argv),
+                "readable": list(readable),
+                "timeout": timeout,
+                "cpu_seconds": cpu_seconds,
+                "jdk": jdk,
+                "sandbox": sandbox,
+            }
+        )
+        return self.record
+
+
+def make_fake_jdk(parent: Path) -> Path:
+    """A fake $JAVA_HOME with an executable bin/java (never executed)."""
+    home = parent / "fake-jdk"
+    exe = home / "bin" / "java"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+    exe.chmod(0o755)
+    return home
+
+
+class RunnerCorrectionTest(unittest.TestCase):
+    """Negative/CLI probes for run_vecminmaxexact_slices.py (no fixtures)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.runner = load_runner()
+
+    # -- shape selection ---------------------------------------------
+
+    def test_parse_shapes_rejects_empty(self):
+        for spec in ("", "   ", ",", "0,,5", "0-29,"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    self.runner.parse_shapes(spec)
+
+    def test_parse_shapes_rejects_descending(self):
+        for spec in ("29-0", "5-3", "0-29,7-2"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    self.runner.parse_shapes(spec)
+
+    def test_parse_shapes_rejects_malformed(self):
+        for spec in ("abc", "1-2-3", "5-", "-5", "-", "30", "0-30",
+                      "3x", "1.5"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    self.runner.parse_shapes(spec)
+
+    def test_parse_shapes_rejects_giant_range_without_expansion(self):
+        import time
+
+        t0 = time.monotonic()
+        with self.assertRaises(ValueError):
+            self.runner.parse_shapes("0-99999999")
+        self.assertLess(
+            time.monotonic() - t0, 5.0, "giant range must refuse, not expand"
+        )
+
+    def test_parse_shapes_accepts_valid(self):
+        self.assertEqual(
+            self.runner.parse_shapes("0-29"), list(range(30))
+        )
+        self.assertEqual(self.runner.parse_shapes("5"), [5])
+        self.assertEqual(self.runner.parse_shapes("0,5,7"), [0, 5, 7])
+        self.assertEqual(self.runner.parse_shapes("7,7,5"), [5, 7])
+        self.assertEqual(self.runner.parse_shapes("5-5"), [5])
+        self.assertEqual(self.runner.parse_shapes(" 3 "), [3])
+
+    # -- fixed caps ---------------------------------------------------
+
+    def test_xmx_cap_lower_only(self):
+        gib = 1024**3
+        self.assertEqual(self.runner.parse_xmx("1g"), gib)
+        self.assertEqual(self.runner.parse_xmx("1G"), gib)
+        self.assertEqual(self.runner.parse_xmx("1024m"), gib)
+        self.assertEqual(self.runner.parse_xmx("1048576k"), gib)
+        self.assertEqual(self.runner.parse_xmx("512m"), 512 * 1024**2)
+        for spec in ("2g", "1025m", "2048m", "1048577k", "2G"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    self.runner.parse_xmx(spec)
+
+    def test_xmx_rejects_malformed(self):
+        for spec in ("", "g", "1.5g", "1t", "-1g", "1 g", "mx1g"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    self.runner.parse_xmx(spec)
+
+    def test_timeout_cap_lower_only(self):
+        self.assertEqual(self.runner.validate_timeout(600), 600)
+        self.assertEqual(self.runner.validate_timeout(1), 1)
+        self.assertEqual(self.runner.validate_timeout(120), 120)
+        for secs in (601, 1800, 0, -5):
+            with self.subTest(secs=secs):
+                with self.assertRaises(ValueError):
+                    self.runner.validate_timeout(secs)
+
+    # -- CLI refusals (exit 2, never SWEEP PASS) ----------------------
+
+    def run_main(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(
+            buf
+        ):
+            rc = self.runner.main(argv)
+        return rc, buf.getvalue()
+
+    def test_main_refuses_empty_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = self.run_main(
+                ["--shapes", "", "--jstg-dir", tmp]
+            )
+        self.assertEqual(rc, 2)
+        self.assertNotIn("SWEEP PASS", out)
+
+    def test_main_refuses_descending_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = self.run_main(
+                ["--shapes", "29-0", "--jstg-dir", tmp]
+            )
+        self.assertEqual(rc, 2)
+        self.assertNotIn("SWEEP PASS", out)
+
+    def test_main_refuses_above_cap_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _ = self.run_main(
+                ["--xmx", "2g", "--jstg-dir", tmp]
+            )
+            self.assertEqual(rc, 2)
+            rc, _ = self.run_main(
+                ["--timeout", "601", "--jstg-dir", tmp]
+            )
+            self.assertEqual(rc, 2)
+
+    def test_main_requires_pinned_java(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            rc, out = self.run_main(["--print-only"])
+        self.assertEqual(rc, 2)
+        self.assertIn("JAVA_HOME", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"JAVA_HOME": tmp}):
+                rc, _ = self.run_main(["--print-only"])
+        self.assertEqual(rc, 2)
+
+    def test_print_only_exact_and_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = make_fake_jdk(Path(tmp))
+            with mock.patch.dict(os.environ, {"JAVA_HOME": str(home)}):
+                rc, out = self.run_main(["--print-only"])
+        self.assertEqual(rc, 0)
+        self.assertIn("total vector rows in selection: 8064", out)
+        self.assertIn("--enable-native-access=ALL-UNNAMED", out)
+        self.assertNotIn("SWEEP PASS", out)
+
+    # -- leg command --------------------------------------------------
+
+    def test_build_command_flags(self):
+        cmd = self.runner.build_command(
+            "/pinned/java", "/a:/b", 3, Path("/d/doc.json"), "1g"
+        )
+        self.assertEqual(cmd[0], "/pinned/java")
+        self.assertIn("--enable-native-access=ALL-UNNAMED", cmd)
+        self.assertIn("-Xverify:all", cmd)
+        self.assertIn("-Xmx1g", cmd)
+        self.assertIn("-Djava.io.tmpdir={work}", cmd)
+        self.assertNotIn("timeout", cmd)
+        self.assertEqual(cmd[-3:], ["--jstg", "3", "/d/doc.json"])
+        self.assertIn(self.runner.CONSUMER, cmd)
+
+    # -- slice outcomes via a fake launcher (no JVM) -----------------
+
+    def run_fake(self, record, width=2):
+        launcher = FakeLauncher(record)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            cp_entry = Path(tmp) / "classes"
+            cp_entry.mkdir()
+            doc = Path(tmp) / "doc.json"
+            doc.write_text("{}", encoding="utf-8")
+            ok, msg = self.runner.run_slice(
+                java=Path("/pinned/java"),
+                cp_entries=[cp_entry],
+                shape=3,
+                doc=doc,
+                width=width,
+                timeout=600,
+                out_dir=out_dir,
+                xmx="1g",
+                jdk=Path("/pinned"),
+                launch=launcher,
+            )
+            self.assertEqual(len(launcher.calls), 1)
+            call = launcher.calls[0]
+            self.assertEqual(call["argv"][0], "/pinned/java")
+            self.assertIn("--enable-native-access=ALL-UNNAMED", call["argv"])
+            self.assertIn(doc, call["readable"])
+            self.assertEqual(call["timeout"], 600)
+            evidence = {
+                p.name: p.read_bytes()
+                for p in sorted(out_dir.iterdir())
+            }
+            return ok, msg, evidence
+
+    def test_run_slice_timeout_fails_loud(self):
+        rec = FakeRecord(-9, b"", b"", ended="timeout")
+        ok, msg, _ = self.run_fake(rec)
+        self.assertFalse(ok)
+        self.assertIn("runner timeout", msg)
+
+    def test_run_slice_output_cap_fails_loud(self):
+        rec = FakeRecord(-9, b"0 0\n", b"", ended="output cap")
+        ok, msg, _ = self.run_fake(rec)
+        self.assertFalse(ok)
+        self.assertIn("output cap", msg)
+
+    def test_run_slice_child_failure_reports_tail(self):
+        rec = FakeRecord(1, b"", b"boom\nline2\n")
+        ok, msg, evidence = self.run_fake(rec)
+        self.assertFalse(ok)
+        self.assertIn("rc=1", msg)
+        self.assertIn("boom", msg)
+        self.assertEqual(evidence["slice03.out"], b"")
+        self.assertEqual(evidence["slice03.err"], b"boom\nline2\n")
+
+    def test_run_slice_unexpected_stderr_fails_loud(self):
+        good = b"0 0\n1 1\n2 -1\n"
+        rec = FakeRecord(
+            0, good, b"WARNING: A restricted method in java.lang.foreign\n"
+        )
+        ok, msg, evidence = self.run_fake(rec)
+        self.assertFalse(ok)
+        self.assertIn("unexpected stderr", msg)
+        self.assertIn(b"restricted method", evidence["slice03.err"])
+        self.assertEqual(evidence["slice03.out"], good)
+
+    def test_run_slice_clean_streams_pass(self):
+        good = b"0 0\n1 1\n2 -1\n"
+        ok, msg, _ = self.run_fake(FakeRecord(0, good, b""))
+        self.assertTrue(ok, msg)
+        ok, msg, _ = self.run_fake(FakeRecord(0, good, b"  \n"))
+        self.assertTrue(ok, msg)
+
+    def test_run_slice_stdout_drift_fails_loud(self):
+        rec = FakeRecord(0, b"0 0\n1 999\n2 -1\n", b"")
+        ok, msg, _ = self.run_fake(rec)
+        # Row selectors echo "n observed": line 1 must start with "1 ".
+        self.assertTrue(ok, msg)
+        rec = FakeRecord(0, b"0 0\n9 9\n2 -1\n", b"")
+        ok, msg, _ = self.run_fake(rec)
+        self.assertFalse(ok)
+        self.assertIn("malformed", msg)
 
 
 if __name__ == "__main__":
