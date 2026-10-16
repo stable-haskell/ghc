@@ -1,0 +1,32 @@
+{
+  "claims": {
+    "VecBroadcastOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecInsertOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecPackOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecShuffleOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecUnpackOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "vecstruct",
+  "java_class": "VecStructFamily",
+  "schema_version": 1
+}

@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "CasAddrOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasAddrOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "subwordaddrcas",
+  "java_class": "SubwordAddrCasFamily",
+  "schema_version": 1
+}

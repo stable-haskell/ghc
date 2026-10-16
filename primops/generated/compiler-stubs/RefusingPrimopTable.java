@@ -35,17 +35,6 @@ public final class RefusingPrimopTable {
   private static final Map<String, Row> BY_INTERNAL;
   static {
     Map<String, Row> m = new LinkedHashMap<>();
-    m.put("CasByteArrayOp_Int8", new Row("CasByteArrayOp_Int8", "casInt8Array#", new String[] {"MutableByteArray# s", "Int#", "Int8#", "Int8#", "State# s"}, new String[] {"State# s", "Int8#"}, false, "ReadWriteEffect", false));
-    m.put("CasByteArrayOp_Int16", new Row("CasByteArrayOp_Int16", "casInt16Array#", new String[] {"MutableByteArray# s", "Int#", "Int16#", "Int16#", "State# s"}, new String[] {"State# s", "Int16#"}, false, "ReadWriteEffect", false));
-    m.put("InterlockedExchange_Addr", new Row("InterlockedExchange_Addr", "atomicExchangeAddrAddr#", new String[] {"Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
-    m.put("CasAddrOp_Addr", new Row("CasAddrOp_Addr", "atomicCasAddrAddr#", new String[] {"Addr#", "Addr#", "Addr#", "State# s"}, new String[] {"State# s", "Addr#"}, false, "ReadWriteEffect", false));
-    m.put("CasAddrOp_Word8", new Row("CasAddrOp_Word8", "atomicCasWord8Addr#", new String[] {"Addr#", "Word8#", "Word8#", "State# s"}, new String[] {"State# s", "Word8#"}, false, "ReadWriteEffect", false));
-    m.put("CasAddrOp_Word16", new Row("CasAddrOp_Word16", "atomicCasWord16Addr#", new String[] {"Addr#", "Word16#", "Word16#", "State# s"}, new String[] {"State# s", "Word16#"}, false, "ReadWriteEffect", false));
-    m.put("NewPromptTagOp", new Row("NewPromptTagOp", "newPromptTag#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "PromptTag# a"}, false, "ReadWriteEffect", false));
-    m.put("PromptOp", new Row("PromptOp", "prompt#", new String[] {"PromptTag# a", "(State# RealWorld -> (# State# RealWorld, a #))", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
-    m.put("Control0Op", new Row("Control0Op", "control0#", new String[] {"PromptTag# a", "(((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #))", "State# RealWorld"}, new String[] {"State# RealWorld", "b_reppoly"}, false, "ReadWriteEffect", false));
-    m.put("CatchSTMOp", new Row("CatchSTMOp", "catchSTM#", new String[] {"(State# RealWorld -> (# State# RealWorld, a_levpoly #) )", "(b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )"}, new String[] {"(State# RealWorld -> (# State# RealWorld, a_levpoly #) )"}, false, "ReadWriteEffect", false));
-    m.put("ListThreadsOp", new Row("ListThreadsOp", "listThreads#", new String[] {"State# RealWorld"}, new String[] {"State# RealWorld", "Array# ThreadId#"}, false, "ReadWriteEffect", false));
     m.put("CompactNewOp", new Row("CompactNewOp", "compactNew#", new String[] {"Word#", "State# RealWorld"}, new String[] {"State# RealWorld", "Compact#"}, false, "ReadWriteEffect", false));
     m.put("CompactResizeOp", new Row("CompactResizeOp", "compactResize#", new String[] {"Compact#", "Word#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("CompactContainsOp", new Row("CompactContainsOp", "compactContains#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "Int#"}, false, "NoEffect", false));
@@ -64,7 +53,6 @@ public final class RefusingPrimopTable {
     m.put("UnpackClosureOp", new Row("UnpackClosureOp", "unpackClosure#", new String[] {"a"}, new String[] {"Addr#", "ByteArray#", "Array# b"}, false, "NoEffect", false));
     m.put("ClosureSizeOp", new Row("ClosureSizeOp", "closureSize#", new String[] {"a"}, new String[] {"Int#"}, false, "NoEffect", false));
     m.put("GetApStackValOp", new Row("GetApStackValOp", "getApStackVal#", new String[] {"a", "Int#"}, new String[] {"Int#", "b"}, false, "NoEffect", false));
-    m.put("AnnotateStackOp", new Row("AnnotateStackOp", "annotateStack#", new String[] {"b", "(State# s -> (# State# s, a_reppoly #))", "State# s"}, new String[] {"State# s", "a_reppoly"}, false, "NoEffect", false));
     m.put("WhereFromOp", new Row("WhereFromOp", "whereFrom#", new String[] {"a", "Addr#", "State# s"}, new String[] {"State# s", "Int#"}, false, "NoEffect", false));
     m.put("SetThreadAllocationCounter", new Row("SetThreadAllocationCounter", "setThreadAllocationCounter#", new String[] {"Int64#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));
     m.put("SetOtherThreadAllocationCounter", new Row("SetOtherThreadAllocationCounter", "setOtherThreadAllocationCounter#", new String[] {"Int64#", "ThreadId#", "State# RealWorld"}, new String[] {"State# RealWorld"}, false, "ReadWriteEffect", false));

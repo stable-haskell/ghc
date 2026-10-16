@@ -515,6 +515,242 @@ def vfma_template_of(op: dict[str, object]) -> str:
     return VFMA_HELPER_TEMPLATE[str(op["helper"])]
 
 
+VSTRUCT_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vecstruct" / "concrete-shapes.json"
+)
+VSTRUCT_TEMPLATES = (
+    "VecBroadcastOp",
+    "VecPackOp",
+    "VecUnpackOp",
+    "VecInsertOp",
+    "VecShuffleOp",
+)
+VSTRUCT_TEMPLATE_SHAPES = {
+    "VecBroadcastOp": VARITH_ALL_SHAPES,
+    "VecPackOp": VARITH_ALL_SHAPES,
+    "VecUnpackOp": VARITH_ALL_SHAPES,
+    "VecInsertOp": VARITH_ALL_SHAPES,
+    "VecShuffleOp": VARITH_ALL_SHAPES,
+}
+VSTRUCT_SCALAR = {
+    "Int8": "Int8#", "Int16": "Int16#", "Int32": "Int32#", "Int64": "Int64#",
+    "Word8": "Word8#", "Word16": "Word16#", "Word32": "Word32#",
+    "Word64": "Word64#", "Float": "Float#", "Double": "Double#",
+}
+VSTRUCT_HELPER_TEMPLATE = {
+    "broadcast": "VecBroadcastOp",
+    "pack": "VecPackOp",
+    "unpack": "VecUnpackOp",
+    "insert": "VecInsertOp",
+    "shuffle": "VecShuffleOp",
+}
+
+
+def vstruct_expected(helper: str, element: str, lanes: int):
+    """Expected (name, arg_reps, result_reps) for one STRUCT operation."""
+    core = f"{element}X{lanes}"
+    vec = core + "#"
+    scalar = VSTRUCT_SCALAR[element]
+    if helper == "broadcast":
+        return f"broadcast{core}#", [scalar], [vec]
+    if helper == "pack":
+        return f"pack{core}#", [scalar] * lanes, [vec]
+    if helper == "unpack":
+        return f"unpack{core}#", [vec], [scalar] * lanes
+    if helper == "insert":
+        return f"insert{core}#", [vec, scalar, "Int#"], [vec]
+    if helper == "shuffle":
+        return f"shuffle{core}#", [vec, vec] + ["Int#"] * lanes, [vec]
+    raise AssertionError(f"unknown vstruct helper {helper!r}")
+
+
+def load_vstruct_catalog(path: Path | None = None) -> list[dict[str, object]]:
+    """Validated STRUCT150 concrete catalog (single source)."""
+    catalog = VSTRUCT_CATALOG_PATH if path is None else path
+    try:
+        raw = catalog.read_bytes()
+    except OSError:
+        die(f"missing vecstruct catalog {VSTRUCT_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecstruct catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecstruct catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecstruct catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VSTRUCT_TEMPLATES):
+        die("vecstruct catalog templates != pinned five")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 150:
+        die(f"vecstruct catalog: expected 150 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VSTRUCT_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecstruct catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "element_bits"):
+            if key not in op:
+                die(f"vecstruct catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecstruct catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecstruct catalog: duplicate name {name!r}")
+        seen[name] = name
+        rep = f"vec:{lanes}:{element.lower()}"
+        if str(op["rep"]) != rep:
+            die(f"vecstruct catalog {name}: rep inconsistent with shape")
+        helper = str(op["helper"])
+        if helper not in VSTRUCT_HELPER_TEMPLATE:
+            die(f"vecstruct catalog {name}: unknown helper {helper!r}")
+        if element not in VSTRUCT_SCALAR:
+            die(f"vecstruct catalog {name}: unknown element {element!r}")
+        want_name, want_args, want_res = vstruct_expected(helper, element, lanes)
+        if name != want_name:
+            die(f"vecstruct catalog {name}: want {want_name}")
+        if (op["arity"], op["results"]) != (len(want_args), len(want_res)):
+            die(f"vecstruct catalog {name}: arity != {(len(want_args), len(want_res))}")
+        if list(op["arg_reps"] or []) != want_args:
+            die(f"vecstruct catalog {name}: arg_reps mismatch")
+        if list(op["result_reps"] or []) != want_res:
+            die(f"vecstruct catalog {name}: result_reps mismatch")
+        template = VSTRUCT_HELPER_TEMPLATE[helper]
+        if (element, lanes) not in VARITH_ALL_SHAPES:
+            die(f"vecstruct catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VSTRUCT_TEMPLATE_SHAPES[template]:
+            die(f"vecstruct catalog {template}: covers {len(shapes)} shapes, want {len(VSTRUCT_TEMPLATE_SHAPES[template])}")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def vstruct_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VSTRUCT_HELPER_TEMPLATE[str(op["helper"])]
+
+
+VOFFADDR_CATALOG_PATH = (
+    ROOT / "tests" / "primops" / "fixtures" / "vecoffaddr" / "concrete-shapes.json"
+)
+VOFFADDR_TEMPLATES = (
+    "VecIndexOffAddrOp",
+    "VecReadOffAddrOp",
+    "VecWriteOffAddrOp",
+    "VecIndexScalarOffAddrOp",
+    "VecReadScalarOffAddrOp",
+    "VecWriteScalarOffAddrOp",
+)
+VOFFADDR_TEMPLATE_SHAPES = {
+    "VecIndexOffAddrOp": VARITH_ALL_SHAPES,
+    "VecReadOffAddrOp": VARITH_ALL_SHAPES,
+    "VecWriteOffAddrOp": VARITH_ALL_SHAPES,
+    "VecIndexScalarOffAddrOp": VARITH_ALL_SHAPES,
+    "VecReadScalarOffAddrOp": VARITH_ALL_SHAPES,
+    "VecWriteScalarOffAddrOp": VARITH_ALL_SHAPES,
+}
+VOFFADDR_HELPER_TEMPLATE = {
+    "index": "VecIndexOffAddrOp",
+    "read": "VecReadOffAddrOp",
+    "write": "VecWriteOffAddrOp",
+    "indexAs": "VecIndexScalarOffAddrOp",
+    "readAs": "VecReadScalarOffAddrOp",
+    "writeAs": "VecWriteScalarOffAddrOp",
+}
+
+
+def voffaddr_expected(helper: str, element: str, lanes: int):
+    """Expected (name, arg_reps, result_reps) for one OffAddr operation."""
+    core = f"{element}X{lanes}"
+    vec = core + "#"
+    base = helper[:-2] if helper.endswith("As") else helper
+    stem = f"{base}{element}OffAddrAs{core}" if helper.endswith("As") else f"{base}{core}OffAddr"
+    name = stem + "#"
+    if base == "index":
+        return name, ["Addr#", "Int#"], [vec]
+    if base == "read":
+        return name, ["Addr#", "Int#", "State# s"], ["State# s", vec]
+    if base == "write":
+        return name, ["Addr#", "Int#", vec, "State# s"], ["State# s"]
+    raise AssertionError(f"unknown voffaddr helper {helper!r}")
+
+
+def load_voffaddr_catalog(path: Path | None = None) -> list[dict[str, object]]:
+    """Validated OffAddr180 concrete catalog (single source)."""
+    catalog = VOFFADDR_CATALOG_PATH if path is None else path
+    try:
+        raw = catalog.read_bytes()
+    except OSError:
+        die(f"missing vecoffaddr catalog {VOFFADDR_CATALOG_PATH}")
+        raise AssertionError("unreachable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        die(f"vecoffaddr catalog unreadable: {exc}")
+        raise AssertionError("unreachable")
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        die("vecoffaddr catalog: schema_version != 1")
+    pin = load_pin()
+    if data.get("pinned_ghc_revision") != pin["rev"]:
+        die("vecoffaddr catalog pinned_ghc_revision drifts from PIN.json rev")
+    if list(data.get("templates") or []) != list(VOFFADDR_TEMPLATES):
+        die("vecoffaddr catalog templates != pinned six")
+    ops = data.get("operations")
+    if not isinstance(ops, list) or len(ops) != 180:
+        die(f"vecoffaddr catalog: expected 180 operations, found {len(ops) if isinstance(ops, list) else ops!r}")
+    seen: dict[str, str] = {}
+    per_template: dict[str, set[tuple[str, int]]] = {t: set() for t in VOFFADDR_TEMPLATES}
+    for op in ops:
+        if not isinstance(op, dict):
+            die("vecoffaddr catalog: operation is not an object")
+        for key in ("name", "element", "lanes", "rep", "helper", "arity", "results",
+                    "arg_reps", "result_reps", "vector_bytes", "element_bits"):
+            if key not in op:
+                die(f"vecoffaddr catalog: operation missing {key!r}")
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = op["lanes"]
+        if not isinstance(lanes, int):
+            die(f"vecoffaddr catalog {name}: lanes not an int")
+        if name in seen:
+            die(f"vecoffaddr catalog: duplicate name {name!r}")
+        seen[name] = name
+        rep = f"vec:{lanes}:{element.lower()}"
+        if str(op["rep"]) != rep:
+            die(f"vecoffaddr catalog {name}: rep inconsistent with shape")
+        helper = str(op["helper"])
+        if helper not in VOFFADDR_HELPER_TEMPLATE:
+            die(f"vecoffaddr catalog {name}: unknown helper {helper!r}")
+        want_name, want_args, want_res = voffaddr_expected(helper, element, lanes)
+        if name != want_name:
+            die(f"vecoffaddr catalog {name}: want {want_name}")
+        if (op["arity"], op["results"]) != (len(want_args), len(want_res)):
+            die(f"vecoffaddr catalog {name}: arity != {(len(want_args), len(want_res))}")
+        if list(op["arg_reps"] or []) != want_args:
+            die(f"vecoffaddr catalog {name}: arg_reps mismatch")
+        if list(op["result_reps"] or []) != want_res:
+            die(f"vecoffaddr catalog {name}: result_reps mismatch")
+        template = VOFFADDR_HELPER_TEMPLATE[helper]
+        if (element, lanes) not in VARITH_ALL_SHAPES:
+            die(f"vecoffaddr catalog {name}: shape not pinned")
+        per_template[template].add((element, lanes))
+    for template, shapes in per_template.items():
+        if shapes != VOFFADDR_TEMPLATE_SHAPES[template]:
+            die(f"vecoffaddr catalog {template}: covers {len(shapes)} shapes, want {len(VOFFADDR_TEMPLATE_SHAPES[template])}")
+    return [dict(op) for op in ops if isinstance(op, dict)]
+
+
+def voffaddr_template_of(op: dict[str, object]) -> str:
+    """Pinned template internal name for one catalog operation."""
+    return VOFFADDR_HELPER_TEMPLATE[str(op["helper"])]
+
+
 @dataclass(frozen=True)
 class PrimopRow:
     index: int
@@ -1248,6 +1484,16 @@ def family_claimed_names(
                 if fam_path.stem == "vecfmaminmax" and internal in VFMA_TEMPLATES:
                     for op in load_vfma_catalog():
                         if vfma_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
+                if fam_path.stem == "vecstruct" and internal in VSTRUCT_TEMPLATES:
+                    for op in load_vstruct_catalog():
+                        if vstruct_template_of(op) == internal:
+                            externals.append(str(op["name"]))
+                    continue
+                if fam_path.stem == "vecoffaddr" and internal in VOFFADDR_TEMPLATES:
+                    for op in load_voffaddr_catalog():
+                        if voffaddr_template_of(op) == internal:
                             externals.append(str(op["name"]))
                     continue
                 die(
@@ -2180,6 +2426,127 @@ def expand_vfma_table_rows(
     return out
 
 
+def _vec_type_sig(operands: list[str], results: list[str]) -> str:
+    """GHC-style type signature; multi-results use the (# #) tuple form."""
+    tail = [f"(# {', '.join(results)} #)"] if len(results) > 1 else list(results)
+    return " -> ".join(operands + tail)
+
+
+def expand_vstruct_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic STRUCT150 concrete rows from the pinned catalog."""
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecBroadcastOp": (["SCALAR"], ["VECTOR"]),
+        "VecPackOp": (["VECTUPLE"], ["VECTOR"]),
+        "VecUnpackOp": (["VECTOR"], ["VECTUPLE"]),
+        "VecInsertOp": (["VECTOR", "SCALAR", "Int#"], ["VECTOR"]),
+        "VecShuffleOp": (["VECTOR", "VECTOR", "INTVECTUPLE"], ["VECTOR"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecstruct expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecstruct expansion: template {template} shape drifted")
+    catalog = load_vstruct_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        template = vstruct_template_of(op)
+        trow = by_internal[template]
+        operands = [str(x) for x in (op["arg_reps"] or [])]
+        results = [str(x) for x in (op["result_reps"] or [])]
+        type_sig = _vec_type_sig(operands, results)
+        if name in table_names:
+            die(f"vecstruct expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
+def expand_voffaddr_table_rows(
+    rows: list[PrimopRow], *, target_defined: set[str], implemented: set[str]
+) -> list[PrimopRow]:
+    """Deterministic OffAddr180 concrete rows from the pinned catalog."""
+    by_internal = {r.internal_name: r for r in rows}
+    template_shapes = {
+        "VecIndexOffAddrOp": (["Addr#", "Int#"], ["VECTOR"]),
+        "VecReadOffAddrOp": (["Addr#", "Int#", "State# s"], ["State# s", "VECTOR"]),
+        "VecWriteOffAddrOp": (["Addr#", "Int#", "VECTOR", "State# s"], ["State# s"]),
+        "VecIndexScalarOffAddrOp": (["Addr#", "Int#"], ["VECTOR"]),
+        "VecReadScalarOffAddrOp": (
+            ["Addr#", "Int#", "State# s"], ["State# s", "VECTOR"]),
+        "VecWriteScalarOffAddrOp": (
+            ["Addr#", "Int#", "VECTOR", "State# s"], ["State# s"]),
+    }
+    for template, (want_ops, want_res) in template_shapes.items():
+        row = by_internal.get(template)
+        if row is None or not is_vector_row(row.vector):
+            die(f"vecoffaddr expansion: template {template} missing or scalar")
+        if row.operand_reps != want_ops or row.result_reps != want_res:
+            die(f"vecoffaddr expansion: template {template} shape drifted")
+    catalog = load_voffaddr_catalog()
+    table_names = {r.name for r in rows}
+    out: list[PrimopRow] = []
+    index = len(rows)
+    for op in catalog:
+        name = str(op["name"])
+        element = str(op["element"])
+        lanes = int(str(op["lanes"]))
+        template = voffaddr_template_of(op)
+        trow = by_internal[template]
+        operands = [str(x) for x in (op["arg_reps"] or [])]
+        results = [str(x) for x in (op["result_reps"] or [])]
+        type_sig = _vec_type_sig(operands, results)
+        if name in table_names:
+            die(f"vecoffaddr expansion: {name} collides with a table name")
+        table_names.add(name)
+        index += 1
+        out.append(
+            PrimopRow(
+                index=index,
+                internal_name=f"{template}_{element}{lanes}",
+                name=name,
+                category="GenPrimOp",
+                section=trow.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=trow.can_fail,
+                can_fail_warning=trow.can_fail_warning,
+                effect_class=trow.effect_class,
+                target_defined=overlay_implemented(name, "[]", target_defined),
+                implemented=overlay_implemented(name, "[]", implemented),
+                vector="[]",
+                type_sig=type_sig,
+            )
+        )
+    return out
+
+
 def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     target_defined = load_target_defined()
     implemented = load_implemented()
@@ -2188,14 +2555,17 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     vint_rows = len(load_vint_catalog())
     varith_rows = len(load_varith_catalog())
     vfma_rows = len(load_vfma_catalog())
-    expected_independent = independent_expected_row_count(text) + vba_rows + vint_rows + varith_rows + vfma_rows
+    vstruct_rows = len(load_vstruct_catalog())
+    voffaddr_rows = len(load_voffaddr_catalog())
+    expected_independent = independent_expected_row_count(text) + vba_rows + vint_rows + varith_rows + vfma_rows + vstruct_rows + voffaddr_rows
     if expected_independent != pin["expected_primop_rows"]:
         die(
             f"PIN expected_primop_rows={pin['expected_primop_rows']} drifts from "
             f"independent count {expected_independent} "
             f"(primop lines + AccessOps expansions + {vba_rows} vecbytearray"
             f" + {vint_rows} vecintegral + {varith_rows} vecarith"
-            f" + {vfma_rows} vecfmaminmax)"
+            f" + {vfma_rows} vecfmaminmax + {vstruct_rows} vecstruct"
+            f" + {voffaddr_rows} vecoffaddr)"
         )
     rows = parse_primops(text, target_defined=target_defined, implemented=implemented)
     rows = rows + expand_vba_table_rows(
@@ -2208,6 +2578,12 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
         rows, target_defined=target_defined, implemented=implemented
     )
     rows = rows + expand_vfma_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
+    rows = rows + expand_vstruct_table_rows(
+        rows, target_defined=target_defined, implemented=implemented
+    )
+    rows = rows + expand_voffaddr_table_rows(
         rows, target_defined=target_defined, implemented=implemented
     )
     expected = pin["expected_primop_rows"]

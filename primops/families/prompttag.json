@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "NewPromptTagOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PromptOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": false
+    }
+  },
+  "family": "prompttag",
+  "java_class": "PromptTagFamily",
+  "schema_version": 1
+}

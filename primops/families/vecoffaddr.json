@@ -1,0 +1,37 @@
+{
+  "claims": {
+    "VecIndexOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecIndexScalarOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecReadOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecReadScalarOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecWriteOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "VecWriteScalarOffAddrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "vecoffaddr",
+  "java_class": "VecOffAddrFamily",
+  "schema_version": 1
+}

@@ -19,7 +19,7 @@ import java.util.Set;
 import ghcjvm.rts.Addr;
 import ghcjvm.rts.NativeSegment;
 
-/** Verifies exact two-name emitter routing, descriptors, slots, and bytecode. */
+/** Verifies exact four-name emitter routing, descriptors, slots, and bytecode. */
 public final class NarrowAddrCasFamilyCheck {
   private static int checks;
   private NarrowAddrCasFamilyCheck() {}
@@ -79,7 +79,8 @@ public final class NarrowAddrCasFamilyCheck {
 
   public static void main(String[] args) throws Throwable {
     NarrowAddrCasFamily family = new NarrowAddrCasFamily();
-    Set<String> expected = Set.of("atomicCasWord32Addr#", "atomicCasWord64Addr#");
+    Set<String> expected = Set.of("atomicCasWord32Addr#", "atomicCasWord64Addr#",
+        "atomicCasWord8Addr#", "atomicCasWord16Addr#");
     check("identity", family.id().equals("narrowaddrcas"));
     check("exact-emitters", family.emitters().keySet().equals(expected));
     check("no-handler-effects", family.handlers().isEmpty() && family.codegenOwned().isEmpty()
@@ -87,6 +88,8 @@ public final class NarrowAddrCasFamilyCheck {
     check("empty-handlers", family.handlers().equals(Map.of()));
     MethodHandle cas32 = stub("atomicCasWord32Addr#", "casWord32", new int[] {6, 8, 10}, 12);
     MethodHandle cas64 = stub("atomicCasWord64Addr#", "casWord64", new int[] {6, 8, 10}, 12);
+    MethodHandle cas8 = stub("atomicCasWord8Addr#", "casWord8", new int[] {6, 8, 10}, 12);
+    MethodHandle cas16 = stub("atomicCasWord16Addr#", "casWord16", new int[] {6, 8, 10}, 12);
     try (NativeSegment segment = new NativeSegment(8)) {
       Addr addr = segment.addr(0);
       segment.setByte(0, (byte) 0x78);
@@ -103,6 +106,79 @@ public final class NarrowAddrCasFamilyCheck {
           0x1122334455667788L, 0x8877665544332211L) == 0x1122334455667788L);
       check("emitted-word64-store", segment.segment().get(java.lang.foreign.ValueLayout.JAVA_LONG, 0)
           == 0x8877665544332211L);
+      // Mid-span narrow lanes through the emitted stubs (win, loss, truncation).
+      segment.setByte(1, (byte) 0xAA);
+      Object one = segment.addr(1);
+      check("emitted-word8-route",
+          (long) cas8.invokeExact(one, 0xAAL, 0x55L) == 0xAAL);
+      check("emitted-word8-store", segment.getByte(1) == (byte) 0x55);
+      check("emitted-word8-loss",
+          (long) cas8.invokeExact(one, 0xAAL, 0xFFL) == 0x55L);
+      check("emitted-word8-loss-no-store", segment.getByte(1) == (byte) 0x55);
+      segment.setByte(2, (byte) 0x80);
+      Object two = segment.addr(2);
+      check("emitted-word8-trunc",
+          (long) cas8.invokeExact(two, 0x1_80L, 0x1_FFL) == 0x80L
+              && segment.getByte(2) == (byte) 0xFF);
+      segment.setShort(4, (short) 0xAAAA);
+      Object four = segment.addr(4);
+      check("emitted-word16-route",
+          (long) cas16.invokeExact(four, 0xAAAAL, 0x5555L) == 0xAAAAL);
+      check("emitted-word16-store", segment.getShort(4) == (short) 0x5555);
+      check("emitted-word16-loss",
+          (long) cas16.invokeExact(four, 0xAAAAL, 0x1234L) == 0x5555L);
+      check("emitted-word16-loss-no-store", segment.getShort(4) == (short) 0x5555);
+      segment.setShort(6, (short) 0x8000);
+      Object six = segment.addr(6);
+      check("emitted-word16-trunc",
+          (long) cas16.invokeExact(six, 0x1_8000L, 0x1_FFFFL) == 0x8000L
+              && segment.getShort(6) == (short) 0xFFFF);
+    }
+    // Envelope-tail positive acceptance through the emitted stubs: valid
+    // in-span lanes whose cover reaches into the padded envelope.
+    try (NativeSegment tail5 = new NativeSegment(5)) {
+      tail5.setByte(4, (byte) 0xA5);
+      tail5.setByte(3, (byte) 0x5A);
+      Object at4 = tail5.addr(4);
+      check("emitted-tail8-witness",
+          (long) cas8.invokeExact(at4, 0xA5L, 0x3CL) == 0xA5L);
+      check("emitted-tail8-store", tail5.getByte(4) == (byte) 0x3C);
+      check("emitted-tail8-neighbor", tail5.getByte(3) == (byte) 0x5A);
+      check("emitted-tail8-loss",
+          (long) cas8.invokeExact(at4, 0x00L, 0xFFL) == 0x3CL);
+      check("emitted-tail8-loss-no-store", tail5.getByte(4) == (byte) 0x3C);
+    }
+    try (NativeSegment tail6 = new NativeSegment(6)) {
+      tail6.setShort(4, (short) 0xA5A5);
+      tail6.setShort(2, (short) 0x5A5A);
+      Object at4 = tail6.addr(4);
+      check("emitted-tail16-witness",
+          (long) cas16.invokeExact(at4, 0xA5A5L, 0x3C3CL) == 0xA5A5L);
+      check("emitted-tail16-store", tail6.getShort(4) == (short) 0x3C3C);
+      check("emitted-tail16-neighbor", tail6.getShort(2) == (short) 0x5A5A);
+      check("emitted-tail16-loss",
+          (long) cas16.invokeExact(at4, 0x0000L, 0x1234L) == 0x3C3CL);
+      check("emitted-tail16-loss-no-store", tail6.getShort(4) == (short) 0x3C3C);
+    }
+    try (NativeSegment tiny1 = new NativeSegment(1)) {
+      tiny1.setByte(0, (byte) 0xA5);
+      Object at0 = tiny1.addr(0);
+      check("emitted-tiny8-witness",
+          (long) cas8.invokeExact(at0, 0xA5L, 0x3CL) == 0xA5L);
+      check("emitted-tiny8-store", tiny1.getByte(0) == (byte) 0x3C);
+      check("emitted-tiny8-loss",
+          (long) cas8.invokeExact(at0, 0x00L, 0xFFL) == 0x3CL);
+      check("emitted-tiny8-loss-no-store", tiny1.getByte(0) == (byte) 0x3C);
+    }
+    try (NativeSegment tiny2 = new NativeSegment(2)) {
+      tiny2.setShort(0, (short) 0xA5A5);
+      Object at0 = tiny2.addr(0);
+      check("emitted-tiny16-witness",
+          (long) cas16.invokeExact(at0, 0xA5A5L, 0x3C3CL) == 0xA5A5L);
+      check("emitted-tiny16-store", tiny2.getShort(0) == (short) 0x3C3C);
+      check("emitted-tiny16-loss",
+          (long) cas16.invokeExact(at0, 0x0000L, 0x1234L) == 0x3C3CL);
+      check("emitted-tiny16-loss-no-store", tiny2.getShort(0) == (short) 0x3C3C);
     }
     System.out.println("narrowaddrcas-family-checks " + checks);
   }

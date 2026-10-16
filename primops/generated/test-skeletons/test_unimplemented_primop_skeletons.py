@@ -12,17 +12,6 @@ from __future__ import annotations
 import unittest
 
 UNIMPLEMENTED = [
-    "casInt8Array#",
-    "casInt16Array#",
-    "atomicExchangeAddrAddr#",
-    "atomicCasAddrAddr#",
-    "atomicCasWord8Addr#",
-    "atomicCasWord16Addr#",
-    "newPromptTag#",
-    "prompt#",
-    "control0#",
-    "catchSTM#",
-    "listThreads#",
     "compactNew#",
     "compactResize#",
     "compactContains#",
@@ -41,7 +30,6 @@ UNIMPLEMENTED = [
     "unpackClosure#",
     "closureSize#",
     "getApStackVal#",
-    "annotateStack#",
     "whereFrom#",
     "setThreadAllocationCounter#",
     "setOtherThreadAllocationCounter#",
@@ -80,73 +68,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 63)
-
-    def test_unimplemented_casInt8Array_(self) -> None:
-        self.fail(
-            'primop casInt8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_casInt16Array_(self) -> None:
-        self.fail(
-            'primop casInt16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicExchangeAddrAddr_(self) -> None:
-        self.fail(
-            'primop atomicExchangeAddrAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasAddrAddr_(self) -> None:
-        self.fail(
-            'primop atomicCasAddrAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasWord8Addr_(self) -> None:
-        self.fail(
-            'primop atomicCasWord8Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_atomicCasWord16Addr_(self) -> None:
-        self.fail(
-            'primop atomicCasWord16Addr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newPromptTag_(self) -> None:
-        self.fail(
-            'primop newPromptTag# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_prompt_(self) -> None:
-        self.fail(
-            'primop prompt# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_control0_(self) -> None:
-        self.fail(
-            'primop control0# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_catchSTM_(self) -> None:
-        self.fail(
-            'primop catchSTM# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_listThreads_(self) -> None:
-        self.fail(
-            'primop listThreads# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
+        self.assertEqual(len(UNIMPLEMENTED), 51)
 
     def test_unimplemented_compactNew_(self) -> None:
         self.fail(
@@ -253,12 +175,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_getApStackVal_(self) -> None:
         self.fail(
             'primop getApStackVal# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_annotateStack_(self) -> None:
-        self.fail(
-            'primop annotateStack# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

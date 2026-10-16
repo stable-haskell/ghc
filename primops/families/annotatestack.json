@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "AnnotateStackOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    }
+  },
+  "family": "annotatestack",
+  "java_class": "AnnotateStackFamily",
+  "schema_version": 1
+}

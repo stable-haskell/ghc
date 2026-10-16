@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "Control0Op": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": false
+    }
+  },
+  "family": "continuation",
+  "java_class": "ContinuationFamily",
+  "schema_version": 1
+}

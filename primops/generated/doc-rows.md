@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defined: 42.
+Rows: 1521. Implemented: 1470. CanFail: 316. can_fail_warning: 430. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -501,8 +501,8 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 493 | `atomicWriteIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 494 | `casIntArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
-| 495 | `casInt8Array#` | `MutableByteArray# s, Int#, Int8#, Int8#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 496 | `casInt16Array#` | `MutableByteArray# s, Int#, Int16#, Int16#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 495 | `casInt8Array#` | `MutableByteArray# s, Int#, Int8#, Int8#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 496 | `casInt16Array#` | `MutableByteArray# s, Int#, Int16#, Int16#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 497 | `casInt32Array#` | `MutableByteArray# s, Int#, Int32#, Int32#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 498 | `casInt64Array#` | `MutableByteArray# s, Int#, Int64#, Int64#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 499 | `fetchAddIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
@@ -612,12 +612,12 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 603 | `writeWord8OffAddrAsWord32#` | `Addr#, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 604 | `writeWord8OffAddrAsInt64#` | `Addr#, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 605 | `writeWord8OffAddrAsWord64#` | `Addr#, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
-| 606 | `atomicExchangeAddrAddr#` | `Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 606 | `atomicExchangeAddrAddr#` | `Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 607 | `atomicExchangeWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
-| 608 | `atomicCasAddrAddr#` | `Addr#, Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 608 | `atomicCasAddrAddr#` | `Addr#, Addr#, Addr#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 609 | `atomicCasWordAddr#` | `Addr#, Word#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
-| 610 | `atomicCasWord8Addr#` | `Addr#, Word8#, Word8#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 611 | `atomicCasWord16Addr#` | `Addr#, Word16#, Word16#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
+| 610 | `atomicCasWord8Addr#` | `Addr#, Word8#, Word8#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
+| 611 | `atomicCasWord16Addr#` | `Addr#, Word16#, Word16#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 612 | `atomicCasWord32Addr#` | `Addr#, Word32#, Word32#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 613 | `atomicCasWord64Addr#` | `Addr#, Word64#, Word64#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
 | 614 | `fetchAddWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Addr# |
@@ -645,13 +645,13 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 636 | `maskUninterruptible#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 637 | `unmaskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 638 | `getMaskingState#` | `State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | Y | Exceptions |
-| 639 | `newPromptTag#` | `State# RealWorld` | `State# RealWorld, PromptTag# a` | N | — | ReadWriteEffect | N | N | Continuations |
-| 640 | `prompt#` | `PromptTag# a, (State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Continuations |
-| 641 | `control0#` | `PromptTag# a, (((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, b_reppoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Continuations |
+| 639 | `newPromptTag#` | `State# RealWorld` | `State# RealWorld, PromptTag# a` | N | — | ReadWriteEffect | N | Y | Continuations |
+| 640 | `prompt#` | `PromptTag# a, (State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | Y | Continuations |
+| 641 | `control0#` | `PromptTag# a, (((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, b_reppoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Continuations |
 | 642 | `atomically#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 643 | `retry#` | `State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 644 | `catchRetry#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
-| 645 | `catchSTM#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
+| 645 | `catchSTM#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 646 | `newTVar#` | `a_levpoly, State# s` | `State# s, TVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 647 | `readTVar#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 648 | `readTVarIO#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
@@ -677,7 +677,7 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 668 | `noDuplicate#` | `State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 669 | `threadLabel#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, ByteArray#` | N | — | NoEffect | N | Y | Concurrency primitives |
 | 670 | `threadStatus#` | `ThreadId#, State# RealWorld` | `State# RealWorld, Int#, Int#, Int#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
-| 671 | `listThreads#` | `State# RealWorld` | `State# RealWorld, Array# ThreadId#` | N | — | ReadWriteEffect | N | N | Concurrency primitives |
+| 671 | `listThreads#` | `State# RealWorld` | `State# RealWorld, Array# ThreadId#` | N | — | ReadWriteEffect | N | Y | Concurrency primitives |
 | 672 | `mkWeak#` | `a_levpoly, b_levpoly, (State# RealWorld -> (# State# RealWorld, c #)), State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 673 | `mkWeakNoFinalizer#` | `a_levpoly, b_levpoly, State# RealWorld` | `State# RealWorld, Weak# b_levpoly` | N | — | ReadWriteEffect | N | Y | Weak pointers |
 | 674 | `addCFinalizerToWeak#` | `Addr#, Addr#, Int#, Addr#, Weak# b_levpoly, State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | Y | Weak pointers |
@@ -719,7 +719,7 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 710 | `getCCSOf#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 711 | `getCurrentCCS#` | `a, State# s` | `State# s, Addr#` | N | — | NoEffect | N | Y | Misc |
 | 712 | `clearCCS#` | `(State# s -> (# State# s, a #)), State# s` | `State# s, a` | N | — | NoEffect | N | Y | Misc |
-| 713 | `annotateStack#` | `b, (State# s -> (# State# s, a_reppoly #)), State# s` | `State# s, a_reppoly` | N | — | NoEffect | N | N | Annotating call stacks |
+| 713 | `annotateStack#` | `b, (State# s -> (# State# s, a_reppoly #)), State# s` | `State# s, a_reppoly` | N | — | NoEffect | N | Y | Annotating call stacks |
 | 714 | `whereFrom#` | `a, Addr#, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Info Table Origin |
 | 715 | `traceEvent#` | `Addr#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
 | 716 | `traceBinaryEvent#` | `Addr#, Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Etc |
@@ -1198,3 +1198,333 @@ Rows: 1191. Implemented: 1128. CanFail: 226. can_fail_warning: 310. Target-defin
 | 1189 | `maxDoubleX4#` | `DoubleX4#, DoubleX4#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
 | 1190 | `maxFloatX16#` | `FloatX16#, FloatX16#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
 | 1191 | `maxDoubleX8#` | `DoubleX8#, DoubleX8#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1192 | `broadcastInt8X16#` | `Int8#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1193 | `packInt8X16#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1194 | `unpackInt8X16#` | `Int8X16#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1195 | `insertInt8X16#` | `Int8X16#, Int8#, Int#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1196 | `shuffleInt8X16#` | `Int8X16#, Int8X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1197 | `broadcastInt16X8#` | `Int16#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1198 | `packInt16X8#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1199 | `unpackInt16X8#` | `Int16X8#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1200 | `insertInt16X8#` | `Int16X8#, Int16#, Int#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1201 | `shuffleInt16X8#` | `Int16X8#, Int16X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1202 | `broadcastInt32X4#` | `Int32#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1203 | `packInt32X4#` | `Int32#, Int32#, Int32#, Int32#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1204 | `unpackInt32X4#` | `Int32X4#` | `Int32#, Int32#, Int32#, Int32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1205 | `insertInt32X4#` | `Int32X4#, Int32#, Int#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1206 | `shuffleInt32X4#` | `Int32X4#, Int32X4#, Int#, Int#, Int#, Int#` | `Int32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1207 | `broadcastInt64X2#` | `Int64#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1208 | `packInt64X2#` | `Int64#, Int64#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1209 | `unpackInt64X2#` | `Int64X2#` | `Int64#, Int64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1210 | `insertInt64X2#` | `Int64X2#, Int64#, Int#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1211 | `shuffleInt64X2#` | `Int64X2#, Int64X2#, Int#, Int#` | `Int64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1212 | `broadcastInt8X32#` | `Int8#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1213 | `packInt8X32#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1214 | `unpackInt8X32#` | `Int8X32#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1215 | `insertInt8X32#` | `Int8X32#, Int8#, Int#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1216 | `shuffleInt8X32#` | `Int8X32#, Int8X32#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1217 | `broadcastInt16X16#` | `Int16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1218 | `packInt16X16#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1219 | `unpackInt16X16#` | `Int16X16#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1220 | `insertInt16X16#` | `Int16X16#, Int16#, Int#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1221 | `shuffleInt16X16#` | `Int16X16#, Int16X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1222 | `broadcastInt32X8#` | `Int32#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1223 | `packInt32X8#` | `Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1224 | `unpackInt32X8#` | `Int32X8#` | `Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1225 | `insertInt32X8#` | `Int32X8#, Int32#, Int#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1226 | `shuffleInt32X8#` | `Int32X8#, Int32X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1227 | `broadcastInt64X4#` | `Int64#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1228 | `packInt64X4#` | `Int64#, Int64#, Int64#, Int64#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1229 | `unpackInt64X4#` | `Int64X4#` | `Int64#, Int64#, Int64#, Int64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1230 | `insertInt64X4#` | `Int64X4#, Int64#, Int#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1231 | `shuffleInt64X4#` | `Int64X4#, Int64X4#, Int#, Int#, Int#, Int#` | `Int64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1232 | `broadcastInt8X64#` | `Int8#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1233 | `packInt8X64#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1234 | `unpackInt8X64#` | `Int8X64#` | `Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#, Int8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1235 | `insertInt8X64#` | `Int8X64#, Int8#, Int#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1236 | `shuffleInt8X64#` | `Int8X64#, Int8X64#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1237 | `broadcastInt16X32#` | `Int16#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1238 | `packInt16X32#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1239 | `unpackInt16X32#` | `Int16X32#` | `Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#, Int16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1240 | `insertInt16X32#` | `Int16X32#, Int16#, Int#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1241 | `shuffleInt16X32#` | `Int16X32#, Int16X32#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1242 | `broadcastInt32X16#` | `Int32#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1243 | `packInt32X16#` | `Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1244 | `unpackInt32X16#` | `Int32X16#` | `Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#, Int32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1245 | `insertInt32X16#` | `Int32X16#, Int32#, Int#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1246 | `shuffleInt32X16#` | `Int32X16#, Int32X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1247 | `broadcastInt64X8#` | `Int64#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1248 | `packInt64X8#` | `Int64#, Int64#, Int64#, Int64#, Int64#, Int64#, Int64#, Int64#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1249 | `unpackInt64X8#` | `Int64X8#` | `Int64#, Int64#, Int64#, Int64#, Int64#, Int64#, Int64#, Int64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1250 | `insertInt64X8#` | `Int64X8#, Int64#, Int#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1251 | `shuffleInt64X8#` | `Int64X8#, Int64X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Int64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1252 | `broadcastWord8X16#` | `Word8#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1253 | `packWord8X16#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1254 | `unpackWord8X16#` | `Word8X16#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1255 | `insertWord8X16#` | `Word8X16#, Word8#, Int#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1256 | `shuffleWord8X16#` | `Word8X16#, Word8X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word8X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1257 | `broadcastWord16X8#` | `Word16#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1258 | `packWord16X8#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1259 | `unpackWord16X8#` | `Word16X8#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1260 | `insertWord16X8#` | `Word16X8#, Word16#, Int#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1261 | `shuffleWord16X8#` | `Word16X8#, Word16X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word16X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1262 | `broadcastWord32X4#` | `Word32#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1263 | `packWord32X4#` | `Word32#, Word32#, Word32#, Word32#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1264 | `unpackWord32X4#` | `Word32X4#` | `Word32#, Word32#, Word32#, Word32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1265 | `insertWord32X4#` | `Word32X4#, Word32#, Int#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1266 | `shuffleWord32X4#` | `Word32X4#, Word32X4#, Int#, Int#, Int#, Int#` | `Word32X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1267 | `broadcastWord64X2#` | `Word64#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1268 | `packWord64X2#` | `Word64#, Word64#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1269 | `unpackWord64X2#` | `Word64X2#` | `Word64#, Word64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1270 | `insertWord64X2#` | `Word64X2#, Word64#, Int#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1271 | `shuffleWord64X2#` | `Word64X2#, Word64X2#, Int#, Int#` | `Word64X2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1272 | `broadcastWord8X32#` | `Word8#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1273 | `packWord8X32#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1274 | `unpackWord8X32#` | `Word8X32#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1275 | `insertWord8X32#` | `Word8X32#, Word8#, Int#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1276 | `shuffleWord8X32#` | `Word8X32#, Word8X32#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word8X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1277 | `broadcastWord16X16#` | `Word16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1278 | `packWord16X16#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1279 | `unpackWord16X16#` | `Word16X16#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1280 | `insertWord16X16#` | `Word16X16#, Word16#, Int#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1281 | `shuffleWord16X16#` | `Word16X16#, Word16X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word16X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1282 | `broadcastWord32X8#` | `Word32#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1283 | `packWord32X8#` | `Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1284 | `unpackWord32X8#` | `Word32X8#` | `Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1285 | `insertWord32X8#` | `Word32X8#, Word32#, Int#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1286 | `shuffleWord32X8#` | `Word32X8#, Word32X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word32X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1287 | `broadcastWord64X4#` | `Word64#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1288 | `packWord64X4#` | `Word64#, Word64#, Word64#, Word64#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1289 | `unpackWord64X4#` | `Word64X4#` | `Word64#, Word64#, Word64#, Word64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1290 | `insertWord64X4#` | `Word64X4#, Word64#, Int#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1291 | `shuffleWord64X4#` | `Word64X4#, Word64X4#, Int#, Int#, Int#, Int#` | `Word64X4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1292 | `broadcastWord8X64#` | `Word8#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1293 | `packWord8X64#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1294 | `unpackWord8X64#` | `Word8X64#` | `Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#, Word8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1295 | `insertWord8X64#` | `Word8X64#, Word8#, Int#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1296 | `shuffleWord8X64#` | `Word8X64#, Word8X64#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word8X64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1297 | `broadcastWord16X32#` | `Word16#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1298 | `packWord16X32#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1299 | `unpackWord16X32#` | `Word16X32#` | `Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#, Word16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1300 | `insertWord16X32#` | `Word16X32#, Word16#, Int#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1301 | `shuffleWord16X32#` | `Word16X32#, Word16X32#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word16X32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1302 | `broadcastWord32X16#` | `Word32#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1303 | `packWord32X16#` | `Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1304 | `unpackWord32X16#` | `Word32X16#` | `Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#, Word32#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1305 | `insertWord32X16#` | `Word32X16#, Word32#, Int#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1306 | `shuffleWord32X16#` | `Word32X16#, Word32X16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word32X16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1307 | `broadcastWord64X8#` | `Word64#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1308 | `packWord64X8#` | `Word64#, Word64#, Word64#, Word64#, Word64#, Word64#, Word64#, Word64#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1309 | `unpackWord64X8#` | `Word64X8#` | `Word64#, Word64#, Word64#, Word64#, Word64#, Word64#, Word64#, Word64#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1310 | `insertWord64X8#` | `Word64X8#, Word64#, Int#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1311 | `shuffleWord64X8#` | `Word64X8#, Word64X8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `Word64X8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1312 | `broadcastFloatX4#` | `Float#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1313 | `packFloatX4#` | `Float#, Float#, Float#, Float#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1314 | `unpackFloatX4#` | `FloatX4#` | `Float#, Float#, Float#, Float#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1315 | `insertFloatX4#` | `FloatX4#, Float#, Int#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1316 | `shuffleFloatX4#` | `FloatX4#, FloatX4#, Int#, Int#, Int#, Int#` | `FloatX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1317 | `broadcastDoubleX2#` | `Double#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1318 | `packDoubleX2#` | `Double#, Double#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1319 | `unpackDoubleX2#` | `DoubleX2#` | `Double#, Double#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1320 | `insertDoubleX2#` | `DoubleX2#, Double#, Int#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1321 | `shuffleDoubleX2#` | `DoubleX2#, DoubleX2#, Int#, Int#` | `DoubleX2#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1322 | `broadcastFloatX8#` | `Float#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1323 | `packFloatX8#` | `Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1324 | `unpackFloatX8#` | `FloatX8#` | `Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1325 | `insertFloatX8#` | `FloatX8#, Float#, Int#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1326 | `shuffleFloatX8#` | `FloatX8#, FloatX8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `FloatX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1327 | `broadcastDoubleX4#` | `Double#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1328 | `packDoubleX4#` | `Double#, Double#, Double#, Double#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1329 | `unpackDoubleX4#` | `DoubleX4#` | `Double#, Double#, Double#, Double#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1330 | `insertDoubleX4#` | `DoubleX4#, Double#, Int#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1331 | `shuffleDoubleX4#` | `DoubleX4#, DoubleX4#, Int#, Int#, Int#, Int#` | `DoubleX4#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1332 | `broadcastFloatX16#` | `Float#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1333 | `packFloatX16#` | `Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1334 | `unpackFloatX16#` | `FloatX16#` | `Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#, Float#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1335 | `insertFloatX16#` | `FloatX16#, Float#, Int#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1336 | `shuffleFloatX16#` | `FloatX16#, FloatX16#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `FloatX16#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1337 | `broadcastDoubleX8#` | `Double#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1338 | `packDoubleX8#` | `Double#, Double#, Double#, Double#, Double#, Double#, Double#, Double#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1339 | `unpackDoubleX8#` | `DoubleX8#` | `Double#, Double#, Double#, Double#, Double#, Double#, Double#, Double#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1340 | `insertDoubleX8#` | `DoubleX8#, Double#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1341 | `shuffleDoubleX8#` | `DoubleX8#, DoubleX8#, Int#, Int#, Int#, Int#, Int#, Int#, Int#, Int#` | `DoubleX8#` | N | — | NoEffect | N | Y | SIMD Vectors |
+| 1342 | `indexInt8X16OffAddr#` | `Addr#, Int#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1343 | `readInt8X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1344 | `writeInt8X16OffAddr#` | `Addr#, Int#, Int8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1345 | `indexInt8OffAddrAsInt8X16#` | `Addr#, Int#` | `Int8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1346 | `readInt8OffAddrAsInt8X16#` | `Addr#, Int#, State# s` | `State# s, Int8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1347 | `writeInt8OffAddrAsInt8X16#` | `Addr#, Int#, Int8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1348 | `indexInt16X8OffAddr#` | `Addr#, Int#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1349 | `readInt16X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1350 | `writeInt16X8OffAddr#` | `Addr#, Int#, Int16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1351 | `indexInt16OffAddrAsInt16X8#` | `Addr#, Int#` | `Int16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1352 | `readInt16OffAddrAsInt16X8#` | `Addr#, Int#, State# s` | `State# s, Int16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1353 | `writeInt16OffAddrAsInt16X8#` | `Addr#, Int#, Int16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1354 | `indexInt32X4OffAddr#` | `Addr#, Int#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1355 | `readInt32X4OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1356 | `writeInt32X4OffAddr#` | `Addr#, Int#, Int32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1357 | `indexInt32OffAddrAsInt32X4#` | `Addr#, Int#` | `Int32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1358 | `readInt32OffAddrAsInt32X4#` | `Addr#, Int#, State# s` | `State# s, Int32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1359 | `writeInt32OffAddrAsInt32X4#` | `Addr#, Int#, Int32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1360 | `indexInt64X2OffAddr#` | `Addr#, Int#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1361 | `readInt64X2OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1362 | `writeInt64X2OffAddr#` | `Addr#, Int#, Int64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1363 | `indexInt64OffAddrAsInt64X2#` | `Addr#, Int#` | `Int64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1364 | `readInt64OffAddrAsInt64X2#` | `Addr#, Int#, State# s` | `State# s, Int64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1365 | `writeInt64OffAddrAsInt64X2#` | `Addr#, Int#, Int64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1366 | `indexInt8X32OffAddr#` | `Addr#, Int#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1367 | `readInt8X32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1368 | `writeInt8X32OffAddr#` | `Addr#, Int#, Int8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1369 | `indexInt8OffAddrAsInt8X32#` | `Addr#, Int#` | `Int8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1370 | `readInt8OffAddrAsInt8X32#` | `Addr#, Int#, State# s` | `State# s, Int8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1371 | `writeInt8OffAddrAsInt8X32#` | `Addr#, Int#, Int8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1372 | `indexInt16X16OffAddr#` | `Addr#, Int#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1373 | `readInt16X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1374 | `writeInt16X16OffAddr#` | `Addr#, Int#, Int16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1375 | `indexInt16OffAddrAsInt16X16#` | `Addr#, Int#` | `Int16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1376 | `readInt16OffAddrAsInt16X16#` | `Addr#, Int#, State# s` | `State# s, Int16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1377 | `writeInt16OffAddrAsInt16X16#` | `Addr#, Int#, Int16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1378 | `indexInt32X8OffAddr#` | `Addr#, Int#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1379 | `readInt32X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1380 | `writeInt32X8OffAddr#` | `Addr#, Int#, Int32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1381 | `indexInt32OffAddrAsInt32X8#` | `Addr#, Int#` | `Int32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1382 | `readInt32OffAddrAsInt32X8#` | `Addr#, Int#, State# s` | `State# s, Int32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1383 | `writeInt32OffAddrAsInt32X8#` | `Addr#, Int#, Int32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1384 | `indexInt64X4OffAddr#` | `Addr#, Int#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1385 | `readInt64X4OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1386 | `writeInt64X4OffAddr#` | `Addr#, Int#, Int64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1387 | `indexInt64OffAddrAsInt64X4#` | `Addr#, Int#` | `Int64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1388 | `readInt64OffAddrAsInt64X4#` | `Addr#, Int#, State# s` | `State# s, Int64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1389 | `writeInt64OffAddrAsInt64X4#` | `Addr#, Int#, Int64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1390 | `indexInt8X64OffAddr#` | `Addr#, Int#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1391 | `readInt8X64OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1392 | `writeInt8X64OffAddr#` | `Addr#, Int#, Int8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1393 | `indexInt8OffAddrAsInt8X64#` | `Addr#, Int#` | `Int8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1394 | `readInt8OffAddrAsInt8X64#` | `Addr#, Int#, State# s` | `State# s, Int8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1395 | `writeInt8OffAddrAsInt8X64#` | `Addr#, Int#, Int8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1396 | `indexInt16X32OffAddr#` | `Addr#, Int#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1397 | `readInt16X32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1398 | `writeInt16X32OffAddr#` | `Addr#, Int#, Int16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1399 | `indexInt16OffAddrAsInt16X32#` | `Addr#, Int#` | `Int16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1400 | `readInt16OffAddrAsInt16X32#` | `Addr#, Int#, State# s` | `State# s, Int16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1401 | `writeInt16OffAddrAsInt16X32#` | `Addr#, Int#, Int16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1402 | `indexInt32X16OffAddr#` | `Addr#, Int#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1403 | `readInt32X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1404 | `writeInt32X16OffAddr#` | `Addr#, Int#, Int32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1405 | `indexInt32OffAddrAsInt32X16#` | `Addr#, Int#` | `Int32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1406 | `readInt32OffAddrAsInt32X16#` | `Addr#, Int#, State# s` | `State# s, Int32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1407 | `writeInt32OffAddrAsInt32X16#` | `Addr#, Int#, Int32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1408 | `indexInt64X8OffAddr#` | `Addr#, Int#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1409 | `readInt64X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Int64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1410 | `writeInt64X8OffAddr#` | `Addr#, Int#, Int64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1411 | `indexInt64OffAddrAsInt64X8#` | `Addr#, Int#` | `Int64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1412 | `readInt64OffAddrAsInt64X8#` | `Addr#, Int#, State# s` | `State# s, Int64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1413 | `writeInt64OffAddrAsInt64X8#` | `Addr#, Int#, Int64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1414 | `indexWord8X16OffAddr#` | `Addr#, Int#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1415 | `readWord8X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1416 | `writeWord8X16OffAddr#` | `Addr#, Int#, Word8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1417 | `indexWord8OffAddrAsWord8X16#` | `Addr#, Int#` | `Word8X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1418 | `readWord8OffAddrAsWord8X16#` | `Addr#, Int#, State# s` | `State# s, Word8X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1419 | `writeWord8OffAddrAsWord8X16#` | `Addr#, Int#, Word8X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1420 | `indexWord16X8OffAddr#` | `Addr#, Int#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1421 | `readWord16X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1422 | `writeWord16X8OffAddr#` | `Addr#, Int#, Word16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1423 | `indexWord16OffAddrAsWord16X8#` | `Addr#, Int#` | `Word16X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1424 | `readWord16OffAddrAsWord16X8#` | `Addr#, Int#, State# s` | `State# s, Word16X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1425 | `writeWord16OffAddrAsWord16X8#` | `Addr#, Int#, Word16X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1426 | `indexWord32X4OffAddr#` | `Addr#, Int#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1427 | `readWord32X4OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1428 | `writeWord32X4OffAddr#` | `Addr#, Int#, Word32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1429 | `indexWord32OffAddrAsWord32X4#` | `Addr#, Int#` | `Word32X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1430 | `readWord32OffAddrAsWord32X4#` | `Addr#, Int#, State# s` | `State# s, Word32X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1431 | `writeWord32OffAddrAsWord32X4#` | `Addr#, Int#, Word32X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1432 | `indexWord64X2OffAddr#` | `Addr#, Int#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1433 | `readWord64X2OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1434 | `writeWord64X2OffAddr#` | `Addr#, Int#, Word64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1435 | `indexWord64OffAddrAsWord64X2#` | `Addr#, Int#` | `Word64X2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1436 | `readWord64OffAddrAsWord64X2#` | `Addr#, Int#, State# s` | `State# s, Word64X2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1437 | `writeWord64OffAddrAsWord64X2#` | `Addr#, Int#, Word64X2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1438 | `indexWord8X32OffAddr#` | `Addr#, Int#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1439 | `readWord8X32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1440 | `writeWord8X32OffAddr#` | `Addr#, Int#, Word8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1441 | `indexWord8OffAddrAsWord8X32#` | `Addr#, Int#` | `Word8X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1442 | `readWord8OffAddrAsWord8X32#` | `Addr#, Int#, State# s` | `State# s, Word8X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1443 | `writeWord8OffAddrAsWord8X32#` | `Addr#, Int#, Word8X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1444 | `indexWord16X16OffAddr#` | `Addr#, Int#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1445 | `readWord16X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1446 | `writeWord16X16OffAddr#` | `Addr#, Int#, Word16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1447 | `indexWord16OffAddrAsWord16X16#` | `Addr#, Int#` | `Word16X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1448 | `readWord16OffAddrAsWord16X16#` | `Addr#, Int#, State# s` | `State# s, Word16X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1449 | `writeWord16OffAddrAsWord16X16#` | `Addr#, Int#, Word16X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1450 | `indexWord32X8OffAddr#` | `Addr#, Int#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1451 | `readWord32X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1452 | `writeWord32X8OffAddr#` | `Addr#, Int#, Word32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1453 | `indexWord32OffAddrAsWord32X8#` | `Addr#, Int#` | `Word32X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1454 | `readWord32OffAddrAsWord32X8#` | `Addr#, Int#, State# s` | `State# s, Word32X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1455 | `writeWord32OffAddrAsWord32X8#` | `Addr#, Int#, Word32X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1456 | `indexWord64X4OffAddr#` | `Addr#, Int#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1457 | `readWord64X4OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1458 | `writeWord64X4OffAddr#` | `Addr#, Int#, Word64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1459 | `indexWord64OffAddrAsWord64X4#` | `Addr#, Int#` | `Word64X4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1460 | `readWord64OffAddrAsWord64X4#` | `Addr#, Int#, State# s` | `State# s, Word64X4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1461 | `writeWord64OffAddrAsWord64X4#` | `Addr#, Int#, Word64X4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1462 | `indexWord8X64OffAddr#` | `Addr#, Int#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1463 | `readWord8X64OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1464 | `writeWord8X64OffAddr#` | `Addr#, Int#, Word8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1465 | `indexWord8OffAddrAsWord8X64#` | `Addr#, Int#` | `Word8X64#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1466 | `readWord8OffAddrAsWord8X64#` | `Addr#, Int#, State# s` | `State# s, Word8X64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1467 | `writeWord8OffAddrAsWord8X64#` | `Addr#, Int#, Word8X64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1468 | `indexWord16X32OffAddr#` | `Addr#, Int#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1469 | `readWord16X32OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1470 | `writeWord16X32OffAddr#` | `Addr#, Int#, Word16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1471 | `indexWord16OffAddrAsWord16X32#` | `Addr#, Int#` | `Word16X32#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1472 | `readWord16OffAddrAsWord16X32#` | `Addr#, Int#, State# s` | `State# s, Word16X32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1473 | `writeWord16OffAddrAsWord16X32#` | `Addr#, Int#, Word16X32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1474 | `indexWord32X16OffAddr#` | `Addr#, Int#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1475 | `readWord32X16OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1476 | `writeWord32X16OffAddr#` | `Addr#, Int#, Word32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1477 | `indexWord32OffAddrAsWord32X16#` | `Addr#, Int#` | `Word32X16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1478 | `readWord32OffAddrAsWord32X16#` | `Addr#, Int#, State# s` | `State# s, Word32X16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1479 | `writeWord32OffAddrAsWord32X16#` | `Addr#, Int#, Word32X16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1480 | `indexWord64X8OffAddr#` | `Addr#, Int#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1481 | `readWord64X8OffAddr#` | `Addr#, Int#, State# s` | `State# s, Word64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1482 | `writeWord64X8OffAddr#` | `Addr#, Int#, Word64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1483 | `indexWord64OffAddrAsWord64X8#` | `Addr#, Int#` | `Word64X8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1484 | `readWord64OffAddrAsWord64X8#` | `Addr#, Int#, State# s` | `State# s, Word64X8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1485 | `writeWord64OffAddrAsWord64X8#` | `Addr#, Int#, Word64X8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1486 | `indexFloatX4OffAddr#` | `Addr#, Int#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1487 | `readFloatX4OffAddr#` | `Addr#, Int#, State# s` | `State# s, FloatX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1488 | `writeFloatX4OffAddr#` | `Addr#, Int#, FloatX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1489 | `indexFloatOffAddrAsFloatX4#` | `Addr#, Int#` | `FloatX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1490 | `readFloatOffAddrAsFloatX4#` | `Addr#, Int#, State# s` | `State# s, FloatX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1491 | `writeFloatOffAddrAsFloatX4#` | `Addr#, Int#, FloatX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1492 | `indexDoubleX2OffAddr#` | `Addr#, Int#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1493 | `readDoubleX2OffAddr#` | `Addr#, Int#, State# s` | `State# s, DoubleX2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1494 | `writeDoubleX2OffAddr#` | `Addr#, Int#, DoubleX2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1495 | `indexDoubleOffAddrAsDoubleX2#` | `Addr#, Int#` | `DoubleX2#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1496 | `readDoubleOffAddrAsDoubleX2#` | `Addr#, Int#, State# s` | `State# s, DoubleX2#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1497 | `writeDoubleOffAddrAsDoubleX2#` | `Addr#, Int#, DoubleX2#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1498 | `indexFloatX8OffAddr#` | `Addr#, Int#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1499 | `readFloatX8OffAddr#` | `Addr#, Int#, State# s` | `State# s, FloatX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1500 | `writeFloatX8OffAddr#` | `Addr#, Int#, FloatX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1501 | `indexFloatOffAddrAsFloatX8#` | `Addr#, Int#` | `FloatX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1502 | `readFloatOffAddrAsFloatX8#` | `Addr#, Int#, State# s` | `State# s, FloatX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1503 | `writeFloatOffAddrAsFloatX8#` | `Addr#, Int#, FloatX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1504 | `indexDoubleX4OffAddr#` | `Addr#, Int#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1505 | `readDoubleX4OffAddr#` | `Addr#, Int#, State# s` | `State# s, DoubleX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1506 | `writeDoubleX4OffAddr#` | `Addr#, Int#, DoubleX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1507 | `indexDoubleOffAddrAsDoubleX4#` | `Addr#, Int#` | `DoubleX4#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1508 | `readDoubleOffAddrAsDoubleX4#` | `Addr#, Int#, State# s` | `State# s, DoubleX4#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1509 | `writeDoubleOffAddrAsDoubleX4#` | `Addr#, Int#, DoubleX4#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1510 | `indexFloatX16OffAddr#` | `Addr#, Int#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1511 | `readFloatX16OffAddr#` | `Addr#, Int#, State# s` | `State# s, FloatX16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1512 | `writeFloatX16OffAddr#` | `Addr#, Int#, FloatX16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1513 | `indexFloatOffAddrAsFloatX16#` | `Addr#, Int#` | `FloatX16#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1514 | `readFloatOffAddrAsFloatX16#` | `Addr#, Int#, State# s` | `State# s, FloatX16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1515 | `writeFloatOffAddrAsFloatX16#` | `Addr#, Int#, FloatX16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1516 | `indexDoubleX8OffAddr#` | `Addr#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1517 | `readDoubleX8OffAddr#` | `Addr#, Int#, State# s` | `State# s, DoubleX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1518 | `writeDoubleX8OffAddr#` | `Addr#, Int#, DoubleX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1519 | `indexDoubleOffAddrAsDoubleX8#` | `Addr#, Int#` | `DoubleX8#` | Y | — | CanFail | N | Y | SIMD Vectors |
+| 1520 | `readDoubleOffAddrAsDoubleX8#` | `Addr#, Int#, State# s` | `State# s, DoubleX8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |
+| 1521 | `writeDoubleOffAddrAsDoubleX8#` | `Addr#, Int#, DoubleX8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | SIMD Vectors |

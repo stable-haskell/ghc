@@ -16,7 +16,9 @@ public final class NarrowAddrCasFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_long, CD_ADDR, CD_long, CD_long);
   private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
       "atomicCasWord32Addr#", emitter("casWord32"),
-      "atomicCasWord64Addr#", emitter("casWord64"));
+      "atomicCasWord64Addr#", emitter("casWord64"),
+      "atomicCasWord8Addr#", emitter("casWord8"),
+      "atomicCasWord16Addr#", emitter("casWord16"));
 
   private static Primops.Emitter emitter(String method) {
     return (cb, args, results) -> {

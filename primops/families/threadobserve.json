@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "ListThreadsOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "threadobserve",
+  "java_class": "ThreadObserveFamily",
+  "schema_version": 1
+}

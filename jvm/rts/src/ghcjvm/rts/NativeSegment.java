@@ -15,38 +15,135 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * through an automatic FFM scope and cannot be explicitly closed. No Unsafe.
  * Arena/segment references are storage-only leaf edges (ADR 0019), with no
  * ByteArray, Pin or guest-closure backreference.
+ *
+ * <p>Goal 0024 narrow-Addr gate: every owner carries one {@link AtomicStorage}
+ * — a proven aligned physical envelope plus the dedicated storage-only gate
+ * for its allocation. Direct owners allocate a {@code roundUp4} envelope with
+ * a proven 8-aligned base and expose the exact logical span as a prefix slice,
+ * so public extents ({@link #byteSize}, FFM span checks) stay exact while
+ * every in-span narrow lane's cover lies inside the envelope. Trusted
+ * {@code ByteArray} borrowing passes the proven envelope with the identical
+ * allocation gate; raw one-argument borrows keep the exact span as their own
+ * unpadded envelope. Participating guest atomics synchronize on the gate
+ * (Pin/source-owner monitor {@code ->} gate, never reversed); see {@link
+ * AtomicStorage} for the ordering contract.
  */
 public final class NativeSegment implements AutoCloseable {
   private final Arena arena; // null for borrowed direct-buffer storage
   private final MemorySegment segment;
   /** CAS close: concurrent closers must not double-close the arena (MM-6). */
   private final AtomicBoolean closed = new AtomicBoolean(false);
+  /** Storage-only atomic envelope + gate for this owner's allocation. */
+  private final AtomicStorage atomicStorage;
 
   public NativeSegment(long bytes) {
     // Shared arena: BoundThread / foreign carriers must observe the same segment
     // (W1.14 / MM-6). Confined arenas throw WrongThreadException off-creator.
     this.arena = Arena.ofShared();
-    this.segment = arena.allocate(bytes);
+    MemorySegment envelope = arena.allocate(paddedBytes(bytes), 8);
+    if ((envelope.address() & 7L) != 0L) {
+      throw new AssertionError("native segment envelope misaligned");
+    }
+    this.segment = bytes == envelope.byteSize() ? envelope : envelope.asSlice(0, bytes);
+    this.atomicStorage = new AtomicStorage(envelope, new Object());
   }
 
   private NativeSegment(MemorySegment borrowed) {
     this.arena = null;
     this.segment = borrowed;
+    // Unpadded raw borrow: the exact span is its own envelope (narrow tails
+    // whose cover would overhang stay held), with a dedicated fresh gate.
+    this.atomicStorage = new AtomicStorage(borrowed, new Object());
+  }
+
+  private NativeSegment(MemorySegment exact, AtomicStorage storage) {
+    this.arena = null;
+    this.segment = exact;
+    this.atomicStorage = storage;
   }
 
   /**
-   * Trusted package-private bridge for ByteArray's allocateDirect storage
-   * only; not an adapter for externally scoped/mapped buffers. A duplicate
-   * normalized to the full direct capacity fixes the span independently of
-   * logical length and later buffer-position/limit changes. ofBuffer aliases
-   * the bytes without copying, and its automatic scope keeps the buffer/storage
-   * reachable while this segment or its slices remain reachable.
+   * Checked {@code roundUp4}: padded envelope capacity covering every narrow
+   * cover of a {@code bytes} logical span. Overflow-safe: padding past {@link
+   * Long#MAX_VALUE} names an unallocatable envelope ({@link OutOfMemoryError},
+   * the ByteArray {@code roundUp4} sibling cap including padding); negative
+   * sizes refuse ({@link IllegalArgumentException}, matching FFM).
+   */
+  private static long paddedBytes(long bytes) {
+    if (bytes < 0) {
+      throw new IllegalArgumentException("native segment bytes " + bytes);
+    }
+    if (bytes > Long.MAX_VALUE - 3) {
+      throw new OutOfMemoryError("native segment backing " + bytes);
+    }
+    return (bytes + 3) & ~3L;
+  }
+
+  /**
+   * The storage-only atomic envelope + gate for this owner's physical
+   * allocation (Goal 0024 narrow-Addr gate). Package-private: participating
+   * guest atomics synchronize on the gate and form narrow covers on the
+   * envelope; generated code never names it.
+   */
+  AtomicStorage atomicStorage() {
+    return atomicStorage;
+  }
+
+  /**
+   * Trusted package-private bridge for raw direct-buffer storage; not an
+   * adapter for externally scoped/mapped buffers. A duplicate normalized to
+   * the full direct capacity fixes the span independently of logical length
+   * and later buffer-position/limit changes. ofBuffer aliases the bytes
+   * without copying, and its automatic scope keeps the buffer/storage
+   * reachable while this segment or its slices remain reachable. The exact
+   * span is its own unpadded envelope (see the two-argument bridge for the
+   * padded trusted-{@code ByteArray} form); the gate is dedicated and fresh.
    */
   static NativeSegment borrowPinnedBuffer(ByteBuffer buffer) {
     if (!buffer.isDirect() || buffer.isReadOnly()) {
       throw new IllegalArgumentException("borrowed pinned storage must be a writable direct buffer");
     }
     return new NativeSegment(MemorySegment.ofBuffer(buffer.duplicate().clear()));
+  }
+
+  /**
+   * Trusted package-private bridge for {@code ByteArray}'s pinned storage:
+   * {@code exactView} is the exact-capacity logical slice and {@code storage}
+   * the proven envelope with the identical allocation gate from the same
+   * trusted allocation. Checked at the boundary: a writable direct view, a
+   * writable envelope, matching view/envelope bases, a proven 8-aligned base,
+   * and sufficient envelope cover ({@code roundUp4} of the view capacity,
+   * overflow-safe; the existing int-capacity cap including padding). The
+   * borrowed owner shares storage only — no {@code Pin}/{@code ByteArray}
+   * backreference — so replacement/unpin (fresh allocation state) leave it on
+   * the exact old storage with the exact old gate. Public logical extents stay
+   * exact: {@link #byteSize} is the view capacity, never the padded envelope.
+   */
+  static NativeSegment borrowPinnedBuffer(ByteBuffer exactView, AtomicStorage storage) {
+    if (!exactView.isDirect() || exactView.isReadOnly()) {
+      throw new IllegalArgumentException("borrowed pinned storage must be a writable direct buffer");
+    }
+    if (storage == null) {
+      throw new IllegalArgumentException("borrowed pinned storage must carry atomic storage");
+    }
+    MemorySegment envelope = storage.envelope();
+    if (envelope.isReadOnly()) {
+      throw new IllegalArgumentException("borrowed pinned envelope must be writable");
+    }
+    MemorySegment view = MemorySegment.ofBuffer(exactView.duplicate().clear());
+    long base = view.address();
+    if (base != envelope.address()) {
+      throw new IllegalArgumentException("borrowed pinned view and envelope bases must match");
+    }
+    if ((base & 7L) != 0L) {
+      throw new IllegalArgumentException("borrowed pinned envelope base is not 8-byte aligned");
+    }
+    long viewSize = view.byteSize();
+    long coverNeed = (viewSize + 3) & ~3L; // int-range view capacity: overflow-free
+    if (envelope.byteSize() < coverNeed) {
+      throw new IllegalArgumentException("borrowed pinned envelope does not cover the view");
+    }
+    return new NativeSegment(view, storage);
   }
 
   /**

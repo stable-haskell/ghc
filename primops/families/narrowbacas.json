@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "CasByteArrayOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasByteArrayOp_Int8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "narrowbacas",
+  "java_class": "NarrowByteArrayCasFamily",
+  "schema_version": 1
+}

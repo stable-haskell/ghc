@@ -1,0 +1,17 @@
+{
+  "claims": {
+    "CasAddrOp_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "InterlockedExchange_Addr": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "addrpointeratomic",
+  "java_class": "AddrPointerAtomicFamily",
+  "schema_version": 1
+}

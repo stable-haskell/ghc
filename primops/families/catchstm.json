@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "CatchSTMOp": {
+      "codegen_owned": true,
+      "control_effect": true,
+      "parks": true
+    }
+  },
+  "family": "catchstm",
+  "java_class": "CatchStmFamily",
+  "schema_version": 1
+}

@@ -14,17 +14,6 @@ public final class RefusingPrimopRts {
   private static final Set<String> REFUSED;
   static {
     Set<String> s = new LinkedHashSet<>();
-    s.add("casInt8Array#");
-    s.add("casInt16Array#");
-    s.add("atomicExchangeAddrAddr#");
-    s.add("atomicCasAddrAddr#");
-    s.add("atomicCasWord8Addr#");
-    s.add("atomicCasWord16Addr#");
-    s.add("newPromptTag#");
-    s.add("prompt#");
-    s.add("control0#");
-    s.add("catchSTM#");
-    s.add("listThreads#");
     s.add("compactNew#");
     s.add("compactResize#");
     s.add("compactContains#");
@@ -43,7 +32,6 @@ public final class RefusingPrimopRts {
     s.add("unpackClosure#");
     s.add("closureSize#");
     s.add("getApStackVal#");
-    s.add("annotateStack#");
     s.add("whereFrom#");
     s.add("setThreadAllocationCounter#");
     s.add("setOtherThreadAllocationCounter#");

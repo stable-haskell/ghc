@@ -6,6 +6,7 @@ import java.lang.classfile.CodeBuilder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -178,12 +179,13 @@ public final class Primops {
 
   /**
    * STM primops for the W1.4 corpus surface ({@code StmTVarInc} /
-   * {@code StmOrElse}). {@code catchSTM#} / {@code check#} stay refused.
+   * {@code StmOrElse}). {@code check#} stays refused.
    */
   private static final java.util.Set<String> STM_FAMILY = java.util.Set.of(
       "atomically#",
       "retry#",
       "catchRetry#",
+      "catchSTM#",
       "newTVar#",
       "readTVar#",
       "writeTVar#",
@@ -238,6 +240,7 @@ public final class Primops {
       case "atomically#" -> false;
       case "retry#" -> false;
       case "catchRetry#" -> false;
+      case "catchSTM#" -> false; // concrete LIFTED closures + VOID (catchRetry# precedent)
       case "newTVar#" -> i == 0; // a_levpoly
       case "readTVar#", "readTVarIO#" -> false;
       case "writeTVar#" -> i == 1; // a_levpoly
@@ -251,6 +254,8 @@ public final class Primops {
       case "getCurrentCCS#" -> i == 0; // a_levpoly dummy, never forced
       case "getCCSOf#" -> i == 0; // a_levpoly object, never forced (Goal 0024 P5)
       case "prefetchValue0#", "prefetchValue1#", "prefetchValue2#", "prefetchValue3#" -> i == 0; // a_levpoly, cf. touch#
+      // annotateStack# arg0 is ordinary lifted b (pinned betaTyVarSpec):
+      // exact LIFTED, deliberately NOT argRepPoly (no WORD/VEC/UNLIFTED).
       default -> false;
     };
   }
@@ -277,6 +282,7 @@ public final class Primops {
       case "atomically#" -> i == 1;
       case "retry#" -> i == 1;
       case "catchRetry#" -> i == 1;
+      case "catchSTM#" -> i == 1; // a_levpoly (catchRetry# precedent)
       case "readTVar#", "readTVarIO#" -> i == 1;
       case "tagToEnum#" -> i == 0; // bare table result `a` (representative LIFTED)
       case "keepAlive#" -> i == 0; // b_reppoly (representative LIFTED; Admission narrows to LIFTED)
@@ -288,6 +294,7 @@ public final class Primops {
       // refuses wrong-lane consumers). This corrects C6 §5's no-poly line.
       case "clearCCS#" -> i == 1;
       case "deRefStablePtr#" -> i == 1; // a_levpoly payload, never entered
+      case "annotateStack#" -> i == 1; // a_reppoly value (catch# precedent)
       default -> false;
     };
   }
@@ -300,8 +307,10 @@ public final class Primops {
     return switch (name) {
       case "raise#", "raiseIO#", "catch#", "keepAlive#",
           "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
-          "atomically#", "retry#", "catchRetry#",
+          "atomically#", "retry#", "catchRetry#", "catchSTM#",
           "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#",
+          "annotateStack#", // row 713: handler enters the action, Abi-status return
+          "prompt#", "control0#", // control delimiters: handlers return Abi status
           "clearCCS#" -> true; // Goal 0024 P5: transparent-apply handler
       default -> false;
     };
@@ -725,6 +734,13 @@ public final class Primops {
     registerMVarFamily();
     // W1.4 STM corpus surface (atomically/retry/catchRetry/TVar).
     registerStmFamily();
+    // CatchStm 1 (Goal 0024 full campaign): catchSTM# Codegen-owned
+    // control effect over CatchStmFamily handlers into
+    // ghcjvm.rts.CatchStmFrame/StmCatchOps. Saturated (3,2): two
+    // concrete LIFTED closures plus the zero-width State# token,
+    // returning (VOID, LIFTED); token positions follow the
+    // registered atomicCasWordAddr# template.
+    registerCatchStmFamily();
     // HELLO dataToTag family (census-top): tag reads are Codegen-owned
     // (the argument is evaluated via ENTER, H3); Spec emitters throw.
     registerDataToTagFamily();
@@ -853,6 +869,33 @@ public final class Primops {
     // reps are exactly WORD32/WORD64 (table/vendor); the emitters
     // carry them on long lanes.
     registerNarrowAddrCasFamily();
+    // SubwordAddrCas 2 (Goal 0024 narrow-Addr gate): 8/16-bit CAS over
+    // the Subword delegate (single gated path). Registered once here;
+    // Narrow keeps 32/64 only.
+    registerSubwordAddrCasFamily();
+    // AnnotateStack 1 (Goal 0024 row 713): representative LIFTED lanes
+    // + resultRepPoly value position; emission via Codegen handlers.
+    registerAnnotateStackFamily();
+    // ThreadObserve 1 (Goal 0024 M1): listThreads# census read (1, 2,
+    // [VOID], [VOID, UNLIFTED]) via ThreadObserveFamily emitter.
+    registerThreadObserveFamily();
+    // PromptTag 2 + Continuation 1 (Goal 0024 control port): fresh tag,
+    // prompt delimiter, and bundle-aware control0# (representative Spec;
+    // S4 admission bypasses the fixed result comparison for control0#).
+    registerPromptTagFamily();
+    registerContinuationFamily();
+    // NarrowByteArrayCas 2 (Goal 0024 full campaign): exact 1/2-byte
+    // compare-and-swap over NarrowByteArrayCasFamily emitters into
+    // ghcjvm.rts.NarrowByteArrayCasOps. UNLIFTED carrier, INT offset,
+    // exact INT8/INT16 expected/update/witness lanes, State#/VOID
+    // token positions.
+    registerNarrowByteArrayCasFamily();
+    // AddrPointerAtomic 2 (Goal 0024 full campaign): typed 8-byte
+    // pointer-cell CAS/exchange over AddrPointerAtomicFamily
+    // emitters into ghcjvm.rts.AddrPointerAtomicOps. ADDR lanes
+    // throughout, State#/VOID token positions, witness-carrying
+    // (# State#, Addr# #) results, exact pinned arities.
+    registerAddrPointerAtomicFamily();
     // StablePtrCell 12 (Goal 0024 full campaign): StablePtr#/Word8-as-
     // StablePtr index/read/write over ByteArray and OffAddr carriers on
     // the frozen owner-scoped lifted-cell contract, over
@@ -895,6 +938,16 @@ public final class Primops {
     // concrete fused/min/max names over VecFmaMinMaxFamily emitters
     // into ghcjvm.rts.VecFmaOps/VecMinMaxOps.
     registerVecFmaMinMaxFamily();
+    // STRUCT150 (Goal 0024 SIMD structure): five templates over the
+    // pinned 30 vector shapes, 150 concrete broadcast/pack/unpack/
+    // insert/shuffle names over VecStructFamily emitters into
+    // ghcjvm.rts.VecStructOps.
+    registerVecStructFamily();
+    // OFFADDR180 (Goal 0024 SIMD memory): six templates over the
+    // pinned 30 vector shapes, 180 concrete index/read/write (+As)
+    // names over VecOffAddrFamily emitters into
+    // ghcjvm.rts.VecOffAddrOps.
+    registerVecOffAddrFamily();
     // MUTABLECONTENTS mutableByteArrayContents# (Goal 0024 bridge for the
     // Text pinned-buffer path): MutableByteArray# -> Addr# over the
     // ordinary lane ABI (reference) -> reference; the emitter on
@@ -1530,6 +1583,23 @@ public final class Primops {
 
     SPECS.put("readTVarIO#", new Spec(2, 2,
         List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), need(e, "readTVarIO#")));
+  }
+
+  /**
+   * CatchStm 1 (Goal 0024 full campaign): {@code catchSTM#} Spec row.
+   * Codegen-owned control effect over {@link CatchStmFamily} handlers
+   * into {@code ghcjvm.rts.CatchStmFrame}. Pinned shape from {@code
+   * CatchSTMOp}: saturated (3,2) per {@code stg_call_arity} — two
+   * concrete LIFTED closures plus the zero-width State# token,
+   * returning (VOID, LIFTED); token positions follow the registered
+   * {@code atomicCasWordAddr#} template (last arg VOID, first result
+   * VOID). Result value is {@code a_levpoly} ({@link #resultRepPoly}).
+   */
+  private static void registerCatchStmFamily() {
+    Map<String, Emitter> e = new CatchStmFamily().emitters();
+    SPECS.put("catchSTM#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "catchSTM#")));
   }
 
   /**
@@ -2549,6 +2619,141 @@ public final class Primops {
   }
 
   /**
+   * SubwordAddrCas 2 (Goal 0024 narrow-Addr gate, post-green
+   * registration): 8/16-bit CAS over {@code SubwordAddrCasFamily}
+   * emitters into {@code ghcjvm.rts.SubwordAddrCasOps}, the thin
+   * delegate over the single gated {@code NarrowAddrCasOps} path
+   * (exactly one narrow-CAS implementation, never a fork).
+   * Each name is registered ONCE: Narrow keeps 32/64, Subword owns
+   * 8/16. {@code NarrowAddrCasFamily}'s 8/16 emitter-map entries
+   * remain its unit contract (exact-emitters check) but are not
+   * SPECS-referenced. Logical reps exactly WORD8/WORD16 per pinned
+   * CasAddrOp_Word8/16 rows.
+   */
+  private static void registerSubwordAddrCasFamily() {
+    Map<String, Emitter> e = new SubwordAddrCasFamily().emitters();
+    SPECS.put("atomicCasWord8Addr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.WORD8, Rep.WORD8, Rep.VOID),
+        List.of(Rep.VOID, Rep.WORD8),
+        need(e, "atomicCasWord8Addr#")));
+    SPECS.put("atomicCasWord16Addr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.WORD16, Rep.WORD16, Rep.VOID),
+        List.of(Rep.VOID, Rep.WORD16),
+        need(e, "atomicCasWord16Addr#")));
+  }
+
+  /**
+   * AnnotateStack 1 (Goal 0024 row 713): {@code annotateStack# :: b ->
+   * (State# s -> (# State# s, a_reppoly #)) -> State# s -> (# State# s,
+   * a_reppoly #)}. Representative LIFTED lanes with {@link
+   * #resultRepPoly} on the value position (catch# precedent); the
+   * per-site word/ref geometry comes from the document result reps at
+   * emission. The SPECS emitter is the family's throwing codegen-owned
+   * stub: real emission routes through the Codegen handlers table
+   * (family must be listed there), which pushes the per-site {@code
+   * AnnotateStackFrame} and enters the action.
+   */
+  private static void registerAnnotateStackFamily() {
+    Map<String, Emitter> e = new AnnotateStackFamily().emitters();
+    SPECS.put("annotateStack#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "annotateStack#")));
+  }
+
+  /**
+   * ThreadObserve 1 (Goal 0024 M1): {@code listThreads# :: State#
+   * RealWorld -> (# State# RealWorld, Array# ThreadId# #)}. Zero-width
+   * state arg (no lane read); UNLIFTED array result. The emitter reads
+   * the running fiber from local slot 1 (myThreadId# precedent) and
+   * calls the M1 census entry, returning a fresh frozen HsArray of
+   * canonical holders. Never parks, never a control effect.
+   */
+  private static void registerThreadObserveFamily() {
+    Map<String, Emitter> e = new ThreadObserveFamily().emitters();
+    SPECS.put("listThreads#", new Spec(1, 2,
+        List.of(Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "listThreads#")));
+  }
+
+  /**
+   * PromptTag 2 (Goal 0024 control port): {@code newPromptTag# :: State#
+   * -> (# State#, PromptTag# #)} and {@code prompt# :: PromptTag# -> IO
+   * action -> State# -> (# State#, a #)}. Tag carrier is UNLIFTED; the
+   * action and result are concrete LIFTED (bare {@code a} is lifted,
+   * betaTyVarSpec precedent). {@code prompt#} emits through the Codegen
+   * handlers table (family must be listed there).
+   */
+  private static void registerPromptTagFamily() {
+    Map<String, Emitter> e = new PromptTagFamily().emitters();
+    SPECS.put("newPromptTag#", new Spec(1, 2,
+        List.of(Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED),
+        need(e, "newPromptTag#")));
+    SPECS.put("prompt#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "prompt#")));
+  }
+
+  /**
+   * Continuation 1 (Goal 0024 control port): {@code control0#} with a
+   * representative {@code (3, 2, [UNLIFTED, LIFTED, VOID], [VOID,
+   * LIFTED])} Spec. The representative result is INERT: observed
+   * bundles are {@code []}, {@code [lifted]}, {@code
+   * [int,double,lifted]}, so no fixed resultReps is honest. Admission
+   * intercepts control0# before the fixed-size gate (dedicated branch
+   * validating 3 args + concrete normalized bundle lanes + per-bank
+   * capacity) and the bundle-aware handler emits from the op's actual
+   * reps. Emits through the Codegen handlers table.
+   */
+  private static void registerContinuationFamily() {
+    Map<String, Emitter> e = new ContinuationFamily().emitters();
+    SPECS.put("control0#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED),
+        need(e, "control0#")));
+  }
+
+  /**
+   * NarrowByteArrayCas 2 (Goal 0024 full campaign): exact 1/2-byte
+   * compare-and-swap over {@link NarrowByteArrayCasFamily} emitters
+   * into {@code ghcjvm.rts.NarrowByteArrayCasOps}. Exact replacement,
+   * State#/VOID token positions, UNLIFTED carrier, INT offset.
+   */
+  private static void registerNarrowByteArrayCasFamily() {
+    Map<String, Emitter> e = new NarrowByteArrayCasFamily().emitters();
+    SPECS.put("casInt8Array#", new Spec(5, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.INT8, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT8),
+        need(e, "casInt8Array#")));
+    SPECS.put("casInt16Array#", new Spec(5, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.INT16, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT16),
+        need(e, "casInt16Array#")));
+  }
+
+  /**
+   * AddrPointerAtomic 2 (Goal 0024 full campaign): typed 8-byte
+   * pointer-cell CAS/exchange over {@link AddrPointerAtomicFamily}
+   * emitters into {@code ghcjvm.rts.AddrPointerAtomicOps}. ADDR
+   * lanes, State#/VOID token positions, witness-carrying
+   * result tuples.
+   */
+  private static void registerAddrPointerAtomicFamily() {
+    Map<String, Emitter> e = new AddrPointerAtomicFamily().emitters();
+    SPECS.put("atomicCasAddrAddr#", new Spec(4, 2,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.ADDR, Rep.VOID),
+        List.of(Rep.VOID, Rep.ADDR),
+        need(e, "atomicCasAddrAddr#")));
+    SPECS.put("atomicExchangeAddrAddr#", new Spec(3, 2,
+        List.of(Rep.ADDR, Rep.ADDR, Rep.VOID),
+        List.of(Rep.VOID, Rep.ADDR),
+        need(e, "atomicExchangeAddrAddr#")));
+  }
+
+  /**
    * StablePtrCell 12 (Goal 0024 full campaign): StablePtr# and
    * Word8-as-StablePtr index/read/write over ByteArray (UNLIFTED lane)
    * and OffAddr (ADDR lane) carriers. StablePtr# rides the ADDR lane
@@ -2911,6 +3116,130 @@ public final class Primops {
       SPECS.put("max" + vector + "#", new Spec(2, 1,
           List.of(vec, vec), List.of(vec),
           need(e, "max" + vector + "#")));
+    }
+  }
+
+  /**
+   * Exact scalar {@link Rep} for a pinned vector element (STRUCT150
+   * lane positions; F32/F64 ride the word lane as bits).
+   */
+  private static Rep vecScalar(String element) {
+    return switch (element) {
+      case "Int8" -> Rep.INT8;
+      case "Int16" -> Rep.INT16;
+      case "Int32" -> Rep.INT32;
+      case "Int64" -> Rep.INT64;
+      case "Word8" -> Rep.WORD8;
+      case "Word16" -> Rep.WORD16;
+      case "Word32" -> Rep.WORD32;
+      case "Word64" -> Rep.WORD64;
+      case "Float" -> Rep.FLOAT;
+      case "Double" -> Rep.DOUBLE;
+      default -> throw new IllegalArgumentException("not a vector element: " + element);
+    };
+  }
+
+  /**
+   * STRUCT150 (Goal 0024 SIMD structure): five pinned templates over
+   * the 30 vector kinds, 150 concrete names. Scalar lanes use the
+   * exact per-element rep; pack/unpack/shuffle carry lane-count
+   * positions (wide unpack to 64 results rides the 64-bank
+   * target profile). Name formulas and shape order mirror {@link
+   * VecStructFamily#emitters()}.
+   */
+  private static void registerVecStructFamily() {
+    Map<String, Emitter> e = new VecStructFamily().emitters();
+    String[][] shapes = {
+        {"Int8", "16"}, {"Int16", "8"}, {"Int32", "4"}, {"Int64", "2"},
+        {"Int8", "32"}, {"Int16", "16"}, {"Int32", "8"}, {"Int64", "4"},
+        {"Int8", "64"}, {"Int16", "32"}, {"Int32", "16"}, {"Int64", "8"},
+        {"Word8", "16"}, {"Word16", "8"}, {"Word32", "4"}, {"Word64", "2"},
+        {"Word8", "32"}, {"Word16", "16"}, {"Word32", "8"}, {"Word64", "4"},
+        {"Word8", "64"}, {"Word16", "32"}, {"Word32", "16"}, {"Word64", "8"},
+        {"Float", "4"}, {"Double", "2"},
+        {"Float", "8"}, {"Double", "4"},
+        {"Float", "16"}, {"Double", "8"},
+    };
+    for (String[] shape : shapes) {
+      String vector = vecName(shape);
+      Rep vec = vecShape(shape);
+      Rep scalar = vecScalar(shape[0]);
+      int lanes = Integer.parseInt(shape[1]);
+      SPECS.put("broadcast" + vector + "#", new Spec(1, 1,
+          List.of(scalar), List.of(vec),
+          need(e, "broadcast" + vector + "#")));
+      List<Rep> packArgs = new ArrayList<>(lanes);
+      for (int i = 0; i < lanes; i++) {
+        packArgs.add(scalar);
+      }
+      SPECS.put("pack" + vector + "#", new Spec(lanes, 1,
+          List.copyOf(packArgs), List.of(vec),
+          need(e, "pack" + vector + "#")));
+      List<Rep> unpackRes = new ArrayList<>(lanes);
+      for (int i = 0; i < lanes; i++) {
+        unpackRes.add(scalar);
+      }
+      SPECS.put("unpack" + vector + "#", new Spec(1, lanes,
+          List.of(vec), List.copyOf(unpackRes),
+          need(e, "unpack" + vector + "#")));
+      SPECS.put("insert" + vector + "#", new Spec(3, 1,
+          List.of(vec, scalar, Rep.INT), List.of(vec),
+          need(e, "insert" + vector + "#")));
+      List<Rep> shuffleArgs = new ArrayList<>(2 + lanes);
+      shuffleArgs.add(vec);
+      shuffleArgs.add(vec);
+      for (int i = 0; i < lanes; i++) {
+        shuffleArgs.add(Rep.INT);
+      }
+      SPECS.put("shuffle" + vector + "#", new Spec(2 + lanes, 1,
+          List.copyOf(shuffleArgs), List.of(vec),
+          need(e, "shuffle" + vector + "#")));
+    }
+  }
+
+  /**
+   * OFFADDR180 (Goal 0024 SIMD memory): six pinned templates over
+   * the 30 vector kinds, 180 concrete names. Pure {@code index}
+   * rows carry no State#/VOID position; {@code read}/{@code write}
+   * rows thread the token exactly like the scalar OffAddr family.
+   * Name formulas and shape order mirror {@link
+   * VecOffAddrFamily#emitters()}.
+   */
+  private static void registerVecOffAddrFamily() {
+    Map<String, Emitter> e = new VecOffAddrFamily().emitters();
+    String[][] shapes = {
+        {"Int8", "16"}, {"Int16", "8"}, {"Int32", "4"}, {"Int64", "2"},
+        {"Int8", "32"}, {"Int16", "16"}, {"Int32", "8"}, {"Int64", "4"},
+        {"Int8", "64"}, {"Int16", "32"}, {"Int32", "16"}, {"Int64", "8"},
+        {"Word8", "16"}, {"Word16", "8"}, {"Word32", "4"}, {"Word64", "2"},
+        {"Word8", "32"}, {"Word16", "16"}, {"Word32", "8"}, {"Word64", "4"},
+        {"Word8", "64"}, {"Word16", "32"}, {"Word32", "16"}, {"Word64", "8"},
+        {"Float", "4"}, {"Double", "2"},
+        {"Float", "8"}, {"Double", "4"},
+        {"Float", "16"}, {"Double", "8"},
+    };
+    for (String[] shape : shapes) {
+      String vector = vecName(shape);
+      Rep vec = vecShape(shape);
+      SPECS.put("index" + vector + "OffAddr#", new Spec(2, 1,
+          List.of(Rep.ADDR, Rep.INT), List.of(vec),
+          need(e, "index" + vector + "OffAddr#")));
+      SPECS.put("read" + vector + "OffAddr#", new Spec(3, 2,
+          List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, vec),
+          need(e, "read" + vector + "OffAddr#")));
+      SPECS.put("write" + vector + "OffAddr#", new Spec(4, 1,
+          List.of(Rep.ADDR, Rep.INT, vec, Rep.VOID), List.of(Rep.VOID),
+          need(e, "write" + vector + "OffAddr#")));
+      String as = shape[0] + "OffAddrAs" + vector;
+      SPECS.put("index" + as + "#", new Spec(2, 1,
+          List.of(Rep.ADDR, Rep.INT), List.of(vec),
+          need(e, "index" + as + "#")));
+      SPECS.put("read" + as + "#", new Spec(3, 2,
+          List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.VOID, vec),
+          need(e, "read" + as + "#")));
+      SPECS.put("write" + as + "#", new Spec(4, 1,
+          List.of(Rep.ADDR, Rep.INT, vec, Rep.VOID), List.of(Rep.VOID),
+          need(e, "write" + as + "#")));
     }
   }
 }
