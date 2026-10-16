@@ -1,0 +1,3494 @@
+{
+ "schema_version": 1,
+ "pinned_ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+ "templates": [
+  "VecIndexOffAddrOp",
+  "VecReadOffAddrOp",
+  "VecWriteOffAddrOp",
+  "VecIndexScalarOffAddrOp",
+  "VecReadScalarOffAddrOp",
+  "VecWriteScalarOffAddrOp"
+ ],
+ "operations": [
+  {
+   "name": "indexInt8X16OffAddr#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "readInt8X16OffAddr#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "writeInt8X16OffAddr#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt8OffAddrAsInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "readInt8OffAddrAsInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "writeInt8OffAddrAsInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16X8OffAddr#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "readInt16X8OffAddr#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "writeInt16X8OffAddr#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16OffAddrAsInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "readInt16OffAddrAsInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "writeInt16OffAddrAsInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32X4OffAddr#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "readInt32X4OffAddr#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "writeInt32X4OffAddr#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32OffAddrAsInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "readInt32OffAddrAsInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "writeInt32OffAddrAsInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64X2OffAddr#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "readInt64X2OffAddr#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "writeInt64X2OffAddr#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64OffAddrAsInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "readInt64OffAddrAsInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "writeInt64OffAddrAsInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt8X32OffAddr#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "readInt8X32OffAddr#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "writeInt8X32OffAddr#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt8OffAddrAsInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "readInt8OffAddrAsInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "writeInt8OffAddrAsInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16X16OffAddr#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "readInt16X16OffAddr#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "writeInt16X16OffAddr#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16OffAddrAsInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "readInt16OffAddrAsInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "writeInt16OffAddrAsInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32X8OffAddr#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "readInt32X8OffAddr#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "writeInt32X8OffAddr#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32OffAddrAsInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "readInt32OffAddrAsInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "writeInt32OffAddrAsInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64X4OffAddr#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "readInt64X4OffAddr#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "writeInt64X4OffAddr#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64OffAddrAsInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "readInt64OffAddrAsInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "writeInt64OffAddrAsInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt8X64OffAddr#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "readInt8X64OffAddr#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "writeInt8X64OffAddr#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X64#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt8OffAddrAsInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "readInt8OffAddrAsInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "writeInt8OffAddrAsInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int8X64#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16X32OffAddr#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "readInt16X32OffAddr#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "writeInt16X32OffAddr#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt16OffAddrAsInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "readInt16OffAddrAsInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "writeInt16OffAddrAsInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int16X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32X16OffAddr#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "readInt32X16OffAddr#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "writeInt32X16OffAddr#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt32OffAddrAsInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "readInt32OffAddrAsInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "writeInt32OffAddrAsInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int32X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64X8OffAddr#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "readInt64X8OffAddr#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "writeInt64X8OffAddr#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexInt64OffAddrAsInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "readInt64OffAddrAsInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "writeInt64OffAddrAsInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Int64X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8X16OffAddr#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "readWord8X16OffAddr#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "writeWord8X16OffAddr#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8OffAddrAsWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "readWord8OffAddrAsWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "writeWord8OffAddrAsWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16X8OffAddr#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "readWord16X8OffAddr#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "writeWord16X8OffAddr#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16OffAddrAsWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "readWord16OffAddrAsWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "writeWord16OffAddrAsWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32X4OffAddr#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "readWord32X4OffAddr#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "writeWord32X4OffAddr#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32OffAddrAsWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "readWord32OffAddrAsWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "writeWord32OffAddrAsWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64X2OffAddr#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "readWord64X2OffAddr#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "writeWord64X2OffAddr#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64OffAddrAsWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "readWord64OffAddrAsWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "writeWord64OffAddrAsWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8X32OffAddr#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "readWord8X32OffAddr#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "writeWord8X32OffAddr#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8OffAddrAsWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "readWord8OffAddrAsWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "writeWord8OffAddrAsWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16X16OffAddr#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "readWord16X16OffAddr#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "writeWord16X16OffAddr#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16OffAddrAsWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "readWord16OffAddrAsWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "writeWord16OffAddrAsWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32X8OffAddr#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "readWord32X8OffAddr#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "writeWord32X8OffAddr#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32OffAddrAsWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "readWord32OffAddrAsWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "writeWord32OffAddrAsWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64X4OffAddr#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "readWord64X4OffAddr#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "writeWord64X4OffAddr#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64OffAddrAsWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "readWord64OffAddrAsWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "writeWord64OffAddrAsWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8X64OffAddr#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "readWord8X64OffAddr#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "writeWord8X64OffAddr#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X64#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord8OffAddrAsWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "readWord8OffAddrAsWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "writeWord8OffAddrAsWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word8X64#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16X32OffAddr#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "readWord16X32OffAddr#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "writeWord16X32OffAddr#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord16OffAddrAsWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "readWord16OffAddrAsWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "writeWord16OffAddrAsWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word16X32#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32X16OffAddr#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "readWord32X16OffAddr#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "writeWord32X16OffAddr#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord32OffAddrAsWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "readWord32OffAddrAsWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "writeWord32OffAddrAsWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word32X16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64X8OffAddr#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "readWord64X8OffAddr#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "writeWord64X8OffAddr#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexWord64OffAddrAsWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "readWord64OffAddrAsWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "writeWord64OffAddrAsWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "Word64X8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatX4OffAddr#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "readFloatX4OffAddr#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "writeFloatX4OffAddr#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatOffAddrAsFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "readFloatOffAddrAsFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "writeFloatOffAddrAsFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleX2OffAddr#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "readDoubleX2OffAddr#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "writeDoubleX2OffAddr#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleOffAddrAsDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "readDoubleOffAddrAsDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "writeDoubleOffAddrAsDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX2#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatX8OffAddr#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "readFloatX8OffAddr#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "writeFloatX8OffAddr#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatOffAddrAsFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "readFloatOffAddrAsFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "writeFloatOffAddrAsFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleX4OffAddr#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "readDoubleX4OffAddr#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "writeDoubleX4OffAddr#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleOffAddrAsDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "readDoubleOffAddrAsDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "writeDoubleOffAddrAsDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX4#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatX16OffAddr#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "readFloatX16OffAddr#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "writeFloatX16OffAddr#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexFloatOffAddrAsFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "readFloatOffAddrAsFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "writeFloatOffAddrAsFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "FloatX16#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleX8OffAddr#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "index",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "readDoubleX8OffAddr#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "read",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "writeDoubleX8OffAddr#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "write",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  },
+  {
+   "name": "indexDoubleOffAddrAsDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "indexAs",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "readDoubleOffAddrAsDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "readAs",
+   "arity": 3,
+   "results": 2,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s",
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "writeDoubleOffAddrAsDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "writeAs",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Addr#",
+    "Int#",
+    "DoubleX8#",
+    "State# s"
+   ],
+   "result_reps": [
+    "State# s"
+   ]
+  }
+ ]
+}

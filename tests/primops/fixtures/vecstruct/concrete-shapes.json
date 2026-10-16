@@ -1,0 +1,3979 @@
+{
+ "schema_version": 1,
+ "pinned_ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+ "templates": [
+  "VecBroadcastOp",
+  "VecPackOp",
+  "VecUnpackOp",
+  "VecInsertOp",
+  "VecShuffleOp"
+ ],
+ "operations": [
+  {
+   "name": "broadcastInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "packInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "unpackInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Int8X16#"
+   ],
+   "result_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ]
+  },
+  {
+   "name": "insertInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int8X16#",
+    "Int8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "shuffleInt8X16#",
+   "element": "Int8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:int8",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Int8X16#",
+    "Int8X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X16#"
+   ]
+  },
+  {
+   "name": "broadcastInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "packInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "unpackInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Int16X8#"
+   ],
+   "result_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ]
+  },
+  {
+   "name": "insertInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int16X8#",
+    "Int16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "shuffleInt16X8#",
+   "element": "Int16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:int16",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Int16X8#",
+    "Int16X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X8#"
+   ]
+  },
+  {
+   "name": "broadcastInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "packInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "unpackInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "Int32X4#"
+   ],
+   "result_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ]
+  },
+  {
+   "name": "insertInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int32X4#",
+    "Int32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "shuffleInt32X4#",
+   "element": "Int32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:int32",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "Int32X4#",
+    "Int32X4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X4#"
+   ]
+  },
+  {
+   "name": "broadcastInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "packInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "pack",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Int64#",
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "unpackInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 2,
+   "arg_reps": [
+    "Int64X2#"
+   ],
+   "result_reps": [
+    "Int64#",
+    "Int64#"
+   ]
+  },
+  {
+   "name": "insertInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int64X2#",
+    "Int64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "shuffleInt64X2#",
+   "element": "Int64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:int64",
+   "helper": "shuffle",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Int64X2#",
+    "Int64X2#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X2#"
+   ]
+  },
+  {
+   "name": "broadcastInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "packInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "pack",
+   "arity": 32,
+   "results": 1,
+   "arg_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "unpackInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 32,
+   "arg_reps": [
+    "Int8X32#"
+   ],
+   "result_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ]
+  },
+  {
+   "name": "insertInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int8X32#",
+    "Int8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "shuffleInt8X32#",
+   "element": "Int8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:int8",
+   "helper": "shuffle",
+   "arity": 34,
+   "results": 1,
+   "arg_reps": [
+    "Int8X32#",
+    "Int8X32#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X32#"
+   ]
+  },
+  {
+   "name": "broadcastInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "packInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "unpackInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Int16X16#"
+   ],
+   "result_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ]
+  },
+  {
+   "name": "insertInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int16X16#",
+    "Int16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "shuffleInt16X16#",
+   "element": "Int16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:int16",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Int16X16#",
+    "Int16X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X16#"
+   ]
+  },
+  {
+   "name": "broadcastInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "packInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "unpackInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Int32X8#"
+   ],
+   "result_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ]
+  },
+  {
+   "name": "insertInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int32X8#",
+    "Int32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "shuffleInt32X8#",
+   "element": "Int32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:int32",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Int32X8#",
+    "Int32X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X8#"
+   ]
+  },
+  {
+   "name": "broadcastInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "packInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "unpackInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "Int64X4#"
+   ],
+   "result_reps": [
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#"
+   ]
+  },
+  {
+   "name": "insertInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int64X4#",
+    "Int64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "shuffleInt64X4#",
+   "element": "Int64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:int64",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "Int64X4#",
+    "Int64X4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X4#"
+   ]
+  },
+  {
+   "name": "broadcastInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "packInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "pack",
+   "arity": 64,
+   "results": 1,
+   "arg_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "unpackInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 64,
+   "arg_reps": [
+    "Int8X64#"
+   ],
+   "result_reps": [
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#",
+    "Int8#"
+   ]
+  },
+  {
+   "name": "insertInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int8X64#",
+    "Int8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "shuffleInt8X64#",
+   "element": "Int8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:int8",
+   "helper": "shuffle",
+   "arity": 66,
+   "results": 1,
+   "arg_reps": [
+    "Int8X64#",
+    "Int8X64#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int8X64#"
+   ]
+  },
+  {
+   "name": "broadcastInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "packInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "pack",
+   "arity": 32,
+   "results": 1,
+   "arg_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "unpackInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 32,
+   "arg_reps": [
+    "Int16X32#"
+   ],
+   "result_reps": [
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#",
+    "Int16#"
+   ]
+  },
+  {
+   "name": "insertInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int16X32#",
+    "Int16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "shuffleInt16X32#",
+   "element": "Int16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:int16",
+   "helper": "shuffle",
+   "arity": 34,
+   "results": 1,
+   "arg_reps": [
+    "Int16X32#",
+    "Int16X32#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int16X32#"
+   ]
+  },
+  {
+   "name": "broadcastInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "packInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "unpackInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Int32X16#"
+   ],
+   "result_reps": [
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#",
+    "Int32#"
+   ]
+  },
+  {
+   "name": "insertInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int32X16#",
+    "Int32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "shuffleInt32X16#",
+   "element": "Int32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:int32",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Int32X16#",
+    "Int32X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int32X16#"
+   ]
+  },
+  {
+   "name": "broadcastInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "packInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "unpackInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Int64X8#"
+   ],
+   "result_reps": [
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#",
+    "Int64#"
+   ]
+  },
+  {
+   "name": "insertInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Int64X8#",
+    "Int64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "shuffleInt64X8#",
+   "element": "Int64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:int64",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Int64X8#",
+    "Int64X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Int64X8#"
+   ]
+  },
+  {
+   "name": "broadcastWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "packWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "unpackWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Word8X16#"
+   ],
+   "result_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ]
+  },
+  {
+   "name": "insertWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word8X16#",
+    "Word8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "shuffleWord8X16#",
+   "element": "Word8",
+   "lanes": 16,
+   "element_bits": 8,
+   "vector_bytes": 16,
+   "rep": "vec:16:word8",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Word8X16#",
+    "Word8X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X16#"
+   ]
+  },
+  {
+   "name": "broadcastWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "packWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "unpackWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Word16X8#"
+   ],
+   "result_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ]
+  },
+  {
+   "name": "insertWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word16X8#",
+    "Word16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "shuffleWord16X8#",
+   "element": "Word16",
+   "lanes": 8,
+   "element_bits": 16,
+   "vector_bytes": 16,
+   "rep": "vec:8:word16",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Word16X8#",
+    "Word16X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X8#"
+   ]
+  },
+  {
+   "name": "broadcastWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "packWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "unpackWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "Word32X4#"
+   ],
+   "result_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ]
+  },
+  {
+   "name": "insertWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word32X4#",
+    "Word32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "shuffleWord32X4#",
+   "element": "Word32",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:word32",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "Word32X4#",
+    "Word32X4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X4#"
+   ]
+  },
+  {
+   "name": "broadcastWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "packWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "pack",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Word64#",
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "unpackWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 2,
+   "arg_reps": [
+    "Word64X2#"
+   ],
+   "result_reps": [
+    "Word64#",
+    "Word64#"
+   ]
+  },
+  {
+   "name": "insertWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word64X2#",
+    "Word64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "shuffleWord64X2#",
+   "element": "Word64",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:word64",
+   "helper": "shuffle",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Word64X2#",
+    "Word64X2#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X2#"
+   ]
+  },
+  {
+   "name": "broadcastWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "packWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "pack",
+   "arity": 32,
+   "results": 1,
+   "arg_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "unpackWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 32,
+   "arg_reps": [
+    "Word8X32#"
+   ],
+   "result_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ]
+  },
+  {
+   "name": "insertWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word8X32#",
+    "Word8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "shuffleWord8X32#",
+   "element": "Word8",
+   "lanes": 32,
+   "element_bits": 8,
+   "vector_bytes": 32,
+   "rep": "vec:32:word8",
+   "helper": "shuffle",
+   "arity": 34,
+   "results": 1,
+   "arg_reps": [
+    "Word8X32#",
+    "Word8X32#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X32#"
+   ]
+  },
+  {
+   "name": "broadcastWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "packWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "unpackWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Word16X16#"
+   ],
+   "result_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ]
+  },
+  {
+   "name": "insertWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word16X16#",
+    "Word16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "shuffleWord16X16#",
+   "element": "Word16",
+   "lanes": 16,
+   "element_bits": 16,
+   "vector_bytes": 32,
+   "rep": "vec:16:word16",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Word16X16#",
+    "Word16X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X16#"
+   ]
+  },
+  {
+   "name": "broadcastWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "packWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "unpackWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Word32X8#"
+   ],
+   "result_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ]
+  },
+  {
+   "name": "insertWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word32X8#",
+    "Word32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "shuffleWord32X8#",
+   "element": "Word32",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:word32",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Word32X8#",
+    "Word32X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X8#"
+   ]
+  },
+  {
+   "name": "broadcastWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "packWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "unpackWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "Word64X4#"
+   ],
+   "result_reps": [
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#"
+   ]
+  },
+  {
+   "name": "insertWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word64X4#",
+    "Word64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "shuffleWord64X4#",
+   "element": "Word64",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:word64",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "Word64X4#",
+    "Word64X4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X4#"
+   ]
+  },
+  {
+   "name": "broadcastWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "packWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "pack",
+   "arity": 64,
+   "results": 1,
+   "arg_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "unpackWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 64,
+   "arg_reps": [
+    "Word8X64#"
+   ],
+   "result_reps": [
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#",
+    "Word8#"
+   ]
+  },
+  {
+   "name": "insertWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word8X64#",
+    "Word8#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "shuffleWord8X64#",
+   "element": "Word8",
+   "lanes": 64,
+   "element_bits": 8,
+   "vector_bytes": 64,
+   "rep": "vec:64:word8",
+   "helper": "shuffle",
+   "arity": 66,
+   "results": 1,
+   "arg_reps": [
+    "Word8X64#",
+    "Word8X64#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word8X64#"
+   ]
+  },
+  {
+   "name": "broadcastWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "packWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "pack",
+   "arity": 32,
+   "results": 1,
+   "arg_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "unpackWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 32,
+   "arg_reps": [
+    "Word16X32#"
+   ],
+   "result_reps": [
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#",
+    "Word16#"
+   ]
+  },
+  {
+   "name": "insertWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word16X32#",
+    "Word16#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "shuffleWord16X32#",
+   "element": "Word16",
+   "lanes": 32,
+   "element_bits": 16,
+   "vector_bytes": 64,
+   "rep": "vec:32:word16",
+   "helper": "shuffle",
+   "arity": 34,
+   "results": 1,
+   "arg_reps": [
+    "Word16X32#",
+    "Word16X32#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word16X32#"
+   ]
+  },
+  {
+   "name": "broadcastWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "packWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "unpackWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "Word32X16#"
+   ],
+   "result_reps": [
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#",
+    "Word32#"
+   ]
+  },
+  {
+   "name": "insertWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word32X16#",
+    "Word32#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "shuffleWord32X16#",
+   "element": "Word32",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:word32",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "Word32X16#",
+    "Word32X16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word32X16#"
+   ]
+  },
+  {
+   "name": "broadcastWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "packWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "unpackWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "Word64X8#"
+   ],
+   "result_reps": [
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#",
+    "Word64#"
+   ]
+  },
+  {
+   "name": "insertWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "Word64X8#",
+    "Word64#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "shuffleWord64X8#",
+   "element": "Word64",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:word64",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "Word64X8#",
+    "Word64X8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "Word64X8#"
+   ]
+  },
+  {
+   "name": "broadcastFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "packFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "unpackFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "FloatX4#"
+   ],
+   "result_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ]
+  },
+  {
+   "name": "insertFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "FloatX4#",
+    "Float#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "shuffleFloatX4#",
+   "element": "Float",
+   "lanes": 4,
+   "element_bits": 32,
+   "vector_bytes": 16,
+   "rep": "vec:4:float",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "FloatX4#",
+    "FloatX4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX4#"
+   ]
+  },
+  {
+   "name": "broadcastDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "packDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "pack",
+   "arity": 2,
+   "results": 1,
+   "arg_reps": [
+    "Double#",
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "unpackDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 2,
+   "arg_reps": [
+    "DoubleX2#"
+   ],
+   "result_reps": [
+    "Double#",
+    "Double#"
+   ]
+  },
+  {
+   "name": "insertDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX2#",
+    "Double#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "shuffleDoubleX2#",
+   "element": "Double",
+   "lanes": 2,
+   "element_bits": 64,
+   "vector_bytes": 16,
+   "rep": "vec:2:double",
+   "helper": "shuffle",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX2#",
+    "DoubleX2#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX2#"
+   ]
+  },
+  {
+   "name": "broadcastFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "packFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "unpackFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "FloatX8#"
+   ],
+   "result_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ]
+  },
+  {
+   "name": "insertFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "FloatX8#",
+    "Float#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "shuffleFloatX8#",
+   "element": "Float",
+   "lanes": 8,
+   "element_bits": 32,
+   "vector_bytes": 32,
+   "rep": "vec:8:float",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "FloatX8#",
+    "FloatX8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX8#"
+   ]
+  },
+  {
+   "name": "broadcastDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "packDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "pack",
+   "arity": 4,
+   "results": 1,
+   "arg_reps": [
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "unpackDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 4,
+   "arg_reps": [
+    "DoubleX4#"
+   ],
+   "result_reps": [
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#"
+   ]
+  },
+  {
+   "name": "insertDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX4#",
+    "Double#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "shuffleDoubleX4#",
+   "element": "Double",
+   "lanes": 4,
+   "element_bits": 64,
+   "vector_bytes": 32,
+   "rep": "vec:4:double",
+   "helper": "shuffle",
+   "arity": 6,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX4#",
+    "DoubleX4#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX4#"
+   ]
+  },
+  {
+   "name": "broadcastFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "packFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "pack",
+   "arity": 16,
+   "results": 1,
+   "arg_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "unpackFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 16,
+   "arg_reps": [
+    "FloatX16#"
+   ],
+   "result_reps": [
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#",
+    "Float#"
+   ]
+  },
+  {
+   "name": "insertFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "FloatX16#",
+    "Float#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "shuffleFloatX16#",
+   "element": "Float",
+   "lanes": 16,
+   "element_bits": 32,
+   "vector_bytes": 64,
+   "rep": "vec:16:float",
+   "helper": "shuffle",
+   "arity": 18,
+   "results": 1,
+   "arg_reps": [
+    "FloatX16#",
+    "FloatX16#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "FloatX16#"
+   ]
+  },
+  {
+   "name": "broadcastDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "broadcast",
+   "arity": 1,
+   "results": 1,
+   "arg_reps": [
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "packDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "pack",
+   "arity": 8,
+   "results": 1,
+   "arg_reps": [
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "unpackDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "unpack",
+   "arity": 1,
+   "results": 8,
+   "arg_reps": [
+    "DoubleX8#"
+   ],
+   "result_reps": [
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#",
+    "Double#"
+   ]
+  },
+  {
+   "name": "insertDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "insert",
+   "arity": 3,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX8#",
+    "Double#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  },
+  {
+   "name": "shuffleDoubleX8#",
+   "element": "Double",
+   "lanes": 8,
+   "element_bits": 64,
+   "vector_bytes": 64,
+   "rep": "vec:8:double",
+   "helper": "shuffle",
+   "arity": 10,
+   "results": 1,
+   "arg_reps": [
+    "DoubleX8#",
+    "DoubleX8#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#",
+    "Int#"
+   ],
+   "result_reps": [
+    "DoubleX8#"
+   ]
+  }
+ ]
+}
