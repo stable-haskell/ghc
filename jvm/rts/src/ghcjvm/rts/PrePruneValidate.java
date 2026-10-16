@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -24,14 +25,24 @@ import java.util.jar.JarFile;
  * pruning logic (the transform belongs to the pruning helper; this
  * entry only attests the original).
  *
- * <p>Usage: {@code PrePruneValidate --jar FILE}. Exits 0 printing
- * {@code VALIDATED <abspath> SHA256 <hex>} (the sha binds the exact
- * validated bytes for the pruning step); {@link Abi#EXIT_LINK} on
- * link/entry refusal, {@link Abi#EXIT_LOAD} on load failure, 2 on
- * usage errors. Loud reason on stderr in every failure.
+ * <p>TOCTOU: the jar is read ONCE into a private in-memory snapshot;
+ * validation and the attested sha both derive from those same bytes
+ * (validated through a private 0600 temp file that is deleted
+ * afterwards). The attestation can never bind bytes different from
+ * those validated, no matter how the source file changes mid-run.
+ *
+ * <p>Usage: {@code PrePruneValidate --jar FILE}. Exits 0 printing one
+ * JSON line {@code {"validated":true,"jar":"<abspath>","sha256":"<hex>"}}
+ * (paths with spaces round-trip; the driver parses JSON, never a
+ * regex); {@link Abi#EXIT_LINK} on link/entry refusal, {@link
+ * Abi#EXIT_LOAD} on load failure, 2 on usage errors. Loud reason on
+ * stderr in every failure.
  */
 public final class PrePruneValidate {
   private PrePruneValidate() {}
+
+  /** Outcome of {@link #validate}: exit code plus attested sha (rc 0 only). */
+  record Validation(int rc, String sha) {}
 
   public static void main(String[] argv) {
     System.exit(run(argv));
@@ -54,15 +65,57 @@ public final class PrePruneValidate {
     if (jar == null) {
       return usage("--jar is required");
     }
+    byte[] snapshot;
+    try {
+      snapshot = Files.readAllBytes(jar);
+    } catch (IOException e) {
+      System.err.println("ghc-jvm: load failed: cannot read " + jar + ": " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    Validation v = validate(snapshot);
+    if (v.rc() != Abi.EXIT_OK) {
+      return v.rc();
+    }
+    System.out.println(attestJson(jar.toAbsolutePath().toString(), v.sha()));
+    return Abi.EXIT_OK;
+  }
+
+  /**
+   * Validate exactly {@code jarBytes} (the caller's private snapshot)
+   * and attest their sha. The bytes travel through a private temp file
+   * so the production file-based calls run unmodified; the temp file is
+   * 0600, unique, and deleted afterwards. Package-private for the checks.
+   */
+  static Validation validate(byte[] jarBytes) {
+    Path tmp;
+    try {
+      tmp = Files.createTempFile("ghcjvm-prune-validate-", ".jar");
+      Files.write(tmp, jarBytes);
+    } catch (IOException e) {
+      System.err.println("ghc-jvm: load failed: cannot snapshot: " + e.getMessage());
+      return new Validation(Abi.EXIT_LOAD, null);
+    }
+    try {
+      return validateSnapshotFile(tmp, jarBytes);
+    } finally {
+      try {
+        Files.deleteIfExists(tmp);
+      } catch (IOException e) {
+        System.err.println("ghc-jvm: warning: cannot delete snapshot temp file: " + e.getMessage());
+      }
+    }
+  }
+
+  private static Validation validateSnapshotFile(Path tmp, byte[] jarBytes) {
     // (1) Recorded entry, exactly as JarMain reads it (same resource,
     // same trailing-whitespace tolerance, same strict record check).
     Map<String, Object> rootId;
     String declaringModule;
-    try (JarFile jf = new JarFile(jar.toFile())) {
+    try (JarFile jf = new JarFile(tmp.toFile())) {
       JarEntry entry = jf.getJarEntry(JarMain.ENTRY_RESOURCE);
       if (entry == null) {
         System.err.println("ghc-jvm: link refused: jar has no " + JarMain.ENTRY_RESOURCE);
-        return Abi.EXIT_LINK;
+        return new Validation(Abi.EXIT_LINK, null);
       }
       byte[] raw = jf.getInputStream(entry).readAllBytes();
       int end = raw.length;
@@ -76,52 +129,74 @@ public final class PrePruneValidate {
       String entryRefusal = JarMain.checkEntryRecord(record);
       if (entryRefusal != null) {
         System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
-        return Abi.EXIT_LINK;
+        return new Validation(Abi.EXIT_LINK, null);
       }
       declaringModule = (String) record.get("declaring_module");
       rootId = Json.obj(record.get("entry"), "entry");
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     } catch (Json.Refused e) {
       System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
-      return Abi.EXIT_LINK;
+      return new Validation(Abi.EXIT_LINK, null);
     }
     // (2) Full Linker validation of the ORIGINAL archive, exactly as
     // Main.runPackaged performs it (same map, same constructor, same
     // linkRoot identity/arity/reps, union flush root included).
     try {
-      Map<String, byte[]> files = Main.readJar(jar.toAbsolutePath().toString());
+      Map<String, byte[]> files = Main.readJar(tmp.toAbsolutePath().toString());
       Linker linker = new Linker(files);
       linker.linkRoot(rootId, declaringModule, 1, List.of(), List.of("lifted"));
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
-      return Abi.EXIT_LINK;
+      return new Validation(Abi.EXIT_LINK, null);
     } catch (Loader.Rejected | Json.Refused | IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     } catch (LinkageError e) {
       System.err.println("ghc-jvm: load failed: " + e);
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     } catch (StackOverflowError e) {
       System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     } catch (RuntimeException e) {
       System.err.println("ghc-jvm: load failed: " + e);
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     }
-    // (3) Attest the exact validated bytes for the pruning step.
+    // (3) Attest the sha of the SAME bytes that were validated.
     try {
-      byte[] bytes = Files.readAllBytes(jar);
-      String sha = HexFormat.of().formatHex(
-          MessageDigest.getInstance("SHA-256").digest(bytes));
-      System.out.println(
-          "VALIDATED " + jar.toAbsolutePath() + " SHA256 " + sha);
-      return Abi.EXIT_OK;
-    } catch (IOException | java.security.NoSuchAlgorithmException e) {
+      String sha = HexFormat.of()
+          .formatHex(MessageDigest.getInstance("SHA-256").digest(jarBytes));
+      return new Validation(Abi.EXIT_OK, sha);
+    } catch (NoSuchAlgorithmException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
-      return Abi.EXIT_LOAD;
+      return new Validation(Abi.EXIT_LOAD, null);
     }
+  }
+
+  /**
+   * One-line JSON attestation. Paths round-trip through JSON string
+   * escaping (spaces included); the driver parses JSON, never a regex.
+   * Package-private for the checks.
+   */
+  static String attestJson(String abspath, String sha) {
+    StringBuilder sb = new StringBuilder("{\"validated\":true,\"jar\":\"");
+    for (int i = 0; i < abspath.length(); i++) {
+      char c = abspath.charAt(i);
+      switch (c) {
+        case '"' -> sb.append("\\\"");
+        case '\\' -> sb.append("\\\\");
+        default -> {
+          if (c < 0x20) {
+            sb.append(String.format("\\u%04x", (int) c));
+          } else {
+            sb.append(c);
+          }
+        }
+      }
+    }
+    sb.append("\",\"sha256\":\"").append(sha).append("\"}");
+    return sb.toString();
   }
 
   private static int usage(String message) {

@@ -54,6 +54,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -586,6 +587,19 @@ def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
 
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
+    # Default-off phase timings (stderr only; the stdout contract stays
+    # exactly `Compiling <src>` / `Linking <out>`). Instrumentation lands
+    # BEFORE any performance work; nothing here changes behavior.
+    want_timings = bool(getattr(args, "timings", False))
+    marks: dict[str, float] = {}
+
+    def mark(phase: str) -> None:
+        if want_timings:
+            marks[phase] = time.monotonic()
+
+    def done(phase: str) -> None:
+        if want_timings and phase in marks:
+            print(f"timing: {phase} {time.monotonic() - marks[phase]:.1f}s", file=sys.stderr, flush=True)
     # Atomic publish through a unique owned staging dir on the OUTPUT
     # filesystem (same dir => same filesystem => atomic os.replace). We
     # never delete a predictable OUT.building we do not own; the previous
@@ -602,9 +616,11 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # source's own directory, and a fresh owned -outputdir. The source
         # is never copied-and-flattened; sibling imports resolve in place.
         print(f"Compiling {src.name}", flush=True)
+        mark("frontend")
         fe = executable_step("frontend", [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
                                           "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)], tmp,
                            args.timeout)
+        done("frontend")
         if fe.returncode != 0:
             return 1
         user_docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
@@ -612,22 +628,28 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
         all_docs = [str(p) for p in boot_docs] + user_docs
+        mark("validator")
         v = executable_step("validator", [sys.executable, "-m", "jstg2", *all_docs], tools["validator_home"],
                             args.timeout, validator_env(tools))
+        done("validator")
         if v.returncode != 0:
             return 3
         prog = tmp / "program.jar"
         cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
+        mark("compiler")
         c = executable_step("compiler", [exe, "-Xmx1g", "-cp", cp, "ghcjvm.compiler.Main", "--require-entry", "--jar",
                                          str(prog), *all_docs], tools["validator_home"], args.timeout)
+        done("compiler")
         if c.returncode != 0:
             return 4
         print(f"Linking {out.name}", flush=True)
+        mark("assembly")
         a = executable_step("assembly", [exe, "--enable-native-access=ALL-UNNAMED", "-Xmx1g", "-cp", cp,
                                          "ghcjvm.compiler.AssembleExecutable", "--program", str(prog), "--rts",
                                          str(tools["rts_classes"]), "--dep", str(tools["bcprov_jar"]), "--native",
                                          str(tools["nativedir"]), "--licenses", str(tools["licenses"]), "--out",
                                          str(building)], tools["validator_home"], args.timeout)
+        done("assembly")
         if a.returncode != 0:
             return 5
         # Atomic publish: the previous successful artifact (if any) stays
@@ -640,6 +662,27 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def parse_prune_attestation(output: str) -> str | None:
+    """The attested sha from PrePruneValidate output: the LAST line that
+    parses as `{"validated":true,"jar":<str>,"sha256":<64hex>}` wins.
+    Structured JSON (paths with spaces round-trip); never a regex."""
+    sha = None
+    for line in output.splitlines():
+        line = line.strip()
+        if not line.startswith('{"validated"'):
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(doc, dict) and doc.get("validated") is True
+                and isinstance(doc.get("jar"), str)
+                and isinstance(doc.get("sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", doc["sha256"])):
+            sha = doc["sha256"]
+    return sha
 
 
 def prune_validated_build(tools: dict[str, Path], assembled: Path, out: Path, exe: str,
@@ -659,11 +702,7 @@ def prune_validated_build(tools: dict[str, Path], assembled: Path, out: Path, ex
                         tools["validator_home"], timeout)
     if v.returncode != 0:
         return 5
-    sha = None
-    for line in ((v.stdout or "") + "\n" + (v.stderr or "")).splitlines():
-        m = re.fullmatch(r'VALIDATED (\S+) SHA256 ([0-9a-f]{64})', line.strip())
-        if m:
-            sha = m.group(2)
+    sha = parse_prune_attestation((v.stdout or "") + "\n" + (v.stderr or ""))
     if sha is None:
         print(f"{DEMO_PROG}: prune validation attestation unparseable", file=sys.stderr)
         return 5
@@ -697,6 +736,9 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     parser.add_argument("--prune-metadata", action="store_true",
                         help="opt-in: prune unreachable executable metadata after full validation "
                         "(default: full exports)")
+    parser.add_argument("--timings", action="store_true",
+                        help="print per-phase wall times to stderr (default off; "
+                        "instrumentation only, no behavior change)")
     parser.add_argument("--version", action="store_true")
     a = parser.parse_args(rest)
     if a.version:
