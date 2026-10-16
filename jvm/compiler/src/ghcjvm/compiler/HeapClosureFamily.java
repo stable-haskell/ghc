@@ -25,8 +25,9 @@ import java.util.Set;
  * <p>Shape: {@code a -> Int#} (pinned table row: one lev-polymorphic
  * reference operand, one {@code Int#} result, {@code NoEffect}). The primop
  * never enters or forces its argument: ordinary manifest-linked boxed
- * DataCons measure in machine words, every other carrier refuses with {@code
- * FAULT}.
+ * DataCons and dynamic UNEVALUATED non-CAF full-width THUNKs measure in
+ * machine words, every other carrier refuses with {@code FAULT}. The RTS
+ * kind gates refuse precisely; no argument shape is checked here.
  *
  * <p>Codegen-owned handler (never a plain emitter): the RTS entry can refuse
  * with {@link Abi#FAULT}, so the call needs status dispatch. Straight-line

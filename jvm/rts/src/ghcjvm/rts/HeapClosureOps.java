@@ -3,20 +3,32 @@ package ghcjvm.rts;
 
 /**
  * Partial {@code closureSize#}: pinned 64-bit nonprofiling logical native
- * constructor size for ORDINARY manifest-linked boxed DataCons only.
+ * size for ORDINARY manifest-linked boxed DataCons and for dynamic
+ * UNEVALUATED non-CAF full-width THUNKs (THUNK-CLOSURE-SIZE-ADOPTED
+ * narrow extension; not a full-closureSize claim, not Goal 0013).
  *
  * <p>Status entry: {@link #closureSize} returns {@link Abi#RETURN} with the
  * size in machine words in {@code f.w[0]}, or {@link Abi#FAULT} with a
  * {@code REFUSED} diagnostic. It never enters, forces, or parks: every other
  * carrier refuses explicitly without entering.
  *
- * <p>Accepted input is exactly: a {@link Con} whose {@link Info#kind} is
- * {@link Abi#CONSTRUCTOR} and which carries additive manifest semantic tags
- * ({@link Info#hasSemanticFieldReps}). Lane geometry comes from {@link
- * Info#fieldRep} only; closure-vs-payload meaning comes from {@link
+ * <p>Accepted constructor input is exactly: a {@link Con} whose {@link
+ * Info#kind} is {@link Abi#CONSTRUCTOR} and which carries additive manifest
+ * semantic tags ({@link Info#hasSemanticFieldReps}). Lane geometry comes from
+ * {@link Info#fieldRep} only; closure-vs-payload meaning comes from {@link
  * Info#fieldIsClosure} only (closure is exactly {@code lifted}, {@code
  * unlifted}, {@code boxed}; {@code addr} and numerics are payload).
  * Reachability is never consulted and never changes here.
+ *
+ * <p>Accepted THUNK input is exactly: a {@link Thunk} passing the shared
+ * count gate ({@code StackDecodeItbl.validateThunk} with {@code
+ * "closureSize#"}), used ONCE per measurement with NO attach, IPE,
+ * ordinal, or cache allocation. Size is {@code 2 + ptrs + nonptrs}
+ * machine words (two header words plus the captured environment, NOT a
+ * max-payload rule; minimum total 2, zero-payload 2). CAF, BLACKHOLE,
+ * INDIRECTION, drifted, unproven-width, non-pointer-slot, and untrusted
+ * thunks refuse with the gate's named diagnostic; PAPs and all other
+ * carriers refuse as non-constructor non-THUNK values.
  *
  * <p>Pinned layout (64-bit, nonprofiling, logical native constructor):
  * {@code 1 + max(1, packedPayloadWords)}. The header is one standard word.
@@ -48,7 +60,8 @@ public final class HeapClosureOps {
    *
    * @param f the running fiber; non-null
    * @param closure the value to measure; only ordinary manifest-linked
-   *     boxed DataCons admit, everything else refuses
+   *     boxed DataCons and dynamic UNEVALUATED non-CAF full-width THUNKs
+   *     admit, everything else refuses
    * @return {@link Abi#RETURN} with the size in machine words in {@code
    *     f.w[0]} (stale reference registers cleared, the result carries no
    *     refs), or {@link Abi#FAULT} with a {@code REFUSED} diagnostic
@@ -58,9 +71,20 @@ public final class HeapClosureOps {
     if (f == null) {
       throw new NullPointerException("HeapClosureOps.closureSize fiber");
     }
+    if (closure instanceof Thunk t) {
+      final int words;
+      try {
+        words = ThunkClosureSizeOps.thunkSizeWords(t);
+      } catch (IllegalStateException refused) {
+        return f.fault(refused.getMessage());
+      }
+      f.w[0] = words;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
     if (!(closure instanceof Con con)) {
-      return f.fault("REFUSED: closureSize# on a non-constructor value"
-          + " (partial: ordinary manifest-linked boxed DataCons only)");
+      return f.fault("REFUSED: closureSize# on a non-constructor non-THUNK value"
+          + " (partial: ordinary manifest-linked boxed DataCons and dynamic THUNKs only)");
     }
     final int words;
     try {
