@@ -632,11 +632,56 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             return 5
         # Atomic publish: the previous successful artifact (if any) stays
         # untouched until this rename; a failure above leaves no OUT.
+        if getattr(args, "prune_metadata", False):
+            return prune_validated_build(tools=tools, assembled=building, out=out, exe=exe,
+                                         timeout=args.timeout)
         os.replace(building, out)
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def prune_validated_build(tools: dict[str, Path], assembled: Path, out: Path, exe: str,
+                          timeout: float) -> int:
+    """Opt-in metadata pruning after production validation (Luna helper).
+
+    Order is load-bearing: (1) PrePruneValidate runs the FULL production
+    validation (entry record, Linker, linkRoot) on the ORIGINAL assembled
+    bytes and attests their sha; (2) the pruning helper filters to a
+    staged file bound to that exact sha (it refuses any post-validation
+    change itself); (3) atomic publish. Default builds never call this:
+    full exports are the default, pruning is strictly opt-in.
+    """
+    cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
+    v = executable_step("prune-validate",
+                        [exe, "-Xmx1g", "-cp", cp, "ghcjvm.rts.PrePruneValidate", "--jar", str(assembled)],
+                        tools["validator_home"], timeout)
+    if v.returncode != 0:
+        return 5
+    sha = None
+    for line in ((v.stdout or "") + "\n" + (v.stderr or "")).splitlines():
+        m = re.fullmatch(r'VALIDATED (\S+) SHA256 ([0-9a-f]{64})', line.strip())
+        if m:
+            sha = m.group(2)
+    if sha is None:
+        print(f"{DEMO_PROG}: prune validation attestation unparseable", file=sys.stderr)
+        return 5
+    helper = Path(__file__).resolve().parent / "prune_executable_metadata.py"
+    if not helper.is_file():
+        print(f"{DEMO_PROG}: pruning helper missing: {helper}", file=sys.stderr)
+        return 2
+    prune_stage = Path(tempfile.mkdtemp(prefix=out.name + ".prune-", dir=out.parent))
+    try:
+        staged = prune_stage / "out.jar"
+        p = executable_step("prune", [sys.executable, str(helper), "--program", str(assembled), "--out",
+                                      str(staged), "--validated-sha256", sha], tools["validator_home"], timeout)
+        if p.returncode != 0:
+            return 5
+        os.replace(staged, out)
+        return 0
+    finally:
+        shutil.rmtree(prune_stage, ignore_errors=True)
 
 
 def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
@@ -649,6 +694,9 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     parser.add_argument("--home", default=None, help="install prefix (default: GHC_JVM_HOME or prefix above install)")
+    parser.add_argument("--prune-metadata", action="store_true",
+                        help="opt-in: prune unreachable executable metadata after full validation "
+                        "(default: full exports)")
     parser.add_argument("--version", action="store_true")
     a = parser.parse_args(rest)
     if a.version:
