@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /** Focused checks for pre-exec checkpointing and bounded per-image timings. */
@@ -152,6 +154,32 @@ public final class StartupTimingsCheck {
         "exec argv dropped selected temporary directory");
     require(argv.stream().noneMatch(value -> value.contains("secret") || value.contains("javaagent")),
         "exec argv forwarded unapproved VM configuration");
+
+    List<String> untraced = Reexec.execArgv("<java>", Path.of("/tmp/app.jar"), List.of("x"),
+        List.of("-Xmx512m", "-XX:ActiveProcessorCount=4"), null,
+        "/tmp/owned no-trace tmp", "/tmp/owned no-trace home");
+    require(untraced.contains("-Djava.io.tmpdir=/tmp/owned no-trace tmp"),
+        "untraced exec argv dropped selected temporary directory");
+    require(untraced.contains("-Duser.home=/tmp/owned no-trace home"),
+        "untraced exec argv dropped selected home directory");
+    require(untraced.stream().noneMatch(value -> value.startsWith("-Dghcjvm.startup.trace=")),
+        "untraced exec argv enabled startup trace");
+    requireSelectedPathMatchesInputArgument("java.io.tmpdir");
+    requireSelectedPathMatchesInputArgument("user.home");
+    require(Reexec.selectedPathProperty("ghcjvm.unapproved") == null,
+        "selected path helper accepted an unapproved property");
+  }
+
+  private static void requireSelectedPathMatchesInputArgument(String name) {
+    String prefix = "-D" + name + "=";
+    String expected = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+        .filter(argument -> argument.startsWith(prefix))
+        .map(argument -> argument.substring(prefix.length()))
+        .filter(value -> !value.isBlank())
+        .reduce((first, last) -> last)
+        .orElse(null);
+    require(Objects.equals(expected, Reexec.selectedPathProperty(name)),
+        "selected path property did not match explicit VM input: " + name);
   }
 
   private static String field(String json, String name) {
