@@ -58,20 +58,21 @@ sentinel :: [Word]
 sentinel = replicate 72 0x5A
 
 main :: IO ()
-main = case mkProbe 41# of p@(Probe _) -> do
-  (f1, img1) <- rawEntry p
-  (f2, img2) <- rawEntry p
-  g <- provHit p
-  if f1 /= 0 && f1 /= 1
-    then error "wherefrom:flag-domain"
-    else if f1 /= f2
-      then error "wherefrom:flag-unstable"
-      else if img1 /= img2
-        then error "wherefrom:image-unstable"
-        else if (f1 == 1) /= g
-          then error "wherefrom:raw-wrapper-disagree"
-          else if f1 == 0 && img1 /= sentinel
-            then error "wherefrom:miss-clobbered"
-            else if f1 == 1 && img1 == sentinel
-              then error "wherefrom:hit-empty"
-              else putStrLn "wherefrom:ok"
+main = case mkProbe 41# of
+  p@(Probe _) -> do
+    (f1, img1) <- rawEntry p
+    (f2, img2) <- rawEntry p
+    g <- provHit p
+    if f1 /= 0 && f1 /= 1
+      then error "wherefrom:flag-domain"
+      else if f1 /= f2
+        then error "wherefrom:flag-unstable"
+        else if img1 /= img2
+          then error "wherefrom:image-unstable"
+          else if (f1 == 1) /= g
+            then error "wherefrom:raw-wrapper-disagree"
+            else if f1 == 0 && img1 /= sentinel
+              then error "wherefrom:miss-clobbered"
+              else if f1 == 1 && img1 == sentinel
+                then error "wherefrom:hit-empty"
+                else putStrLn "wherefrom:ok"
