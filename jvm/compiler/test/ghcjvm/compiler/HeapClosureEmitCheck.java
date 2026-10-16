@@ -2,9 +2,12 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
@@ -23,7 +26,10 @@ import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.reflect.InvocationTargetException;
@@ -34,8 +40,10 @@ import java.util.Set;
 
 /**
  * The {@code heapclosure} family check: frozen {@code closureSize#} handler
- * shape, the guard battery, emitted-classfile call-shape pins, and live
- * tail/non-tail/fault execution through the dispatcher.
+ * shape, the guard battery, emitted-classfile call-shape pins, live
+ * tail/non-tail/fault execution through the dispatcher, and the
+ * constructor-allocation charge pins for both {@code allocate} branches
+ * (fixed-shape and N) plus charge absence outside {@code allocate}.
  *
  * <p>Modes: default (no arguments) pins the production {@link
  * HeapClosureFamily} handler through test-local shapes plus real emission
@@ -202,7 +210,7 @@ public final class HeapClosureEmitCheck {
     cb.ireturn();
   }
 
-  private record Generated(Code code) {}
+  private record Generated(Code code, byte[] bytes) {}
 
   private static Generated emit(boolean tail) throws Exception {
     String module = tail ? "HeapClosureTail" : "HeapClosureNonTail";
@@ -257,7 +265,7 @@ public final class HeapClosureEmitCheck {
         && calls.getFirst().method().type().stringValue()
             .equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"));
     return new Generated((Code) generated.getConstructor(Info[].class, Object[].class, Info[].class)
-        .newInstance(new Info[0], new Object[0], new Info[0]));
+        .newInstance(new Info[0], new Object[0], new Info[0]), bytes);
   }
 
   private static final class ProbeLoader extends ClassLoader {
@@ -293,6 +301,162 @@ public final class HeapClosureEmitCheck {
         && f.faultMessage().contains("REFUSED"));
   }
 
+  // ---- constructor-allocation charge legs (allocate N + fixed-shape) ----
+
+  private static Ident conIdent(String key) {
+    return new Ident(key, "constructor", "charge-test", "ChargeProbe", "data", key, null, 0);
+  }
+
+  private static LitArg intLit(long value) {
+    return new LitArg(new Lit("number", "int", Long.toString(value), null, null, null, null, null));
+  }
+
+  private static List<Instruction> methodInstructions(byte[] bytes, String method) {
+    return ClassFile.of().parse(bytes).methods().stream()
+        .filter(mm -> mm.methodName().stringValue().equals(method))
+        .flatMap(mm -> mm.code().stream())
+        .flatMap(c -> c.elementStream())
+        .filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast)
+        .toList();
+  }
+
+  private static List<Instruction> allInstructions(byte[] bytes) {
+    return ClassFile.of().parse(bytes).methods().stream()
+        .flatMap(mm -> mm.code().stream())
+        .flatMap(c -> c.elementStream())
+        .filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast)
+        .toList();
+  }
+
+  private static boolean isALoad(Instruction in, int slot) {
+    return in instanceof LoadInstruction load
+        && load.opcode().name().startsWith("ALOAD")
+        && load.slot() == slot;
+  }
+
+  private static boolean isIntConst(Instruction in, int value) {
+    return in instanceof ConstantInstruction c && c.constantValue().equals(value);
+  }
+
+  private static boolean isLongConst(Instruction in, long value) {
+    return in instanceof ConstantInstruction c && c.constantValue().equals(value);
+  }
+
+  private static boolean isConsField(Instruction in) {
+    return in instanceof FieldInstruction f
+        && f.opcode() == Opcode.GETFIELD
+        && f.name().stringValue().equals("cons")
+        && f.type().stringValue().equals("[Lghcjvm/rts/Info;");
+  }
+
+  private static boolean isInvoke(
+      Instruction in, Opcode opcode, String owner, String name, String type) {
+    return in instanceof InvokeInstruction call
+        && call.opcode() == opcode
+        && call.method().owner().asInternalName().equals(owner)
+        && call.method().name().stringValue().equals(name)
+        && call.method().type().stringValue().equals(type);
+  }
+
+  private static boolean isCharge(Instruction in) {
+    return isInvoke(in, Opcode.INVOKESTATIC, "ghcjvm/rts/AllocationCharge", "chargeAfterSuccess",
+        "(Lghcjvm/rts/Fiber;J)V");
+  }
+
+  private static byte[] emitAllocateProbe(Ident conId, List<Rep> fieldReps, String shape, String module)
+      throws Exception {
+    Ident tycon = conIdent("charge-test.Ty");
+    Constructor con = new Constructor(conId, tycon, 1, fieldReps.size(), fieldReps, null);
+    Doc doc = new Doc("charge-test", module, List.of(), List.of(), Map.of(conId.key(), con),
+        Map.of(), Map.of(), new Interface("0", Map.of()));
+    Codegen cg = new Codegen(new Admission(Map.of(doc.module(), doc)), doc, Map.of());
+    Codegen.BlockSpec entry = block(cg, Abi.FUNCTION, "local " + module);
+    entry.wordArgs = 0;
+    entry.refArgs = 1;
+    entry.formalArity = 1;
+    entry.body = cb -> {
+      loadRef(cb, 0, 4);
+      try {
+        Codegen.Method m = method(cg, cb, true);
+        List<Arg> args = fieldReps.stream()
+            .map(r -> r.isRef() ? (Arg) new VarArg(CLOSURE) : intLit(7))
+            .toList();
+        Method allocate = Codegen.class.getDeclaredMethod(
+            "allocate", Ident.class, List.class, Codegen.Method.class);
+        allocate.setAccessible(true);
+        allocate.invoke(cg, conId, args, m);
+      } catch (ReflectiveOperationException failure) {
+        throw new IllegalStateException(failure);
+      }
+      cb.pop();
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    };
+    Method build = Codegen.class.getDeclaredMethod("buildClass", ClassBuilder.class);
+    build.setAccessible(true);
+    byte[] bytes = ClassFile.of()
+        .build(ClassDesc.ofInternalName(Codegen.classNameOf("charge-test", module)), clb -> {
+          try {
+            build.invoke(cg, clb);
+          } catch (IllegalAccessException | InvocationTargetException failed) {
+            throw new IllegalStateException(failed);
+          }
+        });
+    ProbeLoader loader = new ProbeLoader();
+    loader.define(bytes);
+    var errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption
+        .of(ClassHierarchyResolver.ofClassLoading(loader))).verify(bytes);
+    check("charge probe verifies " + shape, errors.isEmpty());
+    return bytes;
+  }
+
+  private static void chargeLeg(String shape, String initOwner, String initType, List<Rep> fieldReps)
+      throws Exception {
+    Ident conId = conIdent("charge-test.Probe" + shape);
+    byte[] bytes = emitAllocateProbe(conId, fieldReps, shape, "Charge" + shape);
+    List<Instruction> body = methodInstructions(bytes, "b0");
+    int site = -1;
+    int sites = 0;
+    for (int i = 0; i < body.size(); i++) {
+      if (isInvoke(body.get(i), Opcode.INVOKESPECIAL, initOwner, "<init>", initType)) {
+        site = i;
+        sites++;
+      }
+    }
+    check("one allocate site " + shape, sites == 1);
+    check("fiber operand first " + shape, isALoad(body.get(site + 1), 1));
+    check("charge reads cons element " + shape, isALoad(body.get(site + 2), 0)
+        && isConsField(body.get(site + 3))
+        && isIntConst(body.get(site + 4), 0)
+        && body.get(site + 5).opcode() == Opcode.AALOAD);
+    check("charge measures words " + shape,
+        isInvoke(body.get(site + 6), Opcode.INVOKESTATIC, "ghcjvm/rts/HeapClosureOps",
+            "constructorSizeWords", "(Lghcjvm/rts/Info;)I"));
+    check("charge scales bytes " + shape,
+        body.get(site + 7).opcode() == Opcode.I2L
+            && isLongConst(body.get(site + 8), 8L)
+            && body.get(site + 9).opcode() == Opcode.LMUL);
+    check("charge debits last " + shape, isCharge(body.get(site + 10))
+        && body.get(site + 11).opcode() == Opcode.POP);
+    check("single charge call " + shape, allInstructions(bytes).stream().filter(
+        HeapClosureEmitCheck::isCharge).count() == 1);
+  }
+
+  private static void chargeAbsenceLeg() throws Exception {
+    // No non-allocate allocation path exists in this check, so absence is
+    // pinned on the already-observed closureSize# emission: its full class
+    // bytes, including the <init> link-time cons/statics wiring, must carry
+    // no constructor charge.
+    Generated generated = emit(true);
+    check("no charge outside allocate",
+        allInstructions(generated.bytes()).stream().noneMatch(HeapClosureEmitCheck::isCharge));
+    List<Instruction> init = methodInstructions(generated.bytes(), "<init>");
+    check("link-time init observed uncharged",
+        !init.isEmpty() && init.stream().noneMatch(HeapClosureEmitCheck::isCharge));
+  }
+
   private static void registeredMode() {
     check("registered supported", Primops.supported(OP));
     Primops.Spec spec = Primops.spec(OP);
@@ -313,6 +477,11 @@ public final class HeapClosureEmitCheck {
     execution(true);
     execution(false);
     faultLeg();
+    chargeLeg("W1R1", "ghcjvm/rts/Con$W1R1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)V",
+        List.of(Rep.INT, Rep.LIFTED));
+    chargeLeg("N", "ghcjvm/rts/Con$ConN", "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",
+        List.of(Rep.INT, Rep.INT, Rep.LIFTED));
+    chargeAbsenceLeg();
     if (args.length == 1) {
       registeredMode();
       return;

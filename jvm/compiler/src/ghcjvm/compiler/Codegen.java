@@ -92,6 +92,10 @@ final class Codegen {
   static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
   static final MethodTypeDesc MT_CONTINUE_FRAME = MethodTypeDesc.of(CD_INFO);
   static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
+  static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
+  static final ClassDesc CD_HEAP_CLOSURE_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
+  static final MethodTypeDesc MT_CONSTRUCTOR_SIZE_WORDS = MethodTypeDesc.of(CD_int, CD_INFO);
+  static final MethodTypeDesc MT_CHARGE_AFTER_SUCCESS = MethodTypeDesc.of(CD_void, CD_FIBER, CD_long);
   static final ClassDesc CD_MASK_FRAME = ClassDesc.of("ghcjvm.rts.MaskFrame");
   static final ClassDesc CD_ATOMICALLY_FRAME = ClassDesc.of("ghcjvm.rts.AtomicallyFrame");
   static final ClassDesc CD_CATCH_RETRY_FRAME = ClassDesc.of("ghcjvm.rts.CatchRetryFrame");
@@ -6445,6 +6449,31 @@ final class Codegen {
     };
   }
 
+  /**
+   * Guest-logical constructor charge for one {@link #allocate} site: measure
+   * {@code 8 * constructorSizeWords(cons[ci])} and debit the running fiber
+   * after the construction above has succeeded. Stack on entry and exit is
+   * {@code [con]} (the fresh value sits undisturbed below the charge
+   * operands), so all {@code allocate} callers are unchanged. Refusal is
+   * unreachable here: {@code cons} entries are Linker-canonical manifest
+   * Infos with semantic tags, and unknown lanes fail closed at link time.
+   * Thunk/Pap/fun-value, static, and synthetic (non-{@code allocate})
+   * allocations are intentionally NOT charged by this helper.
+   */
+  private void emitConstructorCharge(int ci, Method m) {
+    CodeBuilder cb = m.cb;
+    cb.aload(1); // running fiber (ByteArrayFamily charged-emitter precedent)
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+    cb.invokestatic(CD_HEAP_CLOSURE_OPS, "constructorSizeWords", MT_CONSTRUCTOR_SIZE_WORDS);
+    cb.i2l();
+    cb.ldc(8L);
+    cb.lmul();
+    cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+  }
+
   private void allocate(Ident conId, List<Arg> args, Method m) throws Failure {
     Constructor con = doc.constructors().get(conId.key());
     int ci = cons.computeIfAbsent(conId.key(), x -> cons.size());
@@ -6482,6 +6511,7 @@ final class Codegen {
         cb.aastore();
       }
       cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
+      emitConstructorCharge(ci, m);
       return;
     }
     List<ClassDesc> params = new ArrayList<>();
@@ -6495,6 +6525,7 @@ final class Codegen {
       params.add(CD_Object);
     }
     cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+    emitConstructorCharge(ci, m);
   }
 
   private void readFields(Local scrut, Constructor con, List<Binder> binders, Method m) throws Failure {
