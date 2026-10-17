@@ -273,7 +273,9 @@ runChecks root supervisor java = do
       (r, f, count) <- makeCase root supervisor java name Good
       let text = replace "HASH" (jsonString originalSha) (replace "PATH" (jsonString (fxSource f)) template)
           bad = f {fxMode = Attestation text}
-      writeUtf8 (head (ptClasspath (prTools r))) (show bad)
+      case ptClasspath (prTools r) of
+        control : _ -> writeUtf8 control (show bad)
+        [] -> fixtureBad "controlled fixture has no classpath entry"
       result <- runPruneStage r
       calls <- readIORef count
       logText <- readLog f
@@ -288,9 +290,9 @@ runChecks root supervisor java = do
       result <- runPruneStage r
       calls <- readIORef count
       let matches = case result of
-            Left (PruneAttestation argv (Just c) _) -> validation && head argv == java && coProc c == ProcExit rc
-            Left (PruneFilter va vc argv (Just c) _) -> not validation && head va == java
-              && coProc vc == ProcOk && head argv == java && coProc c == ProcExit rc
+            Left (PruneAttestation (tool : _) (Just c) _) -> validation && tool == java && coProc c == ProcExit rc
+            Left (PruneFilter (validateTool : _) vc (tool : _) (Just c) _) -> not validation && validateTool == java
+              && coProc vc == ProcOk && tool == java && coProc c == ProcExit rc
             _ -> False
       retained <- if validation then pure True else doesPathExist (fxOutput f)
       check name (matches && calls == 0 && retained)
