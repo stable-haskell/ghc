@@ -98,6 +98,9 @@ families =
   , Family "order-le" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawLeCase" 36
   , Family "order-ge" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawGeCase" 36
   , Family "neq-case" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawNeqCase" 36
+  , Family "word-add" "native-hs/plan-word/fixtures/word/Main.hs" "rawWordAdd" 36
+  , Family "word-sub" "native-hs/plan-word/fixtures/word/Main.hs" "rawWordSub" 36
+  , Family "word-mul" "native-hs/plan-word/fixtures/word/Main.hs" "rawWordMul" 36
   ]
 
 pinnedGhc :: FilePath
@@ -235,6 +238,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   document <- require (parseJson (decodedText input))
   docHash <- digest docPath
   (want, binderId) <- require (qualifiedWorker workerName document)
+  require (requireWordShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
       command jar = compileCommand java (buildClasspath layout) jar docs
       ordinaryCommand = command ordinary
@@ -344,6 +348,63 @@ qualifiedWorker wanted doc = do
   let want = WantedWorker unit modul wanted namespace
   _ <- selectTopWorker unit modul wanted namespace doc
   Right (want, ident)
+
+-- A fresh export must exhibit the ORIGINAL selected Word# primitive and
+-- annotations. A synthetic model or a different optimized shape cannot
+-- qualify these source fixtures. Non-Word family paths are unchanged.
+requireWordShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
+requireWordShape family want binderId doc =
+  case lookup family [("word-add", "plusWord#"), ("word-sub", "minusWord#"),
+      ("word-mul", "timesWord#")] of
+    Nothing -> Right ()
+    Just expectedOp -> do
+      entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+      entryFields <- object entry
+      binderFields <- field "binder" entryFields >>= object
+      actualBinder <- field "id" binderFields
+      unless (sameIdent actualBinder binderId) (Left "fresh Word worker full binder changed")
+      reps <- field "reps" binderFields >>= array
+      unless (reps == [JStr "lifted"]) (Left "fresh Word worker top binder is not lifted")
+      rhs <- field "rhs" entryFields >>= object
+      kind <- field "kind" rhs >>= string
+      update <- field "update" rhs >>= string
+      free <- field "free" rhs >>= array
+      unless (kind == "closure" && update == "reentrant" && null free)
+        (Left "fresh Word worker is not a closed reentrant closure")
+      returns <- field "type_reps" rhs >>= array
+      unless (returns == [JStr "word"]) (Left "fresh Word worker lacks exact type_reps [word]")
+      formals <- field "args" rhs >>= array
+      unless (length formals == 2) (Left "fresh Word worker does not have exactly two formals")
+      formalIds <- mapM wordFormal formals
+      case formalIds of
+        [left, right] -> unless (not (sameIdent left right)) (Left "fresh Word worker repeats a formal identity")
+        _ -> Left "fresh Word worker formal identity count differs"
+      bodyFields <- field "body" rhs >>= object
+      tag <- field "e" bodyFields >>= string
+      unless (tag == "op") (Left "fresh Word worker body is not a direct original primitive")
+      operation <- field "op" bodyFields >>= object
+      opKind <- field "k" operation >>= string
+      opName <- field "name" operation >>= string
+      unless (opKind == "primop" && opName == expectedOp)
+        (Left ("fresh Word worker primitive differs from " ++ expectedOp))
+      results <- field "result_reps" bodyFields >>= array
+      unless (results == [JStr "word"]) (Left "fresh Word worker direct result is not word")
+      operands <- field "args" bodyFields >>= array
+      unless (length operands == 2) (Left "fresh Word primitive does not have exactly two operands")
+      forM_ operands $ \value -> do
+        fields <- object value
+        variable <- case fields of
+          [("var", ident)] -> Right ident
+          _ -> Left "fresh Word primitive operand is not one formal variable"
+        unless (any (sameIdent variable) formalIds) (Left "fresh Word primitive operand escapes its full formal scope")
+  where
+    wordFormal value = do
+      fields <- object value
+      reps <- field "reps" fields >>= array
+      unless (reps == [JStr "word"]) (Left "fresh Word formal is not exactly word")
+      field "id" fields
+    sameIdent (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameIdent _ _ = False
 
 -- The JVM consumes everything before the main-class token. The trace option
 -- belongs to the compiler, so insert it after that ONE exact token only.
