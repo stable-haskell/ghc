@@ -1,0 +1,127 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | V1.1 over finite, strictly UTF-8-decoded text. The caller must reject
+-- malformed UTF-8 bytes and apply a byte cap before constructing this String.
+-- No UTF-8 byte-decoding, header, schema or semantic claim is made here.
+module CanonicalValidate (validateCanonical) where
+
+import Data.Char (ord)
+import Jstg.Json (JVal (..), parseJson)
+import Validate (Verdict (..))
+
+data Piece = Value JVal | Text String
+
+validateCanonical :: String -> Verdict
+validateCanonical source = case preflight source of
+  Left verdict -> verdict
+  Right () -> case parseJson source of
+    Left reason -> Fail ("V1.1: JSON syntax: " ++ reason)
+    Right value -> case render value of
+      Left reason -> Fail ("V1.1: " ++ reason)
+      Right canonical
+        | canonical == source -> Pass
+        | otherwise -> Fail "V1.1: text differs from canonical rendering"
+
+-- Bound before the existing recursive parser sees input. This lexical walk
+-- does not construct values or replace that parser. In particular, commas
+-- bound its right-recursive wide array/object routines, not just nesting.
+preflight :: String -> Either Verdict ()
+preflight source
+  | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
+  | otherwise = scan 65536 [] False 0 source
+  where
+    scan :: Int -> [(Char, Int)] -> Bool -> Int -> String -> Either Verdict ()
+    scan _ _ True _ [] = bad "unterminated string"
+    scan _ frames False _ []
+      | null frames = Right ()
+      | otherwise = bad "unclosed container"
+    scan fuel frames quoted digits (char : rest)
+      | not (scalar char) = bad "non-scalar Unicode character"
+      | quoted = case char of
+          '"' -> scan fuel frames False 0 rest
+          '\\' -> escape fuel frames rest
+          _ | ord char < 32 -> bad "raw control character in string"
+            | otherwise -> scan fuel frames True 0 rest
+      | char `elem` " \t\n\r" = bad "whitespace outside string"
+      | char == '\xfeff' = bad "byte-order mark outside string"
+      | char == '"' = scan fuel frames True 0 rest
+      | char `elem` "[{" =
+          if fuel <= 0 || length frames >= 128
+            then Left (Uncovered "canonical container depth/token bound exceeded")
+            else scan (fuel - 1) ((char, 0) : frames) False 0 rest
+      | char `elem` "]}" = case frames of
+          (open, _) : more | (open, char) `elem` [('[', ']'), ('{', '}')] -> scan fuel more False 0 rest
+          _ -> bad "mismatched container delimiter"
+      | char == ',' = case frames of
+          (open, count) : more
+            | fuel <= 0 || count >= 2048 -> Left (Uncovered "canonical container width/token bound exceeded")
+            | otherwise -> scan (fuel - 1) ((open, count + 1) : more) False 0 rest
+          _ -> bad "comma outside container"
+      | asciiDigit char =
+          if digits >= 10 then bad "number not below 2^31"
+          else scan fuel frames False (digits + 1) rest
+      | char `elem` ":aeflnrstu" = scan fuel frames False 0 rest
+      | otherwise = bad "non-canonical character outside string"
+
+    escape fuel frames ('"' : rest) = scan fuel frames True 0 rest
+    escape fuel frames ('\\' : rest) = scan fuel frames True 0 rest
+    escape fuel frames ('u' : '0' : '0' : a : b : rest)
+      | a `elem` "01" && b `elem` "0123456789abcdef" = scan fuel frames True 0 rest
+    escape _ _ _ = bad "non-canonical string escape"
+
+    bad = Left . Fail . ("V1.1: " ++)
+
+scalar :: Char -> Bool
+scalar char = let code = ord char in code < 0xd800 || code > 0xdfff && code <= 0x10ffff
+
+asciiDigit :: Char -> Bool
+asciiDigit char = char >= '0' && char <= '9'
+
+render :: JVal -> Either String String
+render root = walk [Value root] []
+  where
+    walk :: [Piece] -> [String] -> Either String String
+    walk [] output = Right (concat (reverse output))
+    walk (Text text : rest) output = walk rest (text : output)
+    walk (Value value : rest) output = case value of
+      JNull -> Left "null has no canonical form"
+      JBool True -> walk (Text "true" : rest) output
+      JBool False -> walk (Text "false" : rest) output
+      JNum raw
+        | integer raw -> walk (Text raw : rest) output
+        | otherwise -> Left "non-canonical integer"
+      JStr text
+        | all scalar text -> walk (Text (quote text) : rest) output
+        | otherwise -> Left "non-scalar Unicode string"
+      JArr values -> walk (Text "[" : separated (map (\v -> [Value v]) values) ++ Text "]" : rest) output
+      JObj fields
+        | not (strictlySorted (map fst fields)) -> Left "object keys are duplicated or not in Unicode code-point order"
+        | any (not . all scalar . fst) fields -> Left "non-scalar Unicode key"
+        | otherwise -> walk (Text "{" : separated (map field fields) ++ Text "}" : rest) output
+    field (key, value) = [Text (quote key), Text ":", Value value]
+
+integer :: String -> Bool
+integer raw = not (null raw) && all asciiDigit raw &&
+  (raw == "0" || take 1 raw /= "0") &&
+  (length raw < 10 || length raw == 10 && raw <= "2147483647")
+
+strictlySorted :: [String] -> Bool
+strictlySorted [] = True
+strictlySorted [_] = True
+strictlySorted (a : b : rest) = a < b && strictlySorted (b : rest)
+
+separated :: [[Piece]] -> [Piece]
+separated [] = []
+separated [pieces] = pieces
+separated (pieces : rest) = pieces ++ Text "," : separated rest
+
+-- Only controls use Unicode escapes. Every other scalar, including astral
+-- characters, is emitted literally; Haskell Show is not a JSON renderer.
+quote :: String -> String
+quote text = '"' : concatMap escape text ++ "\""
+  where
+    escape '"' = "\\\""
+    escape '\\' = "\\\\"
+    escape char
+      | ord char < 32 = "\\u00" ++ [hex (ord char `div` 16), hex (ord char `mod` 16)]
+      | otherwise = [char]
+    hex value = toEnum (if value < 10 then ord '0' + value else ord 'a' + value - 10)
