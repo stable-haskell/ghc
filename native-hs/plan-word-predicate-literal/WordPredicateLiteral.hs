@@ -1,0 +1,238 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Native unary Word# predicate with exactly one unsigned literal.
+--
+-- Caller prerequisites: pinned jvm64 canonical/schema/header/semantic
+-- validation, bounded original inputs, established raw source/document hashes
+-- and the exact compiler-recorded MethodRef. Parent routing enforces bank0.
+-- Exact closed/reentrant qualified top[lifted], ONE ordinal local [word]
+-- formal, [int] closure/op result, direct ORIGINAL
+-- eqWord#/neWord#/ltWord#/leWord#/gtWord#/geWord# with exactly one sole full-formal
+-- var and one canonical unsigned word literal, either operand position.
+-- Source order is preserved, including literal-first comparisons. Canonical
+-- unsigned ASCII decimal 0..2^64-1 becomes the identical signed64 OLdcLong
+-- bit pattern. Both-var, both-literal, two-formal wrappers, captures,
+-- calls/cases/other reps refuse.
+--
+-- Equality reuses the existing unbiased lcmp+ifeq mapping; the four order
+-- operations reuse the existing v1 unsigned-order sign mapping (wrapped bias
+-- addition of -2^63 on BOTH sides, then the existing less-than branch with
+-- operand swap as required). Result arms contain LONG 0/1, since Int#
+-- occupies a Fiber word lane. Existing LONG slots 2/4, bank0 traffic and
+-- RETURN2 only; no new IR/opcode/ABI/Java/shared seam.
+--
+-- PROOF OBLIGATION (first deliverable gate): the actual one-formal
+-- direct-literal predicate envelope must be demonstrated by fresh pinned
+-- capture of fixtures/predicateliteral/Main.hs before admission is claimed.
+-- That capture, native output and planned-JAR checks are UNRUN; synthetic
+-- documents below are refusal/admission models, never producer evidence.
+-- Abandon shapes GHC does not emit; no synthetic qualification.
+module WordPredicateLiteral (projectWordPredicateLiteralPlan) where
+
+import Control.Monad (unless)
+import Data.Char (ord)
+import Data.List (foldl', nub)
+import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
+import Jstg.Json (JVal (..))
+import PlanAdmission (WantedWorker (..))
+import PlanLower (emitAdmission)
+import PlanModel
+import T1Encoder (selectTopWorker)
+
+type Fields = [(String, JVal)]
+
+object :: String -> JVal -> Either String Fields
+object site (JObj fields)
+  | length (nub (map fst fields)) == length fields = Right fields
+  | otherwise = Left (site ++ ": duplicate object key")
+object site _ = Left (site ++ ": expected object")
+
+field :: String -> Fields -> Either String JVal
+field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+
+text :: String -> Fields -> Either String String
+text name fields = do
+  value <- field name fields
+  case value of
+    JStr string -> Right string
+    _ -> Left (name ++ ": expected string")
+
+items :: String -> Fields -> Either String [JVal]
+items name fields = do
+  value <- field name fields
+  case value of
+    JArr values -> Right values
+    _ -> Left (name ++ ": expected array")
+
+wordRep :: String -> Fields -> Either String ()
+wordRep name fields = do
+  reps <- items name fields
+  unless (reps == [JStr "word"]) (Left (name ++ ": expected exactly [word]"))
+
+intRep :: String -> Fields -> Either String ()
+intRep name fields = do
+  reps <- items name fields
+  unless (reps == [JStr "int"]) (Left (name ++ ": expected exactly [int]"))
+
+asciiDigit :: Char -> Bool
+asciiDigit c = c >= '0' && c <= '9'
+
+canonicalOrd :: String -> Bool
+canonicalOrd "0" = True
+canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
+  && length digits <= 10 && all asciiDigit digits
+  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd [] = False
+
+-- Close the identity shape before using Gate.Ident's full six-field Eq.
+-- Qualified selections still use the existing unique top-level selector;
+-- identities of formal and operand must agree in EVERY field.
+valueIdent :: String -> JVal -> Either String Ident
+valueIdent site value = do
+  fields <- object site value
+  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  entity <- text "entity" fields
+  name <- text "name" fields
+  namespace <- text "ns" fields
+  unless (entity == "binding" && namespace == "v" && not (null name))
+    (Left (site ++ ": expected named value-binding identity"))
+  case lookup "ord" fields of
+    Nothing -> Right ()
+    Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
+    _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
+  case (lookup "unit" fields, lookup "module" fields) of
+    (Nothing, Nothing) -> Right ()
+    (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
+    _ -> Left (site ++ ": partial or malformed qualified identity")
+  readIdent site value
+
+formal :: JVal -> Either String Ident
+formal value = do
+  fields <- object "formal" value
+  wordRep "reps" fields
+  ident <- field "id" fields >>= valueIdent "formal.id"
+  unless (identUnit ident == Nothing && identModule ident == Nothing
+      && identOrd ident /= Nothing) (Left "formal.id is not an ordinal-bearing local identity")
+  Right ident
+
+-- Parse only bounded canonical unsigned ASCII decimal, then encode the
+-- exact bit pattern as the existing signed-int64 OLdcLong wire vocabulary.
+wordLiteral :: JVal -> Either String Integer
+wordLiteral value = do
+  fields <- object "operand.lit" value
+  unless (length fields == 3 && all (`elem` ["l", "type", "value"]) (map fst fields))
+    (Left "word literal must have exactly l/type/value keys")
+  tag <- text "l" fields
+  rep <- text "type" fields
+  unless (tag == "number" && rep == "word") (Left "literal is not number/word")
+  digits <- text "value" fields
+  unless (length digits <= 20 && canonical digits)
+    (Left "word literal is not bounded canonical unsigned ASCII decimal")
+  let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  unless (number <= 18446744073709551615) (Left "word literal exceeds 2^64-1")
+  Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
+  where
+    canonical "0" = True
+    canonical (first : rest) = first >= '1' && first <= '9' && all asciiDigit rest
+    canonical [] = False
+
+-- The flag records whether this leaf is a literal, without changing operand
+-- order or widening the full-identity formal-variable gate.
+operand :: Ident -> JVal -> Either String ([Op], Bool)
+operand onlyFormal value = do
+  fields <- object "operand" value
+  case fields of
+    [("var", variable)] -> do
+      ident <- valueIdent "operand.var" variable
+      if ident == onlyFormal then Right ([OLLoad 2], False)
+        else Left "operand.var is not the sole exact formal identity"
+    [("lit", literal)] -> do
+      number <- wordLiteral literal
+      Right ([OLdcLong number], True)
+    _ -> Left "operand must contain exactly one formal var or word lit"
+
+-- | Pure admission plus physical emission. The sole input/result is w[0];
+-- MethodRef has no unused second bank. No document or source bytes are hashed
+-- here: emitAdmission retains caller assertions, and validatePlan checks ABI.
+projectWordPredicateLiteralPlan :: WantedWorker -> MethodRef -> String -> String -> JVal -> Either String Plan
+projectWordPredicateLiteralPlan want method docHash sourceHash doc = do
+  let worker = WorkerIdent (wwUnit want) (wwModule want) (wwName want) (wwNs want)
+  admission <- emitAdmission worker docHash sourceHash
+  unless (wwNs want == "v") (Left "wanted namespace is not v")
+  case mName method of
+    'b' : digits | not (null digits) && all asciiDigit digits -> Right ()
+    _ -> Left "method name is not b<label>"
+  _ <- object "document" doc
+  entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+  entryFields <- object "binding" entry
+  binder <- field "binder" entryFields >>= object "binding.binder"
+  binderIdent <- field "id" binder >>= valueIdent "binding.binder.id"
+  unless (identUnit binderIdent == Just (wwUnit want)
+      && identModule binderIdent == Just (wwModule want)
+      && identName binderIdent == Just (wwName want)
+      && identNs binderIdent == Just (wwNs want)) (Left "binding full qualified identity differs")
+  binderReps <- items "reps" binder
+  unless (binderReps == [JStr "lifted"]) (Left "top-level closure binder reps must be [lifted]")
+  rhsValue <- field "rhs" entryFields
+  rhs <- object "rhs" rhsValue
+  kind <- text "kind" rhs
+  unless (kind == "closure") (Left "rhs.kind is not closure")
+  checkUpdateReentrant rhsValue
+  free <- items "free" rhs
+  unless (null free) (Left "worker has free variables")
+  intRep "type_reps" rhs
+  args <- items "args" rhs
+  onlyFormal <- case args of
+    [one] -> formal one
+    _ -> Left "worker arity is not exactly one Word# formal"
+  body <- field "body" rhs >>= object "rhs.body"
+  tag <- text "e" body
+  unless (tag == "op") (Left ("worker body is not a direct op: " ++ tag))
+  operation <- field "op" body >>= object "rhs.body.op"
+  opKind <- text "k" operation
+  opName <- text "name" operation
+  unless (opKind == "primop") (Left "predicate is not a primop")
+  intRep "result_reps" body
+  values <- items "args" body
+  predicate <- case values of
+    [a, b] -> do
+      (left, leftLiteral) <- operand onlyFormal a
+      (right, rightLiteral) <- operand onlyFormal b
+      unless (leftLiteral /= rightLiteral)
+        (Left "unary word-predicate body requires exactly one formal var and one literal")
+      predicateCode opName left right
+    _ -> Left "binary operation arity is not two"
+  let code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        ++ predicate
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      plan = Plan worker method docHash sourceHash
+        exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+        code admission
+  validatePlan plan
+  Right plan
+
+-- Normalize the SOURCE predicate, never the document: EQ/NE use the unbiased
+-- equality branch; LT takes the less-than arm and LE/GT swap operands rather
+-- than subtracting (which would overflow). GE is the complement of LT: it
+-- keeps source operand order on the less-than arm with the taken/fall results
+-- swapped. The order arms bias BOTH sides by
+-- wrapped addition of -2^63 first; this rotates unsigned 0..2^64-1
+-- monotonically onto signed -2^63..2^63-1, including the high-bit seam.
+predicateCode :: String -> [Op] -> [Op] -> Either String [Op]
+predicateCode name left right = case name of
+  "eqWord#" -> Right (emit (left ++ right) OIfeq 1 0)
+  "neWord#" -> Right (emit (left ++ right) OIfeq 0 1)
+  "ltWord#" -> Right (emit (biased left ++ biased right) OIflt 1 0)
+  "gtWord#" -> Right (emit (biased right ++ biased left) OIflt 1 0)
+  "leWord#" -> Right (emit (biased right ++ biased left) OIflt 0 1)
+  "geWord#" -> Right (emit (biased left ++ biased right) OIflt 0 1)
+  _ -> Left ("operation is not direct Word# eqWord#/neWord#/ltWord#/leWord#/gtWord#/geWord#: " ++ name)
+  where
+    biased loads = loads ++ [OLdcLong (-9223372036854775808), OLAdd]
+    emit :: [Op] -> (String -> Op) -> Integer -> Integer -> [Op]
+    emit loads branch taken fall = loads
+      ++ [ OLCmp, branch "predicate_taken", OLdcLong fall, OLStore 4
+         , OGoto "predicate_join", OLabel "predicate_taken" [0, 1, 2]
+         , OLdcLong taken, OLStore 4
+         , OLabel "predicate_join" [0, 1, 2, 4] ]
