@@ -1,0 +1,1 @@
+{"body":{"args":[{"var":{"entity":"binding","name":"p0","ns":"v","ord":0}},{"var":{"entity":"binding","name":"p1","ns":"v","ord":0}}],"e":"op","op":{"k":"primop","name":"indexInt32X4Array#"},"result_reps":["vec:4:int32"]},"e":"tick","tick":"prof"}
