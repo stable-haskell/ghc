@@ -188,6 +188,76 @@ yesBurst = do
       hPutStrLn stderr ("unexpected yes-burst outcome: " ++ show out)
       return False
 
+-- | Late positive: a tool that prints only AFTER eight seconds
+-- must still 'ProcOk' with exact bytes (adapter bound 30s). This
+-- discriminates the removed absolute drain deadline: any absolute
+-- few-seconds drain cutoff would truncate this stream and fail the
+-- exact-bytes assertion.
+latePositive :: FilePath -> IO Bool
+latePositive sup = do
+  let req =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/sh"
+          , srToolArgs = ["-c", "sleep 8; echo late-ok"]
+          , srTimeoutSecs = 60
+          , srCpuSecs = 0
+          , srAdapterSecs = 30
+          }
+      caps = CaptureCaps 1024 4096 1024 4096
+  out <- runCaptured req caps
+  case (coProc out, coStdout out, coStderr out) of
+    (ProcOk, Right drained, Right errDrained)
+      | doKept drained == toBytes "late-ok\n"
+          && doEOF drained
+          && doKept errDrained == []
+          && doEOF errDrained -> return True
+    _ -> do
+      hPutStrLn stderr ("unexpected late-positive outcome: " ++ show out)
+      return False
+
+-- | Async fd-cleanup stress: twenty rapid abandon cycles must each
+-- finish inside the join bound, and a fresh burst afterwards must
+-- still pass -- a leaked fd or thread per cycle would exhaust or
+-- wedge the machinery instead.
+fdStress :: IO Bool
+fdStress = do
+  start <- getMonotonicTime
+  okCycles <- mapM (const abandonOnce) [1 .. 20 :: Int]
+  out <- runCaptured yesRequest yesCaps
+  end <- getMonotonicTime
+  return (and okCycles && isBurstShaped out && end - start < 60)
+  where
+    abandonOnce :: IO Bool
+    abandonOnce = do
+      cycleStart <- getMonotonicTime
+      doneBox <- newEmptyMVar
+      tid <-
+        forkIO
+          ( (runCaptured yesRequest yesCaps >> return ())
+              `finally` putMVar doneBox ()
+          )
+      threadDelay 100000
+      killThread tid
+      joinBound doneBox (cycleStart + 10)
+
+    joinBound :: MVar () -> Double -> IO Bool
+    joinBound box deadline = do
+      mDone <- tryTakeMVar box
+      case mDone of
+        Just () -> return True
+        Nothing -> do
+          now <- getMonotonicTime
+          if now >= deadline
+            then return False
+            else threadDelay 50000 >> joinBound box deadline
+
+    isBurstShaped :: CapturedOutcome -> Bool
+    isBurstShaped shaped = case (coProc shaped, coStdout shaped) of
+      (ProcRefused _, Right drained) ->
+        doKept drained == take 64 (toBytes (concat (repeat yesLine)))
+      _ -> False
+
 -- | Async abandonment: killing the runner mid-burst must finish
 -- the runner thread promptly (its masked handlers cancel and reap
 -- at most the owned child; the kill itself propagates because the
@@ -232,6 +302,7 @@ machineryChecks = do
     sequence
       [ check "yes burst truncates with exact prefix" yesBurst
       , check "async abandonment stays bounded and repeatable" yesAbandon
+      , check "20 abandon cycles leak nothing, burst still passes" fdStress
       ]
   return (and results)
 
@@ -357,6 +428,7 @@ supervisorChecks sup = do
       [ check "devnull stdin still ProcOk with exact bytes" (devnullPositive sup)
       , check "large two-stream burst is byte-exact" (exactBurst sup)
       , check "writer hold loses to the deadline with prefix kept" (writerHold sup)
+      , check "8s-late output still ProcOk exact (no drain cutoff)" (latePositive sup)
       ]
   return (and results)
 
