@@ -471,7 +471,7 @@ public final class AutoArchiveCheckTest {
     run(owned, "field-wrong-parent", 3, wrongParentRecord.toString(), fieldJar.toString());
     // The same valid matched pair refuses with ONLY the version flipped
     // to 1: schema 1 stays value-only even for the field shape.
-    Map<String, Object> v1fieldOnly = parse(json(Files.readString(fieldRecord)));
+    Map<String, Object> v1fieldOnly = parse(Files.readAllBytes(fieldRecord));
     v1fieldOnly.put("plan_targets_v", 1);
     Path v1fieldRecord = record(owned, "v1-field-row", v1fieldOnly);
     run(owned, "v1-field", 3, v1fieldRecord.toString(), fieldJar.toString());
