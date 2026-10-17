@@ -1,0 +1,157 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Goal 0029 — Haskell Backend with a Minimal Class-File API Dependency
+
+- **Status:** active (baseline selected 2026-10-17; implementation authorized, no other criteria changed)
+- **Mode:** implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** the selected pinned JSTG/RTS ABI and an executable baseline of the existing Java backend; verify exact commits and artifacts at implementation start
+- **Phase:** compiler implementation and future bootstrap work
+- **Blocking dependency:** RESOLVED 2026-10-17 -- executable anchor: base commit `925b81a9`, rebuilt compiler `56ec292a` / RTS `73be8b51`, retained scalar jar `bbcdc717`, provisioned inputs per `.build/demo-bootlib/provenance.txt` (frontend `830f1a5c`, GHC 9.14, index `a0b6d397`); strict external replay PASS both argv. Record: Goal 0028 baseline/status section; map `out/assembled-build-20261017/`
+
+## Context
+
+The current backend reads JSTG, checks admission, lowers Haskell execution
+semantics, and writes classfiles with the JDK Class-File API. Compiler logic
+can be implemented in Haskell independently of the compiler's execution
+platform. The stable normalized JSTG boundary remains before Cmm.
+
+The operator requests retaining the Class-File API path permanently, including
+as a reference for the eventual independent writer. Here, "minimal JDK" means
+minimizing the Java-specific part of the compiler while retaining that API;
+it does not promise a particular runtime-image size. The API is in java.base.
+A native bootstrap backend and a future JVM-hosted backend have different
+runtime requirements: the latter still needs a JVM/JRE.
+
+The operator's 2026-10-17 deployment requirement is a native host
+`jvm-unknown-java25-ghc` compiler with no Python requirement for ordinary
+compilation. Java 25 names the application target, not the compiler's host
+execution platform. This goal delivers the native Haskell compiler with the
+API writer; Goal 0030 removes its remaining compiler-side Java dependency.
+Neither stage requires replacing the pinned native GHC frontend.
+
+## Objective
+
+Implement a native Haskell compiler driver and JSTG backend, preserving the
+supported behavior and runtime ABI, with a small, selectable Java adapter
+responsible for Class-File API construction, parsing and verification. Ordinary
+installed source-to-JAR compilation has no Python dependency. Keep this writer
+maintained after the independent writer is introduced.
+
+## Required outcomes
+
+- Haskell owns the JSTG model/reader, admission, primop specifications and
+  lowering, continuation and frame construction, local-slot allocation,
+  diagnostics, and compiler metadata.
+- The native compiler owns source CLI handling, installed resource discovery,
+  pinned frontend invocation, production validation, packaging coordination,
+  bounded execution, cleanup and atomic output publication. Preserve the
+  existing driver behavior; do not introduce a second compiler pipeline.
+- Remove installed-path dependencies on the Python driver, JSTG validator,
+  boot-library validation-reuse helpers and any supported metadata-pruning
+  operation. Equivalent native validation and refusal checks must be in place
+  before retiring those dependencies. Keep the independent Python validator
+  and regression/differential tooling available for development qualification.
+- A typed JVM emission representation records the information both writers
+  need, including method descriptors, labels, exception regions and source
+  metadata. Java builder objects do not define compiler semantics.
+- The Java adapter owns builder scopes, object lifetimes, callbacks, Java
+  exception translation, class-hierarchy resolution and returned bytes.
+- Preserve explicit Haskell stacks, safe points, representation conventions,
+  classfile limits, source/profile bindings and deterministic output.
+- Keep reference-writer checks runnable through documented Make targets.
+
+## Implementation sequence
+
+1. Bind the existing backend, corpus, source profile, JSTG ABI, RTS ABI, JVM
+   version, 64-bit machine model and pure/native profile. Use passed evidence
+   while its relevant inputs remain unchanged.
+2. Map the existing lowering/emission boundary. Prove one compiled Haskell
+   arithmetic example through a Haskell lowering and the API writer.
+3. Select and pin the adapter transport: useful Java FFI or a bounded JVM
+   helper. Investigate its actual callback, lifetime and exception behavior.
+   Any mechanism requiring an ADR under existing invariants remains subject
+   to that requirement; this goal grants no JNI or Unsafe exception.
+4. Migrate source-driver, installed-resource, validation and packaging behavior
+   in runnable slices, retaining the user command and existing acceptance
+   examples. Prove fresh source-to-JAR compilation without Python while using
+   the declared API writer and pinned JDK.
+5. Migrate remaining compiler families and control-flow lowering in runnable
+   slices. Preserve the original regression cases and independent oracles.
+6. Run relevant integrated compiler checks once on the assembled backend.
+   Retain the API writer and its regression route as a supported backend.
+
+## Acceptance criteria
+
+1. Every supported case in the bound baseline corpus compiles through the
+   Haskell backend and API writer, verifies, and matches the independent
+   native-GHC expected behavior under the same selected profile.
+2. Existing invalid-JSTG, admission, ABI mismatch and class-limit controls
+   retain their acceptance meaning. Refused cases remain explicit.
+3. Compiled Haskell examples exercise arithmetic, applications, laziness,
+   explicit-stack continuations, exceptions and scheduling where the baseline
+   supports them. A generated literal result is insufficient for these claims.
+4. Identical bound inputs produce deterministic classfiles and metadata.
+5. Adapter failure and cleanup checks cover Java errors, callback failures,
+   object-reference lifetimes and owned-process cleanup as applicable.
+6. The API writer remains selectable and tested through Goal 0030 and afterward;
+   completing this goal does not authorize removing it.
+7. The installed native `jvm-unknown-java25-ghc` accepts fresh user source and
+   builds an executable JAR in an environment without Python. Check executable,
+   library and helper dependencies and owned child processes; hiding Python
+   from PATH alone does not establish this outcome. The API-writer route may
+   still use its declared JDK/JVM dependency at this stage.
+8. Retain driver regressions for default output, `-o`, `--help`, `--version`,
+   paths containing spaces, supported local-module dependencies, arguments,
+   syntax errors, unsupported options and failed-build atomicity. Preserve
+   compiler-recorded entry selection, `runMainIO`, explicit Haskell stacks,
+   CAF initialization, Loader/Linker checks, native lifetimes and shutdown.
+   A copied executable JAR runs independently of the compiler installation.
+
+## Tests and protected surfaces
+
+Use existing verifier/classfile, compiler ABI, negative JSTG, regression and
+native differential suites for the migrated behavior. Add focused adapter
+checks where necessary. Native-GHC expected results, goldens, thresholds,
+profiles and acceptance meaning remain independent of the implementation.
+The API writer is a classfile reference, not a substitute for the native
+Haskell semantic oracle. Shared lowering bugs require independent tests.
+
+## Non-goals
+
+- Porting the JVM runtime, scheduler, JMM operations or FFM implementation.
+- A new frontend, public Haskell-to-Java interop, or complete GHC self-hosting.
+- Repairing unrelated Nix packaging or displacing the current Hello work.
+- Performance or deployment-size claims without instrumentation and measurement.
+- Removing the JDK from runtime development or qualification infrastructure.
+- Removing all Python development scripts, tests or independent oracles.
+
+## Resources and ownership
+
+Follow current project hard limits: isolated disjoint writers, one integration
+owner, at most six writers within actual capacity, and one heavy build/test
+job at a time. Generated programs and helpers have bounded execution, no
+network, restricted filesystem access and owned cleanup. Investigate the
+cause after two failures at the same blocker. No push is authorized.
+
+## Completion record
+
+Baseline selected 2026-10-17 (integrator decision; acceptance criteria
+UNCHANGED, all preserved byte-for-byte above). Anchor: base commit
+`925b81a9` + compiler `56ec292a` / RTS `73be8b51` + scalar jar
+`bbcdc717`; strict external replay PASS both argv (19B/30B exact vs
+carried native O0). Remaining milestones: (a) Haskell JSTG model/reader
++ CLI slice, (b) adapter transport selection (ADR-gated; no JNI/Unsafe
+exception granted), (c) API-writer consumer + runnable slices per the
+implementation sequence, (d) full acceptance corpus per criteria 1-8.
+No tests, dependency choice, FFI capability, migration, performance
+improvement, runtime-image size or compatibility claim is established
+by this goal record. Exact commands, bound artifacts and remaining
+unsupported cases belong in the existing project completion/status
+record when executed. Goal 0030 stays blocked.
+
+## References
+
+- docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md, sections 5 and 6
+- https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html
+- https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassBuilder.html

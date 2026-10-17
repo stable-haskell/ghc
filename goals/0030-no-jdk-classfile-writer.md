@@ -1,0 +1,171 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Goal 0030 — Native Compiler with No Python or JDK/JVM Dependency (noJDK)
+
+- **Status:** blocked
+- **Mode:** implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** the shared typed emission contract and retained API reference writer from Goal 0029; the selected pinned runtime ABI, corpus and native oracle
+- **Phase:** independent bytecode emission and future bootstrap work
+- **Blocking dependency:** the shared typed emission contract and runnable API reference writer from Goal 0029; implementation is not active
+
+## Context
+
+A classfile is a specified byte stream. A Haskell program can encode it
+without calling Java or the Class-File API. Existing Haskell assemblers show
+this route is possible; their present suitability for this backend is unproven.
+
+The operator requires keeping the minimal Class-File API path as a permanent
+reference for validation. The two writers should consume the same typed JVM
+emission representation, while independently constructing classfile bytes.
+
+The operator clarified the intended outcome on 2026-10-17: the native host
+`jvm-unknown-java25-ghc` compiler must produce an executable application JAR on
+a compilation host with neither Python nor a JDK/JVM installed. This is a
+compiler execution/deployment requirement, not merely avoidance of the
+Class-File API. Java 25 names the application target. The emitted application
+runs on a separate host with the declared compatible JRE/JVM.
+
+Building the compiler distribution or Java RTS/support assets and running
+reference/verifier qualification may still use the pinned JDK, `javac` and
+Java build tools in development, as native components may use `$CC`. These
+are declared asset-build dependencies, not dependencies of ordinary installed
+Haskell compilation. The deployed native compiler consumes bundled or
+installed prebuilt, pinned target runtime/library artifacts as ordinary data;
+it must not require Python, installed Java tooling, a JVM library, or Java
+execution to compile and package the application. A future JVM-hosted compiler
+is a separate execution profile and does not satisfy this goal.
+
+## Objective
+
+Deliver an end-to-end native compiler route from Haskell source, through the
+pinned native GHC frontend and Haskell backend, to application classfiles/JARs
+that run with the selected JRE and target RTS. The compiler's execution and
+packaging path has no dependency on Python, a JDK, JVM, Java helper, Java FFI
+or Class-File API. Qualify its independent Haskell writer against the retained
+API writer, JVM verifier and independent native-GHC semantic oracles.
+
+## Required outcomes
+
+- Encode the selected classfile version, constant pool, fields, methods,
+  descriptors, attributes and instructions correctly.
+- Resolve labels and instruction widths, including wide operands, branch
+  distances and switch padding; calculate max-stack/max-local requirements.
+- Produce valid StackMapTable frames, including exception edges, reference
+  merges, category-two values and uninitialized-object states where required.
+- Preserve the runtime ABI, semantic safe points, control-flow conventions,
+  class/method splitting limits and truthful compatibility metadata.
+- Write deterministic artifacts and keep the API reference writer selectable.
+- Native source compilation, class-hierarchy resolution, classfile emission
+  and application packaging work without Python, Java executables or libjvm.
+  This includes installed resource discovery, production validation,
+  boot-library validation-reuse checks and supported pruning operations.
+  Native archive construction must not invoke the JDK `jar` tool. Any required
+  target runtime/library metadata is bundled or supplied as declared, pinned
+  data; do not discover it from an installed JDK/JRE.
+- Assemble standalone executable JARs with the required generated classes,
+  compiler-recorded entry and link metadata, RTS classes, Java dependencies,
+  platform-native assets and licenses. Preserve automatic native loading,
+  integrity/lifetime safeguards, launcher options, `runMainIO`, explicit
+  Haskell stacks, CAF initialization, Loader/Linker checks and shutdown.
+- Declare unsupported inputs explicitly; do not reduce classfile version,
+  disable verification, omit required frames or alter expectations to pass.
+
+## Implementation sequence
+
+1. Inventory the instructions, attributes and class-hierarchy information
+   actually required by the current backend and selected target profile.
+2. Evaluate a pinned existing Haskell writer or implement the required subset.
+   Record licenses and concrete capability gaps before adoption. Existing
+   candidates include codec-jvm and h2jvm; neither is qualified by this goal.
+3. Emit one real compiled Haskell arithmetic example through both writers.
+   Parse, verify and execute both artifacts against unchanged expected output.
+4. Extend through the complete bound backend corpus, including branches,
+   exception handlers, closures and explicit-stack control flow.
+5. Complete native archive assembly and installed source-driver integration
+   using the prebuilt target assets. Exercise the full fresh source-to-JAR
+   route without Python or Java on the compilation host.
+6. Add meaningful writer-negative and boundary controls, then perform the
+   relevant integrated writer qualification on one assembled batch.
+
+## Acceptance criteria
+
+1. The native writer emits the complete bound compiler corpus using the same
+   target profile and runtime ABI as the API path. Focused examples do not
+   establish completion of the full corpus.
+2. The deployed native compiler accepts fresh Haskell source and produces a
+   standalone executable JAR in a restricted compilation environment with no
+   Python, JDK or JVM installation: no Python or Java/javac/helper execution,
+   Python runtime or libjvm linkage/loading, Java FFI, Class-File API, or
+   installed-Java metadata discovery. Record exact allowed inputs,
+   executable/library dependencies, filesystem access and owned process
+   evidence; PATH removal alone is insufficient. The prepared distribution
+   includes its declared native compiler dependencies and prebuilt target
+   assets. No bundled Python interpreter or JVM may satisfy this criterion.
+3. Compile a fresh `Main.hs` containing `main = putStrLn "Hello JVM!"` with
+   `jvm-unknown-java25-ghc Main.hs`. Copy only `Main.jar` to an unrelated
+   directory on a host with the selected compatible JVM and run
+   `java -jar Main.jar`: require exact stdout `Hello JVM!\n`, empty stderr
+   and exit 0. The JAR needs no compiler, native GHC, checkout, Nix store,
+   compiler resource cache, historical temporary files, custom classpath or
+   manual native-library properties. Recompile a changed greeting to prove
+   fresh source use. A JVM-hosted compiler is a separate future profile.
+4. Both writers' outputs pass the pinned JVM verifier and the original native
+   differential checks for supported programs, including actual Haskell IO
+   and scheduling cases already qualified by the selected baseline.
+5. Compare decoded class structure and control flow, symbolic constants,
+   method/field descriptors, exception regions and frame validity. Exact byte
+   identity between writers is not inherently required; reference byte goldens
+   stay unchanged, and any comparison equivalence policy is fixed before
+   observing failures. Behavioral equality alone does not prove writer validity.
+6. Writer controls reject or expose invalid descriptors, unresolved labels,
+   incompatible frame merges, malformed exception ranges and exceeded classfile
+   limits. Retain each defect's original reproducer.
+7. Repeated emission is deterministic within each writer. Artifact hashes and
+   import bindings describe the actual selected outputs; stale mixtures refuse.
+8. The Class-File API writer, parsing/verification checks and independent
+   native oracle remain maintained and runnable after this goal completes.
+
+## Tests and protected surfaces
+
+Reuse existing compiler, classfile, negative JSTG, regression and native-GHC
+differential suites without weakening them. Add focused writer boundary cases
+and resource/cleanup checks. Writer-to-writer agreement is not sufficient when
+both share lowering logic: native oracles and independently specified verifier
+requirements remain necessary. Review consequential writer/ABI risks on the
+integrated candidate without repeated whole-history qualification.
+
+## Non-goals
+
+- Removing the JVM/JRE requirement from a JVM-hosted compiler or applications.
+- Removing the API reference backend, Java RTS or JDK-based test infrastructure.
+- Removing Python from development tooling or independent test oracles, or
+  forbidding JDK/`javac` use when explicitly building Java RTS/support assets.
+- Implementing every optional JVM feature unrelated to the selected backend.
+- Changing Haskell semantics, independent oracles, compatibility thresholds,
+  source pins, the explicit-stack ABI or accepted reachability/FFI invariants.
+- Claiming compilation speed or memory improvements without instrumented measurements.
+- Activating this work ahead of the main thread's current functional milestones.
+
+## Resources and ownership
+
+Use current project hard resource limits, bounded generated-program execution,
+restricted filesystem access, no network and owned cleanup. Keep one heavy job,
+one integration owner and at most six disjoint writers within actual capacity.
+Investigate after two failures at the same blocker. No push is authorized.
+
+## Completion record
+
+Pending implementation. No candidate writer, classfile feature coverage,
+native source-to-JAR execution without Python or a JDK/JVM, or compatibility
+result is established by this goal record.
+Record exact source/dependency/tool/artifact bindings, commands, outputs, defects
+and remaining unsupported cases in the existing project completion/status source.
+
+## References
+
+- [Goal 0029 — Haskell backend with a minimal Class-File API dependency](./0029-minimal-jdk-haskell-backend.md)
+- https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html
+- https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html
+- https://github.com/rahulmutt/codec-jvm
+- https://github.com/ElaraLang/h2jvm
