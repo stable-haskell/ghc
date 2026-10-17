@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// Placement note: this facade keeps the compiler-owned ghcjvm.compiler
-// qualified name while living under driver/ with the rest of the slice, per
-// the slice allowlist (new files only under driver/). The file-list build
-// passes sources explicitly, so compilation is unaffected.
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.driver.DriverPipeline;
@@ -123,5 +119,120 @@ public final class SourceDriver {
   public static Result compile(Request request) {
     Objects.requireNonNull(request, "request");
     return DriverPipeline.run(request);
+  }
+
+  /** Installed-program version line for {@code --version}. */
+  public static final String VERSION =
+      "jvm-unknown-java25-ghc-java 0.1.0-experimental "
+          + "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)";
+
+  /** CLI entry point. Exit codes: 0 published, 2 usage, 3 refused, 1 failed. */
+  public static void main(String[] argv) {
+    System.exit(run(argv));
+  }
+
+  static int run(String[] argv) {
+    String output = null;
+    String opt = "-O1";
+    double timeoutS = 1800;
+    boolean timings = false;
+    boolean prune = false;
+    String source = null;
+    for (int i = 0; i < argv.length; i++) {
+      String arg = argv[i];
+      switch (arg) {
+        case "--help":
+          System.out.print(USAGE);
+          return 0;
+        case "--version":
+          System.out.println(VERSION + "; java: " + System.getProperty("java.version", "?"));
+          return 0;
+        case "-o":
+          if (++i >= argv.length) {
+            return usageError("missing value for -o");
+          }
+          output = argv[i];
+          break;
+        case "-O0":
+        case "-O1":
+          opt = arg;
+          break;
+        case "--timeout":
+          if (++i >= argv.length) {
+            return usageError("missing value for --timeout");
+          }
+          try {
+            timeoutS = Double.parseDouble(argv[i]);
+          } catch (NumberFormatException e) {
+            return usageError("bad --timeout value: " + argv[i]);
+          }
+          if (!(timeoutS > 0)) {
+            return usageError("--timeout must be positive seconds: " + argv[i]);
+          }
+          break;
+        case "--timings":
+          timings = true;
+          break;
+        case "--prune-metadata":
+          prune = true;
+          break;
+        default:
+          if (arg.startsWith("-")) {
+            return usageError("unknown option: " + arg);
+          }
+          if (source != null) {
+            return usageError("only one source file is supported, got: " + arg);
+          }
+          source = arg;
+          break;
+      }
+    }
+    if (source == null) {
+      return usageError("need one existing .hs file");
+    }
+    java.nio.file.Path cwd =
+        java.nio.file.Path.of(System.getProperty("user.dir", ".")).toAbsolutePath();
+    java.nio.file.Path src = cwd.resolve(source);
+    if (!source.endsWith(".hs") || !java.nio.file.Files.isRegularFile(src)) {
+      return usageError("need one existing .hs file, got: " + source);
+    }
+    String jarName = output != null ? output
+        : src.getFileName().toString().replaceFirst("\\.hs$", "") + ".jar";
+    java.nio.file.Path out = cwd.resolve(jarName).toAbsolutePath();
+    Request request;
+    try {
+      request = new Request(source, cwd, out, opt,
+          Duration.ofMillis((long) (timeoutS * 1000)), timings, prune);
+    } catch (IllegalArgumentException e) {
+      return usageError(e.getMessage());
+    }
+    Result result = compile(request);
+    if (timings && !result.timingsNanos().isEmpty()) {
+      result.timingsNanos().forEach(
+          (phase, nanos) -> System.err.println("timings: " + phase + " " + nanos + "ns"));
+    }
+    switch (result.status()) {
+      case OK:
+        System.out.println(result.output() + " " + result.outputSha256());
+        return 0;
+      case REFUSED:
+        System.err.println("refused: " + result.message());
+        return 3;
+      default:
+        System.err.println("failed: " + result.message());
+        return 1;
+    }
+  }
+
+  private static final String USAGE =
+      "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1]\n"
+          + "       [--timeout S] [--timings] [--prune-metadata] Main.hs\n"
+          + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
+          + "  Exit codes: 0 published, 2 usage, 3 validator/pruner refusal, 1 failure.\n";
+
+  private static int usageError(String message) {
+    System.err.println("jvm-unknown-java25-ghc-java: " + message);
+    System.err.print(USAGE);
+    return 2;
   }
 }

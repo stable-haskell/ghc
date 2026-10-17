@@ -9,6 +9,8 @@ package ghcjvm.compiler.prune;
  * report it on stderr and exit non-zero; the original artifact is left untouched.
  */
 public final class PruneError extends RuntimeException {
+  private static final long serialVersionUID = 1L;
+
   public PruneError(String message) {
     super(message);
   }

@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.driver;
 
-import java.io.File;
+import ghcjvm.validator.Finding;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
- * Validation coordination: runs the install's own validator over the
- * snapshotted boot-library documents plus the fresh frontend export,
- * then hands every document to the compiler.
+ * Validation coordination: runs the independent in-process JVM
+ * validator over the snapshotted boot-library documents plus the
+ * fresh frontend export, then hands every document to the compiler.
  *
- * <p>There is deliberately no driver-side validator copy: the lane is
- * the installed {@code jstg2} package ({@code python -B -m jstg2},
- * run with the install's validator home as its working directory and
- * the recorded {@code PYTHONPATH}), which stays until a JVM validator
- * reaches parity. The {@code -B} flag keeps the fingerprinted install
- * tree free of bytecode caches, exactly like the reference step.
+ * <p>There is deliberately no Python on this path and no driver-side
+ * validator copy: the lane is {@code ghcjvm.validator}, which binds
+ * the schema hash and refuses unsupported schema changes with
+ * attributed refusals. The old Python install is preserved separately
+ * until parity and never executed here.
  *
  * <p>This version fully validates libraries on every build: there is
  * no cache-reuse port, and historical receipts never authorize
@@ -35,6 +34,7 @@ public final class Validation {
 
   /** An attributed refusal naming the refusing validator step and reason. */
   public static final class RefusedException extends Exception {
+    private static final long serialVersionUID = 1L;
     private final String refusalCode;
 
     public RefusedException(String refusalCode, String detail) {
@@ -68,34 +68,24 @@ public final class Validation {
     Objects.requireNonNull(diagnostics, "diagnostics");
     Objects.requireNonNull(timeout, "timeout");
     List<String> before = fingerprint(bootDocs);
-    List<String> argv = new ArrayList<>();
-    argv.add(resources.validatorPython().toString());
-    argv.add("-B");
-    argv.add("-m");
-    argv.add("jstg2");
-    for (Path doc : bootDocs) {
-      argv.add(doc.toAbsolutePath().toString());
-    }
-    for (Path doc : freshDocs) {
-      argv.add(doc.toAbsolutePath().toString());
-    }
+    List<Path> ordered = new ArrayList<>(bootDocs);
+    ordered.addAll(freshDocs);
     diagnostics.mark("validator[full]");
-    Subprocess.Outcome outcome = Subprocess.run(
-        argv, resources.validatorHome(), timeout, validatorEnv(resources));
+    for (Path doc : ordered) {
+      byte[] bytes;
+      try {
+        bytes = Files.readAllBytes(doc);
+      } catch (IOException e) {
+        throw new RefusedException("library-unreadable", "cannot read " + doc);
+      }
+      ghcjvm.validator.Validation result = ghcjvm.validator.Validator.validate(bytes);
+      if (!result.isValid()) {
+        throw new RefusedException("validator-refused",
+            doc.getFileName() + ": " + firstFinding(result));
+      }
+    }
     diagnostics.done("validator[full]",
         "validated " + bootDocs.size() + " boot + " + freshDocs.size() + " fresh documents");
-    if (outcome.timedOut()) {
-      throw new IOException("validator timed out after " + timeout);
-    }
-    if (outcome.overCap()) {
-      throw new IOException("validator output passed the cap; refusing on lost diagnostics");
-    }
-    if (outcome.readersLingered()) {
-      throw new IOException("validator reader threads lingered; refusing on lost diagnostics");
-    }
-    if (outcome.exit() != 0) {
-      throw new RefusedException("validator-refused", tail(outcome.stderr()));
-    }
     List<String> after = fingerprint(bootDocs);
     if (!after.equals(before)) {
       throw new RefusedException(
@@ -107,21 +97,13 @@ public final class Validation {
     return List.copyOf(all);
   }
 
-  /**
-   * The validator step's environment: sanitized, plus the install's
-   * recorded path prepended to any ambient {@code PYTHONPATH} —
-   * exactly the reference validator environment.
-   */
-  static Map<String, String> validatorEnv(Resources resources) {
-    String recorded = resources.validatorPythonPath();
-    if (recorded.isEmpty()) {
-      return Map.of();
+  /** First finding as phase/rule/path attribution for the refusal. */
+  private static String firstFinding(ghcjvm.validator.Validation result) {
+    if (result.findings().isEmpty()) {
+      return "invalid document, no findings recorded";
     }
-    String prior = Subprocess.sanitizedBase().get("PYTHONPATH");
-    String value = prior == null || prior.isEmpty()
-        ? recorded
-        : recorded + File.pathSeparator + prior;
-    return Map.of("PYTHONPATH", value);
+    Finding first = result.findings().get(0);
+    return first.rule() + " " + first.path() + ": " + first.message();
   }
 
   /** Ordered SHA-256 of doc bytes; an unreadable doc refuses. */

@@ -27,6 +27,7 @@ public interface Pruner {
 
   /** A refusal naming the pruner, snapshot, and attributed reason. */
   final class RefusedException extends IOException {
+    private static final long serialVersionUID = 1L;
     private final String refusalCode;
 
     public RefusedException(String refusalCode, Path snapshot, String detail) {

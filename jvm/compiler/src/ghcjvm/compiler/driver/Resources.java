@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 /**
  * Immutable resource bindings for one driver run, discovered from an
@@ -23,8 +22,7 @@ import java.util.stream.Stream;
  * validates the accepted executable layout — the same tool table the
  * reference {@code executable} op requires (frontend, compiler jar,
  * RTS jar, Bouncy Castle provider, RTS class tree, native and license
- * trees, boot-library index, validator home with its recorded
- * {@code PYTHONPATH} and schema, recorded JDK, and recorded
+ * trees, boot-library index, validator schema, recorded JDK, and recorded
  * frontend-tools {@code PATH}). A missing entry fails the whole
  * discovery loudly with the full missing list; there are no silent
  * defaults and no {@code PATH} fallback for tools.
@@ -44,10 +42,12 @@ import java.util.stream.Stream;
  * {@code jdk-home.txt}, else bare {@code java} — and the pipeline
  * probes whatever that names for major 25 before any stage runs.
  *
- * <p>The validator {@code python} is the install wrapper's own
- * shebang interpreter ({@code <home>/bin/jvm-unknown-java25-ghc},
- * written absolute by {@code make install-demo}), so the installed
- * Python validator path is reused, never rewired or defaulted.
+ * <p>Validation is JVM-only: the independent {@code ghcjvm.validator}
+ * implementation validates immutable boot plus fresh bytes in-process.
+ * No Python interpreter, {@code PYTHONPATH}, validator package, or
+ * wrapper interpreter is executed or required on this path; the old
+ * Python install is preserved separately until parity and never
+ * consulted here.
  */
 public record Resources(
     Path installHome,
@@ -59,9 +59,6 @@ public record Resources(
     Path rtsClasses,
     Path nativeDir,
     Path licensesDir,
-    Path validatorHome,
-    Path validatorPython,
-    String validatorPythonPath,
     Path validatorSchema,
     List<String> frontendToolsDirs,
     Path bootlibIndex,
@@ -77,9 +74,6 @@ public record Resources(
     Objects.requireNonNull(rtsClasses, "rtsClasses");
     Objects.requireNonNull(nativeDir, "nativeDir");
     Objects.requireNonNull(licensesDir, "licensesDir");
-    Objects.requireNonNull(validatorHome, "validatorHome");
-    Objects.requireNonNull(validatorPython, "validatorPython");
-    Objects.requireNonNull(validatorPythonPath, "validatorPythonPath");
     Objects.requireNonNull(validatorSchema, "validatorSchema");
     Objects.requireNonNull(frontendToolsDirs, "frontendToolsDirs");
     Objects.requireNonNull(bootlibIndex, "bootlibIndex");
@@ -89,8 +83,8 @@ public record Resources(
     // last-resort bare `java`, which the Java 25 probe still gates.
     for (Path p : new Path[] {
         installHome, frontendExe, compilerJar, rtsJar, bcprovJar,
-        rtsClasses, nativeDir, licensesDir, validatorHome,
-        validatorPython, validatorSchema, bootlibIndex}) {
+        rtsClasses, nativeDir, licensesDir,
+        validatorSchema, bootlibIndex}) {
       if (!p.isAbsolute()) {
         throw new IllegalArgumentException("resource binding must be absolute: " + p);
       }
@@ -147,11 +141,9 @@ public record Resources(
     Path nativeDir = lib.resolve("native");
     Path licenses = lib.resolve("licenses");
     Path bootlibIndex = share.resolve("bootlib.index.json");
-    Path validatorPythonpath = lib.resolve("validator-pythonpath.txt");
     Path validatorSchema = lib.resolve("schemas").resolve("jstg-v2.schema.json");
     Path jdkHome = lib.resolve("jdk-home.txt");
     Path frontendTools = lib.resolve("frontend-tools-path.txt");
-    Path jstg2 = lib.resolve("jstg2");
     List<String> missing = new ArrayList<>();
     List<Map.Entry<String, Path>> required = List.of(
         Map.entry("frontend", frontend),
@@ -162,7 +154,6 @@ public record Resources(
         Map.entry("nativedir", nativeDir),
         Map.entry("licenses", licenses),
         Map.entry("bootlib.index.json", bootlibIndex),
-        Map.entry("validator-pythonpath.txt", validatorPythonpath),
         Map.entry("jstg-v2.schema.json", validatorSchema),
         Map.entry("jdk-home.txt", jdkHome),
         Map.entry("frontend-tools-path.txt", frontendTools));
@@ -171,19 +162,15 @@ public record Resources(
         missing.add(entry.getKey());
       }
     }
-    if (!Files.isDirectory(jstg2)) {
-      missing.add("jstg2 validator package");
-    }
     if (!missing.isEmpty()) {
       throw new IOException(
           "install tree " + home + " is missing: " + String.join(", ", sorted(missing)));
     }
     List<String> toolsDirs = readFrontendTools(frontendTools);
-    String pythonPath = readRecorded(validatorPythonpath);
-    Path validatorPython = readWrapperPython(home);
     Path javaExe = resolveJava(env, jdkHome);
     List<BootDoc> bootDocs = loadBootlibDocs(bootlibIndex);
-    Map<String, String> hashes = toolHashes(frontend, compilerJar, rtsJar, bcprovJar, jstg2, javaExe);
+    Map<String, String> hashes = toolHashes(
+        frontend, compilerJar, rtsJar, bcprovJar, validatorSchema, javaExe);
     return new Resources(
         home.toAbsolutePath(),
         frontend.toAbsolutePath(),
@@ -194,9 +181,6 @@ public record Resources(
         rtsClasses.toAbsolutePath(),
         nativeDir.toAbsolutePath(),
         licenses.toAbsolutePath(),
-        lib.toAbsolutePath(),
-        validatorPython,
-        pythonPath,
         validatorSchema.toAbsolutePath(),
         toolsDirs,
         bootlibIndex.toAbsolutePath(),
@@ -234,39 +218,6 @@ public record Resources(
       }
     }
     return List.copyOf(dirs);
-  }
-
-  /** The recorded validator {@code PYTHONPATH} (empty when unrecorded). */
-  private static String readRecorded(Path record) throws IOException {
-    try {
-      return Files.readString(record).strip();
-    } catch (IOException e) {
-      throw new IOException("validator pythonpath record unreadable: " + e.getMessage(), e);
-    }
-  }
-
-  /**
-   * The install wrapper's own shebang interpreter, which
-   * {@code make install-demo} writes as an absolute path. The driver
-   * reuses the installed Python binding; it never defaults one.
-   */
-  private static Path readWrapperPython(Path home) throws IOException {
-    Path wrapper = home.resolve("bin").resolve("jvm-unknown-java25-ghc");
-    String first;
-    try (var lines = Files.lines(wrapper)) {
-      first = lines.findFirst().orElseThrow(
-          () -> new IOException("install wrapper is empty: " + wrapper));
-    } catch (IOException e) {
-      throw new IOException("install wrapper unreadable: " + wrapper + ": " + e.getMessage(), e);
-    }
-    if (!first.startsWith("#!")) {
-      throw new IOException("install wrapper has no interpreter line: " + wrapper);
-    }
-    Path python = Path.of(first.substring(2).strip().split("\\s+")[0]);
-    if (!python.isAbsolute()) {
-      throw new IOException("install wrapper names a non-absolute python: " + first);
-    }
-    return python;
   }
 
   /**
@@ -345,33 +296,18 @@ public record Resources(
   }
 
   /**
-   * Exact binding hashes over the install's tool bytes, mirroring the
-   * reference tool-hash record: content hashes for the frontend,
-   * validator package, and jars, plus the resolved JVM path string.
+   * Exact binding hashes over the install's tool bytes: content hashes
+   * for the frontend, validator schema, and jars, plus the resolved JVM
+   * path string. The validator binding is the pinned contract data the
+   * JVM validator binds by hash, never interpreter bytes.
    */
   private static Map<String, String> toolHashes(
-      Path frontend, Path compilerJar, Path rtsJar, Path bcprovJar, Path jstg2, Path javaExe)
+      Path frontend, Path compilerJar, Path rtsJar, Path bcprovJar,
+      Path validatorSchema, Path javaExe)
       throws IOException {
     Map<String, String> hashes = new LinkedHashMap<>();
     hashes.put("frontend", sha256Hex(frontend));
-    MessageDigest validator;
-    try {
-      validator = MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IOException("SHA-256 unavailable", e);
-    }
-    try (Stream<Path> files = Files.list(jstg2)) {
-      for (Path file : files.sorted().toList()) {
-        String name = file.getFileName().toString();
-        if (name.endsWith(".py") && !name.startsWith("test_")) {
-          validator.update(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-          validator.update((byte) 0);
-          validator.update(Files.readAllBytes(file));
-          validator.update((byte) 0);
-        }
-      }
-    }
-    hashes.put("validator", HexFormat.of().formatHex(validator.digest()));
+    hashes.put("validator", sha256Hex(validatorSchema));
     hashes.put("compiler.jar", sha256Hex(compilerJar));
     hashes.put("rts.jar", sha256Hex(rtsJar));
     hashes.put("bcprov.jar", sha256Hex(bcprovJar));

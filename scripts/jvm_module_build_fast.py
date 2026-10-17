@@ -190,7 +190,8 @@ def compile_module(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
-        "module", choices=("rts", "compiler", "rts-test", "compiler-test")
+        "module",
+        choices=("rts", "compiler", "validator", "rts-test", "compiler-test"),
     )
     args = p.parse_args(argv)
     if args.module == "rts":
@@ -200,6 +201,13 @@ def main(argv: list[str] | None = None) -> int:
             out_rel="jvm/rts",
             classpath=[bcprov_jar(build_root())],
             jar_name="ghc-jvm-rts.jar",
+        )
+    elif args.module == "validator":
+        compile_module(
+            name="validator",
+            src=ROOT / "jvm" / "validator" / "src",
+            out_rel="jvm/validator",
+            jar_name="ghc-jvm-validator.jar",
         )
     elif args.module == "compiler":
         rts = build_root() / "jvm" / "rts"

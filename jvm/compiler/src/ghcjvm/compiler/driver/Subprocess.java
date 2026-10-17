@@ -49,9 +49,18 @@ import java.util.regex.Pattern;
  * production. Reader threads are joined on a bound and a linger is
  * reported loudly instead of racing silently.
  *
- * <p>No Python is ever spawned from this class itself; which stages
- * are Python (the installed validator fallback, until parity) and
- * which are {@code java} is the pipeline's decision.
+ * <p>No Python is ever spawned from this class itself; the normal
+ * path is JVM-only and the old Python install is preserved
+ * separately, never consulted here.
+ *
+ * <p>{@link #runSupervised} routes a stage through the adopted
+ * compiler-owned supervisor helper ({@link Supervisor}): stdin stays
+ * open during the run (EOF cancels), the deadline covers execution
+ * plus drain, over-cap refuses at 16 MiB per stream, and post-kill
+ * drain is bounded. Exit meaning stays with the helper's own failure
+ * protocol; raw diagnostics are retained and no claim beyond it is
+ * made. The helper binary must be installed; until then the pipeline
+ * keeps direct-child semantics.
  */
 public final class Subprocess {
   /** Per-stream capture cap; overruns refuse the build, never truncate. */
@@ -62,6 +71,12 @@ public final class Subprocess {
 
   /** Bound for joining one stream-drain thread after the child is reaped. */
   private static final long READER_JOIN_MILLIS = 30_000;
+
+  /** Per-stream capture cap on the supervised route; overruns refuse. */
+  public static final int SUPERVISED_MAX_OUTPUT_BYTES = 16 << 20;
+
+  /** Post-kill drain bound on the supervised route. */
+  private static final long SUPERVISED_JOIN_MILLIS = 2_000;
 
   /** The only caller-override names the reference pipeline ever passes. */
   private static final List<String> EXTRA_NAMES = List.of("PATH", "PYTHONPATH");
@@ -124,16 +139,15 @@ public final class Subprocess {
 
   private Subprocess() {}
 
-  /** What a bounded stage execution produced. */
+  /**
+   * What a bounded stage execution produced.
+   *
+   * @param overCap true when a stream passed the cap: bytes were lost, fail loudly.
+   * @param readersLingered true when a drain thread was still alive after the join bound.
+   */
   public record Outcome(
-      int exit,
-      String stdout,
-      String stderr,
-      /** True when a stream passed the cap: bytes were lost, fail loudly. */
-      boolean overCap,
-      /** True when a drain thread was still alive after the join bound. */
-      boolean readersLingered,
-      boolean timedOut) {}
+      int exit, String stdout, String stderr,
+      boolean overCap, boolean readersLingered, boolean timedOut) {}
 
   /** The sanitized allowlist over the current process environment. */
   public static Map<String, String> sanitizedBase() {
@@ -182,16 +196,7 @@ public final class Subprocess {
     if (argv.isEmpty()) {
       throw new IllegalArgumentException("argv must not be empty");
     }
-    for (String name : extraEnv.keySet()) {
-      if (!EXTRA_NAMES.contains(name)) {
-        throw new IllegalArgumentException(
-            "refusing to forward non-allowlisted override " + name
-                + "; the pipeline passes PATH/PYTHONPATH only");
-      }
-      if (denied(name)) {
-        throw new IllegalArgumentException("refusing to forward credential variable " + name);
-      }
-    }
+    checkExtraEnv(extraEnv);
     ProcessBuilder builder = new ProcessBuilder(new ArrayList<>(argv));
     builder.directory(cwd.toFile());
     Map<String, String> env = builder.environment();
@@ -254,6 +259,109 @@ public final class Subprocess {
         timedOut);
   }
 
+  /** Shared extraEnv gate: PATH/PYTHONPATH complete values only, never credentials. */
+  private static void checkExtraEnv(Map<String, String> extraEnv) {
+    for (String name : extraEnv.keySet()) {
+      if (!EXTRA_NAMES.contains(name)) {
+        throw new IllegalArgumentException(
+            "refusing to forward non-allowlisted override " + name
+                + "; the pipeline passes PATH/PYTHONPATH only");
+      }
+      if (denied(name)) {
+        throw new IllegalArgumentException("refusing to forward credential variable " + name);
+      }
+    }
+  }
+
+  /**
+   * Runs {@code toolArgv} under the adopted supervisor helper.
+   *
+   * <p>The helper owns the group lifetime; Java never signals a group
+   * and never invents a PGID. Stdin stays open during the run and EOF
+   * cancels; the deadline covers execution plus drain; post-kill drain
+   * is bounded at {@value #SUPERVISED_JOIN_MILLIS}ms. Over-cap and
+   * linger refuse loudly like the direct route.
+   */
+  public static Outcome runSupervised(
+      Path supervisorBin,
+      long cpuSeconds,
+      List<String> toolArgv,
+      Path cwd,
+      Duration timeout,
+      Map<String, String> extraEnv)
+      throws IOException {
+    Objects.requireNonNull(supervisorBin, "supervisorBin");
+    Objects.requireNonNull(toolArgv, "toolArgv");
+    Objects.requireNonNull(cwd, "cwd");
+    Objects.requireNonNull(timeout, "timeout");
+    Objects.requireNonNull(extraEnv, "extraEnv");
+    List<String> argv = Supervisor.argv(supervisorBin, timeout, cpuSeconds, toolArgv);
+    checkExtraEnv(extraEnv);
+    ProcessBuilder builder = new ProcessBuilder(new ArrayList<>(argv));
+    builder.directory(cwd.toFile());
+    Map<String, String> env = builder.environment();
+    env.clear();
+    env.putAll(sanitizedBase());
+    env.putAll(extraEnv);
+    Process process = builder.start();
+    java.io.OutputStream stdin = process.getOutputStream();
+    CappedReader stdoutReader =
+        new CappedReader(process.getInputStream(), SUPERVISED_MAX_OUTPUT_BYTES);
+    CappedReader stderrReader =
+        new CappedReader(process.getErrorStream(), SUPERVISED_MAX_OUTPUT_BYTES);
+    Thread stdoutThread = new Thread(stdoutReader, "driver-sup-stdout");
+    Thread stderrThread = new Thread(stderrReader, "driver-sup-stderr");
+    stdoutThread.setDaemon(true);
+    stderrThread.setDaemon(true);
+    stdoutThread.start();
+    stderrThread.start();
+    long deadline = System.nanoTime() + timeout.toNanos();
+    boolean finished;
+    try {
+      finished = process.waitFor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      closeQuietly(stdin);
+      process.destroyForcibly();
+      throw new IOException("interrupted while waiting for supervisor", e);
+    }
+    boolean timedOut = false;
+    if (!finished) {
+      timedOut = true;
+      closeQuietly(stdin);
+      joinMillis(stdoutThread, SUPERVISED_JOIN_MILLIS);
+      joinMillis(stderrThread, SUPERVISED_JOIN_MILLIS);
+      process.destroyForcibly();
+      reap(process);
+    } else {
+      closeQuietly(stdin);
+    }
+    long remaining = Math.max(0, deadline - System.nanoTime());
+    boolean lingered = !joinNanos(stdoutThread, remaining) | !joinNanos(stderrThread, remaining);
+    int exit;
+    try {
+      exit = process.exitValue();
+    } catch (IllegalThreadStateException e) {
+      exit = -1;
+    }
+    boolean overCap = stdoutReader.truncated() || stderrReader.truncated();
+    return new Outcome(
+        exit,
+        stdoutReader.text(),
+        stderrReader.text(),
+        overCap,
+        lingered,
+        timedOut);
+  }
+
+  private static void closeQuietly(java.io.OutputStream stream) {
+    try {
+      stream.close();
+    } catch (IOException e) {
+      // Benign: stdin is best-effort EOF-cancel only; the wait/reap below decides.
+    }
+  }
+
   /** Destroy, grace, forcibly destroy, grace: the direct child only. */
   private static void reap(Process process) {
     try {
@@ -269,8 +377,12 @@ public final class Subprocess {
 
   /** Joins a drain thread on a bound; false when it lingered past it. */
   private static boolean join(Thread thread) {
+    return joinMillis(thread, READER_JOIN_MILLIS);
+  }
+
+  private static boolean joinMillis(Thread thread, long millis) {
     try {
-      thread.join(READER_JOIN_MILLIS);
+      thread.join(millis);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;
@@ -278,14 +390,30 @@ public final class Subprocess {
     return !thread.isAlive();
   }
 
-  /** Stream drain capped at {@link #MAX_OUTPUT_BYTES}; overruns flag. */
+  private static boolean joinNanos(Thread thread, long nanos) {
+    try {
+      thread.join(nanos / 1_000_000L, (int) (nanos % 1_000_000L));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+    return !thread.isAlive();
+  }
+
+  /** Stream drain capped per instance; overruns flag, never truncate silently. */
   private static final class CappedReader implements Runnable {
     private final InputStream stream;
+    private final int cap;
     private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     private boolean truncated;
 
     CappedReader(InputStream stream) {
+      this(stream, MAX_OUTPUT_BYTES);
+    }
+
+    CappedReader(InputStream stream, int cap) {
       this.stream = stream;
+      this.cap = cap;
     }
 
     @Override
@@ -294,7 +422,7 @@ public final class Subprocess {
       try (InputStream in = stream) {
         int read;
         while ((read = in.read(chunk)) != -1) {
-          int room = MAX_OUTPUT_BYTES - buffer.size();
+          int room = cap - buffer.size();
           if (room <= 0) {
             truncated = true;
             continue;

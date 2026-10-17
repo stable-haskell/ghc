@@ -59,7 +59,7 @@ public final class PruneSeam {
     argv.add(assembledJar.toAbsolutePath().toString());
     diagnostics.mark("prune-validate");
     Subprocess.Outcome outcome =
-        Subprocess.run(argv, resources.validatorHome(), timeout, Map.of());
+        Subprocess.run(argv, resources.installHome(), timeout, Map.of());
     diagnostics.done("prune-validate", "production validation of " + assembledJar.getFileName());
     if (outcome.timedOut()) {
       throw new IOException("prune validation timed out after " + timeout);

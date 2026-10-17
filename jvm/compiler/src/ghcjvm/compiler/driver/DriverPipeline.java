@@ -127,7 +127,7 @@ public final class DriverPipeline {
       diagnostics.mark("compiler");
       Subprocess.Outcome compiled = Subprocess.run(
           compileArgv(resources, programJar, allDocs),
-          resources.validatorHome(),
+          resources.installHome(),
           request.timeout(),
           Map.of());
       diagnostics.done("compiler", "exit " + compiled.exit());
@@ -137,7 +137,7 @@ public final class DriverPipeline {
       diagnostics.mark("assembly");
       Subprocess.Outcome assembly = Subprocess.run(
           assembleArgv(resources, programJar, building),
-          resources.validatorHome(),
+          resources.installHome(),
           request.timeout(),
           Map.of());
       diagnostics.done("assembly", "exit " + assembly.exit());

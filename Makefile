@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -323,6 +323,9 @@ rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling
 compiler-build-fast: ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
 	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
 
+validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
+	@$(PYTHON) scripts/jvm_module_build_fast.py validator
+
 # Executable-jar packaging (Goal 0028): retained validated JSTG inputs.
 # HELLO_DOCS_LIST names a file listing the 205 Hello JSTG documents (kept
 # out of the repo at 86MB; override to reproduce from other inputs).
@@ -518,7 +521,7 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  echo "jdk_home=$$JAVA_HOME ($$JAVA_LINE)"; \
 	  cat "$$SNAP/reuse.txt"; } > "$$SNAP/provenance.txt"; \
 	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"
-install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
+install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo: run make prepare-demo first" >&2; exit 2; fi
 	@if [ ! -f scripts/jvm_unknown_java25_ghc.py ]; then echo "install-demo: missing scripts/jvm_unknown_java25_ghc.py" >&2; exit 2; fi
@@ -540,7 +543,7 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	cp "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" "$$P/libexec/ghc-jvm/frontend-tools-path.txt"; \
 	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
 	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
-	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$$P/libexec/ghc-jvm/jvm/"; \
+	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-validator.jar" "$$P/libexec/ghc-jvm/jvm/"; \
 	rm -rf "$$P/libexec/ghc-jvm/jvm/rts"; cp -R "$(BUILD_ROOT)/jvm/rts" "$$P/libexec/ghc-jvm/jvm/rts"; \
 	cp "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" "$$P/libexec/ghc-jvm/deps/"; \
 	rm -rf "$$P/libexec/ghc-jvm/native" "$$P/libexec/ghc-jvm/licenses"; \
@@ -560,6 +563,19 @@ install-demo: ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the che
 	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "install_python=$$PYBIN"; echo "frontend_tools=$$TOOLS_DIR ($$CLANG_VER)"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	"$$P/bin/jvm-unknown-java25-ghc" --version; \
 	echo "install-demo: installed to $$P"
+
+install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jvm-unknown-java25-ghc-java (same PREFIX layout; working Python command untouched)
+	@if [ -z "$(PREFIX)" ]; then echo "install-demo-java: PREFIX=<dir> is required" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; \
+	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-demo-java: no jdk-home.txt; run make install-demo first" >&2; exit 2; fi; \
+	for j in ghc-jvm-compiler.jar ghc-jvm-rts.jar ghc-jvm-validator.jar; do \
+	  if [ ! -f "$$P/libexec/ghc-jvm/jvm/$$j" ]; then echo "install-demo-java: missing $$j; run make install-demo first" >&2; exit 2; fi; \
+	done; \
+	if [ ! -f "$$P/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" ]; then echo "install-demo-java: missing bcprov; run make install-demo first" >&2; exit 2; fi; \
+	install -m 755 scripts/jvm_java_toolchain.sh "$$P/bin/jvm-unknown-java25-ghc-java"; \
+	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
+	echo "install-demo-java: installed to $$P"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test
