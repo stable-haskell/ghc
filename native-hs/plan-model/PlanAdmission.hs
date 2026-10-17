@@ -18,8 +18,10 @@
 --
 -- Admitted worker (the FIRST plan instance of the general literal): one
 -- actual closed reentrant two-raw-@Int#@ worker whose body is a @case@ on
--- primop @<#@ over the two formals with exactly one @1#@ arm (THEN) and
--- the @__DEFAULT@ arm (ELSE); each arm is @+#@\/@-#@\/@*#@ arithmetic over
+-- primop @<#@ (or @>#@, with the condition operands swapped into the
+-- same @iflt@ lowering) over the two formals with exactly one @1#@ arm
+-- (THEN) and the @__DEFAULT@ arm (ELSE); each arm is @+#@\/@-#@\/@*#@
+-- arithmetic over
 -- formals, canonical @int@ literals, and strict sats (a @let@-bound
 -- nullary closure, or a single-@DEFAULT@-@case@ over an admitted op, both
 -- with out-of-scope references refused). Sats are admitted only over the
@@ -222,11 +224,13 @@ identPosition _ _ = Nothing
 -- Body projection: case-on-<# with 1#/DEFAULT arms
 -- ------------------------------------------------------------------
 
--- | Project the worker body: a @case@ on primop @<#@ over two operands
--- with exactly one @1#@ arm (THEN) and the @__DEFAULT@ arm (ELSE), in
--- either order. The condition operands are formals or validated
--- literals (no sat is in scope at the scrutinee); sats cannot appear in
--- the condition because 'MvpSpec' conditions are leaf operands only.
+-- | Project the worker body: a @case@ on primop @<#@ (or @>#@, whose
+-- operands swap so the taken-branch still means @1#@) over two
+-- operands with exactly one @1#@ arm (THEN) and the @__DEFAULT@ arm
+-- (ELSE), in either order. The condition operands are formals or
+-- validated literals (no sat is in scope at the scrutinee); sats
+-- cannot appear in the condition because 'MvpSpec' conditions are
+-- leaf operands only.
 projectBody :: [Ident] -> JVal -> Either String ((Operand, Operand), Arith, Arith)
 projectBody formals body = do
   kvs <- atObj "rhs.body" body
@@ -244,15 +248,20 @@ projectBody formals body = do
   opKvs <- atObj "rhs.body.scrut.op" opVal
   opK <- atStr "k" opKvs
   opName <- atStr "name" opKvs
-  if opK /= "primop" || opName /= "<#"
-    then Left ("scrutinee is not primop <# : " ++ opK ++ " " ++ opName)
-    else Right ()
+  swapCond <- case (opK, opName) of
+    ("primop", "<#") -> Right False
+    -- @>#@ over @(x, y)@ means exactly what @<#@ over @(y, x)@
+    -- means: swap the condition operands into the existing @iflt@
+    -- lowering (taken iff first \< second). No new physical op, no
+    -- second pipeline; anything else refuses.
+    ("primop", ">#") -> Right True
+    _ -> Left ("scrutinee is not primop <# or ># : " ++ opK ++ " " ++ opName)
   scrutArgs <- atArr "args" scrutKvs
   condOps <- case scrutArgs of
     [c0, c1] -> do
       o0 <- condOperand formals c0
       o1 <- condOperand formals c1
-      Right (o0, o1)
+      Right (if swapCond then (o1, o0) else (o0, o1))
     _ -> Left ("scrutinee arity is not 2: " ++ show (length scrutArgs))
   scrutReps <- atArr "result_reps" scrutKvs >>= strList "rhs.body.scrut.result_reps"
   if scrutReps /= ["int"]

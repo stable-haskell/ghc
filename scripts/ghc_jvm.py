@@ -794,6 +794,94 @@ def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list
     return 0
 
 
+def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[str]) -> int:
+    """Opt-in whole-method plan lowering: run the native plan encoder on the
+    selected exported user document and write the sidecar the Java plan
+    bridge discovers. Returns 0 on success (or when the flag is absent),
+    1 on build failure, 2 on flag usage errors. The compiler re-validates
+    everything (contract, bindings, method target); a bad plan fails the
+    module loudly there, never silently. This function chooses no opcodes,
+    no slots, and no method labels: the method owner derives
+    deterministically (hs/unit/module, the exact rule the verifier
+    enforces) and the method name is the caller-supplied
+    compiler-resolved b<label>, re-verified at code generation."""
+    spec = getattr(args, "plan_lowering", None)
+    if not spec:
+        return 0
+    enc = getattr(args, "plan_encoder_bin", None)
+    if not enc or not Path(enc).is_file():
+        print(f"{DEMO_PROG}: --plan-lowering needs an existing --plan-encoder-bin", file=sys.stderr)
+        return 2
+    method_name = getattr(args, "plan_method_name", None)
+    if not method_name:
+        print(f"{DEMO_PROG}: --plan-lowering needs --plan-method-name b<label>", file=sys.stderr)
+        return 2
+    if "=" not in spec:
+        print(f"{DEMO_PROG}: --plan-lowering wants DOC=unit:module:name:ns, got: {spec}", file=sys.stderr)
+        return 2
+    doc_base, _, ident = spec.partition("=")
+    parts = ident.split(":")
+    if not doc_base or len(parts) != 4 or not all(parts):
+        print(f"{DEMO_PROG}: --plan-lowering wants DOC=unit:module:name:ns, got: {spec}", file=sys.stderr)
+        return 2
+    unit, module, name, ns = parts
+    want = doc_base + ".jstg.json"
+    doc = next((p for p in user_docs if Path(p).name == want), None)
+    if doc is None:
+        print(f"{DEMO_PROG}: --plan-lowering document {want} not among exported user docs", file=sys.stderr)
+        return 1
+    doc_bytes = Path(doc).read_bytes()
+    # Same source-binding discipline as the worker lane: the only Haskell
+    # source this script can prove the frontend consumed is `src` itself.
+    if doc_base_separator_bad(doc_base):
+        print(f"{DEMO_PROG}: --plan-lowering document {want} is not a plain module file name",
+              file=sys.stderr)
+        return 1
+    hs = src.parent / (doc_base + ".hs")
+    try:
+        same_file = hs.resolve() == src.resolve()
+    except OSError:
+        same_file = False
+    if not same_file or not hs.is_file():
+        print(f"{DEMO_PROG}: --plan-lowering source {hs} is not the compiled source {src}", file=sys.stderr)
+        return 1
+    owner = "hs/" + unit + "/" + module.replace(".", "/")
+    try:
+        # Established-provider digests (hashlib) carried as explicit
+        # producer assertions; the encoder is pure projection, the
+        # compiler re-checks the doc digest against these exact bytes.
+        r = procgroup.run([str(enc), str(doc), "--worker", unit, module, name, ns,
+                           "--source", str(hs),
+                           "--doc-sha256", hashlib.sha256(doc_bytes).hexdigest(),
+                           "--source-sha256", hashlib.sha256(hs.read_bytes()).hexdigest(),
+                           "--method-owner", owner, "--method-name", method_name],
+                          cwd=str(tmp), timeout=args.timeout,
+                          env=build_env())
+    except subprocess.TimeoutExpired:
+        print(f"{DEMO_PROG}: plan-encode timed out", file=sys.stderr)
+        return 1
+    sys.stderr.write(r.stdout or "")
+    sys.stderr.write(r.stderr or "")
+    if r.returncode != 0:
+        print(f"{DEMO_PROG}: plan-encode refused {doc_base} {name}", file=sys.stderr)
+        return 1
+    plan_text = r.stdout or ""
+    try:
+        plan_doc = json.loads(plan_text)
+    except ValueError:
+        print(f"{DEMO_PROG}: plan-encode emitted no single plan document", file=sys.stderr)
+        return 1
+    if not isinstance(plan_doc, dict) or plan_doc.get("plan_schema") != 1 \
+            or plan_doc.get("profile") != "mplan-blockInt-v1":
+        print(f"{DEMO_PROG}: plan-encode emitted no single plan document", file=sys.stderr)
+        return 1
+    side_path = str(Path(doc).parent / (doc_base + ".plan.json"))
+    # Exact encoder bytes: the Java reader requires canonical form and
+    # the receipt binds these exact bytes.
+    Path(side_path).write_bytes(plan_text.encode("utf-8"))
+    return 0
+
+
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
     # Default-off phase timings (stderr only; the stdout contract stays
@@ -840,6 +928,10 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         if lower_worker(args, tmp, src, user_docs) != 0:
             return 1
         done("worker-lowering")
+        mark("plan-lowering")
+        if lower_plan(args, tmp, src, user_docs) != 0:
+            return 1
+        done("plan-lowering")
         all_docs = [str(p) for p in boot_docs] + user_docs
         if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done) != 0:
             return 3
@@ -955,6 +1047,16 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         "code generation with receipt attribution (default off)")
     parser.add_argument("--worker-encoder-bin", default=None, metavar="PATH",
                         help="Haskell worker-encode binary (required with --worker-lowering)")
+    parser.add_argument("--plan-lowering", default=None, metavar="DOC=unit:module:name:ns",
+                        help="opt-in: lower one worker binding through the native plan "
+                        "encoder (DOC.jstg.json among the exported user docs, selected "
+                        "by full qualified identity) and substitute its whole method at "
+                        "code generation with receipt attribution (default off)")
+    parser.add_argument("--plan-encoder-bin", default=None, metavar="PATH",
+                        help="native plan-encode binary (required with --plan-lowering)")
+    parser.add_argument("--plan-method-name", default=None, metavar="b<label>",
+                        help="compiler-resolved target method for --plan-lowering "
+                        "(re-verified at code generation; never a guessed name)")
     parser.add_argument("--version", action="store_true")
     a = parser.parse_args(rest)
     if a.version:

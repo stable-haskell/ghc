@@ -1194,21 +1194,30 @@ final class Codegen {
   }
 
   /**
+   * Target method context for a plan substitution: the plan method
+   * must name exactly the {@code b<label>} method of the class
+   * actually being emitted. Owner and name are both checked (the
+   * name alone is not a binding proof: a plan for another module's
+   * block refuses here instead of emitting into this class).
+   */
+  static void checkPlanTarget(Plan.PlanData plan, String className, String want) throws Failure {
+    if (!plan.method().owner().equals(className)) {
+      throw new Failure("method plan owner " + plan.method().owner()
+          + " is not the emitted class " + className);
+    }
+    if (!plan.method().name().equals(want)) {
+      throw new Failure("method plan targets " + plan.method().name()
+          + " but the admitted binding resolves to " + want);
+    }
+  }
+
+  /**
    * Whole-method plan substitution (ADR 0026): the Haskell-produced
-   * plan already contains the prologue (bank loads), the arithmetic,
-   * and the tail (result store plus contract-fixed status), so it
-   * replaces {@code spec.body} BEFORE the normal Java argument
-   * prologue instead of running it. Lane counts and formal arity
-   * still record the Haskell closure shape for block metadata; the
-   * executable body is Haskell-chosen and Java replays it
-   * mechanically, choosing nothing.
-   *
-   * <p>Target method context is bound here: the plan method name
-   * must be exactly {@code b<label>} for this binding's
-   * first-pass entry label (labels are allocated before any call
-   * resolves, so the check is order-independent). A producer that
-   * names any other method fails the module loudly instead of
-   * emitting into a guessed Haskell binding.
+   * plan already contains the prologue, the arithmetic, and the tail,
+   * so it replaces {@code spec.body} BEFORE the normal Java argument
+   * prologue instead of running it. The target context check resolves
+   * the admitted binding's entry label first, so the check is
+   * order-independent.
    */
   private void entryPlan(Ident fn, Closure cl) throws Failure {
     Plan.PlanData plan = planSel.plan();
@@ -1217,9 +1226,10 @@ final class Codegen {
       throw new Failure("method plan for " + fn.pretty() + " has no entry block");
     }
     String want = "b" + label;
-    if (!plan.method().name().equals(want)) {
-      throw new Failure("method plan targets " + plan.method().name()
-          + " but admitted binding " + fn.pretty() + " resolves to " + want);
+    try {
+      checkPlanTarget(plan, className, want);
+    } catch (Failure e) {
+      throw new Failure(e.getMessage() + " for admitted binding " + fn.pretty());
     }
     BlockSpec spec = blocks.get(label);
     int[] lanes = laneCounts(cl.args());

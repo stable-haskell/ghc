@@ -20,8 +20,7 @@
 -- against the exact input bytes, and every other binding still
 -- refuses loudly. This module owns no cryptographic code.
 --
--- Word banks are FIXED to @w[0]@ result, @w[1]@ first formal, @w[2]@
--- second formal... no: the production contract is result @w[0]@
+-- Word banks are FIXED by the production contract: result @w[0]@
 -- with the two formals on banks 0 and 1 (@Codegen@ @wi=0@). There
 -- is deliberately no bank-override flag: an arbitrary override is
 -- not admissible as admission proof.
@@ -31,13 +30,14 @@
 -- The plan JSON on stdout is the ONLY success output.
 module Main where
 
+import Control.Exception (bracket)
 import Jstg.Json (parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanLower (lowerMvpWorker)
 import PlanModel (encodePlan)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
-import System.IO (IOMode (..), hClose, hGetContents, hPutStrLn, hSetBinaryMode, openBinaryFile, stderr)
+import System.IO (IOMode (..), hClose, hGetContents, hPutStrLn, hSetEncoding, openFile, stderr, utf8)
 import System.IO.Error (catchIOError)
 
 data Config = Config
@@ -118,23 +118,31 @@ run prog cfg = do
   where
     die msg = hPutStrLn stderr msg >> exitWith (ExitFailure 1)
 
--- | Read a file as raw bytes (one 'Char' per byte): binary mode, fully
--- forced before close. The bytes feed the document parser; the
--- digests bound into the plan come from the caller's assertion
--- flags (established providers), never from re-hashing here.
+-- | Read a file as strict UTF-8 text: explicit 'utf8' decoding
+-- (never locale-dependent, never one-Char-per-byte), fully forced
+-- before a bracketed close. Undecodable bytes refuse loudly with
+-- rc 1 instead of parsing as mojibake. The text feeds the document
+-- parser; the digests bound into the plan come from the caller's
+-- assertion flags over the raw file bytes (established providers),
+-- never from re-hashing here.
+--
+-- Profile limit (marked, not claimed): non-ASCII input is decoded
+-- exactly, but full UTF-8 identifier coverage is not qualified
+-- here; the ASCII production profile is the qualified path.
 readBytes :: String -> FilePath -> IO String
 readBytes prog path = do
   content <-
     catchIOError
-      (do
-        h <- openBinaryFile path ReadMode
-        hSetBinaryMode h True
-        body <- hGetContents h
-        let n = length body
-        n `seq` hClose h
-        return body)
+      (bracket
+        (openFile path ReadMode)
+        hClose
+        (\h -> do
+          hSetEncoding h utf8
+          body <- hGetContents h
+          let n = length body
+          n `seq` return body))
       (\e -> do
-        hPutStrLn stderr (prog ++ ": cannot read file: " ++ path ++ ": " ++ show e)
+        hPutStrLn stderr (prog ++ ": cannot read file (or not valid UTF-8): " ++ path ++ ": " ++ show e)
         exitWith (ExitFailure 1))
   return content
 

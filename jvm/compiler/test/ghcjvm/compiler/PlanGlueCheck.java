@@ -225,6 +225,31 @@ public final class PlanGlueCheck {
     check("b9 shape selects (exact label is Codegen's job)",
         sel9 != null && sel9.plan().method().name().equals("b9"));
 
+    // Target method context: owner AND name bind the emitted class.
+    // A plan for another module's block refuses even with a right-shaped name.
+    boolean ownerRefused = false;
+    try {
+      Codegen.checkPlanTarget(sel.plan(), "hs/main/Other", "b0");
+    } catch (Codegen.Failure expected) {
+      ownerRefused = true;
+    }
+    check("wrong owner refuses", ownerRefused);
+    boolean labelRefused = false;
+    try {
+      Codegen.checkPlanTarget(sel.plan(), "hs/main/Main", "b9");
+    } catch (Codegen.Failure expected) {
+      labelRefused = true;
+    }
+    check("wrong label refuses", labelRefused);
+    boolean contextOk = false;
+    try {
+      Codegen.checkPlanTarget(sel.plan(), "hs/main/Main", "b0");
+      contextOk = true;
+    } catch (Codegen.Failure unexpected) {
+      contextOk = false;
+    }
+    check("exact context passes", contextOk);
+
     // Tampered plan bytes fail the select-time re-verification.
     String tampered = good.replace("\"slot\":0,\"type\":\"ref\"},{\"cat\":1",
         "\"slot\":9,\"type\":\"ref\"},{\"cat\":1");
