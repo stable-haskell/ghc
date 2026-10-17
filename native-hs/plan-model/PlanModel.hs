@@ -1,0 +1,934 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Whole-method typed plan v1: Haskell-side types, exact-key JSON
+-- encoding, strict decoding, and structural validation.
+--
+-- The normative contract is @docs/adr/0026-whole-method-plan-v1.md@
+-- (ADOPTED): canonical JSON V1.1 (sorted keys) embedded as
+-- @META-INF/ghcjvm/method-plan.json@, instance @(Fiber)I@ ABI with
+-- reserved slots 0\/1, definite-initialization label states,
+-- forward-only DAG, decoupled protocol receipt, legacy T1 and the
+-- frozen 7-key receipt untouched.
+--
+-- Every record carries exactly its specified keys: the encoder
+-- emits them by construction and the decoder refuses any extra,
+-- missing, or duplicated key. Anything the contract leaves
+-- ambiguous refuses here and is recorded by the caller.
+module PlanModel
+  ( WorkerIdent (..)
+  , MethodRef (..)
+  , SlotType (..)
+  , SlotDecl (..)
+  , ReservedSlot (..)
+  , Op (..)
+  , Admission (..)
+  , Plan (..)
+  , planSchema
+  , planProfile
+  , planDescriptor
+  , planGate
+  , limitMaxSlots
+  , limitMaxInstructions
+  , limitMaxLabels
+  , exactReserved
+  , checkCanonicalInt64
+  , encodePlan
+  , decodePlan
+  , validatePlan
+  ) where
+
+import Data.Char (isDigit, ord)
+import Data.List (nub, sort)
+import Jstg.Json (JVal (..))
+
+-- | Full worker identity @{unit, module, name, ns}@.
+data WorkerIdent = WorkerIdent
+  { wUnit :: String
+  , wModule :: String
+  , wName :: String
+  , wNs :: String
+  } deriving (Eq, Show)
+
+-- | Emitted-method binding: generated @Code@ subclass owner plus
+-- private instance @b<label>(Fiber)I@ name.
+data MethodRef = MethodRef
+  { mOwner :: String
+  , mName :: String
+  } deriving (Eq, Show)
+
+-- | Physical slot value classes in v1.
+data SlotType = TyLong | TyInt | TyRef
+  deriving (Eq, Ord, Show)
+
+-- | One nonoverlapping physical interval @{start, cat, type}@.
+-- A cat-2 interval occupies @start@ and @start+1@ as an
+-- unsplittable pair; only the start is addressable.
+data SlotDecl = SlotDecl
+  { sStart :: Int
+  , sCat :: Int
+  , sType :: SlotType
+  } deriving (Eq, Show)
+
+-- | One reserved entry slot @{slot, cat, type, role}@.
+data ReservedSlot = ReservedSlot
+  { rSlot :: Int
+  , rCat :: Int
+  , rType :: SlotType
+  , rRole :: String
+  } deriving (Eq, Show)
+
+-- | Physical JVM ops of plan v1 (exact grammar, no @invoke*@).
+data Op
+  = OALoad Int
+  | OLLoad Int
+  | OILoad Int
+  | OLStore Int
+  | OIStore Int
+  | OLdcLong Integer
+  | OLdcInt Integer
+  | OGetField
+  | OLALoad
+  | OLAStore
+  | OLAdd
+  | OLSub
+  | OLMul
+  | OLCmp
+  | OIfeq String
+  | OIflt String
+  | OGoto String
+  | OLabel String [Int]
+  | OIReturn
+  deriving (Eq, Show)
+
+-- | Attached producer assertion with exactly @{worker,
+-- doc_sha256, source_sha256, gate}@. An assertion plus bindings,
+-- NOT a semantic proof.
+data Admission = Admission
+  { aWorker :: WorkerIdent
+  , aDocHash :: String
+  , aSrcHash :: String
+  , aGate :: String
+  } deriving (Eq, Show)
+
+-- | The whole-method plan. @regions@ is always @[]@ and
+-- @source_meta@ always @{}@: nonempty either refuses.
+data Plan = Plan
+  { pWorker :: WorkerIdent
+  , pMethod :: MethodRef
+  , pDocHash :: String
+  , pSrcHash :: String
+  , pReserved :: [ReservedSlot]
+  , pSlots :: [SlotDecl]
+  , pCode :: [Op]
+  , pAdmission :: Admission
+  } deriving (Eq, Show)
+
+-- | Required @plan_schema@ value.
+planSchema :: Integer
+planSchema = 1
+
+-- | Required v1 ABI profile.
+planProfile :: String
+planProfile = "mplan-blockInt-v1"
+
+-- | Required block descriptor @(Lghcjvm/rts/Fiber;)I@.
+planDescriptor :: String
+planDescriptor = "(Lghcjvm/rts/Fiber;)I"
+
+-- | Required admission gate literal.
+planGate :: String
+planGate = "native-plan-v1"
+
+-- | Limit caps: usage above any of these refuses.
+limitMaxSlots :: Int
+limitMaxSlots = 16
+
+limitMaxInstructions :: Int
+limitMaxInstructions = 64
+
+limitMaxLabels :: Int
+limitMaxLabels = 16
+
+-- | The exact required @reserved@ binding: slot 0 receiver, slot 1
+-- fiber, both cat-1 refs.
+exactReserved :: [ReservedSlot]
+exactReserved =
+  [ ReservedSlot 0 1 TyRef "receiver"
+  , ReservedSlot 1 1 TyRef "fiber"
+  ]
+
+-- | Canonical decimal @int64@ text: optional single leading @-@,
+-- no @+@, no leading zeros, no whitespace or fraction\/exponent,
+-- @-0@ rejected, value in int64 range. This mirrors the refusal
+-- semantics of @LowerAddLiteral.parseCanonicalInt64@ (which is not
+-- exported, so the rule set is restated here without touching that
+-- module); @ldc_long@ values must satisfy it.
+checkCanonicalInt64 :: String -> Either String Integer
+checkCanonicalInt64 text =
+  let int64Min = -9223372036854775808
+      int64Max = 9223372036854775807
+      (neg, digs) = case text of
+        ('-' : rest) -> (True, rest)
+        _ -> (False, text)
+  in if null digs || any (not . isDigit) digs
+       then Left ("value is not canonical int64 text: " ++ text)
+       else case digs of
+         ('0' : _ : _) -> Left ("value has leading zeros: " ++ text)
+         _ ->
+          let mag = foldl (\a c -> a * 10 + toInteger (ord c - ord '0')) 0 digs
+              val = if neg then negate mag else mag
+          in if neg && mag == 0
+               then Left ("value is not canonical int64 text: " ++ text)
+               else if val < int64Min || val > int64Max
+                 then Left ("value out of int64 range: " ++ text)
+                 else Right val
+
+-- ------------------------------------------------------------------
+-- Minimal JSON AST with sorted-key rendering (canonical V1.1)
+-- ------------------------------------------------------------------
+
+data PJson
+  = PStr String
+  | PInt Integer
+  | PArr [PJson]
+  | PObj [(String, PJson)]
+
+renderJson :: PJson -> String
+renderJson (PStr t) = '"' : escapeJson t ++ "\""
+renderJson (PInt n) = show n
+renderJson (PArr vs) = "[" ++ joinWith "," (map renderJson vs) ++ "]"
+renderJson (PObj kvs) = "{" ++ joinWith "," (map renderKV kvs) ++ "}"
+  where
+    renderKV (k, v) = '"' : escapeJson k ++ "\":" ++ renderJson v
+
+joinWith :: String -> [String] -> String
+joinWith _ [] = ""
+joinWith _ [one] = one
+joinWith sep (one : rest) = one ++ sep ++ joinWith sep rest
+
+escapeJson :: String -> String
+escapeJson [] = []
+escapeJson (c : rest) = escapeChar c ++ escapeJson rest
+
+escapeChar :: Char -> String
+escapeChar '"' = "\\\""
+escapeChar '\\' = "\\\\"
+escapeChar '\b' = "\\b"
+escapeChar '\f' = "\\f"
+escapeChar '\n' = "\\n"
+escapeChar '\r' = "\\r"
+escapeChar '\t' = "\\t"
+escapeChar c
+  | ord c < 0x20 = "\\u" ++ hex4 (ord c)
+  | otherwise = [c]
+
+hex4 :: Int -> String
+hex4 n = map (hexDigitAt n) ([12, 8, 4, 0] :: [Int])
+  where
+    hexDigitAt v shift = "0123456789abcdef" !! ((v `div` (2 ^ shift)) `mod` 16)
+
+-- ------------------------------------------------------------------
+-- Exact-key JSON encoding (keys sorted by construction)
+-- ------------------------------------------------------------------
+
+encodeSlotType :: SlotType -> PJson
+encodeSlotType TyLong = PStr "long"
+encodeSlotType TyInt = PStr "int"
+encodeSlotType TyRef = PStr "ref"
+
+encodeWorker :: WorkerIdent -> PJson
+encodeWorker w =
+  PObj
+    [ ("module", PStr (wModule w))
+    , ("name", PStr (wName w))
+    , ("ns", PStr (wNs w))
+    , ("unit", PStr (wUnit w))
+    ]
+
+encodeMethod :: MethodRef -> PJson
+encodeMethod m =
+  PObj
+    [ ("name", PStr (mName m))
+    , ("owner", PStr (mOwner m))
+    ]
+
+encodeReserved :: ReservedSlot -> PJson
+encodeReserved r =
+  PObj
+    [ ("cat", PInt (toInteger (rCat r)))
+    , ("role", PStr (rRole r))
+    , ("slot", PInt (toInteger (rSlot r)))
+    , ("type", encodeSlotType (rType r))
+    ]
+
+encodeSlot :: SlotDecl -> PJson
+encodeSlot s =
+  PObj
+    [ ("cat", PInt (toInteger (sCat s)))
+    , ("start", PInt (toInteger (sStart s)))
+    , ("type", encodeSlotType (sType s))
+    ]
+
+encodeOp :: Op -> PJson
+encodeOp (OALoad s) = PObj [("op", PStr "aload"), ("slot", PInt (toInteger s))]
+encodeOp (OLLoad s) = PObj [("op", PStr "lload"), ("slot", PInt (toInteger s))]
+encodeOp (OILoad s) = PObj [("op", PStr "iload"), ("slot", PInt (toInteger s))]
+encodeOp (OLStore s) = PObj [("op", PStr "lstore"), ("slot", PInt (toInteger s))]
+encodeOp (OIStore s) = PObj [("op", PStr "istore"), ("slot", PInt (toInteger s))]
+encodeOp (OLdcLong n) = PObj [("op", PStr "ldc_long"), ("value", PStr (show n))]
+encodeOp (OLdcInt n) = PObj [("op", PStr "ldc_int"), ("value", PInt n)]
+encodeOp OGetField =
+  PObj
+    [ ("descriptor", PStr "[J")
+    , ("name", PStr "w")
+    , ("op", PStr "getfield")
+    , ("owner", PStr "ghcjvm/rts/Fiber")
+    ]
+encodeOp OLALoad = PObj [("op", PStr "laload")]
+encodeOp OLAStore = PObj [("op", PStr "lastore")]
+encodeOp OLAdd = PObj [("op", PStr "ladd")]
+encodeOp OLSub = PObj [("op", PStr "lsub")]
+encodeOp OLMul = PObj [("op", PStr "lmul")]
+encodeOp OLCmp = PObj [("op", PStr "lcmp")]
+encodeOp (OIfeq t) = PObj [("op", PStr "ifeq"), ("target", PStr t)]
+encodeOp (OIflt t) = PObj [("op", PStr "iflt"), ("target", PStr t)]
+encodeOp (OGoto t) = PObj [("op", PStr "goto"), ("target", PStr t)]
+encodeOp (OLabel name inited) =
+  PObj
+    [ ("initialized", PArr (map (PInt . toInteger) inited))
+    , ("name", PStr name)
+    , ("op", PStr "label")
+    ]
+encodeOp OIReturn = PObj [("op", PStr "ireturn")]
+
+encodeAdmission :: Admission -> PJson
+encodeAdmission a =
+  PObj
+    [ ("doc_sha256", PStr (aDocHash a))
+    , ("gate", PStr (aGate a))
+    , ("source_sha256", PStr (aSrcHash a))
+    , ("worker", encodeWorker (aWorker a))
+    ]
+
+encodeLimits :: PJson
+encodeLimits =
+  PObj
+    [ ("max_instructions", PInt (toInteger limitMaxInstructions))
+    , ("max_labels", PInt (toInteger limitMaxLabels))
+    , ("max_slots", PInt (toInteger limitMaxSlots))
+    ]
+
+-- | Canonical V1.1 JSON text of the whole plan. Key order is
+-- sorted at every level by construction.
+encodePlan :: Plan -> String
+encodePlan p =
+  renderJson
+    (PObj
+       [ ("admission", encodeAdmission (pAdmission p))
+       , ("code", PArr (map encodeOp (pCode p)))
+       , ("descriptor", PStr planDescriptor)
+       , ("doc_sha256", PStr (pDocHash p))
+       , ("limits", encodeLimits)
+       , ("method", encodeMethod (pMethod p))
+       , ("plan_schema", PInt planSchema)
+       , ("profile", PStr planProfile)
+       , ("regions", PArr [])
+       , ("reserved", PArr (map encodeReserved (pReserved p)))
+       , ("source_meta", PObj [])
+       , ("source_sha256", PStr (pSrcHash p))
+       , ("slots", PArr (map encodeSlot (pSlots p)))
+       , ("worker", encodeWorker (pWorker p))
+       ])
+
+-- ------------------------------------------------------------------
+-- Strict decoding: exact keys everywhere, no extras
+-- ------------------------------------------------------------------
+
+asObj :: String -> JVal -> Either String [(String, JVal)]
+asObj _ (JObj kvs) = Right kvs
+asObj ctx _ = Left ("expected object at " ++ ctx)
+
+asArr :: String -> JVal -> Either String [JVal]
+asArr _ (JArr vs) = Right vs
+asArr ctx _ = Left ("expected array at " ++ ctx)
+
+asStr :: String -> JVal -> Either String String
+asStr _ (JStr t) = Right t
+asStr ctx _ = Left ("expected string at " ++ ctx)
+
+-- | Plain JSON integer syntax (no fraction, exponent, or leading
+-- zeros): @-?(0|[1-9][0-9]*)@.
+asInt :: String -> JVal -> Either String Integer
+asInt _ (JNum raw)
+  | validIntText raw = Right (read raw)
+asInt ctx (JNum raw) = Left ("malformed integer at " ++ ctx ++ ": " ++ raw)
+asInt ctx _ = Left ("expected integer at " ++ ctx)
+
+validIntText :: String -> Bool
+validIntText [] = False
+validIntText ('-' : rest) = validDigits rest
+validIntText text = validDigits text
+
+validDigits :: String -> Bool
+validDigits [] = False
+validDigits "0" = True
+validDigits (c : rest) = c >= '1' && c <= '9' && all isDigit rest
+
+-- | Require exactly the named keys: missing, extra, and duplicated
+-- keys all refuse.
+exactKeys :: String -> [String] -> [(String, JVal)] -> Either String [(String, JVal)]
+exactKeys ctx want kvs = do
+  let names = map fst kvs
+  if length (nub names) /= length names
+    then Left ("duplicated key at " ++ ctx)
+    else Right ()
+  if sort names /= sort want
+    then Left ("key mismatch at " ++ ctx)
+    else Right kvs
+
+field :: String -> [(String, JVal)] -> Either String JVal
+field name kvs =
+  case lookup name kvs of
+    Just v -> Right v
+    Nothing -> Left ("missing field: " ++ name)
+
+decodeWorker :: String -> JVal -> Either String WorkerIdent
+decodeWorker ctx val = do
+  kvs <- asObj ctx val
+  exact <- exactKeys ctx ["module", "name", "ns", "unit"] kvs
+  u <- field "unit" exact >>= asStr (ctx ++ ".unit")
+  m <- field "module" exact >>= asStr (ctx ++ ".module")
+  n <- field "name" exact >>= asStr (ctx ++ ".name")
+  s <- field "ns" exact >>= asStr (ctx ++ ".ns")
+  Right (WorkerIdent u m n s)
+
+decodeMethod :: JVal -> Either String MethodRef
+decodeMethod val = do
+  kvs <- asObj "method" val
+  exact <- exactKeys "method" ["name", "owner"] kvs
+  n <- field "name" exact >>= asStr "method.name"
+  o <- field "owner" exact >>= asStr "method.owner"
+  Right (MethodRef o n)
+
+decodeSlotType :: String -> JVal -> Either String SlotType
+decodeSlotType ctx val = do
+  t <- asStr ctx val
+  case t of
+    "long" -> Right TyLong
+    "int" -> Right TyInt
+    "ref" -> Right TyRef
+    _ -> Left ("unknown slot type at " ++ ctx ++ ": " ++ t)
+
+decodeSlot :: JVal -> Either String SlotDecl
+decodeSlot val = do
+  kvs <- asObj "slots[]" val
+  exact <- exactKeys "slots[]" ["cat", "start", "type"] kvs
+  c <- field "cat" exact >>= asInt "slots[].cat"
+  s <- field "start" exact >>= asInt "slots[].start"
+  t <- field "type" exact >>= decodeSlotType "slots[].type"
+  Right (SlotDecl (fromInteger s) (fromInteger c) t)
+
+decodeReserved :: JVal -> Either String ReservedSlot
+decodeReserved val = do
+  kvs <- asObj "reserved[]" val
+  exact <- exactKeys "reserved[]" ["cat", "role", "slot", "type"] kvs
+  c <- field "cat" exact >>= asInt "reserved[].cat"
+  r <- field "role" exact >>= asStr "reserved[].role"
+  s <- field "slot" exact >>= asInt "reserved[].slot"
+  t <- field "type" exact >>= decodeSlotType "reserved[].type"
+  Right (ReservedSlot (fromInteger s) (fromInteger c) t r)
+
+decodeOp :: JVal -> Either String Op
+decodeOp val = do
+  kvs <- asObj "code[]" val
+  opName <- field "op" kvs >>= asStr "code[].op"
+  decodeOpBody opName kvs
+
+decodeOpBody :: String -> [(String, JVal)] -> Either String Op
+decodeOpBody "aload" kvs = OALoad <$> slotField kvs
+decodeOpBody "lload" kvs = OLLoad <$> slotField kvs
+decodeOpBody "iload" kvs = OILoad <$> slotField kvs
+decodeOpBody "lstore" kvs = OLStore <$> slotField kvs
+decodeOpBody "istore" kvs = OIStore <$> slotField kvs
+decodeOpBody "ldc_long" kvs = do
+  exact <- exactKeys "code[]" ["op", "value"] kvs
+  t <- field "value" exact >>= asStr "code[].value"
+  case checkCanonicalInt64 t of
+    Left why -> Left ("ldc_long: " ++ why)
+    Right n -> Right (OLdcLong n)
+decodeOpBody "ldc_int" kvs = do
+  exact <- exactKeys "code[]" ["op", "value"] kvs
+  n <- field "value" exact >>= asInt "code[].value"
+  Right (OLdcInt n)
+decodeOpBody "getfield" kvs = do
+  exact <- exactKeys "code[]" ["descriptor", "name", "op", "owner"] kvs
+  o <- field "owner" exact >>= asStr "code[].owner"
+  n <- field "name" exact >>= asStr "code[].name"
+  d <- field "descriptor" exact >>= asStr "code[].descriptor"
+  if o == "ghcjvm/rts/Fiber" && n == "w" && d == "[J"
+    then Right OGetField
+    else Left "getfield is not the sole v1 Fiber.w:[J field"
+decodeOpBody "laload" kvs = noOperands kvs >> Right OLALoad
+decodeOpBody "lastore" kvs = noOperands kvs >> Right OLAStore
+decodeOpBody "ladd" kvs = noOperands kvs >> Right OLAdd
+decodeOpBody "lsub" kvs = noOperands kvs >> Right OLSub
+decodeOpBody "lmul" kvs = noOperands kvs >> Right OLMul
+decodeOpBody "lcmp" kvs = noOperands kvs >> Right OLCmp
+decodeOpBody "ifeq" kvs = OIfeq <$> targetField kvs
+decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
+decodeOpBody "goto" kvs = OGoto <$> targetField kvs
+decodeOpBody "label" kvs = do
+  exact <- exactKeys "code[]" ["initialized", "name", "op"] kvs
+  n <- field "name" exact >>= asStr "code[].name"
+  raw <- field "initialized" exact >>= asArr "code[].initialized"
+  inited <- mapM (asInt "code[].initialized[]") raw
+  Right (OLabel n (map fromInteger inited))
+decodeOpBody "ireturn" kvs = noOperands kvs >> Right OIReturn
+decodeOpBody unknown _ = Left ("unknown op: " ++ unknown)
+
+slotField :: [(String, JVal)] -> Either String Int
+slotField kvs = do
+  exact <- exactKeys "code[]" ["op", "slot"] kvs
+  n <- field "slot" exact >>= asInt "code[].slot"
+  Right (fromInteger n)
+
+targetField :: [(String, JVal)] -> Either String String
+targetField kvs = do
+  exact <- exactKeys "code[]" ["op", "target"] kvs
+  field "target" exact >>= asStr "code[].target"
+
+noOperands :: [(String, JVal)] -> Either String ()
+noOperands kvs = do
+  exact <- exactKeys "code[]" ["op"] kvs
+  _ <- field "op" exact
+  Right ()
+
+decodeAdmission :: JVal -> Either String Admission
+decodeAdmission val = do
+  kvs <- asObj "admission" val
+  exact <- exactKeys "admission" ["doc_sha256", "gate", "source_sha256", "worker"] kvs
+  d <- field "doc_sha256" exact >>= asStr "admission.doc_sha256"
+  g <- field "gate" exact >>= asStr "admission.gate"
+  s <- field "source_sha256" exact >>= asStr "admission.source_sha256"
+  w <- field "worker" exact >>= decodeWorker "admission.worker"
+  Right (Admission w d s g)
+
+decodeLimits :: JVal -> Either String ()
+decodeLimits val = do
+  kvs <- asObj "limits" val
+  exact <- exactKeys "limits" ["max_instructions", "max_labels", "max_slots"] kvs
+  i <- field "max_instructions" exact >>= asInt "limits.max_instructions"
+  l <- field "max_labels" exact >>= asInt "limits.max_labels"
+  s <- field "max_slots" exact >>= asInt "limits.max_slots"
+  if i == toInteger limitMaxInstructions
+     && l == toInteger limitMaxLabels
+     && s == toInteger limitMaxSlots
+    then Right ()
+    else Left "limits do not match the frozen v1 caps"
+
+-- | Strictly decode plan JSON: exact keys at every level, exact
+-- wire values, frozen limits, empty regions\/meta.
+decodePlan :: JVal -> Either String Plan
+decodePlan val = do
+  kvs <- asObj "plan" val
+  let want =
+        [ "admission", "code", "descriptor", "doc_sha256"
+        , "limits", "method", "plan_schema", "profile"
+        , "regions", "reserved", "source_meta", "source_sha256"
+        , "slots", "worker"
+        ]
+  exact <- exactKeys "plan" want kvs
+  schema <- field "plan_schema" exact >>= asInt "plan_schema"
+  if schema /= planSchema
+    then Left "plan_schema is not 1"
+    else Right ()
+  worker <- field "worker" exact >>= decodeWorker "worker"
+  method <- field "method" exact >>= decodeMethod
+  docH <- field "doc_sha256" exact >>= asStr "doc_sha256"
+  srcH <- field "source_sha256" exact >>= asStr "source_sha256"
+  prof <- field "profile" exact >>= asStr "profile"
+  if prof /= planProfile
+    then Left "profile is not mplan-blockInt-v1"
+    else Right ()
+  desc <- field "descriptor" exact >>= asStr "descriptor"
+  if desc /= planDescriptor
+    then Left "descriptor mismatch"
+    else Right ()
+  _ <- field "limits" exact >>= decodeLimits
+  reservedRaw <- field "reserved" exact >>= asArr "reserved"
+  reserved <- mapM decodeReserved reservedRaw
+  slotsRaw <- field "slots" exact >>= asArr "slots"
+  slotDecls <- mapM decodeSlot slotsRaw
+  codeRaw <- field "code" exact >>= asArr "code"
+  ops <- mapM decodeOp codeRaw
+  admission <- field "admission" exact >>= decodeAdmission
+  regions <- field "regions" exact >>= asArr "regions"
+  if null regions
+    then Right ()
+    else Left "regions must be []"
+  meta <- field "source_meta" exact >>= asObj "source_meta"
+  if null meta
+    then Right ()
+    else Left "source_meta must be {}"
+  Right (Plan worker method docH srcH reserved slotDecls ops admission)
+
+-- ------------------------------------------------------------------
+-- Structural validation (fail-closed)
+-- ------------------------------------------------------------------
+
+isHexChar :: Char -> Bool
+isHexChar c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+checkHex64 :: String -> String -> Either String ()
+checkHex64 ctx text =
+  if length text == 64 && all isHexChar text
+    then Right ()
+    else Left (ctx ++ " is not 64-hex")
+
+checkWorkerIdent :: String -> WorkerIdent -> Either String ()
+checkWorkerIdent ctx w =
+  if all (not . null) [wUnit w, wModule w, wName w, wNs w]
+    then Right ()
+    else Left (ctx ++ " has an empty identity string")
+
+checkTop :: Plan -> Either String ()
+checkTop p = do
+  checkWorkerIdent "worker" (pWorker p)
+  let m = pMethod p
+  if take 3 (mOwner m) == "hs/" && '.' `notElem` mOwner m && length (mOwner m) > 3
+    then Right ()
+    else Left "method.owner is not hs/<unit>/<module slash>"
+  if take 1 (mName m) == "b" && length (mName m) > 1
+    then Right ()
+    else Left "method.name is not b<label>"
+  checkHex64 "doc_sha256" (pDocHash p)
+  checkHex64 "source_sha256" (pSrcHash p)
+  if pReserved p /= exactReserved
+    then Left "reserved is not exactly [receiver 0, fiber 1]"
+    else Right ()
+  let a = pAdmission p
+  if aGate a /= planGate
+    then Left "admission.gate is not native-plan-v1"
+    else Right ()
+  if aWorker a /= pWorker p
+    then Left "admission.worker differs from plan worker"
+    else Right ()
+  if aDocHash a /= pDocHash p || aSrcHash a /= pSrcHash p
+    then Left "admission hashes differ from plan hashes"
+    else Right ()
+
+-- | Slot table: starts at 2, matching cat, disjoint intervals.
+-- Returns the lookup table and the full occupied index list.
+checkSlots :: [SlotDecl] -> Either String ([(Int, (Int, SlotType))], [Int])
+checkSlots decls = do
+  mapM_ checkOne decls
+  let ordered = sort [(sStart d, (sCat d, sType d)) | d <- decls]
+  checkDisjoint ordered
+  let occupied = [0, 1] ++ concatMap expand decls
+      usage = maximum (map (+ 1) occupied)
+  if usage > limitMaxSlots
+    then Left "slot usage exceeds max_slots"
+    else Right (ordered, occupied)
+  where
+    checkOne d = do
+      if sStart d < 2
+        then Left "slot start below 2"
+        else Right ()
+      case sType d of
+        TyLong ->
+          if sCat d == 2
+            then Right ()
+            else Left "long slot with cat /= 2"
+        _ ->
+          if sCat d == 1
+            then Right ()
+            else Left "int/ref slot with cat /= 1"
+    expand d = [sStart d .. sStart d + sCat d - 1]
+    checkDisjoint [] = Right ()
+    checkDisjoint [_] = Right ()
+    checkDisjoint ((s1, (c1, _)) : rest@((s2, _) : _)) =
+      if s2 >= s1 + c1
+        then checkDisjoint rest
+        else Left "overlapping slot intervals"
+
+slotInfo :: [(Int, (Int, SlotType))] -> Int -> Maybe (Int, SlotType)
+slotInfo table s = lookup s table
+
+-- | Operand-stack value classes (one entry per pushed value; the
+-- slot table enforces category pairing structurally).
+data Stk = StkLong | StkInt | StkRef
+  deriving (Eq, Show)
+
+data FlowSt = FlowSt
+  { fInit :: [Int]
+  , fStack :: [Stk]
+  , fIncoming :: [(String, [[Int]])]
+  }
+
+addIncoming :: String -> [Int] -> [(String, [[Int]])] -> [(String, [[Int]])]
+addIncoming name set [] = [(name, [set])]
+addIncoming name set ((n, sets) : rest)
+  | n == name = (n, set : sets) : rest
+  | otherwise = (n, sets) : addIncoming name set rest
+
+getIncoming :: String -> [(String, [[Int]])] -> [[Int]]
+getIncoming name table =
+  case lookup name table of
+    Just sets -> sets
+    Nothing -> []
+
+intersectAll :: [[Int]] -> [Int]
+intersectAll sets = sort (foldr1 intersectTwo sets)
+  where
+    intersectTwo a b = filter (`elem` b) a
+
+isSortedUnique :: [Int] -> Bool
+isSortedUnique xs = sort xs == xs && length (nub xs) == length xs
+
+fallsThrough :: Op -> Bool
+fallsThrough (OGoto _) = False
+fallsThrough OIReturn = False
+fallsThrough _ = True
+
+-- | Full control\/data-flow validation: entry-first, single
+-- terminal @ireturn@, forward-only branches, canonical bank
+-- templates, @lcmp@-then-branch pairing, empty stack at every
+-- label and branch, definite-initialization joins, typed loads,
+-- and occupied-slot accounting.
+checkFlow :: [(Int, (Int, SlotType))] -> [Op] -> Either String ()
+checkFlow table code = do
+  if null code
+    then Left "empty code"
+    else Right ()
+  if length code > limitMaxInstructions
+    then Left "code exceeds max_instructions"
+    else Right ()
+  case code of
+    (OLabel _ _ : _) -> Right ()
+    _ -> Left "first instruction is not the entry label"
+  labels <- collectLabels code
+  if length labels > limitMaxLabels
+    then Left "too many labels"
+    else Right ()
+  let labelAt = [(name, idx) | (idx, name, _) <- labels]
+  checkBranches labelAt code
+  checkReturns code
+  checkCmpNext code
+  checkTemplates code
+  walk labelAt table code (FlowSt [] [] [])
+  checkReachable labelAt code
+  where
+    collectLabels ops = go 0 ops []
+      where
+        go _ [] acc = Right (reverse acc)
+        go idx (OLabel name decl : rest) acc = do
+          if null name
+            then Left "empty label name"
+            else Right ()
+          if name `elem` map (\(_, n, _) -> n) acc
+            then Left ("duplicate label: " ++ name)
+            else Right ()
+          go (idx + 1) rest ((idx, name, decl) : acc)
+        go idx (_ : rest) acc = go (idx + 1) rest acc
+
+checkBranches :: [(String, Int)] -> [Op] -> Either String ()
+checkBranches labelAt code = go 0 code
+  where
+    go _ [] = Right ()
+    go idx (OIfeq t : rest) = checkTarget idx t >> go (idx + 1) rest
+    go idx (OIflt t : rest) = checkTarget idx t >> go (idx + 1) rest
+    go idx (OGoto t : rest) = checkTarget idx t >> go (idx + 1) rest
+    go idx (_ : rest) = go (idx + 1) rest
+    checkTarget idx t =
+      case lookup t labelAt of
+        Nothing -> Left ("undefined branch target: " ++ t)
+        Just tidx ->
+          if tidx > idx
+            then Right ()
+            else Left ("backward branch to: " ++ t)
+
+checkReturns :: [Op] -> Either String ()
+checkReturns code = do
+  let count = length (filter (== OIReturn) code)
+  if count /= 1
+    then Left "code has not exactly one ireturn"
+    else Right ()
+  case reverse code of
+    (OIReturn : _) -> Right ()
+    _ -> Left "ireturn is not terminal last"
+
+checkCmpNext :: [Op] -> Either String ()
+checkCmpNext [] = Right ()
+checkCmpNext [_] = Right ()
+checkCmpNext (OLCmp : next : rest) =
+  case next of
+    OIfeq _ -> checkCmpNext (next : rest)
+    OIflt _ -> checkCmpNext (next : rest)
+    _ -> Left "lcmp not consumed by the next branch"
+checkCmpNext (_ : rest) = checkCmpNext rest
+
+-- | Every @getfield@ sits in a canonical bank template and every
+-- @laload@\/@lastore@ belongs to one; the single @ireturn@ is
+-- preceded by @ldc_int 2@.
+checkTemplates :: [Op] -> Either String ()
+checkTemplates code = do
+  let indexed = zip ([0 ..] :: [Int]) code
+  covered <- fmap concat (mapM coverGet indexed)
+  mapM_ (checkStray covered) indexed
+  case reverse code of
+    (OIReturn : OLdcInt 2 : _) -> Right ()
+    _ -> Left "ireturn is not preceded by ldc_int 2"
+  where
+    at i
+      | i < 0 = Nothing
+      | otherwise =
+          case drop i code of
+            (op : _) -> Just op
+            [] -> Nothing
+    coverGet (i, OGetField) = do
+      if at (i - 1) /= Just (OALoad 1)
+        then Left "getfield without preceding aload 1"
+        else Right ()
+      case (at (i + 1), at (i + 2), at (i + 3)) of
+        (Just (OLdcInt _), Just OLALoad, _) ->
+          Right [i - 1, i, i + 1, i + 2]
+        (Just (OLdcInt _), Just (OLLoad _), Just OLAStore) ->
+          Right [i - 1, i, i + 1, i + 2, i + 3]
+        _ -> Left "getfield outside a canonical bank template"
+    coverGet _ = Right []
+    checkStray covered (i, OLALoad)
+      | i `elem` covered = Right ()
+      | otherwise = Left "laload outside a bank read template"
+    checkStray covered (i, OLAStore)
+      | i `elem` covered = Right ()
+      | otherwise = Left "lastore outside a bank write template"
+    checkStray _ _ = Right ()
+
+-- | Every non-entry label has a branch or fall-through source.
+checkReachable :: [(String, Int)] -> [Op] -> Either String ()
+checkReachable labelAt code =
+  mapM_ requireSource [n | (n, _) <- labelAt, n /= entryName]
+  where
+    targets =
+      [t | OIfeq t <- code] ++ [t | OIflt t <- code] ++ [t | OGoto t <- code]
+    requireSource n =
+      let fromBranch = n `elem` targets
+          fromFall = case lookup n labelAt of
+            Just i -> i > 0 && fallsThrough (indexOp (i - 1))
+            Nothing -> False
+      in if fromBranch || fromFall
+           then Right ()
+           else Left ("unreachable label: " ++ n)
+    indexOp i = case drop i code of
+      (op : _) -> op
+      [] -> OIReturn
+    entryName = case code of
+      (OLabel n _ : _) -> n
+      _ -> ""
+
+walk :: [(String, Int)] -> [(Int, (Int, SlotType))] -> [Op] -> FlowSt -> Either String ()
+walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
+  where
+    go [] _ = Right ()
+    go ((_, op) : rest) s = do
+      s1 <- step op s
+      let s2 = recordFall op rest s1
+      go rest s2
+    recordFall op rest s1 =
+      case rest of
+        ((_, OLabel next _) : _) ->
+          if fallsThrough op
+            then s1 {fIncoming = addIncoming next (fInit s1) (fIncoming s1)}
+            else s1
+        _ -> s1
+
+    step (OLabel name decl) s = do
+      if null (fStack s)
+        then Right ()
+        else Left ("nonempty stack at label: " ++ name)
+      if isSortedUnique decl
+        then Right ()
+        else Left ("label initialized not sorted unique: " ++ name)
+      let expected =
+            case getIncoming name (fIncoming s) of
+              [] -> [0, 1]
+              sets -> intersectAll sets
+      if decl == expected
+        then Right (s {fInit = decl})
+        else Left ("initialized mismatch at label: " ++ name)
+    step (OALoad n) s = loadOp n TyRef StkRef s
+    step (OLLoad n) s = loadOp n TyLong StkLong s
+    step (OILoad n) s = loadOp n TyInt StkInt s
+    step (OLStore n) s = storeOp n TyLong StkLong s
+    step (OIStore n) s = storeOp n TyInt StkInt s
+    step (OLdcLong _) s = Right (s {fStack = StkLong : fStack s})
+    step (OLdcInt n) s = do
+      if n >= -2147483648 && n <= 2147483647
+        then Right ()
+        else Left "ldc_int out of int32 range"
+      Right (s {fStack = StkInt : fStack s})
+    step OGetField s =
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = StkRef : rest})
+        _ -> Left "getfield stack mismatch"
+    step OLALoad s =
+      case fStack s of
+        (StkInt : StkRef : rest) -> Right (s {fStack = StkLong : rest})
+        _ -> Left "laload stack mismatch"
+    step OLAStore s =
+      case fStack s of
+        (StkLong : StkInt : StkRef : rest) -> Right (s {fStack = rest})
+        _ -> Left "lastore stack mismatch"
+    step OLAdd s = arithOp s
+    step OLSub s = arithOp s
+    step OLMul s = arithOp s
+    step OLCmp s =
+      case fStack s of
+        (StkLong : StkLong : rest) -> Right (s {fStack = StkInt : rest})
+        _ -> Left "lcmp stack mismatch"
+    step (OIfeq t) s = branchOp t s
+    step (OIflt t) s = branchOp t s
+    step (OGoto t) s = do
+      if null (fStack s)
+        then Right ()
+        else Left ("nonempty stack at goto to: " ++ t)
+      Right s {fIncoming = addIncoming t (fInit s) (fIncoming s)}
+    step OIReturn s =
+      case fStack s of
+        [StkInt] -> Right s
+        _ -> Left "ireturn stack mismatch"
+
+    loadOp n want push s =
+      case slotInfo table n of
+        Just (_, have)
+          | have == want ->
+              if n `elem` fInit s
+                then Right (s {fStack = push : fStack s})
+                else Left ("uninitialized load of slot " ++ show n)
+        _ -> Left ("load type/interval mismatch at slot " ++ show n)
+    storeOp n want need s =
+      case slotInfo table n of
+        Just (_, have)
+          | have == want ->
+              case fStack s of
+                (top : rest)
+                  | top == need ->
+                      Right (s {fStack = rest, fInit = sort (nub (n : fInit s))})
+                _ -> Left ("store stack mismatch at slot " ++ show n)
+        _ -> Left ("store type/interval mismatch at slot " ++ show n)
+    arithOp s =
+      case fStack s of
+        (StkLong : StkLong : rest) -> Right (s {fStack = StkLong : rest})
+        _ -> Left "arithmetic stack mismatch"
+    branchOp t s =
+      case fStack s of
+        (StkInt : rest) ->
+          Right (s {fStack = rest, fIncoming = addIncoming t (fInit s) (fIncoming s)})
+        _ -> Left ("branch stack mismatch to: " ++ t)
+
+-- | Top-level structural validation of an in-memory plan.
+validatePlan :: Plan -> Either String ()
+validatePlan p = do
+  checkTop p
+  (table, _) <- checkSlots (pSlots p)
+  let full = [(rSlot r, (rCat r, rType r)) | r <- pReserved p] ++ table
+  checkFlow full (pCode p)

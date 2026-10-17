@@ -1,0 +1,242 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | MVP lowering to whole-method plan v1: slot-interval
+-- allocation, physical-op lowering, admission emission.
+--
+-- The admitted worker is one actual closed reentrant two-raw-int
+-- worker with a real surviving signed @<#@ branch and @+#@/@-#@/
+-- @*#@ arms: the FIRST plan instance of the general literal, not a
+-- family-selector flag. Inputs are described by 'MvpSpec' (the
+-- mapping from exported JSTG case JSON to 'MvpSpec' is owned by the
+-- Haskell accept-fixture writer, a disjoint slice; anything outside
+-- the shape below refuses here).
+--
+-- Literal text reuses the @LowerAddLiteral@ canonical-int64 form
+-- read-only: 'LowerAddLiteral.checkLitInt64' decides acceptance
+-- over a wrapped @JVal@, so this module cannot drift from the
+-- frozen T1 literal vocabulary. That module is only imported,
+-- never modified.
+module PlanLower
+  ( Arg (..)
+  , Operand (..)
+  , Arith (..)
+  , MvpSpec (..)
+  , Resolved (..)
+  , lowerMvpWorker
+  , emitAdmission
+  , resolveOperand
+  ) where
+
+import Data.List (nub, sort)
+import Jstg.Json (JVal (..))
+import qualified LowerAddLiteral as Lal (checkLitInt64)
+import PlanModel
+
+-- | The two raw-int formals: @x@ (first) and @y@ (second).
+data Arg = ArgX | ArgY
+  deriving (Eq, Show)
+
+-- | A comparison\/arithmetic leaf: either formal or a canonical
+-- int64 literal text (validated by the LowerAddLiteral form).
+data Operand = OArg Arg | OLit String
+  deriving (Eq, Show)
+
+-- | Arithmetic arms over @+#@, @-#@, @*#@ with two's-complement
+-- long wrap (== GHC wrap).
+data Arith
+  = ALeaf Operand
+  | AAdd Arith Arith
+  | ASub Arith Arith
+  | AMul Arith Arith
+  deriving (Eq, Show)
+
+-- | The MVP worker description. @specCond@ is the signed @<@
+-- comparison (lowered to @lcmp@ + @iflt@); @specThen@ runs when it
+-- holds, @specElse@ otherwise. Bank indices are Haskell-chosen
+-- immediates; the result word always lands in @w[0]@.
+data MvpSpec = MvpSpec
+  { specWorker :: WorkerIdent
+  , specMethod :: MethodRef
+  , specDocHash :: String
+  , specSrcHash :: String
+  , specBankX :: Integer
+  , specBankY :: Integer
+  , specCond :: (Operand, Operand)
+  , specThen :: Arith
+  , specElse :: Arith
+  } deriving (Eq, Show)
+
+-- | An operand with its literal text resolved to a value.
+data Resolved = RArg Arg | RLit Integer
+  deriving (Eq, Show)
+
+-- | Fixed long slots: @x@ at 2, @y@ at 4, arm result at 6.
+slotX, slotY, slotRes :: Int
+slotX = 2
+slotY = 4
+slotRes = 6
+
+-- | First free Haskell slot (reserved 0\/1 are immutable).
+-- Scratch temps are cat-2 pairs at @8 + 2*d@ reused by nesting
+-- depth: a pending left value at depth @d@ always lives in
+-- @tempPair d@, so siblings never alias and usage stays within
+-- the 16-slot cap for MVP shapes.
+firstFree :: Int
+firstFree = 8
+
+tempPair :: Int -> Int
+tempPair depth = firstFree + 2 * depth
+
+-- | Resolve an operand: formals are positional, literals go
+-- through the frozen LowerAddLiteral canonical-int64 gate.
+resolveOperand :: Operand -> Either String Resolved
+resolveOperand (OArg a) = Right (RArg a)
+resolveOperand (OLit text) =
+  case Lal.checkLitInt64 (JObj [("lit", litObj)]) of
+    Left why -> Left ("condition/armliteral refused: " ++ why)
+    Right n -> Right (RLit n)
+  where
+    litObj = JObj [("l", JStr "number"), ("type", JStr "int"), ("value", JStr text)]
+
+resolveArith :: Arith -> Either String Arith
+resolveArith (ALeaf o) = do
+  _ <- resolveOperand o
+  Right (ALeaf o)
+resolveArith (AAdd l r) = AAdd <$> resolveArith l <*> resolveArith r
+resolveArith (ASub l r) = ASub <$> resolveArith l <*> resolveArith r
+resolveArith (AMul l r) = AMul <$> resolveArith l <*> resolveArith r
+
+-- | Load a resolved leaf value onto the stack.
+loadLeaf :: Resolved -> [Op]
+loadLeaf (RArg ArgX) = [OLLoad slotX]
+loadLeaf (RArg ArgY) = [OLLoad slotY]
+loadLeaf (RLit n) = [OLdcLong n]
+
+leafOf :: Operand -> [Op]
+leafOf o =
+  case resolveOperand o of
+    Right r -> loadLeaf r
+    Left _ -> []
+
+-- | Evaluate an arithmetic arm at nesting @depth@, leaving
+-- nothing on the stack and storing the word to @target@. Each
+-- binary node parks its left value in @tempPair depth@ and
+-- evaluates both children at @depth+1@: the right child's result
+-- lands in @tempPair (depth+1)@ only after its own scratch use of
+-- that pair has completed, so no live values alias. Returns the
+-- exact used-temp starts (definite-init tracking input: the join
+-- label declares the INTERSECTION over incoming paths, which
+-- includes exactly the scratch pairs each arm stored).
+evalArith :: Arith -> Int -> Int -> ([Op], [Int])
+evalArith (ALeaf o) target _ = (leafOf o ++ [OLStore target], [])
+evalArith (AAdd l r) target depth = evalBin OLAdd l r target depth
+evalArith (ASub l r) target depth = evalBin OLSub l r target depth
+evalArith (AMul l r) target depth = evalBin OLMul l r target depth
+
+evalBin :: Op -> Arith -> Arith -> Int -> Int -> ([Op], [Int])
+evalBin op l r target depth =
+  let lt = tempPair depth
+      rt = tempPair (depth + 1)
+      (lOps, usedL) = evalArith l lt (depth + 1)
+      (rOps, usedR) = evalArith r rt (depth + 1)
+  in ( lOps ++ rOps ++ [OLLoad lt, OLLoad rt, op, OLStore target]
+     , [lt, rt] ++ usedL ++ usedR
+     )
+
+-- | Canonical bank read: @aload 1; getfield Fiber.w:[J; ldc_int
+-- index; laload; lstore dst@.
+bankRead :: Integer -> Int -> [Op]
+bankRead idx dst = [OALoad 1, OGetField, OLdcInt idx, OLALoad, OLStore dst]
+
+-- | Canonical bank write of @w[0]@: @aload 1; getfield Fiber.w;
+-- ldc_int 0; lload src; lastore@.
+bankWrite :: Int -> [Op]
+bankWrite src = [OALoad 1, OGetField, OLdcInt 0, OLLoad src, OLAStore]
+
+entryLabel, thenLabel, joinLabel :: String
+entryLabel = "entry"
+thenLabel = "l_then"
+joinLabel = "l_join"
+
+-- | Emit the admission assertion: exact 4 keys, hex bindings, the
+-- @native-plan-v1@ gate literal. Assertion plus bindings, NOT a
+-- semantic proof.
+emitAdmission :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmission w docH srcH = do
+  if all (not . null) [wUnit w, wModule w, wName w, wNs w]
+    then Right ()
+    else Left "admission worker has an empty identity string"
+  checkHash "doc_sha256" docH
+  checkHash "source_sha256" srcH
+  Right (Admission w docH srcH planGate)
+  where
+    checkHash ctx text =
+      if length text == 64 && all isHexCharLocal text
+        then Right ()
+        else Left (ctx ++ " is not 64-hex")
+    isHexCharLocal c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+checkBank :: String -> Integer -> Either String ()
+checkBank ctx idx =
+  if idx >= 0 && idx <= 2147483647
+    then Right ()
+    else Left (ctx ++ " bank index out of int32 range")
+
+-- | Lower the MVP worker to a whole-method plan. Refuses
+-- malformed specs (bad hashes, bank indices, literals, empty
+-- worker strings) with no emission, and re-validates the built
+-- plan before returning it.
+lowerMvpWorker :: MvpSpec -> Either String Plan
+lowerMvpWorker spec = do
+  let w = specWorker spec
+  if all (not . null) [wUnit w, wModule w, wName w, wNs w]
+    then Right ()
+    else Left "worker has an empty identity string"
+  checkBank "x" (specBankX spec)
+  checkBank "y" (specBankY spec)
+  let (condL, condR) = specCond spec
+  _ <- resolveOperand condL
+  _ <- resolveOperand condR
+  _ <- resolveArith (specThen spec)
+  _ <- resolveArith (specElse spec)
+  admission <- emitAdmission w (specDocHash spec) (specSrcHash spec)
+  let (thenOps, thenUsed) = evalArith (specThen spec) slotRes 0
+      (elseOps, elseUsed) = evalArith (specElse spec) slotRes 0
+      base = [0, 1, slotX, slotY]
+      thenPathInits = sortNub (base ++ thenUsed ++ [slotRes])
+      elsePathInits = sortNub (base ++ elseUsed ++ [slotRes])
+      joinDecl = sortNub (filter (`elem` thenPathInits) elsePathInits)
+      temps = sortNub (thenUsed ++ elseUsed)
+      code =
+        [OLabel entryLabel [0, 1]]
+        ++ bankRead (specBankX spec) slotX
+        ++ bankRead (specBankY spec) slotY
+        ++ leafOf condL
+        ++ leafOf condR
+        ++ [OLCmp, OIflt thenLabel]
+        ++ elseOps
+        ++ [OGoto joinLabel]
+        ++ [OLabel thenLabel [0, 1, slotX, slotY]]
+        ++ thenOps
+        ++ [OLabel joinLabel joinDecl]
+        ++ bankWrite slotRes
+        ++ [OLdcInt 2, OIReturn]
+      slots =
+        [SlotDecl slotX 2 TyLong, SlotDecl slotY 2 TyLong, SlotDecl slotRes 2 TyLong]
+        ++ [SlotDecl t 2 TyLong | t <- temps]
+      plan =
+        Plan
+          w
+          (specMethod spec)
+          (specDocHash spec)
+          (specSrcHash spec)
+          exactReserved
+          slots
+          code
+          admission
+  case validatePlan plan of
+    Left why -> Left ("lowered plan failed validation: " ++ why)
+    Right () -> Right plan
+
+sortNub :: [Int] -> [Int]
+sortNub xs = sort (nub xs)
