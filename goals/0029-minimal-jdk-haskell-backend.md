@@ -394,6 +394,38 @@ NOINLINE rawThree x y = (x +# y) *# x -# y at O1 native and
 JAR; no synthetic-doc substitute. Status PROPOSED, not
 dispatched; no qualification claim.
 
+## Reserved: Int# order/neq case family, SMALL explicit case-arm seam (profile permits)
+
+Assessment: genuine gap, no ADR, ABI, or IR widening. A @case@
+scrutinee on @<=#@/@>=#@/@/=#@ is refused by every current
+lane: MVP gates @<#@/@>#@ only, Eq gates @==#@ only, the
+predicate lane demands direct @e == "op"@ bodies, all other
+lanes refuse case bodies. Direct bodies of all six comparison
+ops stay in the predicate lane; this lane is case arms only.
+Lowering reuses the existing shared @lowerCond@ unchanged:
+@<=#@(x,y) T E is @lowerMvpWorker@ on cond (y,x) with
+then=E else=T; @>=#@(x,y) T E is @lowerMvpWorker@ on cond
+(x,y) with then=E else=T; @/=#@(x,y) T E is
+@lowerEqualWorker@ on cond (x,y) with then=E else=T. Frozen
+API: projectOrderCasePlan / projectNeqCasePlan ::
+WantedWorker -> MethodSpec -> String -> String -> JVal ->
+Either String MvpSpec (same bank/identity/hash contract as
+projectMvpWorker; the route pairs order into @lowerMvpWorker@
+and neq into @lowerEqualWorker@, mirroring the LT/Eq split).
+Gate: @e == "case"@, scrutinee a direct op in {@<=#,@>=#@}
+(order) or {@/=#@} (neq), exactly one @1#@ arm plus
+@__DEFAULT@ in either order, leaf operands, closed
+reentrant; refuses @<#@/@>#@/@==#@, direct bodies, and
+everything else. Old accept sets preserved verbatim. SHAPE
+ORDER-CASE RECORDED per op: the first captured doc must
+actually be case(op)/1#/DEFAULT or that op is stillborn with
+no reframe. New ONLY
+native-hs/plan-int-ordercase/{IntOrderCase.hs,
+IntOrderCaseCheck.hs, fixtures/ordercase/Main.hs}; parent
+owns route, Encoder, Make. Capture owed: fresh NOINLINE
+order/neq workers at O1 native and JAR. Status PROPOSED, not
+dispatched; no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
