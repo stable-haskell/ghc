@@ -108,6 +108,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -378,11 +379,18 @@ static int reap_bounded(pid_t child, int *status)
             return -1;
         }
         if (end >= 0) {
-            if (now_ms() >= end) {
+            long long now = now_ms();
+            if (now < 0) {
+                /* Clock broke mid-reap: drop to the iteration budget
+                 * instead of looping forever on an unenforceable
+                 * deadline (same fallback as drain_bounded). */
+                end = -1;
+            } else if (now >= end) {
                 errno = ETIMEDOUT;
                 return -1;
             }
-        } else if (++iters >= 200UL) {
+        }
+        if (end < 0 && ++iters >= 200UL) {
             /* ~2s at 10ms/nap with no clock to measure by. */
             errno = ETIMEDOUT;
             return -1;
@@ -564,7 +572,12 @@ static int cleanup_finish(pid_t child, int status_fd, int exact_ready,
          * with no live members -> EPERM; same group with a live
          * grandchild -> 0; reaped pid -> ESRCH. Without this, every
          * clean tool exit with no surviving grandchildren would
-         * falsely refuse on Darwin. Linux keeps strict refusal: there
+         * falsely refuse on Darwin. This acceptance rests on the
+         * restricted transitive precondition in main (setuid/setgid
+         * tool bits refuse pre-fork; callers bind the pinned tool and
+         * environment): without it EPERM could hide a live
+         * unsignallable member and must not certify containment.
+         * Linux keeps strict refusal: there
          * the empty group reports 0/ESRCH, so EPERM stays a real
          * failure. The DIRECT pid kill below keeps strict refusal on
          * every host: kill() on an owned live-or-zombie child never
@@ -647,6 +660,31 @@ int main(int argc, char *argv[])
         || tool_argv[0] == NULL || tool_argv[0][0] != '/') {
         usage();
         return SUPERVISOR_EXIT_ERROR;
+    }
+    /*
+     * Restricted TRANSITIVE precondition for the killpg(EPERM)-means-
+     * contained acceptance in cleanup_finish: that acceptance is valid
+     * only while every group member shares our euid (a live member
+     * would then be signallable, so EPERM proves none is alive). This
+     * gate refuses a tool binary already carrying the setuid/setgid
+     * bit, but it does NOT enforce same-euid on descendants: a
+     * non-setuid tool can still exec a privileged descendant,
+     * replacement, or signal-policy escape, and a stat/exec swap fits
+     * the same hole. Callers must bind the pinned compiler-tool and
+     * environment precondition for the EPERM inference to apply; the
+     * leader itself stays pid-tracked, reaped, and direct-killed
+     * regardless. Do not read this gate as general containment.
+     */
+    {
+        struct stat st;
+        /* A failed stat proves nothing: fall through to the exec path,
+         * which reports nonexistent/unreadable tools exactly as before.
+         * Only a proven setuid/setgid bit refuses here. */
+        if (stat(tool_argv[0], &st) == 0
+            && (st.st_mode & (S_ISUID | S_ISGID)) != 0) {
+            diag_write("supervisor: setuid/setgid tool refused\n");
+            return SUPERVISOR_EXIT_ERROR;
+        }
     }
 
     /*
@@ -1053,10 +1091,17 @@ int main(int argc, char *argv[])
                     break;
                 }
                 if (end >= 0) {
-                    if (now_ms() >= end) {
+                    long long obs_now = now_ms();
+                    if (obs_now < 0) {
+                        /* Clock broke mid-observation: same iteration
+                         * fallback as reap_bounded; never an
+                         * unenforceable deadline. */
+                        end = -1;
+                    } else if (obs_now >= end) {
                         break;
                     }
-                } else if (++iters >= 200UL) {
+                }
+                if (end < 0 && ++iters >= 200UL) {
                     break;
                 }
                 {
