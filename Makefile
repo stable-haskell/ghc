@@ -632,7 +632,7 @@ native-full-validation-check-build: ## Strict two-step build of FullValidationCh
 	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-check \
 	  native-hs/jstg-validate/FullValidationCheck.hs \
-	  -outputdir "$$OUTDIR" -o "$$OUTDIR/Main.o"; \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
 	set --; \
 	for obj in FullValidation.o Composer.o Validate.o CanonicalValidate.o SchemaValidate.o HeaderValidate.o BinderValidate.o ExprValidate.o ExternalValidate.o FeatureValidate.o FreeValidate.o CaseValidate.o LetValidate.o LiteralValidate.o MetadataValidate.o ScopeValidate.o TableValidate.o TickValidate.o "Jstg/Json.o"; do \
 	  test -r "$$FULLVAL_REUSE_OBJDIR/$$obj"; \

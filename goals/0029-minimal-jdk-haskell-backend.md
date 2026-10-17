@@ -217,6 +217,35 @@ ordinary/negative/overflow native-vs-JAR with actual capture/plan
 bindings; legacy/+1/Eq/LT regressions kept. Status SOURCE
 reservation only; no qualification claim.
 
+## Reserved: Int# predicate family (<#,<=#,>#,>=#,==#,/=#) via PlanRoute
+
+Read-only assessment confirms ready: direct closed/reentrant
+2Int#->Int# bodies with comparison primops returning 0/1 lower to
+the EXISTING Plan IR already carried by lowerCond -- bank-read
+prefix, operand leaves, OLCmp, OIfeq/OIflt branch to the 1-arm,
+OGoto join, bank-write, RETURN -- with Java lcmp/ifeq/iflt/goto
+replay already qualified under PlanVerify. All six operators are
+expressible by label arrangement only (==# direct, /=# swapped
+arms, ># swapped operands, <=#/>=# paired branches); no new IR
+node, no new opcode, no invented branch semantics. Disjointness is
+structural: LT/Eq projectors require case bodies, arithmetic
+admits only +#/-#/*# op bodies, so a direct comparison-op body is
+admitted by none of the three current lanes. Retained arithmetic
+author may implement ONLY NEW
+native-hs/plan-int-predicate/IntPredicate.hs, IntPredicateCheck.hs,
+fixtures/predicate/Main.hs in an isolated WT. Frozen seam: pure
+projectPredicatePlan :: WantedWorker -> MethodSpec -> String ->
+String -> JVal -> Either String Plan with existing qualified
+selection, full operand idents, closed 2Int rep, source hash,
+canonical validation; six comparison ops only; rejects
+cases/calls/lets/captures; explicit Fiber banks 0/1 preserved. NO
+PlanModel/Java/receipt/RTS/ABI/ADR changes, NO silent widening of
+the arithmetic family (its +#/-#/*# gate stays exact). Parent owns
+PlanRoute (exactly one lane or refuse ambiguity, no fallback) plus
+Make/acceptance wiring. Independent pinned-native/JAR
+differential evidence required later. Status PROPOSED ready lane,
+not dispatched; no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
