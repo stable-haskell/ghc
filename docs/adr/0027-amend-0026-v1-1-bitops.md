@@ -21,7 +21,8 @@
 One additive wire dialect, `native-plan-v1.1`: exactly the v1 grammar
 plus three operand-free ops, `land`/`lor`/`lxor` (two's-complement
 64-bit bitwise AND/OR/XOR, `LONG,LONG→LONG`, the existing JVM `long`
-physical ops — no new IR, no new RTS registration).
+physical ops — no new RTS carrier, no new RTS registration; the
+three wire opcodes themselves are the additive IR delta).
 
 - v1 admits exactly the frozen v1 opcodes; v1 carrying
   `land`/`lor`/`lxor` is a hard refusal at every validated-use path.
