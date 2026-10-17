@@ -142,11 +142,13 @@ public final class Main {
   private static Map<String, byte[]> compileProgram(List<Path> paths, Trace trace, boolean requireEntry)
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
+    Map<String, Path> docPaths = new LinkedHashMap<>();
+    Map<String, byte[]> docBytes = new LinkedHashMap<>();
     for (Path p : paths) {
       Doc d;
+      byte[] bytes;
       String input = trace == null ? null : identity(p);
       try {
-        byte[] bytes;
         Phase reading = trace == null ? null : trace.begin("read", input, 0);
         try {
           bytes = Files.readAllBytes(p);
@@ -168,6 +170,8 @@ public final class Main {
       if (program.put(d.module(), d) != null) {
         throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
       }
+      docPaths.put(d.module(), p);
+      docBytes.put(d.module(), bytes);
     }
     Admission admission;
     Phase admitting = trace == null ? null : trace.begin("admission", "program", 0);
@@ -180,7 +184,8 @@ public final class Main {
     for (Doc d : program.values()) {
       Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
       try {
-        Map<String, byte[]> emitted = compileModule(admission, d, trace);
+        Map<String, byte[]> emitted =
+            compileModule(admission, d, trace, docPaths.get(d.module()), docBytes.get(d.module()));
         // Raw unit/module spellings can share a class path even when their
         // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
         Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
@@ -330,7 +335,9 @@ public final class Main {
   static final String TOO_DEEP = "a document nests too deeply to compile";
 
   /** Admit and emit one module: its class and its link manifest. */
-  private static Map<String, byte[]> compileModule(Admission admission, Doc d, Trace trace) throws Codegen.Failure {
+  private static Map<String, byte[]> compileModule(
+      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes)
+      throws Codegen.Failure, Json.Refused {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
     List<Verdict> order = new ArrayList<>();
@@ -362,7 +369,13 @@ public final class Main {
     }
     // A failure owned by one binding refuses that binding, which is recorded
     // in the manifest, and the module is emitted again (F4). Each round
-    // refuses one more binding, so this ends.
+    // refuses one more binding, so this ends. A present-but-invalid
+    // worker sidecar fails the module loudly (no silent reference
+    // fallback).
+    WorkerBridge.Sub workerSub = null;
+    if (docPath != null && docBytes != null) {
+      workerSub = WorkerBridge.select(docPath, docBytes);
+    }
     Codegen cg;
     byte[] cls;
     int attempt = 0;
@@ -370,7 +383,7 @@ public final class Main {
       attempt++;
       Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
-        cg = new Codegen(admission, d, verdicts);
+        cg = new Codegen(admission, d, verdicts, workerSub);
       } finally {
         end(constructing);
       }
@@ -397,6 +410,14 @@ public final class Main {
     Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
     try {
       entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
+      byte[] receipt = cg.loweringReceipt(cls);
+      if (receipt != null) {
+        entries.put(WorkerBridge.RECEIPT_PATH, receipt);
+        if (entries.containsKey(WorkerBridge.JSTG_PATH)) {
+          throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
+        }
+        entries.put(WorkerBridge.JSTG_PATH, docBytes);
+      }
     } finally {
       end(manifest);
     }

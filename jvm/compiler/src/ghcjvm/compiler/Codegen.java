@@ -34,6 +34,8 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.ir.IrBodyEmitter;
+import ghcjvm.compiler.ir.IrV0;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Json;
@@ -46,6 +48,7 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.HashMap;
@@ -350,6 +353,10 @@ final class Codegen {
   private final Admission admission;
   private final Doc doc;
   private final Map<String, Verdict> verdicts;
+  private final WorkerBridge.Sub workerSub;
+  /** The substitution actually emitted (at most one per module). */
+  private WorkerBridge.Sub usedSub;
+  private Ident usedWorker;
   final String className;
   private final ClassDesc thisClass;
 
@@ -404,9 +411,14 @@ final class Codegen {
   }
 
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts) {
+    this(admission, doc, verdicts, null);
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts, WorkerBridge.Sub workerSub) {
     this.admission = admission;
     this.doc = doc;
     this.verdicts = verdicts;
+    this.workerSub = workerSub;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
   }
@@ -536,6 +548,8 @@ final class Codegen {
 
   /** Emit the class. Returns its bytes; failures are thrown. */
   byte[] compile() throws Failure {
+    usedSub = null;
+    usedWorker = null;
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -564,7 +578,9 @@ final class Codegen {
         for (Bind b : g.binds()) {
           Verdict v = verdicts.get(b.binder().id().key());
           if (v.refusal() == null && b.rhs() instanceof Closure cl) {
-            entryBlock(b.binder().id(), cl);
+            WorkerBridge.Sub sub =
+                (workerSub != null && WorkerBridge.matches(workerSub, b.binder().id())) ? workerSub : null;
+            entryBlock(b.binder().id(), cl, sub);
           }
           if (v.refusal() == null && b.rhs() instanceof ConRhs con) {
             owner = b.binder().id();
@@ -1073,6 +1089,17 @@ final class Codegen {
   // =========================================================== entry blocks
 
   private void entryBlock(Ident fn, Closure cl) {
+    entryBlock(fn, cl, null);
+  }
+
+  /**
+   * Entry block with an optional native-worker substitution. The
+   * prologue (formal binding, word/ref loads, loop anchors) is
+   * identical in both lanes; only the body tail differs. A
+   * non-{@code null} {@code sub} must select exactly this binding
+   * (checked by the caller).
+   */
+  private void entryBlock(Ident fn, Closure cl, WorkerBridge.Sub sub) {
     BlockSpec spec = blocks.get(entryLabel.get(fn.key()));
     int[] lanes = laneCounts(cl.args());
     spec.wordArgs = lanes[0];
@@ -1102,8 +1129,78 @@ final class Codegen {
       m.loopParams = params;
       m.loopLabel = spec.label;
       cb.labelBinding(m.loopHead);
-      expr(cl.body(), new Tail(), m);
+      if (sub == null) {
+        expr(cl.body(), new Tail(), m);
+      } else {
+        emitWorkerBody(fn, cl, sub, m);
+      }
     });
+  }
+
+  /**
+   * Native-worker body substitution: the real O1 worker body is a
+   * bare primop op returning the raw word (boxing lives in the
+   * wrapper, which is untouched). The Haskell-lowered T1 worker
+   * inlines through {@link IrBodyEmitter#emitInline} using the
+   * method's own allocator (never a separate cursor), and the raw
+   * result word delivers through the entry tail continuation exactly
+   * like the reference primop path. Entry records, runMainIO, and
+   * the explicit stack are untouched.
+   *
+   * <p>No body inspection: the content proof is the sidecar (worker
+   * identity, document hash, T1 gate) over the same document bytes
+   * the Haskell gate accepted. Only the single raw-word formal is
+   * required; anything else refuses instead of substituting.
+   */
+  private void emitWorkerBody(Ident fn, Closure cl, WorkerBridge.Sub sub, Method m) throws Failure {
+    if (cl.args().size() != 1) {
+      throw new Failure("worker substitution " + fn.pretty() + " needs one formal", fn);
+    }
+    Binder formal = cl.args().get(0);
+    Local arg = m.local(formal.id());
+    if (arg.ref()) {
+      throw new Failure("worker substitution " + fn.pretty() + " needs a raw word formal", fn);
+    }
+    int result;
+    try {
+      result = IrBodyEmitter.emitInline(m.cb, sub.func(), arg.slot(), () -> m.alloc(false).slot());
+    } catch (IrV0.Refused e) {
+      throw new Failure("worker substitution " + fn.pretty() + " refused: " + e.getMessage(), fn);
+    }
+    usedSub = sub;
+    usedWorker = fn;
+    deliver(List.of(new Val(new Local(result, false), null)), new Tail(), m);
+  }
+
+  /**
+   * The lowering receipt for an emitted substitution, or {@code null}
+   * when this module substituted nothing. The caller hashes the
+   * emitted class bytes for {@code class_sha256}; every other
+   * binding was validated at selection time.
+   */
+  byte[] loweringReceipt(byte[] cls) {
+    if (usedSub == null || usedWorker == null) {
+      return null;
+    }
+    Verdict v = verdicts.get(usedWorker.key());
+    if (v == null || v.refusal() != null) {
+      return null;
+    }
+    String sha = WorkerBridge.sha256HexUnchecked(cls);
+    StringBuilder out = new StringBuilder("{\"class\":");
+    out.append(ghcjvm.rts.Json.render(className + ".class"));
+    out.append(",\"class_sha256\":").append(ghcjvm.rts.Json.render(sha));
+    out.append(",\"doc\":").append(ghcjvm.rts.Json.render(doc.module()));
+    out.append(",\"doc_sha256\":").append(ghcjvm.rts.Json.render(usedSub.docSha256()));
+    out.append(",\"schema\":1");
+    out.append(",\"source_sha256\":").append(ghcjvm.rts.Json.render(usedSub.sourceSha256()));
+    out.append(",\"t1\":").append(ghcjvm.rts.Json.render(usedSub.t1()));
+    out.append(",\"worker\":{\"module\":").append(ghcjvm.rts.Json.render(usedSub.module()));
+    out.append(",\"name\":").append(ghcjvm.rts.Json.render(usedSub.name()));
+    out.append(",\"ns\":").append(ghcjvm.rts.Json.render(usedSub.ns()));
+    out.append(",\"unit\":").append(ghcjvm.rts.Json.render(usedSub.unit()));
+    out.append("}}");
+    return out.toString().getBytes(StandardCharsets.UTF_8);
   }
 
   // ================================================================ expressions
