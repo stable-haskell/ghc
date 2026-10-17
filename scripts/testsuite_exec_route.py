@@ -113,6 +113,16 @@ source LANGUAGE/NOINLINE pragmas are unchanged, base imports only. No
 companions, input, stderr, run arguments or per-test flags apply. This
 selection does not qualify either leg, including schema/resource admission.
 
+Seventh normal batch (PINNED but UNRUN): codeGen/should_run cgrun033 and
+cgrun037. Explicit ``GHC_JVM_EXEC_BATCH=normal7`` selects only these TWO
+cases through the unchanged native-first fresh-source/installed-JAR legs.
+cgrun033 covers worker/wrapper handling of Int# results and constructor
+patterns (GHC.Base only); cgrun037 covers an embedded NUL in a constant
+string (Prelude only). Its independent golden is thirteen bytes including
+that NUL: ``b"hello\x00 world\n"``. No companion, input, stderr, run argument
+or per-test flags; normal directory ways and license apply unchanged.
+The two-case denominator is independent of earlier runs and profiles.
+
 Ways: the route covers the single original ``normal`` way per leg. Native
 legs carry NO per-test/threaded/optimization flags beyond the pinned
 upstream common recipe (``--make`` mode plus the hadrian
@@ -189,7 +199,7 @@ EXEC_INSTALL_HOME_ENV = "GHC_JVM_EXEC_INSTALL_HOME"
 NATIVE_GHC_ENV = "GHC_JVM_EXEC_NATIVE_GHC"
 #: Batch selector: default run is exactly the original 4 (CASES) with
 #: unchanged active denominators; opt-in "provisional", "normal2", "normal3",
-#: "normal4", "normal5", "normal6", "primops8" or "primops8arith" routes
+#: "normal4", "normal5", "normal6", "normal7", "primops8" or "primops8arith" routes
 #: the SAME real run_case legs at the respective pinned batch. Any other
 #: value fails closed (never silent acceptance, never keyword screening).
 EXEC_BATCH_ENV = "GHC_JVM_EXEC_BATCH"
@@ -200,6 +210,7 @@ NORMAL3_BATCH = "normal3"
 NORMAL4_BATCH = "normal4"
 NORMAL5_BATCH = "normal5"
 NORMAL6_BATCH = "normal6"
+NORMAL7_BATCH = "normal7"
 PRIMOPS8_BATCH = "primops8"
 PRIMOPS8_ARITH_BATCH = "primops8arith"
 DEMO_PROG = "jvm-unknown-java25-ghc"
@@ -414,6 +425,20 @@ PRIMOPS8_ARITH_CASES: tuple[Case, ...] = (
          b"Pass: plusWord8#\nPass: subWord8#\nPass: timesWord8#\n"
          b"Pass: remWord8#\nPass: quotWord8#\nPass: quotRemWord8#\n"),
 )
+
+#: Two unchanged base-only codeGen declarations, pinned before execution.
+#: cgrun037's NUL is an actual oracle byte, never a string normalizer.
+NORMAL7_CASES: tuple[Case, ...] = (
+    Case("cgrun033", "codeGen/should_run",
+         "e2ec9ff9a98e3b93dcea0102f08c8a7aa564f203a453318c6cf64c62c197923f",
+         "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245",
+         b"True\n"),
+    Case("cgrun037", "codeGen/should_run",
+         "d115d790105c90db53bdceebba3d9fc1aa2a36f6b57f3cee4e7788814e7a3aec",
+         "4823835616c3e788330894251588712f2f85e4224c037eca621a75d5a560b466",
+         b"hello\x00 world\n"),
+)
+
 
 EXPECTED_INVENTORY = {"primops": 53, "codeGen": 174, "total": 227}
 
@@ -713,6 +738,23 @@ def primops8arith_declarations_exact(inv: Inventory) -> None:
             raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
 
 
+def normal7_declarations_exact(inv: Inventory) -> None:
+    """Check disjoint, unique exact normal declarations and source/golden only."""
+    previous = {c.name for c in CASES + PROVISIONAL_CASES + NORMAL2_CASES
+                + NORMAL3_CASES + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES
+                + PRIMOPS8_CASES + PRIMOPS8_ARITH_CASES}
+    names = [c.name for c in NORMAL7_CASES]
+    if len(names) != len(set(names)):
+        raise ValueError("normal7 duplicates a selected case")
+    if previous & set(names):
+        raise ValueError("normal7 overlaps an existing batch")
+    selected_declarations_exact(inv, NORMAL7_CASES)
+    for case in NORMAL7_CASES:
+        files = {p.name for p in case_dir(case).glob(f"{case.name}*")}
+        if files != {f"{case.name}.hs", f"{case.name}.stdout"}:
+            raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
+
+
 # ------------------------------------------------ selectors (missing => SKIP)
 
 def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
@@ -745,7 +787,7 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
 
     ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
     (absent means ``original``). ``provisional``, ``normal2``, ``normal3``,
-    ``normal4``, ``normal5``, ``normal6``, ``primops8`` and ``primops8arith`` select
+    ``normal4``, ``normal5``, ``normal6``, ``normal7``, ``primops8`` and ``primops8arith`` select
     their respective pinned batches; anything else raises ValueError
     (fail closed). The returned batch runs through the SAME real
     :func:`run_case` legs and the SAME
@@ -767,6 +809,8 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
         return NORMAL5_CASES
     if want == NORMAL6_BATCH:
         return NORMAL6_CASES
+    if want == NORMAL7_BATCH:
+        return NORMAL7_CASES
     if want == PRIMOPS8_BATCH:
         return PRIMOPS8_CASES
     if want == PRIMOPS8_ARITH_BATCH:
@@ -774,7 +818,7 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
     raise ValueError(
         f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r}, "
         f"{PROVISIONAL_BATCH!r}, {NORMAL2_BATCH!r}, {NORMAL3_BATCH!r}, "
-        f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r}, {NORMAL6_BATCH!r}, "
+        f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r}, {NORMAL6_BATCH!r}, {NORMAL7_BATCH!r}, "
         f"{PRIMOPS8_BATCH!r} or {PRIMOPS8_ARITH_BATCH!r}; refusing")
 
 
@@ -1570,8 +1614,8 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     every declaration outside the active batch, never overlapping
     ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
     pinned opt-in cases NOT in the active batch: under the default batch
-    that is all 26 (a subset of not-run, kept inside that count); under
-    a four-case opt-in batch it is the other 22, or 24 for a two-case batch
+    that is all 28 (a subset of not-run, kept inside that count); under
+    a four-case opt-in batch it is the other 24, or 26 for a two-case batch
     (the active batch is recorded
     under ``case-outcomes`` instead). ``unrun`` never becomes
     ``pass`` without a leased native+JAR qualification. ``execution``
@@ -1589,7 +1633,7 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     unrun_outcomes = {case.name: "unrun"
                       for case in (PROVISIONAL_CASES + NORMAL2_CASES + NORMAL3_CASES
                                    + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES
-                                   + PRIMOPS8_CASES + PRIMOPS8_ARITH_CASES)
+                                   + PRIMOPS8_CASES + PRIMOPS8_ARITH_CASES + NORMAL7_CASES)
                       if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
