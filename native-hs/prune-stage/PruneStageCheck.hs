@@ -228,7 +228,7 @@ runChecks root supervisor java = do
     , attestCase "stdout-capped" LoudStdout
         (\r -> r {prCaps = CaptureCaps 4096 16384 4096 4096}) isAttestation
     , attestCase "stderr-capped" LoudStderr stderrCaps isAttestation
-    , attestCase "filter-capped" FilterLoud stderrCaps isFilter
+    , attestCase "filter-capped" FilterLoud filterCaps isFilter
     , attestCase "timeout" Busy (\r -> r {prTimeoutSecs = 1, prAdapterSecs = 8})
         (\v -> case v of Left (PruneAttestation _ (Just c) _) -> coProc c == ProcTimeout; _ -> False)
     ]
@@ -242,6 +242,8 @@ runChecks root supervisor java = do
   pure (sum (positive ++ usageChecks ++ invalid ++ transport ++ exits ++ ownership ++ providers))
   where
     stderrCaps r = r {prCaps = CaptureCaps 4096 4096 32 4096}
+    -- The supervisor terminal record must fit before this case reaches filter.
+    filterCaps r = r {prCaps = CaptureCaps 4096 4096 64 4096}
     success mode = do
       (r, f, count) <- makeCase root supervisor java ("positive-" ++ show mode) mode
       result <- runPruneStage r
@@ -281,10 +283,12 @@ runChecks root supervisor java = do
       logText <- readLog f
       check name (isAttestation result && calls == 0 && logText == "validate\n")
     attestCase name mode change predicate = do
-      (r, _, count) <- makeCase root supervisor java name mode
+      (r, f, count) <- makeCase root supervisor java name mode
       result <- runPruneStage (change r)
       calls <- readIORef count
-      check name (predicate result && calls == 0)
+      logText <- readLog f
+      let reachedFilter = mode /= FilterLoud || logText == "validate\nfilter\n"
+      check name (predicate result && calls == 0 && reachedFilter)
     exitCase name mode validation rc = do
       (r, f, count) <- makeCase root supervisor java name mode
       result <- runPruneStage r
