@@ -209,6 +209,11 @@ public final class SourceDriver {
     String jarName = output != null ? output
         : src.getFileName().toString().replaceFirst("\\.hs$", "") + ".jar";
     java.nio.file.Path out = cwd.resolve(jarName).toAbsolutePath();
+    // CLI-side identity refusal before any discovery or staging (the
+    // pipeline re-checks with isSameFile for alias coverage).
+    if (src.toAbsolutePath().normalize().equals(out.normalize())) {
+      return usageError("output is the source file (" + src + "); refusing to overwrite it");
+    }
     Request request;
     try {
       request = new Request(source, cwd, out, opt,

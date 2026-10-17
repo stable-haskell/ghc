@@ -70,6 +70,26 @@ public final class DriverPipeline {
         + " out=" + request.output()
         + " opt=" + request.opt()
         + " prune=" + request.prune());
+    // Source/output identity refusal BEFORE discovery, staging, and any
+    // stage: publishing would atomically REPLACE_EXISTING the output
+    // path, so output==source would destroy the user's Haskell source.
+    // Normalized-path equality catches ./ spellings; isSameFile catches
+    // case/symlink aliases when the output already exists.
+    Path sourceAbs = request.invocationCwd()
+        .resolve(request.sourceSpelling()).toAbsolutePath().normalize();
+    Path outputAbs = request.output().toAbsolutePath().normalize();
+    if (sourceAbs.equals(outputAbs)) {
+      return failed(request, diagnostics,
+          "output is the source file (" + sourceAbs + "); refusing to overwrite it");
+    }
+    try {
+      if (Files.exists(outputAbs) && Files.isSameFile(sourceAbs, outputAbs)) {
+        return failed(request, diagnostics,
+            "output aliases the source file (" + sourceAbs + "); refusing to overwrite it");
+      }
+    } catch (IOException e) {
+      return failed(request, diagnostics, "cannot compare source and output: " + message(e));
+    }
     Resources resources;
     try {
       resources = Resources.discover();
