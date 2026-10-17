@@ -5,6 +5,8 @@
 --
 -- Args (absolute): INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC
 -- PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR.
+-- Optional leading --families NAME[,NAME...] selects known families in corpus
+-- order. All four original fixture files remain bound before/after every run.
 -- PLAN_ENCODER is the existing production plan-model/EncoderMain executable,
 -- built with all current PlanRoute lanes. INSTALL_HOME must bind a compiler
 -- containing the aceef9c4 --trace-phases first-target record. An old compiler
@@ -48,7 +50,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Utf8
-import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
+import Data.List (isPrefixOf, nub, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, shaProvider)
 import GHC.Clock (getMonotonicTime)
@@ -111,15 +113,31 @@ main = do
       assert "absolute NUL-free internal pipeline paths"
         (all (\p -> isAbsolute p && '\0' `notElem` p) [home, sup, sha, source, fresh])
       pipelineChild home sup sha source fresh
-    [home, sup, sha, ghc, encoder, py, repo, jdk, profile, owned] -> do
-      assert "absolute NUL-free caller paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
-      assert "exact pinned native GHC" (ghc == pinnedGhc)
-      check (Tools home sup sha ghc encoder py repo jdk profile) owned
-    _ -> ioError (userError
-      "UNRUN: expected INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR")
+    _ -> do
+      (selected, paths) <- require (selectFamilies args)
+      case paths of
+        [home, sup, sha, ghc, encoder, py, repo, jdk, profile, owned] -> do
+          assert "absolute NUL-free caller paths" (all (\p -> isAbsolute p && '\0' `notElem` p) paths)
+          assert "exact pinned native GHC" (ghc == pinnedGhc)
+          check (Tools home sup sha ghc encoder py repo jdk profile) owned selected
+        _ -> ioError (userError
+          "UNRUN: expected [--families NAME[,NAME...]] INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR")
 
-check :: Tools -> FilePath -> IO ()
-check tools ownedSpelling = do
+selectFamilies :: [String] -> Either String ([Family], [String])
+selectFamilies ("--families" : names : paths) =
+  let split text = case break (== ',') text of
+        (name, []) -> [name]
+        (name, _ : rest) -> name : split rest
+      requested = split names
+      known = [name | Family name _ _ _ <- families]
+  in if any null requested || any (`notElem` known) requested || length (nub requested) /= length requested
+     then Left "UNRUN: family selection must be nonempty, known and duplicate-free"
+     else Right ([family | family@(Family name _ _ _) <- families, name `elem` requested], paths)
+selectFamilies ["--families"] = Left "UNRUN: missing family selection"
+selectFamilies paths = Right (families, paths)
+
+check :: Tools -> FilePath -> [Family] -> IO ()
+check tools ownedSpelling selectedFamilies = do
   forM_ [tSupervisor tools, tSha tools, tGhc tools, tEncoder tools, tPython tools,
       tJdk tools </> "bin/java", tCompilerProfile tools] $ \path -> do
     present <- doesFileExist path
@@ -140,6 +158,9 @@ check tools ownedSpelling = do
   let fixtures = [tRepo tools </> path | Family _ path _ _ <- families]
       helpers = [tRepo tools </> "scripts/jvm_sandbox.py",
         tRepo tools </> "tests/e2e/test_native_plan_mvp.py",
+        tRepo tools </> "tests/e2e/test_source_to_jar_demo.py",
+        tRepo tools </> "scripts/procgroup.py",
+        tRepo tools </> "scripts/agent_env.py",
         tRepo tools </> "tests/e2e/fixtures/jarhello/jar_builder.py",
         tRepo tools </> "native-hs/native-jar-accept/native_layout_check.py"]
       bound = fixtures ++ helpers ++ [java, runtimeJava, compilerJar layout, rtsJar layout,
@@ -149,18 +170,20 @@ check tools ownedSpelling = do
     present <- doesFileExist path
     unless present (ioError (userError ("UNRUN: required family fixture unavailable: " ++ path)))
   before <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
-  writeFile (owned </> "caller-bindings.before.txt") (show (tools, before, pendingChecks resources) ++ "\n")
+  writeFile (owned </> "caller-bindings.before.txt")
+    (show (tools, [name | Family name _ _ _ <- selectedFamilies], before, pendingChecks resources) ++ "\n")
   (versionOut, versionErr) <- run tools owned "java-version" owned java ["-version"]
   assert "install-bound Java 25 probe"
     (BS.null versionOut && any (\line -> C8.pack "version \"25." `BS.isInfixOf` line
       || C8.pack "version \"25\"" `BS.isInfixOf` line) (C8.lines versionErr))
-  forM_ families (checkFamily tools self owned resources java runtimeJava jdk)
+  forM_ selectedFamilies (checkFamily tools self owned resources java runtimeJava jdk)
   after <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
   writeFile (owned </> "caller-bindings.after.txt") (show after ++ "\n")
   assert "original fixtures, compiler, encoder, tools and helper bytes unchanged" (before == after)
-  let count = show (length families)
-      selected = unwords [name ++ "/" ++ worker | Family name _ worker _ <- families]
-  putStrLn ("PASS " ++ count ++ "/" ++ count ++ " actual Haskell plan-target families: " ++ selected
+  let count = show (length selectedFamilies)
+      selected = unwords [name ++ "/" ++ worker | Family name _ worker _ <- selectedFamilies]
+  putStrLn ("PASS " ++ count ++ "/" ++ count ++ " selected actual Haskell plan-target families ("
+    ++ show (length families) ++ " total corpus families): " ++ selected
     ++ "; " ++ count ++ " native-equal copied Main IO JARs and strict six-key receipts")
 
 checkFamily :: Tools -> FilePath -> FilePath -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> Family -> IO ()
