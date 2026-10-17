@@ -65,12 +65,22 @@ data SchemaStats = SchemaStats
   -- Actual terminal Eval events that wrote a result without scheduling either
   -- wrapper. This counts the chosen path, not saved time or complete work.
   , ssConstOnlyFusedEvents :: !Int
+  -- Fresh body-schema Eval prefixes for the exact pinned let/tick fragments,
+  -- not completed $ref targets/subtrees or elapsed-time measurements.
+  , ssLetBodyTagMatchSchedules :: !Int
+  , ssLetBodyTagMismatchSchedules :: !Int
+  , ssLetBodyTagMissingSchedules :: !Int
+  , ssLetBodyTagIllTypedSchedules :: !Int
+  , ssTickBodyTagMatchSchedules :: !Int
+  , ssTickBodyTagMismatchSchedules :: !Int
+  , ssTickBodyTagMissingSchedules :: !Int
+  , ssTickBodyTagIllTypedSchedules :: !Int
   } deriving (Eq, Show)
 
 data Counters = Quiet | Count !SchemaStats
 
 emptyStats :: SchemaStats
-emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 
 -- | Ordinary production entry: no counters are updated or emitted. Both entry
 -- points use the SAME evaluator, scheduling order and unchanged resource caps.
@@ -116,13 +126,73 @@ countTask _ Quiet = Quiet
 countTask task (Count stats) = Count (category (stats { ssTasksDispatched = ssTasksDispatched stats + 1 }))
   where
     category value = case task of
-      Eval depth _ _ -> value { ssEvalTasks = ssEvalTasks value + 1
-                              , ssMaxEvalDepth = max depth (ssMaxEvalDepth value) }
+      Eval depth schema doc -> countBodySchedule depth schema doc
+        (value { ssEvalTasks = ssEvalTasks value + 1
+               , ssMaxEvalDepth = max depth (ssMaxEvalDepth value) })
       Push _ -> value { ssPushTasks = ssPushTasks value + 1 }
       Collect _ Every -> value { ssCollectEveryTasks = ssCollectEveryTasks value + 1 }
       Collect _ ExactlyOne -> value { ssCollectOneTasks = ssCollectOneTasks value + 1 }
       Negate -> value { ssNegateTasks = ssNegateTasks value + 1 }
       Branch _ _ _ _ -> value { ssBranchTasks = ssBranchTasks value + 1 }
+
+
+-- Diagnostic-only recognition of the COMPLETE two local schema fragments in
+-- caller-bound 28acda00. No schema/doc paths, pending worklists or document subtrees are
+-- walked. Matching inspects this bounded fixed schema fragment; the document
+-- lookup is only its immediate body/e fields. Object-field order is irrelevant.
+--
+-- These fragments always use ordinary property expansion, whose assertions
+-- are total after prepare. countTask runs only with positive fuel; depth must
+-- also pass before a body prefix can be scheduled. Thus a present body counts
+-- one fresh Eval of {$ref:expr}, even when the e discriminator is false. It
+-- does NOT count execution of that target, descendants, saved work or time.
+countBodySchedule :: Int -> JVal -> JVal -> SchemaStats -> SchemaStats
+countBodySchedule depth (JObj fields) (JObj values) stats
+  | depth <= 8192, Just _ <- lookup "body" values
+  , Just branch <- bodyBranch fields = case (branch, lookup "e" values) of
+      (True, Just (JStr tag)) | tag `elem` ["let", "let-no-escape"] ->
+        stats { ssLetBodyTagMatchSchedules = ssLetBodyTagMatchSchedules stats + 1 }
+      (True, Just (JStr _)) -> stats { ssLetBodyTagMismatchSchedules = ssLetBodyTagMismatchSchedules stats + 1 }
+      (True, Nothing) -> stats { ssLetBodyTagMissingSchedules = ssLetBodyTagMissingSchedules stats + 1 }
+      (True, Just _) -> stats { ssLetBodyTagIllTypedSchedules = ssLetBodyTagIllTypedSchedules stats + 1 }
+      (False, Just (JStr "tick")) -> stats { ssTickBodyTagMatchSchedules = ssTickBodyTagMatchSchedules stats + 1 }
+      (False, Just (JStr _)) -> stats { ssTickBodyTagMismatchSchedules = ssTickBodyTagMismatchSchedules stats + 1 }
+      (False, Nothing) -> stats { ssTickBodyTagMissingSchedules = ssTickBodyTagMissingSchedules stats + 1 }
+      (False, Just _) -> stats { ssTickBodyTagIllTypedSchedules = ssTickBodyTagIllTypedSchedules stats + 1 }
+countBodySchedule _ _ _ stats = stats
+
+bodyBranch :: [(String, JVal)] -> Maybe Bool
+bodyBranch fields = case lookup "properties" fields of
+  Just (JObj properties) | lookup "body" properties == Just (schemaRef "expr") ->
+    if equal (JObj fields) letBodySchema then Just True
+    else if equal (JObj fields) tickBodySchema then Just False else Nothing
+  _ -> Nothing
+
+schemaRef :: String -> JVal
+schemaRef name = JObj [("$ref", JStr ("#/$defs/" ++ name))]
+
+-- Exact diagnostic signatures, NOT alternate schemas used for validation.
+-- Their only effect is selecting a counter bucket in Count mode. Tests take
+-- the corresponding fragments independently from the caller's bound schema.
+letBodySchema :: JVal
+letBodySchema = JObj
+  [("type", JStr "object"), ("additionalProperties", JBool False)
+  ,("required", JArr (map JStr ["binds", "body", "e", "rec"]))
+  ,("properties", JObj
+    [("e", JObj [("enum", JArr (map JStr ["let", "let-no-escape"]))])
+    ,("rec", JObj [("type", JStr "boolean")])
+    ,("binds", JObj [("type", JStr "array"), ("minItems", JNum "1")
+      ,("items", JObj [("type", JStr "object"), ("additionalProperties", JBool False)
+        ,("required", JArr (map JStr ["binder", "rhs"]))
+        ,("properties", JObj [("binder", schemaRef "binder"), ("rhs", schemaRef "rhs")])])])
+    ,("body", schemaRef "expr")])]
+
+tickBodySchema :: JVal
+tickBodySchema = JObj
+  [("type", JStr "object"), ("additionalProperties", JBool False)
+  ,("required", JArr (map JStr ["body", "e", "tick"]))
+  ,("properties", JObj [("e", JObj [("const", JStr "tick")])
+    ,("tick", schemaRef "tickKind"), ("body", schemaRef "expr")])]
 
 countExpansion :: Bool -> [(String, JVal)] -> [[Task]] -> [[Task]] -> Counters -> Counters
 countExpansion _ _ _ _ Quiet = Quiet

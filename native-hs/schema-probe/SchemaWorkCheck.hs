@@ -175,6 +175,89 @@ constFusionChecks = concatMap control controls' ++ physical
       && ssEvalTasks stats == 1 && ssPushTasks stats == 0 && ssCollectEveryTasks stats == 0
       && ssConstOnlyEvalEvents stats == 1 && ssConstOnlyFusedEvents stats == 1 && ssConstOnlyWrapperTasksScheduled stats == 0
 
+
+-- Classification fixtures take let/tick fragments from the independently bound
+-- schema, never the kernel's private diagnostic signatures. Other definitions
+-- stay prepared; four referenced leaves are empty to isolate local schedules.
+bodyScheduleChecks :: JVal -> [(String, Bool)]
+bodyScheduleChecks (JObj schemaFields)
+  | Just (JObj boundDefinitions) <- lookup "$defs" schemaFields
+  , Just boundLet <- lookup "letExpr" boundDefinitions
+  , Just boundTick <- lookup "tickExpr" boundDefinitions =
+      concatMap check (cases boundDefinitions boundLet boundTick)
+      ++ physical boundDefinitions boundLet boundTick
+  where
+    check (name, schema, doc, want, bucket) =
+      let normal = validateSchema schema doc
+          (measured, stats) = validateSchemaWithStats schema doc
+          expected = [if bucket == Just index then 1 else 0 | index <- [0 :: Int .. 7]]
+      in [(name ++ " exact verdict/parity", normal == want && measured == normal)
+         ,(name ++ " one fresh body-prefix bucket", bodyCounters stats == expected)]
+    wrap definitions target overrides =
+      let changed = ("probe", target) : overrides
+          originals = [(key, if key `elem` ["binder", "rhs", "expr", "tickKind"] then JObj [] else value)
+                      | (key, value) <- definitions, key `notElem` map fst changed]
+      in withDefs (changed ++ originals) [("$ref", JStr "#/$defs/probe")]
+    letDoc = JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [JObj [("binder", JNull), ("rhs", JNull)]]), ("body", JNull)]
+    tickDoc = JObj [("e", JStr "tick"), ("tick", JNull), ("body", JNull)]
+    change key replacement (JObj values) = JObj ((key, replacement) : filter ((/= key) . fst) values)
+    change _ _ value = value
+    remove key (JObj values) = JObj (filter ((/= key) . fst) values)
+    remove _ value = value
+    cases definitions letSchema tickSchema =
+      let w target = wrap definitions target []
+          entry name target doc want bucket = (name, w target, doc, want, bucket)
+          lookalike = JObj [("type", JStr "object"), ("properties", JObj
+            [("e", JObj [("const", JStr "tick")]), ("body", ref "expr")])]
+          extraSibling = case letSchema of
+            JObj values -> JObj (("allOf", JArr [JObj []]) : values)
+            value -> value
+      in [entry "actual pinned let" letSchema letDoc Pass (Just 0)
+         ,entry "actual pinned let-no-escape" letSchema (change "e" (JStr "let-no-escape") letDoc) Pass (Just 0)
+         ,entry "actual pinned tick" tickSchema tickDoc Pass (Just 4)
+         ,entry "tick schema on actual let" tickSchema letDoc violation (Just 5)
+         ,entry "let schema on actual tick" letSchema tickDoc violation (Just 1)
+         ,entry "let unknown string tag" letSchema (change "e" (JStr "future") letDoc) violation (Just 1)
+         ,entry "let missing tag" letSchema (remove "e" letDoc) violation (Just 2)
+         ,entry "tick missing tag" tickSchema (remove "e" tickDoc) violation (Just 6)
+         ,entry "let illtyped tag" letSchema (change "e" (JNum "0") letDoc) violation (Just 3)
+         ,entry "tick illtyped tag" tickSchema (change "e" (JBool True) tickDoc) violation (Just 7)
+         ,entry "let absent body has no schedule" letSchema (remove "body" letDoc) violation Nothing
+         ,entry "tick absent body has no schedule" tickSchema (remove "body" tickDoc) violation Nothing
+         ,entry "nonobject has no local body schedule" letSchema JNull violation Nothing
+         ,entry "unrelated partial lookalike excluded" lookalike tickDoc Pass Nothing
+         ,entry "extra sibling excludes exact-fragment label" extraSibling letDoc Pass Nothing
+         ,entry "reference child counted once at target" (ref "letExpr") letDoc Pass (Just 0)
+         ,("body cycle preserves depth refusal", wrap definitions letSchema [("expr", ref "expr")], letDoc,
+             Uncovered "schema evaluation depth bound exceeded", Just 0)
+         ,("unsupported unused schema precedes body counter", wrap definitions letSchema
+             [("unused", JObj [("futureKeyword", JBool True)])], letDoc,
+             Uncovered "schema: unsupported keyword futureKeyword", Nothing)
+         ,entry "raw duplicate precedes body counter" letSchema (case letDoc of
+             JObj values -> JObj (("body", JNull) : values); value -> value)
+             (Uncovered "duplicate JSON keys require canonical-reader rejection") Nothing]
+    physical definitions letSchema tickSchema =
+      let stats target doc = snd (validateSchemaWithStats (wrap definitions target []) doc)
+          onePrefix target doc =
+            let present = stats target doc
+                absent = stats target (remove "body" doc)
+            -- body contains one reference Eval and an ordinary empty-schema
+            -- Eval/Push/Collect, hence one ref and four task units differ.
+            in ssRefEvalsScheduled present == ssRefEvalsScheduled absent + 1
+               && ssTasksScheduled present == ssTasksScheduled absent + 4
+               && sum (bodyCounters present) == 1 && sum (bodyCounters absent) == 0
+      in [("let fresh local body prefix is exactly one reference/four tasks", onePrefix letSchema letDoc)
+         ,("tick fresh local body prefix is exactly one reference/four tasks", onePrefix tickSchema tickDoc)]
+bodyScheduleChecks _ = [("bound schema let/tick fragments available", False)]
+
+bodyCounters :: SchemaStats -> [Int]
+bodyCounters stats =
+  [ssLetBodyTagMatchSchedules stats, ssLetBodyTagMismatchSchedules stats,
+   ssLetBodyTagMissingSchedules stats, ssLetBodyTagIllTypedSchedules stats,
+   ssTickBodyTagMatchSchedules stats, ssTickBodyTagMismatchSchedules stats,
+   ssTickBodyTagMissingSchedules stats, ssTickBodyTagIllTypedSchedules stats]
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -207,7 +290,7 @@ main = do
                 && ssTasksDispatched cycleStats == ssFuelConsumed cycleStats + 1 && not (ssFuelExhausted cycleStats))
             ]
           actual = concatMap (actualChecks schema) [("original CmpInt8 O0", intDoc), ("original CmpWord8 O0", wordDoc)]
-          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ actual
+          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ bodyScheduleChecks schema ++ actual
       mapM_ report checks
       unless (all snd checks) exitFailure
       putStrLn ("SchemaWorkCheck: " ++ show (length checks) ++ " checks passed")
