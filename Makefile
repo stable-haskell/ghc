@@ -635,7 +635,7 @@ install-native-cli: ## Install native CLI + supervisor + tool records into an al
 	echo "install-native-cli: installed to $$P"
 
 install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
-	echo "install-demo-native: installed to $$P"
+	echo "install-demo-native: installed to $(PREFIX)"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test

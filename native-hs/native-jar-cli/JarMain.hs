@@ -112,7 +112,10 @@ jarCaps =
 -- install-demo-native PREFIX=...@ builds this CLI with the pinned
 -- GHC and writes the tool records it reads; @NATIVE_JAR_BIN=<abs>@
 -- overrides the built binary for development); the command needs
--- only a source file once installed.
+-- only a source file once installed. Caller prerequisite: the
+-- record-presence checks below verify EXISTENCE only — they do not
+-- qualify or validate the resource copy; install through the
+-- maintained Make target (or an equivalently qualified copy).
 usage :: String -> String
 usage prog =
   "usage: "
