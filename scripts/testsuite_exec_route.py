@@ -29,6 +29,19 @@ cgrun003 + cgrun007. Every declaration is exactly
 ``.hs``/``.stdout`` are used (no companions/stdin/runargs/stderr; exit 0,
 empty stderr).
 
+Provisional next batch (PINNED but UNRUN): primops/should_run T7689,
+codeGen/should_run cgrun001 + cgrun002 + cgrun004 -- the next exact
+suitable normal compile_and_run neighbours (single-line canonical
+declarations, ``.hs``+``.stdout`` only, tiny golden outputs). Their
+source/stdout hashes and expected bytes are recorded below in
+``PROVISIONAL_CASES`` and fail-closed by ``verify_provisional_hashes``
+and ``provisional_declarations_exact``, but they stay OUT of ``CASES``
+and out of every execution leg: ``summarize`` reports them under
+``pinned-unrun``/``unrun-outcomes`` as ``unrun`` until a later leased
+native+JAR batch qualifies them. Per-case all.T/flags/input/pin data
+ride the shared pins (same ``TESTSUITE_REV``, same
+``NATIVE_COMMON_FLAGS``/``INSTALLED_OPT``, no stdin, no per-test flags).
+
 Ways: the route covers the single original ``normal`` way per leg. Native
 legs carry NO per-test/threaded/optimization flags beyond the pinned
 upstream common recipe (``--make`` mode plus the hadrian
@@ -67,8 +80,10 @@ Inventory: comments-aware parse of both ``all.T`` files counts 53 primops +
 174 codeGen = 227 live declarations with no duplicate names. The naive
 ``test\\(`` regex wrongly admits the COMMENTED duplicate T7319 at codeGen
 ``all.T:123``; the parser below strips comments first and asserts the
-exclusion. Selected 4/227; the other 223 are reported not-run, never
-skipped-silently. Unsupported means ONLY concrete adjudication on an
+exclusion. Selected 4/227 executed; the other 223 are reported not-run,
+never skipped-silently (the 4 pinned-unrun provisional cases are a named
+subset of the 223, reported distinctly, never double-counted out of
+not-run). Unsupported means ONLY concrete adjudication on an
 executed leg, never a count of non-canonical declarations, and never
 overlaps not-run. ``summarize`` reports FOUR per-case outcomes distinctly
 from leg counts. No regex admits new cases.
@@ -160,6 +175,30 @@ CASES: tuple[Case, ...] = (
          "99229ba801a294e7d60b05f07480219f4f7859e57f9ff7bbfd89a2f8a492aeb6",
          "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
          b"5\n"),
+)
+
+#: Provisional next batch: PINNED but UNRUN. Same record shape as CASES
+#: (source/stdout hashes intact, expected bytes exact); shared pins
+#: (TESTSUITE_REV, NATIVE_COMMON_FLAGS/INSTALLED_OPT, no stdin) apply
+#: unchanged. NOT part of any execution leg until a leased batch
+#: qualifies them -- run_case/summarize case-outcomes never see them.
+PROVISIONAL_CASES: tuple[Case, ...] = (
+    Case("T7689", "primops/should_run",
+         "cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e",
+         "5a739d86002a7da226f1b8d5201d49cffab598cad77b77171a80f5e8bffa9d44",
+         b"True\n" * 37),
+    Case("cgrun001", "codeGen/should_run",
+         "86de77fb84b39fa096c9c28fa7369668701be9f2bd12f9fe6bd67805a8546b5a",
+         "012afc755e9b5f3c266526a8e42a581db2ebadaa9ce194fc26ba830a52912b6c",
+         b"-42\n"),
+    Case("cgrun002", "codeGen/should_run",
+         "c91db3de04838bf4873baec7b6f70104f2a9f7d283eaea6c0d5dfbed52f962a9",
+         "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+         b"42\n"),
+    Case("cgrun004", "codeGen/should_run",
+         "1a0213529f9a84fe5e68c128599a97da971b63c1cf7953b6fd4a80797b514aa4",
+         "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
+         b"9\n"),
 )
 
 EXPECTED_INVENTORY = {"primops": 53, "codeGen": 174, "total": 227}
@@ -298,6 +337,49 @@ def selected_declarations_exact(inv: Inventory) -> None:
         "codeGen/should_run": CODEGEN_ALL_T,
     }
     for case in CASES:
+        if case.name not in live:
+            raise ValueError(f"{case.name}: not a live declaration")
+        if case.subdir not in files:
+            raise ValueError(f"{case.name}: unknown subdir {case.subdir}")
+        want = _exact_declaration_line(case.name)
+        own = files[case.subdir].read_text(encoding="utf-8").splitlines()
+        hits = [ln for ln in own if ln.startswith(f"test('{case.name}'")]
+        if hits != [want]:
+            raise ValueError(
+                f"{case.name}: not exactly {want!r} in {case.subdir}/all.T: {hits!r}")
+        for other_subdir, other_path in files.items():
+            if other_subdir == case.subdir:
+                continue
+            strays = [ln for ln in other_path.read_text(encoding="utf-8").splitlines()
+                      if ln.startswith(f"test('{case.name}'")]
+            if strays:
+                raise ValueError(f"{case.name}: stray declaration in "
+                                 f"{other_subdir}/all.T: {strays!r}")
+
+
+def verify_provisional_hashes(
+        cases: tuple[Case, ...] = PROVISIONAL_CASES) -> None:
+    """Fail closed: every provisional hash must match (same rule as
+    :func:`verify_case_hashes`); provisional cases never reach execution."""
+    verify_case_hashes(cases)
+
+
+def provisional_declarations_exact(inv: Inventory) -> None:
+    """Each provisional case is exactly declared in its CORRECT all.T.
+
+    Same per-file exactness rule as :func:`selected_declarations_exact`:
+    combined live-set membership is not enough. Provisional names must
+    never overlap CASES names.
+    """
+    live = set(inv.primops_names) | set(inv.codegen_names)
+    files = {
+        "primops/should_run": PRIMOPS_ALL_T,
+        "codeGen/should_run": CODEGEN_ALL_T,
+    }
+    selected = {c.name for c in CASES}
+    for case in PROVISIONAL_CASES:
+        if case.name in selected:
+            raise ValueError(f"{case.name}: provisional overlaps executed CASES")
         if case.name not in live:
             raise ValueError(f"{case.name}: not a live declaration")
         if case.subdir not in files:
@@ -1090,16 +1172,22 @@ def summarize(inv: Inventory, reports: list[CaseReport]) -> dict[str, object]:
     case), kept distinct from leg counts. ``unsupported`` counts ONLY
     concretely adjudicated legs, never non-canonical declarations.
     ``not-run`` is the 223 unselected declarations, never overlapping
-    ``unsupported``.
+    ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the 4
+    provisional cases (a subset of not-run, kept inside that count):
+    they are ``unrun`` until a leased batch qualifies them, never
+    ``pass``.
     """
     case_outcomes = {
         case.name: _aggregate_case([r for r in reports if r.name == case.name])
         for case in CASES
     }
+    unrun_outcomes = {case.name: "unrun" for case in PROVISIONAL_CASES}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
         "selected-bounded": len(CASES),
         "case-outcomes": case_outcomes,
+        "pinned-unrun": len(PROVISIONAL_CASES),
+        "unrun-outcomes": unrun_outcomes,
         # Case denominators (4 selected cases; pass needs both legs).
         "cases_total": len(CASES),
         "cases_pass": sum(1 for v in case_outcomes.values() if v == "pass"),

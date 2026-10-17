@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Upstream GHC testsuite execution route: 4 bounded cases, real plumbing.
+"""Upstream GHC testsuite execution route: 4 bounded cases, real plumbing,
+plus 4 pinned-but-UNRUN provisional cases (next batch, qualified later).
 
 Status: RED-UNVERIFIED. Leased native+JVM execution stays integrator-owned.
 Without selectors every execution leg SKIPS LOUDLY (a skip is NOT
@@ -99,6 +100,36 @@ class InventorySelfTest(unittest.TestCase):
         self.assertEqual(set(outcomes), {"T6026", "T21624", "cgrun003", "cgrun007"})
         self.assertTrue(all(v == "not-run" for v in outcomes.values()))
 
+    def test_provisional_declarations_exact(self) -> None:
+        inv = route.inventory()
+        route.provisional_declarations_exact(inv)
+        for case in route.PROVISIONAL_CASES:
+            self.assertNotIn(case.name, inv.noncanonical,
+                             f"{case.name} must be canonical for this route")
+
+    def test_provisional_hashes_fail_closed(self) -> None:
+        route.verify_provisional_hashes()
+
+    def test_provisional_stdout_bytes(self) -> None:
+        by_name = {c.name: c.expected for c in route.PROVISIONAL_CASES}
+        self.assertEqual(by_name["T7689"], b"True\n" * 37)
+        self.assertEqual(by_name["cgrun001"], b"-42\n")
+        self.assertEqual(by_name["cgrun002"], b"42\n")
+        self.assertEqual(by_name["cgrun004"], b"9\n")
+
+    def test_provisional_classified_unrun(self) -> None:
+        summary = route.summarize(route.inventory(), [])
+        self.assertEqual(summary["pinned-unrun"], 4)
+        unrun = summary["unrun-outcomes"]
+        self.assertEqual(set(unrun), {"T7689", "cgrun001", "cgrun002", "cgrun004"})
+        self.assertTrue(all(v == "unrun" for v in unrun.values()))
+        # Provisional names never leak into executed outcomes; not-run
+        # still covers all 223 unselected (provisionals stay inside it).
+        self.assertEqual(summary["not-run"], 223)
+        self.assertFalse(set(unrun) & set(summary["case-outcomes"]))
+        for case in route.PROVISIONAL_CASES:
+            self.assertNotIn(case.name, [c.name for c in route.CASES])
+
 
 class RecordedBytesTest(unittest.TestCase):
     """Pure byte-comparison checks (no execution, no lease)."""
@@ -152,6 +183,21 @@ class RecordedBytesTest(unittest.TestCase):
             "cgrun003": "codeGen/should_run",
             "cgrun007": "codeGen/should_run",
         })
+
+    def test_provisional_cases_map_to_correct_files(self) -> None:
+        by_name = {c.name: c.subdir for c in route.PROVISIONAL_CASES}
+        self.assertEqual(by_name, {
+            "T7689": "primops/should_run",
+            "cgrun001": "codeGen/should_run",
+            "cgrun002": "codeGen/should_run",
+            "cgrun004": "codeGen/should_run",
+        })
+
+    def test_provisional_compare_accepts_golden_bytes(self) -> None:
+        for case in route.PROVISIONAL_CASES:
+            ok, _ = route.compare_case_legs(
+                case, case.expected, case.expected, b"", b"", 0, 0)
+            self.assertTrue(ok, f"{case.name}: identical golden bytes must agree")
 
 
 class ExecRoute(unittest.TestCase):
