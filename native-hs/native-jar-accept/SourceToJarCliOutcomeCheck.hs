@@ -8,7 +8,7 @@
 -- Its caller MUST independently inspect/bind a default-deny-exec compiler
 -- profile allowing ONLY the exact non-Python production executable closure.
 -- An opaque profile/file name is not proof. This mode requires different
--- baseline/closed profile bytes, an active Python exec-denial control, all
+-- baseline/closed profile bytes, active Python exec/data-read denial controls, all
 -- four ordinary outcomes, and two additional actual --prune echo outcomes.
 -- Python remains test-side under the baseline profile; only public CLI
 -- children inherit the closed profile. No alias/retirement claim follows
@@ -153,7 +153,9 @@ check tools spelling = do
   forM_ programs $ \(Program _ path expected) ->
     assert ("original source hash: " ++ path) . (== expected) =<< digest (repo </> path)
   assert "protected RX3-only normalizer source" . (== snd normalizer) =<< digest (repo </> fst normalizer)
-  forM_ (closedCliProfile tools) (proofControls tools owned)
+  forM_ (closedCliProfile tools) $ \closed ->
+    proofControls tools owned closed =<< require
+      (maybe (Left "UNRUN: Python SHA absent from caller bindings") Right (lookup (python tools) before))
   statuses <- newIORef [(name, "UNRUN") | name <- caseNames]
   report owned statuses
   products <- forM programs (prepareNative tools owned)
@@ -216,13 +218,13 @@ check tools spelling = do
   report owned statuses
   putStrLn "PASS 4/4 PUBLIC installed native CLI outcomes; 3 original-basename builds, independent native controls, copied plain JARs, failed-fresh no-final"
   forM_ (closedCliProfile tools) $ \_ -> putStrLn
-    "PASS closed-profile evidence: 4/4 base + 2/2 prune outcomes, active Python denial; no-Python qualification also requires the caller's independent closed-policy/tool-closure audit"
+    "PASS closed-profile evidence: 4/4 base + 2/2 prune outcomes, active Python exec/data-read denials; no-Python qualification also requires the caller's independent closed-policy/tool-closure audit"
 
 -- Explicit expected Darwin control: execvp failure with EX_OSERR (71) and
 -- EPERM diagnostic for this absolute Python, plus empty stdout and the frozen
 -- supervisor terminal. An apply failure/other nonzero is UNKNOWN, never proof.
-proofControls :: Tools -> FilePath -> FilePath -> IO ()
-proofControls tools owned closed = do
+proofControls :: Tools -> FilePath -> FilePath -> String -> IO ()
+proofControls tools owned closed expectedPython = do
   baseline <- BS.readFile (compilerProfile tools)
   restricted <- BS.readFile closed
   assert "closed and baseline profiles must differ" (baseline /= restricted)
@@ -237,8 +239,20 @@ proofControls tools owned closed = do
   let diagnostic = C8.pack ("sandbox-exec: execvp() of '" ++ python tools ++ "' failed: Operation not permitted\n")
   unless (BS.null deniedOut && deniedErr == diagnostic)
     (ioError (userError "UNRUN: Python denial lacks exact execvp EPERM evidence; no no-Python claim"))
+  let readCommand = ["--", python tools]
+      readDiagnostic = C8.pack (takeFileName (sha256sum tools) ++ ": " ++ python tools ++ ": Operation not permitted\n")
+  readable@(readStatus, _, _) <- run tools owned "python-read-baseline-control" owned 120 (sha256sum tools) readCommand
+  unless (readStatus == ProcOk) (ioError (userError "UNRUN: baseline SHA tool did not read Python; inspect raw control captures"))
+  (readOut, readErr) <- expectedBytes 0 readable
+  unless (readOut == C8.pack (expectedPython ++ "  " ++ python tools ++ "\n") && BS.null readErr)
+    (ioError (userError "UNRUN: baseline Python read does not match its bound SHA and exact filename"))
+  unreadable@(deniedReadStatus, _, _) <- runChild InstalledCompiler tools owned "python-read-denial-control" owned 120 (sha256sum tools) readCommand
+  unless (deniedReadStatus == ProcExit 1) (ioError (userError "UNRUN: closed-profile SHA result is not file-read refusal1; inspect raw control captures"))
+  (deniedReadOut, deniedReadErr) <- expectedBytes 1 unreadable
+  unless (BS.null deniedReadOut && deniedReadErr == readDiagnostic)
+    (ioError (userError "UNRUN: Python read denial lacks exact SHA file-read EPERM evidence; no no-Python claim"))
   writeFile (owned </> "python-denial-control.txt")
-    "PASS baseline sentinel + exact closed-profile execvp EPERM71; production closure/policy audit remains a caller prerequisite\n"
+    "PASS baseline sentinel/SHA + exact closed-profile execvp EPERM71 and SHA file-read EPERM1; production closure/policy audit remains a caller prerequisite\n"
 
 proofPrune :: Tools -> FilePath -> FilePath -> FilePath -> String -> [Product] -> [Case] -> [(String, Evidence)] -> IO ()
 proofPrune tools owned java jdk locale products cases controls = do
