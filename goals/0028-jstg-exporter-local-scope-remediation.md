@@ -2229,13 +2229,14 @@ binary stand unchanged — no rerun for the env record.
 | Exec-route (done) | summarize label + test | label derived, 40 green |
 | Case/let/exec fan-out (done) | one owner, 3 concurrent | terminal received, all intaken+committed |
 | Composition (done) | NEW composer in jstg-validate | COMPLETED `42a97c38`/17 pinned-verified, committed |
-| Proc capture (done) | proc-adapter + new tests | SOURCE-INTEGRATED `1573493b`, author TERMINAL; correction QUEUED (not active): final RO HIGH lazy discard retention (source-level, force bounded state + result inside protected action), MED partial-capture loss on read/cancel, bracketed cleanup + writer-cancel + octet/heap regressions, zero-drain wording; integration prerequisite (blocking read has no wall bound, FD-only; supervised composition via ProcAdapter cancel/reap still owed) |
-| Plan native (done) | NEW `native-hs/plan-model/**` | 40/40 pinned 9.14 (typecheck -Wall + check, full logs, exact rc); stalled 9.8 diagnostic reaped, recorded non-PASS; projection (`PlanAdmission`/`EncoderMain`) still owed, no pipeline claim |
+| Proc capture (done) | proc-adapter + new tests | SOURCE-INTEGRATED `1573493b`, author TERMINAL; retained-author correction LIVE in refill owner (child `01a14831-805e…` or `-9a1c…`, isolated, allowlist `native-hs/proc-adapter/**` + new tests only): HIGH lazy discard retention (strict bounded state each read, surplus discarded, result forced inside protected action), MED partial-capture+reason on read/cancel failure, bracketed owned-child cleanup, silent writer cancel, octet/small-cap multi-MiB heap regressions, zero-drain wording; no installed-path claim until supervised ProcAdapter composition lands |
+| Plan native (done) | NEW `native-hs/plan-model/**` | 40/40 pinned 9.14 (typecheck -Wall + check, full logs, exact rc); stalled 9.8 diagnostic reaped, recorded non-PASS; production admission/projection/encoder CLI (`PlanAdmission`/`EncoderMain`, actual pinned JSTG in, fullIdent/closed/reentrant/2xINT→INT gate, loud refusal) LIVE in refill owner (retained author, child `01a14831-805e…` or `-9a1c…`, allowlist `native-hs/plan-model/**` only); no pipeline claim until projection qualified |
 | Normal2 batch (done) | loaned route files, final tip `48ccbabc` | working files hash-equal to tip, 57 green (12 skips), committed; loan RETURNED, Root writer COMPLETED; original 8/oracles/flags unchanged |
-| Plan native ownership correction (queued) | same author, same allowlist | PlanLower.hs doc assigns JSTG→MvpSpec to the accept writer (tests-only allowlist) leaving production admission unowned — REASSIGNED: native author owns admission+projection+encoder CLI (`PlanAdmission`/`EncoderMain`, actual pinned JSTG in, fullIdent/closed/reentrant/2×INT→INT gate, case/let arith + source/doc bindings → MvpSpec, loud refusal otherwise); accept writer keeps static fixtures only; pinned qualification must cover projection before any pipeline claim |
+| Plan native ownership correction (live) | same author, same allowlist | ownership gap (JSTG→MvpSpec unowned between accept fixtures and model) REASSIGNED and LIVE — see Plan native row; accept writer keeps static fixtures only |
+| Tick validator (live) | NEW `native-hs/jstg-validate/TickValidate{,Check}.hs` + `fixtures/tick/**` only | retained tick author, child `01a14831-b034…`, isolated; WIP observed in worktree (`TickValidate.hs`, `TickValidateCheck.hs`, 5 tick fixtures incl pos/neg/unc); recursion via existing `(JVal->Verdict)` seam, parent owns Composer wiring; no delivery yet, owner live |
 | Plan Java (done) | NEW `plan/**` src+test | 75/75 checks green, committed; glue untouched |
 | Plan accept (done) | NEW MVP fixture + test | 12 static green (3 leased skips), committed; +1 lane untouched |
-| Session capacity | 4/6 occupied (parent+3) | live owner immutable, no append API; 2 spare unusable until terminal |
+| Session capacity | 4/6 occupied (parent integration + 3 live refill children) | refill owner live (admission/capture/tick), no terminal delivery yet; heavy FREE; 2 spare held for post-terminal refill/next lanes |
 | Root runtime writer (loaned) | `scripts/testsuite_exec_route.py` + `test_ghc_testsuite_exec.py` ONLY | Root-side isolated; exact 4-case opt-in batch (cgrun005/006/008/009, hash-bound), original 8/oracles/flags preserved; delivers commit for integrator; counted in 6-global |
 
 Qualification carried (no rerun): accepted 8 upstream
@@ -2244,8 +2245,9 @@ memmove replay, Root 208 metadata stays INCOMPLETE (no retry
 admitted) except 3-sample parent PASS. Research closed: Root
 v1 replay verdict PASS (archived qualified outcome);
 bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
-(`7e9c51ad`). Next runnable results: plan terminal → intake;
-capture correction fires after. Heavy FREE (normal2 batch COMPLETE 4/4 new PASS native+JAR,
+(`7e9c51ad`). Next runnable results: refill owner terminal → intake each
+allowlisted delivery with pinned 9.14 full-log qualification,
+path-only commits. Heavy FREE (normal2 batch COMPLETE 4/4 new PASS native+JAR,
 exact goldens/empty/0, total 167.87s, 20 groups + 8 sandboxes
 gone, no residue; now 12 unique PASS of 227, 215 unrun, 0
 failures among selected; NOT primop/compiler qualification).
