@@ -2229,7 +2229,7 @@ binary stand unchanged — no rerun for the env record.
 | Exec-route (done) | summarize label + test | label derived, 40 green |
 | Case/let/exec fan-out (done) | one owner, 3 concurrent | terminal received, all intaken+committed |
 | Composition (done) | NEW composer in jstg-validate | COMPLETED `42a97c38`/17 pinned-verified, committed |
-| Proc capture (done) | proc-adapter + new tests | SOURCE-INTEGRATED `1573493b`, author TERMINAL; correction QUEUED (not active): strict drain advance + bounded heap regression |
+| Proc capture (done) | proc-adapter + new tests | SOURCE-INTEGRATED `1573493b`, author TERMINAL; correction QUEUED (not active): final RO HIGH lazy discard retention (source-level, force bounded state + result inside protected action), MED partial-capture loss on read/cancel, bracketed cleanup + writer-cancel + octet/heap regressions, zero-drain wording; integration prerequisite (blocking read has no wall bound, FD-only; supervised composition via ProcAdapter cancel/reap still owed) |
 | Plan writers (live) | native model / Java replay / accept | one owner, 3 concurrent isolated: `01a1481c-b454…2379` / `cf39…06ea` / `e88c…2a23`; next terminal → intake allowlisted paths only |
 | Session capacity | 4/6 occupied (parent+3) | live owner immutable, no append API; 2 spare unusable until terminal |
 
