@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -68,6 +68,18 @@
 --   the fourteen-lane refusal names both cast lanes.
 -- * the Int2Word projector admits one strict direct @int2Word#@ document
 --   with the mirror image of the Word2Int legs.
+-- * the WordBit projector admits one strict direct @and#@ document with
+--   exactly two ordered distinct @Word#@ formals while all fourteen
+--   other lanes refuse it (and it refuses the int and word case and
+--   direct-op documents, including the bit-literal document), and
+--   'routeWorker' lowers it to a plan holding land and no branch; the
+--   fifteen-lane refusal names the WordBit lane.
+-- * the WordBitLiteral projector admits one strict direct @and#@ document
+--   with one formal-var and one literal operand while all fifteen other
+--   lanes refuse it (and it refuses the int and word case, two-formal,
+--   and direct-op documents), the route additionally refuses on nonzero
+--   bank, and 'routeWorker' lowers it to a plan holding land and ldc
+--   with no branch; the sixteen-lane refusal names the BitLiteral lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -93,6 +105,8 @@ import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import WordBit (projectWordBitPlan)
+import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
@@ -420,6 +434,89 @@ docW2I, docI2W :: JVal
 docW2I = castDoc "rawWord2Int" "word" "word2Int#" "int"
 docI2W = castDoc "rawInt2Word" "int" "int2Word#" "word"
 
+-- | Direct and# worker identity (mirrors the WordBitCheck rawAndW shape).
+wantBit :: WantedWorker
+wantBit = WantedWorker "main" "Main" "rawAndW" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodBit :: MethodSpec
+methodBit = MethodSpec "hs/main/Main" "b2" 0 1
+
+bitLocal :: String -> JVal
+bitLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+bitGlobal :: JVal
+bitGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawAndW"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+bitVar :: JVal -> JVal
+bitVar ident = JObj [("var", ident)]
+
+bitArg :: JVal -> JVal
+bitArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+-- | Minimal direct and# worker document: the binder/closure/op/operand
+-- shapes the WordBit projector admits. Not a frontend export.
+docBit :: JVal
+docBit =
+  let first = bitLocal "x"
+      second = bitLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", bitGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [bitArg first, bitArg second]), ("body", JObj
+            [("args", JArr [bitVar first, bitVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "and#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct and#-with-literal worker identity (mirrors the
+-- WordBitLiteralCheck rawAndLitW shape).
+wantBitLit :: WantedWorker
+wantBitLit = WantedWorker "main" "Main" "rawAndLitW" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodBitLit :: MethodSpec
+methodBitLit = MethodSpec "hs/main/Main" "b1" 0 1
+
+bitLitLocal :: String -> JVal
+bitLitLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+bitLitGlobal :: JVal
+bitLitGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawAndLitW"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+bitLitVar :: JVal -> JVal
+bitLitVar ident = JObj [("var", ident)]
+
+bitLitLit :: String -> JVal
+bitLitLit digits = JObj [("lit", JObj
+  [("l", JStr "number"), ("type", JStr "word"), ("value", JStr digits)])]
+
+bitLitArg :: JVal -> JVal
+bitLitArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+-- | Minimal direct and# worker document with one formal-var and one
+-- literal operand: the shapes the WordBitLiteral projector admits. Not
+-- a frontend export.
+docBitLit :: JVal
+docBitLit =
+  let only = bitLitLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", bitLitGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [bitLitArg only]), ("body", JObj
+            [("args", JArr [bitLitVar only, bitLitLit "3"]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "and#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -452,6 +549,8 @@ isOLMul OLMul = True
 isOLMul _ = False
 isOLAdd OLAdd = True
 isOLAdd _ = False
+isOLAnd OLAnd = True
+isOLAnd _ = False
 isOLdcLong (OLdcLong _) = True
 isOLdcLong _ = False
 
@@ -517,6 +616,8 @@ main = do
   litPlan <- routedPlan "Literal document routes" (routeWorker wantLit methodLit docHashA docHashB docLit)
   w2iPlan <- routedPlan "Word2Int document routes" (routeWorker wantW2I methodW2I docHashA docHashB docW2I)
   i2wPlan <- routedPlan "Int2Word document routes" (routeWorker wantI2W methodI2W docHashA docHashB docI2W)
+  bitPlan <- routedPlan "WordBit document routes" (routeWorker wantBit methodBit docHashA docHashB docBit)
+  bitLitPlan <- routedPlan "WordBitLiteral document routes" (routeWorker wantBitLit methodBitLit docHashA docHashB docBitLit)
   fails <-
     fmap sum
       (sequence
@@ -1187,6 +1288,273 @@ main = do
             "fourteen-lane refusal names the Int2Word lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int2Word refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordBit projector admits direct and# document"
+            (case projectWordBitPlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct and# document"
+            (case projectMvpWorker wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct and# document"
+            (case projectEqualWorker wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct and# document"
+            (case projectArithmeticPlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct and# document"
+            (case projectPredicatePlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct and# document"
+            (case projectChainPlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct and# document"
+            (case projectChainThreePlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct and# document"
+            (case projectOrderCasePlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct and# document"
+            (case projectNeqCasePlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct and# document"
+            (case projectNegatePlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct and# document"
+            (case projectWordPlan wantBit methodBit docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct and# document"
+            (case projectWordComplementPlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct and# document"
+            (case projectWordLiteralPlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct and# document"
+            (case projectWord2IntPlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct and# document"
+            (case projectInt2WordPlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses actual ==# case document"
+            (case projectWordBitPlan wantEq methodEq docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct -# document"
+            (case projectWordBitPlan wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct plusWord# document"
+            (case projectWordBitPlan wantWord methodWord docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct negate document"
+            (case projectWordBitPlan wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct not# document"
+            (case projectWordBitPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses literal document"
+            (case projectWordBitPlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct word2Int# document"
+            (case projectWordBitPlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct int2Word# document"
+            (case projectWordBitPlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses bit-literal document"
+            (case projectWordBitPlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordBit plan holds land and no branch"
+            (maybe False (\p -> hasOp isOLAnd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) bitPlan)
+        , check
+            "fifteen-lane refusal names the WordBit lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Bit refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector admits direct and#-with-literal document"
+            (case projectWordBitLiteralPlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct and#-with-literal document"
+            (case projectMvpWorker wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct and#-with-literal document"
+            (case projectEqualWorker wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct and#-with-literal document"
+            (case projectArithmeticPlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct and#-with-literal document"
+            (case projectPredicatePlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct and#-with-literal document"
+            (case projectChainPlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct and#-with-literal document"
+            (case projectChainThreePlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct and#-with-literal document"
+            (case projectOrderCasePlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct and#-with-literal document"
+            (case projectNeqCasePlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct and#-with-literal document"
+            (case projectNegatePlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct and#-with-literal document"
+            (case projectWordPlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct and#-with-literal document"
+            (case projectWordComplementPlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct and#-with-literal document"
+            (case projectWordLiteralPlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct and#-with-literal document"
+            (case projectWord2IntPlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct and#-with-literal document"
+            (case projectInt2WordPlan wantBitLit (toRef methodBitLit) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct and#-with-literal document"
+            (case projectWordBitPlan wantBitLit methodBitLit docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses actual ==# case document"
+            (case projectWordBitLiteralPlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct -# document"
+            (case projectWordBitLiteralPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct plusWord# document"
+            (case projectWordBitLiteralPlan wantWord (toRef methodWord) docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct negate document"
+            (case projectWordBitLiteralPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct not# document"
+            (case projectWordBitLiteralPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses literal document"
+            (case projectWordBitLiteralPlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct word2Int# document"
+            (case projectWordBitLiteralPlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct int2Word# document"
+            (case projectWordBitLiteralPlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses two-formal bit document"
+            (case projectWordBitLiteralPlan wantBit (toRef methodBit) docHashA docHashB docBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordBitLiteral plan holds land and ldc with no branch"
+            (maybe False (\p -> hasOp isOLAnd p && hasOp isOLdcLong p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) bitLitPlan)
+        , check
+            "route refuses bitliteral document on nonzero bank"
+            (case routeWorker wantBitLit (methodBitLit { msBankX = 5 }) docHashA docHashB docBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "sixteen-lane refusal names the BitLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "BitLiteral refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
