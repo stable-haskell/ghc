@@ -28,7 +28,7 @@ import java.util.zip.ZipOutputStream;
  * The JSTG v2 to classfile compiler (ADR 0011).
  *
  * <pre>
- * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] --jar OUT.jar DOC.jstg.json...
+ * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
  * <p>All documents form one program, with distinct module names across units.
@@ -79,6 +79,7 @@ public final class Main {
     Path jar = null;
     List<Path> docs = new ArrayList<>();
     boolean requireEntry = false;
+    Path recordTargets = null;
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--jar") && i + 1 < argv.length) {
         jar = Path.of(argv[++i]);
@@ -86,6 +87,12 @@ public final class Main {
         // Diagnostic only; never affects the program or emitted entries.
       } else if (argv[i].equals("--require-entry")) {
         requireEntry = true;
+      } else if (argv[i].startsWith("--record-targets=")) {
+        String value = argv[i].substring("--record-targets=".length());
+        if (value.isEmpty()) {
+          return usage("--record-targets needs a file");
+        }
+        recordTargets = Path.of(value);
       } else if (argv[i].startsWith("--")) {
         return usage("unknown option " + argv[i]);
       } else {
@@ -96,7 +103,7 @@ public final class Main {
       return usage("--jar and at least one document are required");
     }
     try {
-      Map<String, byte[]> out = compile(docs, trace, requireEntry);
+      Map<String, byte[]> out = compile(docs, trace, requireEntry, recordTargets);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, out);
@@ -126,20 +133,22 @@ public final class Main {
 
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
-    return compile(paths, null, false);
+    return compile(paths, null, false, null);
   }
 
-  private static Map<String, byte[]> compile(List<Path> paths, Trace trace, boolean requireEntry)
+  private static Map<String, byte[]> compile(
+      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, trace, requireEntry);
+      return compileProgram(paths, trace, requireEntry, recordTargets);
     } finally {
       end(compiling);
     }
   }
 
-  private static Map<String, byte[]> compileProgram(List<Path> paths, Trace trace, boolean requireEntry)
+  private static Map<String, byte[]> compileProgram(
+      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
     Map<String, Path> docPaths = new LinkedHashMap<>();
@@ -181,11 +190,13 @@ public final class Main {
       end(admitting);
     }
     Map<String, byte[]> entries = new TreeMap<>();
+    Map<String, List<Map<String, Object>>> targetRows = new TreeMap<>();
     for (Doc d : program.values()) {
       Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
       try {
         Map<String, byte[]> emitted =
-            compileModule(admission, d, trace, docPaths.get(d.module()), docBytes.get(d.module()));
+            compileModule(admission, d, trace, docPaths.get(d.module()), docBytes.get(d.module()),
+                recordTargets == null ? null : targetRows);
         // Raw unit/module spellings can share a class path even when their
         // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
         Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
@@ -213,10 +224,14 @@ public final class Main {
       end(agreement);
     }
     Phase entry = trace == null ? null : trace.begin("entry-record", "program", 0);
+    String entryModule;
     try {
-      recordEntry(program, admission, entries, requireEntry);
+      entryModule = recordEntry(program, admission, entries, requireEntry);
     } finally {
       end(entry);
+    }
+    if (recordTargets != null && entryModule != null) {
+      writeTargetRecord(recordTargets, entryModule, targetRows, docBytes);
     }
     return entries;
   }
@@ -241,7 +256,12 @@ public final class Main {
    */
   private record RootHit(Doc doc, Jstg.Ident id) {}
 
-  private static void recordEntry(
+  /**
+   * Record the program entry root; returns its declaring module, or null
+   * when no entry is recorded. Callers treat a null return as "no entry",
+   * never as an error.
+   */
+  private static String recordEntry(
       Map<String, Doc> program, Admission admission, Map<String, byte[]> entries,
       boolean requireEntry) throws Json.Refused {
     List<RootHit> shaped = new ArrayList<>();
@@ -292,7 +312,7 @@ public final class Main {
             + runnable.stream().map(h -> h.id().pretty()).sorted().toList());
       }
     } else if (runnable.size() != 1) {
-      return;
+      return null;
     }
     RootHit root = runnable.get(0);
     Map<String, Object> idObj = new TreeMap<>();
@@ -307,6 +327,73 @@ public final class Main {
     record.put("io", Boolean.TRUE);
     record.put("schema", 1);
     entries.put(ENTRY_RESOURCE, Json.render(record).getBytes(StandardCharsets.UTF_8));
+    return root.doc().module();
+  }
+
+  /**
+   * Structured plan-target record for {@code --record-targets} (plan-auto
+   * seam): the entry document's admitted worker rows only, with the SHA-256
+   * of those exact input bytes. Written atomically beside the destination
+   * on full success; over budget yields an explicit marker instead of a
+   * truncation, and no unique entry root yields no file. Never affects the
+   * program or emitted entries.
+   */
+  static final int TARGET_RECORD_VERSION = 1;
+  static final long TARGET_RECORD_MAX_BYTES = 1048576;
+  static final int TARGET_RECORD_MAX_ROWS = 1024;
+
+  private static void writeTargetRecord(
+      Path destination, String entryModule, Map<String, List<Map<String, Object>>> rowsByModule,
+      Map<String, byte[]> docBytes) throws IOException {
+    byte[] input = docBytes.get(entryModule);
+    if (input == null) {
+      throw new IOException("plan-target record has no input bytes for " + entryModule);
+    }
+    List<Map<String, Object>> rows =
+        new ArrayList<>(rowsByModule.getOrDefault(entryModule, List.of()));
+    Map<String, Object> record = new TreeMap<>();
+    record.put("plan_targets_v", TARGET_RECORD_VERSION);
+    record.put("entry_doc", entryModule);
+    record.put("doc_sha256", sha256Hex(input));
+    if (rows.size() > TARGET_RECORD_MAX_ROWS) {
+      record.put("outside_auto_budget", Boolean.TRUE);
+      record.put("targets", List.of());
+    } else {
+      record.put("targets", rows);
+    }
+    byte[] body = Json.render(record).getBytes(StandardCharsets.UTF_8);
+    if (body.length > TARGET_RECORD_MAX_BYTES) {
+      Map<String, Object> marker = new TreeMap<>();
+      marker.put("plan_targets_v", TARGET_RECORD_VERSION);
+      marker.put("entry_doc", entryModule);
+      marker.put("doc_sha256", sha256Hex(input));
+      marker.put("outside_auto_budget", Boolean.TRUE);
+      marker.put("targets", List.of());
+      body = Json.render(marker).getBytes(StandardCharsets.UTF_8);
+    }
+    Path tmp = destination.resolveSibling(destination.getFileName() + ".new");
+    Files.write(tmp, body);
+    try {
+      Files.move(tmp, destination,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+      Files.move(tmp, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+  }
+
+  private static String sha256Hex(byte[] input) throws IOException {
+    try {
+      byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(input);
+      StringBuilder sb = new StringBuilder(digest.length * 2);
+      for (byte b : digest) {
+        sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+        sb.append(Character.forDigit(b & 0xF, 16));
+      }
+      return sb.toString();
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IOException("SHA-256 unavailable", e);
+    }
   }
 
   /**
@@ -336,7 +423,8 @@ public final class Main {
 
   /** Admit and emit one module: its class and its link manifest. */
   private static Map<String, byte[]> compileModule(
-      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes)
+      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
+      Map<String, List<Map<String, Object>>> targetRows)
       throws Codegen.Failure, Json.Refused {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
@@ -422,6 +510,36 @@ public final class Main {
         System.err.println("ghc-jvm-compiler: " + cg.className + ": plan-target b"
             + cg.targetLabels().get(key) + " " + key);
       }
+    }
+    if (targetRows != null) {
+      // Structured twin of the stderr record above, for --record-targets:
+      // owner and class are preserved as independent exact keys; the
+      // worker object carries exactly the fields the plan-side
+      // identity check accepts (ord only when the binder has one).
+      List<Map<String, Object>> rows = new ArrayList<>();
+      for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
+        Verdict v = verdicts.get(key);
+        if (v == null) {
+          throw new Json.Refused(d.module() + ": plan-target record has no verdict for " + key);
+        }
+        Jstg.Ident id = v.id();
+        Map<String, Object> worker = new TreeMap<>();
+        worker.put("entity", id.entity());
+        worker.put("module", id.module());
+        worker.put("name", id.name());
+        worker.put("ns", id.ns());
+        worker.put("unit", id.unit());
+        if (id.ord() >= 0) {
+          worker.put("ord", id.ord());
+        }
+        Map<String, Object> row = new TreeMap<>();
+        row.put("worker", worker);
+        row.put("owner", cg.className);
+        row.put("method", "b" + cg.targetLabels().get(key));
+        row.put("class", cg.className + ".class");
+        rows.add(row);
+      }
+      targetRows.put(d.module(), rows);
     }
     entries.put(cg.className + ".class", cls);
     Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
