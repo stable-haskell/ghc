@@ -188,11 +188,8 @@ import System.FilePath ((</>), takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.Posix.Files (deviceID, fileID, getFileStatus)
 import System.Posix.IO
-  ( OpenMode (..)
-  , defaultFileFlags
-  , exclusive
-  , openFd
-  , closeFd
+  ( closeFd
+  , createFile
   , fdToHandle
   )
 import System.Posix.Types (Fd)
@@ -1070,13 +1067,13 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
           take (length base - length suffix) base ++ ".plan.json"
       | otherwise = base ++ ".plan.json"
 
--- | Write bytes to a path that must not exist: exclusive creation
--- (@O_CREAT|O_EXCL@) refuses ANY preexisting object including a
--- dangling symlink, closing both the exists-then-write race and the
--- symlink-following of a plain write. Staging freshness and producer
--- output are never treated as proof that no sidecar exists. Only a
--- file this call created is ever removed, and only on a failed write;
--- a failed open removes nothing.
+-- | Write bytes to a path that must not exist, via 'createFile'
+-- (@O_CREAT|O_EXCL@ write-only against pinned unix-2.8.8.0): refuses
+-- ANY preexisting object including a dangling symlink, closing both
+-- the exists-then-write race and the symlink-following of a plain
+-- write. Staging freshness and producer output are never treated as
+-- proof that no sidecar exists. Only a file this call created is ever
+-- removed, and only on a failed write; a failed open removes nothing.
 --
 -- Async discipline: the whole acquisition runs masked and only the
 -- blocking write restores interruptibility. The raw descriptor is
@@ -1087,7 +1084,7 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
 writeBytesExclusive :: FilePath -> BS.ByteString -> IO (Either String ())
 writeBytesExclusive path bytes = mask $ \restore -> do
   opened <-
-    try (openFd path WriteOnly (Just 0o644) (defaultFileFlags { exclusive = True })) :: IO (Either IOException Fd)
+    try (createFile path 0o644) :: IO (Either IOException Fd)
   case opened of
     Left _ ->
       return (Left ("refusing to create over an existing path: " ++ path))
