@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate).
+-- (LT/Eq/Arithmetic/Predicate/Chain).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -31,7 +31,12 @@
 --   while LT, Eq, and Arithmetic refuse it (and it refuses the @==#@
 --   and @<#@ case documents and the direct @-#@ document), and
 --   'routeWorker' lowers it to a plan holding compare-branch and no
---   arithmetic op; a quad refusal names the Predicate lane.
+--   arithmetic op; a quad refusal names the Predicate lane;
+-- * the Chain projector admits one strict single-DEFAULT chain document
+--   while all four other lanes refuse it (and it refuses the case and
+--   direct-op documents), and 'routeWorker' lowers it to a plan
+--   holding the mul-sub chain and no branch; a quint refusal names
+--   the Chain lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -46,6 +51,7 @@ module Main where
 import Data.List (isInfixOf, isPrefixOf)
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
+import IntChain (projectChainPlan)
 import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
@@ -62,6 +68,51 @@ wantEq = WantedWorker "main" "Main" "$wequalWorker" "v"
 -- depend on it).
 methodEq :: MethodSpec
 methodEq = MethodSpec "hs/main/Equal" "b0" 0 1
+
+-- | Strict chain worker identity (mirrors the IntChainCheck rawChain shape).
+wantChain :: WantedWorker
+wantChain = WantedWorker "main" "Main" "rawChain" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodChain :: MethodSpec
+methodChain = MethodSpec "hs/main/Main" "b9" 0 1
+
+chainGlobal :: JVal
+chainGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawChain"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+chainBinary :: String -> [JVal] -> JVal
+chainBinary name operands = JObj [("e", JStr "op"), ("args", JArr operands),
+  ("op", JObj [("k", JStr "primop"), ("name", JStr name)]),
+  ("result_reps", JArr [JStr "int"])]
+
+chainSat :: JVal
+chainSat = JObj
+  [("entity", JStr "binding"), ("name", JStr "$wplanWorker_sat"), ("ns", JStr "v"), ("ord", JNum "1")]
+
+-- | Minimal strict chain document: scrutinee @*#@ over a formal and a
+-- literal, fresh case binder, single DEFAULT alternative with a @-#@
+-- tail over the case binder and a formal. Not a frontend export.
+docChain :: JVal
+docChain =
+  let first = arithLocal "x"
+      second = arithLocal "y"
+      sat = chainSat
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", chainGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [arithArg first, arithArg second]), ("body", JObj
+            [("e", JStr "case"), ("scrut", chainBinary "*#" [arithVar first, chainLit "3"]),
+             ("binder", arithArg sat),
+             ("alt_type", JObj [("t", JStr "prim"), ("rep", JStr "int")]),
+             ("alts", JArr [JObj [("con", JObj [("c", JStr "default")]), ("binders", JArr []),
+               ("rhs", chainBinary "-#" [arithVar sat, arithVar second])]])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+  where
+    chainLit digits = JObj [("lit", JObj
+      [("l", JStr "number"), ("type", JStr "int"), ("value", JStr digits)])]
 
 -- | Direct ==# worker identity (mirrors the IntPredicateCheck shape).
 wantPred :: WantedWorker
@@ -150,7 +201,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -159,6 +210,8 @@ isOLSub OLSub = True
 isOLSub _ = False
 isOLCmp OLCmp = True
 isOLCmp _ = False
+isOLMul OLMul = True
+isOLMul _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -215,6 +268,7 @@ main = do
   ltPlan <- routedPlan "swapped document routes" (routeWorker wantEq methodEq docHashA docHashB docLt)
   arithPlan <- routedPlan "Arithmetic document routes" (routeWorker wantArith methodArith docHashA docHashB docArith)
   predPlan <- routedPlan "Predicate document routes" (routeWorker wantPred methodPred docHashA docHashB docPred)
+  chainPlan <- routedPlan "Chain document routes" (routeWorker wantChain methodChain docHashA docHashB docChain)
   fails <-
     fmap sum
       (sequence
@@ -325,6 +379,55 @@ main = do
             "quad refusal names the Predicate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Chain projector admits strict chain document"
+            (case projectChainPlan wantChain methodChain docHashA docHashB docChain of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses strict chain document"
+            (case projectMvpWorker wantChain methodChain docHashA docHashB docChain of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses strict chain document"
+            (case projectEqualWorker wantChain methodChain docHashA docHashB docChain of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses strict chain document"
+            (case projectArithmeticPlan wantChain methodChain docHashA docHashB docChain of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses strict chain document"
+            (case projectPredicatePlan wantChain methodChain docHashA docHashB docChain of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses actual ==# case document"
+            (case projectChainPlan wantEq methodEq docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct -# document"
+            (case projectChainPlan wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct ==# document"
+            (case projectChainPlan wantPred methodPred docHashA docHashB docPred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Chain plan holds mul-sub chain and no branch"
+            (maybe False (\p -> hasOp isOLMul p && hasOp isOLSub p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) chainPlan)
+        , check
+            "quint refusal names the Chain lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Chain refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
