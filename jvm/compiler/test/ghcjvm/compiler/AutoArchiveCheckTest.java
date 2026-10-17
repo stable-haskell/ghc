@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler;
+
+import ghcjvm.rts.Json;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
+
+/**
+ * TEST ONLY: real-archive controls for {@link AutoArchiveCheck#run(String[])}.
+ *
+ * <p>Run: {@code java -cp CHECK_CLASSES:COMPILER_CP
+ * ghcjvm.compiler.AutoArchiveCheckTest RECORD_FILE ORDINARY_JAR ABSENT_OWNED_DIR}.
+ * All arguments are absolute. Supply a caller-bound, valid bounded record and
+ * matching REAL compiled ordinary JAR, with entry metadata, at least one row,
+ * its actual class/link binding and another compiled class. No source/record or
+ * archive is generated to stand in for that baseline. Only owned copies mutate.
+ * Inputs, original/copy hashes, raw results and all mutant files are retained.
+ *
+ * <p>Compile this ONE file against the integrated helper with
+ * {@code javac --release 25 -Xlint:all -Werror -cp COMPILER_CP -d CHECK_CLASSES
+ * <this-file>}. SOURCE ONLY until strict build and actual check. No child JVM,
+ * System.exit, Python, production compiler pipeline or generated-code execution.
+ * The caller owns the single-threaded JVM, strict sandbox and CPU/wall/RSS/
+ * output/process limits. Streams restore in finally. Each diagnostic must be
+ * nonempty on refusal and at most 64KiB; stdout is always empty.
+ *
+ * <p>No consumed JSTG/source bytes are available to this API: a well-formed
+ * doc_sha256 alone is NOT independently verified. Boundary payloads at the
+ * exact class/link byte caps are deliberately malformed (content3); one byte
+ * over is IO4, distinguishing a size guard from a parser failure. This does not
+ * claim successful valid class/link payloads at those exact maximum lengths.
+ */
+public final class AutoArchiveCheckTest {
+  private AutoArchiveCheckTest() {}
+
+  private static final String ENTRY = "META-INF/ghcjvm/entry.json";
+  private static final int RECORD_CAP = 1048576;
+  private static final int LINK_CAP = 1048576;
+  private static final int CLASS_CAP = 16 * 1048576;
+  private static int checks;
+
+  private record Result(int status, byte[] out, byte[] err) {}
+  private record Link(String entry, Map<String, Object> value) {}
+
+  private static void check(String label, boolean ok) {
+    if (!ok) {
+      throw new AssertionError(label);
+    }
+    checks++;
+  }
+
+  private static Map<String, Object> object(Object value) throws Json.Refused {
+    return Json.obj(value, "archive check fixture object");
+  }
+
+  private static List<Object> array(Object value) throws Json.Refused {
+    return Json.arr(value, "archive check fixture array");
+  }
+
+  private static String string(Object value) throws Json.Refused {
+    return Json.str(value, "archive check fixture string");
+  }
+
+  private static byte[] json(Object value) {
+    return Json.render(value).getBytes(StandardCharsets.UTF_8);
+  }
+
+  // The production parser deliberately returns immutable maps/lists. Mutants
+  // need exclusively owned containers, not mutations of those parsed views.
+  private static Object mutableCopy(Object value) throws Json.Refused {
+    if (value instanceof Map<?, ?>) {
+      Map<String, Object> copy = new LinkedHashMap<>();
+      for (var entry : object(value).entrySet()) {
+        copy.put(entry.getKey(), mutableCopy(entry.getValue()));
+      }
+      return copy;
+    }
+    if (value instanceof List<?> values) {
+      List<Object> copy = new ArrayList<>();
+      for (Object item : values) {
+        copy.add(mutableCopy(item));
+      }
+      return copy;
+    }
+    return value;
+  }
+
+  private static Map<String, Object> parse(byte[] bytes) throws Json.Refused {
+    return object(mutableCopy(Json.parse(bytes, 128)));
+  }
+
+  private static String sha(byte[] bytes) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  private static Result run(Path owned, String name, int expected, String... args)
+      throws Exception {
+    Path log = Files.createDirectory(owned.resolve(name));
+    Files.write(log.resolve("argv.json"), json(List.of(args)));
+    ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+    PrintStream oldOut = System.out;
+    PrintStream oldErr = System.err;
+    int status = -999;
+    try (PrintStream out = new PrintStream(outBytes, true, StandardCharsets.UTF_8);
+         PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8)) {
+      System.setOut(out);
+      System.setErr(err);
+      status = AutoArchiveCheck.run(args);
+    } finally {
+      System.setOut(oldOut);
+      System.setErr(oldErr);
+      Files.write(log.resolve("stdout.bin"), outBytes.toByteArray());
+      Files.write(log.resolve("stderr.bin"), errBytes.toByteArray());
+      Files.writeString(log.resolve("status.txt"), Integer.toString(status));
+    }
+    Result result = new Result(status, outBytes.toByteArray(), errBytes.toByteArray());
+    check(name + " exact status " + expected, status == expected);
+    check(name + " always empty stdout", result.out().length == 0);
+    check(name + " bounded meaningful stderr", expected == 0 ? result.err().length == 0
+        : result.err().length > 0 && result.err().length <= 65536);
+    return result;
+  }
+
+  private static Path record(Path owned, String name, Object value) throws Exception {
+    Path path = owned.resolve(name + ".json");
+    Files.write(path, json(value));
+    return path;
+  }
+
+  private static Map<String, Object> firstRow(Map<String, Object> record) throws Exception {
+    List<Object> rows = array(record.get("targets"));
+    if (rows.isEmpty()) {
+      throw new IllegalArgumentException("UNRUN: actual record must have at least one row");
+    }
+    return object(rows.get(0));
+  }
+
+  private static Map<String, Object> mutateRow(byte[] base, Consumer<Map<String, Object>> edit)
+      throws Exception {
+    Map<String, Object> copy = parse(base);
+    edit.accept(firstRow(copy));
+    return copy;
+  }
+
+  private static byte[] entryBytes(JarFile jar, String name) throws Exception {
+    JarEntry entry = jar.getJarEntry(name);
+    if (entry == null || entry.isDirectory()) {
+      throw new IllegalArgumentException("UNRUN: actual archive lacks " + name);
+    }
+    try (var input = jar.getInputStream(entry)) {
+      return input.readAllBytes();
+    }
+  }
+
+  private static Path jar(Path owned, String name, Path base,
+      Map<String, byte[]> replacements, Set<String> removed) throws Exception {
+    Path path = owned.resolve(name + ".jar");
+    try (JarFile original = new JarFile(base.toFile());
+         JarOutputStream output = new JarOutputStream(Files.newOutputStream(path))) {
+      var entries = original.entries();
+      while (entries.hasMoreElements()) {
+        JarEntry entry = entries.nextElement();
+        if (removed.contains(entry.getName()) || replacements.containsKey(entry.getName())) {
+          continue;
+        }
+        output.putNextEntry(new JarEntry(entry.getName()));
+        try (var input = original.getInputStream(entry)) {
+          input.transferTo(output);
+        }
+        output.closeEntry();
+      }
+      for (var replacement : replacements.entrySet()) {
+        output.putNextEntry(new JarEntry(replacement.getKey()));
+        output.write(replacement.getValue());
+        output.closeEntry();
+      }
+    }
+    return path;
+  }
+
+  private static void recordCase(Path owned, String name, Path baseJar, Object mutated)
+      throws Exception {
+    run(owned, name, 3, record(owned, name, mutated).toString(), baseJar.toString());
+  }
+
+  private static void jarCase(Path owned, String name, int status, Path record, Path base,
+      Map<String, byte[]> replacements, Set<String> removed) throws Exception {
+    run(owned, name, status, record.toString(), jar(owned, name, base, replacements, removed).toString());
+  }
+
+  public static void main(String[] args) throws Exception {
+    if (args.length != 3 || Arrays.stream(args).anyMatch(arg -> !Path.of(arg).isAbsolute())) {
+      throw new IllegalArgumentException("UNRUN: expected absolute RECORD_FILE ORDINARY_JAR ABSENT_OWNED_DIR");
+    }
+    Path sourceRecord = Path.of(args[0]);
+    Path sourceJar = Path.of(args[1]);
+    Path owned = Files.createDirectory(Path.of(args[2]));
+    byte[] originalRecord = Files.readAllBytes(sourceRecord);
+    String jarHash = sha(Files.readAllBytes(sourceJar));
+    check("bounded actual record", originalRecord.length > 0 && originalRecord.length <= RECORD_CAP);
+    Path baseRecord = Files.copy(sourceRecord, owned.resolve("original-record.json"));
+    Path baseJar = Files.copy(sourceJar, owned.resolve("original-program.jar"));
+    Files.writeString(owned.resolve("input-bindings.before.txt"), sourceRecord + " "
+        + sha(originalRecord) + "\n" + sourceJar + " " + jarHash + "\n");
+    run(owned, "baseline-real-pair", 0, baseRecord.toString(), baseJar.toString());
+    Map<String, Object> base = parse(originalRecord);
+    Map<String, Object> row = firstRow(base);
+    Map<String, Object> worker = object(row.get("worker"));
+    String owner = string(row.get("owner"));
+    String classEntry = string(row.get("class"));
+    String otherClass = null;
+    List<Link> links = new ArrayList<>();
+    byte[] classBytes;
+    byte[] entryBytes;
+    try (JarFile archive = new JarFile(baseJar.toFile())) {
+      classBytes = entryBytes(archive, classEntry);
+      entryBytes = entryBytes(archive, ENTRY);
+      var entries = archive.entries();
+      while (entries.hasMoreElements()) {
+        String name = entries.nextElement().getName();
+        if (name.endsWith(".class") && !name.equals(classEntry)) {
+          otherClass = name;
+        }
+        if (name.endsWith(".link.json")) {
+          Map<String, Object> metadata = parse(entryBytes(archive, name));
+          if (owner.equals(metadata.get("class"))) {
+            links.add(new Link(name, metadata));
+          }
+        }
+      }
+    }
+    if (otherClass == null || links.size() != 1) {
+      throw new IllegalArgumentException("UNRUN: supply a real pair with another compiled class and one exact owner link manifest");
+    }
+    Link link = links.get(0);
+    run(owned, "usage-argc", 2);
+    run(owned, "usage-relative", 2, "relative-record.json", baseJar.toString());
+    run(owned, "usage-relative-jar", 2, baseRecord.toString(), "relative-program.jar");
+    run(owned, "missing-record", 4, owned.resolve("absent.json").toString(), baseJar.toString());
+    run(owned, "missing-jar", 4, baseRecord.toString(), owned.resolve("absent.jar").toString());
+    Path malformed = owned.resolve("malformed.json");
+    Files.writeString(malformed, "{");
+    run(owned, "malformed-record", 3, malformed.toString(), baseJar.toString());
+    Path duplicate = owned.resolve("duplicate-key.json");
+    String text = new String(originalRecord, StandardCharsets.UTF_8);
+    Files.writeString(duplicate, text.substring(0, text.length() - 1) + ",\"plan_targets_v\":1}");
+    run(owned, "duplicate-record-key", 3, duplicate.toString(), baseJar.toString());
+    Map<String, Object> changed = parse(originalRecord);
+    changed.put("plan_targets_v", 2);
+    recordCase(owned, "version", baseJar, changed);
+    changed = parse(originalRecord);
+    changed.remove("targets");
+    changed.put("outside_auto_budget", true);
+    recordCase(owned, "budget-marker", baseJar, changed);
+    changed = parse(originalRecord);
+    changed.put("targets", List.of());
+    recordCase(owned, "empty-rows", baseJar, changed);
+    changed = parse(originalRecord);
+    List<Object> duplicated = new ArrayList<>(array(changed.get("targets")));
+    duplicated.add(duplicated.get(0));
+    changed.put("targets", duplicated);
+    recordCase(owned, "duplicate-row", baseJar, changed);
+    Set<String> actualIds = new java.util.HashSet<>();
+    for (Object item : array(link.value().get("bindings"))) {
+      actualIds.add(Json.render(object(item).get("id")));
+    }
+    Map<String, Object> ghost = new LinkedHashMap<>(worker);
+    String ghostName = string(worker.get("name")) + "_missing_archive_binding";
+    do {
+      ghost.put("name", ghostName);
+      ghostName += "_x";
+    } while (actualIds.contains(Json.render(ghost)));
+    recordCase(owned, "ghost-row", baseJar, mutateRow(originalRecord, r -> r.put("worker", ghost)));
+    Map<String, Object> ordinalGhost = new LinkedHashMap<>(worker);
+    int ordinal = 0;
+    do {
+      ordinalGhost.put("ord", ordinal++);
+    } while (actualIds.contains(Json.render(ordinalGhost)));
+    recordCase(owned, "full-ordinal-identity", baseJar,
+        mutateRow(originalRecord, r -> r.put("worker", ordinalGhost)));
+    recordCase(owned, "stale-owner", baseJar, mutateRow(originalRecord, r -> r.put("owner", owner + "/MissingOwner")));
+    String staleMethod = "b2147483647".equals(row.get("method")) ? "b2147483646" : "b2147483647";
+    recordCase(owned, "stale-method", baseJar, mutateRow(originalRecord, r -> r.put("method", staleMethod)));
+    String staleClass = otherClass;
+    recordCase(owned, "stale-class", baseJar, mutateRow(originalRecord, r -> r.put("class", staleClass)));
+    recordCase(owned, "wrong-bank-x", baseJar, mutateRow(originalRecord, r -> r.put("bank_x", 1)));
+    recordCase(owned, "wrong-bank-y", baseJar, mutateRow(originalRecord, r -> r.put("bank_y", 0)));
+    jarCase(owned, "missing-class", 3, baseRecord, baseJar, Map.of(), Set.of(classEntry));
+    jarCase(owned, "missing-link", 3, baseRecord, baseJar, Map.of(), Set.of(link.entry()));
+    jarCase(owned, "missing-entry", 3, baseRecord, baseJar, Map.of(), Set.of(ENTRY));
+    Map<String, Object> metadata = parse(json(link.value()));
+    int matching = 0;
+    for (Object item : array(metadata.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        int old = Json.num(binding.get("label"), "actual label");
+        binding.put("label", old == 0 ? 1 : 0);
+        matching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", matching == 1);
+    jarCase(owned, "changed-link-label", 3, baseRecord, baseJar, Map.of(link.entry(), json(metadata)), Set.of());
+    Map<String, Object> entry = parse(entryBytes);
+    entry.put("io", false);
+    jarCase(owned, "entry-not-io", 3, baseRecord, baseJar, Map.of(ENTRY, json(entry)), Set.of());
+    entry = parse(entryBytes);
+    entry.put("declaring_module", string(entry.get("declaring_module")) + "_not_recorded");
+    jarCase(owned, "entry-module", 3, baseRecord, baseJar, Map.of(ENTRY, json(entry)), Set.of());
+    Path atCap = owned.resolve("record-at-cap.json");
+    Files.write(atCap, new byte[RECORD_CAP]);
+    run(owned, "record-at-cap-malformed", 3, atCap.toString(), baseJar.toString());
+    Path oversized = owned.resolve("oversized-record.json");
+    Files.write(oversized, new byte[RECORD_CAP + 1]);
+    run(owned, "oversized-record", 4, oversized.toString(), baseJar.toString());
+    jarCase(owned, "class-at-cap-malformed", 3, baseRecord, baseJar, Map.of(classEntry, new byte[CLASS_CAP]), Set.of());
+    jarCase(owned, "class-over-cap", 4, baseRecord, baseJar, Map.of(classEntry, new byte[CLASS_CAP + 1]), Set.of());
+    jarCase(owned, "link-at-cap-malformed", 3, baseRecord, baseJar, Map.of(link.entry(), new byte[LINK_CAP]), Set.of());
+    jarCase(owned, "link-over-cap", 4, baseRecord, baseJar, Map.of(link.entry(), new byte[LINK_CAP + 1]), Set.of());
+    // A different ZIP key is valid when its actual class owner and link binding
+    // agree. Never force classEntry == owner + ".class".
+    String alternateEntry = "test-only relocated/Actual Class.class";
+    Map<String, Object> moved = parse(originalRecord);
+    for (Object item : array(moved.get("targets"))) {
+      Map<String, Object> r = object(item);
+      if (classEntry.equals(r.get("class"))) {
+        r.put("class", alternateEntry);
+      }
+    }
+    Path movedRecord = record(owned, "independent-class-key", moved);
+    Path movedJar = jar(owned, "independent-class-key", baseJar, Map.of(alternateEntry, classBytes), Set.of(classEntry));
+    run(owned, "independent-class-key-success", 0, movedRecord.toString(), movedJar.toString());
+    check("original record unchanged", Arrays.equals(originalRecord, Files.readAllBytes(sourceRecord)));
+    check("original JAR unchanged", jarHash.equals(sha(Files.readAllBytes(sourceJar))));
+    check("baseline owned record unchanged", Arrays.equals(originalRecord, Files.readAllBytes(baseRecord)));
+    check("baseline owned JAR unchanged", jarHash.equals(sha(Files.readAllBytes(baseJar))));
+    Files.writeString(owned.resolve("input-bindings.after.txt"), sourceRecord + " "
+        + sha(Files.readAllBytes(sourceRecord)) + "\n" + sourceJar + " " + sha(Files.readAllBytes(sourceJar)) + "\n");
+    System.out.println("AutoArchiveCheckTest: " + checks + " checks passed over supplied real archive/record");
+  }
+}
