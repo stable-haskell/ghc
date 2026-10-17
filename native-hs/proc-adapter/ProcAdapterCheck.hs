@@ -13,7 +13,16 @@
 -- toolchain are exactly the ones recorded in 'ProcAdapter'.
 module Main (main) where
 
+import Control.Concurrent
+  ( forkIO
+  , killThread
+  , newEmptyMVar
+  , putMVar
+  , takeMVar
+  , threadDelay
+  )
 import Control.Exception (SomeException, catch)
+import Data.List (isInfixOf)
 import ProcAdapter
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure)
@@ -26,8 +35,24 @@ import System.Posix.Files
   , setFileMode
   , unionFileModes
   )
+import System.Posix.IO
+  ( OpenFileFlags (..)
+  , OpenMode (..)
+  , closeFd
+  , defaultFileFlags
+  , dupTo
+  , openFd
+  , stdOutput
+  )
+import System.Posix.Process
+  ( ProcessStatus (..)
+  , executeFile
+  , exitImmediately
+  , forkProcess
+  , getProcessStatus
+  )
 import System.Posix.Time (epochTime)
-import System.Posix.Types (EpochTime, FileMode)
+import System.Posix.Types (EpochTime, FileMode, ProcessID)
 
 -- | Pinned invocation: @ghc --make -Wall@ with the toolchain recorded
 -- in 'ProcAdapter'; base + unix only.
@@ -177,7 +202,100 @@ main = do
   check "live-adapter-deadline-timeout" (outcomeCancel == ProcTimeout)
   check "live-adapter-cancel-bounded" (epochDiff t3 t2 < 25)
 
+  -- Subsecond CPU limits are refused, never floored into disabling.
+  check
+    "fractional-cpu-refused"
+    (isRefusal (buildSupervisorArgv ((baseReq sup exit0) {srCpuSecs = 0.5})))
+  check
+    "zero-cpu-allowed"
+    ( buildSupervisorArgv ((baseReq sup exit0) {srCpuSecs = 0})
+        == Right [sup, "--timeout-ms", "30000", "--cpu-seconds", "0", "--", exit0]
+    )
+  check
+    "one-cpu-allowed"
+    ( buildSupervisorArgv ((baseReq sup exit0) {srCpuSecs = 1})
+        == Right [sup, "--timeout-ms", "30000", "--cpu-seconds", "1", "--", exit0]
+    )
+
+  -- Overlapping concurrent calls share no process-global timer: a
+  -- slow run under its own deadline proceeds while a fast run
+  -- completes, and both outcomes are exact.
+  slowVar <- newEmptyMVar
+  _ <- forkIO (runSupervised ((baseReq sup sleep30) {srTimeoutSecs = 120, srAdapterSecs = 3}) >>= putMVar slowVar)
+  threadDelay 500000
+  fastOutcome <- runSupervised (baseReq sup exit0)
+  check "concurrent-fast-ok" (fastOutcome == ProcOk)
+  t4 <- epochTime
+  slowOutcome <- takeMVar slowVar
+  t5 <- epochTime
+  check "concurrent-slow-timeout" (slowOutcome == ProcTimeout)
+  check "concurrent-slow-bounded" (epochDiff t5 t4 < 25)
+
+  -- Async abandonment after fork: the abandoned call still cancels
+  -- (SIGTERM containment, then reap), closes the control pipe, and
+  -- converts to a refusal -- with no stray sleeper left behind.
+  victimVar <- newEmptyMVar
+  victim <-
+    forkIO (runSupervised ((baseReq sup sleep30) {srTimeoutSecs = 120, srAdapterSecs = 60}) >>= putMVar victimVar)
+  threadDelay 1000000
+  killThread victim
+  abandoned <- takeMVar victimVar
+  check "abandoned-refused" (isProcRefused abandoned)
+  threadDelay 1000000
+  stray <- psSeesSleeper dir
+  case stray of
+    Nothing -> putStrLn "SKIP abandoned-no-stray-sleeper (no /bin/ps probe)"
+    Just False -> putStrLn "PASS abandoned-no-stray-sleeper"
+    Just True -> do
+      putStrLn "FAIL abandoned-no-stray-sleeper"
+      exitFailure
+
   putStrLn "ALL PROC-ADAPTER CHECKS PASSED"
+
+-- | True when a @sleep-30@ fixture process is still visible via
+-- @/bin/ps@; 'Nothing' when the probe itself cannot run (environment
+-- lacks @/bin/ps@), in which case the caller skips instead of
+-- claiming coverage.
+psSeesSleeper :: FilePath -> IO (Maybe Bool)
+psSeesSleeper dir = do
+  psOk <- fileAccess "/bin/ps" True False True
+  if not psOk
+    then return Nothing
+    else do
+      let out = dir ++ "/ps-snapshot.txt"
+      pid <- forkProcess (psChild out)
+      pst <- boundedWait pid 100
+      case pst of
+        -- The probe itself must prove it ran (ps exit 0); any other
+        -- end state (blocked exec, signal death, timeout) is a SKIP,
+        -- never a vacuous PASS.
+        Just (Exited ExitSuccess) -> do
+          content <- catch (readFile out >>= \s -> length s `seq` return (Just s)) (\(_ :: SomeException) -> return Nothing)
+          case content of
+            Nothing -> return Nothing
+            Just s -> return (Just ("sleep-30" `isInfixOf` s))
+        _ -> return Nothing
+  where
+    psChild :: FilePath -> IO ()
+    psChild out =
+      catch
+        ( do
+            writeFile out ""
+            fd <- openFd out WriteOnly (defaultFileFlags {trunc = True})
+            _ <- dupTo fd stdOutput
+            if fd == stdOutput then return () else closeFd fd
+            executeFile "/bin/ps" False ["-ax", "-o", "command="] Nothing
+            exitImmediately (ExitFailure 1)
+        )
+        (\(_ :: SomeException) -> exitImmediately (ExitFailure 1))
+    boundedWait :: ProcessID -> Int -> IO (Maybe ProcessStatus)
+    boundedWait pid n = do
+      mst <- getProcessStatus False False pid
+      case mst of
+        Just _ -> return mst
+        Nothing
+          | n <= 0 -> return Nothing
+          | otherwise -> threadDelay 50000 >> boundedWait pid (n - 1)
 
 -- | Expected refusal strings (kept adjacent so wording drift fails).
 expected126 :: String

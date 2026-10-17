@@ -29,8 +29,12 @@
 --   (at least past 'cancelGraceSecs').
 -- * Spawn uses ONLY 'System.Posix.Process' (@forkProcess@,
 --   @executeFile@, @getProcessStatus@) and 'System.Posix.Signals'
---   (@scheduleAlarm@-based deadline, @signalProcess@). The @process@
---   package is NOT used; there is no handwritten FFI.
+--   (@signalProcess@). The @process@ package is NOT used; there is no
+--   handwritten FFI. There is deliberately NO process-global SIGALRM
+--   timer: per-invocation deadlines use the monotonic clock
+--   ('GHC.Clock.getMonotonicTime', base only) with bounded nonblocking
+--   polling, so overlapping concurrent calls cannot disturb each
+--   other or any preexisting ambient timer.
 -- * The supervisor's control stdin (fd 0) is a pipe whose write end
 --   this adapter holds open for the whole run, so ambient stdin EOF
 --   can never cause a spurious 125 cancel.
@@ -38,15 +42,40 @@
 --   supervisor lets it group-kill and reap the tool (exit 125, mapped
 --   to 'ProcTimeout' because the cause was our deadline). Only if the
 --   supervisor ignores SIGTERM past a grace bound is SIGKILL
---   escalated, and that path reports 'ProcRefused' because the frozen
---   C header documents supervisor-SIGKILL as uncontained.
+--   escalated, and that path is ALWAYS 'ProcRefused' -- even if the
+--   supervisor is later observed exiting 0 -- because the frozen C
+--   header documents supervisor-SIGKILL as uncontained. The observed
+--   post-escalation status is preserved inside the refusal text, never
+--   mapped to success.
 -- * Never a guessed PGID: only the direct supervisor pid is ever
 --   signalled. Group containment is the supervisor's proven-pgid job,
 --   never 'killpg' from here.
--- * Never-orphan: every path reaps the direct child (exit observed via
---   a reaping poll; deadline paths kill then blocking-reap). Every
---   failure is an explicit 'ProcRefused' value; no exception escapes
---   'runSupervised'.
+-- * Never-orphan and never-signal-after-reap: pipe/fork/parent-close
+--   acquisition runs under 'mask' with bracket-style cleanup, and an
+--   explicit live\/reaped ownership flag travels with the direct pid.
+--   Every reaping poll marks the flag in the same masked step that
+--   observes the status; every signal site refuses a reaped pid (the
+--   number may already identify an unrelated process). Async
+--   abandonment therefore kills and reaps at most the still-owned
+--   child, never a stranger.
+-- * Bounded waits only: every wait is a nonblocking
+--   @getProcessStatus False@ poll; there is no blocking waitpid
+--   anywhere, so cleanup cannot overshoot its bound. Signal-send
+--   failures are preserved (in the refusal text, and on stderr where
+--   the outcome value has no channel for them), never silently
+--   dropped.
+--
+-- Scope honesty (NOT implemented, NOT claimed):
+--
+-- * Child output capture, draining, and byte caps do not exist here.
+--   The tool inherits this process's stdout\/stderr (and all other
+--   fds and the environment); nothing is piped, drained, or limited.
+-- * Trusted-tool precondition: absolute-path enforcement proves path
+--   shape, not safety. The tool -- and everything it transitively
+--   execs, loads, or contacts -- must already be trusted compiler
+--   tooling in a trustworthy environment: the supervisor execs it
+--   directly with inherited fds and environment and provides no
+--   sandbox of its own.
 --
 -- Toolchain (verified before use):
 -- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc@
@@ -73,10 +102,19 @@ module ProcAdapter
   ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException, catch, try)
+import Control.Exception
+  ( SomeException
+  , catch
+  , finally
+  , mask
+  , mask_
+  , onException
+  , try
+  )
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import GHC.Clock (getMonotonicTime)
 import System.Exit (ExitCode (..))
-import System.IO (hFlush, stderr, stdout)
+import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.Posix.Files (fileAccess)
 import System.Posix.IO (closeFd, createPipe, dupTo, stdInput)
 import System.Posix.Process
@@ -87,11 +125,7 @@ import System.Posix.Process
   , getProcessStatus
   )
 import System.Posix.Signals
-  ( Handler (..)
-  , Signal
-  , installHandler
-  , scheduleAlarm
-  , sigALRM
+  ( Signal
   , sigKILL
   , sigTERM
   , signalProcess
@@ -139,8 +173,9 @@ maxCpuSecs = 86400
 maxAdapterSecs :: Double
 maxAdapterSecs = 3600
 
--- | Floor on the adapter bound: 'scheduleAlarm' granularity is whole
--- seconds, so sub-second outer bounds are refused.
+-- | Floor on the adapter bound: whole-second granularity keeps the
+-- poll loop and the supervisor timeout-ms argv exact, so
+-- sub-second outer bounds are refused.
 minAdapterSecs :: Double
 minAdapterSecs = 1
 
@@ -170,6 +205,22 @@ pollSliceMicros = 50000
 -- | SIGTERM-grace poll budget before SIGKILL escalation.
 cancelGraceSlices :: Int
 cancelGraceSlices = 100
+
+-- | Post-SIGKILL reap budget (100 polls of 50ms). The escalation reap
+-- is nonblocking and bounded like every other wait here; worst-case
+-- wall time past the adapter deadline is 'cancelGraceSecs' plus this
+-- bound (10s total).
+reapBoundSlices :: Int
+reapBoundSlices = 100
+
+-- | Live\/reaped ownership of the direct supervisor pid. 'False' means
+-- the numeric pid is still reserved for our unreaped child and may be
+-- signalled; 'True' means we already reaped it, the number may since
+-- identify an unrelated process, and it must NEVER be signalled
+-- again. Only the supervising thread transitions it, and the
+-- reap-observing poll marks it in the same masked step, so no async
+-- exception can land between "reaped" and "recorded".
+type Reaped = IORef Bool
 
 -- | Build exactly the frozen supervisor argv. 'Left' is the refusal
 -- reason and spawns nothing.
@@ -223,6 +274,8 @@ checkTimeoutSecs t
 
 -- | Non-negative CPU seconds within cap, rendered whole (@floor@:
 -- never grants more CPU than requested; @0@ disables the limit).
+-- Positive subsecond values are REFUSED rather than floored to 0:
+-- flooring them would silently disable a limit the caller asked for.
 checkCpuSecs :: Double -> Either String Integer
 checkCpuSecs c
   | not (isFiniteDouble c) =
@@ -231,6 +284,8 @@ checkCpuSecs c
       Left ("proc-adapter refused: cpu seconds must be non-negative: " ++ show c)
   | c > maxCpuSecs =
       Left ("proc-adapter refused: cpu seconds over cap 86400: " ++ show c)
+  | c > 0 && c < 1 =
+      Left ("proc-adapter refused: cpu seconds below 1s would silently disable the limit: " ++ show c)
   | otherwise = Right (floor c)
 
 -- | Adapter bound within [@minAdapterSecs@, @maxAdapterSecs@].
@@ -294,19 +349,18 @@ ignoreIO act = catch act handleIgnored
     handleIgnored :: SomeException -> IO ()
     handleIgnored _ = return ()
 
--- | Forked-child body: reset the inherited SIGALRM disposition, wire
--- the control pipe read end to stdin, and exec the supervisor. Note
--- 'executeFile' supplies @argv[0]@ (the command basename) itself, so
--- the built argv's head is dropped here; the builder output still
--- carries the full frozen argv. Any failure exits 126 immediately
--- (launch failure is a refusal, and 126 is the frozen
--- supervisor\/launch error code).
+-- | Forked-child body: wire the control pipe read end to stdin and
+-- exec the supervisor. (There is no timer disposition to reset: the
+-- parent installs no process-global handler.) Note 'executeFile'
+-- supplies @argv[0]@ (the command basename) itself, so the built
+-- argv's head is dropped here; the builder output still carries the
+-- full frozen argv. Any failure exits 126 immediately (launch failure
+-- is a refusal, and 126 is the frozen supervisor\/launch error code).
 supervisorChild :: FilePath -> [String] -> Fd -> Fd -> IO ()
 supervisorChild sup argv pipeR pipeW = catch childBody childFailed
   where
     childBody :: IO ()
     childBody = do
-      _ <- installHandler sigALRM Default Nothing
       closeFd pipeW
       _ <- dupTo pipeR stdInput
       if pipeR == stdInput then return () else closeFd pipeR
@@ -318,10 +372,98 @@ supervisorChild sup argv pipeR pipeW = catch childBody childFailed
     childFailed :: SomeException -> IO ()
     childFailed _ = exitImmediately (ExitFailure supervisorExitError)
 
+-- | Render a reaped status for refusal text (the observed status is
+-- preserved, never silently dropped).
+showStatus :: ProcessStatus -> String
+showStatus (Exited code) = "exited " ++ show code
+showStatus (Terminated sig coreDumped) =
+  "terminated by signal "
+    ++ show (signalNumber sig)
+    ++ (if coreDumped then " (core dumped)" else "")
+showStatus (Stopped sig) = "stopped by signal " ++ show (signalNumber sig)
+
+-- | Nonblocking reap poll that marks ownership synchronously under
+-- 'mask_': observing @Just@ and recording the reap is one atomic
+-- step against async exceptions, so cleanup after a post-reap
+-- exception sees the flag and never signals the (possibly reused)
+-- numeric pid.
+pollReap :: Reaped -> ProcessID -> IO (Maybe ProcessStatus)
+pollReap reaped pid = mask_ $ do
+  mst <- getProcessStatus False False pid
+  case mst of
+    Just _ -> writeIORef reaped True >> return mst
+    Nothing -> return Nothing
+
+-- | Signal only while ownership is still live. The send result is
+-- returned -- never thrown, never ignored; after a reap the pid is
+-- never touched, with the reason given.
+signalLive :: Reaped -> ProcessID -> Signal -> IO (Either String ())
+signalLive reaped pid sig = mask_ $ do
+  done <- readIORef reaped
+  if done
+    then
+      return
+        ( Left
+            "not signalled: supervisor already reaped; numeric pid may be reused"
+        )
+    else do
+      res <- try (signalProcess sig pid) :: IO (Either SomeException ())
+      case res of
+        Right () -> return (Right ())
+        Left err -> return (Left ("signal send failed: " ++ show err))
+
+-- | Note a signal-send failure on stderr (best effort): refusal texts
+-- carry failures where the outcome value has a channel for them; this
+-- preserves the ones it does not.
+noteSendFailure :: Either String () -> IO ()
+noteSendFailure (Right ()) = return ()
+noteSendFailure (Left why) =
+  ignoreIO (hPutStrLn stderr ("proc-adapter: " ++ why) >> hFlush stderr)
+
+-- | Bounded nonblocking reap: at most @n@ poll slices, never a
+-- blocking waitpid, so cleanup cannot overshoot its bound.
+boundedReap :: Reaped -> ProcessID -> Int -> IO (Maybe ProcessStatus)
+boundedReap reaped pid = go
+  where
+    go :: Int -> IO (Maybe ProcessStatus)
+    go n = do
+      mst <- pollReap reaped pid
+      case mst of
+        Just _ -> return mst
+        Nothing
+          | n <= 0 -> return Nothing
+          | otherwise -> threadDelay pollSliceMicros >> go (n - 1)
+
+-- | Map a reaped status on the adapter-cancel path. A 125 exit is our
+-- own deadline ('ProcTimeout') ONLY when the SIGTERM send succeeded;
+-- when the send failed the cancel is unproven and 125 stays a
+-- refusal. Other send failures are preserved in refusal text.
+mapCancelled :: Either String () -> ProcessStatus -> ProcOutcome
+mapCancelled termRes st = case st of
+  Exited code
+    | code == ExitFailure supervisorExitCancelled -> case termRes of
+        Right () -> ProcTimeout
+        Left why ->
+          ProcRefused
+            ( "adapter cancel unproven (cancel SIGTERM "
+                ++ why
+                ++ "); supervisor exited 125 without an ordered cancel"
+            )
+    | otherwise -> mapSupervisorExit code
+  _ -> case (mapStatus True st, termRes) of
+    (ProcRefused s, Left why) ->
+      ProcRefused (s ++ "; also, cancel SIGTERM " ++ why)
+    (other, _) -> other
+
 -- | Spawn an already-built supervisor argv with an outer bound in
 -- seconds. Holds the supervisor control-stdin pipe open for the run,
--- polls with a 'scheduleAlarm' deadline, SIGTERMs (frozen cancel)
--- then conditionally SIGKILLs on expiry, and always reaps.
+-- polls against a per-invocation monotonic deadline, SIGTERMs (frozen
+-- cancel) then conditionally SIGKILLs on expiry, and always reaps.
+-- Acquisition (pipe\/fork\/parent-close) runs under 'mask' with
+-- bracket-style cleanup: async abandonment at any point kills (via
+-- the containing cancel path, so the tool group is contained) and
+-- reaps at most the still-owned child, closes both pipe ends, and
+-- converts the failure to a 'ProcRefused' value.
 runSupervisorArgv :: FilePath -> [String] -> Double -> IO ProcOutcome
 runSupervisorArgv sup argv adapterSecs
   | not (isFiniteDouble adapterSecs) =
@@ -331,69 +473,94 @@ runSupervisorArgv sup argv adapterSecs
         ( ProcRefused
             ("proc-adapter refused: adapter bound outside [1,3600]s: " ++ show adapterSecs)
         )
-  | otherwise = do
+  | otherwise = mask $ \restore -> do
       hFlush stdout
       hFlush stderr
-      fired <- newIORef False
-      oldHandler <- installHandler sigALRM (Catch (writeIORef fired True)) Nothing
-      _ <- scheduleAlarm (max 1 (ceiling adapterSecs))
+      start <- getMonotonicTime
+      let deadline = start + adapterSecs
       (pipeR, pipeW) <- createPipe
       pid <- forkProcess (supervisorChild sup argv pipeR pipeW)
-      closeFd pipeR
-      guarded <- try (waitForSupervisor pid fired) :: IO (Either SomeException ProcOutcome)
-      outcome <- case guarded of
-        Right o -> return o
-        Left _ -> do
-          ignoreIO (signalProcess sigKILL pid)
-          ignoreIO (reapOnce pid)
+      reaped <- newIORef False
+      let emergency :: IO ()
+          emergency =
+            catch
+              (cancelSupervised pid reaped >> return ())
+              (\(_ :: SomeException) -> return ())
+          supervised :: IO ProcOutcome
+          supervised = do
+            closeFd pipeR
+            restore (waitForSupervisor pid reaped deadline)
+              `onException` emergency
+      (supervised `finally` ignoreIO (closeFd pipeW))
+        `catch` \(err :: SomeException) ->
           return
             ( ProcRefused
-                "adapter wait failed internally; supervisor SIGKILLed and reaped (best effort)"
+                ( "adapter wait failed ("
+                    ++ show err
+                    ++ "); supervisor cancelled and reaped (best effort)"
+                )
             )
-      ignoreIO (scheduleAlarm 0 >> return ())
-      ignoreIO (installHandler sigALRM oldHandler Nothing >> return ())
-      ignoreIO (closeFd pipeW)
-      return outcome
   where
-    reapOnce :: ProcessID -> IO ()
-    reapOnce pid = do
-      _ <- getProcessStatus True False pid
-      return ()
-
-    waitForSupervisor :: ProcessID -> IORef Bool -> IO ProcOutcome
-    waitForSupervisor pid fired = do
-      mst <- getProcessStatus False False pid
+    waitForSupervisor :: ProcessID -> Reaped -> Double -> IO ProcOutcome
+    waitForSupervisor pid reaped deadline = do
+      mst <- pollReap reaped pid
       case mst of
         Just st -> return (mapStatus False st)
         Nothing -> do
-          expired <- readIORef fired
-          if expired
-            then cancelSupervised pid
-            else threadDelay pollSliceMicros >> waitForSupervisor pid fired
+          now <- getMonotonicTime
+          if now >= deadline
+            then cancelSupervised pid reaped
+            else threadDelay pollSliceMicros >> waitForSupervisor pid reaped deadline
 
-    cancelSupervised :: ProcessID -> IO ProcOutcome
-    cancelSupervised pid = do
-      ignoreIO (signalProcess sigTERM pid)
-      graceLoop pid cancelGraceSlices
+    cancelSupervised :: ProcessID -> Reaped -> IO ProcOutcome
+    cancelSupervised pid reaped = do
+      termRes <- signalLive reaped pid sigTERM
+      noteSendFailure termRes
+      graceLoop pid reaped termRes cancelGraceSlices
 
-    graceLoop :: ProcessID -> Int -> IO ProcOutcome
-    graceLoop pid n = do
-      mst <- getProcessStatus False False pid
+    graceLoop :: ProcessID -> Reaped -> Either String () -> Int -> IO ProcOutcome
+    graceLoop pid reaped termRes n = do
+      mst <- pollReap reaped pid
       case mst of
-        Just st -> return (mapStatus True st)
+        Just st -> return (mapCancelled termRes st)
         Nothing
-          | n <= 0 -> escalateSupervised pid
-          | otherwise -> threadDelay pollSliceMicros >> graceLoop pid (n - 1)
+          | n <= 0 -> escalateSupervised pid reaped termRes
+          | otherwise -> threadDelay pollSliceMicros >> graceLoop pid reaped termRes (n - 1)
 
-    escalateSupervised :: ProcessID -> IO ProcOutcome
-    escalateSupervised pid = do
-      ignoreIO (signalProcess sigKILL pid)
-      mst <- getProcessStatus True False pid
+    -- | SIGKILL escalation is ALWAYS a refusal -- even if the
+    -- supervisor is later observed exiting 0 -- because group
+    -- containment is unproven once the supervisor itself is SIGKILLed.
+    -- The observed status is preserved in the text.
+    escalateSupervised :: ProcessID -> Reaped -> Either String () -> IO ProcOutcome
+    escalateSupervised pid reaped termRes = do
+      killRes <- signalLive reaped pid sigKILL
+      noteSendFailure killRes
+      mst <- boundedReap reaped pid reapBoundSlices
       case mst of
-        Just (Exited code) -> return (mapSupervisorExit code)
-        Just st -> return (mapStatus True st)
+        Just st ->
+          return
+            ( ProcRefused
+                ( "adapter deadline escalation: supervisor SIGKILLed (containment unproven); observed status "
+                    ++ showStatus st
+                    ++ "; escalation is always a refusal"
+                    ++ sendNotes termRes killRes
+                )
+            )
         Nothing ->
-          return (ProcRefused "adapter deadline: no status from supervisor after SIGKILL reap")
+          return
+            ( ProcRefused
+                ( "adapter deadline escalation: no status from supervisor within reap bound after SIGKILL"
+                    ++ sendNotes termRes killRes
+                )
+            )
+
+    sendNotes :: Either String () -> Either String () -> String
+    sendNotes termRes killRes = termNote termRes ++ killNote killRes
+      where
+        termNote (Right ()) = ""
+        termNote (Left why) = "; cancel SIGTERM " ++ why
+        killNote (Right ()) = ""
+        killNote (Left why) = "; escalation SIGKILL " ++ why
 
 -- | Full request: validate (pure refusal, no spawn), pre-flight the
 -- supervisor's executability, then spawn and supervise. Never throws:
