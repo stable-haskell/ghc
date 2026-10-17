@@ -62,6 +62,14 @@
 --   the ref (mirroring Negate); one-formal Int workers never enter
 --   Complement (wrong op) and @not#@ workers never enter the Int
 --   lanes (wrong op\/rep);
+-- * an actual direct @plusWord#@/@minusWord#@/@timesWord#@ worker with
+--   exactly one formal, one formal-var operand and one unsigned
+--   literal operand routes @projectWordLiteralPlan@ ONLY into its own
+--   already-physical plan (the Literal lane; no lowerer, the projector
+--   spells the full method). The unary lane takes a bankless
+--   'MethodRef', so the route enforces bank 0 and derives the ref;
+--   var-only Word workers never enter Literal (no literal) and
+--   literal workers never enter Word (literal operand);
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -90,6 +98,7 @@ import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
 import PlanModel (MethodRef (..), Plan)
 import WordComplement (projectWordComplementPlan)
+import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
@@ -107,30 +116,33 @@ routeWorker want method docHash srcHash doc =
        , projectNeqCasePlan want method docHash srcHash doc
        , negateLane
        , projectWordPlan want method docHash srcHash doc
-       , complementLane) of
-    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainPlan
-    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _, Left _, Left _) -> Right chainThreePlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _, Left _, Left _) -> lowerMvpWorker orderSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _, Left _, Left _) -> lowerEqualWorker neqSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan, Left _, Left _) -> Right negPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPlan, Left _) -> Right wordPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right cmplPlan) -> Right cmplPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy, Left wordWhy, Left cmplWhy) ->
+       , complementLane
+       , literalLane) of
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainThreePlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker orderSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _, Left _, Left _, Left _) -> lowerEqualWorker neqSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan, Left _, Left _, Left _) -> Right negPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPlan, Left _, Left _) -> Right wordPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right cmplPlan, Left _) -> Right cmplPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right litPlan) -> Right litPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy, Left wordWhy, Left cmplWhy, Left litWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
         ++ "; Chain refused: " ++ chainWhy ++ "; ChainThree refused: " ++ chainThreeWhy
         ++ "; OrderCase refused: " ++ orderWhy ++ "; NeqCase refused: " ++ neqWhy
         ++ "; Negate refused: " ++ negWhy ++ "; Word refused: " ++ wordWhy
-        ++ "; Complement refused: " ++ cmplWhy ++ ")")
+        ++ "; Complement refused: " ++ cmplWhy ++ "; Literal refused: " ++ litWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
+    literalLane = literalLaneFor want method docHash srcHash doc
 
 -- | The unary lane takes a bankless 'MethodRef': one fixed bank
 -- admits no remap, so the route enforces bank 0 here and derives
@@ -149,6 +161,14 @@ complementLaneFor want method docHash srcHash doc =
   if msBankX method /= 0
     then Left "complement lane needs bank 0"
     else projectWordComplementPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule: the literal lane takes a bankless
+-- 'MethodRef', so the route enforces bank 0 here and derives the ref.
+literalLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+literalLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "literal lane needs bank 0"
+    else projectWordLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
 
 -- | Typed per-worker lane classification for the plan-auto
 -- consumer. Counts are over typed projector outcomes only;
@@ -181,4 +201,5 @@ classifyWorker want method docHash srcHash doc =
       , isRight (negateLaneFor want method docHash srcHash doc)
       , isRight (projectWordPlan want method docHash srcHash doc)
       , isRight (complementLaneFor want method docHash srcHash doc)
+      , isRight (literalLaneFor want method docHash srcHash doc)
       ]

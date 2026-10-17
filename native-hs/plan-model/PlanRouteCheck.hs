@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -53,6 +53,13 @@
 --   on nonzero bank, and 'routeWorker' lowers it to a plan holding
 --   exactly two subs and no branch; the eleven-lane refusal names the
 --   Complement lane.
+-- * the Literal projector admits one strict direct @minusWord#@ document
+--   with one formal-var and one literal operand while all eleven other
+--   lanes refuse it (and it refuses the int and word case, var-only,
+--   and direct-op documents), the route additionally refuses on
+--   nonzero bank, and 'routeWorker' lowers it to a plan holding sub
+--   and ldc with no branch; the twelve-lane refusal names the Literal
+--   lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -77,6 +84,7 @@ import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import WordComplement (projectWordComplementPlan)
+import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
@@ -310,6 +318,50 @@ docCmpl =
           ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct minusWord#-with-literal worker identity (mirrors the
+-- WordLiteralCheck rawLitSub shape: one formal, var plus literal).
+wantLit :: WantedWorker
+wantLit = WantedWorker "main" "Main" "rawLitSub" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodLit :: MethodSpec
+methodLit = MethodSpec "hs/main/Main" "b5" 0 1
+
+litLocal :: String -> JVal
+litLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+litGlobal :: JVal
+litGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawLitSub"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+litVar :: JVal -> JVal
+litVar ident = JObj [("var", ident)]
+
+litLit :: String -> JVal
+litLit digits = JObj [("lit", JObj
+  [("l", JStr "number"), ("type", JStr "word"), ("value", JStr digits)])]
+
+litArg :: JVal -> JVal
+litArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+-- | Minimal direct minusWord# worker document with one formal-var and
+-- one literal operand: the shapes the Literal projector admits. Not a
+-- frontend export.
+docLit :: JVal
+docLit =
+  let only = litLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", litGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [litArg only]), ("body", JObj
+            [("args", JArr [litVar only, litLit "1"]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "minusWord#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -329,7 +381,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLdcLong :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -342,6 +394,8 @@ isOLMul OLMul = True
 isOLMul _ = False
 isOLAdd OLAdd = True
 isOLAdd _ = False
+isOLdcLong (OLdcLong _) = True
+isOLdcLong _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -402,6 +456,7 @@ main = do
   negPlan <- routedPlan "Negate document routes" (routeWorker wantNeg methodNeg docHashA docHashB docNeg)
   wordPlan <- routedPlan "Word document routes" (routeWorker wantWord methodWord docHashA docHashB docWord)
   cmplPlan <- routedPlan "Complement document routes" (routeWorker wantCmpl methodCmpl docHashA docHashB docCmpl)
+  litPlan <- routedPlan "Literal document routes" (routeWorker wantLit methodLit docHashA docHashB docLit)
   fails <-
     fmap sum
       (sequence
@@ -741,6 +796,105 @@ main = do
             "eleven-lane refusal names the Complement lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Complement refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Literal projector admits direct minusWord# literal document"
+            (case projectWordLiteralPlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct literal document"
+            (case projectMvpWorker wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct literal document"
+            (case projectEqualWorker wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct literal document"
+            (case projectArithmeticPlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct literal document"
+            (case projectPredicatePlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct literal document"
+            (case projectChainPlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct literal document"
+            (case projectChainThreePlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct literal document"
+            (case projectOrderCasePlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct literal document"
+            (case projectNeqCasePlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct literal document"
+            (case projectNegatePlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct literal document"
+            (case projectWordPlan wantLit methodLit docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct literal document"
+            (case projectWordComplementPlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses actual ==# case document"
+            (case projectWordLiteralPlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct -# document"
+            (case projectWordLiteralPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses var-only plusWord# document"
+            (case projectWordLiteralPlan wantWord (toRef methodWord) docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct negate document"
+            (case projectWordLiteralPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct not# document"
+            (case projectWordLiteralPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses literal document on nonzero bank"
+            (case routeWorker wantLit (methodLit { msBankX = 5 }) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Literal plan holds sub and ldc with no branch"
+            (maybe False (\p -> hasOp isOLSub p && hasOp isOLdcLong p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) litPlan)
+        , check
+            "twelve-lane refusal names the Literal lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Literal refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
