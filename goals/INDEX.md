@@ -32,3 +32,4 @@
 | [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
 | [0029](./0029-minimal-jdk-haskell-backend.md) | blocked | Executable Java backend; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver with no installed Python dependency; retain the Class-File API reference backend |
 | [0030](./0030-no-jdk-classfile-writer.md) | blocked | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-executable-JAR compilation without Python or JDK/JVM; use prebuilt target RTS assets |
+| [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active (S0 planning) | Pinned executable baseline; staged overlay, managed-call and lifetime prerequisites | JVM-hosted base/ghc-internal profile: managed digest, Handle IO, buffers and files; independent of compiler-host migration |
