@@ -448,6 +448,28 @@ public final class Main {
         return "--record-targets aliases an input document; refusing before mutation";
       }
     }
+    // A record symlink whose target does not exist yet (e.g. pointing at
+    // the fresh JAR location) escapes identity comparison: resolve the
+    // link target against the record's parent and compare lexically.
+    // Lookup only; nothing is created, followed for writing, or removed.
+    try {
+      if (Files.isSymbolicLink(record)) {
+        Path parent = record.toAbsolutePath().getParent();
+        Path target = parent == null
+            ? Path.of(Files.readSymbolicLink(record).toString())
+            : parent.resolve(Files.readSymbolicLink(record)).normalize();
+        if (target.equals(jar.toAbsolutePath().normalize())) {
+          return "--record-targets aliases --jar; refusing before mutation";
+        }
+        for (Path doc : docs) {
+          if (target.equals(doc.toAbsolutePath().normalize())) {
+            return "--record-targets aliases an input document; refusing before mutation";
+          }
+        }
+      }
+    } catch (IOException e) {
+      return "--record-targets preflight unreadable (" + e.getMessage() + "); refusing before mutation";
+    }
     // A preexisting record path can alias through a symlink or hard link
     // while spelling a different path: compare file identity before any
     // mutation so a record symlink into the JAR or any input refuses the
