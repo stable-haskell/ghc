@@ -701,10 +701,19 @@ class Normal2EntryPointTest(unittest.TestCase):
                 test = ExecRoute("test_normal2_cgrun005")
                 with self.subTest(missing=missing), \
                         mock.patch.object(route, "resolve_native_ghc",
-                                          return_value=None if missing == "native" else Path("/unused/ghc")), \
-                        mock.patch.object(route, "resolve_demo_cmd", return_value=None), \
-                        self.assertRaises(unittest.SkipTest):
-                    test.test_normal2_cgrun005()
+                                          return_value=None if missing == "native" else Path("/unused/ghc")) as native, \
+                        mock.patch.object(route, "resolve_demo_cmd",
+                                          return_value=None if missing == "installed" else Path("/unused/jvm-ghc")) as installed:
+                    with self.assertRaises(unittest.SkipTest) as skipped:
+                        test.test_normal2_cgrun005()
+                    selector = (route.NATIVE_GHC_ENV if missing == "native"
+                                else route.EXEC_INSTALL_HOME_ENV)
+                    self.assertIn(f"{selector} absent:", str(skipped.exception))
+                    native.assert_called_once_with()
+                    if missing == "native":
+                        installed.assert_not_called()
+                    else:
+                        installed.assert_called_once_with()
             run.assert_not_called()
 
     def test_unknown_selector_loud_skips_without_execution(self) -> None:
