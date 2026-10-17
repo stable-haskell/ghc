@@ -1,0 +1,30 @@
+# Provenance of Main.link.json
+# SPDX-License-Identifier: Apache-2.0
+
+The bytes in `Main.link.json` are transcribed verbatim (Java string
+escaping removed, no other change) from the `MAIN_LINK_JSON` constant in
+`jvm/compiler/test/ghcjvm/compiler/prune/PruneRegressionCheck.java`.
+
+That constant is reference metadata consumed by the real in-tree Java
+`Pruner.pruneProgramJar` (and parseable by the production RTS `Linker`):
+it carries the writer shape of `ghcjvm.compiler.Codegen.manifest`
+(`format`, `version`, `rts_abi`, `unit`, `module`, `class`, `bindings`,
+`imports`, `statics`, `constructors`, `static_defs`), the pinned RTS ABI
+`ghc-jvm-rts-0.4-draft`, and the `:Main.main` root-main exception the
+`Linker` admits for home-unit `main` manifests.
+
+No Codegen-emitted `.link.json` bytes exist anywhere in this checkout
+(no built JARs are checked in), so no compiler-emitted file could be
+copied. This transcription is the closest real in-tree metadata: bytes
+that the real Java reader path accepts. It is the acceptance anchor for
+`LinkMetadataCheck` (embedded copy) and the `linkmeta` CLI. The fixture
+file itself is read-only input here and is never modified by the check.
+
+`Parent.link.json` and `Ord.link.json` are minimal synthetic manifests
+covering the two optional identity fields the real CString-O1 writer
+emits (observed in the qualified-JAR probe of 2026-10-17: 352 `parent`
+identities such as `getConst` in `Const`, and 74692 `ord` identities
+such as `lvl12` with `ord` 0; `parent` never co-occurs with `ord` and
+never appears on constructors there). Both files are canonical bytes:
+`LinkMetadataCheck` file legs and the `linkmeta` CLI must accept them
+with byte-exact roundtrip.
