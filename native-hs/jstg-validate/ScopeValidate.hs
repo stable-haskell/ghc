@@ -1,0 +1,272 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | V4.1 only: lexical and global binding-reference resolution.
+--
+-- PRECONDITION: the caller has validated the document's full schema and
+-- header. A 'Pass' here means only that every binding reference walked by
+-- V4.1 resolves; it is not schema admission, ordinal validation, free-list
+-- completeness (V4.2), external-table exactness (V4.3), or a constructor,
+-- type, feature, representation or other semantic verdict. Walk-critical
+-- malformed/unknown shapes yield 'Uncovered', never speculative acceptance.
+--
+-- Reference: protected jstg2/validate.py _Semantics.use/enter/leave/rhs/
+-- expr/case/let. Identity equality includes EVERY field, including parent
+-- and ord; sorting object keys removes only JSON object ordering. Persistent
+-- lexical environments implement enter/leave without leaking sibling scopes
+-- and preserve an outer binding when the same identity is nested again.
+module ScopeValidate (validateScope) where
+
+import Data.List (nub, sortOn)
+import Jstg.Json (JVal (..))
+import Validate (Verdict (..))
+
+type Check a = Either Verdict a
+type Ident = JVal
+type Scope = [Ident]
+data Context = Context (String, String) [Ident] [Ident]
+
+validateScope :: JVal -> Verdict
+validateScope value = either id (const Pass) $ do
+  doc <- object "#" value
+  keys "#" ["bindings", "constructors", "externals", "format", "interface",
+             "module", "opt", "opt_flags", "producer", "profile", "requires",
+             "tycons", "version"] [] doc
+  format <- field "#" "format" doc >>= text "#/format"
+  version <- field "#" "version" doc >>= text "#/version"
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+    "#: schema/header validation prerequisite not met"
+  home <- field "#" "module" doc >>= modulePair "#/module"
+  items <- field "#" "bindings" doc >>= array "#/bindings"
+  collected <- indexedM topItem "#/bindings" items
+  external <- field "#" "externals" doc >>= array "#/externals"
+  extIds <- indexedM externalId "#/externals" external
+  let ctx = Context home (concatMap fst collected) extIds
+  mapM_ (uncurry (rhs ctx [])) (concatMap snd collected)
+
+-- Top-level visibility is document-wide, including strings and all groups,
+-- independently of group rec flags, exactly as _Semantics.top_binders.
+topItem :: String -> JVal -> Check ([Ident], [(String, JVal)])
+topItem path value = do
+  item <- object path value
+  kind <- field path "kind" item >>= text (path ++ "/kind")
+  case kind of
+    "string" -> do
+      keys path ["kind", "binder", "bytes"] [] item
+      ident <- field path "binder" item >>= binder True (path ++ "/binder")
+      pure ([ident], [])
+    "bind" -> do
+      keys path ["kind", "binds", "rec"] [] item
+      _ <- field path "rec" item >>= boolean (path ++ "/rec")
+      binds <- field path "binds" item >>= array (path ++ "/binds")
+      ensure (not (null binds)) (path ++ ": empty bind group")
+      entries <- indexedM (bindEntry True) (path ++ "/binds") binds
+      pure (map fst entries, map snd entries)
+    _ -> uncovered (path ++ ": unknown top-level kind " ++ kind)
+
+bindEntry :: Bool -> String -> JVal -> Check (Ident, (String, JVal))
+bindEntry top path value = do
+  entry <- object path value
+  keys path ["binder", "rhs"] [] entry
+  ident <- field path "binder" entry >>= binder top (path ++ "/binder")
+  body <- field path "rhs" entry
+  pure (ident, (path ++ "/rhs", body))
+
+externalId :: String -> JVal -> Check Ident
+externalId path value = do
+  entry <- object path value
+  ident <- field path "id" entry >>= identity (path ++ "/id")
+  ensure (isGlobal ident && not (has "ord" ident)) (path ++ ": external id is not global")
+  pure ident
+
+rhs :: Context -> Scope -> String -> JVal -> Check ()
+rhs ctx scope path value = do
+  node <- object path value
+  kind <- field path "kind" node >>= text (path ++ "/kind")
+  case kind of
+    "con" -> do
+      keys path ["kind", "args", "ccs", "con"] ["ticks"] node
+      arguments ctx scope path node
+    "closure" -> do
+      keys path ["kind", "args", "free", "body", "ccs", "update"] ["type_reps", "dead_end"] node
+      free <- field path "free" node >>= array (path ++ "/free")
+      _ <- indexedM (use ctx scope) (path ++ "/free") free
+      args <- field path "args" node >>= array (path ++ "/args")
+      ids <- indexedM (binder False) (path ++ "/args") args
+      field path "body" node >>= expr ctx (ids ++ scope) (path ++ "/body")
+    _ -> uncovered (path ++ ": unknown rhs kind " ++ kind)
+
+expr :: Context -> Scope -> String -> JVal -> Check ()
+expr ctx scope path value = do
+  node <- object path value
+  tag <- field path "e" node >>= text (path ++ "/e")
+  case tag of
+    "app" -> do
+      keys path ["e", "fun", "args"] [] node
+      field path "fun" node >>= use ctx scope (path ++ "/fun")
+      arguments ctx scope path node
+    "lit" -> do
+      keys path ["e", "lit"] [] node
+      _ <- field path "lit" node >>= object (path ++ "/lit")
+      pure ()
+    "con" -> do
+      keys path ["e", "con", "args", "arg_reps"] [] node
+      arguments ctx scope path node
+    "op" -> do
+      keys path ["e", "op", "args", "result_reps"] ["result_tycon"] node
+      arguments ctx scope path node
+    "tick" -> do
+      keys path ["e", "tick", "body"] [] node
+      field path "body" node >>= expr ctx scope (path ++ "/body")
+    "case" -> do
+      keys path ["e", "scrut", "binder", "alt_type", "alts"] [] node
+      field path "scrut" node >>= expr ctx scope (path ++ "/scrut")
+      ident <- field path "binder" node >>= binder False (path ++ "/binder")
+      alts <- field path "alts" node >>= array (path ++ "/alts")
+      _ <- indexedM (alternative ctx (ident : scope)) (path ++ "/alts") alts
+      pure ()
+    "let" -> letExpr ctx scope path node
+    "let-no-escape" -> letExpr ctx scope path node
+    _ -> uncovered (path ++ ": unknown expression kind " ++ tag)
+
+alternative :: Context -> Scope -> String -> JVal -> Check ()
+alternative ctx scope path value = do
+  alt <- object path value
+  keys path ["con", "binders", "rhs"] [] alt
+  binders <- field path "binders" alt >>= array (path ++ "/binders")
+  ids <- indexedM (binder False) (path ++ "/binders") binders
+  field path "rhs" alt >>= expr ctx (ids ++ scope) (path ++ "/rhs")
+
+letExpr :: Context -> Scope -> String -> [(String, JVal)] -> Check ()
+letExpr ctx scope path node = do
+  keys path ["e", "rec", "binds", "body"] [] node
+  recursive <- field path "rec" node >>= boolean (path ++ "/rec")
+  binds <- field path "binds" node >>= array (path ++ "/binds")
+  ensure (not (null binds)) (path ++ ": empty let group")
+  entries <- indexedM (bindEntry False) (path ++ "/binds") binds
+  let inner = map fst entries ++ scope
+  mapM_ (uncurry (rhs ctx (if recursive then inner else scope))) (map snd entries)
+  field path "body" node >>= expr ctx inner (path ++ "/body")
+
+arguments :: Context -> Scope -> String -> [(String, JVal)] -> Check ()
+arguments ctx scope path node = do
+  args <- field path "args" node >>= array (path ++ "/args")
+  _ <- indexedM arg (path ++ "/args") args
+  pure ()
+  where
+    arg here value = do
+      fields <- object here value
+      case fields of
+        [("var", ident)] -> use ctx scope (here ++ "/var") ident
+        [("lit", lit)] -> object (here ++ "/lit") lit >> pure ()
+        _ -> uncovered (here ++ ": argument must have exactly var or lit")
+
+use :: Context -> Scope -> String -> JVal -> Check ()
+use (Context home tops externals) scope path value = do
+  ident <- identity path value
+  if not (isGlobal ident)
+    then resolved (ident `elem` scope) "local identity is not in scope"
+    else if ident `elem` tops
+      then pure ()
+      else if ident `elem` externals
+        then do
+          pair <- modulePair path (renameModule ident)
+          resolved (pair /= home) "home-module external is not a top-level binder"
+        else resolved False "global identity is neither a top-level binder nor listed external"
+  where
+    resolved True _ = pure ()
+    resolved False message = Left (Fail ("V4.1: " ++ path ++ ": " ++ message ++ ": " ++ show value))
+
+-- Keep the full closed binding identity; never reduce it to a short name.
+identity :: String -> JVal -> Check Ident
+identity path value = do
+  fields <- object path value
+  let global = "unit" `elem` map fst fields
+  keys path (["entity", "name", "ns"] ++ if global then ["unit", "module"] else ["ord"])
+    (["parent"] ++ if global then ["ord"] else []) fields
+  entity <- field path "entity" fields >>= text path
+  name <- field path "name" fields >>= text path
+  ns <- field path "ns" fields >>= text path
+  ensure (entity == "binding" && not (null name) && ns `elem` ["v", "d", "t", "tv", "f"])
+    (path ++ ": malformed binding identity")
+  case lookup "parent" fields of
+    Just (JStr _) -> ensure (ns == "f") (path ++ ": parent requires ns f")
+    Nothing -> ensure (ns /= "f") (path ++ ": ns f requires parent")
+    _ -> uncovered (path ++ ": malformed parent")
+  case lookup "ord" fields of
+    Nothing -> pure ()
+    Just (JNum raw) -> ensure (natural raw) (path ++ ": malformed ordinal")
+    _ -> uncovered (path ++ ": malformed ordinal")
+  if global then modulePair path (renameModule value) >> pure () else pure ()
+  pure (JObj (sortOn fst fields))
+
+binder :: Bool -> String -> JVal -> Check Ident
+binder top path value = do
+  fields <- object path value
+  keys path (["id", "reps"] ++ if top then ["exported"] else []) [] fields
+  ident <- field path "id" fields >>= identity (path ++ "/id")
+  ensure (isGlobal ident == top) (path ++ ": wrong local/global binder shape")
+  pure ident
+
+renameModule :: JVal -> JVal
+renameModule (JObj fields) = JObj [(if k == "module" then "name" else k, v)
+                                | (k, v) <- fields, k `elem` ["unit", "module"]]
+renameModule value = value
+
+modulePair :: String -> JVal -> Check (String, String)
+modulePair path value = do
+  fields <- object path value
+  keys path ["unit", "name"] [] fields
+  unit <- field path "unit" fields >>= text path
+  name <- field path "name" fields >>= text path
+  ensure (not (null unit) && not (null name)) (path ++ ": empty module identity")
+  pure (unit, name)
+
+isGlobal :: Ident -> Bool
+isGlobal = has "unit"
+
+has :: String -> JVal -> Bool
+has key (JObj fields) = key `elem` map fst fields
+has _ _ = False
+
+natural :: String -> Bool
+natural "0" = True
+natural raw@(first : rest) = length raw <= 10 && first `elem` ['1' .. '9']
+  && all (`elem` ['0' .. '9']) rest
+  && foldl (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
+natural [] = False
+
+object :: String -> JVal -> Check [(String, JVal)]
+object path (JObj fields) = do
+  ensure (length (nub (map fst fields)) == length fields) (path ++ ": duplicate object keys")
+  pure fields
+object path _ = uncovered (path ++ ": expected object")
+
+keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
+keys path required optional fields = ensure
+  (all (`elem` map fst fields) required && all (`elem` (required ++ optional)) (map fst fields))
+  (path ++ ": schema prerequisite: missing or unknown keys")
+
+field :: String -> String -> [(String, JVal)] -> Check JVal
+field path key fields = maybe (uncovered (path ++ ": missing " ++ key)) pure (lookup key fields)
+
+array :: String -> JVal -> Check [JVal]
+array _ (JArr values) = pure values
+array path _ = uncovered (path ++ ": expected array")
+
+text :: String -> JVal -> Check String
+text _ (JStr value) = pure value
+text path _ = uncovered (path ++ ": expected string")
+
+boolean :: String -> JVal -> Check Bool
+boolean _ (JBool value) = pure value
+boolean path _ = uncovered (path ++ ": expected boolean")
+
+indexedM :: (String -> JVal -> Check a) -> String -> [JVal] -> Check [a]
+indexedM action path values = sequence [action (path ++ "/" ++ show i) value
+                                     | (i, value) <- zip [0 :: Int ..] values]
+
+ensure :: Bool -> String -> Check ()
+ensure True _ = pure ()
+ensure False message = uncovered message
+
+uncovered :: String -> Check a
+uncovered = Left . Uncovered . ("V4.1 prerequisite/coverage: " ++)
