@@ -4,7 +4,7 @@
 -- SOURCE ONLY until the controlled native/frontend/compiler/runtime run.
 --
 -- Args (absolute): INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC
--- PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR.
+-- PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR.
 -- PLAN_ENCODER is the existing production plan-model/EncoderMain executable,
 -- built with all current PlanRoute lanes. INSTALL_HOME must bind a compiler
 -- containing the aceef9c4 --trace-phases first-target record. An old compiler
@@ -20,9 +20,14 @@
 -- The caller binds the full install/tool/JDK/helper/module closure and
 -- original fixture bytes before/after, supplies the proven clean SDK env
 -- (both wrapper role flags, pinned frontend tools and otool on PATH, owned
--- TMPDIR/HOME), and the existing deny-network compiler sandbox/owned-tree
--- RSS4GiB/process24/log32MiB/live-host/total-wall guard. This adapter is not
--- a replacement for that guard. All child tools use the frozen supervisor
+-- TMPDIR/HOME), and the existing owned-tree
+-- RSS4GiB/process24/log32MiB/live-host/total-wall guard. The trusted outer
+-- controller MUST run outside a sandbox: Darwin cannot apply another profile
+-- from a sandboxed process. Each compiler/tool child gets COMPILER_PROFILE;
+-- each guest gets ONLY its own strict runtime profile. The internal
+-- --pipeline-child mode runs unchanged runPipeline under COMPILER_PROFILE so
+-- its exact-frontend binding stays intact (no wrapper substituted as tool).
+-- This adapter is not a replacement for the guard. All child tools use the frozen supervisor
 -- and bounded capture: wall120s/CPU60, adapter135s. Compile -Wall -Werror
 -- -threaded -rtsopts; existing six boot packages and native modules only.
 --
@@ -61,8 +66,8 @@ import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
 import System.Directory
   ( canonicalizePath, copyFile, createDirectory, doesFileExist, getFileSize
   , listDirectory, withCurrentDirectory )
-import System.Environment (getArgs)
-import System.FilePath ((</>), isAbsolute)
+import System.Environment (getArgs, getExecutablePath)
+import System.FilePath ((</>), isAbsolute, takeDirectory)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.Posix.Files
   ( getSymbolicLinkStatus, isDirectory, isRegularFile, isSymbolicLink, setFileMode )
@@ -71,7 +76,11 @@ import T1Encoder (selectTopWorker)
 data Tools = Tools
   { tHome :: FilePath, tSupervisor :: FilePath, tSha :: FilePath
   , tGhc :: FilePath, tEncoder :: FilePath, tPython :: FilePath
-  , tRepo :: FilePath, tJdk :: FilePath }
+  , tRepo :: FilePath, tJdk :: FilePath, tCompilerProfile :: FilePath }
+  deriving (Show)
+
+-- Select profiles by a closed role, never a command-name/argv heuristic.
+data ChildRole = CompilerChild | GuestRuntime FilePath FilePath FilePath
   deriving (Show)
 
 data Family = Family String FilePath String Int
@@ -97,22 +106,27 @@ main = do
   hSetBuffering stdout LineBuffering
   args <- getArgs
   case args of
-    [home, sup, sha, ghc, encoder, py, repo, jdk, owned] -> do
+    ["--pipeline-child", home, sup, sha, source, fresh] -> do
+      assert "absolute NUL-free internal pipeline paths"
+        (all (\p -> isAbsolute p && '\0' `notElem` p) [home, sup, sha, source, fresh])
+      pipelineChild home sup sha source fresh
+    [home, sup, sha, ghc, encoder, py, repo, jdk, profile, owned] -> do
       assert "absolute NUL-free caller paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
       assert "exact pinned native GHC" (ghc == pinnedGhc)
-      check (Tools home sup sha ghc encoder py repo jdk) owned
+      check (Tools home sup sha ghc encoder py repo jdk profile) owned
     _ -> ioError (userError
-      "UNRUN: expected INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR")
+      "UNRUN: expected INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR")
 
 check :: Tools -> FilePath -> IO ()
 check tools ownedSpelling = do
   forM_ [tSupervisor tools, tSha tools, tGhc tools, tEncoder tools, tPython tools,
-      tJdk tools </> "bin/java"] $ \path -> do
+      tJdk tools </> "bin/java", tCompilerProfile tools] $ \path -> do
     present <- doesFileExist path
     unless present (ioError (userError ("UNRUN: prerequisite unavailable: " ++ path)))
   createDirectory ownedSpelling
   owned <- canonicalizePath ownedSpelling
   resources <- discoverInstalledResources (Just (tHome tools)) >>= require
+  self <- getExecutablePath >>= canonicalizePath
   let layout = discoveredLayout resources
       digest = shaProvider (tSupervisor tools) (tSha tools) 10 5
   java <- case discoveredJava resources of
@@ -122,36 +136,36 @@ check tools ownedSpelling = do
   jdk <- canonicalizePath (tJdk tools)
   assert "standalone JDK relocated outside Nix" (not ("/nix/store/" `isPrefixOf` (jdk ++ "/")))
   runtimeJava <- canonicalizePath (jdk </> "bin/java")
-  schema <- bindSchemaFile 1048576 (validatorSchema layout) digest (validatorSchema layout) >>= require
   let fixtures = [tRepo tools </> path | Family _ path _ _ <- families]
       helpers = [tRepo tools </> "scripts/jvm_sandbox.py",
         tRepo tools </> "tests/e2e/test_native_plan_mvp.py",
         tRepo tools </> "tests/e2e/fixtures/jarhello/jar_builder.py",
         tRepo tools </> "native-hs/native-jar-accept/native_layout_check.py"]
       bound = fixtures ++ helpers ++ [java, runtimeJava, compilerJar layout, rtsJar layout,
-        bcprovJar layout, tEncoder tools, tGhc tools, tSupervisor tools, tSha tools, tPython tools]
+        bcprovJar layout, tEncoder tools, tGhc tools, tSupervisor tools, tSha tools, tPython tools,
+        tCompilerProfile tools, self]
   before <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
   writeFile (owned </> "caller-bindings.before.txt") (show (tools, before, pendingChecks resources) ++ "\n")
   (versionOut, versionErr) <- run tools owned "java-version" owned java ["-version"]
   assert "install-bound Java 25 probe"
     (BS.null versionOut && any (\line -> C8.pack "version \"25." `BS.isInfixOf` line
       || C8.pack "version \"25\"" `BS.isInfixOf` line) (C8.lines versionErr))
-  forM_ families (checkFamily tools owned resources java runtimeJava jdk schema)
+  forM_ families (checkFamily tools self owned resources java runtimeJava jdk)
   after <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
   writeFile (owned </> "caller-bindings.after.txt") (show after ++ "\n")
   assert "original fixtures, compiler, encoder, tools and helper bytes unchanged" (before == after)
   putStrLn "PASS actual Haskell plan-target families: arithmetic/rawSub predicate/rawLt chain/rawChain; 3 native-equal copied Main IO JARs and strict six-key receipts"
 
-checkFamily :: Tools -> FilePath -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> JVal -> Family -> IO ()
-checkFamily tools owned resources java runtimeJava jdk schema (Family name fixtureRelative workerName expectedLines) = do
+checkFamily :: Tools -> FilePath -> FilePath -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> Family -> IO ()
+checkFamily tools self owned resources java runtimeJava jdk (Family name fixtureRelative workerName expectedLines) = do
   let dir = owned </> (name ++ " family with spaces")
       sourceDir = dir </> "source"
       source = sourceDir </> "Main.hs"
       nativeObj = dir </> "native obj"
       dumps = dir </> "native dumps"
       nativeBinary = dir </> "native-oracle"
-      jstgDir = dir </> "jstg"
-      ghcDir = dir </> "frontend obj"
+      pipelineDir = dir </> "fresh pipeline"
+      jstgDir = pipelineDir </> "jstg"
       docPath = jstgDir </> "Main.jstg.json"
       sidecar = jstgDir </> "Main.plan.json"
       ordinary = dir </> "ordinary-program.jar"
@@ -160,7 +174,7 @@ checkFamily tools owned resources java runtimeJava jdk schema (Family name fixtu
       layout = discoveredLayout resources
       digest path = shaProvider (tSupervisor tools) (tSha tools) 10 5 path >>= require
       fixture = tRepo tools </> fixtureRelative
-  mapM_ createDirectory [dir, sourceDir, nativeObj, dumps, jstgDir, ghcDir]
+  mapM_ createDirectory [dir, sourceDir, nativeObj, dumps]
   fixtureBytes <- BS.readFile fixture
   copyFile fixture source
   sourceHash <- digest source
@@ -175,19 +189,11 @@ checkFamily tools owned resources java runtimeJava jdk schema (Family name fixtu
       digit c = c >= '0' && c <= '9'
   assert "fresh native oracle has the fixture's full numeric observation count"
     (length rows == expectedLines && all signedDecimal rows && C8.isSuffixOf (C8.pack "\n") nativeOut)
-  let frontend = SupervisedRequest (tSupervisor tools) (frontendExe layout)
-        ["--jstg-out", jstgDir, "-O1", "-no-link", "-outputdir", ghcDir, "-i" ++ sourceDir, source] 120 60 135
-      request = PipelineRequest
-        { plHome = Just (tHome tools), plDigestProvider = Just (shaProvider (tSupervisor tools) (tSha tools) 10 5)
-        , plFrontend = frontend, plCaps = caps, plJstgOut = docPath
-        , plMaxJstgBytes = defaultMaxJstgBytes, plSchema = schema, plPublish = docPath }
-  writeFile (dir </> "pipeline-request.txt") (show frontend ++ "\n")
-  putStrLn ("START " ++ name ++ " fresh qualified frontend/native admission")
-  captured <- withCurrentDirectory dir (runPipeline request)
-  writeFile (dir </> "pipeline-outcome.txt") (show captured ++ "\n")
-  receipt <- require captured
-  assert "pipeline receipt binds this exact fresh document and frontend"
-    (psPublish receipt == docPath && psTool receipt == frontendExe layout && psJstgBytes receipt > 0)
+  -- The same binary's narrow pipeline child runs inside the compiler SB;
+  -- runPipeline still observes the actual frontend executable, not a wrapper.
+  -- A child refusal is retained as a failed captured stage, never a fallback.
+  _ <- run tools dir "fresh-pipeline" dir self
+    ["--pipeline-child", tHome tools, tSupervisor tools, tSha tools, source, pipelineDir]
   names <- sort <$> listDirectory jstgDir
   assert "ordinary first compile has ONLY the fresh source document, no sidecar" (names == ["Main.jstg.json"])
   input <- readBoundedInput defaultMaxJstgBytes docPath >>= require
@@ -246,6 +252,36 @@ checkFamily tools owned resources java runtimeJava jdk schema (Family name fixtu
   assert "protected original fixture unchanged" . (== fixtureBytes) =<< BS.readFile fixture
   assert "fresh source copy still exactly equals the compiled fixture" . (== fixtureBytes) =<< BS.readFile source
   putStrLn ("PASS " ++ name ++ " selected " ++ show want ++ " target " ++ show target)
+
+-- Internal mode only; it has no guest runtime branch and never applies a
+-- second sandbox. The parent applies the bound compiler profile before exec.
+-- Fresh acquisition keeps any existing caller data outside this child's scope.
+pipelineChild :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO ()
+pipelineChild home sup sha source fresh = do
+  createDirectory fresh
+  dir <- canonicalizePath fresh
+  resources <- discoverInstalledResources (Just home) >>= require
+  let layout = discoveredLayout resources
+      digest = shaProvider sup sha 10 5
+      jstgDir = dir </> "jstg"
+      ghcDir = dir </> "ghc"
+      docPath = jstgDir </> "Main.jstg.json"
+  mapM_ createDirectory [jstgDir, ghcDir]
+  schema <- bindSchemaFile 1048576 (validatorSchema layout) digest (validatorSchema layout) >>= require
+  let frontend = SupervisedRequest sup (frontendExe layout)
+        ["--jstg-out", jstgDir, "-O1", "-no-link", "-outputdir", ghcDir,
+          "-i" ++ takeDirectory source, source] 120 60 135
+      request = PipelineRequest
+        { plHome = Just home, plDigestProvider = Just digest, plFrontend = frontend
+        , plCaps = caps, plJstgOut = docPath, plMaxJstgBytes = defaultMaxJstgBytes
+        , plSchema = schema, plPublish = docPath }
+  writeFile (dir </> "pipeline-request.txt") (show frontend ++ "\n")
+  captured <- runPipeline request
+  writeFile (dir </> "pipeline-outcome.txt") (show captured ++ "\n")
+  receipt <- require captured
+  assert "pipeline receipt binds this exact fresh document and frontend"
+    (psPublish receipt == docPath && psTool receipt == frontendExe layout && psJstgBytes receipt > 0)
+  putStrLn ("PASS fresh production pipeline " ++ show receipt)
 
 -- Json input is already production-admitted. Select exactly one TOP-LEVEL
 -- qualified definition by the actual document unit/module and recorded name.
@@ -321,14 +357,21 @@ caps :: CaptureCaps
 caps = CaptureCaps 1048576 1048576 8388608 1048576
 
 run :: Tools -> FilePath -> String -> FilePath -> FilePath -> [String] -> IO (BS.ByteString, BS.ByteString)
-run tools owned label cwd executable argv = do
+run = runChild CompilerChild
+
+runChild :: ChildRole -> Tools -> FilePath -> String -> FilePath -> FilePath -> [String] -> IO (BS.ByteString, BS.ByteString)
+runChild role tools owned label cwd executable argv = do
   let logDir = owned </> label
       tmp = logDir </> "tmp"
       home = logDir </> "home"
+      (environment, profile) = case role of
+        CompilerChild -> (["TMPDIR=" ++ tmp, "HOME=" ++ home], tCompilerProfile tools)
+        GuestRuntime guestProfile guestHome guestTmp ->
+          (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ guestHome, "TMPDIR=" ++ guestTmp], guestProfile)
       request = SupervisedRequest (tSupervisor tools) "/usr/bin/env"
-        (["TMPDIR=" ++ tmp, "HOME=" ++ home, executable] ++ argv) 120 60 135
+        (environment ++ ["/usr/bin/sandbox-exec", "-f", profile, executable] ++ argv) 120 60 135
   mapM_ createDirectory [logDir, tmp, home]
-  writeFile (logDir </> "request.txt") (show (cwd, request) ++ "\n")
+  writeFile (logDir </> "request.txt") (show (role, cwd, request) ++ "\n")
   putStrLn ("START " ++ label)
   start <- getMonotonicTime
   outcome <- withCurrentDirectory cwd (runCaptured request caps)
@@ -456,9 +499,7 @@ runtime tools dir label java jdk input jar = do
     ["-I", "-B", "-c", profileScript, tRepo tools, kind, exe, jdk, copied, work, cwd, profile]
   assert "profile construction is silent" (BS.null outProfile && BS.null errProfile)
   let productArgs = maybe ["+RTS", "-M64m", "-RTS"] (const ["-jar", copied]) jar
-  (out, err) <- run tools dir label cwd "/usr/bin/env"
-    (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ home, "TMPDIR=" ++ work,
-      "/usr/bin/sandbox-exec", "-f", profile, exe] ++ productArgs)
+  (out, err) <- runChild (GuestRuntime profile home work) tools dir label cwd exe productArgs
   assert "empty native/JAR runtime stderr" (BS.null err)
   entries <- sort <$> listDirectory work
   writeFile (assets </> "runtime-residue.txt") (show entries ++ "\n")
