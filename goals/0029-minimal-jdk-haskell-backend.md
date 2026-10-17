@@ -306,6 +306,34 @@ new IR, Java, fixtures, or framework; no heavy execution until a
 lease grant. Dispatch after the LocalModuleCheck delivery. Status
 PROPOSED, not dispatched; no qualification claim.
 
+## Reserved: Int# negate family, SMALL explicit unary seam (profile permits)
+
+Assessment ACCEPTS a narrow unary lane, no ADR or ABI widening.
+negateInt# is Int#->Int# with 0-x wrap semantics (pinned
+primops.txt): the proposed 17-op plan (w[0] read to slot 2,
+ldc 0 plus lload plus lsub to slot 4, write w[0], RETURN 2,
+max slots 6) uses existing IR only, and every PlanVerify rule is
+arity-free (receiver/fiber reserved pair, word-indexed bank
+templates with write index 0, slots from 2, entry label plus
+ldc_int 2 and ireturn exit, same (Fiber)I descriptor). The
+projector gates the ORIGINAL negateInt# op name exactly (no
+pretending -#): exactly 1 int formal and result, closed
+reentrant, full operand identity, no dummy arg. Disjointness is
+structural: 2-formal lanes refuse 1 formal, case lanes refuse op
+bodies. Frozen API: projectNegatePlan :: WantedWorker ->
+MethodRef -> String -> String -> JVal -> Either String Plan
+(MethodRef, not MethodSpec: one fixed bank admits no remap; the
+route enforces msBankX equals 0 and derives the ref, bankY
+vestigial under the single production caller). SHAPE BET
+RECORDED: no 207 boot doc has a closed direct unary worker, so
+the first captured doc must actually be e equals op on
+negateInt# or the family is stillborn with no reframe. New ONLY
+native-hs/plan-int-negate/{IntNegate.hs, IntNegateCheck.hs,
+fixtures/negate/Main.hs}; parent owns route, Encoder, Make.
+Capture owed: fresh NOINLINE rawNegate native and JAR; boxed
+508c evidence is not admission. Status PROPOSED, not dispatched;
+no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
