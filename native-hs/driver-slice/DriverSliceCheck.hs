@@ -7,8 +7,11 @@
 -- prune/timings selectors, exhaustive exit codes, install-tree layout,
 -- refusal explicitness, and fixture-observed read-only behavior.
 -- Atomic publication (staging dir plus rename in the Python driver)
--- has no native seam here; that limitation is recorded at the
--- discovery-performs-no-writes check, nothing invented.
+-- is covered here as executed pure contract: staging-path
+-- computation, hash-before-publish ordering, failure cleanup, and
+-- previous-artifact preservation. The real mkdtemp\/rename\/sha I\/O
+-- seam stays unimplemented by design (see the proposal at
+-- 'stagingDirFor'); nothing invented, nothing written.
 module Main (main) where
 
 import DriverSlice
@@ -287,4 +290,43 @@ main = do
     preList == postList
     && jdkBefore == jdkAfter
     && isToolsWithFrontend rFullAgain (full ++ frontRel)
+  -- Atomic-output contract (pure model of executable_build staging
+  -- plus publish; executable, no I/O, no rename primitive).
+  -- Staging-path computation: <base>.staging-<uniq> beside OUT.
+  check "staging-absolute" $
+    stagingDirFor "/a/b/Out.jar" "ABC" == "/a/b/Out.jar.staging-ABC"
+  check "staging-bare-name" $
+    stagingDirFor "Main.jar" "u1" == "./Main.jar.staging-u1"
+  check "staging-root-level" $
+    stagingDirFor "/Out.jar" "u2" == "/Out.jar.staging-u2"
+  check "staging-unique-deterministic" $
+    stagingDirFor "/a/b/Out.jar" "X" /= stagingDirFor "/a/b/Out.jar" "Y"
+    && stagingDirFor "/a/b/Out.jar" "X" == stagingDirFor "/a/b/Out.jar" "X"
+  check "building-path" $
+    buildingPathFor (stagingDirFor "/a/b/Out.jar" "X")
+      == "/a/b/Out.jar.staging-X/out.jar"
+  -- Hash-before-publish ordering: publish only attested exact bytes.
+  check "publish-canonical-order" $
+    publishOrderOk [EvAssembled, EvValidated, EvPublished]
+  check "publish-bare-rejected" (not (publishOrderOk [EvPublished]))
+  check "publish-unattested-bytes-rejected" $
+    not (publishOrderOk [EvAssembled, EvPublished])
+  check "publish-stale-attestation-rejected" $
+    not (publishOrderOk [EvValidated, EvAssembled, EvPublished])
+  check "publish-failure-clears-attestation" $
+    not (publishOrderOk [EvValidated, EvFailed, EvPublished])
+    && not (publishOrderOk [EvFailed, EvPublished])
+  check "publish-retry-reattests" $
+    publishOrderOk [EvAssembled, EvValidated, EvFailed, EvAssembled, EvValidated, EvPublished]
+  check "publish-double-publish-attested" $
+    publishOrderOk [EvAssembled, EvValidated, EvPublished, EvPublished]
+  -- Failure cleanup and previous-artifact preservation.
+  check "visible-success-publishes-staged" $
+    resolveVisibleArtifact (Just "old-bytes") "new-bytes" True == Just "new-bytes"
+  check "visible-failure-keeps-previous" $
+    resolveVisibleArtifact (Just "old-bytes") "new-bytes" False == Just "old-bytes"
+  check "visible-first-build-failure-leaves-no-out" $
+    resolveVisibleArtifact Nothing "new-bytes" False == Nothing
+  check "visible-first-build-success" $
+    resolveVisibleArtifact Nothing "new-bytes" True == Just "new-bytes"
   putStrLn "ALL CHECKS PASSED"

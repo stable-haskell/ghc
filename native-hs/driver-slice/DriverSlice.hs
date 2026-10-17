@@ -43,6 +43,12 @@ module DriverSlice
   , installToolsFor
   , discoverResourcesAt
   , discoverResourcesIO
+    -- * Atomic-output contract (pure model only, no I/O)
+  , stagingDirFor
+  , buildingPathFor
+  , PublishEvent (..)
+  , publishOrderOk
+  , resolveVisibleArtifact
   ) where
 
 import Control.Exception (SomeException, try)
@@ -429,6 +435,127 @@ checkReadable home path desc = do
           ("install tree " ++ home ++ " has an unreadable " ++ desc
            ++ ": " ++ path ++ "; refusing to guess.")))
         Right True -> return Nothing
+
+-- | Atomic-output contract: pure model of the @scripts\/ghc_jvm.py@
+-- 'executable_build' staging plus publish discipline. Performs no I/O
+-- and owns no rename primitive. The driver publishes through a unique
+-- owned staging dir on the OUTPUT filesystem
+-- (@tempfile.mkdtemp(prefix=out.name + ".staging-", dir=out.parent)@:
+-- same dir implies same filesystem implies atomic @os.replace@),
+-- assembles bytes at @\<stage\>\/out.jar@, attests\/validates bytes
+-- BEFORE @os.replace(building, out)@ (production validation, and the
+-- prune path's sha attestation bound to the exact staged bytes), and
+-- on any step failure leaves the previous successful artifact
+-- untouched while removing scratch. These helpers fix the path shape
+-- and the event ordering so checks execute them; the real
+-- mkdtemp\/rename\/sha I/O seam stays a proposal below, never
+-- implemented here.
+--
+-- Proposed (NOT implemented, recorded seam limitation): a future
+-- native publisher would need exactly
+--
+-- > atomicPublish :: FilePath -> FilePath -> IO (Either PublishRefusal ())
+-- > -- @atomicPublish staged out@: POSIX rename(2) @staged@ onto @out@
+-- > -- on the same filesystem, owning no staging-dir creation and no
+-- > -- byte hashing itself; every validation\/attestation stays in the
+-- > -- pure 'publishOrderOk' gate above. 'PublishRefusal' names the
+-- > -- failed rename precondition (cross-filesystem staging, missing
+-- > -- staged bytes, or rename error) and exits 5 like the driver's
+-- > -- assembly\/prune failures, never 0 on a partial publish.
+--
+-- Until that primitive exists with an accepted ADR, native code must
+-- keep delegating publication to the Python driver.
+
+-- | Staging-dir path computation: the parent dir of OUT joined with
+-- @\<base\>.staging-\<uniq\>@, mirroring the driver's
+-- @prefix=out.name + ".staging-"@ under @dir=out.parent@. The @uniq@
+-- token stands for the mkdtemp suffix the OS supplies at runtime;
+-- this pure function fixes the shape (staging beside OUT, hence the
+-- same filesystem, hence an atomic rename) without touching the
+-- filesystem. Total: a bare file name stages under @"."@, matching
+-- @Path("Main.jar").parent@.
+stagingDirFor :: FilePath -> String -> FilePath
+stagingDirFor out uniq =
+  let dir = dirNameOf out
+      sep = if last dir == '/' then "" else "/"
+  in dir ++ sep ++ baseNameOf out ++ ".staging-" ++ uniq
+
+-- | Staged-artifact path: @\<stage\>\/out.jar@, mirroring the driver's
+-- @building = stage \/ "out.jar"@ (and the prune path's
+-- @staged = prune_stage \/ "out.jar"@).
+buildingPathFor :: FilePath -> FilePath
+buildingPathFor stage = dropTrailingSlash stage ++ "/out.jar"
+
+-- | Publish-lifecycle events in driver order. 'EvAssembled' records a
+-- write of staged bytes; 'EvValidated' records that every gate passed
+-- and the exact staged bytes were attested (validation plus the prune
+-- path's sha binding); 'EvPublished' is the @os.replace@ onto OUT;
+-- 'EvFailed' is any step failure (frontend, compiler, assembly,
+-- prune validation, or helper).
+data PublishEvent
+  = EvAssembled
+  | EvValidated
+  | EvPublished
+  | EvFailed
+  deriving (Eq, Show)
+
+-- | Hash-before-publish ordering gate. 'EvPublished' is allowed only
+-- while an attestation of the exact staged bytes holds: 'EvValidated'
+-- sets it, while 'EvAssembled' (fresh bytes) and 'EvFailed' clear it,
+-- so stale attestations and failure-then-publish without
+-- re-validation are rejected, and a retry must re-assemble and
+-- re-attest before publishing. Total and pure.
+publishOrderOk :: [PublishEvent] -> Bool
+publishOrderOk = go False
+  where
+    go :: Bool -> [PublishEvent] -> Bool
+    go _ [] = True
+    go _ (EvAssembled : rest) = go False rest
+    go _ (EvValidated : rest) = go True rest
+    go attested (EvPublished : rest) = attested && go attested rest
+    go _ (EvFailed : rest) = go False rest
+
+-- | Visible-artifact resolution: what a reader sees at OUT after the
+-- build settles. Success publishes the staged bytes; any failure
+-- leaves the previous successful artifact ('Nothing' on a first
+-- build, hence no OUT) untouched, and staged content never leaks.
+-- Total and pure.
+resolveVisibleArtifact
+  :: Maybe FilePath -- ^ previous successful artifact at OUT
+  -> FilePath       -- ^ staged artifact bytes
+  -> Bool           -- ^ every step succeeded and bytes were attested
+  -> Maybe FilePath
+resolveVisibleArtifact _previous staged True = Just staged
+resolveVisibleArtifact previous _staged False = previous
+
+-- | Last path component, ignoring trailing slashes.
+baseNameOf :: FilePath -> FilePath
+baseNameOf p = case breakLastSlash (dropTrailingSlash p) of
+  Nothing -> dropTrailingSlash p
+  Just (_, base) -> base
+
+-- | Parent directory: @"."@ for a bare name (mirroring
+-- @Path("Main.jar").parent@), @"/"@ for a top-level absolute path.
+dirNameOf :: FilePath -> FilePath
+dirNameOf p = case breakLastSlash (dropTrailingSlash p) of
+  Nothing -> "."
+  Just (dir, _) -> if null dir then "/" else dir
+
+-- | Split at the last @/@: @Just (dir, base)@, or 'Nothing' when
+-- there is no slash.
+breakLastSlash :: FilePath -> Maybe (FilePath, FilePath)
+breakLastSlash s =
+  let r = reverse s
+      (rbase, rrest) = break (== '/') r
+  in if null rrest
+    then Nothing
+    else Just (reverse (drop 1 rrest), reverse rbase)
+
+-- | Strip trailing slashes, keeping a lone @"/"@ intact.
+dropTrailingSlash :: FilePath -> FilePath
+dropTrailingSlash p
+  | length p > 1 && last p == '/' = dropTrailingSlash (init p)
+  | otherwise = p
 
 -- | Refuse unless the path exists and is executable.
 checkExecutable
