@@ -212,9 +212,14 @@ A task is complete only when:
   5/5, byte-model 240/240, exec inventory 7/7. Carried natives: Float/Double
   O0/O1, UTF8 O0/O1, Hello 11B legs; memmove installed-compile rc=0.
   Active writers: floatdouble-foreign slice only (loaned Admission/Codegen;
-  integrator touches neither until intake). Queued (integrator-owned):
+  integrator touches neither until intake) plus exec-route evidence fix.
+  Completed since: memmove RUNTIME green via Root replay (retained jar
+  b44e4b72, exact 9B == native O1, empty/0; outcome sealed bbe8a10a in
+  out/utf8-bound-20261017/memmove-runtime-replay/). test_04 mechanics
+  verified file-only in this shell (OK; semantic proof is Root's replay).
+  Queued (integrator-owned):
   schema-drift negative, supervisor caller/install wiring, array intake,
   supervisor clock/EPERM delta tests, offaddr/acceptance/pruner/exec JVM
   legs. Blocked in this shell: any sandbox-exec leg (nested-sandbox EPERM;
-  owed to Root windows, never a product failure). Heavy lease: FREE except
-  Root UTF8 retained-jar replay window.
+  owed to Root windows, never a product failure). Heavy lease: FREE; next
+  bounded heavy on fresh admission.
