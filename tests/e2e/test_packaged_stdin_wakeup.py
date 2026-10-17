@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Packaged stdin-wakeup proof E2E (PREP SKETCH -- integrator-run, UNEXECUTED).
+"""Packaged stdin-wakeup proof E2E (native adaptation UNRUN until qualification).
 
 Proves park-before-readiness for a packaged jar: the guest's stderr RDY
 marker is gated on an OBSERVED fd-0 park (parent polls the FROZEN
@@ -25,26 +25,29 @@ Protocol (one leg, real execution when run):
       t_rdy < t_feed <= t_first_stdout. Marker wait and exit wait are
       bounded and fail loudly (a timeout/missing-marker is NOT a pass).
 
-Child argv carries `--enable-native-access=ALL-UNNAMED` (FdWaitOps binds
-poll/select through FFM; the scheduling-accept precedent). The one feed
+The legacy leg carries `--enable-native-access=ALL-UNNAMED` (FdWaitOps
+uses FFM). The native leg runs PLAIN java -jar, qualifying packaged grant
+resolution without a manual flag. The one feed
 byte is never consumed (waitRead# only observes readiness); EOF-after-
 byte at drain time is irrelevant (the child has already woken).
 
 Infrastructure mirrors test_source_to_jar_demo.py: prepared install
 selected by GHC_JVM_WAKEUP_INSTALL_HOME (required, else LOUD skip --
-a skip is NOT acceptance; bin+driver existence, equal resolved
-roots, driver byte-equality with scripts/ghc_jvm.py with stale =
-fail; GHC_JVM_HOME set on the COMPILE child env only; java from the
-install's jdk-home.txt), owned work dirs outside the checkout,
+a skip is NOT acceptance). GHC_JVM_WAKEUP_COMPILER is the CLOSED selector
+legacy (default) or native. Both require the exact canonical selected-prefix
+command; only legacy requires driver byte-equality and compile GHC_JVM_HOME.
+Native uses installed default discovery with no resource/tool overrides and
+no GHC_JVM_HOME/JAVA_HOME/PYTHONPATH. Java comes from jdk-home.txt. Both use
+owned work dirs outside the checkout,
 scripts/agent_env.py sanitize_env + owned
 TMPDIR/HOME, deny-default sandbox-exec prefix for the `java -jar`
 spawn, procgroup parity for the live child (own session; group kill +
 reap on cleanup/timeout), exact per-leg log dir (argv/cwd/stdout/
 stderr/rc + event timeline). No network.
 
-OWED (integrator heavy window): compile + live-pipe run + oracle
-comparison. This file was never executed from the prep worktree
-(`python3 -m py_compile` only).
+OWED for the native adaptation: compile + live-pipe run + independent
+pinned-native comparison in a controlled heavy window. Pure selector and
+marker regression checks do not qualify the installed native/JAR leg.
 """
 from __future__ import annotations
 
@@ -69,6 +72,9 @@ from agent_env import sanitize_env  # noqa: E402  -- scripts/agent_env.py: clean
 FIXTURE_DIR = ROOT / "tests" / "e2e" / "fixtures" / "source-to-jar-demo" / "stdin-wakeup"
 
 INSTALL_HOME = os.environ.get("GHC_JVM_WAKEUP_INSTALL_HOME")
+COMPILER_MODE = os.environ.get("GHC_JVM_WAKEUP_COMPILER", "legacy")
+COMPILER_NAMES = {"legacy": "jvm-unknown-java25-ghc",
+                  "native": "jvm-unknown-java25-ghc-native"}
 
 COMPILE_TIMEOUT = 1800
 MARKER_TIMEOUT = 120
@@ -133,6 +139,8 @@ def write_run_log(logdir: Path, name: str, *, argv: list[str],
 
 def need_install(test: unittest.TestCase) -> Path:
     """The prepared install home, or a LOUD skip (a skip is NOT acceptance)."""
+    test.assertIn(COMPILER_MODE, COMPILER_NAMES,
+                  "GHC_JVM_WAKEUP_COMPILER must be legacy or native")
     if not INSTALL_HOME:
         msg = ("SKIP (NOT ACCEPTANCE): GHC_JVM_WAKEUP_INSTALL_HOME unset; "
                "prepare the install first")
@@ -140,19 +148,23 @@ def need_install(test: unittest.TestCase) -> Path:
         test.skipTest(msg)
     assert INSTALL_HOME is not None
     home = Path(INSTALL_HOME)
-    cmd = home / "bin" / "jvm-unknown-java25-ghc"
-    driver = home / "libexec" / "ghc-jvm" / "ghc_jvm.py"
+    cmd = home / "bin" / COMPILER_NAMES[COMPILER_MODE]
     test.assertTrue(cmd.is_file(), f"install cmd missing: {cmd}")
-    test.assertTrue(driver.is_file(), f"install driver missing: {driver}")
     cmd_root = cmd.resolve().parent.parent
-    drv_root = driver.resolve().parent.parent.parent
-    test.assertEqual(cmd_root, drv_root,
-                     f"install roots differ: {cmd_root} vs {drv_root}")
     test.assertEqual(cmd_root, home.resolve(),
                      f"install root != GHC_JVM_WAKEUP_INSTALL_HOME: {cmd_root}")
-    committed = (ROOT / "scripts" / "ghc_jvm.py").read_bytes()
-    test.assertEqual(driver.read_bytes(), committed,
-                     f"installed driver is stale vs scripts/ghc_jvm.py: {driver}")
+    if COMPILER_MODE == "native":
+        test.assertEqual(cmd.resolve(), home.resolve() / "bin" / COMPILER_NAMES["native"],
+                         "native command must be canonical within the selected prefix")
+    if COMPILER_MODE == "legacy":
+        driver = home / "libexec" / "ghc-jvm" / "ghc_jvm.py"
+        test.assertTrue(driver.is_file(), f"install driver missing: {driver}")
+        drv_root = driver.resolve().parent.parent.parent
+        test.assertEqual(cmd_root, drv_root,
+                         f"install roots differ: {cmd_root} vs {drv_root}")
+        committed = (ROOT / "scripts" / "ghc_jvm.py").read_bytes()
+        test.assertEqual(driver.read_bytes(), committed,
+                         f"installed driver is stale vs scripts/ghc_jvm.py: {driver}")
     return home
 
 
@@ -398,8 +410,12 @@ class PackagedStdinWakeup(unittest.TestCase):
         t_rdy < t_feed <= t_first_stdout.
         """
         install_home = need_install(self)
-        cmd = str(install_home / "bin" / "jvm-unknown-java25-ghc")
+        cmd = str(install_home / "bin" / COMPILER_NAMES[COMPILER_MODE])
         logdir = case_log(self)
+        compiler = Path(cmd).resolve()
+        compiler_sha = hashlib.sha256(compiler.read_bytes()).hexdigest()
+        (logdir / "compiler-binding.txt").write_text(
+            f"mode: {COMPILER_MODE}\ncommand: {compiler}\nsha256: {compiler_sha}\n", encoding="utf-8")
         events: list[str] = []
         t0 = time.monotonic()
 
@@ -412,7 +428,8 @@ class PackagedStdinWakeup(unittest.TestCase):
         tmp = fresh_work(self, "wakeup-tmp-")
         home = fresh_work(self, "wakeup-home-")
         shutil.copy(src, work / "Main.hs")
-        env = clean_env(tmpdir=tmp, homedir=home, ghc_jvm_home=install_home)
+        env = clean_env(tmpdir=tmp, homedir=home,
+                        ghc_jvm_home=install_home if COMPILER_MODE == "legacy" else None)
 
         note("compile-start", cmd)
         cpl = procgroup.run([cmd, "Main.hs"], timeout=COMPILE_TIMEOUT,
@@ -423,6 +440,9 @@ class PackagedStdinWakeup(unittest.TestCase):
                       returncode=cpl.returncode, stdout=cpl.stdout,
                       stderr=cpl.stderr, env=env)
         note("compile-rc", str(cpl.returncode))
+        self.assertEqual(Path(cmd).resolve(), compiler, "compiler identity changed")
+        self.assertEqual(hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                         compiler_sha, "bound compiler bytes changed")
         self.assertEqual(cpl.returncode, 0,
                          f"compile rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "Main.jar"
@@ -433,8 +453,10 @@ class PackagedStdinWakeup(unittest.TestCase):
         elsewhere = fresh_work(self, "wakeup-run-")
         shutil.copy(jar, elsewhere / "Main.jar")
         run_env = clean_env(tmpdir=tmp, homedir=home)
-        argv = [install_java(install_home), "--enable-native-access=ALL-UNNAMED",
-               "-jar", "Main.jar"]
+        argv = [install_java(install_home)]
+        if COMPILER_MODE == "legacy":
+            argv.append("--enable-native-access=ALL-UNNAMED")
+        argv.extend(["-jar", "Main.jar"])
         exec_argv = sandboxed_argv(self, logdir, "run", argv, elsewhere,
                                    run_env)
         note("spawn", " ".join(exec_argv))

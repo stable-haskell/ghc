@@ -305,6 +305,6 @@ until qualification; stale `prototype` headers update only after.
 | Local modules, no `--home` | explicit-home pre-fix | post-fix default requal |
 | Changed-source freshness | pre-fix helper change | post-fix rerun |
 | Missing dep, failed fresh | refusal + 38.9s no-final | post-fix missing-module |
-| Prune equivalence | `0aaaa` candidate | bound prune (in NoPy 4+2) |
+| Prune equivalence | `0aaaa` + NoPy 2 prune (`170` only) | — |
 | Validation parity | `29f` 37+15 while closure same | — |
-| No-Python denial | — | 4+2 running, audit owed |
+| No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
