@@ -19,7 +19,7 @@ Goal 17 claim are made here.
 
 Upstream source (read-only, never copied): the pinned testsuite store at
 ``TESTSUITE_STORE`` (rev ``TESTSUITE_REV``). Upstream license:
-BSD-3-Clause-style GHC license, ``LICENSE:1-12`` under that store; these 4
+BSD-3-Clause-style GHC license, ``LICENSE:1-12`` under that store; these
 cases are not GPL exceptions. License text is NOT copied into this file.
 
 Case selection: primops/should_run T6026 + T21624, codeGen/should_run
@@ -46,6 +46,14 @@ batch exactly; the default run stays exactly the original 4.
 Per-case all.T/flags/input/pin data
 ride the shared pins (same ``TESTSUITE_REV``, same
 ``NATIVE_COMMON_FLAGS``/``INSTALLED_OPT``, no stdin, no per-test flags).
+
+Second normal batch (PINNED but UNRUN): codeGen/should_run cgrun005,
+cgrun006, cgrun008 and cgrun009. Explicit ``GHC_JVM_EXEC_BATCH=normal2``
+selects only these four via the same execution legs. The unchanged
+``.stdout`` oracle for cgrun005 is ``196596\\n``; its source answer comment
+is stale. Exact declarations, file pairs and hashes are checked below.
+The directory setup adds a g1 way outside fast mode and omits nonmoving
+ways; this route selects only the original normal way, never those extras.
 
 Ways: the route covers the single original ``normal`` way per leg. Native
 legs carry NO per-test/threaded/optimization flags beyond the pinned
@@ -86,7 +94,7 @@ Inventory: comments-aware parse of both ``all.T`` files counts 53 primops +
 ``test\\(`` regex wrongly admits the COMMENTED duplicate T7319 at codeGen
 ``all.T:123``; the parser below strips comments first and asserts the
 exclusion. Selected 4/227 executed; the other 223 are reported not-run,
-never skipped-silently (the 4 pinned-unrun provisional cases are a named
+never skipped-silently (the pinned-unrun cases are a named
 subset of the 223, reported distinctly, never double-counted out of
 not-run). Unsupported means ONLY concrete adjudication on an
 executed leg, never a count of non-canonical declarations, and never
@@ -122,12 +130,13 @@ UPSTREAM_LICENSE_LINES = (1, 12)
 EXEC_INSTALL_HOME_ENV = "GHC_JVM_EXEC_INSTALL_HOME"
 NATIVE_GHC_ENV = "GHC_JVM_EXEC_NATIVE_GHC"
 #: Batch selector: default run is exactly the original 4 (CASES) with
-#: unchanged denominators; opt-in "provisional" routes the SAME real
-#: run_case legs at the pinned next batch (PROVISIONAL_CASES). Any other
+#: unchanged active denominators; opt-in "provisional" or "normal2" routes
+#: the SAME real run_case legs at the respective pinned batch. Any other
 #: value fails closed (never silent acceptance, never keyword screening).
 EXEC_BATCH_ENV = "GHC_JVM_EXEC_BATCH"
 ORIGINAL_BATCH = "original"
 PROVISIONAL_BATCH = "provisional"
+NORMAL2_BATCH = "normal2"
 DEMO_PROG = "jvm-unknown-java25-ghc"
 
 # Bounded execution (borrowed magnitudes from the maintained utilities).
@@ -211,6 +220,28 @@ PROVISIONAL_CASES: tuple[Case, ...] = (
          "1a0213529f9a84fe5e68c128599a97da971b63c1cf7953b6fd4a80797b514aa4",
          "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
          b"9\n"),
+)
+
+#: Next four unchanged codeGen normal declarations. PINNED but UNRUN;
+#: shared revision, license, flags and empty input apply. No qualification
+#: is implied by selecting or hash-checking this batch.
+NORMAL2_CASES: tuple[Case, ...] = (
+    Case("cgrun005", "codeGen/should_run",
+         "19c9379d2a97451a1d04023a41365341444bfb9f362ab2361bdd310be271d401",
+         "a3aa43b3030cfe76e261cecfcbf8b1b6935f658f603751586e78439435498fee",
+         b"196596\n"),
+    Case("cgrun006", "codeGen/should_run",
+         "8ebf6f7f55e1a67a8c5694ac73b5498c8d16ebc804b2000810850ed9fe5aea82",
+         "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17",
+         b"13\n"),
+    Case("cgrun008", "codeGen/should_run",
+         "f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9",
+         "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164",
+         b"12\n"),
+    Case("cgrun009", "codeGen/should_run",
+         "d812655ef46c6bdd17bce56eed277f037a627d2abd2995e7dd3abee9ae2cffcf",
+         "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+         b"5\n"),
 )
 
 EXPECTED_INVENTORY = {"primops": 53, "codeGen": 174, "total": 227}
@@ -335,7 +366,8 @@ def _exact_declaration_line(name: str) -> str:
     return f"test('{name}', normal, compile_and_run, [''])"
 
 
-def selected_declarations_exact(inv: Inventory) -> None:
+def selected_declarations_exact(inv: Inventory,
+                                cases: tuple[Case, ...] = CASES) -> None:
     """Each selected case is exactly declared in its CORRECT all.T file.
 
     Combined live-set membership is not enough: T6026/T21624 must sit in
@@ -348,7 +380,7 @@ def selected_declarations_exact(inv: Inventory) -> None:
         "primops/should_run": PRIMOPS_ALL_T,
         "codeGen/should_run": CODEGEN_ALL_T,
     }
-    for case in CASES:
+    for case in cases:
         if case.name not in live:
             raise ValueError(f"{case.name}: not a live declaration")
         if case.subdir not in files:
@@ -412,6 +444,18 @@ def provisional_declarations_exact(inv: Inventory) -> None:
                                  f"{other_subdir}/all.T: {strays!r}")
 
 
+def normal2_declarations_exact(inv: Inventory) -> None:
+    """Check exact normal declarations and no companion/input files."""
+    previous = {c.name for c in CASES + PROVISIONAL_CASES}
+    if previous & {c.name for c in NORMAL2_CASES}:
+        raise ValueError("normal2 overlaps an existing batch")
+    selected_declarations_exact(inv, NORMAL2_CASES)
+    for case in NORMAL2_CASES:
+        names = {p.name for p in case_dir(case).glob(f"{case.name}*")}
+        if names != {f"{case.name}.hs", f"{case.name}.stdout"}:
+            raise ValueError(f"{case.name}: unexpected companion/input files: {names!r}")
+
+
 # ------------------------------------------------ selectors (missing => SKIP)
 
 def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
@@ -443,9 +487,10 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
     """Return the active bounded batch (default: exactly the original 4).
 
     ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
-    (absent means ``original``). ``provisional`` selects the pinned next
-    batch; anything else raises ValueError (fail closed). The returned
-    batch runs through the SAME real :func:`run_case` legs and the SAME
+    (absent means ``original``). ``provisional`` and ``normal2`` select
+    their respective pinned batches; anything else raises ValueError
+    (fail closed). The returned batch runs through the SAME real
+    :func:`run_case` legs and the SAME
     :func:`summarize` denominators (via ``cases=``) -- no separate
     plumbing, no keyword screening.
     """
@@ -454,9 +499,11 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
         return CASES
     if want == PROVISIONAL_BATCH:
         return PROVISIONAL_CASES
+    if want == NORMAL2_BATCH:
+        return NORMAL2_CASES
     raise ValueError(
         f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r} or "
-        f"{PROVISIONAL_BATCH!r}; refusing")
+        f"{PROVISIONAL_BATCH!r} or {NORMAL2_BATCH!r}; refusing")
 
 
 # ------------------------------------------------ execution plumbing (leased)
@@ -1250,10 +1297,10 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     adjudicated legs, never non-canonical declarations. ``not-run`` is
     every declaration outside the active batch, never overlapping
     ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
-    provisional cases NOT in the active batch: under the default batch
-    that is all 4 (a subset of not-run, kept inside that count); under
-    the provisional batch it is empty (the batch being executed is
-    recorded under ``case-outcomes`` instead). ``unrun`` never becomes
+    pinned opt-in cases NOT in the active batch: under the default batch
+    that is all 8 (a subset of not-run, kept inside that count); under
+    either opt-in batch it is the other 4 (the active batch is recorded
+    under ``case-outcomes`` instead). ``unrun`` never becomes
     ``pass`` without a leased native+JAR qualification. ``execution``
     is derived from the active per-case outcomes via
     :func:`_execution_label` (PASS only at N/N cases pass; FAIL on any
@@ -1266,7 +1313,7 @@ def summarize(inv: Inventory, reports: list[CaseReport],
         case.name: _aggregate_case([r for r in reports if r.name == case.name])
         for case in cases
     }
-    unrun_outcomes = {case.name: "unrun" for case in PROVISIONAL_CASES
+    unrun_outcomes = {case.name: "unrun" for case in PROVISIONAL_CASES + NORMAL2_CASES
                       if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
