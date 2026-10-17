@@ -33,6 +33,15 @@ public final class Plan {
    * constant is frozen; old validated readers refuse v1.1 plans.
    */
   public static final String GATE_V11 = "native-plan-v1.1";
+  /**
+   * Additive v1.2 wire-dialect tag (frozen shift seam): the v1.1
+   * grammar plus {@code lshl}/{@code lshr}/{@code lushr}, each
+   * requiring an immediately-preceding {@code ldc_int} 0..63 count
+   * ({@code LONG,INT->LONG}, no {@code l2i}, no dynamic count, no new
+   * carrier). The v1 and v1.1 constants are frozen; older validated
+   * readers refuse v1.2 plans.
+   */
+  public static final String GATE_V12 = "native-plan-v1.2";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
@@ -178,7 +187,10 @@ public final class Plan {
   /** Operand-free ALU/stack op: {@code laload}/{@code lastore}/
    * {@code ladd}/{@code lsub}/{@code lmul}/{@code lcmp}, plus the v1.1
    * {@code land}/{@code lor}/{@code lxor} (admitted only under
-   * {@link Plan#GATE_V11}). */
+   * {@link Plan#GATE_V11} or {@link Plan#GATE_V12}) and the v1.2
+   * {@code lshl}/{@code lshr}/{@code lushr} (admitted only under
+   * {@link Plan#GATE_V12}, each with a preceding {@code ldc_int}
+   * 0..63 count). */
   public record SimpleOp(String op) implements Op {
     /** Compact constructor canonicalizing null rejection. */
     public SimpleOp {

@@ -55,7 +55,7 @@ public final class PlanDecode {
   private static final Set<String> KNOWN_OPS = Set.of(
       "aload", "lload", "iload", "lstore", "istore", "ldc_long", "ldc_int",
       "getfield", "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
-      "land", "lor", "lxor",
+      "land", "lor", "lxor", "lshl", "lshr", "lushr",
       "ifeq", "iflt", "goto", "label", "ireturn");
 
   /**
@@ -117,26 +117,37 @@ public final class PlanDecode {
   }
 
   /**
-   * Per-gate raw opcode vocabulary (accepted ADR26 amendment): the v1.1
-   * bitwise ops decode only under the exact v1.1 gate. v1 or an unknown
-   * gate carrying them refuses in the historical unknown-op class;
-   * unknown gates with old ops still decode structurally (their refusal
-   * stays at validation, preserving existing fixtures). Typed
-   * verification independently rejects v1 carrying bitwise ops for
-   * manually-built plans that bypass decode.
+   * Per-gate raw opcode vocabulary (accepted ADR26 amendment plus the
+   * frozen v1.2 shift seam): the v1.1 bitwise ops decode only under
+   * the exact v1.1 or v1.2 gate, and the v1.2 shift ops only under the
+   * exact v1.2 gate. An older or unknown gate carrying either family
+   * refuses in the historical unknown-op class; unknown gates with old
+   * ops still decode structurally (their refusal stays at validation,
+   * preserving existing fixtures). Typed verification independently
+   * rejects older gates carrying newer ops for manually-built plans
+   * that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
-    if (Plan.GATE_V11.equals(gate)) {
+    if (Plan.GATE_V12.equals(gate)) {
       return;
     }
+    boolean bitOk = Plan.GATE_V11.equals(gate);
     for (int i = 0; i < code.size(); i++) {
       if (code.get(i) instanceof Plan.SimpleOp simple
-          && ("land".equals(simple.op()) || "lor".equals(simple.op())
-              || "lxor".equals(simple.op()))) {
+          && (isShift(simple.op())
+              || (!bitOk && isBit(simple.op())))) {
         throw new PlanRefused(
             "plan.code[" + i + "] unknown op `" + simple.op() + "`");
       }
     }
+  }
+
+  private static boolean isBit(String op) {
+    return "land".equals(op) || "lor".equals(op) || "lxor".equals(op);
+  }
+
+  private static boolean isShift(String op) {
+    return "lshl".equals(op) || "lshr".equals(op) || "lushr".equals(op);
   }
 
   private static Plan.Worker worker(Map<String, Object> m, String what) {
@@ -232,7 +243,7 @@ public final class PlanDecode {
             str(m.get("descriptor"), where + ".descriptor"));
       }
       case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
-          "land", "lor", "lxor" -> {
+          "land", "lor", "lxor", "lshl", "lshr", "lushr" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

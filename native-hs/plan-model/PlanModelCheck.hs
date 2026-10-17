@@ -75,6 +75,7 @@ main = do
          , checkLowerNegatives
          , checkCanonical
          , checkGateV11 plan golden
+         , checkGateV12 plan golden
          ])
   if fails /= 0
     then do
@@ -389,4 +390,138 @@ checkGateV11 plan golden = fmap sum (sequence legs)
         then putStrLn ("PASS gate-v11 " ++ label) >> return 0
         else do
           hPutStrLn stderr ("FAIL gate-v11 " ++ label)
+          return 1
+
+-- | v1.2 gate legs (frozen shift seam): per-gate opcode vocabulary
+-- plus the bounded-count guard over manually-built typed plans and
+-- raw-decode probes. All three shift ops are covered, never lshl
+-- only: older gates carrying any of them refuse at RAW DECODE in the
+-- historical unknown-op class, asserted on 'decodePlan' directly so
+-- a validate-only refusal cannot hide; v1.2 accepts each at decode,
+-- encode, and manual typed validation; unknown gates refuse shifts
+-- at decode while old-ops-only plans still decode structurally with
+-- refusal at validation; v1.2 old-ops-only and v1.2 bitwise plans
+-- round-trip with their gates retained; every shift requires its
+-- immediately-preceding @ldc_int@ 0..63 count (range, presence, and
+-- label/branch-split adversarials) and LONG,INT->LONG stack shape
+-- (REF/ missing-value adversarials) under a passing v1.2 gate, so
+-- the flow check is what refuses; the v1.2 emitter keeps v1
+-- bindings. Existing v1/v1.1 legs above stay byte-untouched.
+checkGateV12 :: Plan -> String -> IO Int
+checkGateV12 plan golden = fmap sum (sequence legs)
+  where
+    shiftWorker = WorkerIdent "main" "ShiftDemo" "$wshl" "v"
+    shiftMethod = MethodRef "hs/main/ShiftDemo" "b0"
+    shiftDoc = replicate 64 'a'
+    shiftSrc = replicate 64 'b'
+    shiftSlots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+    shiftCode middle sop =
+      [OLabel "entry" [0, 1]]
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        ++ middle
+        ++ [sop, OLStore 4]
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+    shiftPlanWith middle sop gate =
+      Plan shiftWorker shiftMethod shiftDoc shiftSrc
+        exactReserved shiftSlots (shiftCode middle sop)
+        (Admission shiftWorker shiftDoc shiftSrc gate)
+    shiftPlan sop count = shiftPlanWith [OLLoad 2, OLdcInt count] sop
+    rawDecode :: String -> Either String Plan
+    rawDecode text =
+      case parseJson text of
+        Left err -> Left ("unparsable: " ++ err)
+        Right val -> decodePlan val
+    variants :: [(Op, String)]
+    variants = [(OLShl, "lshl"), (OLShr, "lshr"), (OLUShr, "lushr")]
+    perOp (sop, name) =
+      let good = shiftPlan sop 3 planGateV12
+          v1Shift = shiftPlan sop 3 planGate
+          v11Shift = shiftPlan sop 3 planGateV11
+          v1json = replaceOnce "\"op\":\"ladd\"" ("\"op\":\"" ++ name ++ "\"") golden
+          v11json = v1json >>= replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v1.1\""
+          v9json = v1json >>= replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v9\""
+          roundtrip =
+            case parseJson (encodePlan good) of
+              Left _ -> False
+              Right val ->
+                case decodePlan val of
+                  Left _ -> False
+                  Right back ->
+                    back == good
+                    && aGate (pAdmission back) == planGateV12
+                    && isRight (validatePlan back)
+      in [ check ("v12-" ++ name ++ "-validate-accepted") (isRight (validatePlan good))
+         , check ("v12-" ++ name ++ "-pipeline-accepted") (isRight (pipeline (encodePlan good)))
+         , check ("v12-" ++ name ++ "-roundtrip-gate") roundtrip
+         , check ("v12-" ++ name ++ "-count0-accepted")
+             (isRight (validatePlan (shiftPlan sop 0 planGateV12)))
+         , check ("v12-" ++ name ++ "-count63-accepted")
+             (isRight (validatePlan (shiftPlan sop 63 planGateV12)))
+         , check ("v1-" ++ name ++ "-validate-refused") (isLeft (validatePlan v1Shift))
+         , check ("v11-" ++ name ++ "-validate-refused") (isLeft (validatePlan v11Shift))
+         , check ("v1-" ++ name ++ "-decode-refuses")
+             (maybe False (== Left ("unknown op: " ++ name)) (rawDecode <$> v1json))
+         , check ("v11-" ++ name ++ "-decode-refuses")
+             (maybe False (== Left ("unknown op: " ++ name)) (rawDecode <$> v11json))
+         , check ("v9-" ++ name ++ "-decode-refuses")
+             (maybe False (== Left ("unknown op: " ++ name)) (rawDecode <$> v9json))
+         , check ("v12-" ++ name ++ "-count64-refused")
+             (isLeft (validatePlan (shiftPlan sop 64 planGateV12)))
+         , check ("v12-" ++ name ++ "-countneg-refused")
+             (isLeft (validatePlan (shiftPlan sop (-1) planGateV12)))
+         , check ("v12-" ++ name ++ "-missing-count-refused")
+             (isLeft (validatePlan (shiftPlanWith [OLLoad 2, OLLoad 2] sop planGateV12)))
+         , check ("v12-" ++ name ++ "-label-split-refused")
+             (isLeft (validatePlan (shiftPlanWith [OLLoad 2, OLdcInt 3, OLabel "split" [0, 1, 2]] sop planGateV12)))
+         , check ("v12-" ++ name ++ "-ref-value-refused")
+             (isLeft (validatePlan (shiftPlanWith [OALoad 1, OLdcInt 3] sop planGateV12)))
+         , check ("v12-" ++ name ++ "-missing-value-refused")
+             (isLeft (validatePlan (shiftPlanWith [OLdcInt 3] sop planGateV12)))
+         ]
+    withGate gate p =
+      p {pAdmission = (pAdmission p) {aGate = gate}}
+    v12Old = withGate planGateV12 plan
+    roundtripV12old =
+      case parseJson (encodePlan v12Old) of
+        Left _ -> False
+        Right val ->
+          case decodePlan val of
+            Left _ -> False
+            Right back ->
+              back == v12Old
+              && aGate (pAdmission back) == planGateV12
+              && isRight (validatePlan back)
+    v12BitOk bop =
+      let toBit OLAdd = bop
+          toBit op = op
+          bitPlan = withGate planGateV12 (plan {pCode = map toBit (pCode plan)})
+      in isRight (validatePlan bitPlan)
+    emitterV12 =
+      case ( emitAdmission w docH srcH
+           , emitAdmissionV12 w docH srcH
+           ) of
+        (Right a1, Right a12) ->
+          aWorker a12 == aWorker a1
+          && aDocHash a12 == aDocHash a1
+          && aSrcHash a12 == aSrcHash a1
+          && aGate a1 == planGate
+          && aGate a12 == planGateV12
+        _ -> False
+      where
+        w = specWorker acceptSpec
+        docH = specDocHash acceptSpec
+        srcH = specSrcHash acceptSpec
+    legs =
+      concatMap perOp variants
+        ++ [ check "v12-oldops-roundtrip-gate" roundtripV12old
+           , check "v12-land-accepted" (v12BitOk OLAnd)
+           , check "v12-lor-accepted" (v12BitOk OLOr)
+           , check "v12-lxor-accepted" (v12BitOk OLXor)
+           , check "v12-emitter-bindings" emitterV12
+           ]
+    check label verdict =
+      if verdict
+        then putStrLn ("PASS gate-v12 " ++ label) >> return 0
+        else do
+          hPutStrLn stderr ("FAIL gate-v12 " ++ label)
           return 1

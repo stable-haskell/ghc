@@ -14,8 +14,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Checks for the whole-method plan v1 slice (ADR 0026) and the v1.1
- * bitwise-op amendment: decode, verify, and replay.
+ * Checks for the whole-method plan v1 slice (ADR 0026), the v1.1
+ * bitwise-op amendment, and the v1.2 shift seam: decode, verify,
+ * and replay.
  *
  * <p>Positive legs decode, verify, and replay a closed linear worker
  * ({@code w[1]+w[1]} into {@code w[0]}) plus a forward-branch worker
@@ -134,6 +135,12 @@ public final class PlanCheck {
   private static String bitBody(String op) {
     return L0 + "," + READ1 + "," + READ2 + "," + LD2 + "," + LD4
         + ",{\"op\":\"" + op + "\"}," + ST2 + "," + EXIT;
+  }
+
+  private static String shiftBody(String op, int count) {
+    return L0 + "," + READ1 + "," + LD2 + ","
+        + "{\"op\":\"ldc_int\",\"value\":" + count + "},"
+        + "{\"op\":\"" + op + "\"}," + ST2 + "," + EXIT;
   }
 
   private static String doc(String code, String... kv) {
@@ -517,6 +524,137 @@ public final class PlanCheck {
             doc(bitBody("lxor"), "%%SLOTS%%", SLOTS2, "%%ADMISSION%%",
                 v11Admission),
             21L, 13L)));
+
+    // v1.2 gate legs (frozen shift seam): per-gate opcode vocabulary
+    // plus the bounded-count guard. v1 and v1.1 carrying a shift op
+    // refuse at decode in the historical unknown-op class; v1.2
+    // accepts, verifies, and replays; unknown gates refuse shifts at
+    // decode; every shift needs its immediately-preceding ldc_int
+    // 0..63 count and LONG,INT->LONG stack shape under a passing v1.2
+    // gate; v1.2 old-ops-only and v1.2 bitwise plans keep working.
+    String v12Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.2");
+    for (String shiftOp : List.of("lshl", "lshr", "lushr")) {
+      String v1ShiftJson = doc(
+          LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + shiftOp + "\"}"));
+      boolean v1DecodeRefused = false;
+      try {
+        PlanDecode.decode(v1ShiftJson);
+      } catch (PlanRefused expected) {
+        v1DecodeRefused = true;
+      }
+      check("v1 " + shiftOp + " decode refuses", v1DecodeRefused);
+      expectRefused("v1 " + shiftOp + " refuses", v1ShiftJson);
+      String v11ShiftJson = v1ShiftJson.replace("native-plan-v1",
+          "native-plan-v1.1");
+      boolean v11DecodeRefused = false;
+      try {
+        PlanDecode.decode(v11ShiftJson);
+      } catch (PlanRefused expected) {
+        v11DecodeRefused = true;
+      }
+      check("v1.1 " + shiftOp + " decode refuses", v11DecodeRefused);
+      expectRefused("v1.1 " + shiftOp + " refuses", v11ShiftJson);
+      String v9ShiftJson = v1ShiftJson.replace("native-plan-v1",
+          "native-plan-v9");
+      boolean v9DecodeRefused = false;
+      try {
+        PlanDecode.decode(v9ShiftJson);
+      } catch (PlanRefused expected) {
+        v9DecodeRefused = true;
+      }
+      check("v9 " + shiftOp + " decode refuses", v9DecodeRefused);
+      Plan.PlanData typedShift = PlanDecode.decode(
+          doc(shiftBody(shiftOp, 3), "%%ADMISSION%%", v12Admission));
+      PlanVerify.verify(typedShift);
+      check("typed v1.2 " + shiftOp + " verifies", true);
+      boolean typedV1refused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedShift.planSchema(), typedShift.worker(),
+            typedShift.method(), typedShift.sourceSha256(),
+            typedShift.docSha256(), typedShift.profile(),
+            typedShift.descriptor(), typedShift.reserved(),
+            typedShift.slots(), typedShift.code(),
+            new Plan.Admission(typedShift.admission().worker(),
+                typedShift.admission().docSha256(),
+                typedShift.admission().sourceSha256(), Plan.GATE),
+            typedShift.limits()));
+      } catch (PlanRefused expected) {
+        typedV1refused = true;
+      }
+      check("typed v1 " + shiftOp + " refuses", typedV1refused);
+      boolean typedV11refused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedShift.planSchema(), typedShift.worker(),
+            typedShift.method(), typedShift.sourceSha256(),
+            typedShift.docSha256(), typedShift.profile(),
+            typedShift.descriptor(), typedShift.reserved(),
+            typedShift.slots(), typedShift.code(),
+            new Plan.Admission(typedShift.admission().worker(),
+                typedShift.admission().docSha256(),
+                typedShift.admission().sourceSha256(), Plan.GATE_V11),
+            typedShift.limits()));
+      } catch (PlanRefused expected) {
+        typedV11refused = true;
+      }
+      check("typed v1.1 " + shiftOp + " refuses", typedV11refused);
+      PlanVerify.verify(PlanDecode.decode(
+          doc(shiftBody(shiftOp, 0), "%%ADMISSION%%", v12Admission)));
+      check("v1.2 " + shiftOp + " count 0 verifies", true);
+      PlanVerify.verify(PlanDecode.decode(
+          doc(shiftBody(shiftOp, 63), "%%ADMISSION%%", v12Admission)));
+      check("v1.2 " + shiftOp + " count 63 verifies", true);
+      expectRefused("v1.2 " + shiftOp + " count 64 refuses",
+          doc(shiftBody(shiftOp, 64), "%%ADMISSION%%", v12Admission));
+      expectRefused("v1.2 " + shiftOp + " count -1 refuses",
+          doc(shiftBody(shiftOp, -1), "%%ADMISSION%%", v12Admission));
+      expectRefused("v1.2 " + shiftOp + " missing count refuses",
+          doc(L0 + "," + READ1 + "," + LD2 + "," + LD2
+              + ",{\"op\":\"" + shiftOp + "\"}," + ST2 + "," + EXIT,
+              "%%ADMISSION%%", v12Admission));
+      expectRefused("v1.2 " + shiftOp + " label split refuses",
+          doc(L0 + "," + READ1 + "," + LD2 + ","
+              + "{\"op\":\"ldc_int\",\"value\":3},"
+              + "{\"initialized\":[0,1,2],\"name\":\"LX\",\"op\":\"label\"},"
+              + "{\"op\":\"" + shiftOp + "\"}," + ST2 + "," + EXIT,
+              "%%ADMISSION%%", v12Admission));
+      expectRefused("v1.2 " + shiftOp + " ref value refuses",
+          doc(L0 + "," + READ1 + "," + A1 + ","
+              + "{\"op\":\"ldc_int\",\"value\":3},"
+              + "{\"op\":\"" + shiftOp + "\"}," + ST2 + "," + EXIT,
+              "%%ADMISSION%%", v12Admission));
+      expectRefused("v1.2 " + shiftOp + " missing value refuses",
+          doc(L0 + "," + READ1 + ","
+              + "{\"op\":\"ldc_int\",\"value\":3},"
+              + "{\"op\":\"" + shiftOp + "\"}," + ST2 + "," + EXIT,
+              "%%ADMISSION%%", v12Admission));
+    }
+    Plan.PlanData v12linear = PlanDecode.decode(
+        doc(LINEAR, "%%ADMISSION%%", v12Admission));
+    PlanVerify.verify(v12linear);
+    check("v1.2 old-ops plan verifies", true);
+    check("v1.2 old-ops plan retains gate",
+        Plan.GATE_V12.equals(v12linear.admission().gate()));
+    for (String bitOp : List.of("land", "lor", "lxor")) {
+      PlanVerify.verify(PlanDecode.decode(doc(
+          LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + bitOp + "\"}"),
+          "%%ADMISSION%%", v12Admission)));
+      check("v1.2 " + bitOp + " verifies", true);
+    }
+    check("v1.2 lshl replays 21<<3=168",
+        Long.valueOf(168L).equals(runWorkerDoc(
+            doc(shiftBody("lshl", 3), "%%ADMISSION%%", v12Admission),
+            21L, 0L)));
+    check("v1.2 lshr replays -16>>2=-4",
+        Long.valueOf(-4L).equals(runWorkerDoc(
+            doc(shiftBody("lshr", 2), "%%ADMISSION%%", v12Admission),
+            -16L, 0L)));
+    check("v1.2 lushr replays -16>>>2=4611686018427387900",
+        Long.valueOf(4611686018427387900L).equals(runWorkerDoc(
+            doc(shiftBody("lushr", 2), "%%ADMISSION%%", v12Admission),
+            -16L, 0L)));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;

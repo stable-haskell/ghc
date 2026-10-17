@@ -85,6 +85,9 @@ public final class PlanReplay {
           case "land" -> cb.land();
           case "lor" -> cb.lor();
           case "lxor" -> cb.lxor();
+          case "lshl" -> cb.lshl();
+          case "lshr" -> cb.lshr();
+          case "lushr" -> cb.lushr();
           default -> throw new PlanRefused("replay unknown op " + simple.op());
         }
       } else if (op instanceof Plan.BranchOp branch) {

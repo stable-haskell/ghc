@@ -80,6 +80,7 @@ public final class PlanVerify {
       limits();
       labelsAndBranches();
       templates();
+      shifts();
       reachability();
       dataflow();
     }
@@ -137,8 +138,11 @@ public final class PlanVerify {
       if (!admission.sourceSha256().equals(plan.sourceSha256())) {
         refuse("admission.source_sha256 must equal the plan binding");
       }
-      if (!Plan.GATE.equals(admission.gate()) && !Plan.GATE_V11.equals(admission.gate())) {
-        refuse("admission.gate must be `" + Plan.GATE + "` or `" + Plan.GATE_V11 + "`");
+      if (!Plan.GATE.equals(admission.gate())
+          && !Plan.GATE_V11.equals(admission.gate())
+          && !Plan.GATE_V12.equals(admission.gate())) {
+        refuse("admission.gate must be `" + Plan.GATE + "`, `"
+            + Plan.GATE_V11 + "`, or `" + Plan.GATE_V12 + "`");
       }
     }
 
@@ -320,6 +324,33 @@ public final class PlanVerify {
       templateInner.add(i + 1);
       templateInner.add(i + 3);
       return true;
+    }
+
+    /**
+     * Shift-count guard (frozen v1.2 seam): every {@code lshl}/
+     * {@code lshr}/{@code lushr} is immediately preceded by its bounded
+     * count literal ({@code ldc_int} 0..63, the shifted {@code LONG}
+     * below it). The linear predecessor check is sound because
+     * branches are label-only and every label requires an empty
+     * operand stack: no control path can arrive at a shift with stack
+     * values pushed elsewhere. Out-of-range counts, missing counts,
+     * and label/branch splits between the count and the shift refuse.
+     * Gate membership itself is enforced in {@link #scalars} and the
+     * dataflow arms, so this pass only constrains the count shape.
+     */
+    void shifts() {
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i) instanceof Plan.SimpleOp simple
+            && ("lshl".equals(simple.op()) || "lshr".equals(simple.op())
+                || "lushr".equals(simple.op()))) {
+          if (i == 0
+              || !(code.get(i - 1) instanceof Plan.LdcIntOp count)
+              || count.value() < 0 || count.value() > 63) {
+            refuse("shift at index " + i
+                + " without an immediately-preceding ldc_int 0..63 count");
+          }
+        }
+      }
     }
 
     /** Write word: {@code aload 1; getfield; ldc_int 0; lload s; lastore}. */
@@ -532,10 +563,21 @@ public final class PlanVerify {
             cur.stack.push(Type.LONG);
           }
           case "land", "lor", "lxor" -> {
-            if (!Plan.GATE_V11.equals(plan.admission().gate())) {
-              refuse("bitwise op requires gate `" + Plan.GATE_V11 + "` at " + where);
+            if (!Plan.GATE_V11.equals(plan.admission().gate())
+                && !Plan.GATE_V12.equals(plan.admission().gate())) {
+              refuse("bitwise op requires gate `" + Plan.GATE_V11
+                  + "` or `" + Plan.GATE_V12 + "` at " + where);
             }
             pop(cur, Type.LONG, where);
+            pop(cur, Type.LONG, where);
+            cur.stack.push(Type.LONG);
+          }
+          case "lshl", "lshr", "lushr" -> {
+            if (!Plan.GATE_V12.equals(plan.admission().gate())) {
+              refuse("shift op requires gate `" + Plan.GATE_V12 + "` at "
+                  + where);
+            }
+            pop(cur, Type.INT, where);
             pop(cur, Type.LONG, where);
             cur.stack.push(Type.LONG);
           }

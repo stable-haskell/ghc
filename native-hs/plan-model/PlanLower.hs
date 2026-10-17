@@ -24,6 +24,7 @@ module PlanLower
   , lowerEqualWorker
   , emitAdmission
   , emitAdmissionV11
+  , emitAdmissionV12
   , resolveOperand
   ) where
 
@@ -184,6 +185,15 @@ emitAdmissionV11 :: WorkerIdent -> String -> String -> Either String Admission
 emitAdmissionV11 w docH srcH = do
   a <- emitAdmission w docH srcH
   Right (a {aGate = planGateV11})
+
+-- | Emit the v1.2 admission assertion (frozen shift seam): the same
+-- exact 4 keys and hex bindings as 'emitAdmission', but the
+-- @native-plan-v1.2@ gate literal. The v1 and v1.1 emitters are
+-- byte-unchanged.
+emitAdmissionV12 :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmissionV12 w docH srcH = do
+  a <- emitAdmission w docH srcH
+  Right (a {aGate = planGateV12})
 
 checkBank :: String -> Integer -> Either String ()
 checkBank ctx idx =
