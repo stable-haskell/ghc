@@ -187,6 +187,108 @@ class BatchSelectorTest(unittest.TestCase):
                                                           "cgrun003", "cgrun007"})
 
 
+class SummarizeExecutionLabelTest(unittest.TestCase):
+    """Pure execution-label checks over fabricated reports (no execution)."""
+
+    def _pass_reports(self, name: str) -> list:
+        return [route.CaseReport(name, route.NATIVE_WAY, "pass"),
+                route.CaseReport(name, route.INSTALLED_LEG, "pass")]
+
+    def _single(self, name: str, status: str) -> list:
+        return [route.CaseReport(name, route.NATIVE_WAY, status)]
+
+    def test_empty_stays_red_unverified(self) -> None:
+        summary = route.summarize(route.inventory(), [])
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("RED-UNVERIFIED"),
+                        f"empty batch must stay RED-UNVERIFIED: {execution}")
+        self.assertIn("0/4 cases pass", execution)
+        self.assertIn("not-run=4", execution)
+        self.assertIn("pinned-unrun=4", execution)
+        self.assertIn("leased native+JVM runs integrator-owned", execution)
+        self.assertEqual(summary["cases_total"], 4)
+        self.assertEqual(summary["cases_pass"], 0)
+
+    def test_all_pass(self) -> None:
+        reports = []
+        for case in route.CASES:
+            reports.extend(self._pass_reports(case.name))
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("PASS"),
+                        f"all-pass batch must be PASS: {execution}")
+        self.assertIn("4/4 cases pass", execution)
+        self.assertEqual(summary["cases_pass"], 4)
+        # Leg counters unchanged alongside the label.
+        self.assertEqual(summary["pass"], 8)
+        self.assertEqual(summary["attempted"], 8)
+
+    def test_compile_fail_is_fail(self) -> None:
+        names = [c.name for c in route.CASES]
+        reports = self._pass_reports(names[0]) + self._single(names[1], "compile-fail")
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("FAIL"), execution)
+        self.assertIn("compile-fail=1", execution)
+        self.assertIn("1/4 cases pass", execution)
+        self.assertEqual(summary["cases_pass"], 1)
+
+    def test_runtime_diff_fail_is_fail(self) -> None:
+        names = [c.name for c in route.CASES]
+        reports = self._pass_reports(names[0]) + self._single(names[1], "runtime-diff-fail")
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("FAIL"), execution)
+        self.assertIn("runtime-diff-fail=1", execution)
+
+    def test_unsupported_alone_is_unsupported(self) -> None:
+        names = [c.name for c in route.CASES]
+        reports = self._single(names[0], "unsupported")
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("UNSUPPORTED"), execution)
+        self.assertIn("unsupported=1", execution)
+        self.assertIn("not-run=3", execution)
+        self.assertEqual(summary["unsupported"], 1)
+        self.assertEqual(summary["not-run"], 223)
+
+    def test_mixed_outcomes_distinct(self) -> None:
+        names = [c.name for c in route.CASES]
+        reports = (
+            self._pass_reports(names[0])
+            + self._single(names[1], "compile-fail")
+            + self._single(names[2], "runtime-diff-fail")
+            + self._single(names[3], "unsupported")
+        )
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("FAIL"), execution)
+        self.assertIn("1/4 cases pass", execution)
+        self.assertIn("compile-fail=1", execution)
+        self.assertIn("runtime-diff-fail=1", execution)
+        self.assertIn("unsupported=1", execution)
+        self.assertIn("red-unverified=0", execution)
+        self.assertIn("not-run=0", execution)
+        self.assertEqual(summary["cases_pass"], 1)
+
+    def test_partial_pass_without_fail_stays_red(self) -> None:
+        names = [c.name for c in route.CASES]
+        reports = self._pass_reports(names[0])
+        summary = route.summarize(route.inventory(), reports)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("RED-UNVERIFIED"), execution)
+        self.assertIn("1/4 cases pass", execution)
+        self.assertIn("not-run=3", execution)
+
+    def test_provisional_batch_denominators(self) -> None:
+        summary = route.summarize(route.inventory(), [],
+                                  cases=route.PROVISIONAL_CASES)
+        execution = str(summary["execution"])
+        self.assertTrue(execution.startswith("RED-UNVERIFIED"), execution)
+        self.assertIn("0/4 cases pass", execution)
+        self.assertIn("pinned-unrun=0", execution)
+
+
 class RecordedBytesTest(unittest.TestCase):
     """Pure byte-comparison checks (no execution, no lease)."""
 

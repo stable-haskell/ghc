@@ -1197,6 +1197,48 @@ def _aggregate_case(reports: list[CaseReport]) -> str:
     return worst
 
 
+def _execution_label(case_outcomes: dict[str, str],
+                     pinned_unrun: int) -> str:
+    """Derive the summary execution label from actual per-case outcomes.
+
+    Every per-case outcome stays distinct with first-class denominators:
+    ``pass`` needs both legs (see :func:`_aggregate_case`);
+    ``compile-fail``/``runtime-diff-fail`` fail the batch (FAIL);
+    concretely adjudicated ``unsupported`` alone is UNSUPPORTED (never
+    confused with unselected ``not-run``); anything else -- partial
+    pass, ``red-unverified``-only, or all ``not-run`` -- stays
+    RED-UNVERIFIED with the leased-run lineage note.
+    """
+    total = len(case_outcomes)
+    counts = {
+        "pass": 0,
+        "compile-fail": 0,
+        "runtime-diff-fail": 0,
+        "unsupported": 0,
+        "red-unverified": 0,
+        "not-run": 0,
+    }
+    for outcome in case_outcomes.values():
+        if outcome in counts:
+            counts[outcome] += 1
+    passed = counts["pass"]
+    detail = (f"{passed}/{total} cases pass; "
+              f"compile-fail={counts['compile-fail']} "
+              f"runtime-diff-fail={counts['runtime-diff-fail']} "
+              f"unsupported={counts['unsupported']} "
+              f"red-unverified={counts['red-unverified']} "
+              f"not-run={counts['not-run']} "
+              f"pinned-unrun={pinned_unrun}")
+    if total > 0 and passed == total:
+        return f"PASS ({detail})"
+    if counts["compile-fail"] > 0 or counts["runtime-diff-fail"] > 0:
+        return f"FAIL ({detail})"
+    if counts["unsupported"] > 0:
+        return f"UNSUPPORTED ({detail})"
+    return (f"RED-UNVERIFIED ({detail}; "
+            "leased native+JVM runs integrator-owned)")
+
+
 def summarize(inv: Inventory, reports: list[CaseReport],
               cases: tuple[Case, ...] = CASES) -> dict[str, object]:
     """First-class denominators, honest counts.
@@ -1212,7 +1254,12 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     that is all 4 (a subset of not-run, kept inside that count); under
     the provisional batch it is empty (the batch being executed is
     recorded under ``case-outcomes`` instead). ``unrun`` never becomes
-    ``pass`` without a leased native+JAR qualification.
+    ``pass`` without a leased native+JAR qualification. ``execution``
+    is derived from the active per-case outcomes via
+    :func:`_execution_label` (PASS only at N/N cases pass; FAIL on any
+    compile-fail/runtime-diff-fail; UNSUPPORTED on adjudicated
+    unsupported alone; else RED-UNVERIFIED), with every other counter
+    unchanged.
     """
     active = {case.name for case in cases}
     case_outcomes = {
@@ -1238,7 +1285,7 @@ def summarize(inv: Inventory, reports: list[CaseReport],
         "unsupported": 0,
         "red-unverified": 0,
         "not-run": inv.total - len(cases),
-        "execution": "RED-UNVERIFIED (leased native+JVM runs integrator-owned)",
+        "execution": _execution_label(case_outcomes, len(unrun_outcomes)),
     }
     for r in reports:
         if r.status in ("pass", "compile-fail", "runtime-diff-fail"):
