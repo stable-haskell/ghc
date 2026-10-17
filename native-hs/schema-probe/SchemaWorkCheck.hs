@@ -258,6 +258,311 @@ bodyCounters stats =
    ssTickBodyTagMatchSchedules stats, ssTickBodyTagMismatchSchedules stats,
    ssTickBodyTagMissingSchedules stats, ssTickBodyTagIllTypedSchedules stats]
 
+-- Completed observations are tested through the public diagnostic seam only.
+-- The expression fragment is supplied by the bound schema; the seven leaves
+-- are controlled independently here. Exact task costs count EVERY dispatched
+-- actual evaluator task inclusively, not elapsed time or additive savings.
+-- The completed-expression memo keeps the original non-hit task sequence,
+-- while a hit is one Eval and has actual relative depth zero. Logical depth
+-- proof is separate from these physical observations. The pre-memo exact
+-- trace remains bound by 2c3055de and the K qualification record; only the
+-- three hit-sensitive trace assertions below change with this algorithm.
+pairObservationChecks :: JVal -> [(String, Bool)]
+pairObservationChecks (JObj fields)
+  | Just (JObj definitions) <- lookup "$defs" fields
+  , Just fragment <- lookup "expr" definitions =
+      let names = ["appExpr", "litExpr", "conExpr", "opExpr", "caseExpr", "letExpr", "tickExpr"]
+          never = JObj [("const", JStr "not-an-observed-expression")]
+          constant value = JObj [("const", value)]
+          controlled replacements root = withDefs
+            [(key, case lookup key replacements of
+                Just replacement -> replacement
+                Nothing | key `elem` names -> never
+                Nothing -> value) | (key, value) <- definitions] root
+          simple root = controlled [("appExpr", constant (JNum "0"))] root
+          single = simple [("$ref", JStr "#/$defs/expr")]
+          siblings = simple [("items", fragment)]
+          leaf = JNum "0"
+          (yes, yesStats) = validateSchemaWithStats single leaf
+          (no, noStats) = validateSchemaWithStats single (JNum "2")
+          repeatedDoc = JArr [leaf, leaf]
+          (repeated, repeatedStats) = validateSchemaWithStats siblings repeatedDoc
+          app = JObj [("type", JStr "object"), ("required", JArr [JStr "body"]),
+            ("additionalProperties", JBool False), ("properties", JObj [("body", ref "expr")])]
+          nestedSchema root = controlled [("appExpr", app), ("litExpr", constant leaf)] root
+          nestedDoc = JObj [("body", leaf)]
+          nestedFalseDoc = JObj [("body", JNum "2")]
+          nestedRoot = nestedSchema [("$ref", JStr "#/$defs/expr")]
+          (nested, nestedStats) = validateSchemaWithStats nestedRoot nestedDoc
+          (nestedFalse, nestedFalseStats) = validateSchemaWithStats nestedRoot nestedFalseDoc
+          nestedSiblings = nestedSchema [("items", fragment)]
+          deepThenShallow = JArr [nestedDoc, leaf]
+          (mixed, mixedStats) = validateSchemaWithStats nestedSiblings deepThenShallow
+          cycleSchema = controlled [("appExpr", fragment)] [("$ref", JStr "#/$defs/expr")]
+          (cycleVerdict, cycleStats') = validateSchemaWithStats cycleSchema leaf
+          large = JArr (map (JNum . show) [0 :: Int .. 4096])
+          (saturatedVerdict, saturatedStats) = validateSchemaWithStats siblings large
+          arrayApp = JObj [("type", JStr "array"), ("items", fragment)]
+          saturatedOuter = controlled [("appExpr", arrayApp), ("litExpr", constant leaf)]
+            [("$ref", JStr "#/$defs/expr")]
+          (outerVerdict, outerStats) = validateSchemaWithStats saturatedOuter
+            (JArr (map (JNum . show) [0 :: Int .. 4095]))
+          fuelApp = JObj [("items", JObj [("oneOf", JArr (replicate 64 integer))])]
+          fuelSchema = controlled [("appExpr", fuelApp)] [("$ref", JStr "#/$defs/expr")]
+          fuelDoc = JArr (replicate 12000 leaf)
+          (fuelVerdict, fuelStats) = validateSchemaWithStats fuelSchema fuelDoc
+          annotated = case fragment of
+            JObj fs -> JObj (("title", JStr "not the exact fragment") : fs)
+            value -> value
+          excluded = simple [("items", annotated)]
+          (_, excludedStats) = validateSchemaWithStats excluded repeatedDoc
+          (preflightVerdict, preflightStats) = validateSchemaWithStats
+            (withDefs (("unused", JObj [("futureKeyword", JBool True)]) : definitions)
+              [("items", fragment)]) repeatedDoc
+          (duplicateVerdict, duplicateStats) = validateSchemaWithStats single (JObj [("x", JNull), ("x", JNull)])
+          completed st starts values trueCount falseCount =
+            ssExprObservedStarts st == starts && ssExprObservedValues st == values
+            && ssExprCompletedEvaluations st == starts && ssExprCompletedValues st == values
+            && ssExprCompletedTrue st == trueCount && ssExprCompletedFalse st == falseCount
+            && ssExprIncompleteEvaluations st == 0 && ssExprObservationBoundaryMisses st == 0
+          ranges st low high shallow deep = ssExprCompletedTaskMin st == low
+            && ssExprCompletedTaskMax st == high && ssExprCompletedRelativeDepthMin st == shallow
+            && ssExprCompletedRelativeDepthMax st == deep
+          noVariation st = ssExprValuesWithCostVariation st == 0
+            && ssExprValuesWithDepthVariation st == 0 && ssExprRepeatedBooleanDifferences st == 0
+          parity schema doc verdict = validateSchema schema doc == verdict
+      in [("expr terminal completion returns observed true Bool", yes == Pass && completed yesStats 1 1 1 0)
+         ,("expr terminal completion returns observed false Bool", no == violation && completed noStats 1 1 0 1)
+         ,("expr completed inclusive cost is 18 dispatched tasks, relative Eval peak is 2",
+             ranges yesStats 18 18 2 2 && ranges noStats 18 18 2 2)
+         ,("expr terminal frame closes at end without a following dispatch", ssExprCompletedEvaluations yesStats == 1
+             && ssExprIncompleteEvaluations yesStats == 0 && ssFuelConsumed yesStats == 19)
+         ,("equal values at distinct sibling occurrences are observations not occurrence IDs",
+             repeated == Pass && completed repeatedStats 2 1 2 0)
+         ,("completed sibling closes BEFORE opening the next same-pending frame",
+             ssExprPostCompletionReentries repeatedStats == 1 && ssExprInProgressReentries repeatedStats == 0
+             && ssExprMemoHits repeatedStats == 1
+             && ssFuelConsumed repeatedStats == 22 && ranges repeatedStats 1 18 0 2)
+         ,("nested expr frames close both child and parent with true Bools",
+             nested == Pass && completed nestedStats 2 2 2 0)
+         ,("nested completed inclusive costs are exactly child20 and parent41, relative peaks2 and6",
+             ranges nestedStats 20 41 2 6 && ssFuelConsumed nestedStats == 42)
+         ,("nested false completion is never counted as success",
+             nestedFalse == violation && completed nestedFalseStats 2 2 0 2 && ranges nestedFalseStats 20 41 2 6)
+         ,("equal completed values at different absolute depths retain local relative peaks",
+             mixed == Pass && completed mixedStats 3 2 3 0 && ranges mixedStats 1 41 0 6
+             && ssExprPostCompletionReentries mixedStats == 1 && ssExprMemoHits mixedStats == 1
+             && ssExprValuesWithCostVariation mixedStats == 1
+             && ssExprValuesWithDepthVariation mixedStats == 1
+             && ssExprRepeatedBooleanDifferences mixedStats == 0)
+         ,("in-progress equal value reentry retains unchanged depth8193 refusal",
+             cycleVerdict == Uncovered "schema evaluation depth bound exceeded"
+             && ssMaxEvalDepth cycleStats' == 8193
+             && ssTasksDispatched cycleStats' == ssFuelConsumed cycleStats' + 1)
+         ,("in-progress entries never produce a completed Bool observation",
+             ssExprObservedStarts cycleStats' == 4096 && ssExprObservedValues cycleStats' == 1
+             && ssExprInProgressReentries cycleStats' == 4095 && ssExprPostCompletionReentries cycleStats' == 0
+             && ssExprCompletedEvaluations cycleStats' == 0 && ssExprCompletedTrue cycleStats' == 0
+             && ssExprCompletedFalse cycleStats' == 0 && ssExprIncompleteEvaluations cycleStats' == 4096)
+         ,("4096 value saturation stops observation only and leaves all73749 evaluator tasks",
+             saturatedVerdict == violation && ssExprObservationSaturated saturatedStats
+             && completed saturatedStats 4096 4096 1 4095 && ssFuelConsumed saturatedStats == 73749)
+         ,("open outer frame may complete after value-table saturation",
+             outerVerdict == violation && ssExprObservationSaturated outerStats
+             && completed outerStats 4096 4096 1 4095 && ranges outerStats 20 81940 2 5)
+         ,("fuel exhaustion leaves unfinished expr incomplete at original two-million units",
+             fuelVerdict == Uncovered "schema evaluation step bound exceeded"
+             && ssFuelConsumed fuelStats == 2000000 && ssTasksDispatched fuelStats == 2000000
+             && ssExprObservedStarts fuelStats == 1 && ssExprCompletedEvaluations fuelStats == 0
+             && ssExprIncompleteEvaluations fuelStats == 1)
+         ,("nonexact annotated fragment creates no value observation", ssExprObservedStarts excludedStats == 0)
+         ,("unsupported unused schema is refused before any expr observation", preflightVerdict ==
+             Uncovered "schema: unsupported keyword futureKeyword" && ssExprObservedStarts preflightStats == 0
+             && ssTasksDispatched preflightStats == 0)
+         ,("raw duplicate is refused before any expr observation", duplicateVerdict ==
+             Uncovered "duplicate JSON keys require canonical-reader rejection" && ssExprObservedStarts duplicateStats == 0
+             && ssTasksDispatched duplicateStats == 0)
+         ,("all bounded observer controls retain quiet verdict parity", and
+             [parity single leaf yes, parity single (JNum "2") no, parity siblings repeatedDoc repeated,
+              parity nestedRoot nestedDoc nested, parity nestedRoot nestedFalseDoc nestedFalse,
+              parity nestedSiblings deepThenShallow mixed, parity cycleSchema leaf cycleVerdict,
+              parity siblings large saturatedVerdict, parity fuelSchema fuelDoc fuelVerdict])
+         ,("completed observations vary only by the one-task zero-depth memo hits",
+             all noVariation [yesStats, noStats, nestedStats, nestedFalseStats]
+             && all (\st -> ssExprRepeatedBooleanDifferences st == 0
+                  && ssExprValuesWithCostVariation st == 1
+                  && ssExprValuesWithDepthVariation st == 1) [repeatedStats, mixedStats])
+         ,("normal completed observers do not saturate or miss numeric boundaries", all
+             (\st -> not (ssExprObservationSaturated st) && ssExprObservationBoundaryMisses st == 0)
+             [yesStats, noStats, repeatedStats, nestedStats, nestedFalseStats, mixedStats, cycleStats', fuelStats])]
+pairObservationChecks _ = [("bound schema expr fragment available for completed observations", False)]
+
+-- Independent memo safety cases. Schema definitions stay shallow even for
+-- the 8192 Eval-depth boundary: long chains consist of flat local references.
+-- The padding DAG has O(log n) distinct definitions and exactly n original
+-- tasks. It tests the real two-million-unit boundary without a budget API.
+paddingDefinitions :: Int -> [(String, JVal)]
+paddingDefinitions wanted = [(name n, node n) | n <- closure [wanted] []]
+  where
+    name n = "memoPad" ++ show n
+    children n
+      | n == 1 = []
+      | n < 8 = [n - 1]
+      | otherwise = let a = (n - 6) `div` 2 in [a, n - 6 - a]
+    closure [] found = found
+    closure (n : rest) found
+      | n `elem` found = closure rest found
+      | otherwise = closure (children n ++ rest) (n : found)
+    node 1 = JObj [("const", JNum "0")]
+    node n
+      | n < 8 = ref (name (n - 1))
+      | otherwise = JObj [("allOf", JArr (map (ref . name) (children n)))]
+
+memoSafetyChecks :: JVal -> [(String, Bool)]
+memoSafetyChecks (JObj fields)
+  | Just (JObj definitions) <- lookup "$defs" fields
+  , Just fragment <- lookup "expr" definitions =
+      let names = ["appExpr", "litExpr", "conExpr", "opExpr", "caseExpr", "letExpr", "tickExpr"]
+          never = JObj [("const", JStr "not-a-memo-expression")]
+          constant value = JObj [("const", value)]
+          build replacements extra root = withDefs
+            ([(key, case lookup key replacements of
+                Just replacement -> replacement
+                Nothing | key `elem` names -> never
+                Nothing -> value) | (key, value) <- definitions] ++ extra) root
+          simple = build [("appExpr", constant (JNum "0"))]
+          pair = JArr [JNum "0", JNum "0"]
+          falseSchema = simple [] [("items", JObj [("not", fragment)])]
+          falseDoc = JArr [JNum "2", JNum "2"]
+          (falseLocal, falseStats) = validateSchemaWithStats falseSchema falseDoc
+          withLoop = simple [("memoLoop", ref "memoLoop")]
+            [("allOf", JArr [fragment, fragment, ref "memoLoop"])]
+          (trueLoop, trueLoopStats) = validateSchemaWithStats withLoop (JNum "0")
+          (falseLoop, falseLoopStats) = validateSchemaWithStats withLoop (JNum "2")
+          left = JObj [("x", JNum "0"), ("y", JNum "1")]
+          right = JObj [("y", JNum "1"), ("x", JNum "0")]
+          orderedSchema = build [("appExpr", JObj [("type", JStr "object")])] [] [("items", fragment)]
+          orderedDoc = JArr [left, right]
+          (ordered, orderedStats) = validateSchemaWithStats orderedSchema orderedDoc
+          constrained = case fragment of
+            JObj fs -> JObj (("type", JStr "string") : fs)
+            value -> value
+          siblingSchema = simple [] [("allOf", JArr [fragment, constrained])]
+          (sibling, siblingStats) = validateSchemaWithStats siblingSchema (JNum "0")
+          firstSchema = simple [] [("items", fragment)]
+          secondSchema = build [("appExpr", constant (JNum "1"))] [] [("items", fragment)]
+          (firstRun, _) = validateSchemaWithStats firstSchema pair
+          (newRun, newRunStats) = validateSchemaWithStats secondSchema pair
+          objectApp = JObj [("type", JStr "object"), ("required", JArr [JStr "body"]),
+            ("additionalProperties", JBool False), ("properties", JObj [("body", ref "expr")])]
+          objectBuild = build [("appExpr", objectApp), ("litExpr", constant (JNum "0"))]
+          objectValue = JObj [("body", JNum "0")]
+          depthName :: Int -> String
+          depthName n = "memoDepth" ++ show n
+          depthSchema :: Int -> JVal
+          depthSchema count = objectBuild
+            [(depthName n, ref (if n + 1 == count then "expr" else depthName (n + 1)))
+              | n <- [0 .. count - 1]]
+            [("properties", JObj [("first", fragment), ("second", fragment), ("third", ref (depthName 0))])]
+          depthDoc = JObj [("first", JNum "0"), ("second", objectValue), ("third", objectValue)]
+          -- The leaf first learns r=2. The object learns LOGICAL r=6 from
+          -- that hit at object+4, despite ACTUAL r=4. N flat definitions
+          -- put the third expr at N+2: 8186+6=8192, 8187+6=8193.
+          safeSchema = depthSchema 8184
+          unsafeSchema = depthSchema 8185
+          (safeDepth, safeStats) = validateSchemaWithStats safeSchema depthDoc
+          (unsafeDepth, unsafeStats) = validateSchemaWithStats unsafeSchema depthDoc
+          saturated = build [("appExpr", JObj [("type", JStr "array"), ("items", fragment)]),
+            ("litExpr", integer)] []
+            [("properties", JObj [("first", fragment), ("second", fragment)])]
+          saturationDoc = JObj [("first", JNum "0"),
+            ("second", JArr (map (JNum . show) [0 :: Int .. 4096]))]
+          (saturation, saturationStats) = validateSchemaWithStats saturated saturationDoc
+          conditional condition otherwiseFields = build
+            [("appExpr", JObj (("if", constant (JNum (if condition then "0" else "1"))) : otherwiseFields))]
+            [("memoLoop", ref "memoLoop")] [("items", fragment)]
+          branchEvalSchema = conditional True
+            [("then", constant (JNum "0")), ("else", ref "memoLoop")]
+          branchPushSchema = conditional False [("then", ref "memoLoop")]
+          branchFalseSchema = build [("appExpr", JObj [("if", constant (JNum "0")),
+              ("then", constant (JNum "1")), ("else", ref "memoLoop")])]
+            [("memoLoop", ref "memoLoop")] [("items", JObj [("not", fragment)])]
+          (branchEval, branchEvalStats) = validateSchemaWithStats branchEvalSchema pair
+          (branchPush, branchPushStats) = validateSchemaWithStats branchPushSchema pair
+          (branchFalse, branchFalseStats) = validateSchemaWithStats branchFalseSchema pair
+          -- root Eval/Push + warm expr18 precede a ref-to-pad(n), cost n+1.
+          -- n=1999979 leaves zero before the hit; n=1999978 leaves one.
+          -- In the latter case two CollectEvery tasks still remain.
+          padded n = simple (paddingDefinitions n)
+            [("allOf", JArr [fragment, ref ("memoPad" ++ show n), fragment])]
+          noFuelSchema = padded 1999979
+          oneFuelSchema = padded 1999978
+          (noFuel, noFuelStats) = validateSchemaWithStats noFuelSchema (JNum "0")
+          (oneFuel, oneFuelStats) = validateSchemaWithStats oneFuelSchema (JNum "0")
+          finalRoot = withDefs (paddingDefinitions 1999999) [("$ref", JStr "#/$defs/memoPad1999999")]
+          (lastResult, lastStats) = validateSchemaWithStats finalRoot (JNum "0")
+          padCost n =
+            let padSchema = withDefs (paddingDefinitions n)
+                  [("$ref", JStr ("#/$defs/memoPad" ++ show n))]
+                (verdict, st) = validateSchemaWithStats padSchema (JNum "0")
+            in verdict == Pass && validateSchema padSchema (JNum "0") == verdict
+                && ssFuelConsumed st == n + 1 && ssExprMemoHits st == 0
+          quietPairs =
+            [(falseSchema, falseDoc, falseLocal),
+             (withLoop, JNum "0", trueLoop), (withLoop, JNum "2", falseLoop),
+             (orderedSchema, orderedDoc, ordered), (siblingSchema, JNum "0", sibling),
+             (firstSchema, pair, firstRun), (secondSchema, pair, newRun),
+             (saturated, saturationDoc, saturation),
+             (branchEvalSchema, pair, branchEval), (branchPushSchema, pair, branchPush),
+             (branchFalseSchema, pair, branchFalse),
+             (noFuelSchema, JNum "0", noFuel), (oneFuelSchema, JNum "0", oneFuel),
+             (finalRoot, JNum "0", lastResult)]
+          depthFailure = Uncovered "schema evaluation depth bound exceeded"
+          fuelFailure = Uncovered "schema evaluation step bound exceeded"
+      in [("memo cached false remains local under not", falseLocal == Pass
+             && ssExprMemoHits falseStats == 1 && ssExprCompletedFalse falseStats == 2)
+         ,("memo cached true never hides a reachable sibling cycle", trueLoop == depthFailure
+             && ssExprMemoHits trueLoopStats == 1 && ssMaxEvalDepth trueLoopStats == 8193)
+         ,("memo cached false never hides a reachable sibling cycle", falseLoop == depthFailure
+             && ssExprMemoHits falseLoopStats == 1 && ssMaxEvalDepth falseLoopStats == 8193)
+         ,("memo keys preserve structural object field order", ordered == Pass
+             && ssExprMemoHits orderedStats == 0 && ssExprCompletedValues orderedStats == 2)
+         ,("memo never drops sibling constraints from eligibility", sibling == violation
+             && ssExprMemoHits siblingStats == 0)
+         ,("memo definitions and completed values never cross runs", firstRun == Pass && newRun == violation
+             && ssExprMemoHits newRunStats == 1 && ssExprCompletedFalse newRunStats == 2)
+         ,("memo composed logical depth at8192 permits the warmed hit", safeDepth == Pass
+             && ssExprMemoHits safeStats == 2 && ssExprMemoDepthFallbacks safeStats == 0
+             && ssMaxEvalDepth safeStats == 8186 && validateSchema safeSchema depthDoc == Pass)
+         ,("memo composed logical depth8193 falls back to original evaluation", unsafeDepth == depthFailure
+             && ssExprMemoHits unsafeStats == 1 && ssExprMemoDepthFallbacks unsafeStats >= 2
+             && ssMaxEvalDepth unsafeStats == 8193 && validateSchema unsafeSchema depthDoc == depthFailure)
+         ,("memo saturation preserves open ancestors and full validation", saturation == Pass
+             && ssExprMemoHits saturationStats >= 1 && ssExprObservationSaturated saturationStats
+             && ssExprObservationBoundaryMisses saturationStats == 0 && ssExprIncompleteEvaluations saturationStats == 0)
+         ,("memo tracks Branch-created Eval before completing the proof", branchEval == Pass
+             && ssExprMemoHits branchEvalStats == 1 && ssExprCompletedTrue branchEvalStats == 2
+             && ssExprObservationBoundaryMisses branchEvalStats == 0)
+         ,("memo tracks Branch-created Push before completing the proof", branchPush == Pass
+             && ssExprMemoHits branchPushStats == 1 && ssExprCompletedTrue branchPushStats == 2
+             && ssExprObservationBoundaryMisses branchPushStats == 0)
+         ,("memo Branch-created false result remains local under not", branchFalse == Pass
+             && ssExprMemoHits branchFalseStats == 1 && ssExprCompletedFalse branchFalseStats == 2
+             && ssExprObservationBoundaryMisses branchFalseStats == 0)
+         ,("memo padding DAG preserves independent exact task arithmetic",
+             all padCost [1, 2, 7, 8, 9, 17, 64, 1000])
+         ,("memo fuel0 refuses before lookup even with a completed value", noFuel == fuelFailure
+             && ssExprMemoHits noFuelStats == 0 && ssFuelConsumed noFuelStats == 2000000
+             && ssTasksDispatched noFuelStats == 2000000)
+         ,("memo last-unit hit cannot bypass remaining Collect tasks", oneFuel == fuelFailure
+             && ssExprMemoHits oneFuelStats == 1 && ssFuelConsumed oneFuelStats == 2000000
+             && ssTasksDispatched oneFuelStats == 2000000)
+         ,("memo retains completed empty-worklist success at fuel0", lastResult == Pass
+             && ssFuelConsumed lastStats == 2000000 && ssTasksDispatched lastStats == 2000000)
+         ,("memo remaining new controls retain quiet/stats verdict parity",
+             all (\(s, doc, verdict) -> validateSchema s doc == verdict) quietPairs)]
+memoSafetyChecks _ = [("bound schema expr fragment available for memo safety", False)]
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -290,7 +595,7 @@ main = do
                 && ssTasksDispatched cycleStats == ssFuelConsumed cycleStats + 1 && not (ssFuelExhausted cycleStats))
             ]
           actual = concatMap (actualChecks schema) [("original CmpInt8 O0", intDoc), ("original CmpWord8 O0", wordDoc)]
-          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ bodyScheduleChecks schema ++ actual
+          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ bodyScheduleChecks schema ++ pairObservationChecks schema ++ memoSafetyChecks schema ++ actual
       mapM_ report checks
       unless (all snd checks) exitFailure
       putStrLn ("SchemaWorkCheck: " ++ show (length checks) ++ " checks passed")

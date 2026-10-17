@@ -75,12 +75,122 @@ data SchemaStats = SchemaStats
   , ssTickBodyTagMismatchSchedules :: !Int
   , ssTickBodyTagMissingSchedules :: !Int
   , ssTickBodyTagIllTypedSchedules :: !Int
+  -- Bounded exact-JVal-value observations for the pinned seven-ref expr
+  -- fragment. These are NOT raw-occurrence identities or reusable proofs.
+  -- Cost/depth ranges describe completed inclusive evaluations; overlapping
+  -- frames are never added into a saved-work/time total.
+  , ssExprObservedStarts :: !Int
+  , ssExprObservedValues :: !Int
+  , ssExprInProgressReentries :: !Int
+  , ssExprPostCompletionReentries :: !Int
+  , ssExprCompletedEvaluations :: !Int
+  , ssExprCompletedValues :: !Int
+  , ssExprCompletedTrue :: !Int
+  , ssExprCompletedFalse :: !Int
+  , ssExprIncompleteEvaluations :: !Int
+  , ssExprCompletedTaskMin :: !Int
+  , ssExprCompletedTaskMax :: !Int
+  , ssExprCompletedRelativeDepthMin :: !Int
+  , ssExprCompletedRelativeDepthMax :: !Int
+  , ssExprValuesWithCostVariation :: !Int
+  , ssExprValuesWithDepthVariation :: !Int
+  , ssExprRepeatedBooleanDifferences :: !Int
+  , ssExprObservationSaturated :: !Bool
+  , ssExprObservationBoundaryMisses :: !Int
+  -- Actual one-Eval reuse and completed-entry depth-guard fallbacks.
+  , ssExprMemoHits :: !Int
+  , ssExprMemoDepthFallbacks :: !Int
   } deriving (Eq, Show)
 
-data Counters = Quiet | Count !SchemaStats
+-- The private trace has no Show instance and never leaves this module. One
+-- immutable definition environment applies to the entire run. Equality here
+-- is EXACT JVal structural equality (including object field/number-token
+-- spelling), not occurrence identity, schema-independent equivalence, or
+-- permission to reuse a Boolean at another depth/resource position.
+data PairProof = PairProof !Bool !Int !Int !Int !Int
+data PairEntry = PairEntry JVal !Int !(Maybe PairProof)
+data PairFrame = PairFrame
+  { pfEntry :: !Int, pfRestPending :: !Int, pfStartDispatch :: !Int
+  , pfEntryDepth :: !Int, pfPeakDepth :: !Int }
+data PairObserver = PairObserver
+  { poEntries :: [(Int, PairEntry)], poEntryCount :: !Int
+  , poFrames :: [PairFrame], poFrameCount :: !Int, poStopped :: !Bool }
+
+-- The production memo is separate from the Count-only physical observer.
+-- Its peak is LOGICAL: it includes depths represented by completed hits.
+-- Nothing is shared between validation calls; the definition environment is
+-- fixed by prepare for the entire call. No incomplete result is reusable.
+data MemoResult = MemoResult !Bool !Int
+data MemoEntry = MemoEntry JVal !Int !(Maybe MemoResult)
+-- Entry key, rest-pending boundary, entry depth, LOGICAL absolute peak.
+data MemoFrame = MemoFrame !Int !Int !Int !Int
+-- Value table/count, open frames/count, stop-reuse flag, actual pending tasks.
+data MemoState = MemoState [(Int, MemoEntry)] !Int [MemoFrame] !Int !Bool !Int
+
+emptyMemo :: MemoState
+emptyMemo = MemoState [] 0 [] 0 False 1
+
+data Counters = Quiet | Count !SchemaStats !PairObserver
 
 emptyStats :: SchemaStats
-emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+emptyStats = SchemaStats
+  { ssPhase = SchemaPreparation
+  , ssFuelConsumed = 0
+  , ssFuelExhausted = False
+  , ssTasksDispatched = 0
+  , ssTasksScheduled = 0
+  , ssEvalTasks = 0
+  , ssPushTasks = 0
+  , ssCollectEveryTasks = 0
+  , ssCollectOneTasks = 0
+  , ssNegateTasks = 0
+  , ssBranchTasks = 0
+  , ssRefEvalsScheduled = 0
+  , ssAllOfGroups = 0
+  , ssAllOfBranchesScheduled = 0
+  , ssOneOfGroups = 0
+  , ssOneOfBranchesScheduled = 0
+  , ssFalseBasicEvents = 0
+  , ssFalseBasicTasksScheduled = 0
+  , ssFalseBasicRefEvalsScheduled = 0
+  , ssMaxEvalDepth = 0
+  , ssConstOnlyEvalEvents = 0
+  , ssConstOnlyTrueEvents = 0
+  , ssConstOnlyFalseEvents = 0
+  , ssConstOnlyWrapperTasksScheduled = 0
+  , ssConstOnlyFusedEvents = 0
+  , ssLetBodyTagMatchSchedules = 0
+  , ssLetBodyTagMismatchSchedules = 0
+  , ssLetBodyTagMissingSchedules = 0
+  , ssLetBodyTagIllTypedSchedules = 0
+  , ssTickBodyTagMatchSchedules = 0
+  , ssTickBodyTagMismatchSchedules = 0
+  , ssTickBodyTagMissingSchedules = 0
+  , ssTickBodyTagIllTypedSchedules = 0
+  , ssExprObservedStarts = 0
+  , ssExprObservedValues = 0
+  , ssExprInProgressReentries = 0
+  , ssExprPostCompletionReentries = 0
+  , ssExprCompletedEvaluations = 0
+  , ssExprCompletedValues = 0
+  , ssExprCompletedTrue = 0
+  , ssExprCompletedFalse = 0
+  , ssExprIncompleteEvaluations = 0
+  , ssExprCompletedTaskMin = 0
+  , ssExprCompletedTaskMax = 0
+  , ssExprCompletedRelativeDepthMin = 0
+  , ssExprCompletedRelativeDepthMax = 0
+  , ssExprValuesWithCostVariation = 0
+  , ssExprValuesWithDepthVariation = 0
+  , ssExprRepeatedBooleanDifferences = 0
+  , ssExprObservationSaturated = False
+  , ssExprObservationBoundaryMisses = 0
+  , ssExprMemoHits = 0
+  , ssExprMemoDepthFallbacks = 0
+  }
+
+emptyObserver :: PairObserver
+emptyObserver = PairObserver [] 0 [] 0 False
 
 -- | Ordinary production entry: no counters are updated or emitted. Both entry
 -- points use the SAME evaluator, scheduling order and unchanged resource caps.
@@ -91,8 +201,8 @@ validateSchema schema doc = fst (validateWith Quiet schema doc)
 -- obligation; no fuel, node, depth, schema or unsupported-feature limit changes.
 validateSchemaWithStats :: JVal -> JVal -> (Verdict, SchemaStats)
 validateSchemaWithStats schema doc =
-  case validateWith (Count emptyStats) schema doc of
-    (verdict, Count stats) -> (verdict, stats)
+  case validateWith (Count emptyStats emptyObserver) schema doc of
+    (verdict, Count stats _) -> (verdict, stats)
     (verdict, Quiet) -> (verdict, emptyStats) -- Quiet cannot arise from Count.
 
 validateWith :: Counters -> JVal -> JVal -> (Verdict, Counters)
@@ -104,7 +214,7 @@ validateWith counters schema doc = case prepare schema of
       Left reason -> (Uncovered reason, checked)
       Right () ->
         let started = seed (phase SchemaEvaluation checked)
-            (result, observed) = run defs 2000000 [Eval 0 schema doc] [] started
+            (result, observed) = run defs 2000000 [Eval 0 schema doc] [] emptyMemo started
             verdict = case result of
               Left reason -> Uncovered reason
               Right True -> Pass
@@ -113,17 +223,19 @@ validateWith counters schema doc = case prepare schema of
 
 phase :: SchemaPhase -> Counters -> Counters
 phase _ Quiet = Quiet
-phase value (Count stats) = Count (stats { ssPhase = value })
+phase value (Count stats observer) = Count (stats { ssPhase = value }) observer
 
 seed :: Counters -> Counters
 seed Quiet = Quiet
-seed (Count stats) = Count (stats { ssTasksScheduled = 1 })
+seed (Count stats observer) = Count (stats { ssTasksScheduled = 1 }) observer
 
 -- Strict records keep enabled counters constant-space. Quiet does not inspect
 -- task/group counts; diagnostics never walk the accumulated pending worklist.
 countTask :: Task -> Counters -> Counters
 countTask _ Quiet = Quiet
-countTask task (Count stats) = Count (category (stats { ssTasksDispatched = ssTasksDispatched stats + 1 }))
+countTask task (Count original observer) =
+  let (stats, traced) = observeTask task original observer
+  in Count (category (stats { ssTasksDispatched = ssTasksDispatched stats + 1 })) traced
   where
     category value = case task of
       Eval depth schema doc -> countBodySchedule depth schema doc
@@ -194,9 +306,227 @@ tickBodySchema = JObj
   ,("properties", JObj [("e", JObj [("const", JStr "tick")])
     ,("tick", schemaRef "tickKind"), ("body", schemaRef "expr")])]
 
+-- Exact signature only; definitions remain the same immutable environment
+-- throughout run. No annotations/sibling schemas are inferred equivalent.
+exprPairSchema :: JVal
+exprPairSchema = JObj [("oneOf", JArr (map schemaRef
+  ["appExpr", "litExpr", "conExpr", "opExpr", "caseExpr", "letExpr", "tickExpr"]))]
+
+-- Both retained value entries and open frames have an independent 4096 cap.
+-- Saturation stops opening observations; existing frames may still finish.
+-- It never refuses, removes work, supplies a Boolean, or alters evaluator fuel.
+observeTask :: Task -> SchemaStats -> PairObserver -> (SchemaStats, PairObserver)
+observeTask (Eval depth schema doc) stats original =
+  let observer = original { poFrames = raisePeak depth (poFrames original) }
+  in if poStopped observer || depth > 8192 || schema /= exprPairSchema
+     then (stats, observer)
+     else if poFrameCount observer >= 4096
+       then saturated stats observer
+       else case findValue doc (poEntries observer) of
+         Just (key, entry) -> open key entry False stats observer
+         Nothing | poEntryCount observer >= 4096 -> saturated stats observer
+         Nothing -> open (poEntryCount observer) (PairEntry doc 0 Nothing) True stats observer
+  where
+    open key (PairEntry value active proof) fresh current observer =
+      let frame = PairFrame key (ssTasksScheduled current - ssTasksDispatched current - 1)
+                    (ssTasksDispatched current) depth depth
+          entry = PairEntry value (active + 1) proof
+          entries = if fresh then (key, entry) : poEntries observer
+                    else replaceEntry key entry (poEntries observer)
+          completedBefore = case proof of Just _ -> True; Nothing -> False
+      in (current
+           { ssExprObservedStarts = ssExprObservedStarts current + 1
+           , ssExprObservedValues = ssExprObservedValues current + if fresh then 1 else 0
+           , ssExprInProgressReentries = ssExprInProgressReentries current + if active > 0 then 1 else 0
+           , ssExprPostCompletionReentries = ssExprPostCompletionReentries current
+               + if active == 0 && completedBefore then 1 else 0
+           }, observer
+           { poEntries = entries, poEntryCount = poEntryCount observer + if fresh then 1 else 0
+           , poFrames = frame : poFrames observer, poFrameCount = poFrameCount observer + 1 })
+    saturated current observer =
+      (current { ssExprObservationSaturated = True }, observer { poStopped = True })
+observeTask _ stats observer = (stats, observer)
+
+raisePeak :: Int -> [PairFrame] -> [PairFrame]
+raisePeak _ [] = []
+raisePeak depth (frame : rest) = frame { pfPeakDepth = max depth (pfPeakDepth frame) } : rest
+
+findValue :: JVal -> [(Int, PairEntry)] -> Maybe (Int, PairEntry)
+findValue _ [] = Nothing
+findValue value ((key, entry@(PairEntry other _ _)) : rest)
+  | value == other = Just (key, entry)
+  | otherwise = findValue value rest
+
+replaceEntry :: Int -> PairEntry -> [(Int, PairEntry)] -> [(Int, PairEntry)]
+replaceEntry _ _ [] = []
+replaceEntry key entry ((other, old) : rest)
+  | key == other = (key, entry) : rest
+  | otherwise = let changed = replaceEntry key entry rest
+                in changed `seq` ((other, old) : changed)
+
+-- Called before dispatch (including fuel exhaustion) and at the end. The
+-- original numeric counters give pending work WITHOUT walking its list. An
+-- Eval's complete expansion contributes exactly one Boolean; when pending
+-- reaches its saved rest boundary, the stack top is that completed result.
+-- No marker is inserted into Task, and in-progress entries never supply a
+-- successful result. Error exits mark any unclosed observations incomplete.
+settlePairs :: [Bool] -> Counters -> Counters
+settlePairs _ Quiet = Quiet
+settlePairs results (Count stats observer) = close stats observer
+  where
+    pending = ssTasksScheduled stats - ssTasksDispatched stats
+    close current state = case poFrames state of
+      frame : rest
+        | pending == pfRestPending frame -> case (results, lookup (pfEntry frame) (poEntries state)) of
+            (value : _, Just entry) ->
+              let cost = ssTasksDispatched current - pfStartDispatch frame
+                  relative = pfPeakDepth frame - pfEntryDepth frame
+                  (counted, completed) = completePair value cost relative current entry
+                  changed = state
+                    { poEntries = replaceEntry (pfEntry frame) completed (poEntries state)
+                    , poFrames = raisePeak (pfPeakDepth frame) rest
+                    , poFrameCount = poFrameCount state - 1 }
+              in counted `seq` close counted changed
+            _ -> lostBoundary current state
+        | pending < pfRestPending frame -> lostBoundary current state
+      _ -> Count current state
+    -- A diagnostic invariant failure cannot change the validator's outcome.
+    -- Drop only the private trace and report incomplete/unknown observation.
+    lostBoundary current state = Count (current
+      { ssExprObservationBoundaryMisses = ssExprObservationBoundaryMisses current + 1
+      , ssExprIncompleteEvaluations = ssExprIncompleteEvaluations current + poFrameCount state
+      }) (emptyObserver { poStopped = True })
+
+completePair :: Bool -> Int -> Int -> SchemaStats -> PairEntry -> (SchemaStats, PairEntry)
+completePair value cost relative stats (PairEntry doc active previous) =
+  let first = case previous of Nothing -> True; Just _ -> False
+      (proof, costVar, depthVar, boolDiff) = case previous of
+        Nothing -> (PairProof value cost cost relative relative, False, False, False)
+        Just (PairProof before low high shallow deep) ->
+          let low' = min low cost; high' = max high cost
+              shallow' = min shallow relative; deep' = max deep relative
+          in (PairProof before low' high' shallow' deep', low == high && low' /= high',
+              shallow == deep && shallow' /= deep', before /= value)
+      firstCompletion = ssExprCompletedEvaluations stats == 0
+      counted = stats
+        { ssExprCompletedEvaluations = ssExprCompletedEvaluations stats + 1
+        , ssExprCompletedValues = ssExprCompletedValues stats + if first then 1 else 0
+        , ssExprCompletedTrue = ssExprCompletedTrue stats + if value then 1 else 0
+        , ssExprCompletedFalse = ssExprCompletedFalse stats + if value then 0 else 1
+        , ssExprCompletedTaskMin = if firstCompletion then cost else min cost (ssExprCompletedTaskMin stats)
+        , ssExprCompletedTaskMax = max cost (ssExprCompletedTaskMax stats)
+        , ssExprCompletedRelativeDepthMin = if firstCompletion then relative
+            else min relative (ssExprCompletedRelativeDepthMin stats)
+        , ssExprCompletedRelativeDepthMax = max relative (ssExprCompletedRelativeDepthMax stats)
+        , ssExprValuesWithCostVariation = ssExprValuesWithCostVariation stats + if costVar then 1 else 0
+        , ssExprValuesWithDepthVariation = ssExprValuesWithDepthVariation stats + if depthVar then 1 else 0
+        , ssExprRepeatedBooleanDifferences = ssExprRepeatedBooleanDifferences stats + if boolDiff then 1 else 0 }
+  in (counted, PairEntry doc (active - 1) (Just proof))
+
+-- Memo lookup is independent of the optional physical-work observer. The
+-- counter sees a hit as its actual one Eval unit, never the skipped expansion.
+countMemoChoice :: Maybe Bool -> Bool -> Counters -> Counters
+countMemoChoice _ _ Quiet = Quiet
+countMemoChoice cached fallback (Count stats observer) = Count (stats
+  { ssExprMemoHits = ssExprMemoHits stats + (case cached of Just _ -> 1; Nothing -> 0)
+  , ssExprMemoDepthFallbacks = ssExprMemoDepthFallbacks stats + if fallback then 1 else 0
+  }) observer
+
+-- Positive fuel is checked by run before this query. Depth is checked here
+-- before eligibility and again by the ordinary Eval arm. A completed value
+-- is queried BEFORE marking this invocation active. In-progress entries do
+-- not yield a Boolean even if they retain an older completed observation.
+memoBefore :: Task -> MemoState -> (Maybe Bool, Bool, MemoState)
+memoBefore (Eval depth schema doc) original =
+  let raised@(MemoState entries count frames frameCount stopped pending) = memoRaisePeak depth original
+      miss existing fallback
+        | (count >= 4096 && noExisting existing) || frameCount >= 4096 =
+            -- Stop reuse, not ancestor tracking. Existing frames still see
+            -- every actual Eval and carry logical peaks from previous hits.
+            (Nothing, fallback, MemoState entries count frames frameCount True pending)
+        | otherwise =
+            let (key, activeEntry, fresh) = case existing of
+                  Nothing -> (count, MemoEntry doc 1 Nothing, True)
+                  Just (key', MemoEntry value active completed) ->
+                    (key', MemoEntry value (active + 1) completed, False)
+                changed = if fresh then (key, activeEntry) : entries
+                          else replaceMemoEntry key activeEntry entries
+                frame = MemoFrame key (pending - 1) depth depth
+            in (Nothing, fallback, MemoState changed (count + if fresh then 1 else 0)
+                  (frame : frames) (frameCount + 1) stopped pending)
+  in if stopped || depth > 8192 || schema /= exprPairSchema then (Nothing, False, raised)
+     else case findMemoValue doc entries of
+       Just entry@(_, MemoEntry _ 0 (Just (MemoResult value relative)))
+         | depth + relative <= 8192 ->
+             -- Represented depths MUST reach the active ancestor, even when
+             -- no actual child Eval is dispatched. Peaks compose transitively.
+             (Just value, False, memoRaisePeak (depth + relative) raised)
+         | otherwise -> miss (Just entry) True
+       existing -> miss existing False
+  where
+    noExisting Nothing = True
+    noExisting (Just _) = False
+memoBefore _ memo = (Nothing, False, memo)
+
+memoRaisePeak :: Int -> MemoState -> MemoState
+memoRaisePeak depth (MemoState entries count frames frameCount stopped pending) =
+  let raised = case frames of
+        MemoFrame key boundary start peak : rest -> MemoFrame key boundary start (max peak depth) : rest
+        [] -> []
+  in MemoState entries count raised frameCount stopped pending
+
+findMemoValue :: JVal -> [(Int, MemoEntry)] -> Maybe (Int, MemoEntry)
+findMemoValue _ [] = Nothing
+findMemoValue doc ((key, entry@(MemoEntry value _ _)) : rest)
+  | doc == value = Just (key, entry)
+  | otherwise = findMemoValue doc rest
+
+replaceMemoEntry :: Int -> MemoEntry -> [(Int, MemoEntry)] -> [(Int, MemoEntry)]
+replaceMemoEntry _ _ [] = []
+replaceMemoEntry key entry ((other, value) : rest)
+  | key == other = (key, entry) : rest
+  | otherwise = let changed = replaceMemoEntry key entry rest
+                in changed `seq` ((other, value) : changed)
+
+-- The physical pending integer accounts for ALL newly constructed Task
+-- prefixes, including conditional Branch continuations. Equality with the
+-- saved rest boundary closes one WHOLE Eval result, never its first Push.
+-- No Task is added to mark entry or completion. A local False is as reusable
+-- as True, but an error/fuel/depth exit never closes its unfinished frames.
+settleMemo :: [Bool] -> MemoState -> MemoState
+settleMemo results original@(MemoState entries count frames frameCount stopped pending) =
+  case frames of
+    MemoFrame key boundary start peak : rest
+      | boundary == pending -> case (results, lookup key entries) of
+          (value : _, Just (MemoEntry doc active previous)) ->
+            let relative = peak - start
+                recorded = case previous of
+                  Just (MemoResult _ oldPeak) -> MemoResult value (max oldPeak relative)
+                    -- Same value/environment cannot acquire another Boolean.
+                    -- The comparison below disables further reuse if it does.
+                  Nothing -> MemoResult value relative
+                disagreement = case previous of
+                  Just (MemoResult before _) -> before /= value
+                  Nothing -> False
+                changed = replaceMemoEntry key (MemoEntry doc (active - 1) (Just recorded)) entries
+                parent = memoRaisePeak peak (MemoState changed count rest (frameCount - 1)
+                           (stopped || disagreement) pending)
+            in recorded `seq` settleMemo results parent
+          _ -> unknownBoundary
+      | pending < boundary -> unknownBoundary
+    _ -> original
+  where
+    -- An unknown diagnostic/continuation boundary cannot license reuse.
+    -- Fall back to the same evaluator with no memo for the rest of this call.
+    unknownBoundary = MemoState [] 0 [] 0 True pending
+
+memoAdvance :: Int -> MemoState -> MemoState
+memoAdvance added (MemoState entries count frames frameCount stopped pending) =
+  MemoState entries count frames frameCount stopped (pending - 1 + added)
+
 countExpansion :: Bool -> [(String, JVal)] -> [[Task]] -> [[Task]] -> Counters -> Counters
 countExpansion _ _ _ _ Quiet = Quiet
-countExpansion basic fields refs groups (Count stats) = Count (stats
+countExpansion basic fields refs groups (Count stats observer) = Count (stats
   { ssTasksScheduled = ssTasksScheduled stats + scheduled
   , ssRefEvalsScheduled = ssRefEvalsScheduled stats + refCount
   , ssAllOfGroups = ssAllOfGroups stats + length allBranches
@@ -210,7 +540,7 @@ countExpansion basic fields refs groups (Count stats) = Count (stats
   , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + if basic then constOnly else 0
   , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats + if basic then 0 else constOnly
   , ssConstOnlyWrapperTasksScheduled = ssConstOnlyWrapperTasksScheduled stats + 2 * constOnly
-  })
+  }) observer
   where
     -- Narrow observation whitelist: all other supported fields, including
     -- $ref/type/properties/items/not/if/allOf/oneOf, are NOT terminal const.
@@ -224,7 +554,7 @@ countExpansion basic fields refs groups (Count stats) = Count (stats
 
 countBranch :: Counters -> Counters
 countBranch Quiet = Quiet
-countBranch (Count stats) = Count (stats { ssTasksScheduled = ssTasksScheduled stats + 1 })
+countBranch (Count stats observer) = Count (stats { ssTasksScheduled = ssTasksScheduled stats + 1 }) observer
 
 -- A reference-only schema contributes no boolean constraint of its own.
 -- Dispatch its target directly instead of wrapping it in True && target.
@@ -240,10 +570,10 @@ tailReference defs fields
 
 countTailReference :: Counters -> Counters
 countTailReference Quiet = Quiet
-countTailReference (Count stats) = Count (stats
+countTailReference (Count stats observer) = Count (stats
   { ssTasksScheduled = ssTasksScheduled stats + 1
   , ssRefEvalsScheduled = ssRefEvalsScheduled stats + 1
-  })
+  }) observer
 
 
 -- Exact measured terminal whitelist. Preparation has checked ALL schemas
@@ -256,22 +586,23 @@ terminalConst fields = case lookup "const" fields of
 
 countConstFusion :: Bool -> Counters -> Counters
 countConstFusion _ Quiet = Quiet
-countConstFusion basic (Count stats) = Count (stats
+countConstFusion basic (Count stats observer) = Count (stats
   { ssConstOnlyEvalEvents = ssConstOnlyEvalEvents stats + 1
   , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + if basic then 1 else 0
   , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats + if basic then 0 else 1
   , ssFalseBasicEvents = ssFalseBasicEvents stats + if basic then 0 else 1
   , ssConstOnlyFusedEvents = ssConstOnlyFusedEvents stats + 1
-  })
+  }) observer
 
 finish :: Int -> Either String Bool -> Counters -> (Either String Bool, Counters)
 finish _ result Quiet = (result, Quiet)
-finish fuel result (Count stats) = (result, Count (stats
+finish fuel result (Count stats observer) = (result, Count (stats
   { ssFuelConsumed = 2000000 - fuel
   , ssFuelExhausted = case result of
       Left "schema evaluation step bound exceeded" -> True
       _ -> False
-  }))
+  , ssExprIncompleteEvaluations = ssExprIncompleteEvaluations stats + poFrameCount observer
+  }) emptyObserver)
 
 -- Both walks have explicit worklists. Bounds cover nodes, nesting, individual
 -- strings/numbers and evaluation steps, including all applicator branches.
@@ -349,39 +680,48 @@ keyword defs (key, value)
       if null branches then Left "empty applicator" else pure branches
   | otherwise = Left ("unsupported keyword " ++ key)
 
-run :: [(String, JVal)] -> Int -> [Task] -> [Bool] -> Counters -> (Either String Bool, Counters)
-run _ fuel [] [result] counters = finish fuel (Right result) counters
-run _ fuel [] _ counters = finish fuel (Left "invalid evaluation stack") counters
-run defs fuel (task : rest) results counters
-  | fuel <= 0 = finish fuel (Left "schema evaluation step bound exceeded") counters
+run :: [(String, JVal)] -> Int -> [Task] -> [Bool] -> MemoState -> Counters -> (Either String Bool, Counters)
+run _ fuel [] [result] memo counters =
+  settleMemo [result] memo `seq` finish fuel (Right result) (settlePairs [result] counters)
+run _ fuel [] _ memo counters =
+  settleMemo [] memo `seq` finish fuel (Left "invalid evaluation stack") (settlePairs [] counters)
+run defs fuel (task : rest) results memo counters
+  | fuel <= 0 = settleMemo results memo `seq`
+      finish fuel (Left "schema evaluation step bound exceeded") (settlePairs results counters)
   | otherwise =
-      let observed = countTask task counters
-      in observed `seq` case task of
-        Push value -> next rest (value : results) observed
+      -- Query the production memo BEFORE the Count-only observer opens its
+      -- current Eval frame. Neither observation can self-disable a memo hit.
+      let observed = countTask task (countMemoChoice cached depthFallback (settlePairs results counters))
+      in prepared `seq` observed `seq` case task of
+        Push value -> next 0 rest (value : results) observed
         Negate -> case results of
-          value : more -> next rest (not value : more) observed
+          value : more -> next 0 rest (not value : more) observed
           _ -> finish fuel (Left "invalid negation stack") observed
         Collect count mode ->
           let (values, more) = splitAt count results
               value = case mode of Every -> and values; ExactlyOne -> length (filter id values) == 1
-          in if length values == count then next rest (value : more) observed
+          in if length values == count then next 0 rest (value : more) observed
              else finish fuel (Left "invalid applicator stack") observed
         Branch depth yes no doc -> case results of
           condition : more -> case if condition then yes else no of
-            Just schema -> next (Eval (depth + 1) schema doc : rest) more (countBranch observed)
-            Nothing -> next (Push True : rest) more (countBranch observed)
+            Just schema -> next 1 (Eval (depth + 1) schema doc : rest) more (countBranch observed)
+            Nothing -> next 1 (Push True : rest) more (countBranch observed)
           _ -> finish fuel (Left "invalid conditional stack") observed
         Eval depth (JObj fields) doc
           | depth > 8192 -> finish fuel (Left "schema evaluation depth bound exceeded") observed
           | otherwise -> case assertions fields doc of
               Left reason -> finish fuel (Left reason) observed
               Right basic
+                -- A hit is one actual Eval unit with one LOCAL Boolean and
+                -- no child tasks. Its represented logical depth was checked
+                -- before eligibility; false is never a global Fail shortcut.
+                | Just value <- cached -> next 0 rest (value : results) observed
                 -- One ordinary Eval unit writes the same boolean result as
                 -- Push basic; Collect 1 Every, without constructing either.
                 -- No target or child can occur under this exact whitelist.
-                | terminalConst fields -> next rest (basic : results) (countConstFusion basic observed)
+                | terminalConst fields -> next 0 rest (basic : results) (countConstFusion basic observed)
                 | basic, Just target <- tailReference defs fields ->
-                    next (Eval (depth + 1) target doc : rest) results (countTailReference observed)
+                    next 1 (Eval (depth + 1) target doc : rest) results (countTailReference observed)
                 | otherwise ->
                     let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
                         ref = case lookup "$ref" fields of
@@ -390,10 +730,15 @@ run defs fuel (task : rest) results counters
                         groups = ref ++ children ++ applicators depth fields doc
                         tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
                         expanded = countExpansion basic fields ref groups observed
-                    in next (tasks ++ rest) results expanded
+                    in next (2 + sum (map length groups)) (tasks ++ rest) results expanded
         Eval _ _ _ -> finish fuel (Left "unsupported non-object schema") observed
   where
-    next tasks values observed = observed `seq` run defs (fuel - 1) tasks values observed
+    (cached, depthFallback, prepared) = memoBefore task (settleMemo results memo)
+    -- Count ONLY newly built prefixes, including Branch-selected tasks. The
+    -- inherited rest list is never scanned. Fuel still decrements once for
+    -- each actual dispatched task, including every completed memo hit.
+    next added tasks values observed = observed `seq`
+      run defs (fuel - 1) tasks values (memoAdvance added prepared) observed
 
 propertyTasks :: Int -> [(String, JVal)] -> JVal -> [[Task]]
 propertyTasks depth fields (JObj values) = case lookup "properties" fields of
