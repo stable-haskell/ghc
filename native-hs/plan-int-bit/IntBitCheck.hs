@@ -369,8 +369,7 @@ gateChecks = concat
          ,(name ++ " v1 raw unknown op", raw planGate == Left ("unknown op: " ++ wire))
          ,(name ++ " future typed refusal", refused (validatePlan (withGate "native-plan-v2")))
          ,(name ++ " future raw unknown op", raw "native-plan-v2" == Left ("unknown op: " ++ wire))
-         ,(name ++ " old-only v1.1 retained", let oldOnly = plan
-              {pCode = map (\instruction -> if instruction == physical then OLAdd else instruction) (pCode plan)}
+         ,(name ++ " old-only v1.1 retained", let oldOnly = plan {pCode = map (\instruction -> if instruction == physical then OLAdd else instruction) (pCode plan)}
             in validatePlan oldOnly == Right () && roundTrip oldOnly && aGate (pAdmission oldOnly) == planGateV11)
          ]
   | (name, physical) <- operations]
