@@ -105,6 +105,12 @@ families =
   , Family "word-lit-add" "native-hs/plan-word-literal/fixtures/litword/Main.hs" "$wrawLitAdd" 36
   , Family "word-lit-sub" "native-hs/plan-word-literal/fixtures/litword/Main.hs" "$wrawLitSub" 36
   , Family "word-lit-mul" "native-hs/plan-word-literal/fixtures/litword/Main.hs" "$wrawLitMul" 36
+  , Family "word-lt" "native-hs/plan-word-order/fixtures/order/Main.hs" "rawLtW" 48
+  , Family "word-le" "native-hs/plan-word-order/fixtures/order/Main.hs" "rawLeW" 48
+  , Family "word-gt" "native-hs/plan-word-order/fixtures/order/Main.hs" "rawGtW" 48
+  , Family "word-ge" "native-hs/plan-word-order/fixtures/order/Main.hs" "rawGeW" 48
+  , Family "word-eq" "native-hs/plan-word-equality/fixtures/equality/Main.hs" "rawEqW" 24
+  , Family "word-ne" "native-hs/plan-word-equality/fixtures/equality/Main.hs" "rawNeW" 24
   ]
 
 pinnedGhc :: FilePath
@@ -244,6 +250,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   (want, binderId) <- require (qualifiedWorker workerName document)
   require (requireWordShape name want binderId document)
   require (requireUnaryWordShape name want binderId document)
+  require (requireWordComparisonShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
       command jar = compileCommand java (buildClasspath layout) jar docs
       ordinaryCommand = command ordinary
@@ -509,6 +516,99 @@ requireUnaryWordShape family want binderId doc =
       unless (sortOn fst literal == sortOn fst
           [("l", JStr "number"), ("type", JStr "word"), ("value", JStr digits)])
         (Left "fresh unary Word literal is not the exact captured numeric word")
+
+-- Each comparison must survive fresh capture as its ORIGINAL direct Word#
+-- operation. Nested boot nodes do not prove this envelope, and a wrapper or
+-- reordered operands refuse instead of being rewritten into a passing shape.
+requireWordComparisonShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
+requireWordComparisonShape family want binderId doc =
+  case lookup family
+      [("word-lt", "ltWord#"), ("word-le", "leWord#"),
+       ("word-gt", "gtWord#"), ("word-ge", "geWord#"),
+       ("word-eq", "eqWord#"), ("word-ne", "neWord#")] of
+    Nothing -> Right ()
+    Just expectedOp -> do
+      entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+      entryFields <- object entry
+      binderFields <- field "binder" entryFields >>= object
+      actualBinder <- field "id" binderFields
+      identity True actualBinder
+      unless (sameIdent actualBinder binderId) (Left "fresh Word comparison full binder changed")
+      binderFieldsId <- object actualBinder
+      unless (all (\(key, value) -> lookup key binderFieldsId == Just (JStr value))
+          [("unit", wwUnit want), ("module", wwModule want), ("name", wwName want), ("ns", wwNs want)])
+        (Left "fresh Word comparison qualified identity differs")
+      reps <- field "reps" binderFields >>= array
+      unless (reps == [JStr "lifted"]) (Left "fresh Word comparison top binder is not lifted")
+      rhs <- field "rhs" entryFields >>= object
+      kind <- field "kind" rhs >>= string
+      update <- field "update" rhs >>= string
+      free <- field "free" rhs >>= array
+      unless (kind == "closure" && update == "reentrant" && null free)
+        (Left "fresh Word comparison is not closed/reentrant")
+      returns <- field "type_reps" rhs >>= array
+      unless (returns == [JStr "int"]) (Left "fresh Word comparison type_reps is not int")
+      formals <- field "args" rhs >>= array
+      (first, second) <- case formals of
+        [left, right] -> do
+          first <- wordFormal left
+          second <- wordFormal right
+          unless (not (sameIdent first second)) (Left "fresh Word comparison repeats a formal identity")
+          Right (first, second)
+        _ -> Left "fresh Word comparison must have exactly TWO formals"
+      bodyFields <- field "body" rhs >>= object
+      tag <- field "e" bodyFields >>= string
+      unless (tag == "op") (Left "fresh Word comparison body is not a direct original primitive")
+      op <- field "op" bodyFields >>= object
+      unless (lookup "k" op == Just (JStr "primop") && lookup "name" op == Just (JStr expectedOp))
+        (Left "fresh Word comparison primitive differs")
+      results <- field "result_reps" bodyFields >>= array
+      unless (results == [JStr "int"]) (Left "fresh Word comparison direct result is not int")
+      operands <- field "args" bodyFields >>= array
+      case operands of
+        [left, right] -> exactVar first left >> exactVar second right
+        _ -> Left "fresh Word comparison must have exactly TWO original operands"
+  where
+    sameIdent (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameIdent _ _ = False
+    wordFormal value = do
+      fields <- object value
+      reps <- field "reps" fields >>= array
+      unless (reps == [JStr "word"]) (Left "fresh Word comparison formal is not word")
+      ident <- field "id" fields
+      identity False ident
+      Right ident
+    identity isGlobal value = do
+      fields <- object value
+      let hasOrd = lookup "ord" fields /= Nothing
+          keys = ["entity", "name", "ns"] ++ (if isGlobal then ["unit", "module"] else [])
+            ++ (if hasOrd then ["ord"] else [])
+      unless (sort (map fst fields) == sort keys && (isGlobal || hasOrd))
+        (Left "fresh Word comparison identity fields/ordinal differ")
+      entity <- field "entity" fields >>= string
+      namespace <- field "ns" fields >>= string
+      identName <- field "name" fields >>= string
+      unless (entity == "binding" && namespace == "v" && not (null identName))
+        (Left "fresh Word comparison identity is not a named value binding")
+      if isGlobal
+        then do
+          unit <- field "unit" fields >>= string
+          modul <- field "module" fields >>= string
+          unless (not (null unit) && not (null modul)) (Left "fresh Word comparison qualified scope is empty")
+        else Right ()
+      case lookup "ord" fields of
+        Nothing -> Right ()
+        Just (JNum "0") -> Right ()
+        Just (JNum digits@(first : _))
+          | first >= '1' && first <= '9' && length digits <= 10
+            && all (\c -> c >= '0' && c <= '9') digits
+            && (length digits < 10 || digits <= "2147483647") -> Right ()
+        _ -> Left "fresh Word comparison ordinal is not bounded canonical decimal"
+    exactVar formal value = do
+      fields <- object value
+      case fields of
+        [("var", actual)] | sameIdent formal actual -> Right ()
+        _ -> Left "fresh Word comparison operand differs from its exact ordered formal"
 
 -- The JVM consumes everything before the main-class token. The trace option
 -- belongs to the compiler, so insert it after that ONE exact token only.
