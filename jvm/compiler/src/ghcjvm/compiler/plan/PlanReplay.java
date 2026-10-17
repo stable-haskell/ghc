@@ -8,7 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Replays a checked whole-method plan v1 to Class-File API calls.
+ * Replays a checked whole-method plan v1 or v1.1 to Class-File API calls.
  *
  * <p>Mechanical replay only: labels, scopes, hierarchy, and bytes are
  * the adapter's job, while slots, opcodes, immediates, and order are
@@ -82,6 +82,9 @@ public final class PlanReplay {
           case "lsub" -> cb.lsub();
           case "lmul" -> cb.lmul();
           case "lcmp" -> cb.lcmp();
+          case "land" -> cb.land();
+          case "lor" -> cb.lor();
+          case "lxor" -> cb.lxor();
           default -> throw new PlanRefused("replay unknown op " + simple.op());
         }
       } else if (op instanceof Plan.BranchOp branch) {

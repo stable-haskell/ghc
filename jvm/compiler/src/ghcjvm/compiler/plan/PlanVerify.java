@@ -137,8 +137,8 @@ public final class PlanVerify {
       if (!admission.sourceSha256().equals(plan.sourceSha256())) {
         refuse("admission.source_sha256 must equal the plan binding");
       }
-      if (!Plan.GATE.equals(admission.gate())) {
-        refuse("admission.gate must be `" + Plan.GATE + "`");
+      if (!Plan.GATE.equals(admission.gate()) && !Plan.GATE_V11.equals(admission.gate())) {
+        refuse("admission.gate must be `" + Plan.GATE + "` or `" + Plan.GATE_V11 + "`");
       }
     }
 
@@ -527,6 +527,14 @@ public final class PlanVerify {
             }
           }
           case "ladd", "lsub", "lmul" -> {
+            pop(cur, Type.LONG, where);
+            pop(cur, Type.LONG, where);
+            cur.stack.push(Type.LONG);
+          }
+          case "land", "lor", "lxor" -> {
+            if (!Plan.GATE_V11.equals(plan.admission().gate())) {
+              refuse("bitwise op requires gate `" + Plan.GATE_V11 + "` at " + where);
+            }
             pop(cur, Type.LONG, where);
             pop(cur, Type.LONG, where);
             cur.stack.push(Type.LONG);

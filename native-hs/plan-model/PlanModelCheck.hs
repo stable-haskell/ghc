@@ -15,6 +15,7 @@
 -- unexpected verdict.
 module Main where
 
+import Data.Either (isLeft, isRight)
 import Data.List (isPrefixOf)
 import Jstg.Json (parseJson)
 import PlanLower
@@ -73,6 +74,7 @@ main = do
          , checkJsonNegatives golden
          , checkLowerNegatives
          , checkCanonical
+         , checkGateV11 plan golden
          ])
   if fails /= 0
     then do
@@ -287,3 +289,71 @@ checkCanonical = fmap sum (mapM checkOne vectors)
            else do
              hPutStrLn stderr ("FAIL canonical-int64 " ++ show text)
              return 1
+
+-- | v1.1 gate legs (accepted ADR26 amendment): per-gate opcode
+-- vocabulary over manually-built typed plans plus JSON-text probes.
+-- v1 carrying a bitwise op refuses at validation (decode stays
+-- structural); v1.1 accepts it; unknown gates refuse with any code;
+-- v1.1 old-ops-only round-trips with its gate retained, never
+-- inferred from ops; the v1.1 emitter keeps v1 bindings.
+checkGateV11 :: Plan -> String -> IO Int
+checkGateV11 plan golden = fmap sum (sequence legs)
+  where
+    toBit OLAdd = OLAnd
+    toBit op = op
+    bitCode = map toBit (pCode plan)
+    hasBitSite = bitCode /= pCode plan
+    withGate gate p =
+      p {pAdmission = (pAdmission p) {aGate = gate}}
+    v1Bit = plan {pCode = bitCode}
+    v11Bit = withGate planGateV11 v1Bit
+    v11Old = withGate planGateV11 plan
+    v9Old = withGate "native-plan-v9" plan
+    roundtripV11 =
+      case parseJson (encodePlan v11Old) of
+        Left _ -> False
+        Right val ->
+          case decodePlan val of
+            Left _ -> False
+            Right back ->
+              back == v11Old
+              && aGate (pAdmission back) == planGateV11
+              && isRight (validatePlan back)
+    emitterV11 =
+      case ( emitAdmission w docH srcH
+           , emitAdmissionV11 w docH srcH
+           ) of
+        (Right a1, Right a11) ->
+          aWorker a11 == aWorker a1
+          && aDocHash a11 == aDocHash a1
+          && aSrcHash a11 == aSrcHash a1
+          && aGate a1 == planGate
+          && aGate a11 == planGateV11
+        _ -> False
+      where
+        w = specWorker acceptSpec
+        docH = specDocHash acceptSpec
+        srcH = specSrcHash acceptSpec
+    jsonV11old =
+      case replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v1.1\"" golden of
+        Nothing -> False
+        Just text -> isRight (pipeline text)
+    jsonV1bit =
+      case replaceOnce "\"op\":\"ladd\"" "\"op\":\"land\"" golden of
+        Nothing -> False
+        Just text -> isLeft (pipeline text)
+    legs =
+      [ check "v1-bitwise-refused" (hasBitSite && isLeft (validatePlan v1Bit))
+      , check "v11-bitwise-accepted" (hasBitSite && isRight (validatePlan v11Bit))
+      , check "unknown-gate-refused" (isLeft (validatePlan v9Old))
+      , check "v11-oldops-roundtrip-gate" roundtripV11
+      , check "v11-emitter-bindings" emitterV11
+      , check "json-v11-gate-accepted" jsonV11old
+      , check "json-v1-bitwise-refused" jsonV1bit
+      ]
+    check label verdict =
+      if verdict
+        then putStrLn ("PASS gate-v11 " ++ label) >> return 0
+        else do
+          hPutStrLn stderr ("FAIL gate-v11 " ++ label)
+          return 1

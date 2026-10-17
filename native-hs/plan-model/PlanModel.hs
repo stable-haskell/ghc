@@ -26,6 +26,7 @@ module PlanModel
   , planProfile
   , planDescriptor
   , planGate
+  , planGateV11
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -92,6 +93,9 @@ data Op
   | OLSub
   | OLMul
   | OLCmp
+  | OLAnd
+  | OLOr
+  | OLXor
   | OIfeq String
   | OIflt String
   | OGoto String
@@ -137,6 +141,13 @@ planDescriptor = "(Lghcjvm/rts/Fiber;)I"
 -- | Required admission gate literal.
 planGate :: String
 planGate = "native-plan-v1"
+
+-- | Explicit wire-dialect tag for the additive v1.1 table (accepted
+-- ADR26 amendment only): the v1 grammar plus land/lor/lxor. The v1
+-- constant and every v1 equation stay byte-identical; old readers
+-- refuse v1.1 plans, new readers accept both dialects.
+planGateV11 :: String
+planGateV11 = "native-plan-v1.1"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -289,6 +300,9 @@ encodeOp OLAdd = PObj [("op", PStr "ladd")]
 encodeOp OLSub = PObj [("op", PStr "lsub")]
 encodeOp OLMul = PObj [("op", PStr "lmul")]
 encodeOp OLCmp = PObj [("op", PStr "lcmp")]
+encodeOp OLAnd = PObj [("op", PStr "land")]
+encodeOp OLOr = PObj [("op", PStr "lor")]
+encodeOp OLXor = PObj [("op", PStr "lxor")]
 encodeOp (OIfeq t) = PObj [("op", PStr "ifeq"), ("target", PStr t)]
 encodeOp (OIflt t) = PObj [("op", PStr "iflt"), ("target", PStr t)]
 encodeOp (OGoto t) = PObj [("op", PStr "goto"), ("target", PStr t)]
@@ -473,6 +487,9 @@ decodeOpBody "ladd" kvs = noOperands kvs >> Right OLAdd
 decodeOpBody "lsub" kvs = noOperands kvs >> Right OLSub
 decodeOpBody "lmul" kvs = noOperands kvs >> Right OLMul
 decodeOpBody "lcmp" kvs = noOperands kvs >> Right OLCmp
+decodeOpBody "land" kvs = noOperands kvs >> Right OLAnd
+decodeOpBody "lor" kvs = noOperands kvs >> Right OLOr
+decodeOpBody "lxor" kvs = noOperands kvs >> Right OLXor
 decodeOpBody "ifeq" kvs = OIfeq <$> targetField kvs
 decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
 decodeOpBody "goto" kvs = OGoto <$> targetField kvs
@@ -606,15 +623,33 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate
-    then Left "admission.gate is not native-plan-v1"
+  if aGate a /= planGate && aGate a /= planGateV11
+    then Left "admission.gate is not native-plan-v1 or native-plan-v1.1"
     else Right ()
+  gateVocabulary (aGate a) (pCode p)
   if aWorker a /= pWorker p
     then Left "admission.worker differs from plan worker"
     else Right ()
   if aDocHash a /= pDocHash p || aSrcHash a /= pSrcHash p
     then Left "admission hashes differ from plan hashes"
     else Right ()
+
+-- | Per-gate opcode vocabulary (accepted ADR26 amendment): v1 admits
+-- exactly the frozen v1 opcodes; v1.1 additionally admits
+-- land/lor/lxor. Raw decode is structural and retains any gate, so
+-- every validated-use path refuses here: v1 carrying a bitwise op,
+-- and any unknown gate carrying any code, are both hard refusals.
+gateVocabulary :: String -> [Op] -> Either String ()
+gateVocabulary gate ops
+  | gate == planGateV11 = mapM_ admitV11 ops
+  | gate == planGate = mapM_ admitV1 ops
+  | otherwise = Left "admission.gate is not native-plan-v1 or native-plan-v1.1"
+  where
+    admitV1 op
+      | op `elem` [OLAnd, OLOr, OLXor] =
+          Left "bitwise op requires gate native-plan-v1.1"
+      | otherwise = Right ()
+    admitV11 _ = Right ()
 
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
 -- Returns the lookup table and the full occupied index list.
@@ -881,6 +916,9 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step OLAdd s = arithOp s
     step OLSub s = arithOp s
     step OLMul s = arithOp s
+    step OLAnd s = arithOp s
+    step OLOr s = arithOp s
+    step OLXor s = arithOp s
     step OLCmp s =
       case fStack s of
         (StkLong : StkLong : rest) -> Right (s {fStack = StkInt : rest})

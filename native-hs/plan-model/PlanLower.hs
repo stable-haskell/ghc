@@ -23,6 +23,7 @@ module PlanLower
   , lowerMvpWorker
   , lowerEqualWorker
   , emitAdmission
+  , emitAdmissionV11
   , resolveOperand
   ) where
 
@@ -173,6 +174,14 @@ emitAdmission w docH srcH = do
       if length text == 64 && all isHexCharLocal text
         then Right ()
         else Left (ctx ++ " is not 64-hex")
+
+-- | Emit the v1.1 admission assertion (accepted ADR26 amendment): the
+-- same exact 4 keys and hex bindings as 'emitAdmission', but the
+-- @native-plan-v1.1@ gate literal. The v1 emitter is byte-unchanged.
+emitAdmissionV11 :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmissionV11 w docH srcH = do
+  a <- emitAdmission w docH srcH
+  Right (a {aGate = planGateV11})
     isHexCharLocal c =
       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 

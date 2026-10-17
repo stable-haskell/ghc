@@ -55,6 +55,7 @@ public final class PlanDecode {
   private static final Set<String> KNOWN_OPS = Set.of(
       "aload", "lload", "iload", "lstore", "istore", "ldc_long", "ldc_int",
       "getfield", "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
+      "land", "lor", "lxor",
       "ifeq", "iflt", "goto", "label", "ireturn");
 
   /**
@@ -206,7 +207,8 @@ public final class PlanDecode {
             str(m.get("name"), where + ".name"),
             str(m.get("descriptor"), where + ".descriptor"));
       }
-      case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp" -> {
+      case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
+          "land", "lor", "lxor" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

@@ -27,6 +27,12 @@ public final class Plan {
 
   /** Required admission gate literal. */
   public static final String GATE = "native-plan-v1";
+  /**
+   * Additive v1.1 wire-dialect tag (accepted ADR26 amendment): the v1
+   * grammar plus {@code land}/{@code lor}/{@code lxor}. The v1
+   * constant is frozen; old validated readers refuse v1.1 plans.
+   */
+  public static final String GATE_V11 = "native-plan-v1.1";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
@@ -170,7 +176,9 @@ public final class Plan {
   }
 
   /** Operand-free ALU/stack op: {@code laload}/{@code lastore}/
-   * {@code ladd}/{@code lsub}/{@code lmul}/{@code lcmp}. */
+   * {@code ladd}/{@code lsub}/{@code lmul}/{@code lcmp}, plus the v1.1
+   * {@code land}/{@code lor}/{@code lxor} (admitted only under
+   * {@link Plan#GATE_V11}). */
   public record SimpleOp(String op) implements Op {
     /** Compact constructor canonicalizing null rejection. */
     public SimpleOp {

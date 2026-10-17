@@ -8,12 +8,14 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Checks for the whole-method plan v1 slice (ADR 0026): decode,
- * verify, and replay.
+ * Checks for the whole-method plan v1 slice (ADR 0026) and the v1.1
+ * bitwise-op amendment: decode, verify, and replay.
  *
  * <p>Positive legs decode, verify, and replay a closed linear worker
  * ({@code w[1]+w[1]} into {@code w[0]}) plus a forward-branch worker
@@ -124,6 +126,16 @@ public final class PlanCheck {
       + "{\"initialized\":[0,1,2,4],\"name\":\"LEND\",\"op\":\"label\"},"
       + EXIT;
 
+  private static final String READ2 = A1 + "," + GET
+      + ",{\"op\":\"ldc_int\",\"value\":2}," + LALOAD + ","
+      + "{\"op\":\"lstore\",\"slot\":4}";
+  private static final String LD4 = "{\"op\":\"lload\",\"slot\":4}";
+
+  private static String bitBody(String op) {
+    return L0 + "," + READ1 + "," + READ2 + "," + LD2 + "," + LD4
+        + ",{\"op\":\"" + op + "\"}," + ST2 + "," + EXIT;
+  }
+
   private static String doc(String code, String... kv) {
     Map<String, String> m = new LinkedHashMap<>();
     m.put("%%ADMISSION%%", ADMISSION);
@@ -182,8 +194,12 @@ public final class PlanCheck {
 
   private static Object runWorker(String json, long w1, long w2,
       String slots) throws Exception {
-    Plan.PlanData plan = PlanDecode.decode(
-        doc(json, "%%SLOTS%%", slots));
+    return runWorkerDoc(doc(json, "%%SLOTS%%", slots), w1, w2);
+  }
+
+  private static Object runWorkerDoc(String fullDoc, long w1, long w2)
+      throws Exception {
+    Plan.PlanData plan = PlanDecode.decode(fullDoc);
     PlanVerify.verify(plan);
     ClassDesc owner = ClassDesc.of("plancheck.Echo");
     MethodTypeDesc mt =
@@ -390,6 +406,83 @@ public final class PlanCheck {
         doc(LINEAR.replace(A1 + "," + GET + "," + LDC0 + "," + LD2 + ","
             + LASTORE, A1 + "," + GET + "," + LDC1 + "," + LD2 + ","
             + LASTORE)));
+
+    // v1.1 gate legs (accepted ADR26 amendment): per-gate opcode
+    // vocabulary. v1 carrying a bitwise op refuses at verify (decode
+    // stays structural); v1.1 accepts, replays, and executes; unknown
+    // gates refuse any code; v1.1 old-ops-only keeps its gate.
+    String v11Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.1");
+    expectRefused("v1 land refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"land\"}")));
+    expectRefused("v1 lor refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"lor\"}")));
+    expectRefused("v1 lxor refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"lxor\"}")));
+    expectRefused("v1.1 unknown gate refuses",
+        doc(LINEAR, "%%ADMISSION%%",
+            ADMISSION.replace("native-plan-v1", "native-plan-v9")));
+    expectRefused("land extra key refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}",
+            "{\"op\":\"land\",\"x\":1}")));
+    expectRefused("land long underflow refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + ",{\"op\":\"land\"}," + ST2
+            + "," + EXIT));
+    expectRefused("land int operand refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + LDC1
+            + ",{\"op\":\"land\"}," + ST2 + "," + EXIT));
+    Plan.PlanData v11linear = PlanDecode.decode(
+        doc(LINEAR, "%%ADMISSION%%", v11Admission));
+    PlanVerify.verify(v11linear);
+    check("v1.1 old-ops plan verifies", true);
+    check("v1.1 old-ops plan retains gate",
+        Plan.GATE_V11.equals(v11linear.admission().gate()));
+    Plan.PlanData typedLinear = PlanDecode.decode(doc(LINEAR));
+    List<Plan.Op> bitCode = new ArrayList<>();
+    for (Plan.Op op : typedLinear.code()) {
+      bitCode.add(op instanceof Plan.SimpleOp s && s.op().equals("ladd")
+          ? new Plan.SimpleOp("land") : op);
+    }
+    Plan.Admission v11adm = new Plan.Admission(
+        typedLinear.admission().worker(),
+        typedLinear.admission().docSha256(),
+        typedLinear.admission().sourceSha256(), Plan.GATE_V11);
+    Plan.PlanData typedV11 = new Plan.PlanData(
+        typedLinear.planSchema(), typedLinear.worker(),
+        typedLinear.method(), typedLinear.sourceSha256(),
+        typedLinear.docSha256(), typedLinear.profile(),
+        typedLinear.descriptor(), typedLinear.reserved(),
+        typedLinear.slots(), bitCode, v11adm, typedLinear.limits());
+    PlanVerify.verify(typedV11);
+    check("typed v1.1 land verifies", true);
+    boolean typedV1refused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          typedLinear.planSchema(), typedLinear.worker(),
+          typedLinear.method(), typedLinear.sourceSha256(),
+          typedLinear.docSha256(), typedLinear.profile(),
+          typedLinear.descriptor(), typedLinear.reserved(),
+          typedLinear.slots(), bitCode, typedLinear.admission(),
+          typedLinear.limits()));
+    } catch (PlanRefused expected) {
+      typedV1refused = true;
+    }
+    check("typed v1 land refuses", typedV1refused);
+    check("v1.1 land replays 21&13=5",
+        Long.valueOf(5L).equals(runWorkerDoc(
+            doc(bitBody("land"), "%%SLOTS%%", SLOTS2, "%%ADMISSION%%",
+                v11Admission),
+            21L, 13L)));
+    check("v1.1 lor replays 21|13=29",
+        Long.valueOf(29L).equals(runWorkerDoc(
+            doc(bitBody("lor"), "%%SLOTS%%", SLOTS2, "%%ADMISSION%%",
+                v11Admission),
+            21L, 13L)));
+    check("v1.1 lxor replays 21^13=24",
+        Long.valueOf(24L).equals(runWorkerDoc(
+            doc(bitBody("lxor"), "%%SLOTS%%", SLOTS2, "%%ADMISSION%%",
+                v11Admission),
+            21L, 13L)));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;
