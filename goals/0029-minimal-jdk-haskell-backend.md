@@ -439,12 +439,12 @@ versioned JSON file, never whitespace-split lines:
 @{"plan_targets_v": 1, "entry_doc": \<module\>,
 "doc_sha256": \<hex of THOSE exact bytes\>, "targets":
 [{"worker": \<JVal identity object\>, "owner": ...,
-"method": "b\<label\>", "class": ...}]}@, from the existing
-Codegen final map. Banks are not recorded (the compiler
-never assigns them): the Haskell side constructs @(0,1)@
-from the frozen family contract and projection refusal
-enforces it, mirroring the established @MethodSpec owner
-method 0 1@ call pattern. The record
+"method": "b\<label\>", "bank_x": 0, "bank_y": 1,
+"class": ...}]}@, from the existing Codegen final map.
+Banks are fixed v1 constants (every served lane requires
+exactly @(0,1)@, enforced by projection refusal); a lane
+needing other banks requires record v2. This matches the
+established @MethodSpec owner method 0 1@ call pattern. The record
 covers ONLY the entry document declaring the
 compiler-recorded entry (selected by the exact entry flag),
 never last-doc or all-modules-under-one-hash; the worker JSON

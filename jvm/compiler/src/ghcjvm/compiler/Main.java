@@ -563,6 +563,11 @@ public final class Main {
         row.put("worker", worker);
         row.put("owner", cg.className);
         row.put("method", "b" + cg.targetLabels().get(key));
+        // Fixed v1 family banks: every plan lane this record serves
+        // requires exactly (0,1), enforced by projection refusal.
+        // A lane needing other banks requires a new record version.
+        row.put("bank_x", 0);
+        row.put("bank_y", 1);
         row.put("class", cg.className + ".class");
         rows.add(row);
       }
