@@ -250,8 +250,10 @@ not dispatched; no qualification claim.
 
 Diagnosed from the ACTUAL ae554 document: one unboxed primitive
 DEFAULT-case binder followed by a direct arithmetic tail, with
-captured +# to *# and *# to -# shapes. The 26 existing Plan IR ops
-cover it with no ABI extension, and the shape is disjoint from the
+captured +# to *# and *# to -# shapes. The existing Plan IR covers
+both shapes with ordinary physical instructions (26 instructions in
+the captured plans, not 26 distinct opcodes) and no ABI extension,
+and the shape is disjoint from the
 current four lanes (case-on-compare, direct comparison op, direct
 arithmetic op). Source author may implement ONLY NEW
 native-hs/plan-int-chain/IntChain.hs, IntChainCheck.hs,
