@@ -111,17 +111,13 @@ public final class ValidatorCli {
                 + "ms exceeded before validating " + docArg);
         continue;
       }
+      // Bounded read: at most MAX_DOC_BYTES+1 bytes ever enter memory,
+      // so growing files, pipes, and special inputs cannot blow past
+      // the bound between a size probe and the read (no Files.size +
+      // Files.readAllBytes TOCTOU). Overflow refuses before validation.
       byte[] bytes;
-      try {
-        long size = Files.size(doc);
-        if (size > MAX_DOC_BYTES) {
-          anyRefused = true;
-          emitRefused(docArg, "LIMIT", "#",
-              "document of " + size + " bytes exceeds the " + MAX_DOC_BYTES
-                  + "-byte read bound; refusing");
-          continue;
-        }
-        bytes = Files.readAllBytes(doc);
+      try (java.io.InputStream in = Files.newInputStream(doc)) {
+        bytes = in.readNBytes((int) (MAX_DOC_BYTES + 1));
       } catch (IOException e) {
         anyRefused = true;
         emitRefused(docArg, "CLI-IO", "#", "cannot read " + docArg + ": " + message(e));
@@ -130,7 +126,7 @@ public final class ValidatorCli {
       if (bytes.length > MAX_DOC_BYTES) {
         anyRefused = true;
         emitRefused(docArg, "LIMIT", "#",
-            "document of " + bytes.length + " bytes exceeds the " + MAX_DOC_BYTES
+            "document exceeds the " + MAX_DOC_BYTES
                 + "-byte read bound; refusing");
         continue;
       }
