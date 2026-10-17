@@ -1,0 +1,100 @@
+SPDX-License-Identifier: Apache-2.0
+ONLY V6.4 dead_end declarations plus V6.6. Full schema/header caller prerequisite.
+Protected captures/mutants copied byte-for-byte; original provenance jstg2/fixtures/PROVENANCE.json.
+Synthetic headers derive ae55452f2c9376f21a24ec166ce9cc10bfc5458bec077ed737473bf4a69e248c.
+Independent oracle projection: every V6.6 finding, and V6.4 findings whose path ends /dead_end (exact declaration sites in protected rhs/externals).
+Case/empty-alts V6.4, V9 coverage, duplicate tables, features and runtime tag ranges stay owned elsewhere.
+Pass with other-family findings is NOT full admission. Uncovered is malformed/unsupported prerequisite.
+neg-V6.6.neg.field-on-foreign-op.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.field-on-foreign-op.json
+neg-V6.6.neg.field-on-non-enum-primop.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.field-on-non-enum-primop.json
+neg-V6.6.neg.field-on-primcall-op.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.field-on-primcall-op.json
+neg-V6.6.neg.non-enumeration-tycon.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.non-enumeration-tycon.json
+neg-V6.6.neg.raise-at-bool-field-present.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.raise-at-bool-field-present.json
+neg-V6.6.neg.result-tycon-empty.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.result-tycon-empty.json
+neg-V6.6.neg.tagtoenum-missing-field.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.tagtoenum-missing-field.json
+neg-V6.6.neg.tagtoenum-result-reps-int.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.tagtoenum-result-reps-int.json
+neg-V6.6.neg.tagtoenum-two-args.json Fail full-oracle=V6.6 metadata-findings=1 source=jstg2/fixtures/V6.6.neg.tagtoenum-two-args.json
+pos-V6.6.pos.synthetic-tagtoenum-bool.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-bool.json
+pos-V6.6.pos.synthetic-tagtoenum-tag-0.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-0.json
+pos-V6.6.pos.synthetic-tagtoenum-tag-1.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-1.json
+pos-V6.6.pos.synthetic-tagtoenum-tag-2.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-2.json
+pos-V6.6.pos.synthetic-tagtoenum-tag-neg1.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-tag-neg1.json
+pos-V6.6.pos.synthetic-tagtoenum-unit.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-unit.json
+neg-declaration-empty-alts-dead-end-on-thunk.json Fail full-oracle=V6.4 metadata-findings=1 source=jstg2/fixtures/V6.4.neg.empty-alts-dead-end-on-thunk.json
+neg-declaration-empty-alts-dead-end-on-let-closure.json Fail full-oracle=V6.4 metadata-findings=1 source=jstg2/fixtures/V6.4.neg.empty-alts-dead-end-on-let-closure.json
+neg-declaration-empty-alts-dead-end-on-absent-external.json Fail full-oracle=V6.4 metadata-findings=1 source=jstg2/fixtures/V6.4.neg.empty-alts-dead-end-on-absent-external.json
+neg-declaration-dead-end-on-2-1.json Fail full-oracle=V6.4 metadata-findings=1 source=jstg2/fixtures/V6.4.neg.dead-end-on-2-1.json
+pos-case-check-owned-elsewhere-empty-alts-missing-fact.json Pass full-oracle=V6.4 metadata-findings=0 source=jstg2/fixtures/V6.4.neg.empty-alts-missing-fact.json
+pos-case-check-owned-elsewhere-empty-alts-missing-external-fact.json Pass full-oracle=V6.4 metadata-findings=0 source=jstg2/fixtures/V6.4.neg.empty-alts-missing-external-fact.json
+pos-case-check-owned-elsewhere-empty-alts-multi-arity.json Pass full-oracle=V6.4 metadata-findings=0 source=jstg2/fixtures/V6.4.neg.empty-alts-multi-arity.json
+pos-captured-pos.C3Clos-O1.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/pos.C3Clos-O1.json
+pos-captured-V6.4.pos.synthetic-empty-alts-prim.json Pass full-oracle=VALID metadata-findings=0 source=jstg2/fixtures/V6.4.pos.synthetic-empty-alts-prim.json
+pos-ordinary-unmarked-2.0-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-dead-end-version-2.0-draft.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+pos-tagtoenum-supported-2.0-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-ordinary-unmarked-2.1-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-dead-end-version-2.1-draft.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+pos-tagtoenum-supported-2.1-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-ordinary-unmarked-2.2-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-dead-end-version-2.2-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-tagtoenum-supported-2.2-draft.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-dead-end-void-formal-still-nonempty.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-dead-end-zero-formals.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-dead-end-update-updatable.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-dead-end-update-single-entry.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-dead-end-update-jumped-to.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-let-declaration-is-not-top.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-noescape-declaration-is-not-top.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+pos-external-lf-function.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-external-lf-thunk.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-lf-constructor.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-lf-unknown.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-lf-unlifted.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-lf-let-no-escape.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-lf-absent.json Fail full-oracle=V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-pre22-2.0-draft.json Fail full-oracle=V4.3,V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-external-pre22-2.1-draft.json Fail full-oracle=V4.3,V6.4 metadata-findings=1 source=synthetic protected metadata contract
+neg-tagtoenum-arity-0.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-tagtoenum-arity-2.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-tagtoenum-result-reps-0-other.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-tagtoenum-result-reps-1-int.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-tagtoenum-result-reps-2-other.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-other-primop-no-field-tagToEnumhashextra.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-other-primop-field-tagToEnumhashextra.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-other-primop-no-field-TagToEnumhash.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-other-primop-field-TagToEnumhash.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-other-primop-no-field-tagToEnum.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-other-primop-field-tagToEnum.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-other-primop-no-field-raisehash.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-other-primop-field-raisehash.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-other-primop-no-field-plushash.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-other-primop-field-plushash.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-primcall-label-is-not-primop.json Pass full-oracle=V2.5 metadata-findings=0 source=synthetic protected metadata contract
+neg-primcall-label-with-field.json Fail full-oracle=V2.5,V6.6 metadata-findings=1 source=synthetic protected metadata contract
+pos-foreign-label-is-not-primop.json Pass full-oracle=V2.5 metadata-findings=0 source=synthetic protected metadata contract
+neg-foreign-label-with-field.json Fail full-oracle=V2.5,V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-rep-arity-must-zero.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-field-reps-must-empty.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-unboxed-is-not-explicit-field-reps.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-empty-enumeration-list.json Fail full-oracle=V6.6,V9.3 metadata-findings=1 source=synthetic protected metadata contract
+pos-missing-tycon-is-v9-only.json Pass full-oracle=V9.2 metadata-findings=0 source=synthetic protected metadata contract
+pos-missing-constructor-is-v9-only.json Pass full-oracle=V9.1 metadata-findings=0 source=synthetic protected metadata contract
+pos-full-tycon-identity-miss-is-v9-only.json Pass full-oracle=V9.2 metadata-findings=0 source=synthetic protected metadata contract
+pos-full-constructor-identity-miss-is-v9-only.json Pass full-oracle=V9.1,V9.3 metadata-findings=0 source=synthetic protected metadata contract
+pos-first-constructor-entry-wins.json Pass full-oracle=V9.1 metadata-findings=0 source=synthetic protected metadata contract
+neg-first-constructor-entry-wins.json Fail full-oracle=V6.6,V9.1 metadata-findings=1 source=synthetic protected metadata contract
+pos-first-tycon-entry-wins.json Pass full-oracle=V9.2 metadata-findings=0 source=synthetic protected metadata contract
+neg-first-tycon-entry-wins.json Fail full-oracle=V6.6,V9.2,V9.3 metadata-findings=1 source=synthetic protected metadata contract
+pos-literal-tag--1.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-literal-tag-1.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-literal-tag-2.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+pos-literal-tag-9223372036854775807.json Pass full-oracle=VALID metadata-findings=0 source=synthetic protected metadata contract
+neg-nested-op-let.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-nested-op-tick.json Fail full-oracle=V2.5,V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-nested-op-scrutinee.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+neg-nested-op-alternative.json Fail full-oracle=V6.6 metadata-findings=1 source=synthetic protected metadata contract
+unc-false-dead-end.json Uncovered full-oracle=V5.3 metadata-findings=0 source=synthetic protected metadata contract
+unc-result-identity-extra-field.json Uncovered full-oracle=V3.1 metadata-findings=0 source=synthetic protected metadata contract
+unc-unknown-expression.json Uncovered full-oracle=V6.1 metadata-findings=0 source=synthetic protected metadata contract
+unc-unknown-op.json Uncovered full-oracle=V6.3 metadata-findings=0 source=synthetic protected metadata contract
+unc-args-not-array.json Uncovered full-oracle=V6.1 metadata-findings=0 source=synthetic protected metadata contract
