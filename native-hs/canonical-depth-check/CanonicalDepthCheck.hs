@@ -33,8 +33,8 @@ import FullValidation (validatePipeline, validatePipelineStages)
 import Jstg.Json (parseJson)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (IOMode (ReadMode), hGetContents', hPutStrLn, hSetEncoding,
-                  stderr, stdout, utf8, withFile)
+import System.IO (BufferMode (LineBuffering), IOMode (ReadMode), hGetContents',
+                  hPutStrLn, hSetBuffering, hSetEncoding, stderr, stdout, utf8, withFile)
 import Validate (Verdict (..))
 
 data Expected = Accept | Invalid | Limited String deriving (Eq, Show)
@@ -173,6 +173,7 @@ checkBarriers = do
 
 main :: IO ()
 main = do
+  hSetBuffering stdout LineBuffering
   hSetEncoding stdout utf8
   hSetEncoding stderr utf8
   args <- getArgs
