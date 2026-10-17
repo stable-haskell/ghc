@@ -1218,6 +1218,12 @@ final class Codegen {
    * prologue instead of running it. The target context check resolves
    * the admitted binding's entry label first, so the check is
    * order-independent.
+   *
+   * <p>On success the compiler-owned resolved target is recorded on
+   * the established diagnostic channel as {@code ghc-jvm-compiler:
+   * <class>: plan-target <b-label> <worker-key>}. Later runs reuse
+   * the recorded binding instead of guessing {@code bN}; every
+   * compile still re-verifies it via {@link #checkPlanTarget}.
    */
   private void entryPlan(Ident fn, Closure cl) throws Failure {
     Plan.PlanData plan = planSel.plan();
@@ -1231,6 +1237,7 @@ final class Codegen {
     } catch (Failure e) {
       throw new Failure(e.getMessage() + " for admitted binding " + fn.pretty());
     }
+    System.err.println("ghc-jvm-compiler: " + className + ": plan-target " + want + " " + fn.key());
     BlockSpec spec = blocks.get(label);
     int[] lanes = laneCounts(cl.args());
     spec.wordArgs = lanes[0];

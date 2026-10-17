@@ -287,6 +287,25 @@ finding, no driver repair in this slice). No overlap with shared
 PlanRoute or the static8 RTS qualification. Status PROPOSED, not
 dispatched; no qualification claim.
 
+## Reserved: recorded-target family acceptance adapter (plan-target seam)
+
+The compiler now records its resolved target on success as
+`ghc-jvm-compiler: <class>: plan-target <b-label> <worker-key>`
+(Codegen entryPlan, established diagnostic channel, no receipt or
+ABI change; driver contract in lower_plan). Retained lowering
+author owns ONLY NEW
+native-hs/plan-model/PlanTargetAcceptCheck.hs: for one synthetic
+worker per family (arithmetic, predicate, chain, reusing the
+committed route-doc shapes) it asserts routeWorker admits exactly
+one lane, the plan method equals the RECORDED target for that
+worker (read from retained compile evidence, never hardcoded bN
+for new workers), validatePlan passes, and the receipt shape
+holds, with bound native-oracle outputs per fixture for the later
+differential stage. No new IR, Java, fixtures, or framework; no
+heavy execution until a lease grant. Dispatch after the
+LocalModuleCheck delivery. Status PROPOSED, not dispatched; no
+qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses

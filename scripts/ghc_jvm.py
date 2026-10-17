@@ -804,7 +804,12 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
     no slots, and no method labels: the method owner derives
     deterministically (hs/unit/module, the exact rule the verifier
     enforces) and the method name is the caller-supplied
-    compiler-resolved b<label>, re-verified at code generation."""
+    compiler-resolved b<label>, re-verified at code generation.
+    Stable target-record contract: on a successful plan substitution
+    the compiler records `ghc-jvm-compiler: <class>: plan-target
+    <b-label> <worker-key>` on its stderr (retained in the compile
+    log). Later runs reuse the recorded binding instead of guessing
+    bN; every compile still re-verifies it."""
     spec = getattr(args, "plan_lowering", None)
     if not spec:
         return 0
