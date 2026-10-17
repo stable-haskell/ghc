@@ -8,6 +8,7 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
+import java.util.function.IntSupplier;
 
 /**
  * Retained product API writer for IR v0: lowers a finished
@@ -38,13 +39,83 @@ public final class IrBodyEmitter {
    * {@code 2 + 2 * i}, and the root local is returned.
    */
   public static void emitBody(CodeBuilder cb, IrV0.IrFunc func) {
-    if (cb == null || func == null) {
-      throw new IrV0.Refused("emitter null body or function");
+    int[] next = {2};
+    int result = emitInline(cb, func, 0, () -> {
+      int s = next[0];
+      next[0] += 2;
+      return s;
+    });
+    cb.lload(result);
+    cb.lreturn();
+  }
+
+  /**
+   * Inlines the body of {@code func} into the caller's code ({@code cb})
+   * without returning and without building any method or class: the
+   * {@code Param} node loads the caller's {@code argumentWordSlot}, every
+   * other node lands in a caller-allocated long local, and the result word
+   * slot (holding the root value) is returned for the caller to load.
+   *
+   * <p>The caller owns every local: {@code argumentWordSlot} must already
+   * hold the argument word on entry, and {@code allocateWordLocal} must
+   * supply one category-2 long slot per call (exactly
+   * {@code func.nodes().size()} calls, in node-index order); production
+   * callers pass their own method allocator (Codegen's {@code m}
+   * allocator, not a separate cursor). {@code CodeBuilder.allocateLocal}
+   * returns the slot as an {@code int} directly.
+   *
+   * <p>Fail-closed exactly like {@link #emitBody}: null inputs refuse, the
+   * function is replayed through a fresh {@link IrV0.Builder} in index
+   * order (every builder refusal still binds), the rebuild must equal
+   * {@code func}, at most one param (index 0) is allowed, an unknown
+   * opcode refuses, and a missing {@code +#} emitter refuses.
+   */
+  public static int emitInline(CodeBuilder cb, IrV0.IrFunc func,
+      int argumentWordSlot, IntSupplier allocateWordLocal) {
+    if (cb == null || func == null || allocateWordLocal == null) {
+      throw new IrV0.Refused("emitter null inline body, function, or allocator");
     }
     Primops.Emitter add = new IntFamily().emitters().get("+#");
     if (add == null) {
       throw new IrV0.Refused("emitter reference +# emitter missing");
     }
+    validate(func);
+    int size = func.nodes().size();
+    int[] slot = new int[size];
+    for (int i = 0; i < size; i++) {
+      slot[i] = allocateWordLocal.getAsInt();
+    }
+    for (int i = 0; i < size; i++) {
+      IrV0.Node n = func.nodes().get(i);
+      switch (n.opcode()) {
+        case IrV0.OP_PARAM -> {
+          cb.lload(argumentWordSlot);
+          cb.lstore(slot[i]);
+        }
+        case IrV0.OP_CONST_I64 -> {
+          cb.ldc(n.imm());
+          cb.lstore(slot[i]);
+        }
+        case IrV0.OP_PRIM_ADD_INT -> {
+          int[] ops = n.operands();
+          add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
+              new int[] {slot[i]});
+        }
+        default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
+      }
+    }
+    return slot[func.root()];
+  }
+
+  /**
+   * Replays {@code func} through a fresh {@link IrV0.Builder} in index
+   * order, so every builder refusal (R3/R5/R6/R7/R8/R9/R11/R13) still binds
+   * on the emitter paths even though the record constructor is public. The
+   * single-method shape additionally requires at most one param (index 0,
+   * the method argument); anything else, an unknown opcode, or a function
+   * mismatch after the rebuild is refused with {@link IrV0.Refused}.
+   */
+  private static void validate(IrV0.IrFunc func) {
     // Replay through the builder: re-enforces every builder refusal on
     // this path (the record constructor alone cannot be trusted).
     IrV0.Builder check = new IrV0.Builder();
@@ -80,27 +151,6 @@ public final class IrBodyEmitter {
       throw new IrV0.Refused(
           "emitter (long)->long body takes at most one param, got " + params);
     }
-    for (int i = 0; i < func.nodes().size(); i++) {
-      IrV0.Node n = func.nodes().get(i);
-      int slot = slot(i);
-      switch (n.opcode()) {
-        case IrV0.OP_PARAM -> {
-          cb.lload(0);
-          cb.lstore(slot);
-        }
-        case IrV0.OP_CONST_I64 -> {
-          cb.ldc(n.imm());
-          cb.lstore(slot);
-        }
-        case IrV0.OP_PRIM_ADD_INT -> {
-          int[] ops = n.operands();
-          add.emit(cb, new int[] {slot(ops[0]), slot(ops[1])}, new int[] {slot});
-        }
-        default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
-      }
-    }
-    cb.lload(slot(func.root()));
-    cb.lreturn();
   }
 
   /**
@@ -154,11 +204,6 @@ public final class IrBodyEmitter {
             cb.return_();
           });
     });
-  }
-
-  /** Long local for node {@code i}: slot 0..1 holds the argument. */
-  private static int slot(int node) {
-    return 2 + 2 * node;
   }
 
   private static void checkMethodName(String name) {
