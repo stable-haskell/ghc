@@ -292,10 +292,17 @@ refuses before writing anything if any of them already exists.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
-The canonical commands above stay Python until the gaps close.
-Goal29 (whole native backend) is distinct from driver retirement;
-the Java codegen/API writer stays intermediate. No alias changes
-until qualification; stale `prototype` headers update only after.
+The normal command `bin/jvm-unknown-java25-ghc` is qualified for
+fresh-Hello compile, preserved failed rebuild, and two copied
+no-Python JAR runs, carrying the exact `170` UX plus `4+2`
+evidence; install it opt-in via `make install-native-command
+PREFIX=<new-dir>`, which keeps the `-native` dev-compat name.
+Goal29 (whole native backend) is distinct from driver
+retirement and stays incomplete; the Java codegen/API writer
+stays intermediate. Remaining native-backend limits: plan-auto
+selection, order-family captures, wakeup live pipe, and the
+stale historical `42bc` provenance (retained while actual
+`3d67` is authoritative; maintenance backlog, not a blocker).
 
 | Obligation | Carries (exact inputs) | Still missing |
 | Fresh Hello via installed CLI | — | UNRUN (fixtures only) |

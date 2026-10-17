@@ -125,7 +125,8 @@ methodEqual a b = msOwner a == msOwner b && msName a == msName b
 -- entry independently; neither is reconstructed from unit/module spelling or
 -- inferred from the other. Keep both strings byte-for-character unchanged.
 internalName :: String -> Bool
-internalName name = not (null name) && head name /= '/' && last name /= '/'
+internalName [] = False
+internalName name@(first : _) = first /= '/' && not ("/" `isSuffixOf` name)
   && not ("//" `isInfixOf` name)
   && all (\c -> c /= '.' && c /= ';' && c /= '[' && c /= '\0') name
 
