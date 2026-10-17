@@ -13,9 +13,10 @@ import Jstg.Gate (requirePlusOneWorker)
 import Jstg.Json (JVal (..), parseJson)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr, hGetContents)
+import System.IO (hPutStrLn, stderr)
 import System.IO.Error (catchIOError)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isInfixOf)
+import T1Encoder (selectTopWorker)
 
 -- | Minimal worker mirroring the captured O1 @$wplusOne@ binding body
 -- (compact JSON, no spaces, so the negative mutations below match
@@ -42,6 +43,9 @@ negatives =
   , ("kind-thunk", replaceOnce "\"kind\":\"closure\"" "\"kind\":\"thunk\"")
   , ("missing-free", replaceOnce ",\"free\":[]" "")
   , ("missing-type-reps", replaceOnce ",\"type_reps\":[\"int\"]" "")
+  , ("operand-other-module", replaceOnce "{\"var\":{\"entity\":\"binding\",\"name\":\"ww\",\"ns\":\"v\",\"ord\":0}}" "{\"var\":{\"entity\":\"binding\",\"module\":\"Decoy\",\"name\":\"ww\",\"ns\":\"v\",\"ord\":0}}")
+  , ("update-single-shot", replaceOnce "\"update\":\"reentrant\"" "\"update\":\"single-shot\"")
+  , ("update-updatable", replaceOnce "\"update\":\"reentrant\"" "\"update\":\"updatable\"")
   ]
 
 gateText :: String -> Either String ()
@@ -93,11 +97,13 @@ main = do
       hPutStrLn stderr "real doc has no $wplusOne binding"
       exitFailure
     Just worker -> return worker
+  selFails <- checkSelectAll
   failures <- fmap sum (sequence
     (checkAccept realWorker : map checkRefuse negatives))
-  if failures /= 0
+  let failures' = failures + selFails
+  if failures' /= 0
     then do
-      hPutStrLn stderr (show failures ++ " gate check(s) failed")
+      hPutStrLn stderr (show failures' ++ " gate check(s) failed")
       exitFailure
     else putStrLn "GateCheck: all checks passed"
 
@@ -125,3 +131,71 @@ checkRefuse (label, mutate) =
         Right () -> do
           hPutStrLn stderr ("FAIL negative accepted: " ++ label)
           return 1
+
+-- | Embedded documents for the 'selectTopWorker' production selector.
+-- Wanted identity is unit @main@, module @ScalarSupport@, name
+-- @$wplusOne@, ns @v@.
+selGood :: String
+selGood =
+  "{\"binder\":{\"id\":{\"entity\":\"binding\",\"module\":\"ScalarSupport\",\"name\":\"$wplusOne\",\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{\"kind\":\"closure\"}}"
+
+selOtherModule :: String
+selOtherModule =
+  "{\"binder\":{\"id\":{\"entity\":\"binding\",\"module\":\"Other\",\"name\":\"$wplusOne\",\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{\"kind\":\"closure\"}}"
+
+selDupSecond :: String
+selDupSecond =
+  "{\"binder\":{\"id\":{\"entity\":\"binding\",\"module\":\"ScalarSupport\",\"name\":\"$wplusOne\",\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{\"kind\":\"closure\",\"note\":2}}"
+
+selNested :: String
+selNested =
+  "{\"binder\":{\"id\":{\"entity\":\"binding\",\"module\":\"ScalarSupport\",\"name\":\"$wplusOne\",\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{\"kind\":\"closure\",\"body\":{\"args\":[{\"binder\":{\"id\":{\"entity\":\"binding\",\"module\":\"ScalarSupport\",\"name\":\"$wplusOne\",\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{\"kind\":\"thunk\"}}]}}}"
+
+selSingle, selNestedDoc, selModuleDecoy, selGroup, selDup, selMissing :: String
+selSingle = "{\"bindings\":[" ++ selGood ++ "]}"
+selNestedDoc = "{\"bindings\":[" ++ selNested ++ "]}"
+selModuleDecoy = "{\"bindings\":[" ++ selOtherModule ++ "," ++ selGood ++ "]}"
+selGroup = "{\"bindings\":[{\"kind\":\"bind\",\"binds\":[" ++ selGood ++ "]}]}"
+selDup = "{\"bindings\":[" ++ selGood ++ "," ++ selDupSecond ++ "]}"
+selMissing = "{\"bindings\":[" ++ selOtherModule ++ "]}"
+
+runSelect :: String -> Either String JVal
+runSelect text =
+  case parseJson text of
+    Left err -> Left ("unparsable selector doc: " ++ err)
+    Right doc -> selectTopWorker "main" "ScalarSupport" "$wplusOne" "v" doc
+
+checkSelectAll :: IO Int
+checkSelectAll =
+  fmap sum (sequence
+    [ checkSelectAccept "select-top-ok" selSingle
+    , checkSelectAccept "select-nested-decoy-ignored" selNestedDoc
+    , checkSelectAccept "select-module-decoy" selModuleDecoy
+    , checkSelectAccept "select-bind-group" selGroup
+    , checkSelectRefuse "select-duplicate-ambiguous" selDup "ambiguous"
+    , checkSelectRefuse "select-missing" selMissing "no binding"
+    ])
+
+checkSelectAccept :: String -> String -> IO Int
+checkSelectAccept label text =
+  case runSelect text of
+    Right _ -> do
+      putStrLn ("PASS selector accepted: " ++ label)
+      return 0
+    Left why -> do
+      hPutStrLn stderr ("FAIL selector refused: " ++ label ++ ": " ++ why)
+      return 1
+
+checkSelectRefuse :: String -> String -> String -> IO Int
+checkSelectRefuse label text wantFrag =
+  case runSelect text of
+    Left why
+      | wantFrag `isInfixOf` why -> do
+          putStrLn ("PASS selector refused: " ++ label)
+          return 0
+      | otherwise -> do
+          hPutStrLn stderr ("FAIL selector wrong refusal: " ++ label ++ ": " ++ why)
+          return 1
+    Right _ -> do
+      hPutStrLn stderr ("FAIL selector accepted: " ++ label)
+      return 1

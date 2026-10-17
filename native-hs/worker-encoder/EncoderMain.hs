@@ -16,6 +16,12 @@
 -- including missing or AMBIGUOUS binding names; 2 usage/parse errors.
 -- The binding name is only a lookup key and a transport label: only
 -- a gate pass authorizes rendering.
+--
+-- NOTE: production selection is 'T1Encoder.selectTopWorker' (exact
+-- unit+module+name+ns identity over the document top-level bindings
+-- array with distinct missing/ambiguous refusal). This CLI
+-- intentionally stays a TEST-ONLY short-name harness ('findBinding'
+-- below) and must NOT be promoted to a production selection rule.
 module Main where
 
 import Jstg.Json (JVal (..), parseJson)

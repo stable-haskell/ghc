@@ -13,8 +13,10 @@ module T1Encoder
   , validT1Name
   , maxT1Bytes
   , maxT1Nodes
+  , selectTopWorker
   ) where
 
+import Jstg.Json (JVal (..))
 import Lowerer (IrNode (..))
 
 -- | Frozen transport cap: total line length at most 4096 bytes.
@@ -53,6 +55,85 @@ renderT1 name nodes
            in if length line > maxT1Bytes
                 then Left "T1 refused: over 4096 bytes"
                 else Right line
+
+-- | Production worker selector: exact qualified identity over the
+-- document TOP-LEVEL @bindings@ array only (no recursive descent).
+-- Takes the wanted @unit@, @module@, @name@ and @ns@ and matches them
+-- against each top-level binding entry's @binder.id@ (@unit@,
+-- @module@, @name@, @ns@). A top-level entry is either a direct
+-- @{binder, rhs}@ object or a @{"kind": "bind", "binds": [...]}@
+-- group whose elements are @{binder, rhs}@ objects; anything nested
+-- deeper (for example a same-name binding inside a body) is ignored.
+-- Requires EXACTLY ONE four-field-equal match: zero matches refuse as
+-- missing, more than one refuse as ambiguous. Never guesses.
+selectTopWorker :: String -> String -> String -> String -> JVal -> Either String JVal
+selectTopWorker wantUnit wantModule wantName wantNs doc = do
+  top <- asObj doc
+  bindsVal <- field "bindings" top >>= asArr
+  let cands = concatMap topEntries bindsVal
+      matches = filter isWanted cands
+  case matches of
+    [] -> Left ("selectTopWorker refused: no binding "
+                ++ wantUnit ++ ":" ++ wantModule ++ ":" ++ wantName ++ ":" ++ wantNs)
+    [one] -> Right one
+    _ -> Left ("selectTopWorker refused: ambiguous binding "
+               ++ wantUnit ++ ":" ++ wantModule ++ ":" ++ wantName ++ ":" ++ wantNs
+               ++ ": " ++ show (length matches) ++ " matches")
+  where
+    isWanted entry =
+      case entry of
+        JObj kvs ->
+          case (lookup "binder" kvs, lookup "rhs" kvs) of
+            (Just (JObj bkvs), Just _) ->
+              case lookup "id" bkvs of
+                Just (JObj ikvs) ->
+                  optField "unit" ikvs == Just wantUnit
+                    && optField "module" ikvs == Just wantModule
+                    && optField "name" ikvs == Just wantName
+                    && optField "ns" ikvs == Just wantNs
+                _ -> False
+            _ -> False
+        _ -> False
+    optField fieldName kvs =
+      case lookup fieldName kvs of
+        Just (JStr t) -> Just t
+        _ -> Nothing
+
+-- | Top-level entries only: a direct @{binder, rhs}@ object yields
+-- itself, a @bind@ group yields its @{binder, rhs}@ elements, and
+-- anything else (including bodies that may nest decoy bindings)
+-- yields nothing. No recursion into entry contents.
+topEntries :: JVal -> [JVal]
+topEntries (JObj kvs) =
+  case (lookup "binder" kvs, lookup "rhs" kvs) of
+    (Just (JObj _), Just _) -> [JObj kvs]
+    _ ->
+      case lookup "binds" kvs of
+        Just (JArr vs) -> filter isBinding vs
+        _ -> []
+topEntries _ = []
+
+-- | True for direct @{binder, rhs}@ binding objects.
+isBinding :: JVal -> Bool
+isBinding (JObj kvs) =
+  case (lookup "binder" kvs, lookup "rhs" kvs) of
+    (Just (JObj _), Just _) -> True
+    _ -> False
+isBinding _ = False
+
+asObj :: JVal -> Either String [(String, JVal)]
+asObj (JObj kvs) = Right kvs
+asObj _ = Left "selectTopWorker refused: document is not an object"
+
+asArr :: JVal -> Either String [JVal]
+asArr (JArr vs) = Right vs
+asArr _ = Left "selectTopWorker refused: bindings is not an array"
+
+field :: String -> [(String, JVal)] -> Either String JVal
+field name kvs =
+  case lookup name kvs of
+    Just v -> Right v
+    Nothing -> Left ("selectTopWorker refused: missing field: " ++ name)
 
 -- | Render one node; operands and literals must fit the frozen
 -- @uint@ (0..63) and @int64@ ranges.

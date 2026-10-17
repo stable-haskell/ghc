@@ -10,18 +10,69 @@
 -- Reference shape: the captured O1 @$wplusOne@ binding of the scalar
 -- @plusOne@ fixture (see @GateCheck@ for the bound path). An @REF@-typed
 -- input model is out of scope: @Param@ inputs are raw unboxed @I64@.
+--
+-- Identity discipline: variable identity is the FULL six-field ident
+-- record (entity, module, name, ns, unit, ord). Comparing only the
+-- short name and ordinal is NOT sufficient: a same-short-name
+-- different-module (or otherwise different-field) decoy must refuse.
 module Jstg.Gate
-  ( requirePlusOneWorker
+  ( Ident (..)
+  , readIdent
+  , requirePlusOneWorker
+  , checkVarRef
+  , checkUpdateReentrant
   ) where
 
 import Jstg.Json (JVal (..))
 
 type Refusal = String
 
+-- | Full variable identity record. Every field is optional at the
+-- JSON level (argument and operand ids in the captured fixture carry
+-- no @module@\/@unit@): a missing field is 'Nothing', and equality
+-- requires ALL SIX fields to agree, so a decoy that adds, drops, or
+-- changes any field refuses.
+data Ident = Ident
+  { identEntity :: Maybe String
+  , identModule :: Maybe String
+  , identName :: Maybe String
+  , identNs :: Maybe String
+  , identUnit :: Maybe String
+  , identOrd :: Maybe String
+  }
+  deriving (Eq, Show)
+
+-- | Read the six identity fields of an @id@ (or @var@) object.
+-- Missing fields become 'Nothing'. @ord@ accepts a JSON number
+-- (kept as raw text) or a string.
+readIdent :: String -> JVal -> Either Refusal Ident
+readIdent where_ val = do
+  kvs <- asObjAt where_ val
+  entity <- optStr "entity" kvs
+  modul <- optStr "module" kvs
+  name <- optStr "name" kvs
+  ns <- optStr "ns" kvs
+  unit <- optStr "unit" kvs
+  ord <- optOrd "ord" kvs
+  Right (Ident entity modul name ns unit ord)
+  where
+    optStr field flds =
+      case lookup field flds of
+        Nothing -> Right Nothing
+        Just (JStr t) -> Right (Just t)
+        Just _ -> Left ("expected string at " ++ where_ ++ "." ++ field)
+    optOrd field flds =
+      case lookup field flds of
+        Nothing -> Right Nothing
+        Just (JNum t) -> Right (Just t)
+        Just (JStr t) -> Right (Just t)
+        Just _ -> Left ("expected number at " ++ where_ ++ "." ++ field)
+
 -- | Strictly match one @$wplusOne@-shaped binding value: a @closure@
 -- RHS taking exactly one @int@ argument and returning @int@, whose body
 -- is exactly @op primop +#@ applied to the argument variable and the
--- @int@ literal @1@, with no free variables.
+-- @int@ literal @1@, with no free variables and a @reentrant@ update
+-- mode.
 requirePlusOneWorker :: JVal -> Either Refusal ()
 requirePlusOneWorker val = do
   entry <- asObj val "binding"
@@ -33,8 +84,9 @@ requirePlusOneWorker val = do
   if kind /= "closure"
     then Left ("rhs.kind is not closure: " ++ kind)
     else Right ()
+  checkUpdateReentrant (JObj rhs)
   args <- key "args" rhs >>= asArrAt "rhs.args"
-  (argName, argOrd) <- case args of
+  argIdent <- case args of
     [only] -> do
       arg <- asObjAt "rhs.args[0]" only
       reps <- key "reps" arg >>= asArrAt "rhs.args[0].reps"
@@ -42,10 +94,8 @@ requirePlusOneWorker val = do
       if repStrs /= ["int"]
         then Left "rhs.args[0].reps is not [int]"
         else Right ()
-      aid <- key "id" arg >>= asObjAt "rhs.args[0].id"
-      aname <- key "name" aid >>= asStrAt "rhs.args[0].id.name"
-      aord <- key "ord" aid >>= asNumAt "rhs.args[0].id.ord"
-      Right (aname, aord)
+      aid <- key "id" arg
+      readIdent "rhs.args[0].id" aid
     _ -> Left ("rhs.args arity is not 1: " ++ show (length args))
   typeReps <- key "type_reps" rhs >>= asArrAt "rhs.type_reps"
   typeRepStrs <- mapM asStr typeReps
@@ -70,7 +120,7 @@ requirePlusOneWorker val = do
   bargs <- key "args" body >>= asArrAt "rhs.body.args"
   case bargs of
     [vArg, lArg] -> do
-      checkVarRef vArg argName argOrd
+      checkVarRef vArg argIdent
       checkLitOne lArg
     _ -> Left ("rhs.body.args arity is not 2: " ++ show (length bargs))
   resultReps <- key "result_reps" body >>= asArrAt "rhs.body.result_reps"
@@ -79,19 +129,32 @@ requirePlusOneWorker val = do
     then Left "rhs.body.result_reps is not [int]"
     else Right ()
 
--- | The operand must be the argument variable itself (same name and
--- ordinal): @x+x@, a wrong reference, or a constant in this slot
--- refuses.
-checkVarRef :: JVal -> String -> String -> Either Refusal ()
-checkVarRef val argName argOrd = do
+-- | The operand must be the argument variable itself: the full
+-- six-field ident records of the operand @var@ and the argument @id@
+-- must agree exactly. @x+x@, a wrong reference, a constant in this
+-- slot, or a same-short-name decoy carrying a different module (or
+-- any other differing field) refuses.
+checkVarRef :: JVal -> Ident -> Either Refusal ()
+checkVarRef val argIdent = do
   vo <- asObjAt "rhs.body.args[0]" val
-  var <- key "var" vo >>= asObjAt "rhs.body.args[0].var"
-  vname <- key "name" var >>= asStrAt "rhs.body.args[0].var.name"
-  vord <- key "ord" var >>= asNumAt "rhs.body.args[0].var.ord"
-  if vname == argName && vord == argOrd
+  varVal <- key "var" vo
+  varIdent <- readIdent "rhs.body.args[0].var" varVal
+  if varIdent == argIdent
     then Right ()
     else Left ("rhs.body.args[0] is not the argument variable: "
-               ++ vname ++ " ord " ++ vord)
+               ++ show varIdent ++ " /= " ++ show argIdent)
+
+-- | The RHS update mode must be exactly @reentrant@: @single-shot@,
+-- @updatable@, a missing mode, or any other value refuses.
+checkUpdateReentrant :: JVal -> Either Refusal ()
+checkUpdateReentrant val = do
+  kvs <- asObjAt "rhs" val
+  upd <- key "update" kvs
+  case upd of
+    JStr mode
+      | mode == "reentrant" -> Right ()
+      | otherwise -> Left ("rhs.update is not reentrant: " ++ mode)
+    _ -> Left "rhs.update is not a string"
 
 -- | The second operand must be exactly the @int@ literal @1@: @x-1@
 -- (different op, caught above), @x+2@, or a non-number refuses.
@@ -125,10 +188,6 @@ asStrAt where_ _ = Left ("expected string at " ++ where_)
 asStr :: JVal -> Either Refusal String
 asStr (JStr t) = Right t
 asStr _ = Left "expected string"
-
-asNumAt :: String -> JVal -> Either Refusal String
-asNumAt _ (JNum t) = Right t
-asNumAt where_ _ = Left ("expected number at " ++ where_)
 
 key :: String -> [(String, JVal)] -> Either Refusal JVal
 key name kvs =
