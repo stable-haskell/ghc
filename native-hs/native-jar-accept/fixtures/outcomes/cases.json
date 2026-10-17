@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "license": "Apache-2.0",
+  "runtime_locale": "C.UTF-8",
+  "programs": {
+    "echo": {
+      "source": "tests/e2e/fixtures/jarhello/echo/EchoMain.hs",
+      "source_sha256": "42a93e3b5208e3a8c68cd89cbbae41956d128fd49fe7b0fe5d74b69b0f1ea843"
+    },
+    "uncaught": {
+      "source": "tests/e2e/fixtures/jarhello/uncaught/UncaughtMain.hs",
+      "source_sha256": "b4db2f4fecfa7f38d9cca253791275d761c42a4f1c686f500c8d692aee275f94"
+    },
+    "exit7": {
+      "source": "tests/e2e/fixtures/jarhello/exit7/Exit7Main.hs",
+      "source_sha256": "e5f3773dec4f685e9303083369130efb4bfae7c38f5e45f4c698debbdac527ef"
+    }
+  },
+  "cases": {
+    "echo-empty": {"program": "echo", "argv": [], "exit": 0, "stdout_hex": "", "stderr_hex": ""},
+    "echo-boundaries": {
+      "program": "echo",
+      "argv": ["a b", "  lead", "trail  ", "héllo", "🌍🌏🌎", "", "--", "a\nb"],
+      "exit": 0,
+      "stdout_hex": "6120620a20206c6561640a747261696c20200a68c3a96c6c6f0af09f8c8df09f8c8ff09f8c8e0a0a2d2d0a610a620a",
+      "stderr_hex": ""
+    },
+    "uncaught": {"program": "uncaught", "argv": [], "exit": 1, "stdout_hex": "", "stderr": "native-exact-after-existing-RX3-program-prefix-only"},
+    "exit7": {"program": "exit7", "argv": [], "exit": 7, "stdout_hex": "", "stderr_hex": ""}
+  },
+  "normalizer": {
+    "source": "scripts/conformance_lib.py",
+    "source_sha256": "6719ffb8983e464d6fb70b8a1bfe8b3716d8678d561edb99bf59b3241e2fbd36",
+    "function": "normalize_uncaught_stderr",
+    "scope": "Only leading program-name prefix; every other byte including exception class, message, call site and trailing output stays exact."
+  }
+}
