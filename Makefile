@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native native-jar-build native-jar-check-build \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -581,7 +581,7 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	echo "install-demo-java: installed to $$P"
 
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
-.NOTPARALLEL: install-demo-native native-jar-build native-jar-check-build
+.NOTPARALLEL: install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
@@ -606,23 +606,35 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	  native-hs/native-driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"
 
-install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) ## Install experimental native source-to-JAR CLI as bin/jvm-unknown-java25-ghc-native (same PREFIX layout; builds the CLI with PINNED_GHC unless NATIVE_JAR_BIN=<abs> overrides for development; builds frozen C supervisor, records tool paths; working Python command untouched)
-	@if [ -z "$(PREFIX)" ]; then echo "install-demo-native: PREFIX=<dir> is required" >&2; exit 2; fi
+SUPERVISOR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/supervisor
+supervisor-build: ## Build the frozen C supervisor with the recorded build-tree clang (no install)
 	@set -eu; \
-	P="$(PREFIX)"; JAR_BIN="$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"; \
-	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-demo-native: no jdk-home.txt; run make install-demo first" >&2; exit 2; fi; \
-	if [ ! -f "$$P/libexec/ghc-jvm/schemas/jstg-v2.schema.json" ]; then echo "install-demo-native: no schema; run make install-demo first" >&2; exit 2; fi; \
-	case "$$JAR_BIN" in /*) ;; *) echo "install-demo-native: CLI binary path must be absolute: $$JAR_BIN" >&2; exit 2;; esac; \
-	if [ ! -x "$$JAR_BIN" ]; then echo "install-demo-native: CLI binary not executable: $$JAR_BIN" >&2; exit 2; fi; \
-	TOOLS_DIR=$$(cat "$$P/libexec/ghc-jvm/frontend-tools-path.txt"); \
-	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-native: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
-	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I jvm/compiler/native -o "$$P/libexec/ghc-jvm/supervisor" jvm/compiler/native/supervisor.c; \
+	mkdir -p "$(BUILD_ROOT)/native-cli/bin"; \
+	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
+	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "supervisor-build: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
+	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I jvm/compiler/native -o "$(SUPERVISOR_BIN_DEFAULT)" jvm/compiler/native/supervisor.c
+
+install-native-cli: ## Install native CLI + supervisor + tool records into an already-validated PREFIX (no boot/frontend rebuild, no install-demo rerun)
+	@if [ -z "$(PREFIX)" ]; then echo "install-native-cli: PREFIX=<dir> is required" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; JAR_BIN="$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"; SUP_BIN="$(or $(SUPERVISOR_BIN),$(SUPERVISOR_BIN_DEFAULT))"; \
+	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-native-cli: no jdk-home.txt ($$P is not a validated install)" >&2; exit 2; fi; \
+	if [ ! -f "$$P/libexec/ghc-jvm/schemas/jstg-v2.schema.json" ]; then echo "install-native-cli: no schema ($$P is not a validated install)" >&2; exit 2; fi; \
+	if [ ! -f "$$P/libexec/ghc-jvm/frontend-tools-path.txt" ]; then echo "install-native-cli: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
+	case "$$JAR_BIN" in /*) ;; *) echo "install-native-cli: CLI binary path must be absolute: $$JAR_BIN" >&2; exit 2;; esac; \
+	if [ ! -x "$$JAR_BIN" ]; then echo "install-native-cli: CLI binary not executable: $$JAR_BIN" >&2; exit 2; fi; \
+	case "$$SUP_BIN" in /*) ;; *) echo "install-native-cli: supervisor path must be absolute: $$SUP_BIN" >&2; exit 2;; esac; \
+	if [ ! -x "$$SUP_BIN" ]; then echo "install-native-cli: supervisor not executable: $$SUP_BIN" >&2; exit 2; fi; \
 	SHA_BIN=$$(command -v sha256sum); \
-	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-demo-native: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
+	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-native-cli: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
+	install -m 755 "$$SUP_BIN" "$$P/libexec/ghc-jvm/supervisor"; \
 	printf '%s\n' "$$P/libexec/ghc-jvm/supervisor" > "$$P/libexec/ghc-jvm/supervisor-path.txt"; \
 	printf '%s\n' "$$SHA_BIN" > "$$P/libexec/ghc-jvm/sha256sum-path.txt"; \
 	install -m 755 "$$JAR_BIN" "$$P/bin/jvm-unknown-java25-ghc-native"; \
 	"$$P/bin/jvm-unknown-java25-ghc-native" --version; \
+	echo "install-native-cli: installed to $$P"
+
+install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
 	echo "install-demo-native: installed to $$P"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
