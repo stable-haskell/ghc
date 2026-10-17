@@ -4,7 +4,8 @@
 -- substitute. SOURCE ONLY until a controlled toolchain/runtime run succeeds.
 --
 -- Args (all absolute): INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC
--- C_SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR.
+-- C_SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE
+-- FRESH_OWNED_DIR.
 -- The CLI must be INSTALL_HOME/bin/jvm-unknown-java25-ghc-native. Its normal
 -- installed tool records are used, without schema/frontend/tool overrides.
 -- REPOSITORY supplies the unchanged localimport fixtures and jvm_sandbox.py;
@@ -15,9 +16,12 @@
 -- packages base, directory, filepath, unix, bytestring, text only. The caller
 -- binds the complete immutable prefix, pinned tools/JDK/helper closure and
 -- sources before/after, provides the established sanitized SDK environment
--- (including pinned otool on PATH), and an outer deny-network compiler
--- sandbox plus complete-tree RSS4GiB/process24/log32MiB/live-host/total-wall
--- supervision. This executable is not a replacement for that outer guard.
+-- (including pinned otool on PATH), and complete-tree
+-- RSS4GiB/process24/log32MiB/live-host/total-wall supervision. Run this trusted
+-- controller OUTSIDE a sandbox: Darwin cannot apply the guest profile from an
+-- already sandboxed process (sandbox.h). The supplied immutable compiler
+-- profile is applied separately to every GHC/CLI/profile-builder child.
+-- This executable is not a replacement for the outer resource guard.
 -- CLI invocations have 300s wall/60s CPU bounds, internal stages 120s/60s;
 -- native build/profile/runtime invocations have 120s/60s bounds. No unbounded
 -- subprocess or shell command is used. Runtime profiles reuse jvm_sandbox,
@@ -54,7 +58,13 @@ import System.Posix.Files
 data Tools = Tools
   { installHome :: FilePath, installedCli :: FilePath, nativeGhc :: FilePath
   , supervisor :: FilePath, sha256sum :: FilePath, python :: FilePath
-  , repository :: FilePath, relocatedJdk :: FilePath }
+  , repository :: FilePath, relocatedJdk :: FilePath, compilerProfile :: FilePath }
+  deriving (Show)
+
+-- Roles are chosen at the call site, never inferred from argv or log labels.
+-- A guest receives ONLY its dedicated runtime profile, never a nested compiler
+-- profile. HOME/TMPDIR belong to that guest's exclusively owned runtime work.
+data ChildRole = CompilerChild | GuestRuntime FilePath FilePath FilePath
   deriving (Show)
 
 pinnedGhc :: FilePath
@@ -73,13 +83,13 @@ main = do
   hSetBuffering stdout LineBuffering
   args <- getArgs
   case args of
-    [home, cli, ghc, sup, sha, py, repo, jdk, owned] -> do
+    [home, cli, ghc, sup, sha, py, repo, jdk, profile, owned] -> do
       assert "all paths must be absolute and NUL-free"
         (all (\p -> isAbsolute p && '\0' `notElem` p) args)
       assert "native oracle is the exact pinned GHC" (ghc == pinnedGhc)
-      check (Tools home cli ghc sup sha py repo jdk) owned
+      check (Tools home cli ghc sup sha py repo jdk profile) owned
     _ -> ioError (userError
-      "UNRUN: expected INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC C_SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR")
+      "UNRUN: expected INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC C_SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR")
 
 check :: Tools -> FilePath -> IO ()
 check tools ownedSpelling = do
@@ -90,7 +100,7 @@ check tools ownedSpelling = do
       sandboxModule = repository tools </> "scripts/jvm_sandbox.py"
       boundPaths = [installedCli tools, nativeGhc tools, supervisor tools,
         sha256sum tools, python tools, javaSpelling, fixtureMain, fixtureHelper,
-        sandboxModule]
+        sandboxModule, compilerProfile tools]
   mapM_ requireFile boundPaths
   cli <- canonicalizePath (installedCli tools)
   expectedCli <- canonicalizePath (installHome tools </> "bin/jvm-unknown-java25-ghc-native")
@@ -215,14 +225,22 @@ bindings tools = mapM $ \path -> do
 -- Raw captured streams are saved even when the drain or process refuses.
 run :: Tools -> FilePath -> String -> FilePath -> Double -> FilePath -> [String]
     -> IO (ProcOutcome, BS.ByteString, BS.ByteString)
-run tools owned label cwd seconds tool args = do
+run = runChild CompilerChild
+
+runChild :: ChildRole -> Tools -> FilePath -> String -> FilePath -> Double -> FilePath -> [String]
+    -> IO (ProcOutcome, BS.ByteString, BS.ByteString)
+runChild role tools owned label cwd seconds tool args = do
   let logDir = owned </> label
       tmp = logDir </> "tmp"
       home = logDir </> "home"
-      argv = ["TMPDIR=" ++ tmp, "HOME=" ++ home, tool] ++ args
+      (environment, profile) = case role of
+        CompilerChild -> (["TMPDIR=" ++ tmp, "HOME=" ++ home], compilerProfile tools)
+        GuestRuntime guestProfile guestHome guestTmp ->
+          (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ guestHome, "TMPDIR=" ++ guestTmp], guestProfile)
+      argv = environment ++ ["/usr/bin/sandbox-exec", "-f", profile, tool] ++ args
       request = SupervisedRequest (supervisor tools) "/usr/bin/env" argv seconds 60 (seconds + 15)
   mapM_ createDirectory [logDir, tmp, home]
-  writeFile (logDir </> "request.txt") (show (cwd, request) ++ "\n")
+  writeFile (logDir </> "request.txt") (show (role, cwd, request) ++ "\n")
   start <- getMonotonicTime
   putStrLn ("START " ++ label)
   outcome <- withCurrentDirectory cwd (runCaptured request (CaptureCaps 1048576 4194304 1048576 4194304))
@@ -336,9 +354,7 @@ runtime tools owned label java jdk input jar = do
   (profileOut, profileErr) <- successBytes "runtime profile construction" prepared
   assert "profile construction has no output" (BS.null profileOut && BS.null profileErr)
   let productArgs = maybe ["+RTS", "-M64m", "-RTS"] (const ["-jar", copied]) jar
-  result <- run tools owned label cwd 120 "/usr/bin/env"
-    (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ home, "TMPDIR=" ++ work,
-      "/usr/bin/sandbox-exec", "-f", sb, exe] ++ productArgs)
+  result <- runChild (GuestRuntime sb home work) tools owned label cwd 120 exe productArgs
   (out, err) <- successBytes label result
   assert (label ++ ": empty runtime stderr") (BS.null err)
   entries <- sort <$> listDirectory work
