@@ -31,7 +31,7 @@ module WordPredicateLiteral (projectWordPredicateLiteralPlan) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (foldl', nub)
+import Data.List (nub)
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (WantedWorker (..))
