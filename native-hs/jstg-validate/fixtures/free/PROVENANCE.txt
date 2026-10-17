@@ -1,0 +1,52 @@
+SPDX-License-Identifier: Apache-2.0
+V4.2 only. Caller prerequisite: full schema and header validation.
+Synthetic full headers copied from production Main SHA256 ae55452f2c9376f21a24ec166ce9cc10bfc5458bec077ed737473bf4a69e248c.
+Real pos-real-C4Rec-O0.json is copied BYTE-FOR-BYTE from protected jstg2/fixtures/pos.C4Rec-O0.json SHA256 cfebe25c9f69e380cba2c0b1306654f05bc09ef9b3c1a68d5ed76351c3f3bf61.
+Original capture provenance: jstg2/fixtures/PROVENANCE.json and jstg2/make_fixtures.py; repository Apache-2.0.
+Reference: unmodified jstg2.validate.validate over canonical bytes.
+Pass means V4.2 only. Independent V3.4/V9.1 findings on boundary probes remain explicit.
+Constructor-in-free is Uncovered here because binding-identity schema admission is a prerequisite; protected schema correctly rejects it under V4.2.
+Each negative was independently required to have V4.2 before committing this expected corpus.
+neg-alt-binder-in-scrutinee.json Fail oracle=V4.1,V4.2,V9.1
+neg-alt-sibling-leak.json Fail oracle=V4.1,V4.2,V9.1
+neg-case-binder-not-in-scrutinee.json Fail oracle=V4.1,V4.2
+neg-duplicate-capture.json Fail oracle=V4.2
+neg-global-capture.json Fail oracle=V4.2
+neg-internal-global-capture.json Fail oracle=V4.1,V4.2
+neg-name-is-part-of-identity.json Fail oracle=V4.1,V4.2
+neg-namespace-is-part-of-identity.json Fail oracle=V4.1,V4.2
+neg-noescape-nonrec-self.json Fail oracle=V4.1,V4.2
+neg-nonrecursive-self-in-rhs.json Fail oracle=V4.1,V4.2
+neg-ordinal-is-part-of-identity.json Fail oracle=V4.1,V4.2
+neg-own-argument-not-in-definition-scope.json Fail oracle=V4.1,V4.2
+neg-parent-is-part-of-identity.json Fail oracle=V4.1,V4.2
+neg-scrutinee-case-binder-leak.json Fail oracle=V4.1,V4.2
+neg-sibling-closure-argument-leak.json Fail oracle=V4.1,V4.2
+neg-tick-traversal.json Fail oracle=V4.1,V4.2
+neg-top-global-capture.json Fail oracle=V4.2
+neg-top-local-capture.json Fail oracle=V4.1,V4.2
+neg-unbound-capture.json Fail oracle=V4.1,V4.2
+pos-alt-binder-capture.json Pass oracle=V9.1
+pos-ancestor-not-listed-by-parent-capture.json Pass oracle=VALID
+pos-case-binder-in-alt.json Pass oracle=VALID
+pos-closure-outer-scope-survives-same-id.json Pass oracle=V3.4
+pos-multiple-distinct-captures.json Pass oracle=VALID
+pos-noescape-recursive-capture.json Pass oracle=VALID
+pos-nonrecursive-binder-in-body.json Pass oracle=VALID
+pos-outer-argument.json Pass oracle=VALID
+pos-outer-survives-inner-sibling.json Pass oracle=V3.4
+pos-real-C4Rec-O0.json Pass oracle=VALID
+pos-recursive-group-in-rhs.json Pass oracle=VALID
+pos-same-name-different-ordinal.json Pass oracle=VALID
+pos-same-name-different-parent.json Pass oracle=VALID
+pos-tick-traversal.json Pass oracle=VALID
+pos-top-empty.json Pass oracle=VALID
+pos-unlisted-body-use-not-v42.json Pass oracle=VALID
+pos-unused-capture-is-legal.json Pass oracle=VALID
+unc-constructor-is-not-binding.json Uncovered oracle=V4.2
+unc-free-not-array.json Uncovered oracle=V5.3
+unc-identity-extra-field.json Uncovered oracle=V3.1
+unc-let-rec-not-bool.json Uncovered oracle=V6.1
+unc-missing-bindings.json Uncovered oracle=V1.2
+unc-missing-closure-body.json Uncovered oracle=V5.3
+unc-unknown-expression.json Uncovered oracle=V6.1
