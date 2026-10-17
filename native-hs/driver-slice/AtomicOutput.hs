@@ -36,6 +36,10 @@ import System.IO (hClose, openTempFile)
 -- * On @action@ exception (or rename failure) the staging file is
 --   removed best-effort, the exception propagates, and a pre-existing
 --   @final@ is untouched; a fresh publish leaves no @final@ behind.
+-- * The atomic rename is the commit point: once it succeeds, @final@
+--   holds the complete new bytes. There is deliberately NO async
+--   post-publication rollback: an asynchronous exception arriving
+--   after the commit leaves the published @final@ in place.
 -- * Paths containing spaces need no special handling: no shell is
 --   involved.
 withAtomicOutput :: FilePath -> (FilePath -> IO a) -> IO a
@@ -46,11 +50,22 @@ withAtomicOutput final action = bracketOnError acquire release run
       let d = takeDirectory final
       in if null d then "." else d
 
+    -- The outer 'bracketOnError' only owns the staging path after
+    -- 'acquire' returns, so the raw @(staging, Handle)@ pair is
+    -- bracketed here immediately: if the 'hClose' below throws
+    -- (synchronously or via an interruptible asynchronous exception)
+    -- the handle is closed best-effort AND the staging file is still
+    -- removed best-effort (the close failure never skips the removal),
+    -- and the original exception propagates (cleanup swallows its own
+    -- failures).
     acquire :: IO FilePath
-    acquire = do
-      (staging, h) <- openTempFile dir (takeFileName final <.> "atomic")
-      hClose h
-      pure staging
+    acquire =
+      bracketOnError
+        (openTempFile dir (takeFileName final <.> "atomic"))
+        (\(staging, h) -> do
+          hClose h `catch` (\(_ :: SomeException) -> pure ())
+          removeFile staging `catch` (\(_ :: SomeException) -> pure ()))
+        (\(staging, h) -> hClose h >> pure staging)
 
     -- Best-effort: the callback may have moved or removed the
     -- staging file itself before failing; the original exception
