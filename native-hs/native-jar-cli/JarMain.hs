@@ -69,10 +69,11 @@ import InstalledResources
   )
 import PruneStage (PruneTools (..))
 import SourceToJar
-  ( JarFailure (..)
+  ( AutoTools (..)
+  , JarFailure (..)
   , JarRequest (..)
   , renderFailure
-  , runSourceToJarAnnounced
+  , runSourceToJarAutoAnnounced
   , runSourceToJarPrunedAnnounced
   )
 import SupervisedCapture (CaptureCaps (..))
@@ -299,6 +300,16 @@ runJar opts = do
           -- legacy entry keeps its loud 'jrPrune' refusal for direct
           -- API callers; the installed 334 binary stays bound until a
           -- new candidate passes.
+          --
+          -- NEW QUALIFICATION CANDIDATE (UNQUALIFIED: the maintained
+          -- 3-case public auto acceptance has not run yet, so no
+          -- support claim): the non-prune public CLI routes to the
+          -- automatic single-worker entry, which fires exactly the
+          -- same two phase lines and returns the ordinary product
+          -- unless exactly one worker selects a native plan. The
+          -- legacy 'runSourceToJar' functions stay available in the
+          -- library for API callers; no new flag, worker guess, or
+          -- protocol is added here.
           if coPrune opts
             then case pruneTools resources of
               Left why -> do
@@ -309,8 +320,8 @@ runJar opts = do
                   runSourceToJarPrunedAnnounced putStrLn tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAnnounced putStrLn req
-              report outcome
+              outcome <- runSourceToJarAutoAnnounced putStrLn AutoTools req
+              report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do
