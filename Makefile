@@ -848,7 +848,7 @@ install-native-cli: ## Install native CLI + supervisor + tool records into an al
 	"$$P/bin/$$BIN_NAME" --version; \
 	echo "install-native-cli: installed to $$P"
 
-install-native-command: ## Opt-in normal-command install in a NEW PREFIX: full resource/native prepare (install-demo-native) then promotion of the native binary over bin/jvm-unknown-java25-ghc (-native dev-compat name kept); not a deploy switch, qualification pending
+install-native-command: ## Opt-in normal-command install in a NEW PREFIX: full resource/native prepare (install-demo-native) then promotion of the native binary over bin/jvm-unknown-java25-ghc (-native dev-compat name kept); experimental, scoped USAGE evidence only, no deployment claim
 	@if [ -z "$(PREFIX)" ]; then echo "install-native-command: PREFIX=<new dir> is required" >&2; exit 2; fi
 	@$(MAKE) install-demo-native PREFIX="$(PREFIX)"
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc

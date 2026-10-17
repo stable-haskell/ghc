@@ -292,14 +292,23 @@ refuses before writing anything if any of them already exists.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
-The normal command `bin/jvm-unknown-java25-ghc` is qualified for
-fresh-Hello compile, preserved failed rebuild, and two copied
-no-Python JAR runs, carrying the exact `170` UX plus `4+2`
-evidence; install it opt-in via `make install-native-command
-PREFIX=<new-dir>`, which keeps the `-native` dev-compat name.
+Accepted R stays exactly scoped and unchanged: the normal command
+`bin/jvm-unknown-java25-ghc` is qualified for fresh-Hello compile,
+preserved failed rebuild, and two copied no-Python JAR runs,
+carrying the exact `170` UX plus `4+2` evidence (record
+`59be2dba`). That R scope does not cover the installed-CLI Fresh
+Hello row below, which stays UNRUN on fixtures only. Accepted N
+(the native CLI rows below) is likewise unchanged by the auto
+work. Supported setup enters through
+`nix develop -c make prepare-demo` for demo inputs and
+`make install-native-command PREFIX=<new-dir>` for the opt-in
+install, which keeps the `-native` dev-compat name.
 Goal29 (whole native backend) is distinct from driver
 retirement and stays incomplete; the Java codegen/API writer
-stays intermediate. Remaining native-backend limits: plan-auto
+stays intermediate. The A+B auto 3 cases passed combined on
+product CLI `8e56` / compiler `da22` / prefix `656`, but the new
+Auto closed-NoPython proof is still owed and genuine parked
+inputs stay UNRUN. Remaining native-backend limits: plan-auto
 selection, order-family captures, wakeup live pipe, and the
 stale historical `42bc` provenance (retained while actual
 `3d67` is authoritative; maintenance backlog, not a blocker).
@@ -315,3 +324,5 @@ stale historical `42bc` provenance (retained while actual
 | Prune equivalence | `0aaaa` + NoPy 2 prune (`170` only) | — |
 | Validation parity | `29f` 37+15 while closure same | — |
 | No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
+| Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
+| Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
