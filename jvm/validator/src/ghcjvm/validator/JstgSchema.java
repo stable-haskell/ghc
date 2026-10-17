@@ -482,7 +482,10 @@ final class JstgSchema {
                         "type", "object",
                         "additionalProperties", false,
                         "required", l("rep", "t"),
-                        "properties", m("t", m("const", "prim"), "rep", ref("rep"))))));
+                        // Stripped: rep is a node reference, so the shallow
+                        // contract carries the empty schema here; the walk
+                        // checks the value against rep itself (V8.1).
+                        "properties", m("t", m("const", "prim"), "rep", any())))));
 
     defs.put(
         "alt",

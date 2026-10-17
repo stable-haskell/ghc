@@ -484,9 +484,13 @@ final class Schema {
    */
   static String describe(Error error) {
     if (error.validator().equals("oneOf") && !error.context().isEmpty()) {
+      // Group by the branch index relative to this oneOf error, as
+      // validate._describe groups by relative_schema_path[0]: context paths
+      // are absolute, so the branch sits just past this error's own path.
+      int base = error.schemaPath().size();
       LinkedHashMap<Object, List<Error>> branches = new LinkedHashMap<>();
       for (Error sub : error.context()) {
-        Object key = sub.schemaPath().isEmpty() ? null : sub.schemaPath().get(0);
+        Object key = sub.schemaPath().size() > base ? sub.schemaPath().get(base) : null;
         branches.computeIfAbsent(key, ignored -> new ArrayList<>()).add(sub);
       }
       ArrayList<List<Error>> meant = new ArrayList<>();

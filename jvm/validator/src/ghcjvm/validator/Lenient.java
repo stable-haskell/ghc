@@ -130,6 +130,16 @@ final class Lenient {
           i = expectWord(text, i, "null");
           needValue = false;
           justComma = false;
+        } else if (c == 'N') {
+          // Python's json accepts NaN wherever a value goes.
+          i = expectWord(text, i, "NaN");
+          needValue = false;
+          justComma = false;
+        } else if (c == 'I') {
+          // Python's json accepts Infinity wherever a value goes.
+          i = expectWord(text, i, "Infinity");
+          needValue = false;
+          justComma = false;
         } else if (c == '-' || (c >= '0' && c <= '9')) {
           i = skipNumber(text, i);
           needValue = false;
@@ -181,6 +191,11 @@ final class Lenient {
     throw new IllegalStateException("word");
   }
 
+  /**
+   * Skips one string under Python {@code json} rules: only {@code " \ / b f
+   * n r t} and {@code uXXXX} escapes, and no raw control characters. A bad
+   * escape is not lenient JSON (V1.3), where the old code accepted anything.
+   */
   private static int skipString(String text, int i) {
     // text.charAt(i) is the opening quote.
     int j = i + 1;
@@ -190,7 +205,27 @@ final class Lenient {
         return j + 1;
       }
       if (c == '\\') {
-        j += 2;
+        if (j + 1 >= text.length()) {
+          throw new IllegalStateException("string");
+        }
+        char e = text.charAt(j + 1);
+        if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+          j += 2;
+        } else if (e == 'u') {
+          if (j + 5 >= text.length()) {
+            throw new IllegalStateException("string");
+          }
+          for (int k = j + 2; k < j + 6; k++) {
+            if (!isHexChar(text.charAt(k))) {
+              throw new IllegalStateException("string");
+            }
+          }
+          j += 6;
+        } else {
+          throw new IllegalStateException("string");
+        }
+      } else if (c < 0x20) {
+        throw new IllegalStateException("string");
       } else {
         j++;
       }
@@ -198,22 +233,43 @@ final class Lenient {
     throw new IllegalStateException("string");
   }
 
+  private static boolean isHexChar(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  }
+
+  /**
+   * Skips one number under Python {@code json} rules: strict JSON numbers
+   * (no leading zeros, digits required around {@code .} and exponents) plus
+   * {@code -Infinity}. An incomplete number is not lenient JSON (V1.3).
+   */
   private static int skipNumber(String text, int i) {
     int j = i;
     if (j < text.length() && text.charAt(j) == '-') {
+      if (text.startsWith("-Infinity", j)) {
+        return j + "-Infinity".length();
+      }
       j++;
     }
-    if (j < text.length() && text.charAt(j) == '0') {
+    if (j >= text.length()) {
+      throw new IllegalStateException("number");
+    }
+    if (text.charAt(j) == '0') {
       j++;
-    } else {
-      while (j < text.length() && Character.isDigit(text.charAt(j))) {
+    } else if (text.charAt(j) >= '1' && text.charAt(j) <= '9') {
+      while (j < text.length() && text.charAt(j) >= '0' && text.charAt(j) <= '9') {
         j++;
       }
+    } else {
+      throw new IllegalStateException("number");
     }
     if (j < text.length() && text.charAt(j) == '.') {
       j++;
-      while (j < text.length() && Character.isDigit(text.charAt(j))) {
+      int digits = j;
+      while (j < text.length() && text.charAt(j) >= '0' && text.charAt(j) <= '9') {
         j++;
+      }
+      if (j == digits) {
+        throw new IllegalStateException("number");
       }
     }
     if (j < text.length() && (text.charAt(j) == 'e' || text.charAt(j) == 'E')) {
@@ -221,12 +277,13 @@ final class Lenient {
       if (j < text.length() && (text.charAt(j) == '+' || text.charAt(j) == '-')) {
         j++;
       }
-      while (j < text.length() && Character.isDigit(text.charAt(j))) {
+      int digits = j;
+      while (j < text.length() && text.charAt(j) >= '0' && text.charAt(j) <= '9') {
         j++;
       }
-    }
-    if (j == i) {
-      throw new IllegalStateException("number");
+      if (j == digits) {
+        throw new IllegalStateException("number");
+      }
     }
     return j;
   }

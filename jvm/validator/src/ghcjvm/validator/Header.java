@@ -84,18 +84,24 @@ final class Header {
       findings.add(
           new Finding("V1.2", "#/" + Canonical.escapePointer(key), "unknown top-level key " + Canonical.pyRepr(key)));
     }
+    // The oracle reports every unequal value under V1.2, whatever its type:
+    // doc["format"] != FORMAT fires for numbers, booleans, arrays, and
+    // objects too, with the value's own repr in the message.
     Value format = doc.fields().get("format");
-    if (format instanceof Value.Str s && !s.text().equals(FORMAT)) {
+    if (format != null && !(format instanceof Value.Str s && s.text().equals(FORMAT))) {
       findings.add(
-          new Finding("V1.2", "#/format", "format is " + Canonical.pyRepr(s.text()) + ", not " + Canonical.pyRepr(FORMAT)));
+          new Finding(
+              "V1.2",
+              "#/format",
+              "format is " + Canonical.pyReprValue(format) + ", not " + Canonical.pyRepr(FORMAT)));
     }
     Value version = doc.fields().get("version");
-    if (version instanceof Value.Str s && !ACCEPTED_VERSIONS.contains(s.text())) {
+    if (version != null && !(version instanceof Value.Str s && ACCEPTED_VERSIONS.contains(s.text()))) {
       findings.add(
           new Finding(
               "V1.2",
               "#/version",
-              "version " + Canonical.pyRepr(s.text()) + " is not one of " + String.join(", ", ACCEPTED_VERSIONS)));
+              "version " + Canonical.pyReprValue(version) + " is not one of " + String.join(", ", ACCEPTED_VERSIONS)));
     }
   }
 

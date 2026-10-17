@@ -212,6 +212,9 @@ final class Semantics {
 
   // -- section 3 --------------------------------------------------------
 
+  /** Ordinal scope key: the (ns, parent, name) triple, as Python's tuple key. */
+  private record OrdKey(String ns, String parent, String name) {}
+
   private void topBinders() {
     ArrayList<Value> binders = new ArrayList<>();
     ArrayList<String> paths = new ArrayList<>();
@@ -230,7 +233,7 @@ final class Semantics {
         }
       }
     }
-    Map<String, Integer> nextOrdinal = new java.util.HashMap<>();
+    Map<OrdKey, Integer> nextOrdinal = new java.util.HashMap<>();
     for (int k = 0; k < binders.size(); k++) {
       Value.Obj ident = (Value.Obj) binders.get(k);
       String path = paths.get(k);
@@ -250,8 +253,8 @@ final class Semantics {
         top.put(rendering, path);
       }
       if (Value.has(ident, "ord")) {
-        String key =
-            Value.text(ident, "ns") + "\0" + Value.text(ident, "parent") + "\0" + Value.text(ident, "name");
+        OrdKey key =
+            new OrdKey(Value.text(ident, "ns"), Value.text(ident, "parent"), Value.text(ident, "name"));
         int expected = nextOrdinal.getOrDefault(key, 0);
         nextOrdinal.put(key, expected + 1);
         int ord = ((Value.Num) Value.field(ident, "ord")).number();
@@ -270,11 +273,12 @@ final class Semantics {
   private void localOrdinals(Value rhs, String path) {
     ArrayList<BinderAt> binders = new ArrayList<>();
     collectLocalBinders((Value.Obj) rhs, path, binders);
-    Map<String, Integer> nextOrdinal = new java.util.HashMap<>();
+    Map<OrdKey, Integer> nextOrdinal = new java.util.HashMap<>();
     Map<String, String> bound = new java.util.HashMap<>();
     for (BinderAt entry : binders) {
       Value.Obj ident = (Value.Obj) Value.field((Value.Obj) entry.binder(), "id");
-      String key = Value.text(ident, "ns") + "\0" + Value.text(ident, "parent") + "\0" + Value.text(ident, "name");
+      OrdKey key =
+          new OrdKey(Value.text(ident, "ns"), Value.text(ident, "parent"), Value.text(ident, "name"));
       int expected = nextOrdinal.getOrDefault(key, 0);
       nextOrdinal.put(key, expected + 1);
       String rendering = Canonical.rendering(ident);
@@ -435,6 +439,27 @@ final class Semantics {
     };
   }
 
+  /**
+   * Parses a schema-admitted integer literal, accepting the single trailing
+   * newline Python's {@code $}-anchored patterns admit, exactly as Python's
+   * {@code int} does ({@code int("1\n") == 1}). Returns {@code null} when the
+   * text is not an integer.
+   */
+  private static BigInteger parseInt(String value) {
+    try {
+      return new BigInteger(value);
+    } catch (NumberFormatException first) {
+      if (value.endsWith("\n")) {
+        try {
+          return new BigInteger(value.substring(0, value.length() - 1));
+        } catch (NumberFormatException second) {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+
   private void lit(Value.Obj lit, String path) {
     String kind = Value.text(lit, "l");
     if ("number".equals(kind)) {
@@ -447,11 +472,7 @@ final class Semantics {
       String digits = value.startsWith("-") ? value.substring(1) : value;
       BigInteger parsed = null;
       if (digits.length() <= 20) {
-        try {
-          parsed = new BigInteger(value);
-        } catch (NumberFormatException e) {
-          parsed = null;
-        }
+        parsed = parseInt(value);
       }
       if (digits.length() > 20
           || parsed == null
@@ -463,11 +484,7 @@ final class Semantics {
       String value = Value.text(lit, "value");
       BigInteger parsed = null;
       if (value.length() <= 7) {
-        try {
-          parsed = new BigInteger(value);
-        } catch (NumberFormatException e) {
-          parsed = null;
-        }
+        parsed = parseInt(value);
       }
       if (value.length() > 7 || parsed == null || parsed.compareTo(MAX_CODE_POINT) > 0) {
         add("V7.2", path + "/value", "char value " + value + " is not a code point");
