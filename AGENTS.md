@@ -176,3 +176,45 @@ A task is complete only when:
 - resource and process cleanup checks pass;
 - no critical/high finding remains unresolved or hidden;
 - the completion record states exact evidence, defects, target-defined behavior, remaining uncertainty, and the next permitted goal.
+
+## Standing execution policy (operator 2026-10-17; recorded, no approval cycle)
+
+- BUILD is the default (canonical [/Users/angerman/Projects/zw3rk/jvm-ghc/AGENTS.md](/Users/angerman/Projects/zw3rk/jvm-ghc/AGENTS.md),
+  SHA `3a4e961b…`, supersedes older workflow rules here; its outcomes,
+  contracts, and safety constraints still apply). No per-commit full gates,
+  freeze/re-review rounds, review clocks, or new-goal/packet ceremony for a
+  routine slice.
+- Deployment direction: the Java driver is INTERMEDIATE. Final is the native
+  Haskell compiler (Goal 0029, blocked) then the no-JDK writer (Goal 0030,
+  blocked); Java 25 names the application target. Canonical goals:
+  `goals/0029-minimal-jdk-haskell-backend.md` (SHA `bfacd51d…`),
+  `goals/0030-no-jdk-classfile-writer.md` (SHA `ec9d4718…`) in
+  `/Users/angerman/Projects/zw3rk/jvm-ghc`. Blocked prerequisites stay
+  untouched; no premature activation. Current Java-driver/memmove/UTF8 work
+  is the executable baseline 0029 depends on.
+- Capacity: continuously refill useful disjoint writers up to 6 TOTAL
+  including the integrator and all descendants, within host caps; exactly
+  one heavy job globally (lease file `state/leases/0028-demo-heavy.json`).
+  Reconcile deliveries first, retain authors through corrections, serialize
+  shared integration. Report implementation / integration / qualification /
+  research / queued / completed separately; queued and idle are not active.
+  With spare slots, name the concrete resource/interface/ownership/ready-work
+  limitation instead of inventing work. No push.
+- Current roster (2026-10-17, branch `agent/grok/0028-standalone-adopt`):
+  integrator Muse owns shared interfaces/wiring/build/install/Spec/Codegen/
+  Loader/inventory. Completed intakes: BCO/Primops/spec_gen+S2b, Float+Double
+  ABI, pruner+SIMD, validator port+5 fixes+CLI, driver facade+CLI parity
+  batch (phase messages, bounded diagnostics, timeout bound, identity
+  refusal), C supervisor helper (+9 tests), memmove joint slice, UTF8
+  consumer, pruner regression suite, upstream exec route (+Make target).
+  Qualification green: SubprocessCheck 3/3, MemMoveCheck 44/44,
+  MemmoveCopyCheck all, validator CLI 3/3, pruner 6/6+23/23, offaddr setup
+  5/5, byte-model 240/240, exec inventory 7/7. Carried natives: Float/Double
+  O0/O1, UTF8 O0/O1, Hello 11B legs; memmove installed-compile rc=0.
+  Active writers: floatdouble-foreign slice only (loaned Admission/Codegen;
+  integrator touches neither until intake). Queued (integrator-owned):
+  schema-drift negative, supervisor caller/install wiring, array intake,
+  supervisor clock/EPERM delta tests, offaddr/acceptance/pruner/exec JVM
+  legs. Blocked in this shell: any sandbox-exec leg (nested-sandbox EPERM;
+  owed to Root windows, never a product failure). Heavy lease: FREE except
+  Root UTF8 retained-jar replay window.
