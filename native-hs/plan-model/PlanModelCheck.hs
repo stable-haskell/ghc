@@ -291,34 +291,56 @@ checkCanonical = fmap sum (mapM checkOne vectors)
              return 1
 
 -- | v1.1 gate legs (accepted ADR26 amendment): per-gate opcode
--- vocabulary over manually-built typed plans plus JSON-text probes.
--- v1 carrying a bitwise op refuses at validation (decode stays
--- structural); v1.1 accepts it; unknown gates refuse with any code;
--- v1.1 old-ops-only round-trips with its gate retained, never
--- inferred from ops; the v1.1 emitter keeps v1 bindings.
+-- vocabulary over manually-built typed plans plus raw-decode probes.
+-- All three bitwise ops are covered, never land only: v1 carrying any
+-- of them refuses at RAW DECODE in the historical unknown-op class,
+-- asserted on 'decodePlan' directly so a validate-only refusal cannot
+-- hide; v1.1 accepts each at decode, encode, and manual typed
+-- validation; unknown gates refuse with any code but still decode
+-- old-ops-only plans structurally, with refusal at validation; the
+-- v1.1 emitter keeps v1 bindings.
 checkGateV11 :: Plan -> String -> IO Int
 checkGateV11 plan golden = fmap sum (sequence legs)
   where
-    toBit OLAdd = OLAnd
-    toBit op = op
-    bitCode = map toBit (pCode plan)
-    hasBitSite = bitCode /= pCode plan
     withGate gate p =
       p {pAdmission = (pAdmission p) {aGate = gate}}
-    v1Bit = plan {pCode = bitCode}
-    v11Bit = withGate planGateV11 v1Bit
-    v11Old = withGate planGateV11 plan
+    hasBitSite = any (== OLAdd) (pCode plan)
     v9Old = withGate "native-plan-v9" plan
-    roundtripV11 =
-      case parseJson (encodePlan v11Old) of
-        Left _ -> False
-        Right val ->
-          case decodePlan val of
-            Left _ -> False
-            Right back ->
-              back == v11Old
-              && aGate (pAdmission back) == planGateV11
-              && isRight (validatePlan back)
+    variants :: [(Op, String)]
+    variants = [(OLAnd, "land"), (OLOr, "lor"), (OLXor, "lxor")]
+    rawDecode :: String -> Either String Plan
+    rawDecode text =
+      case parseJson text of
+        Left err -> Left ("unparsable: " ++ err)
+        Right val -> decodePlan val
+    perOp (bop, name) =
+      let toBit OLAdd = bop
+          toBit op = op
+          bitCode = map toBit (pCode plan)
+          v1Bit = plan {pCode = bitCode}
+          v11Bit = withGate planGateV11 v1Bit
+          v1json = replaceOnce "\"op\":\"ladd\"" ("\"op\":\"" ++ name ++ "\"") golden
+          v11json = v1json >>= replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v1.1\""
+          roundtrip =
+            case parseJson (encodePlan v11Bit) of
+              Left _ -> False
+              Right val ->
+                case decodePlan val of
+                  Left _ -> False
+                  Right back ->
+                    back == v11Bit
+                    && aGate (pAdmission back) == planGateV11
+                    && isRight (validatePlan back)
+      in [ check ("v1-" ++ name ++ "-validate-refused")
+              (hasBitSite && isLeft (validatePlan v1Bit))
+          , check ("v11-" ++ name ++ "-validate-accepted")
+              (hasBitSite && isRight (validatePlan v11Bit))
+          , check ("v1-" ++ name ++ "-decode-refuses")
+              (maybe False (== Left ("unknown op: " ++ name)) (rawDecode <$> v1json))
+          , check ("v11-" ++ name ++ "-pipeline-accepted")
+              (maybe False isRight (pipeline <$> v11json))
+          , check ("v11-" ++ name ++ "-roundtrip-gate") roundtrip
+          ]
     emitterV11 =
       case ( emitAdmission w docH srcH
            , emitAdmissionV11 w docH srcH
@@ -334,23 +356,17 @@ checkGateV11 plan golden = fmap sum (sequence legs)
         w = specWorker acceptSpec
         docH = specDocHash acceptSpec
         srcH = specSrcHash acceptSpec
-    jsonV11old =
-      case replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v1.1\"" golden of
-        Nothing -> False
-        Just text -> isRight (pipeline text)
-    jsonV1bit =
-      case replaceOnce "\"op\":\"ladd\"" "\"op\":\"land\"" golden of
-        Nothing -> False
-        Just text -> isLeft (pipeline text)
+    splitUnknown =
+      case rawDecode <$> replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v0\"" golden of
+        Just (Right back) -> (True, isLeft (validatePlan back))
+        _ -> (False, False)
     legs =
-      [ check "v1-bitwise-refused" (hasBitSite && isLeft (validatePlan v1Bit))
-      , check "v11-bitwise-accepted" (hasBitSite && isRight (validatePlan v11Bit))
-      , check "unknown-gate-refused" (isLeft (validatePlan v9Old))
-      , check "v11-oldops-roundtrip-gate" roundtripV11
-      , check "v11-emitter-bindings" emitterV11
-      , check "json-v11-gate-accepted" jsonV11old
-      , check "json-v1-bitwise-refused" jsonV1bit
-      ]
+      concatMap perOp variants
+        ++ [ check "unknown-gate-typed-refused" (isLeft (validatePlan v9Old))
+           , check "json-unknown-gate-decodes" (fst splitUnknown)
+           , check "json-unknown-gate-validates-refuses" (snd splitUnknown)
+           , check "v11-emitter-bindings" emitterV11
+           ]
     check label verdict =
       if verdict
         then putStrLn ("PASS gate-v11 " ++ label) >> return 0

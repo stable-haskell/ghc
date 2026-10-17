@@ -104,6 +104,7 @@ public final class PlanDecode {
     List<Plan.Op> code = code(arr(root.get("code"), "plan.code"));
     Plan.Admission admission =
         admission(obj(root.get("admission"), "plan.admission"));
+    gateOps(code, admission.gate());
     List<Object> regions = arr(root.get("regions"), "plan.regions");
     if (!regions.isEmpty()) {
       throw new PlanRefused("plan.regions must be [] in v1");
@@ -113,6 +114,29 @@ public final class PlanDecode {
     Plan.Limits limits = limits(obj(root.get("limits"), "plan.limits"));
     return new Plan.PlanData(schema, worker, method, sourceSha, docSha,
         profile, descriptor, reserved, slots, code, admission, limits);
+  }
+
+  /**
+   * Per-gate raw opcode vocabulary (accepted ADR26 amendment): the v1.1
+   * bitwise ops decode only under the exact v1.1 gate. v1 or an unknown
+   * gate carrying them refuses in the historical unknown-op class;
+   * unknown gates with old ops still decode structurally (their refusal
+   * stays at validation, preserving existing fixtures). Typed
+   * verification independently rejects v1 carrying bitwise ops for
+   * manually-built plans that bypass decode.
+   */
+  private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V11.equals(gate)) {
+      return;
+    }
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.SimpleOp simple
+          && ("land".equals(simple.op()) || "lor".equals(simple.op())
+              || "lxor".equals(simple.op()))) {
+        throw new PlanRefused(
+            "plan.code[" + i + "] unknown op `" + simple.op() + "`");
+      }
+    }
   }
 
   private static Plan.Worker worker(Map<String, Object> m, String what) {

@@ -519,6 +519,25 @@ noOperands kvs = do
   _ <- field "op" exact
   Right ()
 
+-- | Per-gate raw opcode vocabulary (accepted ADR26 amendment): the
+-- three bitwise ops decode ONLY under the exact v1.1 gate. v1 or an
+-- unknown gate carrying them refuses in the historical unknown-op
+-- class; unknown gates with old ops still decode structurally (their
+-- refusal stays at validation, preserving existing fixtures). Typed
+-- validators independently reject v1 carrying bitwise ops for
+-- manually-built plans that bypass decode.
+checkGateOp :: String -> Op -> Either String ()
+checkGateOp gate op =
+  case bitOpName op of
+    Just name | gate /= planGateV11 -> Left ("unknown op: " ++ name)
+    _ -> Right ()
+
+bitOpName :: Op -> Maybe String
+bitOpName OLAnd = Just "land"
+bitOpName OLOr = Just "lor"
+bitOpName OLXor = Just "lxor"
+bitOpName _ = Nothing
+
 decodeAdmission :: JVal -> Either String Admission
 decodeAdmission val = do
   kvs <- asObj "admission" val
@@ -578,6 +597,7 @@ decodePlan val = do
   codeRaw <- field "code" exact >>= asArr "code"
   ops <- mapM decodeOp codeRaw
   admission <- field "admission" exact >>= decodeAdmission
+  mapM_ (checkGateOp (aGate admission)) ops
   regions <- field "regions" exact >>= asArr "regions"
   if null regions
     then Right ()

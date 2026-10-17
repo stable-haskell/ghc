@@ -35,48 +35,56 @@ three wire opcodes themselves are the additive IR delta).
   exact-keys discipline are unchanged. Old v1 emitters, goldens, and
   protected refusals are byte-unchanged.
 
-## Back-compat statement (corrected)
+## Back-compat statement (corrected twice)
 
-Raw decode on both sides is STRUCTURAL: historical `decodePlan` /
-`PlanDecode.decode` retain an arbitrary `admission.gate` and refuse
-only unknown opcodes. Refusal of v1.1 lives in VALIDATED consumption:
-`validatePlan`, `PlanVerify.verify`, and `PlanBridge.select` refuse
-`gate != native-plan-v1` — including v1.1 old-ops-only plans. Net
-effect: no historical validated path accepts or executes a v1.1 plan
-(v1.1 old-ops-only decodes structurally on old readers but is refused
-at every validated use; v1.1 with new ops is refused at old decode).
-Decode order is unchanged (code parses before admission on both
-sides: Hs `decodePlan`, Java `PlanDecode`); enforcement is therefore
-per-gate validation, not decode reordering, and old v1 acceptance is
-not widened.
+Decode enforces the per-gate opcode vocabulary AFTER parsing admission
+and code (no field reorder, no full validation at decode): the v1.1
+gate admits the three new ops; v1 or an unknown gate carrying them
+refuses in the historical unknown-op class — the same refusal
+historical readers produce for unknown op strings, so raw v1 decode
+vocabulary is not widened. Unknown gates with OLD ops still decode
+structurally (`Right`) with refusal at validation, preserving existing
+negative fixtures. Typed validators independently reject v1 carrying
+bitwise ops for manually-built plans that bypass decode. Old readers
+are behavior-identical (their decode refuses the new op strings;
+their validated paths refuse the v1.1 gate).
 
 ## Enforcement points (all in this amendment's commit)
 
 - Haskell: `PlanModel.planGateV11`, constructors `OLAnd`/`OLOr`/`OLXor`
   with `encodeOp`/`decodeOpBody` rows and `checkFlow` shape equations
-  (same `arithOp` class as `ladd`); `checkTop` gate membership plus
+  (same `arithOp` class as `ladd`); `decodePlan` runs `checkGateOp`
+  after parsing admission and code (v1/unknown-gate plus new op
+  refuses as `unknown op: <name>`); `checkTop` gate membership plus
   `gateVocabulary` (v1 refuses bitwise ops, unknown gates refuse all
-  code); `PlanLower.emitAdmissionV11` (same 4 keys/bindings, v1.1 gate;
-  the v1 emitter is unchanged).
-- Java: `Plan.GATE_V11`; `PlanDecode` `KNOWN_OPS` plus structural arms
-  (still unchecked-against-contract by documented contract);
-  `PlanVerify` gate membership plus a `land`/`lor`/`lxor` arm that
-  refuses under any other gate; `PlanReplay` `cb.land()`/`lor()`/`lxor()`
-  arms (`replay` re-verifies first, so no separate replay gate);
-  `PlanBridge.select` gate membership (without this, v1.1 remains
-  unusable: decode and verify pass, then the bridge refuses).
+  code, covering manual plans); `PlanLower.emitAdmissionV11` (same 4
+  keys/bindings, v1.1 gate; the v1 emitter is unchanged).
+- Java: `Plan.GATE_V11`; `PlanDecode` `KNOWN_OPS` plus structural arms,
+  then the per-gate `gateOps` pass after admission parses (same
+  historical `unknown op` diagnostic); `PlanVerify` gate membership
+  plus a `land`/`lor`/`lxor` arm that refuses under any other gate;
+  `PlanReplay` `cb.land()`/`lor()`/`lxor()` arms (`replay` re-verifies
+  first, so no separate replay gate); `PlanBridge.select` gate
+  membership (without this, v1.1 remains unusable: decode and verify
+  pass, then the bridge refuses).
 
 ## Required test matrix (both sides)
 
 Decode plus typed validate/verify legs, including MANUALLY-BUILT typed
-plans (not only golden-file decode): v1+bitwise refuses;
-v1.1+bitwise accepts; unknown-future-gate+old-ops refuses; v1.1
-old-ops-only round-trips with its gate retained; exact bare keys;
-`LONG` underflow; wrong `INT` operand; caps preserved; live replay
-executes `21&13=5`, `21|13=29`, `21^13=24`. Haskell legs live in
-`PlanModelCheck.checkGateV11`; Java legs in `plan/PlanCheck` (new
-`runWorkerDoc` admission-aware replay path; existing `runWorker`
-delegates unchanged).
+plans (not only golden-file decode), over ALL THREE ops, never land
+only: v1+bitwise refuses at RAW DECODE in the historical unknown-op
+class (raw decode called explicitly with the exact diagnostic pinned,
+so a validate-only refusal cannot hide); v1.1+bitwise accepts at
+decode, encode, and manual typed validation; unknown-future-gate with
+new ops refuses at decode, while unknown-gate+old-ops still decodes
+structurally with refusal at validation (split legs pin both halves);
+v1.1 old-ops-only round-trips with its gate retained; exact bare keys;
+`LONG` underflow plus wrong `INT`/`REF` operands per op, all under
+v1.1 admission so the gate passes and the flow check is what refuses;
+caps preserved; live replay executes `21&13=5`, `21|13=29`, `21^13=24`.
+Haskell legs live in `PlanModelCheck.checkGateV11`; Java legs in
+`plan/PlanCheck` (new `runWorkerDoc` admission-aware replay path;
+existing `runWorker` delegates unchanged).
 
 ## Consumer-2 note (helper, frozen)
 
