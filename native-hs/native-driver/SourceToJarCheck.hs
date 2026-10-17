@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused regression for the three SourceToJar review defects (base
--- only): exclusive staging, boot documents in the compile argv, and
--- the evidence/exec argv split.
+-- | Focused regression for the four SourceToJar review defects (base
+-- only): exclusive staging, boot documents in the compile argv, the
+-- evidence/exec argv split, and contract-derived entry selection
+-- (module Main, never the source filename: the EchoMain RED).
 --
 -- Run from @native-hs/native-driver@ (sandbox resolves relatively):
 --
@@ -23,6 +24,11 @@
 -- * the classpath order is compiler:RTS:Bouncy-Castle;
 -- * staging never reuses a pre-existing directory (sentinel intact)
 --   and a usage failure creates no outputs.
+-- * the expected module document is the entry module @Main@ under any
+--   staging dir, never the source stem (@EchoMain.hs@ still expects
+--   @Main.jstg.json@); a non-entry module is unnameable, so a program
+--   without @Main@ fails loudly at the missing-document check and the
+--   compiler-owned @--require-entry@ gate.
 --
 -- The boot++fresh wiring into 'compileCommand' is pinned by the
 -- ordering legs above; executing the full pipeline is owed to a Root
@@ -58,6 +64,7 @@ import SourceToJar
   , buildClasspath
   , checkUsage
   , compileCommand
+  , entryDocFile
   , freshStageDir
   , isAsync
   , renderFailure
@@ -75,7 +82,7 @@ import System.Directory
   , removeDirectoryRecursive
   )
 import System.Environment (lookupEnv)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeFileName)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -190,6 +197,17 @@ pureLegs =
   , check
       "buildClasspath order is compiler:rts:bcprov"
       (buildClasspath testLayout == "/home/c.jar:/home/r.jar:/home/b.jar")
+  , check
+      "entry document is module Main under any staging dir"
+      (entryDocFile "/stage/jstg" == "/stage/jstg/Main.jstg.json")
+  , check
+      "entry document never follows the source filename (EchoMain RED)"
+      (entryDocFile "/stage/jstg" /= "/stage/jstg/EchoMain.jstg.json"
+        && takeFileName (entryDocFile "/stage/jstg") == "Main.jstg.json")
+  , check
+      "non-entry modules are unnameable by entry selection"
+      (takeFileName (entryDocFile "/any/dir") == "Main.jstg.json"
+        && takeFileName (entryDocFile "/any/dir") /= "Helper.jstg.json")
   ]
 
 -- | Staging never reuses a pre-existing directory: the sentinel

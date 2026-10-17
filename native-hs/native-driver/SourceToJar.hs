@@ -87,6 +87,7 @@ module SourceToJar
   , StageCommand (..)
   , buildClasspath
   , checkUsage
+  , entryDocFile
   , freshStageDir
   , compileCommand
   , assembleCommand
@@ -161,7 +162,7 @@ import System.Directory
   , listDirectory
   , removeDirectoryRecursive
   )
-import System.FilePath ((</>), takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), takeDirectory, takeFileName)
 import System.Posix.Files (deviceID, fileID, getFileStatus)
 
 -- | One source-to-JAR run. The digest provider and schema are
@@ -430,6 +431,21 @@ freshStageDir base = go candidates
       | n < 10 = '0' : show n
       | otherwise = show n
 
+-- | Entry module document (documented contract, never the source
+-- filename): this slice runs @Main.main@ with no @-main-is@
+-- support, so the entry module is @Main@, and the qualified
+-- frontend writes @DIR\/\<Module>.jstg.json@ for every module it
+-- compiles (see @frontend\/app\/Main.hs@). The expected document is
+-- therefore @jstgDir \/<\/> "Main.jstg.json"@ regardless of the
+-- source spelling (@EchoMain.hs@ declaring @module Main@ included):
+-- no Haskell text is parsed, no @bN@-style name is guessed, and no
+-- stale document is reused. A program without a @Main@ module fails
+-- loudly at the missing-document check below and again at the
+-- compiler-owned @--require-entry@ gate; a non-entry module can
+-- never be selected because this function cannot name one.
+entryDocFile :: FilePath -> FilePath
+entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
+
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
 runStages :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
@@ -448,7 +464,7 @@ runStages spec ann req stage = do
             Right () -> do
               let jstgDir = stage </> "jstg"
                   ghcDir = stage </> "ghc"
-                  jstgFile = jstgDir </> (takeBaseName (jrSource req) ++ ".jstg.json")
+                  jstgFile = entryDocFile jstgDir
                   programJar = stage </> "program.jar"
                   buildingJar = stage </> "out.jar"
                   caps = jrCaps req
