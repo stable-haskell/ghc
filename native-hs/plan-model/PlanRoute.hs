@@ -47,6 +47,13 @@
 --   into the existing @ifeq@ lowering). @<#@/@>#@ cases never
 --   enter OrderCase/NeqCase (wrong op), @==#@ cases never enter
 --   them (wrong lane), and direct bodies never enter either;
+-- * an actual direct @plusWord#@/@minusWord#@/@timesWord#@ worker
+--   routes @projectWordPlan@ ONLY into its own already-physical
+--   plan (the Word lane; no lowerer, the projector spells the full
+--   method). The Word gate stays exact: word-typed formals with
+--   @["word"]@ reps only, no literals, no boxed shapes; Int-typed
+--   workers never enter Word (wrong rep) and Word workers never
+--   enter the Int lanes (wrong op\/rep);
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -74,6 +81,7 @@ import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
 import PlanModel (MethodRef (..), Plan)
+import WordProject (projectWordPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -88,22 +96,24 @@ routeWorker want method docHash srcHash doc =
        , projectChainThreePlan want method docHash srcHash doc
        , projectOrderCasePlan want method docHash srcHash doc
        , projectNeqCasePlan want method docHash srcHash doc
-       , negateLane) of
-    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _) -> Right chainPlan
-    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _) -> Right chainThreePlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _) -> lowerMvpWorker orderSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _) -> lowerEqualWorker neqSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy) ->
+       , negateLane
+       , projectWordPlan want method docHash srcHash doc) of
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _, Left _) -> Right chainThreePlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _, Left _) -> lowerMvpWorker orderSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _, Left _) -> lowerEqualWorker neqSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan, Left _) -> Right negPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPlan) -> Right wordPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy, Left wordWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
         ++ "; Chain refused: " ++ chainWhy ++ "; ChainThree refused: " ++ chainThreeWhy
         ++ "; OrderCase refused: " ++ orderWhy ++ "; NeqCase refused: " ++ neqWhy
-        ++ "; Negate refused: " ++ negWhy ++ ")")
+        ++ "; Negate refused: " ++ negWhy ++ "; Word refused: " ++ wordWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
   where
@@ -148,4 +158,5 @@ classifyWorker want method docHash srcHash doc =
       , isRight (projectOrderCasePlan want method docHash srcHash doc)
       , isRight (projectNeqCasePlan want method docHash srcHash doc)
       , isRight (negateLaneFor want method docHash srcHash doc)
+      , isRight (projectWordPlan want method docHash srcHash doc)
       ]

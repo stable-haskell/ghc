@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -42,6 +42,11 @@
 --   case and direct-op documents), the route additionally refuses on
 --   nonzero bank, and 'routeWorker' lowers it to a plan holding sub
 --   and no branch; a sext refusal names the Negate lane.
+-- * the Word projector admits one strict direct @plusWord#@ document
+--   while the int lanes refuse it (and it refuses the int case and
+--   direct-op documents), and 'routeWorker' lowers it to a plan
+--   holding ladd and no branch; the ten-lane refusal names the Word
+--   lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -65,6 +70,7 @@ import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import WordProject (projectWordPlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
@@ -220,6 +226,45 @@ docArith =
           ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct plusWord# worker identity (mirrors the WordProjectCheck rawAddW shape).
+wantWord :: WantedWorker
+wantWord = WantedWorker "main" "Main" "rawAddW" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodWord :: MethodSpec
+methodWord = MethodSpec "hs/main/Main" "b7" 0 1
+
+wordLocal :: String -> JVal
+wordLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+wordGlobal :: JVal
+wordGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawAddW"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+wordVar :: JVal -> JVal
+wordVar ident = JObj [("var", ident)]
+
+wordArg :: JVal -> JVal
+wordArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+-- | Minimal direct plusWord# worker document: the binder/closure/op/operand
+-- shapes the Word projector admits. Not a frontend export.
+docWord :: JVal
+docWord =
+  let first = wordLocal "x"
+      second = wordLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg first, wordArg second]), ("body", JObj
+            [("args", JArr [wordVar first, wordVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "plusWord#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -239,7 +284,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp, isOLMul :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -250,6 +295,8 @@ isOLCmp OLCmp = True
 isOLCmp _ = False
 isOLMul OLMul = True
 isOLMul _ = False
+isOLAdd OLAdd = True
+isOLAdd _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -308,6 +355,7 @@ main = do
   predPlan <- routedPlan "Predicate document routes" (routeWorker wantPred methodPred docHashA docHashB docPred)
   chainPlan <- routedPlan "Chain document routes" (routeWorker wantChain methodChain docHashA docHashB docChain)
   negPlan <- routedPlan "Negate document routes" (routeWorker wantNeg methodNeg docHashA docHashB docNeg)
+  wordPlan <- routedPlan "Word document routes" (routeWorker wantWord methodWord docHashA docHashB docWord)
   fails <-
     fmap sum
       (sequence
@@ -520,6 +568,44 @@ main = do
             "sext refusal names the Negate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Negate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word projector admits direct plusWord# document"
+            (case projectWordPlan wantWord methodWord docHashA docHashB docWord of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct plusWord# document"
+            (case projectMvpWorker wantWord methodWord docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct plusWord# document"
+            (case projectEqualWorker wantWord methodWord docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct plusWord# document"
+            (case projectArithmeticPlan wantWord methodWord docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses actual ==# case document"
+            (case projectWordPlan wantEq methodEq docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct -# document"
+            (case projectWordPlan wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Word plan holds ladd and no branch"
+            (maybe False (\p -> hasOp isOLAdd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) wordPlan)
+        , check
+            "ten-lane refusal names the Word lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
