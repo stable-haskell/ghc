@@ -118,6 +118,9 @@ families =
   , Family "int-eq" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawEq" 72
   , Family "word2int" "native-hs/plan-word-cast/fixtures/cast/Main.hs" "rawWord2Int" 20
   , Family "int2word" "native-hs/plan-word-cast/fixtures/cast/Main.hs" "rawInt2Word" 20
+  , Family "word-and" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawAndW" 36
+  , Family "word-or" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawOrW" 36
+  , Family "word-xor" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawXorW" 36
   ]
 
 pinnedGhc :: FilePath
@@ -259,6 +262,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   require (requireUnaryWordShape name want binderId document)
   require (requireWordComparisonShape name want binderId document)
   require (requireCastShape name want binderId document)
+  require (requireWordBitShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
       command jar = compileCommand java (buildClasspath layout) jar docs
       ordinaryCommand = command ordinary
@@ -297,8 +301,9 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   let assembledCommand = assembleCommand java layout planned output
   _ <- run tools dir "assemble" dir (scTool assembledCommand) (scArgs assembledCommand)
   regularNonempty output
+  inspectionScript <- require (receiptScriptFor name)
   (_, inspectErr) <- run tools dir "receipt-inspection" dir (tPython tools)
-    ["-I", "-B", "-c", receiptScript, tRepo tools, source, docPath, sidecar, ordinary, planned, output,
+    ["-I", "-B", "-c", inspectionScript, tRepo tools, source, docPath, sidecar, ordinary, planned, output,
       dir </> "receipt-evidence", dir </> "first-target-binding.txt"]
   assert "receipt inspection has no stderr" (BS.null inspectErr)
   actual <- runtime tools dir "copied-jar-run" runtimeJava jdk output (Just output)
@@ -701,6 +706,76 @@ requireCastShape family want binderId doc =
             && (length digits < 10 || digits <= "2147483647") -> Right ()
         _ -> Left "fresh cast ordinal is not bounded canonical decimal"
 
+-- A bitwise fixture must retain its ORIGINAL direct binary Word# envelope.
+-- Neither nested boot nodes nor synthetic plans establish this fresh shape.
+requireWordBitShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
+requireWordBitShape family want binderId doc =
+  case lookup family [("word-and", "and#"), ("word-or", "or#"), ("word-xor", "xor#")] of
+    Nothing -> Right ()
+    Just expectedOp -> do
+      entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc >>= object
+      binder <- field "binder" entry >>= object
+      actualId <- field "id" binder
+      identity True actualId
+      actualFields <- object actualId
+      unless (sameIdent actualId binderId && all (\(key, value) -> lookup key actualFields == Just (JStr value))
+          [("unit", wwUnit want), ("module", wwModule want), ("name", wwName want), ("ns", wwNs want)])
+        (Left "fresh Word bitwise full qualified binder differs")
+      unless (lookup "reps" binder == Just (JArr [JStr "lifted"])) (Left "fresh Word bitwise top binder is not lifted")
+      rhs <- field "rhs" entry >>= object
+      unless (all (\(key, value) -> lookup key rhs == Just value)
+          [("kind", JStr "closure"), ("update", JStr "reentrant"), ("free", JArr []), ("type_reps", JArr [JStr "word"])])
+        (Left "fresh Word bitwise worker is not closed/reentrant word-returning")
+      args <- field "args" rhs >>= array
+      (first, second) <- case args of
+        [a, b] -> do
+          left <- wordFormal a
+          right <- wordFormal b
+          unless (not (sameIdent left right)) (Left "fresh Word bitwise formal identities repeat")
+          Right (left, right)
+        _ -> Left "fresh Word bitwise worker must have exactly TWO formals"
+      body <- field "body" rhs >>= object
+      unless (lookup "e" body == Just (JStr "op") && lookup "result_reps" body == Just (JArr [JStr "word"]))
+        (Left "fresh Word bitwise body is not a direct word-result operation")
+      operation <- field "op" body >>= object
+      unless (lookup "k" operation == Just (JStr "primop") && lookup "name" operation == Just (JStr expectedOp))
+        (Left "fresh Word bitwise original primitive differs")
+      operands <- field "args" body >>= array
+      case operands of
+        [a, b] -> exactVar first a >> exactVar second b
+        _ -> Left "fresh Word bitwise primitive must have exactly TWO operands"
+  where
+    sameIdent (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameIdent _ _ = False
+    wordFormal value = do
+      fields <- object value
+      unless (lookup "reps" fields == Just (JArr [JStr "word"])) (Left "fresh Word bitwise formal is not word")
+      ident <- field "id" fields
+      identity False ident
+      Right ident
+    exactVar expected value = do
+      fields <- object value
+      case fields of
+        [("var", actual)] | sameIdent expected actual -> Right ()
+        _ -> Left "fresh Word bitwise operand is not its exact ordered formal"
+    identity isGlobal value = do
+      fields <- object value
+      let hasOrd = lookup "ord" fields /= Nothing
+          keys = ["entity", "name", "ns"] ++ (if isGlobal then ["unit", "module"] else [])
+            ++ (if hasOrd then ["ord"] else [])
+      identName <- field "name" fields >>= string
+      unless (sort (map fst fields) == sort keys && (isGlobal || hasOrd) && not (null identName)
+          && lookup "entity" fields == Just (JStr "binding") && lookup "ns" fields == Just (JStr "v"))
+        (Left "fresh Word bitwise identity fields/scope differ")
+      forM_ (if isGlobal then ["unit", "module"] else []) $ \key -> do
+        scope <- field key fields >>= string
+        unless (not (null scope)) (Left "fresh Word bitwise qualified scope is empty")
+      unless (maybe True ordinal (lookup "ord" fields)) (Left "fresh Word bitwise ordinal is not bounded canonical decimal")
+    ordinal (JNum "0") = True
+    ordinal (JNum digits@(first : _)) = first >= '1' && first <= '9' && length digits <= 10
+      && all (\c -> c >= '0' && c <= '9') digits && (length digits < 10 || digits <= "2147483647")
+    ordinal _ = False
+
 -- The JVM consumes everything before the main-class token. The trace option
 -- belongs to the compiler, so insert it after that ONE exact token only.
 traceCompilerArgs :: [String] -> Either String [String]
@@ -810,6 +885,19 @@ regularNonempty path = do
 -- The existing protected receipt validator is specialized to planWorker.
 -- Reuse its exact six-key contract/hex checks without changing its oracle or
 -- globals; apply those same checks to this actual plan's selected worker.
+-- Only these THREE selectors use the explicit v1.1 dialect. Keep the old
+-- script byte-exact and change only its ONE admission assertion, never data
+-- or protected module globals. Drift is a loud test setup refusal.
+receiptScriptFor :: String -> Either String String
+receiptScriptFor family
+  | family `elem` ["word-and", "word-or", "word-xor"] = do
+      let old = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate=protected.PLAN_GATE)"
+          versioned = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate='native-plan-v1.1')"
+          sourceLines = lines receiptScript
+      unless (length (filter (== old) sourceLines) == 1) (Left "v1 receipt admission assertion drifted")
+      Right (unlines [if line == old then versioned else line | line <- sourceLines])
+  | otherwise = Right receiptScript
+
 receiptScript :: String
 receiptScript = unlines
   [ "import hashlib, importlib.util, json, sys, zipfile"
