@@ -55,12 +55,22 @@ data SchemaStats = SchemaStats
   , ssFalseBasicTasksScheduled :: !Int
   , ssFalseBasicRefEvalsScheduled :: !Int
   , ssMaxEvalDepth :: !Int
+  -- Observed const-only Eval events after assertions, and immediate wrapper
+  -- tasks ACTUALLY SCHEDULED. Fused events schedule no wrappers; these are not
+  -- complete descendant/executed-work counts or saved-time measurements.
+  , ssConstOnlyEvalEvents :: !Int
+  , ssConstOnlyTrueEvents :: !Int
+  , ssConstOnlyFalseEvents :: !Int
+  , ssConstOnlyWrapperTasksScheduled :: !Int
+  -- Actual terminal Eval events that wrote a result without scheduling either
+  -- wrapper. This counts the chosen path, not saved time or complete work.
+  , ssConstOnlyFusedEvents :: !Int
   } deriving (Eq, Show)
 
 data Counters = Quiet | Count !SchemaStats
 
 emptyStats :: SchemaStats
-emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 
 -- | Ordinary production entry: no counters are updated or emitted. Both entry
 -- points use the SAME evaluator, scheduling order and unchanged resource caps.
@@ -126,8 +136,17 @@ countExpansion basic fields refs groups (Count stats) = Count (stats
   , ssFalseBasicEvents = ssFalseBasicEvents stats + if basic then 0 else 1
   , ssFalseBasicTasksScheduled = ssFalseBasicTasksScheduled stats + if basic then 0 else scheduled
   , ssFalseBasicRefEvalsScheduled = ssFalseBasicRefEvalsScheduled stats + if basic then 0 else refCount
+  , ssConstOnlyEvalEvents = ssConstOnlyEvalEvents stats + constOnly
+  , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + if basic then constOnly else 0
+  , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats + if basic then 0 else constOnly
+  , ssConstOnlyWrapperTasksScheduled = ssConstOnlyWrapperTasksScheduled stats + 2 * constOnly
   })
   where
+    -- Narrow observation whitelist: all other supported fields, including
+    -- $ref/type/properties/items/not/if/allOf/oneOf, are NOT terminal const.
+    -- prepare has already checked every annotation/$defs and the whole raw
+    -- input. Quiet skips this diagnostic scan; Eval selects fusion separately.
+    constOnly = if terminalConst fields then 1 else 0
     scheduled = 2 + sum (map length groups)
     refCount = length refs
     allBranches = [length values | ("allOf", JArr values) <- fields]
@@ -154,6 +173,25 @@ countTailReference Quiet = Quiet
 countTailReference (Count stats) = Count (stats
   { ssTasksScheduled = ssTasksScheduled stats + 1
   , ssRefEvalsScheduled = ssRefEvalsScheduled stats + 1
+  })
+
+
+-- Exact measured terminal whitelist. Preparation has checked ALL schemas
+-- (including unused $defs), and bounded has checked ALL raw document data
+-- before run. Every sibling constraint/applicator/reference is excluded.
+terminalConst :: [(String, JVal)] -> Bool
+terminalConst fields = case lookup "const" fields of
+  Just _ -> all ((`elem` ["const", "$defs", "$schema", "$id", "title", "description"]) . fst) fields
+  _ -> False
+
+countConstFusion :: Bool -> Counters -> Counters
+countConstFusion _ Quiet = Quiet
+countConstFusion basic (Count stats) = Count (stats
+  { ssConstOnlyEvalEvents = ssConstOnlyEvalEvents stats + 1
+  , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + if basic then 1 else 0
+  , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats + if basic then 0 else 1
+  , ssFalseBasicEvents = ssFalseBasicEvents stats + if basic then 0 else 1
+  , ssConstOnlyFusedEvents = ssConstOnlyFusedEvents stats + 1
   })
 
 finish :: Int -> Either String Bool -> Counters -> (Either String Bool, Counters)
@@ -268,6 +306,10 @@ run defs fuel (task : rest) results counters
           | otherwise -> case assertions fields doc of
               Left reason -> finish fuel (Left reason) observed
               Right basic
+                -- One ordinary Eval unit writes the same boolean result as
+                -- Push basic; Collect 1 Every, without constructing either.
+                -- No target or child can occur under this exact whitelist.
+                | terminalConst fields -> next rest (basic : results) (countConstFusion basic observed)
                 | basic, Just target <- tailReference defs fields ->
                     next (Eval (depth + 1) target doc : rest) results (countTailReference observed)
                 | otherwise ->

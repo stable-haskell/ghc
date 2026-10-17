@@ -84,6 +84,96 @@ controls =
       JArr (replicate 12000 (JNum "0")), Uncovered "schema evaluation step bound exceeded")
   ]
 
+
+-- H measured this exact eligibility whitelist before fusion. The three
+-- eligible schedules now omit Push/Collect; all other expectations remain.
+constCounterControls :: [(String, JVal, JVal, Verdict, (Int, Int, Int, Int))]
+constCounterControls =
+  [ ("const-only true", withDefs [] [("const", JNum "0")], JNum "0", Pass, (1, 1, 0, 0))
+  , ("const-only false", withDefs [] [("const", JNum "0")], JNum "1", violation, (1, 0, 1, 0))
+  , ("const annotations and unused defs", withDefs [("unused", integer)]
+      [("const", JNum "0"), ("$schema", JStr "test"), ("$id", JStr "test"),
+       ("title", JStr "test"), ("description", JStr "test")], JNum "0", Pass, (1, 1, 0, 0))
+  , ("const type sibling excluded", withDefs [] [("const", JNum "0"), ("type", JStr "integer")], JNum "0", Pass, none)
+  , ("const properties sibling excluded", withDefs [] [("const", JObj [("x", JNum "0")]),
+      ("properties", JObj [("x", integer)])], JObj [("x", JNum "0")], Pass, none)
+  , ("const items sibling excluded", withDefs [] [("const", JArr [JNum "0"]), ("items", integer)],
+      JArr [JNum "0"], Pass, none)
+  , ("const not sibling excluded", withDefs [] [("const", JNum "0"), ("not", JObj [])], JNum "0", violation, none)
+  , ("const if sibling excluded", withDefs [] [("const", JNum "0"), ("if", JObj [])], JNum "0", Pass, none)
+  , ("const allOf sibling excluded", withDefs [] [("const", JNum "0"), ("allOf", JArr [integer])], JNum "0", Pass, none)
+  , ("const oneOf sibling excluded", withDefs [] [("const", JNum "0"), ("oneOf", JArr [integer])], JNum "0", Pass, none)
+  , ("const reference sibling excluded", withDefs [("target", integer)]
+      [("const", JNum "0"), ("$ref", JStr "#/$defs/target")], JNum "0", Pass, none)
+  , ("const standalone then conservatively excluded", withDefs [] [("const", JNum "0"), ("then", JObj [])], JNum "0", Pass, none)
+  , ("const standalone else conservatively excluded", withDefs [] [("const", JNum "0"), ("else", JObj [])], JNum "0", Pass, none)
+  , ("const unused unsupported defs still preflight", withDefs [("unused", JObj [("futureKeyword", JBool True)])]
+      [("const", JNum "0")], JNum "0", Uncovered "schema: unsupported keyword futureKeyword", none)
+  , ("const raw duplicates still preflight", withDefs [] [("const", JObj [("x", JNull)])],
+      JObj [("x", JNull), ("x", JNull)], Uncovered "duplicate JSON keys require canonical-reader rejection", none)
+  , ("const false cannot hide reference cycle", loopSchema [("const", JNum "0"), ("$ref", JStr "#/$defs/loop")],
+      JNum "1", Uncovered "schema evaluation depth bound exceeded", none)
+  ]
+  where
+    none = (0, 0, 0, 0)
+
+constCounterChecks :: [(String, Bool)]
+constCounterChecks = concatMap check constCounterControls
+  where
+    check (name, schema, doc, want, counts) =
+      let normal = validateSchema schema doc
+          (measured, stats) = validateSchemaWithStats schema doc
+          actualCounts = (ssConstOnlyEvalEvents stats, ssConstOnlyTrueEvents stats,
+                          ssConstOnlyFalseEvents stats, ssConstOnlyWrapperTasksScheduled stats)
+      in [(name ++ " instrumentation-only verdict/parity", normal == want && measured == normal)
+         ,(name ++ " exact eligibility counters", actualCounts == counts)]
+
+
+-- These complement the original 98 assertions, whose completion requirements
+-- remain intact. The original protected 53/884 checks are not edited.
+constFusionChecks :: [(String, Bool)]
+constFusionChecks = concatMap control controls' ++ physical
+  where
+    zero = withDefs [] [("const", JNum "0")]
+    controls' =
+      [("const retains whole-document node bound", withDefs [] [("const", JNull)], JArr (replicate 200000 JNull),
+          Uncovered "input node/depth bound exceeded", 0)
+      ,("const retains whole-document depth bound", withDefs [] [("const", JNull)],
+          foldr (\_ value -> JArr [value]) JNull [1 :: Int .. 4097], Uncovered "input node/depth bound exceeded", 0)
+      ,("const does not execute unused supported cycle", loopSchema [("const", JNum "0")], JNum "0", Pass, 1)
+      ,("const false stays local under not", withDefs [] [("not", JObj [("const", JNum "0")])], JNum "1", Pass, 1)
+      ,("const oneOf overlap is still invalid", withDefs [] [("oneOf", JArr [JObj [("const", JNum "0")], JObj [("const", JNum "0")]])],
+          JNum "0", violation, 2)
+      ,("const false does not hide sibling allOf cycle", loopSchema [("const", JNum "0"), ("allOf", JArr [ref "loop"])],
+          JNum "1", Uncovered "schema evaluation depth bound exceeded", 0)]
+    control (name, schema, doc, want, fused) =
+      let normal = validateSchema schema doc
+          (measured, stats) = validateSchemaWithStats schema doc
+      in [(name ++ " exact verdict/parity", normal == want && measured == normal)
+         ,(name ++ " exact fused-event counter", ssConstOnlyFusedEvents stats == fused
+            && ssConstOnlyEvalEvents stats == fused && ssConstOnlyWrapperTasksScheduled stats == 0)]
+    (_, positive) = validateSchemaWithStats zero (JNum "0")
+    (_, negative) = validateSchemaWithStats zero (JNum "1")
+    (_, sibling) = validateSchemaWithStats (withDefs [] [("const", JNum "0"), ("type", JStr "integer")]) (JNum "0")
+    (_, siblingFalse) = validateSchemaWithStats (withDefs [] [("const", JNum "0"), ("type", JStr "integer")]) (JNum "1")
+    physical =
+      [("const true/false each execute exactly one ordinary Eval unit", all oneTask [positive, negative])
+      ,("false assertion events retain actual schedule meaning on both paths", ssFalseBasicEvents negative == 1
+          && ssFalseBasicTasksScheduled negative == 0 && ssFalseBasicRefEvalsScheduled negative == 0
+          && ssFalseBasicEvents siblingFalse == 1 && ssFalseBasicTasksScheduled siblingFalse == 2
+          && ssFalseBasicRefEvalsScheduled siblingFalse == 0)
+      ,("const sibling retains three-task assertion path", ssFuelConsumed sibling == 3 && ssTasksDispatched sibling == 3
+          && ssEvalTasks sibling == 1 && ssPushTasks sibling == 1 && ssCollectEveryTasks sibling == 1
+          && ssConstOnlyFusedEvents sibling == 0)
+      ,("two const oneOf branches both execute before collection", let (_, stats) = validateSchemaWithStats
+            (withDefs [] [("oneOf", JArr [JObj [("const", JNum "0")], JObj [("const", JNum "0")]])]) (JNum "0")
+          in ssFuelConsumed stats == 6 && ssTasksDispatched stats == 6 && ssEvalTasks stats == 3
+            && ssPushTasks stats == 1 && ssCollectOneTasks stats == 1 && ssCollectEveryTasks stats == 1
+            && ssConstOnlyFusedEvents stats == 2)]
+    oneTask stats = ssFuelConsumed stats == 1 && ssTasksDispatched stats == 1 && ssTasksScheduled stats == 1
+      && ssEvalTasks stats == 1 && ssPushTasks stats == 0 && ssCollectEveryTasks stats == 0
+      && ssConstOnlyEvalEvents stats == 1 && ssConstOnlyFusedEvents stats == 1 && ssConstOnlyWrapperTasksScheduled stats == 0
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -116,7 +206,7 @@ main = do
                 && ssTasksDispatched cycleStats == ssFuelConsumed cycleStats + 1 && not (ssFuelExhausted cycleStats))
             ]
           actual = concatMap (actualChecks schema) [("original CmpInt8 O0", intDoc), ("original CmpWord8 O0", wordDoc)]
-          checks = inline ++ physical ++ actual
+          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ actual
       mapM_ report checks
       unless (all snd checks) exitFailure
       putStrLn ("SchemaWorkCheck: " ++ show (length checks) ++ " checks passed")
