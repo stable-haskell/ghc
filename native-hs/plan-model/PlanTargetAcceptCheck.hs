@@ -121,6 +121,9 @@ families =
   , Family "word-and" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawAndW" 36
   , Family "word-or" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawOrW" 36
   , Family "word-xor" "native-hs/plan-word-bit/fixtures/bit/Main.hs" "rawXorW" 36
+  , Family "word-lit-and" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawAndLitW" 36
+  , Family "word-lit-or" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawOrLitW" 36
+  , Family "word-lit-xor" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawXorLitW" 36
   ]
 
 pinnedGhc :: FilePath
@@ -433,7 +436,8 @@ requireWordShape family want binderId doc =
 
 -- Fresh unary captures are pinned to the ORIGINAL observed worker, not the
 -- two-formal source wrappers or a rewritten document. D proof8556/1717 and
--- literal proofa61d/75d51281 establish these exact operators/operand positions.
+-- literal proofa61d/75d51281 establish the complement/arithmetic-literal shapes.
+-- The three bitwise-literal shapes remain fresh-capture conditions (BET).
 -- All other family guards and execution paths remain unchanged.
 requireUnaryWordShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
 requireUnaryWordShape family want binderId doc =
@@ -441,7 +445,10 @@ requireUnaryWordShape family want binderId doc =
       [("word-complement", ("not#", Nothing)),
        ("word-lit-add", ("plusWord#", Just (False, "9223372036854775808"))),
        ("word-lit-sub", ("minusWord#", Just (True, "18446744073709551615"))),
-       ("word-lit-mul", ("timesWord#", Just (False, "3")))] of
+       ("word-lit-mul", ("timesWord#", Just (False, "3"))),
+       ("word-lit-and", ("and#", Just (False, "9223372036854775809"))),
+       ("word-lit-or", ("or#", Just (True, "9223372036854775808"))),
+       ("word-lit-xor", ("xor#", Just (False, "81985529216486895")))] of
     Nothing -> Right ()
     Just (expectedOp, literalSpec) -> do
       entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
@@ -885,12 +892,12 @@ regularNonempty path = do
 -- The existing protected receipt validator is specialized to planWorker.
 -- Reuse its exact six-key contract/hex checks without changing its oracle or
 -- globals; apply those same checks to this actual plan's selected worker.
--- Only these THREE selectors use the explicit v1.1 dialect. Keep the old
+-- Only these SIX selectors use the explicit v1.1 dialect. Keep the old
 -- script byte-exact and change only its ONE admission assertion, never data
 -- or protected module globals. Drift is a loud test setup refusal.
 receiptScriptFor :: String -> Either String String
 receiptScriptFor family
-  | family `elem` ["word-and", "word-or", "word-xor"] = do
+  | family `elem` ["word-and", "word-or", "word-xor", "word-lit-and", "word-lit-or", "word-lit-xor"] = do
       let old = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate=protected.PLAN_GATE)"
           versioned = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate='native-plan-v1.1')"
           sourceLines = lines receiptScript
