@@ -5,9 +5,13 @@
 --
 -- Reads the pinned JSTG document DOC (and the compiled source file SRC),
 -- admits the unique top-level binding with the exact qualified worker
--- identity through 'PlanAdmission.projectMvpWorker', lowers the projected
--- spec ('PlanLower.lowerMvpWorker', which re-validates), and prints the
--- EXACT canonical plan JSON bytes to stdout with NO trailing newline.
+-- identity, and prints the EXACT canonical plan JSON bytes to stdout
+-- with NO trailing newline. Lane routing ('PlanRoute.routeWorker') is
+-- by the document's actual comparison operator, never by flag: an
+-- actual @<#@\/@>#@ worker pairs 'PlanAdmission.projectMvpWorker'
+-- ONLY with 'PlanLower.lowerMvpWorker', an actual @==#@ worker pairs
+-- 'EqualProject.projectEqualWorker' ONLY with
+-- 'PlanLower.lowerEqualWorker', and anything else (or both) refuses.
 -- All diagnostics, refusals, and usage go to stderr.
 --
 -- @doc_sha256@/@source_sha256@ are REQUIRED explicit producer
@@ -32,9 +36,9 @@ module Main where
 
 import Control.Exception (bracket)
 import Jstg.Json (parseJson)
-import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
-import PlanLower (lowerMvpWorker)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel (encodePlan)
+import PlanRoute (routeWorker)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
 import System.IO (IOMode (..), hClose, hGetContents, hPutStrLn, hSetEncoding, openFile, stderr, utf8)
@@ -100,18 +104,14 @@ run prog cfg = do
     case parseJson docBytes of
       Left err -> die (prog ++ ": JSON parse error: " ++ err)
       Right val -> return val
-  spec <-
-    case projectMvpWorker
+  plan <-
+    case routeWorker
       (WantedWorker (cfgUnit cfg) (cfgModule cfg) (cfgName cfg) (cfgNs cfg))
       (MethodSpec (cfgOwner cfg) (cfgMethod cfg) 0 1)
       (cfgDocSha cfg)
       (cfgSrcSha cfg)
       docVal of
       Left why -> die (prog ++ ": refused: " ++ why)
-      Right got -> return got
-  plan <-
-    case lowerMvpWorker spec of
-      Left why -> die (prog ++ ": lowering refused: " ++ why)
       Right got -> return got
   putStr (encodePlan plan)
   exitSuccess
