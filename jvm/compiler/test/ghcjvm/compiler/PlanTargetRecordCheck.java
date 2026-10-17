@@ -35,7 +35,7 @@ import java.util.jar.JarFile;
  * <p>This calls package {@link Main#run(String[])} in-process; the caller owns
  * the single-threaded JVM, strict filesystem/network sandbox and complete-tree
  * CPU/wall/RSS/process/output limits. It compiles four complete programs plus
- * seven early-refusal controls. No generated class or Haskell code is executed.
+ * eight early-refusal controls. No generated class or Haskell code is executed.
  * All copied inputs, original hashes, argv, raw diagnostics and products are
  * retained in the exclusively created directory. Nothing is deleted. Atomic
  * move unsupported behavior is UNTESTED: this check installs no provider/hook.
@@ -281,6 +281,12 @@ public final class PlanTargetRecordCheck {
     Path inputAlias = Files.createSymbolicLink(owned.resolve("record-input-alias.json"), entry);
     aliasRefusal(owned, "record-symlinks-input", owned.resolve("symlink-alias-output.jar"), inputAlias, docs, entry, aliasInput);
     check("input alias itself survives", Files.isSymbolicLink(inputAlias) && Files.readSymbolicLink(inputAlias).equals(entry));
+    Path realDir = Files.createDirectory(owned.resolve("real output parent"));
+    Path aliasParent = Files.createSymbolicLink(owned.resolve("aliased output parent"), realDir);
+    aliasRefusal(owned, "record-parent-symlinks-jar-parent", realDir.resolve("X.jar"),
+        aliasParent.resolve("X.jar"), docs, entry, aliasInput);
+    check("output parent alias itself survives", Files.isSymbolicLink(aliasParent)
+        && Files.readSymbolicLink(aliasParent).equals(realDir));
     Path sentinel = owned.resolve("owned-temp-sentinel.txt");
     byte[] sentinelBytes = "preserve existing temp target\n".getBytes(StandardCharsets.UTF_8);
     Files.write(sentinel, sentinelBytes);
