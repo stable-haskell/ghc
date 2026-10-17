@@ -175,29 +175,45 @@ public final class AutoArchiveCheck {
   }
 
   /**
-   * GENERAL raw record/link identity (frozen identity seam): any stable
-   * ns form with optional parent/ord. This is deliberately NOT
-   * selected-worker admission — record rows may legitimately carry
-   * non-v namespaces/field parents (entry labels cover every unrefused
-   * closure binding), and narrowing here would refuse those legitimate
-   * rows. The selected native worker stays parent-absent ns=v under
-   * the unchanged plan gates Haskell-side; here, exact link-map
-   * equality below remains the binding proof for every row.
+   * GENERAL raw record/link identity (frozen identity seam) with record
+   * version context. This is deliberately NOT selected-worker admission
+   * — record rows may legitimately carry non-v namespaces/field parents
+   * (entry labels cover every unrefused closure binding), and narrowing
+   * here would refuse those legitimate rows. The selected native worker
+   * stays parent-absent ns=v under the unchanged plan gates
+   * Haskell-side; here, exact link-map equality below remains the
+   * binding proof for every row.
+   *
+   * <p>Version context is load-bearing, never advisory: schema 1 rows
+   * are value-only (ns=v, no parent — the frozen historical shape), so
+   * a v1 record carrying fields or parents refuses here rather than
+   * silently widening. Schema 2 rows follow the complete stable rule:
+   * parent (any string, empty valid) if and only if ns=f.
    */
-  private static Map<String, Object> identity(Object value) throws Json.Refused {
+  private static Map<String, Object> identity(Object value, boolean schema2) throws Json.Refused {
     Map<String, Object> id = object(value);
     boolean parented = id.containsKey("parent");
-    require(id.keySet().equals(id.containsKey("ord")
-        ? (parented ? INTERNAL_ID_PARENT_KEYS : INTERNAL_ID_KEYS)
-        : (parented ? ID_PARENT_KEYS : ID_KEYS)),
-        "worker identity keys are not exact");
-    require("binding".equals(id.get("entity")) && NS_FORMS.contains(id.get("ns")),
-        "worker identity is not a stable namespace form");
+    if (!schema2) {
+      require(id.keySet().equals(id.containsKey("ord") ? INTERNAL_ID_KEYS : ID_KEYS),
+          "worker identity keys are not exact");
+      require("binding".equals(id.get("entity")) && "v".equals(id.get("ns")),
+          "worker is not a value binding");
+    } else {
+      require(id.keySet().equals(id.containsKey("ord")
+          ? (parented ? INTERNAL_ID_PARENT_KEYS : INTERNAL_ID_KEYS)
+          : (parented ? ID_PARENT_KEYS : ID_KEYS)),
+          "worker identity keys are not exact");
+      require("binding".equals(id.get("entity")) && NS_FORMS.contains(id.get("ns")),
+          "worker identity is not a stable namespace form");
+      require("f".equals(id.get("ns")) == parented,
+          "worker parent is required if and only if ns=f");
+    }
     for (String key : List.of("unit", "module", "name")) {
       require(!string(id.get(key)).isEmpty(), "worker identity has an empty field");
     }
     if (id.containsKey("ord")) {
-      require(id.get("ord") instanceof Integer, "worker ordinal is not a bounded canonical integer");
+      require(id.get("ord") instanceof Integer && (Integer) id.get("ord") >= 0,
+          "worker ordinal is not a nat0..2147483647 integer");
     }
     if (parented) {
       require(id.get("parent") instanceof String, "worker parent is not a string");
@@ -231,8 +247,8 @@ public final class AutoArchiveCheck {
     require(record.keySet().equals(RECORD_KEYS), "target record keys are not exact or record is a budget marker");
     // Schema 1 stays frozen and decodable; schema 2 adds the optional
     // worker parent. No other version is admitted.
-    require(Integer.valueOf(1).equals(record.get("plan_targets_v"))
-        || Integer.valueOf(2).equals(record.get("plan_targets_v")),
+    boolean schema2 = Integer.valueOf(2).equals(record.get("plan_targets_v"));
+    require(Integer.valueOf(1).equals(record.get("plan_targets_v")) || schema2,
         "target record version mismatch");
     String module = string(record.get("entry_doc"));
     require(!module.isEmpty(), "empty entry document");
@@ -246,7 +262,7 @@ public final class AutoArchiveCheck {
     for (Object value : values) {
       Map<String, Object> row = object(value);
       require(row.keySet().equals(ROW_KEYS), "target row keys are not exact");
-      Map<String, Object> worker = identity(row.get("worker"));
+      Map<String, Object> worker = identity(row.get("worker"), schema2);
       String owner = string(row.get("owner"));
       String method = string(row.get("method"));
       label(method);
@@ -290,7 +306,9 @@ public final class AutoArchiveCheck {
         && Integer.valueOf(1).equals(entry.get("schema")) && Boolean.TRUE.equals(entry.get("io")),
         "missing compiler-recorded IO entry");
     require(record.module().equals(string(entry.get("declaring_module"))), "entry declaring module mismatch");
-    Map<String, Object> root = identity(entry.get("entry"));
+    // The compiler-recorded entry stays schema-1 pinned: value-only,
+    // parent-absent root-main, enforced again by the exact map below.
+    Map<String, Object> root = identity(entry.get("entry"), false);
     require(root.equals(Map.of("entity", "binding", "unit", "main", "module", ":Main",
         "name", "main", "ns", "v")), "entry is not the pinned root-main identity");
 
