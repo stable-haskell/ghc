@@ -30,21 +30,39 @@ import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitSuccess, exitWith)
 import System.IO (hPutStrLn, stderr)
 import System.IO.Error (catchIOError)
-import T1Encoder (renderT1)
+import T1Encoder (renderT1, selectTopWorker)
 
 main :: IO ()
 main = do
   args <- getArgs
   case args of
+    [docPath, "--worker", unit, modName, name, ns] -> runWorker docPath unit modName name ns
     [docPath, binding] -> run docPath binding
     _ -> do
       prog <- getProgName
       hPutStrLn stderr ("usage: " ++ prog ++ " DOC BINDING")
+      hPutStrLn stderr ("   or: " ++ prog ++ " DOC --worker UNIT MODULE NAME NS")
       exitWith (ExitFailure 2)
 
-run :: FilePath -> String -> IO ()
-run docPath binding = do
+-- | Production selection: exact qualified identity over the document
+-- top-level bindings array ('selectTopWorker'), with distinct
+-- missing/ambiguous refusal. Same gate-first lowering and exact T1
+-- stdout contract as the test harness below.
+runWorker :: FilePath -> String -> String -> String -> String -> IO ()
+runWorker docPath unit modName name ns = do
   prog <- getProgName
+  docVal <- readDoc prog docPath
+  entry <-
+    case selectTopWorker unit modName name ns docVal of
+      Left why -> do
+        hPutStrLn stderr (prog ++ ": refused: " ++ why)
+        exitWith (ExitFailure 1)
+      Right found -> return found
+  emit prog name entry
+
+-- | Read and parse the document (shared by both modes).
+readDoc :: String -> FilePath -> IO JVal
+readDoc prog docPath = do
   content <-
     catchIOError
       (readFile docPath)
@@ -52,12 +70,33 @@ run docPath binding = do
           hPutStrLn stderr (prog ++ ": cannot read doc: " ++ show e)
           exitWith (ExitFailure 2)
       )
-  docVal <-
-    case parseJson content of
-      Left err -> do
-        hPutStrLn stderr (prog ++ ": JSON parse error: " ++ err)
-        exitWith (ExitFailure 2)
-      Right val -> return val
+  case parseJson content of
+    Left err -> do
+      hPutStrLn stderr (prog ++ ": JSON parse error: " ++ err)
+      exitWith (ExitFailure 2)
+    Right val -> return val
+
+-- | Gate-first lower and exact-T1 emit (shared by both modes).
+emit :: String -> String -> JVal -> IO ()
+emit prog label entry = do
+  nodes <-
+    case lowerPlusOneWorker entry of
+      Left why -> do
+        hPutStrLn stderr (prog ++ ": refused: " ++ why)
+        exitWith (ExitFailure 1)
+      Right lowered -> return lowered
+  case renderT1 label nodes of
+    Left why -> do
+      hPutStrLn stderr (prog ++ ": " ++ why)
+      exitWith (ExitFailure 1)
+    Right line -> do
+      putStr line
+      exitSuccess
+
+run :: FilePath -> String -> IO ()
+run docPath binding = do
+  prog <- getProgName
+  docVal <- readDoc prog docPath
   entry <-
     case findBinding docVal binding of
       [] -> do
@@ -67,19 +106,7 @@ run docPath binding = do
       _ -> do
         hPutStrLn stderr (prog ++ ": refused: ambiguous binding name " ++ binding)
         exitWith (ExitFailure 1)
-  nodes <-
-    case lowerPlusOneWorker entry of
-      Left why -> do
-        hPutStrLn stderr (prog ++ ": refused: " ++ why)
-        exitWith (ExitFailure 1)
-      Right lowered -> return lowered
-  case renderT1 binding nodes of
-    Left why -> do
-      hPutStrLn stderr (prog ++ ": " ++ why)
-      exitWith (ExitFailure 1)
-    Right line -> do
-      putStr line
-      exitSuccess
+  emit prog binding entry
 
 -- | Collect EVERY binding entry whose @binder.id.name@ equals the
 -- wanted name. The caller refuses on zero (missing) or more than one

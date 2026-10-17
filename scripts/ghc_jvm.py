@@ -710,6 +710,67 @@ def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
     return r
 
 
+def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[str]) -> int:
+    """Opt-in Haskell worker lowering: run the encoder tool on the selected
+    exported user document and write the sidecar the Java bridge discovers.
+    Returns 0 on success (or when the flag is absent), 1 on build failure,
+    2 on flag usage errors. The compiler re-validates everything; a bad T1
+    fails the module loudly there, never silently."""
+    spec = getattr(args, "worker_lowering", None)
+    if not spec:
+        return 0
+    enc = getattr(args, "worker_encoder_bin", None)
+    if not enc or not Path(enc).is_file():
+        print(f"{DEMO_PROG}: --worker-lowering needs an existing --worker-encoder-bin", file=sys.stderr)
+        return 2
+    if "=" not in spec:
+        print(f"{DEMO_PROG}: --worker-lowering wants DOC=unit:module:name:ns, got: {spec}", file=sys.stderr)
+        return 2
+    doc_base, _, ident = spec.partition("=")
+    parts = ident.split(":")
+    if not doc_base or len(parts) != 4 or not all(parts):
+        print(f"{DEMO_PROG}: --worker-lowering wants DOC=unit:module:name:ns, got: {spec}", file=sys.stderr)
+        return 2
+    unit, module, name, ns = parts
+    want = doc_base + ".jstg.json"
+    doc = next((p for p in user_docs if Path(p).name == want), None)
+    if doc is None:
+        print(f"{DEMO_PROG}: --worker-lowering document {want} not among exported user docs", file=sys.stderr)
+        return 1
+    doc_bytes = Path(doc).read_bytes()
+    hs = src.parent / (doc_base + ".hs")
+    if not hs.is_file():
+        print(f"{DEMO_PROG}: --worker-lowering source {hs} missing", file=sys.stderr)
+        return 1
+    try:
+        # Production selection: exact qualified identity via the
+        # encoder's --worker mode (never the TEST-ONLY short-name CLI).
+        r = procgroup.run([str(enc), str(doc), "--worker", unit, module, name, ns],
+                          cwd=str(tmp), timeout=args.timeout,
+                          env=build_env())
+    except subprocess.TimeoutExpired:
+        print(f"{DEMO_PROG}: worker-encode timed out", file=sys.stderr)
+        return 1
+    sys.stderr.write(r.stdout or "")
+    sys.stderr.write(r.stderr or "")
+    if r.returncode != 0:
+        print(f"{DEMO_PROG}: worker-encode refused {doc_base} {name}", file=sys.stderr)
+        return 1
+    t1 = (r.stdout or "").splitlines()
+    if len(t1) != 1 or not t1[0].startswith("(irv0 0 ") or any(ord(c) > 127 for c in t1[0]):
+        print(f"{DEMO_PROG}: worker-encode emitted no single T1 line", file=sys.stderr)
+        return 1
+    sidecar = {"doc_sha256": hashlib.sha256(doc_bytes).hexdigest(),
+               "source_sha256": hashlib.sha256(hs.read_bytes()).hexdigest(),
+               "t1": t1[0],
+               "worker": {"module": module, "name": name, "ns": ns, "unit": unit}}
+    side_path = str(Path(doc).parent / (doc_base + ".worker.json"))
+    # Canonical compact JSON (no spaces): the Java reader requires V1.1 canonical form.
+    Path(side_path).write_text(json.dumps(sidecar, sort_keys=True, separators=(",", ":")),
+                               encoding="utf-8")
+    return 0
+
+
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
     # Default-off phase timings (stderr only; the stdout contract stays
@@ -752,6 +813,10 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         if not user_docs:
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
+        mark("worker-lowering")
+        if lower_worker(args, tmp, src, user_docs) != 0:
+            return 1
+        done("worker-lowering")
         all_docs = [str(p) for p in boot_docs] + user_docs
         if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done) != 0:
             return 3
@@ -860,6 +925,13 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     parser.add_argument("--timings", action="store_true",
                         help="print per-phase wall times to stderr (default off; "
                         "instrumentation only, no behavior change)")
+    parser.add_argument("--worker-lowering", default=None, metavar="DOC=unit:module:name:ns",
+                        help="opt-in: lower one worker binding through the Haskell "
+                        "Gate/Lowerer/Encoder (DOC.jstg.json among the exported user docs, "
+                        "selected by full qualified identity) and substitute its body at "
+                        "code generation with receipt attribution (default off)")
+    parser.add_argument("--worker-encoder-bin", default=None, metavar="PATH",
+                        help="Haskell worker-encode binary (required with --worker-lowering)")
     parser.add_argument("--version", action="store_true")
     a = parser.parse_args(rest)
     if a.version:
