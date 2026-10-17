@@ -215,7 +215,7 @@ modelChecks lane =
   [ (laneOp lane ++ " Data.Int model agrees " ++ show bits, laneModel lane bits == laneRef lane bits)
   | bits <- bitInputs ]
   ++
-  [ (laneOp lane ++ " bank bits narrow " ++ show bits, accepted (base lane) (\plan ->
+  [ (laneOp lane ++ " bank bits narrow " ++ show bits, accepted lane (base lane) (\plan ->
     case runPlan plan (fromIntegral bits) of
       Right (result, untouched) -> toInteger result == laneRef lane bits && untouched == sentinel
       Left _ -> False)) | bits <- bitInputs ]
