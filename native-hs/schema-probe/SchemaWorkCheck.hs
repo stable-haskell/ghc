@@ -156,6 +156,8 @@ constFusionChecks = concatMap control controls' ++ physical
     (_, negative) = validateSchemaWithStats zero (JNum "1")
     (_, sibling) = validateSchemaWithStats (withDefs [] [("const", JNum "0"), ("type", JStr "integer")]) (JNum "0")
     (_, siblingFalse) = validateSchemaWithStats (withDefs [] [("const", JNum "0"), ("type", JStr "integer")]) (JNum "1")
+    (_, overlapStats) = validateSchemaWithStats
+      (withDefs [] [("oneOf", JArr [JObj [("const", JNum "0")], JObj [("const", JNum "0")]])]) (JNum "0")
     physical =
       [("const true/false each execute exactly one ordinary Eval unit", all oneTask [positive, negative])
       ,("false assertion events retain actual schedule meaning on both paths", ssFalseBasicEvents negative == 1
@@ -165,11 +167,10 @@ constFusionChecks = concatMap control controls' ++ physical
       ,("const sibling retains three-task assertion path", ssFuelConsumed sibling == 3 && ssTasksDispatched sibling == 3
           && ssEvalTasks sibling == 1 && ssPushTasks sibling == 1 && ssCollectEveryTasks sibling == 1
           && ssConstOnlyFusedEvents sibling == 0)
-      ,("two const oneOf branches both execute before collection", let (_, stats) = validateSchemaWithStats
-            (withDefs [] [("oneOf", JArr [JObj [("const", JNum "0")], JObj [("const", JNum "0")]])]) (JNum "0")
-          in ssFuelConsumed stats == 6 && ssTasksDispatched stats == 6 && ssEvalTasks stats == 3
-            && ssPushTasks stats == 1 && ssCollectOneTasks stats == 1 && ssCollectEveryTasks stats == 1
-            && ssConstOnlyFusedEvents stats == 2)]
+      ,("two const oneOf branches both execute before collection", ssFuelConsumed overlapStats == 6
+          && ssTasksDispatched overlapStats == 6 && ssEvalTasks overlapStats == 3
+          && ssPushTasks overlapStats == 1 && ssCollectOneTasks overlapStats == 1 && ssCollectEveryTasks overlapStats == 1
+          && ssConstOnlyFusedEvents overlapStats == 2)]
     oneTask stats = ssFuelConsumed stats == 1 && ssTasksDispatched stats == 1 && ssTasksScheduled stats == 1
       && ssEvalTasks stats == 1 && ssPushTasks stats == 0 && ssCollectEveryTasks stats == 0
       && ssConstOnlyEvalEvents stats == 1 && ssConstOnlyFusedEvents stats == 1 && ssConstOnlyWrapperTasksScheduled stats == 0
