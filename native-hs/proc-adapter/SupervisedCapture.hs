@@ -44,15 +44,28 @@
 --   The parent never closes a read end out from under a running
 --   drain, so a fast child exit cannot race a still-buffered drain
 --   into EBADF, truncated late bytes, or fd-number reuse.
--- * Bounded join: a reaped supervisor does NOT prove end of stream
---   (a descendant may hold a write end open, and SIGKILL escalation
---   is explicitly uncontained), so drain completion is joined under
---   'drainJoinSecs', not assumed. Leftovers are 'killThread'ed and
---   their boxes are filled by a 'finally' guarantee (real verdict if
---   the drain already finished, abandonment refusal otherwise), so
---   the join cannot hang and no drainer thread survives: no orphan
---   threads, and the process outcome plus any completed stream is
---   preserved alongside the abandonment refusal.
+-- * Bounded drain seam: each read end is set nonblocking and
+--   drained event-first ('threadWaitRead' under a 'timeout' slice,
+--   nonblocking 'fdReadBuf', EAGAIN resumes), so no drainer ever
+--   sits in a blocking kernel read and 'killThread' is always
+--   promptly deliverable -- there is no safe\/unsafe-FFI wedge for
+--   cleanup to block behind. A reaped supervisor does NOT prove end
+--   of stream (a descendant may hold a write end open, and SIGKILL
+--   escalation is explicitly uncontained), so each drain runs under
+--   its own monotonic deadline and the join is bounded by
+--   'drainJoinSecs', never assumed. Leftovers are 'killThread'ed
+--   and their boxes fill by a 'finally' guarantee (real verdict if
+--   the drain already decided, abandonment refusal carrying the
+--   accumulator's partial prefix otherwise), collected after
+--   release: the join cannot hang, no drainer thread survives, and
+--   the process outcome plus any completed stream is preserved
+--   alongside the abandonment refusal.
+-- * Exactly-once close: each read end is closed exactly once, by
+--   its own drainer after its verdict is decided. The parent never
+--   closes a read end on any path where a drainer started, so there
+--   is no double-close fd-number-reuse race; acquisition failure
+--   (no drainer started) is the only path where the parent closes,
+--   and then exactly once.
 -- * Masked acquisition with exhaustive cleanup: all three pipes are
 --   created under 'bracketOnError', the reaped flag is allocated
 --   BEFORE fork, owned-child cleanup is installed IMMEDIATELY after
@@ -77,10 +90,10 @@
 --   admission stays with the validator slices and resource
 --   admission. A drain bound hit ('doHitDrainBound') means the
 --   stream was TRUNCATED for the caller, never silently complete.
--- * Residual: a drainer wedged in a truly uninterruptible kernel
---   read (undeliverable 'killThread') outlives the join; the verdict
---   still falls back bounded (see 'joinDrainers'), but that thread
---   is documented, not denied.
+-- * Residual: 'collectBox' keeps a one-second backstop against a
+--   pathologically undeliverable kill; on expiry a synthetic
+--   abandonment refusal (naming the stream) stands in so the caller
+--   is never hung by collection itself.
 --
 -- Toolchain (same discipline as the siblings): pinned oracle GHC
 -- @/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc@,
@@ -94,8 +107,13 @@ module SupervisedCapture
 
 import Capture
   ( CaptureFailure (..)
+  , CaptureState
   , DrainOutcome (..)
-  , drainFd
+  , captureCapped
+  , captureKept
+  , feedBytes
+  , newCapture
+  , readChunkBytes
   , validateCap
   , validateDrainBound
   )
@@ -107,11 +125,13 @@ import Control.Concurrent
   , newEmptyMVar
   , putMVar
   , threadDelay
+  , threadWaitRead
   , tryPutMVar
   , tryReadMVar
   )
 import Control.Exception
   ( AsyncException
+  , IOException
   , SomeException
   , bracket
   , bracketOnError
@@ -126,7 +146,15 @@ import Control.Exception
   )
 import Control.Monad (void)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Word (Word8)
+import Foreign.C.Error (Errno (..), eAGAIN)
+import Foreign.C.Types (CInt)
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Marshal.Array (peekArray)
+import Foreign.Ptr (Ptr, castPtr)
 import GHC.Clock (getMonotonicTime)
+import GHC.IO.Exception (ioe_errno)
+import System.Timeout (timeout)
 import ProcAdapter
   ( ProcOutcome (..)
   , SupervisedRequest (..)
@@ -139,9 +167,12 @@ import ProcAdapter
   )
 import System.Exit (ExitCode (..))
 import System.Posix.IO
-  ( closeFd
+  ( FdOption (NonBlockingRead)
+  , closeFd
   , createPipe
   , dupTo
+  , fdReadBuf
+  , setFdOption
   , stdError
   , stdInput
   , stdOutput
@@ -154,7 +185,7 @@ import System.Posix.Process
   , getProcessStatus
   )
 import System.Posix.Signals (sigKILL, sigTERM, signalProcess)
-import System.Posix.Types (Fd, ProcessID)
+import System.Posix.Types (ByteCount, Fd, ProcessID)
 
 -- | Per-stream capture caps. Validated by 'Capture' before any fork;
 -- a refusal spawns nothing.
@@ -341,27 +372,69 @@ mapNatural (Stopped sig) =
     ("supervisor unexpectedly stopped by signal " ++ show (fromIntegral sig :: Int))
 
 -- | One drain thread's handles: its identity (for the bounded-join
--- kill), its verdict box, and the read end it alone may close.
+-- kill) and its verdict box. The read end is owned cradle-to-grave
+-- by the drain thread itself (closed exactly once there); the
+-- parent never closes it on any path where a drainer started, so
+-- there is no double-close fd-number-reuse race.
 data Drainer = Drainer
   { drTid :: !ThreadId
   , drBox :: !(MVar (Either CaptureFailure DrainOutcome))
-  , drFd :: !Fd
   }
 
--- | Drain-thread body: decide the verdict, THEN close the read end
--- (the parent never closes it early), then publish. The 'finally'
--- guarantees the box fills exactly once even under 'killThread':
--- the real verdict if the drain already decided, an abandonment
--- refusal otherwise. Only this thread ever writes its box.
-drainer :: MVar (Either CaptureFailure DrainOutcome) -> Fd -> Int -> Int -> IO ()
-drainer box fd cap drain =
+-- | Build a success\/truncation outcome from accumulator state,
+-- mirroring 'Capture.finish': kept spine forced, drained computed
+-- from it, so the value holds no lazy pile.
+finishCounted :: CaptureState -> Int -> Bool -> Bool -> DrainOutcome
+finishCounted st consumed eof hitBound =
+  let kept = captureKept st
+   in DrainOutcome
+        { doKept = kept
+        , doTotal = consumed
+        , doCapped = captureCapped st
+        , doDrained = consumed - length kept
+        , doEOF = eof
+        , doHitDrainBound = hitBound
+        }
+
+-- | Drain-thread body over an OWNED nonblocking read end: decide
+-- the verdict (EOF, drain bound, or drain deadline), THEN close the
+-- fd exactly once, then publish. The 'finally' guarantees the box
+-- fills exactly once even under 'killThread': the real verdict if
+-- the drain already decided, an abandonment refusal carrying the
+-- accumulator's partial prefix otherwise. Only this thread ever
+-- writes its box or closes its fd.
+--
+-- Every wait in the loop is interruptible: readiness via
+-- 'threadWaitRead' under a 'timeout' slice (re-checked against the
+-- monotonic deadline), reads via nonblocking 'fdReadBuf' (never a
+-- blocking kernel read, so no safe\/unsafe-FFI wedge for
+-- 'killThread' to get stuck behind). EAGAIN after readiness simply
+-- resumes the loop; any other read error keeps the partial prefix,
+-- count, and reason.
+drainer
+  :: MVar (Either CaptureFailure DrainOutcome)
+  -> Fd
+  -> Int
+  -> Int
+  -> Double
+  -> IO ()
+drainer box fd cap drain deadline =
   ( do
-      verdict <- drainFd fd cap drain
+      verdict <- allocaBytes readChunkBytes $ \buf -> go buf (newCapture cap) 0
       ignoreIO (closeFd fd)
       putMVar box verdict
   )
     `finally` ensureBox
   where
+    bound :: Int
+    bound = cap + drain
+
+    -- | The platform's EAGAIN as the 'CInt' 'ioe_errno' reports:
+    -- destructured from the pinned 'eAGAIN', never a literal.
+    eagainCInt :: CInt
+    eagainCInt = case eAGAIN of
+      Errno n -> n
+
     ensureBox :: IO ()
     ensureBox =
       void
@@ -370,39 +443,90 @@ drainer box fd cap drain =
             (emptyFailure "drain abandoned before verdict (killed or torn down)")
         )
 
--- | Start both drainers BEFORE the wait loop (deadlock freedom). If
--- the second acquisition throws, the first drainer is killed (its
--- box fills via 'finally', nobody reads it, the thread dies: no
+    stopDeadline :: CaptureState -> Int -> IO (Either CaptureFailure DrainOutcome)
+    stopDeadline st consumed =
+      return
+        ( Left
+            ( CaptureFailure
+                (finishCounted st consumed False True)
+                "drain deadline exceeded without EOF; stream truncated, write end held past the bound"
+            )
+        )
+
+    stopError :: CaptureState -> Int -> String -> IO (Either CaptureFailure DrainOutcome)
+    stopError st consumed why =
+      return (Left (CaptureFailure (finishCounted st consumed False False) why))
+
+    go :: Ptr Word8 -> CaptureState -> Int -> IO (Either CaptureFailure DrainOutcome)
+    go buf st consumed = do
+      now <- getMonotonicTime
+      if now >= deadline
+        then stopDeadline st consumed
+        else do
+          ready <- timeout pollSliceMicros (threadWaitRead fd)
+          case ready of
+            Nothing -> go buf st consumed
+            Just () -> do
+              r <-
+                try (fdReadBuf fd (castPtr buf) (fromIntegral readChunkBytes :: ByteCount))
+                  :: IO (Either IOException ByteCount)
+              case r of
+                Left e
+                  | ioe_errno e == Just eagainCInt ->
+                      go buf st consumed
+                  | otherwise -> stopError st consumed ("drain read failed: " ++ show e)
+                Right raw
+                  | got <= 0 ->
+                      return (Right (finishCounted st consumed True False))
+                  | otherwise -> do
+                      bytes <- peekArray got (castPtr buf)
+                      let !st' = feedBytes st bytes
+                          !consumed' = consumed + got
+                      if consumed' > bound
+                        then return (Right (finishCounted st' consumed' False True))
+                        else go buf st' consumed'
+                  where
+                    got :: Int
+                    got = fromIntegral raw
+
+-- | Start both drainers BEFORE the wait loop (deadlock freedom).
+-- Read ends are set nonblocking first (still parent-owned at that
+-- instant; ownership passes to the drainers on success). If any
+-- acquisition step throws, started drainers are killed (their boxes
+-- fill via 'finally', nobody reads them, the threads die: no
 -- orphan) and both read ends are closed before rethrowing, so no fd
--- leaks either.
-startDrainers :: Fd -> Fd -> CaptureCaps -> IO (Drainer, Drainer)
-startDrainers outR errR caps = do
+-- leaks either. On success the parent MUST never close the read
+-- ends: exactly-once close belongs to the drainers.
+startDrainers :: Fd -> Fd -> CaptureCaps -> Double -> IO (Drainer, Drainer)
+startDrainers outR errR caps deadline = do
+  setFdOption outR NonBlockingRead True
+  setFdOption errR NonBlockingRead True
   outBox <- newEmptyMVar
   outTid <-
     forkIO
-      (drainer outBox outR (capStdout caps) (drainStdout caps))
+      (drainer outBox outR (capStdout caps) (drainStdout caps) deadline)
   (errBox, errTid) <-
     ( do
         errBox <- newEmptyMVar
         errTid <-
           forkIO
-            (drainer errBox errR (capStderr caps) (drainStderr caps))
+            (drainer errBox errR (capStderr caps) (drainStderr caps) deadline)
         return (errBox, errTid)
     )
       `onException` (killThread outTid
         >> ignoreIO (closeFd outR)
         >> ignoreIO (closeFd errR))
-  return (Drainer outTid outBox outR, Drainer errTid errBox errR)
+  return (Drainer outTid outBox, Drainer errTid errBox)
 
--- | Release drainers: kill leftovers (no-op on finished threads),
--- then close both read ends. Runs on every path, including
--- acquisition failure and async abandonment.
+-- | Release drainers: kill leftovers (no-op on finished threads).
+-- Never closes: each read end is closed exactly once by its own
+-- drainer. Runs on every path, including acquisition failure and
+-- async abandonment; kills are promptly deliverable because no
+-- drainer ever sits in a blocking kernel read.
 stopDrainers :: (Drainer, Drainer) -> IO ()
 stopDrainers (out, err) = mask_ $ do
   killThread (drTid out)
   killThread (drTid err)
-  ignoreIO (closeFd (drFd out))
-  ignoreIO (closeFd (drFd err))
 
 -- | Bounded drain join: wait until both boxes hold verdicts or
 -- 'drainJoinSecs' passes. Leftovers are NOT waited on further; the
@@ -536,19 +660,26 @@ runCaptured req caps = do
                           )
 
     -- | One session: drainers first, deadline wait, control-hold
-    -- release on reap, bounded drain join. Drainer release (kill +
-    -- close) runs on every exit; verdicts are collected after
-    -- release so leftover kills have filled their boxes.
+    -- release on reap, bounded drain join. The bracket release kills
+    -- leftover drainers (their 'finally' fills the boxes); verdicts
+    -- are collected AFTER release, so a leftover kill has already
+    -- published before collection reads. Drainer drains run under
+    -- their own monotonic deadline ('drainJoinSecs' past session
+    -- start), independent of the child deadline.
     runSession :: ProcessID -> IORef Bool -> Double -> Fd -> Fd -> Fd -> IO CapturedOutcome
-    runSession pid reaped deadline outR errR ctlW =
-      bracket (startDrainers outR errR caps) stopDrainers $ \drainers -> do
-        proc <-
-          (waitForChild pid reaped deadline `onException` cancelAndReap pid reaped)
-            `finally` ignoreIO (closeFd ctlW)
-        _ <- joinDrainers drainers
-        outCome <- collectBox "stdout" (drBox (fst drainers))
-        errCome <- collectBox "stderr" (drBox (snd drainers))
-        return (CapturedOutcome proc outCome errCome)
+    runSession pid reaped deadline outR errR ctlW = do
+      start <- getMonotonicTime
+      let drainDeadline = start + drainJoinSecs
+      (proc, boxes) <-
+        bracket (startDrainers outR errR caps drainDeadline) stopDrainers $ \drainers -> do
+          proc <-
+            (waitForChild pid reaped deadline `onException` cancelAndReap pid reaped)
+              `finally` ignoreIO (closeFd ctlW)
+          _ <- joinDrainers drainers
+          return (proc, (drBox (fst drainers), drBox (snd drainers)))
+      outCome <- collectBox "stdout" (fst boxes)
+      errCome <- collectBox "stderr" (snd boxes)
+      return (CapturedOutcome proc outCome errCome)
 
     -- | Deadline wait: natural reap maps the frozen vocabulary;
     -- expiry takes the frozen SIGTERM cancel path.

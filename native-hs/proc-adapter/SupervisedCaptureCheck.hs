@@ -1,26 +1,49 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Narrow bounded checks for 'SupervisedCapture' (base + unix only).
 --
--- Refusal-path checks only: every vector must spawn nothing (a bad
--- supervisor path, bad caps, or a bad adapter bound refuses before
--- any fork). A live supervised run needs the built C supervisor plus
--- a trusted tool and belongs to a sandboxed runtime leg, never to
--- this module check.
+-- Three modes:
 --
--- Usage: @SupervisedCaptureCheck@ exits non-zero on any unexpected
--- verdict.
+-- * No arguments: refusal-path checks only. Every vector must spawn
+--   nothing (a bad supervisor path, bad caps, or a bad adapter
+--   bound refuses before any fork). Exit non-zero on any unexpected
+--   verdict.
+-- * @--live-machinery@: pipe\/drain\/cancel machinery probes using
+--   ONLY @\/usr\/bin\/yes@ as the (non-supervisor) child. These
+--   prove fork, two-stream concurrent drain, bound truncation with
+--   an exact prefix, deadline cancel, and async abandonment -- but
+--   they are NOT supervisor-protocol qualification (a yes-child
+--   never speaks the frozen argv\/status vocabulary; its deaths map
+--   to kills\/refusals, never 'ProcOk').
+-- * @--live-supervisor SUP@: real-supervisor probes. SUP must be
+--   the built C supervisor; the tool fixtures are fixed absolute
+--   paths with fixed argv (@\/bin\/echo@, and a fixed @\/bin\/sh@
+--   script with no untrusted fields). The controller must run this
+--   mode with stdin at EOF (e.g. @<\/dev\/null@): the DEVNULL
+--   positive proves the owned control-stdin pipe (not ambient
+--   stdin) feeds the child.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall -Werror -threaded@,
 -- deps base + unix only.
 module Main where
 
-import Capture (CaptureFailure (..))
-import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import Capture (CaptureFailure (..), DrainOutcome (..))
+import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, threadDelay, tryTakeMVar)
+import Control.Exception (finally)
+import Data.Char (ord)
+import Data.List (isPrefixOf)
+import Data.Word (Word8)
+import GHC.Clock (getMonotonicTime)
+import ProcAdapter
+  ( ProcOutcome (..)
+  , SupervisedRequest (..)
+  , buildSupervisorArgv
+  )
 import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , runCaptured
   )
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -98,8 +121,8 @@ nulTool = do
   out <- runCaptured baseRequest {srSupervisor = "/bin/true", srTool = "/bin/ec\0ho"} goodCaps
   return (isCleanRefusal out)
 
-main :: IO ()
-main = do
+refusalChecks :: IO Bool
+refusalChecks = do
   results <-
     sequence
       [ check "relative supervisor refuses without spawn" relativeSupervisor
@@ -110,4 +133,241 @@ main = do
       , check "non-finite adapter bound refuses" infiniteAdapter
       , check "NUL tool path refuses" nulTool
       ]
-  if and results then return () else exitFailure
+  return (and results)
+
+-- ------------------------------------------------------------------
+-- Live machinery probes (yes-child; NOT protocol qualification).
+-- ------------------------------------------------------------------
+
+-- | The yes-child request: @\/usr\/bin\/yes@ ignores supervisor
+-- semantics and floods stdout with its argv line. Absolute paths
+-- only; the argv still goes through the frozen builder.
+yesRequest :: SupervisedRequest
+yesRequest =
+  SupervisedRequest
+    { srSupervisor = "/usr/bin/yes"
+    , srTool = "/bin/echo"
+    , srToolArgs = ["hi"]
+    , srTimeoutSecs = 30
+    , srCpuSecs = 0
+    , srAdapterSecs = 3
+    }
+
+yesCaps :: CaptureCaps
+yesCaps = CaptureCaps 64 4096 64 4096
+
+toBytes :: String -> [Word8]
+toBytes = map (fromIntegral . ord)
+
+-- | The exact line @yes@ prints: its argv joined by spaces plus a
+-- newline, from the same frozen builder the runner uses.
+yesLine :: String
+yesLine = case buildSupervisorArgv yesRequest of
+  Right (_ : rest) -> unwords rest ++ "\n"
+  _ -> ""
+
+-- | Burst truncation: stdout hits the drain bound with the exact
+-- 64-byte prefix of the deterministic yes-stream; stderr is empty
+-- at EOF; the SIGTERM-cancelled yes maps to a signal-death refusal
+-- (containment unproven on the cancel path -- never 'ProcTimeout',
+-- which is reserved for an ordered supervisor 125).
+yesBurst :: IO Bool
+yesBurst = do
+  out <- runCaptured yesRequest yesCaps
+  let wantPrefix = take 64 (toBytes (concat (repeat yesLine)))
+  case (coProc out, coStdout out, coStderr out) of
+    (ProcRefused _, Right drained, Right errDrained)
+      | doKept drained == wantPrefix
+          && doTotal drained > 64
+          && doHitDrainBound drained
+          && not (doEOF drained)
+          && doKept errDrained == []
+          && doTotal errDrained == 0
+          && doEOF errDrained -> return True
+    _ -> do
+      hPutStrLn stderr ("unexpected yes-burst outcome: " ++ show out)
+      return False
+
+-- | Async abandonment: killing the runner mid-burst must finish
+-- the runner thread promptly (its masked handlers cancel and reap
+-- at most the owned child; the kill itself propagates because the
+-- runner re-raises async intent), and a repeat run must still work
+-- (no fd exhaustion, no hang). Completion is observed through a
+-- box the runner thread fills in 'finally', joined under a bound.
+yesAbandon :: IO Bool
+yesAbandon = do
+  start <- getMonotonicTime
+  doneBox <- newEmptyMVar
+  tid <-
+    forkIO
+      ( (runCaptured yesRequest yesCaps >> return ())
+          `finally` putMVar doneBox ()
+      )
+  threadDelay 500000
+  killThread tid
+  finished <- joinBound doneBox (start + 10)
+  out2 <- runCaptured yesRequest yesCaps
+  return (finished && isBurstShaped out2)
+  where
+    joinBound :: MVar () -> Double -> IO Bool
+    joinBound box deadline = do
+      mDone <- tryTakeMVar box
+      case mDone of
+        Just () -> return True
+        Nothing -> do
+          now <- getMonotonicTime
+          if now >= deadline
+            then return False
+            else threadDelay 50000 >> joinBound box deadline
+
+    isBurstShaped :: CapturedOutcome -> Bool
+    isBurstShaped out = case (coProc out, coStdout out) of
+      (ProcRefused _, Right drained) ->
+        doKept drained == take 64 (toBytes (concat (repeat yesLine)))
+      _ -> False
+
+machineryChecks :: IO Bool
+machineryChecks = do
+  results <-
+    sequence
+      [ check "yes burst truncates with exact prefix" yesBurst
+      , check "async abandonment stays bounded and repeatable" yesAbandon
+      ]
+  return (and results)
+
+-- ------------------------------------------------------------------
+-- Live supervisor probes (real C supervisor required).
+-- ------------------------------------------------------------------
+
+-- | DEVNULL positive: with the harness stdin at EOF, @\/bin\/echo@
+-- through the real supervisor must still 'ProcOk' with exact bytes
+-- on stdout and empty stderr -- the owned control-stdin pipe (not
+-- ambient stdin) feeds the child.
+devnullPositive :: FilePath -> IO Bool
+devnullPositive sup = do
+  let req =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/echo"
+          , srToolArgs = ["hello"]
+          , srTimeoutSecs = 10
+          , srCpuSecs = 0
+          , srAdapterSecs = 30
+          }
+      caps = CaptureCaps 1024 4096 1024 4096
+  out <- runCaptured req caps
+  case (coProc out, coStdout out, coStderr out) of
+    (ProcOk, Right drained, Right errDrained)
+      | doKept drained == toBytes "hello\n"
+          && doEOF drained
+          && doKept errDrained == []
+          && doEOF errDrained -> return True
+    _ -> do
+      hPutStrLn stderr ("unexpected devnull-positive outcome: " ++ show out)
+      return False
+
+-- | Exact large two-stream burst: a fixed @\/bin\/sh@ script (no
+-- untrusted fields) writes 2000 numbered lines to each stream. Both
+-- kept prefixes must match the harness-computed bytes exactly, and
+-- both totals must be exact (caps sized to hold the whole streams).
+burstScript :: String
+burstScript =
+  "i=1; while [ $i -le 2000 ]; do echo out-$i; echo err-$i >&2; i=$((i+1)); done"
+
+burstLine :: String -> Int -> String
+burstLine tag i = tag ++ "-" ++ show i ++ "\n"
+
+exactBurst :: FilePath -> IO Bool
+exactBurst sup = do
+  let req =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/sh"
+          , srToolArgs = ["-c", burstScript]
+          , srTimeoutSecs = 30
+          , srCpuSecs = 0
+          , srAdapterSecs = 60
+          }
+      caps = CaptureCaps (8 * 1024 * 1024) (64 * 1024 * 1024) (8 * 1024 * 1024) (64 * 1024 * 1024)
+  out <- runCaptured req caps
+  let wantOut = toBytes (concatMap (burstLine "out") [1 .. 2000])
+      wantErr = toBytes (concatMap (burstLine "err") [1 .. 2000])
+  case (coProc out, coStdout out, coStderr out) of
+    (ProcOk, Right drained, Right errDrained)
+      | doKept drained == wantOut
+          && doTotal drained == length wantOut
+          && doEOF drained
+          && doKept errDrained == wantErr
+          && doTotal errDrained == length wantErr
+          && doEOF errDrained -> return True
+    _ -> do
+      hPutStrLn stderr ("unexpected exact-burst outcome: " ++ show (summarize out))
+      return False
+  where
+    summarize :: CapturedOutcome -> (ProcOutcome, String, String)
+    summarize o =
+      ( coProc o
+      , either (("L:" ++) . show . cfReason) (("R:" ++) . show . doTotal) (coStdout o)
+      , either (("L:" ++) . show . cfReason) (("R:" ++) . show . doTotal) (coStderr o)
+      )
+
+-- | Owned writer hold past the deadline: the tool prints a prefix
+-- then sleeps with the pipes held open. The adapter deadline must
+-- win (bounded total time), the process verdict must be the
+-- deadline path, and the printed prefix must survive in the stream
+-- evidence (either side: completed EOF or deadline-truncated
+-- partial -- never lost, never invented).
+writerHold :: FilePath -> IO Bool
+writerHold sup = do
+  let req =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/sh"
+          , srToolArgs = ["-c", "echo ready; sleep 30"]
+          , srTimeoutSecs = 60
+          , srCpuSecs = 0
+          , srAdapterSecs = 3
+          }
+      caps = CaptureCaps 1024 4096 1024 4096
+  start <- getMonotonicTime
+  out <- runCaptured req caps
+  end <- getMonotonicTime
+  let elapsed = end - start
+      prefix = toBytes "ready\n"
+      stdoutPrefix = case coStdout out of
+        Right drained -> prefix `isPrefixOf` doKept drained
+        Left failure -> prefix `isPrefixOf` doKept (cfPartial failure)
+  case coProc out of
+    ProcTimeout ->
+      return (stdoutPrefix && elapsed < 3 + drainBoundSecs + 15)
+    ProcRefused _ ->
+      -- SIGKILL-escalated or signal-death cancel path: still a
+      -- bounded deadline verdict with the prefix preserved.
+      return (stdoutPrefix && elapsed < 3 + drainBoundSecs + 15)
+    _ -> do
+      hPutStrLn stderr ("unexpected writer-hold outcome: " ++ show out)
+      return False
+  where
+    drainBoundSecs = 5 + 1 + 5
+
+supervisorChecks :: FilePath -> IO Bool
+supervisorChecks sup = do
+  results <-
+    sequence
+      [ check "devnull stdin still ProcOk with exact bytes" (devnullPositive sup)
+      , check "large two-stream burst is byte-exact" (exactBurst sup)
+      , check "writer hold loses to the deadline with prefix kept" (writerHold sup)
+      ]
+  return (and results)
+
+main :: IO ()
+main = do
+  args <- getArgs
+  ok <- case args of
+    [] -> refusalChecks
+    ["--live-machinery"] -> machineryChecks
+    ["--live-supervisor", sup] -> supervisorChecks sup
+    _ -> do
+      hPutStrLn stderr "usage: SupervisedCaptureCheck [--live-machinery | --live-supervisor SUP]"
+      exitFailure
+  if ok then return () else exitFailure
