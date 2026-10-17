@@ -119,6 +119,34 @@ EXPECTED_ENTRY = {
 }
 ENTRY_PATH = "META-INF/ghcjvm/entry.json"
 
+# Integrator-owned native-lowering attribution (strict, hash-bound).
+#
+# The assembled JAR must carry the receipt below; compile-log keyword
+# vocabulary (Gate/Lowerer/T1/irv0/...) and bare filename presence are
+# NEVER proof of lowering (they also match the old reference backend).
+LOWERING_RECEIPT_PATH = "META-INF/ghcjvm/lowering-receipt.json"
+# Bridge-recorded exact input JSTG doc bytes the receipt's jstg_sha256 binds.
+LOWERING_JSTG_PATH = "META-INF/ghcjvm/jstg.json"
+
+# The fixture's REAL qualified worker identity (never a guessed numbered name).
+EXPECTED_WORKER = {
+    "unit": "main",
+    "module": "Worker",
+    "name": "applySucc",
+    "ns": "v",
+}
+
+# Exact receipt key set: no missing keys, no extra keys.
+RECEIPT_KEYS = frozenset({
+    "schema",
+    "worker",
+    "source_sha256",
+    "jstg_sha256",
+    "t1",
+    "emitted_class",
+    "class_sha256",
+})
+
 LEASE_VAR = "GHC_JVM_NATIVE_WORKER_LEASED"
 
 
@@ -222,8 +250,10 @@ class NativeWorkerLeasedBatch(unittest.TestCase):
         """Acceptance: installed compile -> ONLY jar copied -> sandboxed
         `java -jar` prints exactly `42\\n`, empty stderr, rc 0, with the
         compiler-recorded entry identity and a jar receipt. Lowering
-        attribution additionally requires the integrator-owned lowering
-        receipt; absent it the leg records BLOCKED-ON-SHARED."""
+        attribution additionally requires the integrator-owned
+        hash-bound lowering receipt; absent it the leg records
+        BLOCKED-ON-SHARED, and a present-but-unbound receipt is
+        refused (FAIL)."""
         cmd = need_leased(self)
         logdir = demo.case_log(self)
         work = demo.fresh_work(self, "nw-prog-")
@@ -255,13 +285,15 @@ class NativeWorkerLeasedBatch(unittest.TestCase):
         self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
         self.assertEqual(run.stdout, WORKER_OUT, f"stdout={run.stdout!r}\nlog: {logdir}")
         self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
-        lowered = lowering_receipt_present(logdir, cpl, jar)
-        if not lowered:
-            msg = (
-                "BLOCKED-ON-SHARED: integrator-owned native-worker lowering "
-                "receipt absent (no Gate/Lowerer/T1 attribution in compile "
-                "log or jar); run output alone is not lowered-path evidence"
-            )
+        # Stdout 42-equality above is an independent functional check only:
+        # it cannot attribute lowering by itself. Attribution requires the
+        # hash-bound lowering receipt; a present-but-unbound receipt is
+        # refused (FAIL), never accepted on keywords or filename presence.
+        worker_src_bytes = (work / "Worker.hs").read_bytes()
+        try:
+            validate_lowering_receipt(jar, worker_src_bytes)
+        except LoweringReceiptMissing as exc:
+            msg = f"BLOCKED-ON-SHARED: {exc}"
             print(f"[native-worker] {msg}", flush=True)
             self.skipTest(msg)
 
@@ -285,31 +317,137 @@ class NativeWorkerLeasedBatch(unittest.TestCase):
                          f"refused build left a FINAL jar\nlog: {logdir}")
 
 
-def lowering_receipt_present(logdir: Path, cpl, jar: Path) -> bool:
-    """Bridge-emitted lowering attribution for the worker binding.
+class LoweringReceiptMissing(Exception):
+    """The integrator-owned lowering receipt is absent from the JAR."""
 
-    Integrator-owned and extensible: any ONE of these signals counts —
-    (a) a compile-log line attributing the `applySucc` worker lowering
-    (Gate/Lowerer/T1/irv0 vocabulary), or (b) a lowering-receipt
-    resource inside the jar. The generic program output is NOT a
-    signal (it cannot distinguish lowering from fallback).
+
+def _is_sha256_hex(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def validate_lowering_receipt(jar: Path, worker_src: bytes) -> None:
+    """Strict native-lowering attribution for the fixture worker.
+
+    Reads ``META-INF/ghcjvm/lowering-receipt.json`` from the assembled
+    JAR and fully binds it. Returns None only when EVERY binding holds:
+
+    * exact key set ``RECEIPT_KEYS`` with ``schema == 1``;
+    * ``worker`` equals the fixture's real qualified identity (unit
+      ``main``, module ``Worker``, name ``applySucc``, ns ``v``);
+    * ``source_sha256`` equals the sha256 of the exact compiled
+      ``Worker.hs`` bytes;
+    * ``jstg_sha256`` equals the sha256 of the bridge-recorded input
+      JSTG doc bytes (``META-INF/ghcjvm/jstg.json`` in the same JAR);
+    * ``t1`` is the exact transported IR text (non-empty string);
+    * ``class_sha256`` equals the sha256 of the ``emitted_class``
+      entry's bytes in the same JAR.
+
+    Raises ``LoweringReceiptMissing`` when the receipt resource is
+    absent (the caller records BLOCKED-ON-SHARED loud skip, never a
+    pass). Raises ``AssertionError`` (leg refusal, i.e. FAIL) on ANY
+    mismatch: malformed JSON, missing/extra keys, worker-identity
+    inequality, malformed hash fields, or any hash inequality.
+    Compile-log keyword vocabulary and bare filename existence are
+    never consulted and never count as proof.
     """
-    text = b""
-    for suffix in (".stdout.bin", ".stderr.bin"):
-        path = logdir / f"compile{suffix}"
-        if path.is_file():
-            text += path.read_bytes()
-    lowered_log = text.lower()
-    if b"applysucc" in lowered_log and any(
-        token in lowered_log for token in (b"lower", b"worker", b"irv0", b"gate")
-    ):
-        return True
     try:
         with zipfile.ZipFile(jar) as zf:
-            names = zf.namelist()
-    except Exception:
-        return False
-    return any("lowering-receipt" in name for name in names)
+            names = set(zf.namelist())
+            if LOWERING_RECEIPT_PATH not in names:
+                raise LoweringReceiptMissing(
+                    "integrator-owned native-worker lowering receipt absent "
+                    f"({LOWERING_RECEIPT_PATH} not in the assembled jar); "
+                    "run output alone is not lowered-path evidence"
+                )
+            raw = zf.read(LOWERING_RECEIPT_PATH)
+    except LoweringReceiptMissing:
+        raise
+    except Exception as exc:
+        raise AssertionError(
+            f"REFUSED: cannot inspect assembled jar {jar}: {exc}"
+        ) from exc
+    try:
+        receipt = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} is not valid UTF-8 JSON: {exc}"
+        ) from exc
+    if not isinstance(receipt, dict):
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} must be a JSON object"
+        )
+    keys = set(receipt.keys())
+    if keys != set(RECEIPT_KEYS):
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} keys={sorted(keys)} "
+            f"want exactly {sorted(RECEIPT_KEYS)}"
+        )
+    if type(receipt["schema"]) is not int or receipt["schema"] != 1:
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} schema={receipt['schema']!r} want 1"
+        )
+    if receipt["worker"] != EXPECTED_WORKER:
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} worker={receipt['worker']!r} "
+            f"want {EXPECTED_WORKER!r}"
+        )
+    for field in ("source_sha256", "jstg_sha256", "class_sha256"):
+        if not _is_sha256_hex(receipt[field]):
+            raise AssertionError(
+                f"REFUSED: {LOWERING_RECEIPT_PATH} {field} "
+                f"is not sha256 hex: {receipt[field]!r}"
+            )
+    if not isinstance(receipt["t1"], str) or not receipt["t1"].strip():
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} t1 must be non-empty IR text"
+        )
+    if not isinstance(receipt["emitted_class"], str) or not receipt["emitted_class"]:
+        raise AssertionError(
+            f"REFUSED: {LOWERING_RECEIPT_PATH} emitted_class must name a jar entry"
+        )
+    actual_source = hashlib.sha256(worker_src).hexdigest()
+    if actual_source != receipt["source_sha256"]:
+        raise AssertionError(
+            f"REFUSED: source_sha256 mismatch: receipt={receipt['source_sha256']} "
+            f"recomputed={actual_source} over the exact compiled Worker.hs bytes"
+        )
+    try:
+        with zipfile.ZipFile(jar) as zf:
+            names = set(zf.namelist())
+            if LOWERING_JSTG_PATH not in names:
+                raise AssertionError(
+                    f"REFUSED: {LOWERING_JSTG_PATH} absent: "
+                    "the jstg_sha256 binding is unverifiable"
+                )
+            jstg_bytes = zf.read(LOWERING_JSTG_PATH)
+            if receipt["emitted_class"] not in names:
+                raise AssertionError(
+                    f"REFUSED: emitted_class {receipt['emitted_class']!r} "
+                    "absent from the assembled jar"
+                )
+            class_bytes = zf.read(receipt["emitted_class"])
+    except AssertionError:
+        raise
+    except Exception as exc:
+        raise AssertionError(
+            f"REFUSED: cannot read bound entries from {jar}: {exc}"
+        ) from exc
+    actual_jstg = hashlib.sha256(jstg_bytes).hexdigest()
+    if actual_jstg != receipt["jstg_sha256"]:
+        raise AssertionError(
+            f"REFUSED: jstg_sha256 mismatch: receipt={receipt['jstg_sha256']} "
+            f"recomputed={actual_jstg} over {LOWERING_JSTG_PATH} bytes"
+        )
+    actual_class = hashlib.sha256(class_bytes).hexdigest()
+    if actual_class != receipt["class_sha256"]:
+        raise AssertionError(
+            f"REFUSED: class_sha256 mismatch: receipt={receipt['class_sha256']} "
+            f"recomputed={actual_class} over {receipt['emitted_class']} bytes"
+        )
 
 
 if __name__ == "__main__":
