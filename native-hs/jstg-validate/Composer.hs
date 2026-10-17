@@ -15,9 +15,9 @@
 --
 -- * The envelope ('Validate.validateDoc': R-TOP through R-CON plus
 --   R-BIND\/R-REPS\/R-CLOSURE\/R-CONRHS shallow legs) runs first. Its
---   'Fail' refuses and its 'Uncovered' (duplicate top-level names,
---   unknown item or @rhs@ kinds) propagates unchanged: 'Uncovered' is
---   never a pass anywhere in this module.
+--   'Fail' refuses and its 'Uncovered' (duplicate top-level binder
+--   identities, unknown item or @rhs@ kinds) propagates unchanged:
+--   'Uncovered' is never a pass anywhere in this module.
 -- * On an envelope 'Pass', the delivered whole-document slices run
 --   next over the same document: 'BinderValidate.validateBinders'
 --   (V3.2\/V3.3\/V3.4 binder ownership\/uniqueness\/ordinals),
@@ -25,10 +25,11 @@
 --   resolution), and 'FreeValidate.validateFree' (V4.2
 --   captured-free-list legality). A slice 'Fail' refuses; a slice
 --   'Uncovered' stays uncovered. The slices' schema\/header
---   precondition is discharged by the envelope pass that precedes
---   them here; a document the envelope admits but a slice rejects
---   is refused (or left uncovered), never passed on the deep legs
---   alone.
+--   precondition is NOT discharged by this bare composition: the
+--   actual barrier is 'FullValidation', and bare 'Composer' callers
+--   must establish the schema\/header prereqs themselves; a document
+--   the envelope admits but a slice rejects is refused (or left
+--   uncovered), never passed on the deep legs alone.
 -- * NOT wired here (still 'Uncovered' or deferred, never a pass):
 --   V4.3 external-table exactness, V9.1\/V9.2\/V9.3
 --   constructor\/tycon tables, feature flags, and every deeper shape
