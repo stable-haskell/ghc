@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -80,15 +80,42 @@
 --   and direct-op documents), the route additionally refuses on nonzero
 --   bank, and 'routeWorker' lowers it to a plan holding land and ldc
 --   with no branch; the sixteen-lane refusal names the BitLiteral lane.
+-- * the IntBit projector admits one strict direct @andI#@ document with
+--   exactly two ordered distinct @Int#@ formals while all nineteen
+--   other lanes refuse it (and it refuses the int-literal, cast, and
+--   shift documents, including the direct @+#@ document), and
+--   'routeWorker' lowers it to a plan holding land and no branch; the
+--   twenty-lane refusal names the IntBit lane.
+-- * the IntBitLiteral projector admits one strict direct @andI#@ document
+--   with one formal-var and one literal operand while all nineteen
+--   other lanes refuse it (and it refuses the int case, two-formal,
+--   cast, shift, and direct-op documents), the route additionally
+--   refuses on nonzero bank, and 'routeWorker' lowers it to a plan
+--   holding land and ldc with no branch; the twenty-lane refusal names
+--   the IntBitLiteral lane.
+-- * the Int64ToInt projector admits one strict direct @int64ToInt#@
+--   document with one @Int64#@ formal while all nineteen other lanes
+--   refuse it (and it refuses the word-cast, int-bit, and shift
+--   documents), the route additionally refuses on nonzero bank, and
+--   'routeWorker' lowers it to a traffic-only plan with no arithmetic
+--   and no branch; the twenty-lane refusal names the Int64ToInt lane.
+-- * the IntShiftLiteral projector admits one strict direct
+--   @uncheckedIShiftL#@ document with one formal-var and one 0..63
+--   count literal while all nineteen other lanes refuse it (and it
+--   refuses the int case, two-formal, cast, and direct-op documents),
+--   the route additionally refuses on nonzero bank, and 'routeWorker'
+--   lowers it to a plan holding lshl and @ldc_int 3@ with no branch;
+--   the twenty-lane refusal names the IntShiftLiteral lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
 -- update instead of testing a half-swapped document. Exit non-zero on
 -- any unexpected verdict.
 --
--- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
--- compile plus execution are owed to a Root strict window; no
--- GHC\/java\/build launch happened here.
+-- Status: integrator focused run GREEN (pinned GHC 9.14 @-Wall
+-- -Werror@ strict build of all 28 route-closure modules plus full
+-- execution, scratch @/tmp@ only, no shared @.build@ writes); the
+-- leased qualification batch is still owed to a Root strict window.
 module Main where
 
 import Data.List (isInfixOf, isPrefixOf)
@@ -105,6 +132,10 @@ import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import Int64ToInt (projectInt64ToIntPlan)
+import IntBit (projectIntBitPlan)
+import IntBitLiteral (projectIntBitLiteralPlan)
+import IntShiftLiteral (projectIntShiftLiteralPlan)
 import WordBit (projectWordBitPlan)
 import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
@@ -517,6 +548,126 @@ docBitLit =
           ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct andI# worker identity (mirrors the IntBitCheck rawAndI shape).
+wantIntBit :: WantedWorker
+wantIntBit = WantedWorker "main" "Main" "rawAndI" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodIntBit :: MethodSpec
+methodIntBit = MethodSpec "hs/main/Main" "b10" 0 1
+
+-- | Direct andI#-with-literal worker identity (mirrors the
+-- IntBitLiteralCheck rawAndLitI shape).
+wantIntBitLit :: WantedWorker
+wantIntBitLit = WantedWorker "main" "Main" "rawAndLitI" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodIntBitLit :: MethodSpec
+methodIntBitLit = MethodSpec "hs/main/Main" "b11" 0 1
+
+-- | Direct int64ToInt# worker identity (mirrors the Int64ToIntCheck
+-- rawInt64ToInt shape).
+wantInt64 :: WantedWorker
+wantInt64 = WantedWorker "main" "Main" "rawInt64ToInt" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodInt64 :: MethodSpec
+methodInt64 = MethodSpec "hs/main/Main" "b12" 0 1
+
+-- | Direct uncheckedIShiftL# worker identity (mirrors the
+-- IntShiftLiteralCheck rawShiftL3 shape).
+wantIntShift :: WantedWorker
+wantIntShift = WantedWorker "main" "Main" "rawShiftL3" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodIntShift :: MethodSpec
+methodIntShift = MethodSpec "hs/main/Main" "b13" 0 1
+
+intLocal :: String -> JVal
+intLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+intGlobal :: String -> JVal
+intGlobal worker = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr worker), ("ns", JStr "v"), ("unit", JStr "main")]
+
+intVar :: JVal -> JVal
+intVar ident = JObj [("var", ident)]
+
+intArg :: String -> JVal -> JVal
+intArg rep ident = JObj [("id", ident), ("reps", JArr [JStr rep])]
+
+intLit :: JVal
+intLit = JObj [("lit", JObj
+  [("l", JStr "number"), ("type", JStr "int"), ("value", JStr "3")])]
+
+-- | Minimal direct andI# worker document: the binder/closure/op/operand
+-- shapes the IntBit projector admits. Not a frontend export.
+docIntBit :: JVal
+docIntBit =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawAndI"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" first, intArg "int" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "andI#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Minimal direct andI# worker document with one formal-var and one
+-- literal operand: the shapes the IntBitLiteral projector admits. Not
+-- a frontend export.
+docIntBitLit :: JVal
+docIntBitLit =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawAndLitI"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" only]), ("body", JObj
+            [("args", JArr [intVar only, intLit]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "andI#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Minimal direct int64ToInt# worker document: the binder/closure/op
+-- shapes the Int64ToInt projector admits. Not a frontend export.
+docInt64 :: JVal
+docInt64 =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawInt64ToInt"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int64" only]), ("body", JObj
+            [("args", JArr [intVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "int64ToInt#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Minimal direct uncheckedIShiftL# worker document with one
+-- formal-var and one 0..63 count literal: the shapes the
+-- IntShiftLiteral projector admits. Not a frontend export.
+docIntShift :: JVal
+docIntShift =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawShiftL3"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" only]), ("body", JObj
+            [("args", JArr [intVar only, intLit]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "uncheckedIShiftL#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -536,7 +687,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLdcLong :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLShl, isOLdcLong :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -551,6 +702,8 @@ isOLAdd OLAdd = True
 isOLAdd _ = False
 isOLAnd OLAnd = True
 isOLAnd _ = False
+isOLShl OLShl = True
+isOLShl _ = False
 isOLdcLong (OLdcLong _) = True
 isOLdcLong _ = False
 
@@ -618,6 +771,10 @@ main = do
   i2wPlan <- routedPlan "Int2Word document routes" (routeWorker wantI2W methodI2W docHashA docHashB docI2W)
   bitPlan <- routedPlan "WordBit document routes" (routeWorker wantBit methodBit docHashA docHashB docBit)
   bitLitPlan <- routedPlan "WordBitLiteral document routes" (routeWorker wantBitLit methodBitLit docHashA docHashB docBitLit)
+  intBitPlan <- routedPlan "IntBit document routes" (routeWorker wantIntBit methodIntBit docHashA docHashB docIntBit)
+  intBitLitPlan <- routedPlan "IntBitLiteral document routes" (routeWorker wantIntBitLit methodIntBitLit docHashA docHashB docIntBitLit)
+  int64Plan <- routedPlan "Int64ToInt document routes" (routeWorker wantInt64 methodInt64 docHashA docHashB docInt64)
+  intShiftPlan <- routedPlan "IntShiftLiteral document routes" (routeWorker wantIntShift methodIntShift docHashA docHashB docIntShift)
   fails <-
     fmap sum
       (sequence
@@ -1555,6 +1712,176 @@ main = do
             "sixteen-lane refusal names the BitLiteral lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "BitLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "IntBit projector admits direct andI# document"
+            (case projectIntBitPlan wantIntBit methodIntBit docHashA docHashB docIntBit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntBitLiteral projector refuses direct andI# document"
+            (case projectIntBitLiteralPlan wantIntBit (toRef methodIntBit) docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64ToInt projector refuses direct andI# document"
+            (case projectInt64ToIntPlan wantIntBit (toRef methodIntBit) docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntShiftLiteral projector refuses direct andI# document"
+            (case projectIntShiftLiteralPlan wantIntBit (toRef methodIntBit) docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct andI# document"
+            (case projectArithmeticPlan wantIntBit methodIntBit docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct andI# document"
+            (case projectWordBitPlan wantIntBit methodIntBit docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntBit plan holds land and no branch"
+            (maybe False (\p -> hasOp isOLAnd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) intBitPlan)
+        , check
+            "route refuses IntBit document on off-pair banks"
+            (case routeWorker wantIntBit (methodIntBit { msBankX = 5 }) docHashA docHashB docIntBit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBitLiteral projector admits direct andI#-with-literal document"
+            (case projectIntBitLiteralPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntBit projector refuses direct andI#-with-literal document"
+            (case projectIntBitPlan wantIntBitLit methodIntBitLit docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64ToInt projector refuses direct andI#-with-literal document"
+            (case projectInt64ToIntPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntShiftLiteral projector refuses direct andI#-with-literal document"
+            (case projectIntShiftLiteralPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct andI#-with-literal document"
+            (case projectArithmeticPlan wantIntBitLit methodIntBitLit docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBitLiteral projector refuses direct andI#-with-literal document"
+            (case projectWordBitLiteralPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntBitLiteral plan holds land and ldc with no branch"
+            (maybe False (\p -> hasOp isOLAnd p && hasOp isOLdcLong p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) intBitLitPlan)
+        , check
+            "route refuses intbitliteral document on nonzero bank"
+            (case routeWorker wantIntBitLit (methodIntBitLit { msBankX = 5 }) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64ToInt projector admits direct int64ToInt# document"
+            (case projectInt64ToIntPlan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntBit projector refuses direct int64ToInt# document"
+            (case projectIntBitPlan wantInt64 methodInt64 docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBitLiteral projector refuses direct int64ToInt# document"
+            (case projectIntBitLiteralPlan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntShiftLiteral projector refuses direct int64ToInt# document"
+            (case projectIntShiftLiteralPlan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct int64ToInt# document"
+            (case projectWord2IntPlan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct int64ToInt# document"
+            (case projectInt2WordPlan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Int64ToInt plan holds no arithmetic and no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p) && not (hasOp isOLMul p)
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) int64Plan)
+        , check
+            "route refuses int64toint document on nonzero bank"
+            (case routeWorker wantInt64 (methodInt64 { msBankX = 5 }) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntShiftLiteral projector admits direct uncheckedIShiftL# document"
+            (case projectIntShiftLiteralPlan wantIntShift (toRef methodIntShift) docHashA docHashB docIntShift of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntBit projector refuses direct uncheckedIShiftL# document"
+            (case projectIntBitPlan wantIntShift methodIntShift docHashA docHashB docIntShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBitLiteral projector refuses direct uncheckedIShiftL# document"
+            (case projectIntBitLiteralPlan wantIntShift (toRef methodIntShift) docHashA docHashB docIntShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64ToInt projector refuses direct uncheckedIShiftL# document"
+            (case projectInt64ToIntPlan wantIntShift (toRef methodIntShift) docHashA docHashB docIntShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct uncheckedIShiftL# document"
+            (case projectArithmeticPlan wantIntShift methodIntShift docHashA docHashB docIntShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntShiftLiteral plan holds lshl and count with no branch"
+            (maybe False (\p -> hasOp isOLShl p && OLdcInt 3 `elem` pCode p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) intShiftPlan)
+        , check
+            "route refuses intshiftliteral document on nonzero bank"
+            (case routeWorker wantIntShift (methodIntShift { msBankX = 5 }) docHashA docHashB docIntShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-lane refusal names the IntBit lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntBit refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "twenty-lane refusal names the IntBitLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntBitLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "twenty-lane refusal names the Int64ToInt lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int64ToInt refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "twenty-lane refusal names the IntShiftLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntShiftLiteral refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
