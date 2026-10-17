@@ -351,6 +351,46 @@ Capture owed: fresh NOINLINE rawNegate native and JAR; boxed
 508c evidence is not admission. Status PROPOSED, not dispatched;
 no qualification claim.
 
+## Reserved: Int# chain-three family, SMALL explicit nested-case seam (profile permits)
+
+Assessment ACCEPTS a narrow three-op lane, no ADR or ABI
+widening. A direct closed reentrant 2-Int# worker with TWO
+nested primitive-Int# DEFAULT cases then an arithmetic tail
+(three +#/-#/*# ops total) is refused by every current lane:
+MVP/Equal gate on comparison ops, direct-arith and predicate
+gates refuse case bodies, IntChain.projectChainPlan demands
+exactly one case with direct-op scrutinee AND direct-op tail (a
+nested e equals case fails both arithmetic calls), negate
+demands one formal. The proposed plan reuses existing IR only
+(long bank reads, OLLoad, OLAdd/OLSub/OLMul, OLStore,
+writeback, RETURN 2): five long slots (2,4 formals; 6,8
+intermediates; 10 result, 10 units within limitMaxSlots 16),
+about 30 instructions within limitMaxInstructions 64, one
+entry label within limitMaxLabels 16. No new RTS calls,
+carrier, opcodes, receipt, or ADR change. Int# only: ADR26
+does not cover Word# or other reps, so non-int reps refuse.
+Frozen API: projectChainThreePlan :: WantedWorker ->
+MethodSpec -> String -> String -> JVal -> Either String Plan
+(same contract as projectChainPlan: banks exactly (0,1),
+b-label, ns v, full qualified identity, doc/source hash
+assertions, validatePlan). Gate: exactly two nested cases,
+each one DEFAULT alternative with no binders and alt_type
+prim int; outer scrutinee direct op, inner scrutinee direct
+op, tail direct op; all three ops +#/-#/*#; both case binders
+fresh ordinals distinct from the formals and each other;
+outer binder scoped over inner region and tail, inner binder
+over tail only; fixed distinct slots with no reuse, so
+lifetimes are trivially safe; everything else refuses. SHAPE
+2CASE-3OP RECORDED: the first captured doc must actually be
+case(op)/case(op)/op on +#/-#/*# or the family is stillborn
+with no reframe. New ONLY
+native-hs/plan-int-chain-three/{IntChainThree.hs,
+IntChainThreeCheck.hs, fixtures/chain-three/Main.hs};
+parent owns route, Encoder, Make. Capture owed: fresh
+NOINLINE rawThree x y = (x +# y) *# x -# y at O1 native and
+JAR; no synthetic-doc substitute. Status PROPOSED, not
+dispatched; no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
