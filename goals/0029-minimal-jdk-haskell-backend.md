@@ -198,7 +198,7 @@ owns shared selector + Codegen glue; fresh native/JAR evidence
 with different edge values/overflow follows assembly. Whole
 backend NOT done.
 
-## Proposal (read-only review): HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN
+## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
 slots and opcodes (`IrBodyEmitter.emitInline`: hardcoded
@@ -212,16 +212,21 @@ interpretation cost in Java. The scalable seam is therefore a
 HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN alongside the unchanged
 T1 — not a new public flag per operator or literal.
 
-Frozen plan scope (separately versioned, tiny): full binding/
-input/profile/ABI/owner/descriptor; typed physical locals
-(Haskell slots incl. reserved receiver/Fiber and 2-width);
-typed instructions + symbolic labels/entry states;
-exception regions/source meta (empty initially);
-limits/deterministic order. Haskell owns bank loads,
-conversions, arith, branches, result stores, Abi.RETURN. Java
-does mechanical ClassFile-API replay (labels/scopes/hierarchy/
-exception translation/verify bytes) ONLY: no `m.alloc`,
-no IntFamily, no JSTG semantic interpretation.
+Frozen plan scope (separately versioned, tiny; revised once
+against actual `Codegen`/`Fiber` sources): full binding/input/
+profile/ABI/owner+method/descriptor; nonoverlapping physical
+slot intervals (cat-2 upper-half TOP); physical JVM ops +
+symbolic labels with merge states (empty stack at labels) and
+unconditional GOTO; exact physical bank templates
+(`load_bank_word`/`store_bank_word` per `loadW`/`writeArgs`,
+contract-fixed `return` per `Tail`); exception regions/source
+meta empty; forward-only limits/deterministic order. Instance
+block ABI (`(Lghcjvm/rts/Fiber;)I`, slots 0/1 receiver/fiber,
+first free 2, `ireturn` exit) per the actual `MT_BLOCK` shape;
+ZERO invokes in v1, no invented clearing calls. Haskell owns
+ALL slots/opcodes; Java does mechanical ClassFile-API replay
+ONLY: no `m.alloc`, no IntFamily, no JSTG semantic
+interpretation, no invented bank/ABI lowering.
 
 MVP: one actual closed reentrant TWO-rawInt worker with a real
 surviving branch and several `+#`/`-#`/`*#`/`<#` ops, full-method
@@ -240,11 +245,24 @@ lowering, (b) Java decoder/replay/verifier, (c) maintained
 Haskell accept fixture/tests; parent owns shared Main/Codegen/
 receipt/install only.
 
-Prerequisite (not granted here): ADR 0025 is scoped to the
-3-node v0 +1 worker; whole-method plans exceed it, so an ADR 0025
-amendment (or follow-on ADR) must be accepted before any plan
-implementation. This section is an architecture proposal to
-resolve, not a decision or approval packet.
+Prerequisite (satisfied by ADR 0026 adoption): ADR 0025 is
+scoped to the 3-node v0 +1 worker; whole-method plans exceed it.
+The concrete contract is drafted as follow-on
+`docs/adr/0026-whole-method-plan-v1.md` (Status: Proposed):
+exact bounded grammar/limits, v1 ABI profile with reserved
+slots, Haskell-semantics vs Java-API split, zero permitted RTS
+calls in v1, empty regions/meta, deterministic forward-only
+order with refusal vectors, and a NEW protocol receipt
+with NO T1 coupling (`lowering-receipt.json` and old T1
+untouched). Trust stated normatively: hashes bind inputs only;
+native admission/lowering owns semantics with independent
+oracles; the Java adapter must not become another JSTG lowerer.
+Root RO delta review completed on `5b9e7a79` with no blocking
+finding; ADR 0026 is ADOPTED (integrator, operator may revise or
+retract). The three-writer dispatch (native model/lowering,
+Java decode/replay, Haskell accept fixture/tests) follows from
+this adoption; legacy T1 route, frozen 7-key receipt, and the
+accepted legacy receipt path stay unchanged.
 
 ## References
 
