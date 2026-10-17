@@ -36,6 +36,9 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.ir.IrBodyEmitter;
 import ghcjvm.compiler.ir.IrV0;
+import ghcjvm.compiler.plan.Plan;
+import ghcjvm.compiler.plan.PlanRefused;
+import ghcjvm.compiler.plan.PlanReplay;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Json;
@@ -354,8 +357,10 @@ final class Codegen {
   private final Doc doc;
   private final Map<String, Verdict> verdicts;
   private final WorkerBridge.Sub workerSub;
+  private final PlanBridge.Selected planSel;
   /** The substitution actually emitted (at most one per module). */
   private WorkerBridge.Sub usedSub;
+  private PlanBridge.Selected usedPlan;
   private Ident usedWorker;
   final String className;
   private final ClassDesc thisClass;
@@ -411,14 +416,20 @@ final class Codegen {
   }
 
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts) {
-    this(admission, doc, verdicts, null);
+    this(admission, doc, verdicts, null, null);
   }
 
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts, WorkerBridge.Sub workerSub) {
+    this(admission, doc, verdicts, workerSub, null);
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      WorkerBridge.Sub workerSub, PlanBridge.Selected planSel) {
     this.admission = admission;
     this.doc = doc;
     this.verdicts = verdicts;
     this.workerSub = workerSub;
+    this.planSel = planSel;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
   }
@@ -549,7 +560,11 @@ final class Codegen {
   /** Emit the class. Returns its bytes; failures are thrown. */
   byte[] compile() throws Failure {
     usedSub = null;
+    usedPlan = null;
     usedWorker = null;
+    if (workerSub != null && planSel != null) {
+      throw new Failure("one substitution lane per module: worker and plan sidecars both present");
+    }
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -578,6 +593,10 @@ final class Codegen {
         for (Bind b : g.binds()) {
           Verdict v = verdicts.get(b.binder().id().key());
           if (v.refusal() == null && b.rhs() instanceof Closure cl) {
+            if (planSel != null && PlanBridge.matches(planSel, b.binder().id())) {
+              entryPlan(b.binder().id(), cl);
+              continue;
+            }
             WorkerBridge.Sub sub =
                 (workerSub != null && WorkerBridge.matches(workerSub, b.binder().id())) ? workerSub : null;
             entryBlock(b.binder().id(), cl, sub);
@@ -1175,6 +1194,50 @@ final class Codegen {
   }
 
   /**
+   * Whole-method plan substitution (ADR 0026): the Haskell-produced
+   * plan already contains the prologue (bank loads), the arithmetic,
+   * and the tail (result store plus contract-fixed status), so it
+   * replaces {@code spec.body} BEFORE the normal Java argument
+   * prologue instead of running it. Lane counts and formal arity
+   * still record the Haskell closure shape for block metadata; the
+   * executable body is Haskell-chosen and Java replays it
+   * mechanically, choosing nothing.
+   *
+   * <p>Target method context is bound here: the plan method name
+   * must be exactly {@code b<label>} for this binding's
+   * first-pass entry label (labels are allocated before any call
+   * resolves, so the check is order-independent). A producer that
+   * names any other method fails the module loudly instead of
+   * emitting into a guessed Haskell binding.
+   */
+  private void entryPlan(Ident fn, Closure cl) throws Failure {
+    Plan.PlanData plan = planSel.plan();
+    Integer label = entryLabel.get(fn.key());
+    if (label == null) {
+      throw new Failure("method plan for " + fn.pretty() + " has no entry block");
+    }
+    String want = "b" + label;
+    if (!plan.method().name().equals(want)) {
+      throw new Failure("method plan targets " + plan.method().name()
+          + " but admitted binding " + fn.pretty() + " resolves to " + want);
+    }
+    BlockSpec spec = blocks.get(label);
+    int[] lanes = laneCounts(cl.args());
+    spec.wordArgs = lanes[0];
+    spec.refArgs = lanes[1];
+    spec.formalArity = cl.args().size();
+    spec.body = cb -> guarded(() -> {
+      try {
+        PlanReplay.replay(cb, plan);
+      } catch (PlanRefused e) {
+        throw new Failure("method plan replay refused for " + fn.pretty() + ": " + e.getMessage(), fn);
+      }
+    });
+    usedPlan = planSel;
+    usedWorker = fn;
+  }
+
+  /**
    * The lowering receipt for an emitted substitution, or {@code null}
    * when this module substituted nothing. Frozen v1 contract: exactly
    * the keys {@code schema}, {@code worker}, {@code source_sha256},
@@ -1207,6 +1270,46 @@ final class Codegen {
     out.append(",\"name\":").append(ghcjvm.rts.Json.render(usedSub.name()));
     out.append(",\"ns\":").append(ghcjvm.rts.Json.render(usedSub.ns()));
     out.append(",\"unit\":").append(ghcjvm.rts.Json.render(usedSub.unit()));
+    out.append("}}");
+    return out.toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * The plan lowering receipt for a substituted whole-method plan,
+   * or {@code null} when this module substituted nothing. Exact
+   * ADR 0026 normative scope under {@link
+   * PlanBridge#PLAN_RECEIPT_PATH}: {@code plan_receipt_schema},
+   * {@code worker}, {@code source_sha256}, {@code plan_sha256},
+   * {@code emitted_class}, {@code class_sha256}. The frozen T1
+   * receipt contract is untouched (no {@code t1} field here, no
+   * const cross-coupling). {@code plan_sha256} binds the exact
+   * sidecar bytes the assembler embeds under {@link
+   * PlanBridge#PLAN_PATH}; {@code emitted_class} names the class
+   * archive entry whose bytes {@code class_sha256} hashes.
+   */
+  byte[] planReceipt(byte[] cls) {
+    if (usedPlan == null || usedWorker == null) {
+      return null;
+    }
+    Verdict v = verdicts.get(usedWorker.key());
+    if (v == null || v.refusal() != null) {
+      return null;
+    }
+    Plan.PlanData plan = usedPlan.plan();
+    String clsSha = WorkerBridge.sha256HexUnchecked(cls);
+    String planSha = WorkerBridge.sha256HexUnchecked(usedPlan.planBytes());
+    // Canonical order: keys strictly sorted (the strict reader
+    // refuses unsorted objects).
+    StringBuilder out = new StringBuilder("{\"class_sha256\":");
+    out.append(ghcjvm.rts.Json.render(clsSha));
+    out.append(",\"emitted_class\":").append(ghcjvm.rts.Json.render(className + ".class"));
+    out.append(",\"plan_receipt_schema\":1");
+    out.append(",\"plan_sha256\":").append(ghcjvm.rts.Json.render(planSha));
+    out.append(",\"source_sha256\":").append(ghcjvm.rts.Json.render(plan.sourceSha256()));
+    out.append(",\"worker\":{\"module\":").append(ghcjvm.rts.Json.render(plan.worker().module()));
+    out.append(",\"name\":").append(ghcjvm.rts.Json.render(plan.worker().name()));
+    out.append(",\"ns\":").append(ghcjvm.rts.Json.render(plan.worker().ns()));
+    out.append(",\"unit\":").append(ghcjvm.rts.Json.render(plan.worker().unit()));
     out.append("}}");
     return out.toString().getBytes(StandardCharsets.UTF_8);
   }

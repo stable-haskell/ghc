@@ -111,7 +111,9 @@ public final class AssembleExecutable {
    * Extract program classes and link metadata, EXCLUDING {@code
    * META-INF/} except the exact frozen lowering-evidence resources
    * ({@link WorkerBridge#RECEIPT_PATH} and {@link
-   * WorkerBridge#JSTG_PATH}): the assembled manifest and the
+   * WorkerBridge#JSTG_PATH}) and the exact whole-method plan
+   * evidence resources ({@link PlanBridge#PLAN_PATH} and {@link
+   * PlanBridge#PLAN_RECEIPT_PATH}): the assembled manifest and the
    * re-validated entry record come from {@link JarAsm}, never by
    * copying the program jar's other metadata entries (which would
    * collide at assembly). The whitelisted evidence entries pass
@@ -127,7 +129,9 @@ public final class AssembleExecutable {
         if (e.isDirectory()
             || (name.startsWith("META-INF/")
                 && !name.equals(WorkerBridge.RECEIPT_PATH)
-                && !name.equals(WorkerBridge.JSTG_PATH))) {
+                && !name.equals(WorkerBridge.JSTG_PATH)
+                && !name.equals(PlanBridge.PLAN_PATH)
+                && !name.equals(PlanBridge.PLAN_RECEIPT_PATH))) {
           continue;
         }
         if (name.contains("..") || name.startsWith("/")) {

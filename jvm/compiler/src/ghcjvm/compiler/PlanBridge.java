@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.plan.Plan;
+import ghcjvm.compiler.plan.PlanDecode;
+import ghcjvm.compiler.plan.PlanRefused;
+import ghcjvm.compiler.plan.PlanVerify;
+import ghcjvm.rts.Json;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Whole-method plan bridge selection: per-module Haskell-lowered method
+ * substitution (ADR 0026).
+ *
+ * <p>A module takes the plan lane only when a valid plan sidecar
+ * selects it. The sidecar is a sibling of the input document: the
+ * document file name with a trailing {@code .jstg.json} replaced by
+ * {@code .plan.json}, otherwise the document name plus {@code
+ * .plan.json}. Its bytes ARE the exact method-plan document the
+ * assembler embeds under {@link #PLAN_PATH}. Absent sidecar: the
+ * reference route lowers every binding (no behavior change).
+ * Present-but-invalid sidecar: fail closed (the module fails loudly;
+ * never silent reference fallback).
+ *
+ * <p>Guards (all before emission): the plan decodes (exact wire
+ * shape) and verifies (every ADR 0026 contract rule, including the
+ * admission gate literal, the {@code hs/UNIT/MODULE} method owner,
+ * and the {@code b<label>} method name shape); {@code doc_sha256}
+ * equals the actual input bytes (stale sidecars refuse); {@code
+ * source_sha256} is 64 hex, producer-attested over the compiled
+ * Haskell source bytes and transcribed verbatim into the receipt
+ * (the compiler never observes the source, same discipline as the
+ * worker sidecar); AND the admitted document bytes independently
+ * carry exactly one top-level binding entry with the plan worker
+ * full identity. The exact entry-label resolution ({@code b<label>}
+ * against the admitted binding's block) happens in {@link Codegen},
+ * which owns the label allocation. This class never interprets
+ * JSTG, never chooses opcodes or slots, and never invents a worker
+ * from a name or a hash.
+ */
+public final class PlanBridge {
+  /** Assembly resource carrying the admitted method-plan bytes. */
+  public static final String PLAN_PATH = "META-INF/ghcjvm/method-plan.json";
+  /** Assembly resource carrying the plan lowering receipt (ADR 0026 § receipt). */
+  public static final String PLAN_RECEIPT_PATH = "META-INF/ghcjvm/method-plan-receipt.json";
+
+  /** A validated plan selection for one module. */
+  public record Selected(Plan.PlanData plan, byte[] planBytes,
+      String docSha256, String sourceSha256, byte[] docBytes) {}
+
+  private PlanBridge() {}
+
+  /** Sidecar path for an input document path. */
+  public static Path sidecarFor(Path doc) {
+    String file = String.valueOf(doc.getFileName());
+    String side;
+    if (file.endsWith(".jstg.json")) {
+      side = file.substring(0, file.length() - ".jstg.json".length()) + ".plan.json";
+    } else {
+      side = file + ".plan.json";
+    }
+    Path parent = doc.toAbsolutePath().getParent();
+    return parent == null ? Path.of(side) : parent.resolve(side);
+  }
+
+  /**
+   * Loads and validates the plan sidecar for an input document.
+   * Returns {@code null} when no sidecar file exists. Throws {@link
+   * Codegen.Failure} when a sidecar exists but is invalid.
+   */
+  public static Selected select(Path docPath, byte[] docBytes) throws Codegen.Failure {
+    Path side = sidecarFor(docPath);
+    // Presence is explicit: only a confirmed ENOENT takes the
+    // ordinary reference route. A present directory, a symlink
+    // (never followed here), or an indeterminate/read-error state
+    // never counts as absence; each fails the module loudly.
+    try {
+      java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(
+          side, java.nio.file.attribute.BasicFileAttributes.class,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS);
+      if (!attrs.isRegularFile()) {
+        throw new Codegen.Failure("method plan sidecar " + side + " refused: not a regular file");
+      }
+    } catch (java.nio.file.NoSuchFileException e) {
+      return null;
+    } catch (java.io.IOException e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+    }
+    byte[] raw;
+    try {
+      raw = Files.readAllBytes(side);
+    } catch (java.io.IOException e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+    }
+    Plan.PlanData plan;
+    try {
+      plan = PlanDecode.decode(new String(raw, StandardCharsets.UTF_8));
+    } catch (PlanRefused e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+    }
+    try {
+      PlanVerify.verify(plan);
+    } catch (PlanRefused e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+    }
+    if (!Plan.GATE.equals(plan.admission().gate())) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: gate must be `" + Plan.GATE + "`");
+    }
+    String docSha = plan.docSha256();
+    String sourceSha = plan.sourceSha256();
+    if (!plan.admission().docSha256().equals(docSha)
+        || !plan.admission().sourceSha256().equals(sourceSha)) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: admission bindings differ");
+    }
+    String actual;
+    try {
+      actual = WorkerBridge.sha256Hex(docBytes);
+    } catch (Codegen.Failure e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+    }
+    if (!actual.equals(docSha)) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: doc hash mismatch (stale sidecar)");
+    }
+    requireOneBinding(docBytes, plan.worker(), side);
+    String methodName = plan.method().name();
+    if (methodName.length() < 2 || methodName.charAt(0) != 'b') {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
+    }
+    for (int i = 1; i < methodName.length(); i++) {
+      if (!Character.isDigit(methodName.charAt(i))) {
+        throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
+      }
+    }
+    return new Selected(plan, raw, docSha, sourceSha, docBytes);
+  }
+
+  /** True when the plan selects this binding identity (all four fields). */
+  public static boolean matches(Selected sel, Jstg.Ident id) {
+    return sel != null
+        && sel.plan().worker().unit().equals(id.unit())
+        && sel.plan().worker().module().equals(id.module())
+        && sel.plan().worker().name().equals(id.name())
+        && sel.plan().worker().ns().equals(id.ns());
+  }
+
+  /**
+   * Structural presence proof over the admitted document bytes:
+   * exactly one top-level binding entry carries the plan worker
+   * identity. No body inspection here: whether that body is the
+   * admitted worker shape is the Haskell admission's job (its
+   * hashes bind the exact bytes); Java only proves the plan points
+   * at a real admitted binding instead of a name without one.
+   */
+  static void requireOneBinding(byte[] docBytes, Plan.Worker worker, Path side)
+      throws Codegen.Failure {
+    String at = "method plan sidecar " + side + " refused: no admitted binding for the plan worker";
+    Object parsed;
+    try {
+      parsed = Json.parse(docBytes);
+    } catch (Json.Refused e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: document does not parse");
+    }
+    if (!(parsed instanceof Map<?, ?> top)) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> doc = checkedMap(top, side);
+    Object bindings = doc.get("bindings");
+    if (!(bindings instanceof List<?> list)) {
+      throw new Codegen.Failure(at);
+    }
+    int hits = 0;
+    for (Object group : list) {
+      if (group instanceof Map<?, ?> gm) {
+        Map<String, Object> g = checkedMap(gm, side);
+        if (g.get("binder") instanceof Map<?, ?> && g.containsKey("rhs")) {
+          if (identMatches(g, worker, side)) {
+            hits++;
+          }
+        } else if (g.get("binds") instanceof List<?> binds) {
+          for (Object e : binds) {
+            if (e instanceof Map<?, ?> em) {
+              Map<String, Object> entry = checkedMap(em, side);
+              if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
+                if (identMatches(entry, worker, side)) {
+                  hits++;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (hits != 1) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: "
+          + (hits == 0 ? "no binding " : "ambiguous binding ")
+          + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns());
+    }
+  }
+
+  private static boolean identMatches(Map<String, Object> entry, Plan.Worker worker, Path side)
+      throws Codegen.Failure {
+    Object binder = entry.get("binder");
+    if (!(binder instanceof Map<?, ?> bm)) {
+      return false;
+    }
+    Map<String, Object> b = checkedMap(bm, side);
+    Object id = b.get("id");
+    if (!(id instanceof Map<?, ?> im)) {
+      return false;
+    }
+    Map<String, Object> m = checkedMap(im, side);
+    return worker.unit().equals(strOrNull(m.get("unit")))
+        && worker.module().equals(strOrNull(m.get("module")))
+        && worker.name().equals(strOrNull(m.get("name")))
+        && worker.ns().equals(strOrNull(m.get("ns")));
+  }
+
+  private static String strOrNull(Object v) {
+    return v instanceof String s ? s : null;
+  }
+
+  private static Map<String, Object> checkedMap(Map<?, ?> m, Path side) throws Codegen.Failure {
+    for (Object k : m.keySet()) {
+      if (!(k instanceof String)) {
+        throw new Codegen.Failure("method plan sidecar " + side + " refused: non-string key");
+      }
+    }
+    @SuppressWarnings("unchecked")
+    Map<String, Object> out = (Map<String, Object>) m;
+    return out;
+  }
+}

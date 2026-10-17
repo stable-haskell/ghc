@@ -371,10 +371,13 @@ public final class Main {
     // in the manifest, and the module is emitted again (F4). Each round
     // refuses one more binding, so this ends. A present-but-invalid
     // worker sidecar fails the module loudly (no silent reference
-    // fallback).
+    // fallback). The same holds for a present-but-invalid method plan
+    // sidecar; at most one substitution lane runs per module.
     WorkerBridge.Sub workerSub = null;
+    PlanBridge.Selected planSel = null;
     if (docPath != null && docBytes != null) {
       workerSub = WorkerBridge.select(docPath, docBytes);
+      planSel = PlanBridge.select(docPath, docBytes);
     }
     Codegen cg;
     byte[] cls;
@@ -383,7 +386,7 @@ public final class Main {
       attempt++;
       Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
-        cg = new Codegen(admission, d, verdicts, workerSub);
+        cg = new Codegen(admission, d, verdicts, workerSub, planSel);
       } finally {
         end(constructing);
       }
@@ -411,8 +414,25 @@ public final class Main {
     try {
       entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
       byte[] receipt = cg.loweringReceipt(cls);
+      byte[] planReceipt = cg.planReceipt(cls);
+      if (receipt != null && planReceipt != null) {
+        throw new Json.Refused(d.module() + ": both worker and plan substitutions emitted");
+      }
       if (receipt != null) {
         entries.put(WorkerBridge.RECEIPT_PATH, receipt);
+        if (entries.containsKey(WorkerBridge.JSTG_PATH)) {
+          throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
+        }
+        entries.put(WorkerBridge.JSTG_PATH, docBytes);
+      } else if (planReceipt != null) {
+        entries.put(PlanBridge.PLAN_RECEIPT_PATH, planReceipt);
+        if (planSel == null) {
+          throw new Json.Refused(d.module() + ": plan receipt without a plan selection");
+        }
+        if (entries.containsKey(PlanBridge.PLAN_PATH)) {
+          throw new Json.Refused(d.module() + ": duplicate plan evidence entry");
+        }
+        entries.put(PlanBridge.PLAN_PATH, planSel.planBytes());
         if (entries.containsKey(WorkerBridge.JSTG_PATH)) {
           throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
         }
@@ -426,6 +446,14 @@ public final class Main {
         throw new Codegen.Failure(
             "worker sidecar selected " + workerSub.unit() + ":" + workerSub.module() + ":"
                 + workerSub.name() + ":" + workerSub.ns() + " but no substitution was emitted");
+      } else if (planSel != null) {
+        // Same no-silent-fallback rule for the plan lane: a
+        // present plan sidecar that substitutes nothing fails the
+        // module instead of lowering the reference route.
+        throw new Codegen.Failure(
+            "method plan sidecar selected " + planSel.plan().worker().unit() + ":"
+                + planSel.plan().worker().module() + ":" + planSel.plan().worker().name() + ":"
+                + planSel.plan().worker().ns() + " but no substitution was emitted");
       }
     } finally {
       end(manifest);
