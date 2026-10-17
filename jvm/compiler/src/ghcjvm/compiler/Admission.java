@@ -626,6 +626,27 @@ public final class Admission {
   static final String MEMMOVE_LABEL = "memmove";
 
   /**
+   * CSTRING strlen row: the exact {@code foreign ccall unsafe static}
+   * function {@code strlen} with shape {@code (addr, void#) -> int}
+   * observed in the pinned O1 export of the cstring-length fixture
+   * (the {@code INLINE[0]} unfolding of {@code
+   * GHC.Internal.CString.cstringLength#} exposes the boot body's
+   * {@code c_strlen} foreign call) and in the boot {@code
+   * GHC.Internal.CString} {@code c_strlen} body itself. The one row
+   * therefore covers O0 (normal call through the linked boot body)
+   * and O1 (inlined foreign op). Lowers to the synchronous {@code
+   * ghcjvm.rts.CStringOps.strlen} leg (bounded NUL scan, STATIC
+   * virtual terminator, NATIVE in-span NUL required, no park, no
+   * errno). This is a library-intrinsic foreign row, NOT a primop:
+   * the pinned {@code primops.txt.pp} carries no cstringLength row,
+   * so no {@code Primops.spec} registration exists for this lane.
+   * Every other conv, safety, target, label, function flag, arity, or
+   * rep stays refused; in particular {@code memcpy} is not admitted
+   * by this row.
+   */
+  static final String STRLEN_LABEL = "strlen";
+
+  /**
    * FLOAT/DOUBLE-CLASSIFICATION foreign rows: the ten exact {@code
    * foreign ccall unsafe static} classifier labels pinned by the
    * float/double-classification fixtures ({@code
@@ -1292,7 +1313,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
                 for (Arg a : op.args()) {
@@ -2260,6 +2281,30 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * CSTRING strlen row: exact {@code foreign ccall unsafe static}
+     * function {@code (addr, void#) -> int} under the pinned label.
+     * Any other label, conv, safety, target, function flag, arity, or
+     * rep stays refused.
+     */
+    boolean strlenCString(OpE op) {
+      Op o = op.op();
+      if (!STRLEN_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

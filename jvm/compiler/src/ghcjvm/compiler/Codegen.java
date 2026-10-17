@@ -141,6 +141,9 @@ final class Codegen {
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
+  static final ClassDesc CD_CSTRINGOPS = ClassDesc.of("ghcjvm.rts.CStringOps");
+  static final MethodTypeDesc MT_CSTRINGOPS_STRLEN =
+      MethodTypeDesc.of(CD_long, CD_ADDR);
   static final ClassDesc CD_FLOATCLASSIFYOPS = ClassDesc.of("ghcjvm.rts.FloatClassifyOps");
   static final ClassDesc CD_DOUBLECLASSIFYOPS = ClassDesc.of("ghcjvm.rts.DoubleClassifyOps");
   static final MethodTypeDesc MT_CLASSIFY_RAWBITS = MethodTypeDesc.of(CD_long, CD_long);
@@ -4483,6 +4486,8 @@ final class Codegen {
       emitMallocFree(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
+    } else if (Admission.STRLEN_LABEL.equals(label)) {
+      emitStrlenCString(op, k, m);
     } else if (Admission.FLOAT_NAN_LABEL.equals(label)
         || Admission.FLOAT_INFINITE_LABEL.equals(label)
         || Admission.FLOAT_DENORMAL_LABEL.equals(label)
@@ -5819,6 +5824,40 @@ final class Codegen {
     cb.invokestatic(CD_MEMMOVEOPS, "move", MT_MEMMOVEOPS_MOVE);
     Local out = m.alloc(true);
     cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * CSTRING strlen row: the exact {@code (addr p, void#) -> int} shape
+   * into the synchronous {@code CStringOps.strlen} leg. The pointer
+   * lane rides a reference (checked to {@code Addr}); the long result
+   * rides the INT lane directly (words ride long). Admission has
+   * already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitStrlenCString(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.STRLEN_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val p = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (!p.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(p, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_CSTRINGOPS, "strlen", MT_CSTRINGOPS_STRLEN);
+    Local out = m.alloc(false);
+    cb.lstore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
   }
 
