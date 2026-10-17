@@ -377,14 +377,19 @@ runStages req stage = do
                                   case assembled of
                                     Left why -> return (Left (JarAssemble why))
                                     Right () -> do
-                                      published <- tryPublish (jrOutput req) buildingJar
-                                      case published of
+                                      -- Size the fully assembled staging
+                                      -- JAR first: a sizing failure
+                                      -- refuses with the previous output
+                                      -- untouched, and publication stays
+                                      -- the final failable product step.
+                                      staged <- tryFileSize buildingJar
+                                      case staged of
                                         Left why -> return (Left (JarPublish why))
-                                        Right () -> do
-                                          size <- tryFileSize (jrOutput req)
-                                          case size of
+                                        Right n -> do
+                                          published <- tryPublish (jrOutput req) buildingJar
+                                          case published of
                                             Left why -> return (Left (JarPublish why))
-                                            Right n ->
+                                            Right () ->
                                               return
                                                 (Right
                                                   (JarSuccess
@@ -623,5 +628,5 @@ tryFileSize :: FilePath -> IO (Either String Integer)
 tryFileSize path = do
   result <- try (getFileSize path) :: IO (Either IOException Integer)
   case result of
-    Left err -> return (Left ("cannot size published artifact: " ++ show err))
+    Left err -> return (Left ("cannot size staged artifact: " ++ show err))
     Right n -> return (Right n)
