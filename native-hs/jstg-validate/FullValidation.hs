@@ -10,8 +10,8 @@
 --
 -- 1. 'CanonicalValidate.validateCanonical' over the raw document
 --    text FIRST, before any recursive parse: the canonical
---    preflight bounds size\/depth on text, so the unbounded
---    recursive parser below never sees oversized\/deep raw.
+--    preflight bounds text size and caps container depth at 256, so the
+--    unbounded recursive parser below sees only bounded raw input.
 --    (Caller supplies strict-UTF8-decoded 'String'; byte encoding
 --    remains a caller prerequisite, as does the exact schema hash.)
 -- 2. Single JSON parse ('Jstg.Json.parseJson'); a syntax error is

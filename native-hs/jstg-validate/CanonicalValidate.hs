@@ -24,6 +24,8 @@ validateCanonical source = case preflight source of
 -- Bound before the existing recursive parser sees input. This lexical walk
 -- does not construct values or replace that parser. In particular, commas
 -- bound its right-recursive wide array/object routines, not just nesting.
+-- Permit at most 256 simultaneously open containers. The text, token and
+-- comma-count bounds still apply before parsing.
 preflight :: String -> Either Verdict ()
 preflight source
   | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
@@ -45,7 +47,7 @@ preflight source
       | char == '\xfeff' = bad "byte-order mark outside string"
       | char == '"' = scan fuel frames True 0 rest
       | char `elem` "[{" =
-          if fuel <= 0 || length frames >= 128
+          if fuel <= 0 || length frames >= 256
             then Left (Uncovered "canonical container depth/token bound exceeded")
             else scan (fuel - 1) ((char, 0) : frames) False 0 rest
       | char `elem` "]}" = case frames of
