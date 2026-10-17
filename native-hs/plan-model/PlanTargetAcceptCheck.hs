@@ -111,6 +111,11 @@ families =
   , Family "word-ge" "native-hs/plan-word-order/fixtures/order/Main.hs" "rawGeW" 48
   , Family "word-eq" "native-hs/plan-word-equality/fixtures/equality/Main.hs" "rawEqW" 24
   , Family "word-ne" "native-hs/plan-word-equality/fixtures/equality/Main.hs" "rawNeW" 24
+  , Family "int-le" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawLe" 72
+  , Family "int-gt" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawGt" 72
+  , Family "int-ge" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawGe" 72
+  , Family "int-ne" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawNe" 72
+  , Family "int-eq" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawEq" 72
   ]
 
 pinnedGhc :: FilePath
