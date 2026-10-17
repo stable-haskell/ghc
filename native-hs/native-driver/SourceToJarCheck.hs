@@ -38,8 +38,8 @@ import Control.Exception (bracket)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
-import DriverBinding (readToolRecord)
-import InstalledResources (InstalledLayout (..))
+import DriverBinding (bindSchemaFile, readToolRecord)
+import InstalledResources (InstalledLayout (..), schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
@@ -64,6 +64,7 @@ import System.Directory
   , listDirectory
   , removeDirectoryRecursive
   )
+import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -255,7 +256,7 @@ renderLegs = do
   let bytes s = map (fromIntegral . fromEnum) s
       drain s =
         let kept = bytes s
-         in DrainOutcome kept (length kept) False (length kept) True False
+         in DrainOutcome kept (length kept) False 0 True False
       outcome =
         CapturedOutcome
           (ProcExit 1)
@@ -283,7 +284,7 @@ renderLegs = do
   -- Discriminating UTF-8 fixture: U+00E9/U+00E0 multibyte bytes must
   -- decode to the real characters, not Latin-1 mojibake.
   let utfErr = [0x64, 0xC3, 0xA9, 0x6A, 0xC3, 0xA0, 0x0A] :: [Word8]
-      utfDrain = DrainOutcome utfErr (length utfErr) False (length utfErr) True False
+      utfDrain = DrainOutcome utfErr (length utfErr) False 0 True False
       utfRendered =
         renderFailure
           (JarJSTG
@@ -295,6 +296,42 @@ renderLegs = do
       (utfRendered
         == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
   return (first + second + third + fourth)
+
+-- | Schema admission legs (file IO plus a stub digest provider, no
+-- tools): the schema is ordinary formatted JSON, so surrounding
+-- whitespace must bind; altered bytes and a wrong digest refuse
+-- loudly before use. The actual pinned schema binds when its path
+-- is supplied via @JVM_GHC_SCHEMA@ (loud skip otherwise).
+schemaLegs :: FilePath -> IO Int
+schemaLegs sandbox = do
+  let good = sandbox </> "schema.json"
+      altered = sandbox </> "schema-altered.json"
+  writeFile good "{\n  \"a\" : [1, 2],\n  \"s\" : \"x\"\n}\n"
+  writeFile altered "{\n  \"a\" : [1, 2],\n  \"s\" : \"x\"\n}\n "
+  let stubRight _ = return (Right schemaSha256)
+      stubWrong _ = return (Right (replicate 64 '0'))
+  goodRes <- bindSchemaFile 4096 good stubRight good
+  first <- check "ordinary formatted JSON schema binds" (hasKey "a" goodRes)
+  alteredRes <- bindSchemaFile 4096 altered stubRight good
+  second <- check "altered schema bytes refuse" (isMismatch alteredRes)
+  wrongRes <- bindSchemaFile 4096 good stubWrong good
+  third <- check "wrong schema digest refuses" (isDigestRefusal wrongRes)
+  envSchema <- lookupEnv "JVM_GHC_SCHEMA"
+  fourth <- case envSchema of
+    Nothing -> do
+      putStrLn "SKIP actual-schema positive (JVM_GHC_SCHEMA unset)"
+      return 1
+    Just path -> do
+      actualRes <- bindSchemaFile 65536 path stubRight path
+      check "actual pinned schema binds" (hasKey "$schema" actualRes)
+  return (first + second + third + fourth)
+  where
+    hasKey key (Right (JObj pairs)) = any ((== key) . fst) pairs
+    hasKey _ _ = False
+    isMismatch (Left why) = "byte-for-byte" `isInfixOf` why
+    isMismatch _ = False
+    isDigestRefusal (Left why) = "pinned schema hash" `isInfixOf` why
+    isDigestRefusal _ = False
 
 -- | Announcer legs (no tools): a preflight refusal returns the same
 -- 'JarUsage' through the announced entry and never fires the
@@ -323,7 +360,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root])
         return (sum own))
   if fails /= 0
     then do

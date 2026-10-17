@@ -694,7 +694,8 @@ renderOutcome stage outcome =
     renderDrain (Right drained) = decodeDisplay (doKept drained)
     renderDrain (Left partial) =
       "stream failed: " ++ cfReason partial
-        ++ " (kept " ++ show (doTotal (cfPartial partial)) ++ " bytes)"
+        ++ " (kept " ++ show (length (doKept (cfPartial partial)))
+        ++ " of " ++ show (doTotal (cfPartial partial)) ++ " bytes)"
 
 -- | Publish the staged JAR atomically: observers see the old output or
 -- the complete new bytes, never partial; a failure leaves any previous

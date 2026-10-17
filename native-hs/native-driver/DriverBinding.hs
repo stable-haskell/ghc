@@ -19,7 +19,6 @@ module DriverBinding
   ) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
-import qualified CanonicalValidate
 import Capture (DrainOutcome (..))
 import Data.Char (chr)
 import System.FilePath ((</>))
@@ -36,7 +35,6 @@ import SupervisedCapture
   , CapturedOutcome (..)
   , runCaptured
   )
-import Validate (Verdict (..))
 
 -- | Small fixed caps for the one-line digest runs: a complete sha256sum
 -- line is ~100 bytes plus the supervisor terminal line; anything
@@ -104,8 +102,13 @@ installedSchemaOf disco = validatorSchema layout
 -- 4. recompute the installed file's digest and require it to equal the
 --    pinned 'schemaSha256' (live-harness warm-hash leg; computed, never
 --    a caller assertion);
--- 5. run the established 'CanonicalValidate' size\/depth preflight over
---    the consumed text BEFORE the recursive 'parseJson' sees it.
+-- 5. parse the consumed text with the ORDINARY 'parseJson'. The schema
+--    is ordinary formatted JSON, NOT canonical JSTG, so the canonical
+--    lexical gate must not apply; bounds are retained by legs 1-4
+--    (byte cap, strict UTF-8, byte equality, pinned digest pin the
+--    parsed bytes exactly). The protected schema file is never
+--    rewritten or canonicalized, and JSTG document validation
+--    elsewhere still goes through the canonical gate.
 --
 -- Failure at any leg is a caller usage failure ('Left'), never a
 -- pipeline stage refusal.
@@ -137,15 +140,9 @@ bindSchemaFile maxBytes schemaPath provider installedSchema = do
   where
     checkText :: String -> IO (Either String JVal)
     checkText text =
-      case CanonicalValidate.validateCanonical text of
-        Pass ->
-          case parseJson text of
-            Left err -> return (Left ("schema unparsable: " ++ err))
-            Right val -> return (Right val)
-        other ->
-          return
-            (Left
-              ("schema text refused by canonical size/depth preflight: " ++ show other))
+      case parseJson text of
+        Left err -> return (Left ("schema unparsable: " ++ err))
+        Right val -> return (Right val)
 
 -- | Read an installed tool record (@<home>\/libexec\/ghc-jvm\/<name>@,
 -- written by the native install target): exactly one absolute path
