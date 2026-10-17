@@ -2,13 +2,19 @@
 -- | Narrow bounded checks for the 'DriverSlice' pure slice (base only),
 -- plus read-only discovery checks against owned /tmp fixture trees
 -- built at check time (the discovery under test performs no writes,
--- spawns no processes, and never throws).
+-- spawns no processes, and never throws). Vectors cover identity
+-- constants, help/version precedence, -o/-O/timeout spellings,
+-- prune/timings selectors, exhaustive exit codes, install-tree layout,
+-- refusal explicitness, and fixture-observed read-only behavior.
+-- Atomic publication (staging dir plus rename in the Python driver)
+-- has no native seam here; that limitation is recorded at the
+-- discovery-performs-no-writes check, nothing invented.
 module Main (main) where
 
 import DriverSlice
 import Control.Exception (SomeException, try)
-import Data.List (isInfixOf)
-import System.Directory (Permissions (..), createDirectoryIfMissing, getPermissions, setPermissions)
+import Data.List (isInfixOf, sort)
+import System.Directory (Permissions (..), createDirectoryIfMissing, getPermissions, listDirectory, setPermissions)
 import System.Exit (exitFailure)
 
 -- | Pinned toolchain identity: GHC 9.14 with provisioned boot packages
@@ -174,4 +180,111 @@ main = do
   rNoHome <- discoverResourcesAt "" Nothing (compileReq Nothing)
   check "discovery-no-home-refuses" $
     isLeft rNoHome && refusalMentions "no install home" rNoHome
+  -- Identity constants mirror the reference driver surface
+  -- (scripts/jvm_unknown_java25_ghc.py PROG/TARGET/DRIVER_VERSION/TIMEOUT
+  -- and scripts/ghc_jvm.py DEMO_PROG/DEMO_VERSION/TIMEOUT).
+  check "identity-constants" $
+    progName == "jvm-unknown-java25-ghc"
+    && targetName == "jvm-unknown-java25"
+    && driverVersion == "jvm-unknown-java25-ghc 0.1 (target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)"
+    && defaultTimeoutSecs == 1800
+    && defaultOutputJar == "Main.jar"
+    && defaultOptLevel == OptO1
+  -- --help/--version precedence mirrors the wrapper check order
+  -- (-h/--help first, then --version), regardless of position.
+  check "help-short" (parseArgs ["-h"] == Right ShowHelp)
+  check "help-wins-with-source" (parseArgs ["--help", "--version", "Main.hs"] == Right ShowHelp)
+  check "version-wins-over-compile" (parseArgs ["--version", "Main.hs"] == Right ShowVersion)
+  check "render-parse-error" (renderParseError (UnknownOption "--beam")
+    == "jvm-unknown-java25-ghc: unsupported option: --beam")
+  -- -o spellings: separate, --output, and --output= forms.
+  check "output-long" (parseArgs ["--output", "Out.jar", "Main.hs"]
+    == Right (Compile (CompileRequest "Main.hs" "Out.jar" OptO1 1800 Nothing False False)))
+  check "output-equals" (parseArgs ["--output=Out.jar", "Main.hs"]
+    == Right (Compile (CompileRequest "Main.hs" "Out.jar" OptO1 1800 Nothing False False)))
+  check "missing-output-value" (parseArgs ["--output"] == Left (MissingOptionValue "--output"))
+  check "empty-output-equals" (parseArgs ["--output=", "Main.hs"] == Left (MissingOptionValue "--output"))
+  check "missing-timeout-value" (parseArgs ["--timeout"] == Left (MissingOptionValue "--timeout"))
+  -- -O1 alone is accepted; bare-source defaults stay -O1/Main.jar/1800s.
+  check "opt-O1-alone" (parseArgs ["-O1", "Main.hs"]
+    == Right (Compile (CompileRequest "Main.hs" "Main.jar" OptO1 1800 Nothing False False)))
+  check "compile-defaults-match-constants" (case parseArgs ["Main.hs"] of
+    Right (Compile req) -> crOutput req == defaultOutputJar
+      && crOptLevel req == defaultOptLevel
+      && crTimeoutSecs req == defaultTimeoutSecs
+      && not (crShowTimings req)
+      && not (crPruneMetadata req)
+    _ -> False)
+  -- --timeout spellings and rejections (driver type=float, exit 2).
+  check "timeout-fractional" (parseArgs ["--timeout", "0.5", "Main.hs"]
+    == Right (Compile (CompileRequest "Main.hs" "Main.jar" OptO1 0.5 Nothing False False)))
+  check "timeout-equals-bad" (parseArgs ["--timeout=soon", "Main.hs"] == Left (BadTimeout "soon"))
+  check "timeout-equals-empty" (parseArgs ["--timeout=", "Main.hs"] == Left (BadTimeout ""))
+  -- --timings is public CLI surface; --prune-metadata/--home stay
+  -- programmatic-only experimental selectors (UnknownOption on argv).
+  check "timings-alone" (parseArgs ["--timings", "Main.hs"]
+    == Right (Compile (CompileRequest "Main.hs" "Main.jar" OptO1 1800 Nothing False True)))
+  -- Every parse failure exits 2 (usage), like the driver's argparse
+  -- errors and explicit usage refusals.
+  check "all-parse-errors-exit-2" (all (== 2)
+    [ parseErrorExitCode (UnknownOption "x")
+    , parseErrorExitCode (MissingOptionValue "-o")
+    , parseErrorExitCode MutuallyExclusiveOpt
+    , parseErrorExitCode MissingSource
+    , parseErrorExitCode (TooManySources ["A.hs", "B.hs"])
+    , parseErrorExitCode (BadTimeout "soon")
+    , parseErrorExitCode (NonHsSource "Main.jar")
+    ])
+  -- Pure install-tree layout mirrors discover_executable_tools
+  -- (source PREFIX layout: jars under libexec/ghc-jvm/jvm/,
+  -- boot-library index under share/ghc-jvm/).
+  check "install-layout" $
+    let tools = installToolsFor "/hx"
+    in toolFrontend tools == "/hx/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"
+    && toolCompilerJar tools == "/hx/libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
+    && toolRtsJar tools == "/hx/libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"
+    && toolValidatorHome tools == "/hx/libexec/ghc-jvm"
+    && toolBootlibIndex tools == "/hx/share/ghc-jvm/bootlib.index.json"
+    && toolJdkRecord tools == "/hx/libexec/ghc-jvm/jdk-home.txt"
+    && toolFrontendTools tools == "/hx/libexec/ghc-jvm/frontend-tools-path.txt"
+  check "install-layout-trailing-slash" (installToolsFor "/hx/" == installToolsFor "/hx")
+  -- Refusal explicitness: the pure stub names what was not attempted
+  -- and where it lives in the accepted driver.
+  let stubRef = discoverResources (Compile
+        (CompileRequest "Main.hs" "Main.jar" OptO1 1800 Nothing False False))
+  check "refusal-names-driver-seam" $
+    refusalMentions "scripts/ghc_jvm.py" stubRef
+    && refusalMentions "executable_command" stubRef
+    && refusalMentions "Java 25 probe" stubRef
+    && refusalMentions "GHC_JVM_HOME" stubRef
+    && refusalMentions "boot-library" stubRef
+    && refusalMentions "install-home" stubRef
+  check "refusal-exit-2" (case stubRef of
+    Left refusal -> refusalExitCode refusal == 2
+    Right _ -> False)
+  -- Experimental selectors flow through the same discovery unchanged.
+  rPrune <- discoverResourcesAt missing Nothing (Compile
+    (CompileRequest "Main.hs" "Main.jar" OptO1 1800 (Just full) True True))
+  check "discovery-prune-timings-selectors" (isToolsWithFrontend rPrune (full ++ frontRel))
+  -- Trailing-slash home normalizes; empty GHC_JVM_HOME falls through.
+  rSlash <- discoverResourcesAt missing Nothing (compileReq (Just (full ++ "/")))
+  check "discovery-trailing-slash-home" (isToolsWithFrontend rSlash (full ++ frontRel))
+  rEnvEmpty <- discoverResourcesAt full (Just "") (compileReq Nothing)
+  check "discovery-empty-env-falls-through" (isToolsWithFrontend rEnvEmpty (full ++ frontRel))
+  -- Atomic-publication limitation: scripts/ghc_jvm.py executable_build
+  -- publishes through a unique owned staging dir on the output
+  -- filesystem plus os.replace; DriverSlice has NO native seam for
+  -- that (no writes, no rename, no output/staging paths anywhere in
+  -- ResolvedTools). Recorded here, nothing invented. The read-only
+  -- contract is pinned by observing the fixture tree is untouched.
+  preList <- fmap sort (listDirectory fixtureRoot)
+  jdkBefore <- readFile (full ++ "/libexec/ghc-jvm/jdk-home.txt")
+  length jdkBefore `seq` return ()
+  rFullAgain <- discoverResourcesAt missing Nothing (compileReq (Just full))
+  jdkAfter <- readFile (full ++ "/libexec/ghc-jvm/jdk-home.txt")
+  postList <- fmap sort (listDirectory fixtureRoot)
+  check "discovery-performs-no-writes" $
+    preList == postList
+    && jdkBefore == jdkAfter
+    && isToolsWithFrontend rFullAgain (full ++ frontRel)
   putStrLn "ALL CHECKS PASSED"
