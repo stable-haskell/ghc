@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0023",
+  "active_goal": "0029",
   "goals": [
     {
       "id": "0000",
@@ -424,6 +424,64 @@
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-10-01"
+    },
+    {
+      "id": "0028",
+      "slug": "jstg-exporter-local-scope-remediation",
+      "title": "JSTG Exporter Local-Scope Remediation Prerequisite",
+      "status": "active",
+      "depends_on": [
+        "0022",
+        "0020"
+      ],
+      "goal_file": "goals/0028-jstg-exporter-local-scope-remediation.md",
+      "prompt_file": "goals/0028-jstg-exporter-local-scope-remediation.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-10-18"
+    },
+    {
+      "id": "0029",
+      "slug": "minimal-jdk-haskell-backend",
+      "title": "Haskell Backend with a Minimal Class-File API Dependency",
+      "status": "active",
+      "depends_on": [
+        "0022"
+      ],
+      "goal_file": "goals/0029-minimal-jdk-haskell-backend.md",
+      "prompt_file": "goals/0029-minimal-jdk-haskell-backend.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-10-18"
+    },
+    {
+      "id": "0030",
+      "slug": "no-jdk-classfile-writer",
+      "title": "Native Compiler with No Python or JDK/JVM Dependency (noJDK)",
+      "status": "blocked",
+      "depends_on": [
+        "0029"
+      ],
+      "goal_file": "goals/0030-no-jdk-classfile-writer.md",
+      "prompt_file": "goals/0030-no-jdk-classfile-writer.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-10-18"
+    },
+    {
+      "id": "0031",
+      "slug": "jvm-hosted-base-profile-and-managed-services",
+      "title": "JVM-hosted Base Profile and Managed Services",
+      "status": "active",
+      "depends_on": [
+        "0002",
+        "0022"
+      ],
+      "goal_file": "goals/0031-jvm-hosted-base-profile-and-managed-services.md",
+      "prompt_file": "goals/0031-jvm-hosted-base-profile-and-managed-services.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-10-18"
     }
   ],
   "active_goals": [
@@ -432,7 +490,10 @@
     "0010",
     "0011",
     "0025",
-    "0026"
+    "0026",
+    "0028",
+    "0029",
+    "0031"
   ],
   "work_packages": {
     "schema_version": 1,

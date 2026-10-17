@@ -31,3 +31,47 @@
 | [0026](./0026-xunit-build-abi-roots-prim-routing.md) | active | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
 | [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
 | [0028](./0028-jstg-exporter-local-scope-remediation.md) | active | 0022, 0020 | Remediate exporter local-scope defect (lexical stLocal save/restore); prerequisite feeding Hello |
+| [0029](./0029-minimal-jdk-haskell-backend.md) | active | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
+| [0030](./0030-no-jdk-classfile-writer.md) | blocked | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
+| [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active | Pinned executable baseline; staged profile, managed-call and lifetime prerequisites | S0 planning only: JVM-hosted base services; independent of compiler-host migration |
+
+## Current execution and concurrent lanes
+
+The registry records authorized goal status, not active worker counts. The
+preferred current goal is **0029**. Goal **0031** is active for **S0 planning**;
+dependent hosted services await its per-slice prerequisites. Goal **0030**
+remains blocked. This registration changes no acceptance criterion or completed
+status. Existing goal documents serve as the new entries' prompt files.
+
+Continuously refill useful independent work up to **six total writers**,
+including the integration owner and every descendant, within actual session
+capacity and hard host limits. Keep **one heavy build/test job** at a time.
+Reconcile existing owners and delivered branches first; use isolated worktrees,
+disjoint paths and stable interfaces, retain authors through fixes, and serialize
+shared integration. Muse remains the integration owner.
+
+Use these queues where concrete dependencies permit:
+
+- Native compiler, driver and lowering under 0029, including already-written
+  families awaiting fixes or integration.
+- Runtime scheduling, IO, waits and wakeups under 0010/0023.
+- Primitive memory, atomics, SIMD and base support under 0011/0024.
+- Cross-unit linking and profile/artifact ABI work under 0025/0026.
+- Fresh-source upstream tests and current-profile regression/qualification;
+  retain independent native results and explicit pass/failure/unsupported counts.
+- Hosted-base S0 profile and managed-call work under 0031; later fingerprint,
+  Handle and completion lanes start only after their concrete interface proofs.
+  Current-profile pruning and instrument-first startup work remain independent.
+
+These are queues, not assignments or permission to duplicate current owners.
+Keep the actual owner, paths, phase, next runnable result and blocking dependency
+in the existing Goal0028 CURRENT roster. Distinguish implementation, integration,
+qualification, research, queued and completed work; idle or queued agents do not
+count as active implementation. Explain unused capacity by its concrete resource,
+interface, ownership or ready-work limitation. Do not invent work to fill slots.
+
+Apply BUILD: runnable slices, focused checks, continuous integration and broader
+relevant checks once per assembled batch when warranted. Carry unchanged passed
+evidence forward. Early upstream results do not complete Goal0017; family slices
+do not complete Goal0013. Preserve all technical invariants, independent oracles
+and hard caps. No push.
