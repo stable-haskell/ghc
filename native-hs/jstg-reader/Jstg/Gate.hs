@@ -112,14 +112,14 @@ asObj (JObj kvs) _ = Right kvs
 asObj _ where_ = Left ("expected object at " ++ where_)
 
 asObjAt :: String -> JVal -> Either Refusal [(String, JVal)]
-asObjAt where_ = flip asObj where_
+asObjAt = flip asObj
 
 asArrAt :: String -> JVal -> Either Refusal [JVal]
-asArrAt where_ (JArr vs) = Right vs
+asArrAt _ (JArr vs) = Right vs
 asArrAt where_ _ = Left ("expected array at " ++ where_)
 
 asStrAt :: String -> JVal -> Either Refusal String
-asStrAt where_ (JStr t) = Right t
+asStrAt _ (JStr t) = Right t
 asStrAt where_ _ = Left ("expected string at " ++ where_)
 
 asStr :: JVal -> Either Refusal String
@@ -127,7 +127,7 @@ asStr (JStr t) = Right t
 asStr _ = Left "expected string"
 
 asNumAt :: String -> JVal -> Either Refusal String
-asNumAt where_ (JNum t) = Right t
+asNumAt _ (JNum t) = Right t
 asNumAt where_ _ = Left ("expected number at " ++ where_)
 
 key :: String -> [(String, JVal)] -> Either Refusal JVal
