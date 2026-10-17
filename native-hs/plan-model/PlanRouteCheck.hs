@@ -62,13 +62,13 @@ import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
+import PlanRoute (routeWorker)
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
 toRef spec = MethodRef (msOwner spec) (msName spec)
-import PlanRoute (routeWorker)
-import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
 
 -- | The committed Eq synthetic worker identity.
 wantEq :: WantedWorker
