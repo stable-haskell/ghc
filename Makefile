@@ -618,25 +618,42 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	  native-hs/native-jar-accept/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
 
-# Caller-bound reuse inputs (exact list relayed by Root/author; read-only, never written):
-#   FULLVAL_REUSE_OBJDIR = dir holding the 19 verified bound .hi/.o (sibling .hi resolve the check's imports)
-#   FULLVAL_BOUND_OBJS   = exact space-separated bound .o list for the link step
-native-full-validation-check-build: ## Strict two-step build of FullValidationCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + bound .o; no --make/rebuild/timestamp assumption; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
+# Reuse input (caller-bound read-only dir holding the 19 verified bound .hi/.o;
+# sibling .hi resolve the check's imports; exact 19 .o list below, no --make/dependency autobuild)
+native-full-validation-check-build: ## Strict two-step build of FullValidationCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + 19 bound .o; no --make/rebuild/timestamp assumption; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
 	@set -eu; \
-	: "$${FULLVAL_REUSE_OBJDIR:?caller must supply FULLVAL_REUSE_OBJDIR}"; \
-	: "$${FULLVAL_BOUND_OBJS:?caller must supply FULLVAL_BOUND_OBJS}"; \
-	OUTDIR="$(BUILD_ROOT)/fullval-check/obj"; DUMPDIR="$(BUILD_ROOT)/fullval-check/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/fullval-check/bin"; \
+	: "$${NATIVE_FULL_VALIDATION_REUSE_OBJ:?caller must supply NATIVE_FULL_VALIDATION_REUSE_OBJ}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i"$$FULLVAL_REUSE_OBJDIR" \
-	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fullval-check \
+	  -i -i"$$NATIVE_FULL_VALIDATION_REUSE_OBJ" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-check \
 	  native-hs/jstg-validate/FullValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$$OUTDIR/Main.o"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -with-rtsopts=-M384m \
-	  -o "$(BUILD_ROOT)/fullval-check/bin/full-validation-check" \
-	  "$$OUTDIR/Main.o" $(FULLVAL_BOUND_OBJS)
+	  "$$OUTDIR/Main.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/FullValidation.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/Composer.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/Validate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/CanonicalValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/SchemaValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/HeaderValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/BinderValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/ExprValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/ExternalValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/FeatureValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/FreeValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/CaseValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/LetValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/LiteralValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/MetadataValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/ScopeValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/TableValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/TickValidate.o" \
+	  "$$NATIVE_FULL_VALIDATION_REUSE_OBJ/Jstg/Json.o" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/full-validation-check"
 
 SUPERVISOR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/supervisor
 supervisor-build: ## Build the frozen C supervisor with the recorded build-tree clang (no install)
