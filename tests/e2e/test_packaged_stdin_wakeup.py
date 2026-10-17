@@ -15,8 +15,10 @@ reader child whose sole block is waitRead# 0#, awaitPark via
 threadStatus# == 3#, RDY via the errorBelch2 belch row, takeMVar#
 rendezvous; no sleep/timeout/cap in the guest).
 
-Protocol (one leg, real execution when run):
+Protocol (native mode has two real execution legs when run):
 
+  00  the SAME fresh Main.hs -> pinned native GHC -O1, default non-threaded
+      SELECT I/O manager -> strict live-pipe run with the protocol below.
   01  fresh Main.hs outside checkout -> installed compile -> ONLY the
       jar copied elsewhere -> live-pipe `java -jar` (stdin held OPEN,
       never EOF-before-marker): scan stderr for the pinned `RDY\\n`
@@ -45,6 +47,15 @@ spawn, procgroup parity for the live child (own session; group kill +
 reap on cleanup/timeout), exact per-leg log dir (argv/cwd/stdout/
 stderr/rc + event timeline). No network.
 
+Native mode also requires GHC_JVM_WAKEUP_NATIVE_GHC (the exact pinned binary)
+and GHC_JVM_WAKEUP_COMPILER_PROFILE (an absolute caller-bound compiler sandbox
+profile). The trusted test controller runs OUTSIDE a sandbox under the owned
+complete-tree CPU/RSS/process/log/wall/host guard. Each compiler, Java probe and
+native-profile-builder child gets that explicit profile; each guest gets its
+own runtime profile exactly once. Never put this whole test inside a compiler
+sandbox: Darwin rejects nested sandbox application. The caller binds the full
+prefix/tool/profile/helper closure and checks owned-group/temp cleanup.
+
 OWED for the native adaptation: compile + live-pipe run + independent
 pinned-native comparison in a controlled heavy window. Pure selector and
 marker regression checks do not qualify the installed native/JAR leg.
@@ -63,6 +74,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -74,7 +86,10 @@ FIXTURE_DIR = ROOT / "tests" / "e2e" / "fixtures" / "source-to-jar-demo" / "stdi
 INSTALL_HOME = os.environ.get("GHC_JVM_WAKEUP_INSTALL_HOME")
 COMPILER_MODE = os.environ.get("GHC_JVM_WAKEUP_COMPILER", "legacy")
 COMPILER_NAMES = {"legacy": "jvm-unknown-java25-ghc",
-                  "native": "jvm-unknown-java25-ghc-native"}
+                  "native": "jvm-unknown-java25-ghc"}
+COMPILER_PROFILE = os.environ.get("GHC_JVM_WAKEUP_COMPILER_PROFILE")
+NATIVE_GHC = os.environ.get("GHC_JVM_WAKEUP_NATIVE_GHC")
+PINNED_GHC = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc")
 
 COMPILE_TIMEOUT = 1800
 MARKER_TIMEOUT = 120
@@ -177,6 +192,29 @@ def install_java(home: Path) -> str:
     return str(java)
 
 
+def compiler_argv(argv: list[str], profile: Path | None) -> list[str]:
+    """Explicit compiler/control role, never inferred from argv or output."""
+    return (["/usr/bin/sandbox-exec", "-f", str(profile), *argv]
+            if profile is not None else list(argv))
+
+
+def native_prerequisites(test: unittest.TestCase) -> tuple[Path | None, Path | None]:
+    """Keep legacy optional; native proof requires both immutable bindings."""
+    if COMPILER_MODE == "native" and (not COMPILER_PROFILE or not NATIVE_GHC):
+        test.skipTest("SKIP (NOT ACCEPTANCE): native wakeup requires "
+                      "GHC_JVM_WAKEUP_COMPILER_PROFILE and GHC_JVM_WAKEUP_NATIVE_GHC")
+    profile = Path(COMPILER_PROFILE) if COMPILER_PROFILE else None
+    if profile is not None:
+        test.assertTrue(profile.is_absolute() and profile.is_file(),
+                        "compiler profile must be an absolute existing file")
+        profile = profile.resolve()
+    ghc = Path(NATIVE_GHC) if COMPILER_MODE == "native" and NATIVE_GHC else None
+    if ghc is not None:
+        test.assertEqual(ghc, PINNED_GHC, "exact pinned native GHC required")
+        test.assertTrue(ghc.is_file(), f"pinned native GHC missing: {ghc}")
+    return profile, ghc
+
+
 def fresh_work(test: unittest.TestCase, prefix: str) -> Path:
     """Fresh work dir OUTSIDE the checkout (asserted), removed on cleanup."""
     work = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
@@ -224,9 +262,11 @@ def clean_env(*, tmpdir: Path, homedir: Path,
     return env
 
 
-def jdk_home_of(java: str, logdir: Path, env: dict[str, str]) -> Path | None:
+def jdk_home_of(java: str, logdir: Path, env: dict[str, str],
+                compiler_profile: Path | None) -> Path | None:
     """The JDK's home, observed from the binary itself (never inherited)."""
-    proc = procgroup.run([java, "-XshowSettings:properties", "-version"],
+    argv = compiler_argv([java, "-XshowSettings:properties", "-version"], compiler_profile)
+    proc = procgroup.run(argv,
                          capture_output=True, text=True,
                          timeout=60, env=env)
     (logdir / "jdk-home.stdout.txt").write_text(proc.stdout or "",
@@ -234,6 +274,7 @@ def jdk_home_of(java: str, logdir: Path, env: dict[str, str]) -> Path | None:
     (logdir / "jdk-home.stderr.txt").write_text(proc.stderr or "",
                                                 encoding="utf-8")
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
+    (logdir / "jdk-home.command.txt").write_text(repr(argv), encoding="utf-8")
     for line in combined.splitlines():
         match = re.match(r"\s*java\.home\s*=\s*(.+?)\s*$", line)
         if match:
@@ -243,7 +284,7 @@ def jdk_home_of(java: str, logdir: Path, env: dict[str, str]) -> Path | None:
 
 def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
                    argv: list[str], cwd: Path,
-                   env: dict[str, str]) -> list[str]:
+                   env: dict[str, str], compiler_profile: Path | None) -> list[str]:
     """Prefix a `java -jar` spawn with its deny-profile sandbox wrapper."""
     import jvm_sandbox  # noqa: E402  -- scripts/jvm_sandbox.py, sandbox branch only
     java = argv[0]
@@ -254,7 +295,7 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
                                    f"log: {logdir}")
         assert found is not None
         java = found
-    jdk = jdk_home_of(argv[0], logdir, env)
+    jdk = jdk_home_of(argv[0], logdir, env, compiler_profile)
     test.assertIsNotNone(jdk, f"{name}: cannot observe java.home for "
                              f"{argv[0]}\nlog: {logdir}")
     assert jdk is not None
@@ -271,6 +312,32 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
     profile_path = logdir / f"{name}.sb"
     profile_path.write_text(text, encoding="utf-8")
     return [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *argv]
+
+
+def native_sandboxed_argv(test: unittest.TestCase, logdir: Path, binary: Path,
+                          cwd: Path, env: dict[str, str],
+                          compiler_profile: Path) -> list[str]:
+    """Use the existing profile/native_inputs builder in a confined child."""
+    profile_path = logdir / "native-run.sb"
+    script = (
+        "import sys; from pathlib import Path; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "from jvm_sandbox import profile, native_inputs; "
+        "exe,work,cwd,out=map(Path,sys.argv[2:]); "
+        "out.write_text(profile(work,exe,native_inputs(exe),None,literals=(cwd,)))"
+    )
+    argv = compiler_argv([sys.executable, "-I", "-B", "-c", script,
+                          str(ROOT / "scripts"), str(binary), env["TMPDIR"],
+                          str(cwd), str(profile_path)], compiler_profile)
+    result = procgroup.run(argv, timeout=60, cwd=str(cwd), env=env,
+                           text=False, capture_output=True)
+    write_run_log(logdir, "native-profile", argv=argv, cwd=cwd,
+                  returncode=result.returncode, stdout=result.stdout,
+                  stderr=result.stderr, env=env)
+    test.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""),
+                     f"native profile construction failed; log: {logdir}")
+    return ["/usr/bin/sandbox-exec", "-f", str(profile_path), str(binary),
+            "+RTS", "-M64m", "-RTS"]
 
 
 def kill_group_and_reap(proc: subprocess.Popen) -> int | str:
@@ -398,6 +465,45 @@ class StreamTapPumpRegression(unittest.TestCase):
                 pass
 
 
+class NativeWakeupSetupRegression(unittest.TestCase):
+    """Pure role/selector controls: no compiler, guest or child process."""
+
+    def test_compiler_profile_is_explicit_and_preserves_tool_argv(self) -> None:
+        argv = ["/owned/bin/jvm-unknown-java25-ghc", "Main.hs"]
+        self.assertEqual(compiler_argv(argv, None), argv)
+        self.assertEqual(compiler_argv(argv, Path("/owned/compiler.sb")),
+                         ["/usr/bin/sandbox-exec", "-f", "/owned/compiler.sb", *argv])
+        self.assertEqual(argv, ["/owned/bin/jvm-unknown-java25-ghc", "Main.hs"])
+
+    def test_native_prerequisites_are_required_and_pinned(self) -> None:
+        with mock.patch.dict(globals(), COMPILER_MODE="native",
+                             COMPILER_PROFILE=None, NATIVE_GHC=None):
+            with self.assertRaises(unittest.SkipTest):
+                native_prerequisites(self)
+        with mock.patch.dict(globals(), COMPILER_MODE="native",
+                             COMPILER_PROFILE="/owned/compiler.sb", NATIVE_GHC=str(PINNED_GHC)), \
+                mock.patch.object(Path, "is_file", return_value=True):
+            self.assertEqual(native_prerequisites(self), (Path("/owned/compiler.sb"), PINNED_GHC))
+            with mock.patch.dict(globals(), NATIVE_GHC="/unbound/ghc"):
+                with self.assertRaises(AssertionError):
+                    native_prerequisites(self)
+            with mock.patch.dict(globals(), COMPILER_PROFILE="relative.sb"):
+                with self.assertRaises(AssertionError):
+                    native_prerequisites(self)
+        with mock.patch.dict(globals(), COMPILER_MODE="legacy", COMPILER_PROFILE=None):
+            self.assertEqual(native_prerequisites(self), (None, None))
+
+    def test_native_selects_actual_canonical_command_without_python_driver(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wakeup-selector-") as owned:
+            home = Path(owned).resolve()
+            (home / "bin").mkdir()
+            (home / "bin/jvm-unknown-java25-ghc").write_bytes(b"bound native command")
+            with mock.patch.dict(globals(), COMPILER_MODE="native", INSTALL_HOME=str(home)):
+                self.assertEqual(need_install(self), home)
+            self.assertFalse((home / "bin/jvm-unknown-java25-ghc-native").exists())
+            self.assertFalse((home / "libexec/ghc-jvm/ghc_jvm.py").exists())
+
+
 class PackagedStdinWakeup(unittest.TestCase):
     maxDiff = 4096
 
@@ -412,10 +518,15 @@ class PackagedStdinWakeup(unittest.TestCase):
         install_home = need_install(self)
         cmd = str(install_home / "bin" / COMPILER_NAMES[COMPILER_MODE])
         logdir = case_log(self)
+        compiler_profile, native_ghc = native_prerequisites(self)
         compiler = Path(cmd).resolve()
         compiler_sha = hashlib.sha256(compiler.read_bytes()).hexdigest()
         (logdir / "compiler-binding.txt").write_text(
             f"mode: {COMPILER_MODE}\ncommand: {compiler}\nsha256: {compiler_sha}\n", encoding="utf-8")
+        bound_paths = [compiler, *([compiler_profile] if compiler_profile else []),
+                       *([native_ghc] if native_ghc else [])]
+        before = [(str(path), hashlib.sha256(path.read_bytes()).hexdigest()) for path in bound_paths]
+        (logdir / "tool-bindings.before.txt").write_text(repr(before) + "\n", encoding="utf-8")
         events: list[str] = []
         t0 = time.monotonic()
 
@@ -428,15 +539,45 @@ class PackagedStdinWakeup(unittest.TestCase):
         tmp = fresh_work(self, "wakeup-tmp-")
         home = fresh_work(self, "wakeup-home-")
         shutil.copy(src, work / "Main.hs")
+        shutil.copy(work / "Main.hs", logdir / "compile.retained-Main.hs")
         env = clean_env(tmpdir=tmp, homedir=home,
                         ghc_jvm_home=install_home if COMPILER_MODE == "legacy" else None)
 
+        native_output: bytes | None = None
+        if native_ghc is not None:
+            assert compiler_profile is not None
+            obj = work / "native objects"
+            obj.mkdir()
+            binary = work / "wakeup-native"
+            # Raw waitRead# requires the non-threaded SELECT I/O manager.
+            # Do not use -threaded or substitute a high-level wait wrapper.
+            native_argv = compiler_argv(
+                [str(native_ghc), "--make", "-O1", "-fforce-recomp", "-rtsopts",
+                 str(work / "Main.hs"), "-outputdir", str(obj), "-o", str(binary)],
+                compiler_profile)
+            note("native-compile-start", str(native_ghc))
+            native_cpl = procgroup.run(native_argv, timeout=COMPILE_TIMEOUT,
+                                       cwd=str(work), env=env, text=False,
+                                       capture_output=True)
+            write_run_log(logdir, "native-compile", argv=native_argv, cwd=work,
+                          returncode=native_cpl.returncode, stdout=native_cpl.stdout,
+                          stderr=native_cpl.stderr, env=env)
+            note("native-compile-rc", str(native_cpl.returncode))
+            self.assertEqual(native_cpl.returncode, 0, f"native compile failed; log: {logdir}")
+            self.assertTrue(binary.is_file(), f"native binary missing; log: {logdir}")
+            shutil.copy(binary, logdir / "native.retained-executable")
+            native_log = logdir / "native live pipe"
+            native_log.mkdir()
+            native_exec = native_sandboxed_argv(self, native_log, binary, work, env, compiler_profile)
+            native_output, _ = self._live_pipe_run(native_log, native_exec, work, env, [], time.monotonic())
+
         note("compile-start", cmd)
-        cpl = procgroup.run([cmd, "Main.hs"], timeout=COMPILE_TIMEOUT,
+        compile_argv = compiler_argv([cmd, "Main.hs"], compiler_profile)
+        cpl = procgroup.run(compile_argv, timeout=COMPILE_TIMEOUT,
                             cwd=str(work), env=env, text=False,
                             capture_output=True)
         assert isinstance(cpl.stdout, bytes) and isinstance(cpl.stderr, bytes)
-        write_run_log(logdir, "compile", argv=[cmd, "Main.hs"], cwd=work,
+        write_run_log(logdir, "compile", argv=compile_argv, cwd=work,
                       returncode=cpl.returncode, stdout=cpl.stdout,
                       stderr=cpl.stderr, env=env)
         note("compile-rc", str(cpl.returncode))
@@ -458,7 +599,25 @@ class PackagedStdinWakeup(unittest.TestCase):
             argv.append("--enable-native-access=ALL-UNNAMED")
         argv.extend(["-jar", "Main.jar"])
         exec_argv = sandboxed_argv(self, logdir, "run", argv, elsewhere,
-                                   run_env)
+                                   run_env, compiler_profile)
+        actual = self._live_pipe_run(logdir, exec_argv, elsewhere, run_env, events, t0)
+        if native_output is not None:
+            self.assertEqual(actual[0], native_output,
+                             "copied JAR differs from the same fresh native source")
+        after = [(str(path), hashlib.sha256(path.read_bytes()).hexdigest()) for path in bound_paths]
+        (logdir / "tool-bindings.after.txt").write_text(repr(after) + "\n", encoding="utf-8")
+        self.assertEqual(before, after, "bound compiler/profile/native GHC changed")
+        self.assertEqual((work / "Main.hs").read_bytes(), src.read_bytes(),
+                         "same fresh source changed across native/JVM compilation")
+
+    def _live_pipe_run(self, logdir: Path, exec_argv: list[str], elsewhere: Path,
+                       run_env: dict[str, str], events: list[str], t0: float
+                       ) -> tuple[bytes, bytes]:
+        """The SAME park/open-pipe/feed assertions for native and copied JAR."""
+        def note(kind: str, detail: str = "") -> None:
+            events.append(f"{time.monotonic() - t0:9.3f}s {kind}"
+                          + (f" {detail}" if detail else ""))
+
         note("spawn", " ".join(exec_argv))
         proc = subprocess.Popen(
             exec_argv, cwd=str(elsewhere), env=run_env,
@@ -564,6 +723,7 @@ class PackagedStdinWakeup(unittest.TestCase):
                                        f"log: {logdir}")
         self.assertLessEqual(t_feed, t_woke, "feed/wakeup order\n"
                                              f"log: {logdir}")
+        return out, err
 
 
 if __name__ == "__main__":
