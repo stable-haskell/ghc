@@ -205,8 +205,8 @@ documentIds expected value = do
         (Nothing,Just (JArr binds),_) -> Right binds
         (Nothing,Nothing,Just (JStr "string")) -> Right []
         _ -> bad
-    binding value = do
-      fields <- object value
+    binding bindingValue = do
+      fields <- object bindingValue
       binder <- field "binder" fields >>= object
       field "id" binder >>= fullIdent
 

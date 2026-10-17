@@ -51,10 +51,10 @@ op name values = JObj [("e", JStr "op"), ("op", JObj
   ("result_reps", JArr [JStr "int"])]
 
 alt :: Bool -> JVal -> JVal
-alt truth body = JObj [("con", if truth then JObj
+alt truth armBody = JObj [("con", if truth then JObj
   [("c", JStr "lit"), ("lit", JObj [("l", JStr "number"),
     ("type", JStr "int"), ("value", JStr "1")])]
-  else JObj [("c", JStr "default")]), ("binders", JArr []), ("rhs", body)]
+  else JObj [("c", JStr "default")]), ("binders", JArr []), ("rhs", armBody)]
 
 document :: String -> String -> String -> JVal
 document name yes no = JObj [("bindings", JArr [JObj

@@ -948,6 +948,21 @@ compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)
 	@$(MAKE) --no-print-directory compiler-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CompilerAbiCheck
 
+# PlanTargetRecordCheck: TEST ONLY structured target-record seam over supplied
+# REAL pinned-producer documents (default-off identity, byte-identical program
+# JARs, full row/classfile/link bindings, failure publication). Built by the
+# existing compiler-test-build driver (strict -Xlint:all -Werror); no new
+# framework. Caller supplies an absent owned dir, the entry document, and at
+# least one dependency document whose module differs from the entry's; all
+# paths absolute. Heavy Java run: schedule as a later batch under an owned
+# lease, never concurrent with another heavy job.
+# Usage: make compiler-plan-target-record-check PLAN_TARGET_ABSENT_DIR=/absent/owned ENTRY_DOC=/abs/entry.jstg.json DEP_DOCS="/abs/dep1.jstg.json [...]"
+compiler-plan-target-record-check: ## PlanTargetRecordCheck over caller-supplied real documents (existing driver build; heavy, run batched under owned lease)
+	@$(MAKE) --no-print-directory compiler-test-build
+	@test -n "$(PLAN_TARGET_ABSENT_DIR)" -a -n "$(ENTRY_DOC)" -a -n "$(DEP_DOCS)" || (echo "UNRUN: set PLAN_TARGET_ABSENT_DIR ENTRY_DOC DEP_DOCS to absolute caller-bound paths"; exit 2)
+	@test ! -e "$(PLAN_TARGET_ABSENT_DIR)" || (echo "UNRUN: PLAN_TARGET_ABSENT_DIR must be absent"; exit 2)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanTargetRecordCheck "$(PLAN_TARGET_ABSENT_DIR)" "$(ENTRY_DOC)" $(DEP_DOCS)
+
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
 
