@@ -87,10 +87,13 @@ module SourceToJar
   , compileCommand
   , assembleCommand
   , runSourceToJar
+  , runSourceToJarAnnounced
+  , Announcer
+  , renderFailure
   ) where
 
 import qualified AtomicOutput
-import Capture (DrainOutcome (..))
+import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception
   ( AsyncException
@@ -252,13 +255,30 @@ decodeBytes = map (chr . fromIntegral)
 -- first (no outputs created), then a fresh exclusively-owned staging
 -- directory, then the stages. Sync failures become values, async
 -- intent propagates, owned staging is always removed.
+-- | Stage announcements. The silent announcer preserves the exact
+-- legacy behavior; callers that want user-facing progress pass e.g.
+-- 'putStrLn'. Announcement text mirrors the reference driver
+-- (@Compiling <base>@ / @Linking <base>@, basenames only).
+type Announcer = String -> IO ()
+
+silentAnnouncer :: Announcer
+silentAnnouncer _ = return ()
+
 runSourceToJar :: JarRequest -> IO (Either JarFailure JarSuccess)
-runSourceToJar req = do
+runSourceToJar = runSourceToJarAnnounced silentAnnouncer
+
+-- | 'runSourceToJar' with stage announcements. The announcer fires
+-- exactly twice on the success path (before compile, before
+-- assembly) and never on preflight refusal; typed receipts and raw
+-- bytes are unchanged, so this stays compatible with the additive
+-- pruning consumer shape.
+runSourceToJarAnnounced :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
+runSourceToJarAnnounced ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRun req) :: IO (Either SomeException (Either JarFailure JarSuccess))
+      Right () -> maskedRun ann req) :: IO (Either SomeException (Either JarFailure JarSuccess))
   case result of
     Right outcome -> return outcome
     Left err -> case fromAsync err of
@@ -272,8 +292,8 @@ runSourceToJar req = do
 -- successfully allocated root on every path (normal exit, sync
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
-maskedRun :: JarRequest -> IO (Either JarFailure JarSuccess)
-maskedRun req =
+maskedRun :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
+maskedRun ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -282,7 +302,7 @@ maskedRun req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStages req stage))
+          restore (runStages ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -325,8 +345,8 @@ freshStageDir base = go candidates
 
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
-runStages :: JarRequest -> FilePath -> IO (Either JarFailure JarSuccess)
-runStages req stage = do
+runStages :: Announcer -> JarRequest -> FilePath -> IO (Either JarFailure JarSuccess)
+runStages ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -368,11 +388,13 @@ runStages req stage = do
                             Left failure -> return (Left failure)
                             Right () -> do
                               let cc = compileCommand java cp programJar (bootPaths resources ++ files)
+                              ann ("Compiling " ++ takeBaseName (jrSource req))
                               compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
                               case compiled of
                                 Left why -> return (Left (JarCompile why))
                                 Right () -> do
                                   let ac = assembleCommand java layout programJar buildingJar
+                                  ann ("Linking " ++ takeBaseName (jrOutput req))
                                   assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                                   case assembled of
                                     Left why -> return (Left (JarAssemble why))
@@ -612,6 +634,53 @@ tailCap :: Int -> String -> String
 tailCap n s
   | length s <= n = s
   | otherwise = drop (length s - n) s
+
+-- | Human-readable bounded rendering of a run refusal for CLI
+-- diagnostics. This is a display view only: typed receipts and raw
+-- bytes are unchanged, and no oracle expectation keys off it. In
+-- particular a frontend failure renders the decoded bounded stream
+-- tails, never the raw @[Word8]@ numeric lists that 'show' would
+-- expose. Total output is capped at 8192 characters.
+renderFailure :: JarFailure -> String
+renderFailure failure = tailCap 8192 (go failure)
+  where
+    go (JarUsage why) = why
+    go (JarDiscovery why) = why
+    go (JarIdentity why) = why
+    go (JarJdk why) = why
+    go (JarJSTG pipe) = renderPipeline pipe
+    go (JarCompile why) = why
+    go (JarAssemble why) = why
+    go (JarPublish why) = why
+    go (JarStage why) = why
+
+-- | Render one pipeline refusal with the same decoded-tail shape as
+-- 'runStage' diagnostics.
+renderPipeline :: PipelineFailure -> String
+renderPipeline failure = case failure of
+  DiscoveryFailed refusal -> "discovery: " ++ show refusal
+  IntegrityFailed refusal -> "integrity: " ++ show refusal
+  AdmissionFailed refusal -> "admission: " ++ show refusal
+  ToolUnbound tool why -> tool ++ ": " ++ why
+  JstgNotFresh path why -> path ++ ": " ++ why
+  FrontendFailed outcome -> renderOutcome "frontend" outcome
+  JstgUnreadable path why -> path ++ ": " ++ why
+  ValidationFailed ctx verdict -> ctx ++ ": " ++ show verdict
+  PublishFailed path why -> path ++ ": " ++ why
+
+-- | Render one captured tool outcome: exit, then decoded bounded
+-- tails. A lost stream renders its reason plus the partial byte
+-- count, never raw bytes.
+renderOutcome :: String -> CapturedOutcome -> String
+renderOutcome stage outcome =
+  stage ++ " failed: " ++ show (coProc outcome)
+    ++ "\n--- stderr ---\n" ++ tailCap 4096 (renderDrain (coStderr outcome))
+    ++ "\n--- stdout ---\n" ++ tailCap 4096 (renderDrain (coStdout outcome))
+  where
+    renderDrain (Right drained) = decodeBytes (doKept drained)
+    renderDrain (Left partial) =
+      "stream failed: " ++ cfReason partial
+        ++ " (kept " ++ show (doTotal (cfPartial partial)) ++ " bytes)"
 
 -- | Publish the staged JAR atomically: observers see the old output or
 -- the complete new bytes, never partial; a failure leaves any previous

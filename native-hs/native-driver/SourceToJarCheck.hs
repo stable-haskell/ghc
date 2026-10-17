@@ -33,11 +33,15 @@
 -- GHC\/java\/build launch happened here.
 module Main where
 
+import Capture (DrainOutcome (..))
 import Control.Exception (bracket)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import DriverBinding (readToolRecord)
 import InstalledResources (InstalledLayout (..))
 import Jstg.Json (JVal (..), parseJson)
+import Pipeline (PipelineFailure (..))
+import ProcAdapter (ProcOutcome (..))
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
@@ -47,9 +51,11 @@ import SourceToJar
   , checkUsage
   , compileCommand
   , freshStageDir
+  , renderFailure
   , runSourceToJar
+  , runSourceToJarAnnounced
   )
-import SupervisedCapture (CaptureCaps (..))
+import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
 import System.Directory
   ( createDirectory
   , createDirectoryIfMissing
@@ -240,6 +246,57 @@ recordLegs sandbox = do
     isRefusal (Left _) = True
     isRefusal (Right _) = False
 
+-- | Diagnostic rendering legs (pure, no tools): a frontend failure
+-- renders decoded bounded text rather than raw @[Word8]@ numeric
+-- lists, usage text passes through, and total output stays capped.
+renderLegs :: IO Int
+renderLegs = do
+  let bytes s = map (fromIntegral . fromEnum) s
+      drain s = DrainOutcome (bytes s) 0 False 0 True False
+      outcome =
+        CapturedOutcome
+          (ProcExit 1)
+          (Right (drain "compiling\n"))
+          (Right (drain "parse error at Main.hs:1:2\n"))
+      rendered = renderFailure (JarJSTG (FrontendFailed outcome))
+  first <-
+    check
+      "frontend failure renders decoded text, not byte lists"
+      (rendered
+        == "frontend failed: ProcExit 1\n--- stderr ---\nparse error at Main.hs:1:2\n\n--- stdout ---\ncompiling\n")
+  second <-
+    check
+      "usage failure renders readable"
+      (renderFailure (JarUsage "plain message") == "plain message")
+  let huge =
+        renderFailure
+          (JarJSTG
+            (FrontendFailed
+              (CapturedOutcome
+                (ProcExit 1)
+                (Right (drain (replicate 20000 'x')))
+                (Right (drain "")))))
+  third <- check "rendering stays bounded" (length huge <= 8192)
+  return (first + second + third)
+
+-- | Announcer legs (no tools): a preflight refusal returns the same
+-- 'JarUsage' through the announced entry and never fires the
+-- announcer; success-path announcements are owed to a real run.
+announceLegs :: IO Int
+announceLegs = do
+  ref <- newIORef ([] :: [String])
+  outcome <-
+    runSourceToJarAnnounced
+      (\message -> modifyIORef' ref (message :))
+      ((baseReq "/abs/in.hs" "/abs/out.jar") {jrOpt = "bogus"})
+  let refused = case outcome of
+        Left (JarUsage _) -> True
+        _ -> False
+  first <- check "announced entry refuses usage like the plain entry" refused
+  seen <- readIORef ref
+  second <- check "announcer silent on preflight refusal" (null seen)
+  return (first + second)
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -249,7 +306,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs])
         return (sum own))
   if fails /= 0
     then do

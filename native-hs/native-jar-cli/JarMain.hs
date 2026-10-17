@@ -63,7 +63,8 @@ import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
   , JarSuccess (..)
-  , runSourceToJar
+  , renderFailure
+  , runSourceToJarAnnounced
   )
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory (getCurrentDirectory)
@@ -245,7 +246,7 @@ runJar opts = do
         Right val -> do
           (src, out) <- resolvePaths opts
           outcome <-
-            runSourceToJar
+            runSourceToJarAnnounced putStrLn
               (JarRequest
                 { jrHome = coHome opts
                 , jrDigestProvider = Just provider
@@ -262,7 +263,7 @@ runJar opts = do
                 })
           case outcome of
             Left failure -> do
-              hPutStrLn stderr ("source-to-jar refused: " ++ show failure)
+              hPutStrLn stderr ("source-to-jar refused: " ++ renderFailure failure)
               case failure of
                 JarUsage _ -> return (ExitFailure 2)
                 _ -> return (ExitFailure 1)
