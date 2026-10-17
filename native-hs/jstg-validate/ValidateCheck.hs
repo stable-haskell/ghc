@@ -38,6 +38,20 @@ envelopeRequires bindings requires =
 scalarBind :: String -> String -> String
 scalarBind = scalarBindMod "M"
 
+-- | Same binder identity as 'scalarBind' with reordered id keys (unit
+-- first, entity last). Key order must not affect identity: paired with
+-- the canonical order this twin is still the SAME full identity, so
+-- the pair stays refused. Without key-order normalization this
+-- boundary would wrongly pass.
+scalarBindReordered :: String -> String -> String
+scalarBindReordered name reps =
+  "{\"binder\":{\"exported\":true,"
+    ++ "\"id\":{\"unit\":\"main\",\"ns\":\"v\",\"name\":\""
+    ++ name ++ "\",\"module\":\"M\",\"entity\":\"binding\"},\"reps\":" ++ reps ++ "},"
+    ++ "\"rhs\":{\"args\":[],\"body\":{\"e\":\"lit\",\"lit\":{\"l\":\"number\","
+    ++ "\"type\":\"int\",\"value\":\"1\"}},\"ccs\":\"dont-care\",\"free\":[],"
+    ++ "\"kind\":\"closure\",\"update\":\"reentrant\"}}"
+
 -- | Closure bind entry with an explicit binder module. The runMainIO
 -- wrapper shape -- the same @name@ under distinct modules (e.g.
 -- @Main@ vs @:Main@) -- is two identities, not a duplicate.
@@ -113,6 +127,7 @@ vectors =
   , ("bad-reps", "fail", envelope ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"int128\"]") ++ "]"))
   , ("dup-name", "uncovered", envelope ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"lifted\"]" ++ "," ++ scalarBind "plusOne" "[\"lifted\"]") ++ "]"))
   , ("dup-name-distinct-module", "pass", envelope ("[" ++ bindItem "false" (scalarBindMod "Main" "main" "[\"lifted\"]" ++ "," ++ scalarBindMod ":Main" "main" "[\"lifted\"]") ++ "]"))
+  , ("dup-full-identity-reordered-keys", "uncovered", envelope ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"lifted\"]" ++ "," ++ scalarBindReordered "plusOne" "[\"lifted\"]") ++ "]"))
   , ("uncovered-kind", "uncovered", envelope "[{\"kind\":\"data\"}]")
   , ("uncovered-rhs", "uncovered", envelope ("[" ++ bindItem "false" "{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"t\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"kind\":\"thunk\"}}" ++ "]"))
   , ("accept-vec", "pass", envelopeRequires ("[" ++ bindItem "false" (scalarBind "vdot" "[\"vec:4:float\"]") ++ "]") "[\"vec\"]")
