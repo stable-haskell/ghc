@@ -5,7 +5,12 @@
 -- first, then the document. This module does not hash bytes, check canonical
 -- JSON, validate the profile/header contract, or implement semantic V3--V9.
 -- Unsupported schema constructs and resource limits refuse with Uncovered.
-module SchemaValidate (validateSchema) where
+module SchemaValidate
+  ( validateSchema
+  , validateSchemaWithStats
+  , SchemaStats (..)
+  , SchemaPhase (..)
+  ) where
 
 import Data.Char (ord)
 import Data.List (isPrefixOf, nub, sortOn)
@@ -18,15 +23,128 @@ data Mode = Every | ExactlyOne
 data Task = Eval Int JVal JVal | Push Bool | Collect Int Mode | Negate
           | Branch Int (Maybe JVal) (Maybe JVal) JVal
 
+-- | Furthest validation phase entered. Preparation/document-bound refusals
+-- have zero evaluator counters; this does not count either preflight walk.
+data SchemaPhase = SchemaPreparation | DocumentBounds | SchemaEvaluation
+  deriving (Eq, Show)
+
+-- | Optional work counters, not a second verdict or a timing model. Scheduled
+-- work counts ONLY newly constructed task prefixes (including Push/Collect),
+-- never the length of the pending worklist. False-basic work is immediate
+-- scheduling, not an attribution of all descendant work or a root-cause claim.
+-- Fuel consumed counts the original decrements; dispatched tasks additionally
+-- include a task that terminates with an error before its decrement.
+data SchemaStats = SchemaStats
+  { ssPhase :: !SchemaPhase
+  , ssFuelConsumed :: !Int
+  , ssFuelExhausted :: !Bool
+  , ssTasksDispatched :: !Int
+  , ssTasksScheduled :: !Int
+  , ssEvalTasks :: !Int
+  , ssPushTasks :: !Int
+  , ssCollectEveryTasks :: !Int
+  , ssCollectOneTasks :: !Int
+  , ssNegateTasks :: !Int
+  , ssBranchTasks :: !Int
+  , ssRefEvalsScheduled :: !Int
+  , ssAllOfGroups :: !Int
+  , ssAllOfBranchesScheduled :: !Int
+  , ssOneOfGroups :: !Int
+  , ssOneOfBranchesScheduled :: !Int
+  , ssFalseBasicEvents :: !Int
+  , ssFalseBasicTasksScheduled :: !Int
+  , ssFalseBasicRefEvalsScheduled :: !Int
+  , ssMaxEvalDepth :: !Int
+  } deriving (Eq, Show)
+
+data Counters = Quiet | Count !SchemaStats
+
+emptyStats :: SchemaStats
+emptyStats = SchemaStats SchemaPreparation 0 False 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+
+-- | Ordinary production entry: no counters are updated or emitted. Both entry
+-- points use the SAME evaluator, scheduling order and unchanged resource caps.
 validateSchema :: JVal -> JVal -> Verdict
-validateSchema schema doc = case prepare schema of
-  Left reason -> Uncovered ("schema: " ++ reason)
-  Right defs -> case bounded doc of
-    Left reason -> Uncovered reason
-    Right () -> case run defs 2000000 [Eval 0 schema doc] [] of
-      Left reason -> Uncovered reason
-      Right True -> Pass
-      Right False -> Fail "schema: document violates the bound JSTG schema"
+validateSchema schema doc = fst (validateWith Quiet schema doc)
+
+-- | Explicit diagnostic entry. Verdict equality with 'validateSchema' is an
+-- obligation; no fuel, node, depth, schema or unsupported-feature limit changes.
+validateSchemaWithStats :: JVal -> JVal -> (Verdict, SchemaStats)
+validateSchemaWithStats schema doc =
+  case validateWith (Count emptyStats) schema doc of
+    (verdict, Count stats) -> (verdict, stats)
+    (verdict, Quiet) -> (verdict, emptyStats) -- Quiet cannot arise from Count.
+
+validateWith :: Counters -> JVal -> JVal -> (Verdict, Counters)
+validateWith counters schema doc = case prepare schema of
+  Left reason -> (Uncovered ("schema: " ++ reason), counters)
+  Right defs ->
+    let checked = phase DocumentBounds counters
+    in case bounded doc of
+      Left reason -> (Uncovered reason, checked)
+      Right () ->
+        let started = seed (phase SchemaEvaluation checked)
+            (result, observed) = run defs 2000000 [Eval 0 schema doc] [] started
+            verdict = case result of
+              Left reason -> Uncovered reason
+              Right True -> Pass
+              Right False -> Fail "schema: document violates the bound JSTG schema"
+        in (verdict, observed)
+
+phase :: SchemaPhase -> Counters -> Counters
+phase _ Quiet = Quiet
+phase value (Count stats) = Count (stats { ssPhase = value })
+
+seed :: Counters -> Counters
+seed Quiet = Quiet
+seed (Count stats) = Count (stats { ssTasksScheduled = 1 })
+
+-- Strict records keep enabled counters constant-space. Quiet does not inspect
+-- task/group counts; diagnostics never walk the accumulated pending worklist.
+countTask :: Task -> Counters -> Counters
+countTask _ Quiet = Quiet
+countTask task (Count stats) = Count (category (stats { ssTasksDispatched = ssTasksDispatched stats + 1 }))
+  where
+    category value = case task of
+      Eval depth _ _ -> value { ssEvalTasks = ssEvalTasks value + 1
+                              , ssMaxEvalDepth = max depth (ssMaxEvalDepth value) }
+      Push _ -> value { ssPushTasks = ssPushTasks value + 1 }
+      Collect _ Every -> value { ssCollectEveryTasks = ssCollectEveryTasks value + 1 }
+      Collect _ ExactlyOne -> value { ssCollectOneTasks = ssCollectOneTasks value + 1 }
+      Negate -> value { ssNegateTasks = ssNegateTasks value + 1 }
+      Branch _ _ _ _ -> value { ssBranchTasks = ssBranchTasks value + 1 }
+
+countExpansion :: Bool -> [(String, JVal)] -> [[Task]] -> [[Task]] -> Counters -> Counters
+countExpansion _ _ _ _ Quiet = Quiet
+countExpansion basic fields refs groups (Count stats) = Count (stats
+  { ssTasksScheduled = ssTasksScheduled stats + scheduled
+  , ssRefEvalsScheduled = ssRefEvalsScheduled stats + refCount
+  , ssAllOfGroups = ssAllOfGroups stats + length allBranches
+  , ssAllOfBranchesScheduled = ssAllOfBranchesScheduled stats + sum allBranches
+  , ssOneOfGroups = ssOneOfGroups stats + length oneBranches
+  , ssOneOfBranchesScheduled = ssOneOfBranchesScheduled stats + sum oneBranches
+  , ssFalseBasicEvents = ssFalseBasicEvents stats + if basic then 0 else 1
+  , ssFalseBasicTasksScheduled = ssFalseBasicTasksScheduled stats + if basic then 0 else scheduled
+  , ssFalseBasicRefEvalsScheduled = ssFalseBasicRefEvalsScheduled stats + if basic then 0 else refCount
+  })
+  where
+    scheduled = 2 + sum (map length groups)
+    refCount = length refs
+    allBranches = [length values | ("allOf", JArr values) <- fields]
+    oneBranches = [length values | ("oneOf", JArr values) <- fields]
+
+countBranch :: Counters -> Counters
+countBranch Quiet = Quiet
+countBranch (Count stats) = Count (stats { ssTasksScheduled = ssTasksScheduled stats + 1 })
+
+finish :: Int -> Either String Bool -> Counters -> (Either String Bool, Counters)
+finish _ result Quiet = (result, Quiet)
+finish fuel result (Count stats) = (result, Count (stats
+  { ssFuelConsumed = 2000000 - fuel
+  , ssFuelExhausted = case result of
+      Left "schema evaluation step bound exceeded" -> True
+      _ -> False
+  }))
 
 -- Both walks have explicit worklists. Bounds cover nodes, nesting, individual
 -- strings/numbers and evaluation steps, including all applicator branches.
@@ -104,39 +222,44 @@ keyword defs (key, value)
       if null branches then Left "empty applicator" else pure branches
   | otherwise = Left ("unsupported keyword " ++ key)
 
-run :: [(String, JVal)] -> Int -> [Task] -> [Bool] -> Either String Bool
-run _ _ [] [result] = Right result
-run _ _ [] _ = Left "invalid evaluation stack"
-run defs fuel (task : rest) results
-  | fuel <= 0 = Left "schema evaluation step bound exceeded"
-  | otherwise = case task of
-      Push value -> next rest (value : results)
-      Negate -> case results of
-        value : more -> next rest (not value : more)
-        _ -> Left "invalid negation stack"
-      Collect count mode ->
-        let (values, more) = splitAt count results
-            value = case mode of Every -> and values; ExactlyOne -> length (filter id values) == 1
-        in if length values == count then next rest (value : more) else Left "invalid applicator stack"
-      Branch depth yes no doc -> case results of
-        condition : more -> case if condition then yes else no of
-          Just schema -> next (Eval (depth + 1) schema doc : rest) more
-          Nothing -> next (Push True : rest) more
-        _ -> Left "invalid conditional stack"
-      Eval depth (JObj fields) doc
-        | depth > 8192 -> Left "schema evaluation depth bound exceeded"
-        | otherwise -> do
-            basic <- assertions fields doc
-            let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
-                ref = case lookup "$ref" fields of
-                  Just (JStr name) -> maybe [] (\s -> [[Eval (depth + 1) s doc]]) (lookup (drop 8 name) defs)
-                  _ -> []
-                groups = ref ++ children ++ applicators depth fields doc
-                tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
-            next (tasks ++ rest) results
-      Eval _ _ _ -> Left "unsupported non-object schema"
+run :: [(String, JVal)] -> Int -> [Task] -> [Bool] -> Counters -> (Either String Bool, Counters)
+run _ fuel [] [result] counters = finish fuel (Right result) counters
+run _ fuel [] _ counters = finish fuel (Left "invalid evaluation stack") counters
+run defs fuel (task : rest) results counters
+  | fuel <= 0 = finish fuel (Left "schema evaluation step bound exceeded") counters
+  | otherwise =
+      let observed = countTask task counters
+      in observed `seq` case task of
+        Push value -> next rest (value : results) observed
+        Negate -> case results of
+          value : more -> next rest (not value : more) observed
+          _ -> finish fuel (Left "invalid negation stack") observed
+        Collect count mode ->
+          let (values, more) = splitAt count results
+              value = case mode of Every -> and values; ExactlyOne -> length (filter id values) == 1
+          in if length values == count then next rest (value : more) observed
+             else finish fuel (Left "invalid applicator stack") observed
+        Branch depth yes no doc -> case results of
+          condition : more -> case if condition then yes else no of
+            Just schema -> next (Eval (depth + 1) schema doc : rest) more (countBranch observed)
+            Nothing -> next (Push True : rest) more (countBranch observed)
+          _ -> finish fuel (Left "invalid conditional stack") observed
+        Eval depth (JObj fields) doc
+          | depth > 8192 -> finish fuel (Left "schema evaluation depth bound exceeded") observed
+          | otherwise -> case assertions fields doc of
+              Left reason -> finish fuel (Left reason) observed
+              Right basic ->
+                let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
+                    ref = case lookup "$ref" fields of
+                      Just (JStr name) -> maybe [] (\s -> [[Eval (depth + 1) s doc]]) (lookup (drop 8 name) defs)
+                      _ -> []
+                    groups = ref ++ children ++ applicators depth fields doc
+                    tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
+                    expanded = countExpansion basic fields ref groups observed
+                in next (tasks ++ rest) results expanded
+        Eval _ _ _ -> finish fuel (Left "unsupported non-object schema") observed
   where
-    next = run defs (fuel - 1)
+    next tasks values observed = observed `seq` run defs (fuel - 1) tasks values observed
 
 propertyTasks :: Int -> [(String, JVal)] -> JVal -> [[Task]]
 propertyTasks depth fields (JObj values) = case lookup "properties" fields of

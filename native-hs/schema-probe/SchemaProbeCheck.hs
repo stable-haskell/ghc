@@ -1,0 +1,153 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Instrumentation parity/trace controls, NOT a replacement schema oracle.
+-- The schema and known positive document are mandatory caller-bound inputs.
+-- Synthetic trace expectations below come from closed task schedules; the
+-- protected SchemaValidateCheck/fixtures/schema/Python oracle stay unchanged.
+-- Same strict build/dependency flags as SchemaProbe.hs; distinct owned Main.o.
+module Main (main) where
+
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import Control.Monad (unless)
+import Jstg.Json (JVal (..), parseJson)
+import SchemaValidate
+  ( SchemaPhase (..), SchemaStats (..), validateSchema, validateSchemaWithStats )
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+import Validate (Verdict (..))
+
+small :: [(String, JVal)] -> JVal
+small fields = JObj (("$defs", JObj []) : fields)
+
+integer :: JVal
+integer = JObj [("type", JStr "integer")]
+
+controls :: [(String, JVal, JVal, Verdict)]
+controls =
+  [ ("empty schema", small [], JNull, Pass)
+  , ("basic false", small [("type", JStr "integer")], JStr "x", violation)
+  , ("false basic still schedules reference", withRef, JStr "x", violation)
+  , ("oneOf exactly one", small [("oneOf", JArr [integer, JObj [("type", JStr "string")]])], JNum "0", Pass)
+  , ("oneOf both true", small [("oneOf", JArr [JObj [], JObj []])], JNull, violation)
+  , ("allOf", small [("allOf", JArr [JObj [], JObj []])], JNull, Pass)
+  , ("not", small [("not", JObj [])], JNull, violation)
+  , ("if then", conditional, JNum "1", Pass)
+  , ("if else", conditional, JStr "x", Pass)
+  , ("unknown schema keyword", small [("futureKeyword", JBool True)], JNull,
+      Uncovered "schema: unsupported keyword futureKeyword")
+  , ("document node bound", small [], JArr (replicate 200000 JNull),
+      Uncovered "input node/depth bound exceeded")
+  , ("document depth bound", small [], foldr (\_ value -> JArr [value]) JNull [1 :: Int .. 4097],
+      Uncovered "input node/depth bound exceeded")
+  , ("evaluation depth bound", cycleSchema, JNull,
+      Uncovered "schema evaluation depth bound exceeded")
+  , ("unchanged two million evaluation fuel", fuelSchema, JArr (replicate 12000 (JNum "0")),
+      Uncovered "schema evaluation step bound exceeded")
+  , ("false basic does not hide reachable reference cycle", loopSchema [("type", JStr "string"), ("$ref", JStr "#/$defs/loop")], JNum "0",
+      Uncovered "schema evaluation depth bound exceeded")
+  , ("allOf false does not hide reachable cycle", loopSchema [("allOf", JArr [JObj [("type", JStr "string")], loopRef])], JNum "0",
+      Uncovered "schema evaluation depth bound exceeded")
+  , ("oneOf two successes do not hide reachable cycle", loopSchema [("oneOf", JArr [JObj [], JObj [], loopRef])], JNum "0",
+      Uncovered "schema evaluation depth bound exceeded")
+  , ("unused defs are still prepared", JObj [("$defs", JObj [("unused", JObj [("futureKeyword", JBool True)])])], JNull,
+      Uncovered "schema: unsupported keyword futureKeyword")
+  , ("unused conditional branch is still prepared", small [("if", JObj []), ("then", JObj []), ("else", JObj [("futureKeyword", JBool True)])], JNull,
+      Uncovered "schema: unsupported keyword futureKeyword")
+  , ("all raw document checked before basic false", small [("type", JStr "integer")], JObj [("x", JNull), ("x", JNull)],
+      Uncovered "duplicate JSON keys require canonical-reader rejection")
+  , ("not preserves a local false", small [("not", integer)], JStr "x", Pass)
+  ]
+  where
+    loopRef = JObj [("$ref", JStr "#/$defs/loop")]
+    loopSchema fields = JObj (("$defs", JObj [("loop", loopRef)]) : fields)
+    withRef = JObj [("$defs", JObj [("any", JObj [])]),
+      ("type", JStr "integer"), ("$ref", JStr "#/$defs/any")]
+    conditional = small [("if", integer), ("then", JObj [("const", JNum "1")]),
+      ("else", JObj [("const", JStr "x")])]
+    cycleSchema = JObj [("$defs", JObj [("cycle", JObj [("$ref", JStr "#/$defs/cycle")])]),
+      ("$ref", JStr "#/$defs/cycle")]
+    -- Below all unchanged node/depth/schema limits, but >2m task decrements.
+    -- This intentionally invalid oneOf still must return Uncovered BEFORE its
+    -- completed boolean result, exactly as the uninstrumented evaluator does.
+    fuelSchema = small [("items", JObj [("oneOf", JArr (replicate 64 integer))])]
+
+violation :: Verdict
+violation = Fail "schema: document violates the bound JSTG schema"
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    [schemaPath, positivePath] -> do
+      schema <- readDoc 1048576 schemaPath
+      positive <- readDoc (64 * 1024 * 1024) positivePath
+      let measured = [(name, want, validateSchema schema' doc, validateSchemaWithStats schema' doc)
+                     | (name, schema', doc, want) <- controls]
+          checks = [(name ++ " exact verdict parity", normal == want && observed == normal)
+                   | (name, want, normal, (observed, _)) <- measured]
+                ++ [(name ++ " dispatched task categories", categoryTotal stats == ssTasksDispatched stats)
+                   | (name, _, _, (_, stats)) <- measured]
+                ++ traceChecks
+                ++ [("bound actual positive normal/stats", validateSchema schema positive == Pass
+                     && fst (validateSchemaWithStats schema positive) == Pass)]
+          failures = [name | (name, ok) <- checks, not ok]
+      mapM_ (\(name, ok) -> if ok then putStrLn ("PASS " ++ name)
+             else hPutStrLn stderr ("FAIL " ++ name)) checks
+      unless (null failures) exitFailure
+      putStrLn ("SchemaProbeCheck: " ++ show (length checks) ++ " checks passed")
+    _ -> hPutStrLn stderr "usage: SchemaProbeCheck SCHEMA KNOWN_POSITIVE_DOC" >> exitFailure
+
+traceChecks :: [(String, Bool)]
+traceChecks =
+  [ ("empty trace consumes three tasks", ssFuelConsumed empty == 3 && ssTasksScheduled empty == 3
+      && ssTasksDispatched empty == 3 && ssEvalTasks empty == 1 && ssPushTasks empty == 1
+      && ssCollectEveryTasks empty == 1 && ssMaxEvalDepth empty == 0)
+  , ("false basic counts immediate scheduled prefix", ssFalseBasicEvents falseRef == 1
+      && ssFalseBasicTasksScheduled falseRef == 3 && ssFalseBasicRefEvalsScheduled falseRef == 1
+      && ssRefEvalsScheduled falseRef == 1 && ssFuelConsumed falseRef == 6)
+  , ("oneOf category trace", ssOneOfGroups one == 1 && ssOneOfBranchesScheduled one == 2
+      && ssCollectOneTasks one == 1 && ssCollectEveryTasks one == 3
+      && ssFuelConsumed one == 10 && ssMaxEvalDepth one == 1)
+  , ("allOf category trace", ssAllOfGroups allStats == 1 && ssAllOfBranchesScheduled allStats == 2
+      && ssCollectEveryTasks allStats == 4 && ssFuelConsumed allStats == 10)
+  , ("negation category trace", ssNegateTasks negated == 1 && ssFuelConsumed negated == 7)
+  , ("conditional category trace", ssBranchTasks branched == 1 && ssFuelConsumed branched == 10)
+  , ("schema preparation refusal has no evaluator work", ssPhase unknown == SchemaPreparation
+      && ssTasksDispatched unknown == 0 && ssFuelConsumed unknown == 0)
+  , ("document bound refusal has no evaluator work", ssPhase nodeBound == DocumentBounds
+      && ssTasksDispatched nodeBound == 0 && ssFuelConsumed nodeBound == 0)
+  , ("depth error dispatched but did not decrement final task", ssPhase depthBound == SchemaEvaluation
+      && ssMaxEvalDepth depthBound == 8193 && ssTasksDispatched depthBound == ssFuelConsumed depthBound + 1
+      && not (ssFuelExhausted depthBound))
+  , ("fuel exhaustion is exactly unchanged two million", ssFuelConsumed exhausted == 2000000
+      && ssTasksDispatched exhausted == 2000000 && ssFuelExhausted exhausted)
+  ]
+  where
+    statsFor name = case [snd (validateSchemaWithStats schema doc)
+                        | (label, schema, doc, _) <- controls, label == name] of
+      [stats] -> stats
+      _ -> error "internal closed test control missing/ambiguous"
+    empty = statsFor "empty schema"
+    falseRef = statsFor "false basic still schedules reference"
+    one = statsFor "oneOf exactly one"
+    allStats = statsFor "allOf"
+    negated = statsFor "not"
+    branched = statsFor "if then"
+    unknown = statsFor "unknown schema keyword"
+    nodeBound = statsFor "document node bound"
+    depthBound = statsFor "evaluation depth bound"
+    exhausted = statsFor "unchanged two million evaluation fuel"
+
+categoryTotal :: SchemaStats -> Int
+categoryTotal stats = ssEvalTasks stats + ssPushTasks stats + ssCollectEveryTasks stats
+  + ssCollectOneTasks stats + ssNegateTasks stats + ssBranchTasks stats
+
+readDoc :: Integer -> FilePath -> IO JVal
+readDoc cap path = do
+  input <- readBoundedInput cap path >>= require
+  require (parseJson (decodedText input))
+
+require :: Show error => Either error value -> IO value
+require (Left reason) = hPutStrLn stderr (show reason) >> exitFailure
+require (Right value) = pure value
