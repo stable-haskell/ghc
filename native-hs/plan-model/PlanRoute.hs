@@ -31,6 +31,12 @@
 --   bankless 'MethodRef', so the route enforces bank 0 and derives
 --   the ref; two-formal and case lanes refuse one formal and op
 --   bodies respectively, and Negate refuses everything else;
+-- * exactly two nested strict unboxed DEFAULT-case binders with a
+--   direct arithmetic tail routes @projectChainThreePlan@ ONLY into
+--   its own already-physical plan (the ChainThree lane; two
+--   scrutinees plus tail from existing arithmetic IR only, no
+--   lowerer). One-case bodies never enter ChainThree (it demands
+--   two), and two-case bodies never enter Chain (it demands one);
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -49,6 +55,7 @@ module PlanRoute (routeWorker) where
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
 import IntChain (projectChainPlan)
+import IntChainThree (projectChainThreePlan)
 import IntNegate (projectNegatePlan)
 import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal)
@@ -66,17 +73,20 @@ routeWorker want method docHash srcHash doc =
        , projectArithmeticPlan want method docHash srcHash doc
        , projectPredicatePlan want method docHash srcHash doc
        , projectChainPlan want method docHash srcHash doc
+       , projectChainThreePlan want method docHash srcHash doc
        , negateLane) of
-    (Right ltSpec, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan, Left _) -> Right chainPlan
-    (Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left negWhy) ->
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _) -> Right chainThreePlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left negWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
-        ++ "; Chain refused: " ++ chainWhy ++ "; Negate refused: " ++ negWhy ++ ")")
+        ++ "; Chain refused: " ++ chainWhy ++ "; ChainThree refused: " ++ chainThreeWhy
+        ++ "; Negate refused: " ++ negWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
   where
