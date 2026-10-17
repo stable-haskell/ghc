@@ -3,6 +3,7 @@
 """Supervise a child process tree with wall, silence, process, and log caps."""
 from __future__ import annotations
 
+import hashlib
 import os
 import signal
 import subprocess
@@ -72,6 +73,9 @@ class SupervisorResult:
 
 
 PROCESS_CENSUS_ARGV = ("/bin/ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart=")
+FULL_PROCESS_CENSUS_ARGV = (
+    "/bin/ps", "-ww", "-eo", "pid=,ppid=,pgid=,rss=,lstart=,command=",
+)
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,8 @@ class CensusQueryDiagnostic:
     cleanup_errors: tuple[str, ...]
 
 
-def query_process_census(
+def _query_process_census(
+    argv: tuple[str, ...],
     *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
 ) -> bytes:
     """Return one complete, successful fixed ps query, with a two-second cap.
@@ -102,6 +107,8 @@ def query_process_census(
     they never replace the original query failure. An unreapable child is
     reported as such, not asserted absent. No process group is signalled.
     """
+    if argv not in (PROCESS_CENSUS_ARGV, FULL_PROCESS_CENSUS_ARGV):
+        raise ValueError("only the two fixed census queries are permitted")
     started = time.monotonic()
     proc: subprocess.Popen[bytes] | None = None
     stdout, stderr = b"", b""
@@ -120,14 +127,14 @@ def query_process_census(
 
     try:
         proc = subprocess.Popen(
-            list(PROCESS_CENSUS_ARGV), stdin=subprocess.DEVNULL,
+            list(argv), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         stdout, stderr = proc.communicate(timeout=2.0)
         complete = True
         if proc.returncode != 0:
             raise subprocess.CalledProcessError(
-                proc.returncode, list(PROCESS_CENSUS_ARGV), output=stdout, stderr=stderr,
+                proc.returncode, list(argv), output=stdout, stderr=stderr,
             )
     except BaseException as error:
         failure = error
@@ -182,6 +189,104 @@ def query_process_census(
                 failure.add_note("census cleanup failed: " + detail)
             raise failure
     return stdout
+
+
+def query_process_census(
+    *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
+) -> bytes:
+    """Return the unchanged fixed numeric query and its optional diagnostics."""
+    return _query_process_census(PROCESS_CENSUS_ARGV, diagnostic_callback=diagnostic_callback)
+
+
+@dataclass(frozen=True)
+class FullCensusQueryDiagnostic:
+    """Metadata only: neither process arguments nor output fragments escape here."""
+
+    pid: int | None
+    elapsed_seconds: float
+    returncode: int | None
+    stdout_bytes: int
+    stderr_bytes: int
+    stdout_sha256: str
+    stderr_sha256: str
+    rows: int
+    numeric_rows: int
+    last_numeric_pid: int | None
+    numeric_rows_complete: bool
+    output_complete: bool
+    reaped: bool
+    handles_closed: bool
+    error: str | None
+    cleanup_errors: tuple[str, ...]
+
+
+def query_full_process_census(
+    *, diagnostic_callback: Callable[[FullCensusQueryDiagnostic], None] | None = None,
+) -> bytes:
+    """Run the exact old full query for per-poll argument/path discovery.
+
+    Uses the numeric query's owned Popen, two-second communicate and one-second
+    cleanup deadline. No retry, cached/partial result, alternate query, or group
+    signal. Returned bytes are transient input for the caller's ownership
+    selection; do not persist unrelated arguments. Optional diagnostics contain
+    only counts/hashes and lifecycle metadata, including on partial failure.
+    Original exceptions are preserved; their output attributes must not be logged.
+    This entry point does not adopt a different observer or change the numeric API.
+    """
+    def completed(record: CensusQueryDiagnostic) -> None:
+        rows = record.stdout.splitlines()
+        numeric_rows = 0
+        last_pid = None
+        for row in rows:
+            fields = row.split(None, 9)
+            if len(fields) != 10:
+                continue
+            try:
+                pid, ppid, pgid, rss = map(int, fields[:4])
+            except ValueError:
+                continue
+            if pid > 0 and min(ppid, pgid, rss) >= 0:
+                numeric_rows += 1
+                last_pid = pid
+        valid_rows = bool(rows) and numeric_rows == len(rows)
+        row_failure = (
+            SupervisorStop("census-malformed-rows", "full census numeric row prefix incomplete")
+            if record.error is None and record.returncode == 0 and not valid_rows
+            else None
+        )
+        if diagnostic_callback is not None:
+            # Error text can contain external bytes. Report its category only;
+            # the private core still raises the original exception unchanged.
+            error = None
+            if record.error is not None:
+                error = next((name for name in (
+                    "TimeoutExpired", "CalledProcessError", "FileNotFoundError",
+                    "PermissionError", "OSError", "KeyboardInterrupt", "SystemExit",
+                ) if record.error.startswith(name + "(")), "query-failure")
+            elif row_failure is not None:
+                error = row_failure.code
+            diagnostic = FullCensusQueryDiagnostic(
+                pid=record.pid, elapsed_seconds=record.elapsed_seconds,
+                returncode=record.returncode,
+                stdout_bytes=len(record.stdout), stderr_bytes=len(record.stderr),
+                stdout_sha256=hashlib.sha256(record.stdout).hexdigest(),
+                stderr_sha256=hashlib.sha256(record.stderr).hexdigest(),
+                rows=len(rows), numeric_rows=numeric_rows, last_numeric_pid=last_pid,
+                numeric_rows_complete=(valid_rows and record.output_complete and record.returncode == 0),
+                output_complete=record.output_complete, reaped=record.reaped,
+                handles_closed=record.handles_closed, error=error,
+                cleanup_errors=tuple(detail.split(":", 1)[0] for detail in record.cleanup_errors),
+            )
+            try:
+                diagnostic_callback(diagnostic)
+            except BaseException as failure:
+                if row_failure is None:
+                    raise
+                row_failure.add_note("census diagnostic callback failed: " + type(failure).__name__)
+        if row_failure is not None:
+            raise row_failure
+
+    return _query_process_census(FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed)
 
 
 def _descendant_count(pid: int) -> int:
