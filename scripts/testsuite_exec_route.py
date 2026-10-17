@@ -92,6 +92,16 @@ companion, input or per-test flag is required. Their exact goldens are
 cgrun028: cgrun029/030 have no declaration or source in this pinned suite.
 This batch has denominator 2, independent of every earlier profile/result.
 
+Byte-comparison batch (PINNED but UNRUN): primops/should_run CmpInt8 and
+CmpWord8. Explicit ``GHC_JVM_EXEC_BATCH=primops8`` selects only these TWO
+normal declarations. Each checks all 65,536 pairs of signed/unsigned byte
+values through derived Eq/Ord for six relations, with the independent
+64-byte stdout listing six ``Pass:`` lines. Imports are base-only
+(Data.Int/Data.Word, Data.List and GHC.Exts); there are no companions,
+stdin, stderr, extra ways, run arguments or per-test flags. Shared source
+revision, license and native/installed flags apply unchanged. Selection
+and hash/declaration checks do not qualify any execution leg.
+
 Ways: the route covers the single original ``normal`` way per leg. Native
 legs carry NO per-test/threaded/optimization flags beyond the pinned
 upstream common recipe (``--make`` mode plus the hadrian
@@ -179,6 +189,7 @@ NORMAL3_BATCH = "normal3"
 NORMAL4_BATCH = "normal4"
 NORMAL5_BATCH = "normal5"
 NORMAL6_BATCH = "normal6"
+PRIMOPS8_BATCH = "primops8"
 DEMO_PROG = "jvm-unknown-java25-ghc"
 
 # Bounded execution (borrowed magnitudes from the maintained utilities).
@@ -360,6 +371,19 @@ NORMAL6_CASES: tuple[Case, ...] = (
          "2d41b551423753f4b4a0a4c6a34848b4ec25fcb11719f339f8e043c48d435792",
          "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
          b"42\n"),
+)
+
+#: Two unchanged base-only primops normal declarations. PINNED but UNRUN;
+#: expected bytes come from upstream .stdout, not source-derived results.
+PRIMOPS8_CASES: tuple[Case, ...] = (
+    Case("CmpInt8", "primops/should_run",
+         "723145a3e202acc65b8cc471aacda98354a808b8a56436351d5aeea070c15475",
+         "d96bfb7adba7841a45bc4323af7eebca7d9d5e1d804d07f7b872e79311d1f011",
+         b"Pass: (==)\nPass: (/=)\nPass: (<)\nPass: (>)\nPass: (<=)\nPass: (>=)\n"),
+    Case("CmpWord8", "primops/should_run",
+         "36d737055606bbdb67af229f91793fcda9e0867615cab810c48ae3f56749a4ae",
+         "d96bfb7adba7841a45bc4323af7eebca7d9d5e1d804d07f7b872e79311d1f011",
+         b"Pass: (==)\nPass: (/=)\nPass: (<)\nPass: (>)\nPass: (<=)\nPass: (>=)\n"),
 )
 
 EXPECTED_INVENTORY = {"primops": 53, "codeGen": 174, "total": 227}
@@ -627,6 +651,22 @@ def normal6_declarations_exact(inv: Inventory) -> None:
             raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
 
 
+def primops8_declarations_exact(inv: Inventory) -> None:
+    """Check unique/disjoint exact normal declarations and source/golden only."""
+    previous = {c.name for c in CASES + PROVISIONAL_CASES + NORMAL2_CASES
+                + NORMAL3_CASES + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES}
+    names = [c.name for c in PRIMOPS8_CASES]
+    if len(names) != len(set(names)):
+        raise ValueError("primops8 duplicates a selected case")
+    if previous & set(names):
+        raise ValueError("primops8 overlaps an existing batch")
+    selected_declarations_exact(inv, PRIMOPS8_CASES)
+    for case in PRIMOPS8_CASES:
+        files = {p.name for p in case_dir(case).glob(f"{case.name}*")}
+        if files != {f"{case.name}.hs", f"{case.name}.stdout"}:
+            raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
+
+
 # ------------------------------------------------ selectors (missing => SKIP)
 
 def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
@@ -659,7 +699,7 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
 
     ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
     (absent means ``original``). ``provisional``, ``normal2``, ``normal3``,
-    ``normal4``, ``normal5`` and ``normal6`` select
+    ``normal4``, ``normal5``, ``normal6`` and ``primops8`` select
     their respective pinned batches; anything else raises ValueError
     (fail closed). The returned batch runs through the SAME real
     :func:`run_case` legs and the SAME
@@ -681,10 +721,13 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
         return NORMAL5_CASES
     if want == NORMAL6_BATCH:
         return NORMAL6_CASES
+    if want == PRIMOPS8_BATCH:
+        return PRIMOPS8_CASES
     raise ValueError(
         f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r}, "
         f"{PROVISIONAL_BATCH!r}, {NORMAL2_BATCH!r}, {NORMAL3_BATCH!r}, "
-        f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r} or {NORMAL6_BATCH!r}; refusing")
+        f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r}, {NORMAL6_BATCH!r} "
+        f"or {PRIMOPS8_BATCH!r}; refusing")
 
 
 # ------------------------------------------------ execution plumbing (leased)
@@ -1479,8 +1522,8 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     every declaration outside the active batch, never overlapping
     ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
     pinned opt-in cases NOT in the active batch: under the default batch
-    that is all 22 (a subset of not-run, kept inside that count); under
-    a four-case opt-in batch it is the other 18, or 20 for normal6
+    that is all 24 (a subset of not-run, kept inside that count); under
+    a four-case opt-in batch it is the other 20, or 22 for either two-case batch
     (the active batch is recorded
     under ``case-outcomes`` instead). ``unrun`` never becomes
     ``pass`` without a leased native+JAR qualification. ``execution``
@@ -1497,7 +1540,8 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     }
     unrun_outcomes = {case.name: "unrun"
                       for case in (PROVISIONAL_CASES + NORMAL2_CASES + NORMAL3_CASES
-                                   + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES)
+                                   + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES
+                                   + PRIMOPS8_CASES)
                       if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
