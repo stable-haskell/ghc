@@ -185,13 +185,14 @@ A task is complete only when:
   freeze/re-review rounds, review clocks, or new-goal/packet ceremony for a
   routine slice.
 - Deployment direction: the Java driver is INTERMEDIATE. Final is the native
-  Haskell compiler (Goal 0029, blocked) then the no-JDK writer (Goal 0030,
-  blocked); Java 25 names the application target. Canonical goals:
+  Haskell compiler (Goal 0029, ACTIVE since `efde9b3a` on the qualified
+  executable baseline) then the no-JDK writer (Goal 0030, still blocked);
+  Java 25 names the application target. Canonical goals:
   `goals/0029-minimal-jdk-haskell-backend.md` (SHA `bfacd51d…`),
   `goals/0030-no-jdk-classfile-writer.md` (SHA `ec9d4718…`) in
-  `/Users/angerman/Projects/zw3rk/jvm-ghc`. Blocked prerequisites stay
-  untouched; no premature activation. Current Java-driver/memmove/UTF8 work
-  is the executable baseline 0029 depends on.
+  `/Users/angerman/Projects/zw3rk/jvm-ghc`. Goal 0030 prerequisites stay
+  untouched; no premature activation there. Current Java-driver/memmove/UTF8 work
+  is the executable baseline 0029 was selected on.
 - Capacity: continuously refill useful disjoint writers up to 6 TOTAL
   including the integrator and all descendants, within host caps; exactly
   one heavy job globally (lease file `state/leases/0028-demo-heavy.json`).
