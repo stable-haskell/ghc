@@ -626,6 +626,34 @@ public final class Admission {
   static final String MEMMOVE_LABEL = "memmove";
 
   /**
+   * FLOAT/DOUBLE-CLASSIFICATION foreign rows: the ten exact {@code
+   * foreign ccall unsafe static} classifier labels pinned by the
+   * float/double-classification fixtures ({@code
+   * tests/e2e/fixtures/float-classification/FloatClassify.hs} declares
+   * the five {@code Float -> Int} imports; {@code
+   * tests/e2e/fixtures/double-classification/DoubleClassify.hs} the
+   * five {@code Double -> Int} imports). Each float row admits only
+   * {@code (float, void#) -> int}; each double row only {@code
+   * (double, void#) -> int}. Lower to the synchronous raw-bit {@code
+   * ghcjvm.rts.FloatClassifyOps} / {@code
+   * ghcjvm.rts.DoubleClassifyOps} legs ({@code (long) -> long},
+   * low-32-bits for float, full-64 for double; no allocation, no
+   * scheduler interaction). Every other conv, safety, target,
+   * label, function flag, arity, or rep stays refused. These are
+   * FOREIGN calls, not primops: no Primops.spec registration.
+   */
+  static final String FLOAT_NAN_LABEL = "isFloatNaN";
+  static final String FLOAT_INFINITE_LABEL = "isFloatInfinite";
+  static final String FLOAT_DENORMAL_LABEL = "isFloatDenormalized";
+  static final String FLOAT_NEGZERO_LABEL = "isFloatNegativeZero";
+  static final String FLOAT_FINITE_LABEL = "isFloatFinite";
+  static final String DOUBLE_NAN_LABEL = "isDoubleNaN";
+  static final String DOUBLE_INFINITE_LABEL = "isDoubleInfinite";
+  static final String DOUBLE_DENORMAL_LABEL = "isDoubleDenormalized";
+  static final String DOUBLE_NEGZERO_LABEL = "isDoubleNegativeZero";
+  static final String DOUBLE_FINITE_LABEL = "isDoubleFinite";
+
+  /**
    * HELLO-FFI fstat row: exact {@code foreign ccall unsafe
    * static} label {@code __hscore_fstat} with shape {@code
    * (int32, addr, void#) -> int32} observed in pinned Hello
@@ -1264,7 +1292,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
                 for (Arg a : op.args()) {
@@ -2232,6 +2260,73 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * FLOAT/DOUBLE-CLASSIFICATION rows: one exact-shape predicate per
+     * pinned classifier label. The float five admit only {@code
+     * foreign ccall unsafe static} {@code (float, void#) -> int};
+     * the double five only {@code (double, void#) -> int}. Any other
+     * label, conv, safety, target, function flag, arity, or rep
+     * stays refused; in particular a float label never admits a
+     * double lane and vice versa.
+     */
+    boolean floatNaN(OpE op) {
+      return classifyShape(op, FLOAT_NAN_LABEL, Rep.FLOAT);
+    }
+
+    boolean floatInfinite(OpE op) {
+      return classifyShape(op, FLOAT_INFINITE_LABEL, Rep.FLOAT);
+    }
+
+    boolean floatDenormal(OpE op) {
+      return classifyShape(op, FLOAT_DENORMAL_LABEL, Rep.FLOAT);
+    }
+
+    boolean floatNegZero(OpE op) {
+      return classifyShape(op, FLOAT_NEGZERO_LABEL, Rep.FLOAT);
+    }
+
+    boolean floatFinite(OpE op) {
+      return classifyShape(op, FLOAT_FINITE_LABEL, Rep.FLOAT);
+    }
+
+    boolean doubleNaN(OpE op) {
+      return classifyShape(op, DOUBLE_NAN_LABEL, Rep.DOUBLE);
+    }
+
+    boolean doubleInfinite(OpE op) {
+      return classifyShape(op, DOUBLE_INFINITE_LABEL, Rep.DOUBLE);
+    }
+
+    boolean doubleDenormal(OpE op) {
+      return classifyShape(op, DOUBLE_DENORMAL_LABEL, Rep.DOUBLE);
+    }
+
+    boolean doubleNegZero(OpE op) {
+      return classifyShape(op, DOUBLE_NEGZERO_LABEL, Rep.DOUBLE);
+    }
+
+    boolean doubleFinite(OpE op) {
+      return classifyShape(op, DOUBLE_FINITE_LABEL, Rep.DOUBLE);
+    }
+
+    private boolean classifyShape(OpE op, String label, Rep lane) {
+      Op o = op.op();
+      if (!label.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(lane).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

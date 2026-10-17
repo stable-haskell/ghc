@@ -141,6 +141,9 @@ final class Codegen {
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
+  static final ClassDesc CD_FLOATCLASSIFYOPS = ClassDesc.of("ghcjvm.rts.FloatClassifyOps");
+  static final ClassDesc CD_DOUBLECLASSIFYOPS = ClassDesc.of("ghcjvm.rts.DoubleClassifyOps");
+  static final MethodTypeDesc MT_CLASSIFY_RAWBITS = MethodTypeDesc.of(CD_long, CD_long);
   static final MethodTypeDesc MT_POSIXTERMOPS_FSTAT =
       MethodTypeDesc.of(CD_int, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_STATMODE =
@@ -4480,6 +4483,18 @@ final class Codegen {
       emitMallocFree(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
+    } else if (Admission.FLOAT_NAN_LABEL.equals(label)
+        || Admission.FLOAT_INFINITE_LABEL.equals(label)
+        || Admission.FLOAT_DENORMAL_LABEL.equals(label)
+        || Admission.FLOAT_NEGZERO_LABEL.equals(label)
+        || Admission.FLOAT_FINITE_LABEL.equals(label)) {
+      emitFloatClassify(op, k, m);
+    } else if (Admission.DOUBLE_NAN_LABEL.equals(label)
+        || Admission.DOUBLE_INFINITE_LABEL.equals(label)
+        || Admission.DOUBLE_DENORMAL_LABEL.equals(label)
+        || Admission.DOUBLE_NEGZERO_LABEL.equals(label)
+        || Admission.DOUBLE_FINITE_LABEL.equals(label)) {
+      emitDoubleClassify(op, k, m);
     } else if (Admission.FSTAT_LABEL.equals(label)) {
       emitHscoreFstat(op, k, m);
     } else if (Admission.ST_DEV_LABEL.equals(label)
@@ -5805,6 +5820,92 @@ final class Codegen {
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * FLOAT/DOUBLE-CLASSIFICATION float rows: the exact {@code (float,
+   * void#) -> int} shapes into the synchronous raw-bit {@code
+   * FloatClassifyOps} legs. The float value lane already rides raw
+   * bits as a long (every value lane is a long; the leg reads only
+   * the low 32 bits) and the leg's long 0/1 result rides the INT lane
+   * directly (words ride long). Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitFloatClassify(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.FLOAT_NAN_LABEL.equals(label)
+        || Admission.FLOAT_INFINITE_LABEL.equals(label)
+        || Admission.FLOAT_DENORMAL_LABEL.equals(label)
+        || Admission.FLOAT_NEGZERO_LABEL.equals(label)
+        || Admission.FLOAT_FINITE_LABEL.equals(label)) {
+      method = label;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val x = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (x.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(x, cb);
+    cb.invokestatic(CD_FLOATCLASSIFYOPS, method, MT_CLASSIFY_RAWBITS);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * FLOAT/DOUBLE-CLASSIFICATION double rows: the exact {@code (double,
+   * void#) -> int} shapes into the synchronous raw-bit {@code
+   * DoubleClassifyOps} legs. The double value lane already rides raw
+   * bits as a long (every value lane is a long) and the leg's long 0/1
+   * result rides the INT lane directly (words ride long). Admission
+   * has already refused every other shape; the guards below stay as
+   * backstops.
+   */
+  private void emitDoubleClassify(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.DOUBLE_NAN_LABEL.equals(label)
+        || Admission.DOUBLE_INFINITE_LABEL.equals(label)
+        || Admission.DOUBLE_DENORMAL_LABEL.equals(label)
+        || Admission.DOUBLE_NEGZERO_LABEL.equals(label)
+        || Admission.DOUBLE_FINITE_LABEL.equals(label)) {
+      method = label;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val x = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (x.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(x, cb);
+    cb.invokestatic(CD_DOUBLECLASSIFYOPS, method, MT_CLASSIFY_RAWBITS);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**
