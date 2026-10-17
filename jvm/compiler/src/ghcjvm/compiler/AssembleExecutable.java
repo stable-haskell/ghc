@@ -62,7 +62,7 @@ public final class AssembleExecutable {
     }
     Path stage;
     try {
-      stage = Files.createTempDirectory("ghcjvm-assemble");
+      stage = Files.createTempDirectory(stageParent(out), "ghcjvm-assemble");
     } catch (IOException e) {
       System.err.println("ghcjvm-assemble: cannot stage: " + e.getMessage());
       return 1;
@@ -98,6 +98,20 @@ public final class AssembleExecutable {
     } finally {
       deleteTree(stage);
     }
+  }
+
+  /**
+   * Staging directory parent for assembly scratch space. The stage
+   * sits ADJACENT to the output jar's parent -- an already-owned
+   * build directory -- never in the host default temp location
+   * ({@code java.io.tmpdir}), which sandboxed and relocated
+   * toolchains may not permit writing. A nonexistent or
+   * unwritable parent refuses loudly at stage creation; a bare
+   * filename resolves against the working directory, whose parent
+   * always exists.
+   */
+  static Path stageParent(Path out) {
+    return out.toAbsolutePath().getParent();
   }
 
   private static int usage(String message) {
@@ -154,7 +168,8 @@ public final class AssembleExecutable {
         try {
           Files.deleteIfExists(p);
         } catch (IOException ignored) {
-          // Best-effort staging cleanup; the OS temp reaper owns the rest.
+          // Best-effort staging cleanup; leftovers sit beside the
+          // output path (never host temp) for the driver to notice.
         }
       }
     } catch (IOException ignored) {
