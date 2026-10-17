@@ -35,7 +35,7 @@ import java.util.jar.JarFile;
  * <p>This calls package {@link Main#run(String[])} in-process; the caller owns
  * the single-threaded JVM, strict filesystem/network sandbox and complete-tree
  * CPU/wall/RSS/process/output limits. It compiles four complete programs plus
- * eight early-refusal controls. No generated class or Haskell code is executed.
+ * nine early-refusal controls. No generated class or Haskell code is executed.
  * All copied inputs, original hashes, argv, raw diagnostics and products are
  * retained in the exclusively created directory. Nothing is deleted. Atomic
  * move unsupported behavior is UNTESTED: this check installs no provider/hook.
@@ -129,8 +129,8 @@ public final class PlanTargetRecordCheck {
   }
 
   private static void success(Result result) {
-    check("actual compiler succeeds quietly", result.status() == 0
-        && result.out().length == 0 && result.err().length == 0);
+    check("actual compiler succeeds with empty stdout", result.status() == 0
+        && result.out().length == 0);
   }
 
   private static byte[] zipBytes(JarFile jar, String name) throws Exception {
@@ -268,7 +268,8 @@ public final class PlanTargetRecordCheck {
     Path ordinary = owned.resolve("ordinary.jar");
     Path recorded = owned.resolve("recorded.jar");
     Path record = owned.resolve("targets.json");
-    success(run(owned, "default-off", command(ordinary, null, docs)));
+    Result defaultOff = run(owned, "default-off", command(ordinary, null, docs));
+    success(defaultOff);
     check("default off creates no record", !Files.exists(record));
     try (var children = Files.list(owned)) {
       check("default off creates only normal outputs", children.map(path -> path.getFileName().toString()).collect(java.util.stream.Collectors.toSet())
@@ -287,11 +288,22 @@ public final class PlanTargetRecordCheck {
         aliasParent.resolve("X.jar"), docs, entry, aliasInput);
     check("output parent alias itself survives", Files.isSymbolicLink(aliasParent)
         && Files.readSymbolicLink(aliasParent).equals(realDir));
+    Path dotBase = Files.createDirectory(owned.resolve("dotdot base"));
+    Path realChild = Files.createDirectory(realDir.resolve("child"));
+    Path dotLink = Files.createSymbolicLink(dotBase.resolve("link"), realChild);
+    aliasRefusal(owned, "record-parent-symlink-dotdot", realDir.resolve("X.jar"),
+        dotLink.resolve("..").resolve("X.jar"), docs, entry, aliasInput);
+    check("dotdot parent alias itself survives", Files.isSymbolicLink(dotLink)
+        && Files.readSymbolicLink(dotLink).equals(realChild));
     Path sentinel = owned.resolve("owned-temp-sentinel.txt");
     byte[] sentinelBytes = "preserve existing temp target\n".getBytes(StandardCharsets.UTF_8);
     Files.write(sentinel, sentinelBytes);
     Path fixedTemp = Files.createSymbolicLink(owned.resolve("targets.json.new"), sentinel);
-    success(run(owned, "record-on", command(recorded, record, docs)));
+    Result recordOn = run(owned, "record-on", command(recorded, record, docs));
+    success(recordOn);
+    // Binding refusals can be diagnostic on an otherwise successful whole
+    // program. Keep all raw bytes and prove recording changes none of them.
+    check("record flag never changes compiler diagnostics", Arrays.equals(defaultOff.err(), recordOn.err()));
     check("preexisting record temp symlink survives", Files.isSymbolicLink(fixedTemp)
         && Files.readSymbolicLink(fixedTemp).equals(sentinel));
     check("preexisting temp target bytes survive", Arrays.equals(sentinelBytes, Files.readAllBytes(sentinel)));
