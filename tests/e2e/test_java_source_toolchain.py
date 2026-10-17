@@ -16,7 +16,8 @@ The coordinator qualifies every leg in bound windows (heavy lease
 required, NOT held by the author). A skip is NOT acceptance.
 
 Leg map (all real execution when qualified; every leg SKIPS LOUDLY
-with an attributed reason when its precondition is absent):
+with an attributed reason when its precondition is absent -- an
+absent installed toolchain skips before the milestone-1 gate):
 
   Milestone 1 (must pass first; legs 05+ assert its PASS markers):
   01  fresh hello outside checkout -> installed Java-owned compile ->
@@ -26,8 +27,11 @@ with an attributed reason when its precondition is absent):
       RUN OUTPUT bytes are asserted (not just "jar bytes differ").
   03  independent Java validation: the M1 jar is validated with
       JDK-side means ONLY (pinned `java -version` == 25, manifest
-      Main-Class present, classfile major 69) -- never the driver's
-      own Python validator, which stays unasserted here.
+      Main-Class present, compiler-produced classes (`hs/**`,
+      `ghcjvm/**`) exactly major 69, dependency classes preserved
+      byte-exactly with older majors logged, multirelease versioned
+      classes admitted only for supported versions 9..25) -- never
+      the driver's own Python validator, which stays unasserted here.
   04  existing assembly: the jar carries the existing assembly
       (`AssembleExecutable` -> `JarMain`) markers.
 
@@ -55,14 +59,17 @@ with an attributed reason when its precondition is absent):
   15  PYTHON-DENIAL CONTROL (mandatory): an absolute python exec
       attempt FAILS inside the denial sandbox while the same binary
       succeeds outside it -- proving the denial is active. A
-      shim-name (`python3` via an owned shim dir first on PATH)
-      attempt fails the same way.
+      shim-name (`python3` first on PATH) and shebang-script
+      attempts fail the same way; a permitted exec (`java -version`)
+      succeeds, proving exec is not blanket-denied. The profile
+      bytes are session-pinned (sha256) for leg 16.
   16  PYTHON ABSENCE (mandatory): the installed compile of fresh
-      Hello SUCCEEDS under the denial sandbox (every discovered
-      python absolute path + every owned shim path denied exec) and
-      the resulting jar runs to byte-identical output (exact 11B,
-      empty stderr, rc 0). PATH-only hiding is NOT used as proof;
-      the control leg above carries the proof.
+      Hello SUCCEEDS under the EXACT session-pinned profile bytes
+      from leg 15 (sha256-bound, plus a spot absolute-python
+      re-proof) and the resulting jar runs to byte-identical output
+      (exact 11B, empty stderr, rc 0). No python -- known or
+      unknown, absolute, PATH-alias, or shebang-driven -- is
+      allowlisted, so none can execute.
 
 Infrastructure (mirrors tests/e2e/test_source_to_jar_demo.py, kept
 self-contained; fixtures/helpers are USED read-only, never copied,
@@ -71,8 +78,10 @@ scripts/procgroup.py (a timeout ends the whole process group; the
 direct child is reaped or the run raises). EVERY `java -jar` run is
 prefixed with a deny-default sandbox-exec profile built by
 scripts/jvm_sandbox.py `profile()`; the python-denial legs use a
-targeted allow-all-except-python-exec profile whose effect the
-control leg proves empirically. Child environments go through
+deny-default exec profile (every exec denied except verified
+non-Python allowlisted literals) whose effect the control leg proves
+empirically, with the exact profile bytes pinned across legs 15-16
+by sha256. Child environments go through
 scripts/agent_env.py sanitize_env (no HELLO_* vars, no manual
 classpath, dev-tree GHC_JVM_* overrides stripped) plus owned
 TMPDIR/HOME scoping; PYTHONPATH/JAVA_HOME are popped to prove
@@ -544,10 +553,23 @@ def kill_group_and_reap(proc: subprocess.Popen) -> int | None:
 
 # -- Python-absence machinery (legs 15-16) -------------------------------
 
-#: Common interpreter/shim names denied by NAME (via the owned shim dir)
-#: as well as by absolute path. PATH-only hiding is INSUFFICIENT proof;
-#: these names exist so name-based resolution is exercised AND denied.
+#: Interpreter/shim names exercised by the PATH-alias negative probe
+#: (via the owned shim dir, first on the child PATH). Nothing here is
+#: allowlisted: a name-based `python3` resolution WOULD succeed if exec
+#: were allowed, so the probe proves name-based execution fails too.
 SHIM_NAMES = ("python", "python3", "python3.11", "python3.12")
+
+#: Classfile major the pinned JDK 25 toolchain emits for
+#: compiler-produced classes (generated `hs/**`, RTS `ghcjvm/**`).
+COMPILER_CLASS_MAJOR = 69
+#: Multirelease ceiling: the pinned JDK under test reports major 25.
+SUPPORTED_JDK_MAJOR = 25
+
+#: Session-pinned python-absence assets (leg 15 creates, leg 16 reuses
+#: byte-identically; all under the session log root, never cleaned up).
+SESSION_SHIMS_NAME = "python-absence-shims"
+SESSION_PROFILE_NAME = "python-absence-profile.sb"
+SESSION_CONTROL_NAME = "python-absence-control.txt"
 
 
 def discover_pythons() -> list[str]:
@@ -578,49 +600,190 @@ def discover_pythons() -> list[str]:
     return seen
 
 
-def make_shim_dir(test: unittest.TestCase, logdir: Path,
-                  pythons: list[str]) -> Path:
-    """Owned dir of `python*` shims first on the child PATH.
+def sha256_hex(data: bytes) -> str:
+    """Hex sha256 (local import: no new top-level dependency)."""
+    import hashlib
 
-    Each shim name symlinks to a real interpreter, so a name-based
-    `python3` resolution WOULD succeed if exec were allowed. The
-    denial profile denies every shim path literally, so the control
-    leg proves name-based execution fails too. Nothing here touches
-    the repo or the install.
+    return hashlib.sha256(data).hexdigest()
+
+
+def is_python_executable(path: str | Path) -> bool:
+    """True when `path` looks like a Python interpreter: fail-closed.
+
+    The resolved basename is python-ish (`python`, `python2*`,
+    `python3*`), or the file is a script whose `#!` line names python.
+    Unresolvable or unreadable paths count as suspect (True): the
+    allowlist builder refuses them, while the negative probes assert
+    True for real interpreters. This proves name + script-interpreter
+    only; a binary masquerading under a non-python name inside the
+    pinned install is outside this harness (install integrity is
+    integrator-owned) and is stated as residual, never as proven.
+    """
+    try:
+        target = Path(str(path)).resolve()
+    except OSError:
+        return True
+    stem = target.name.lower()
+    if stem == "python" or stem.startswith("python2") or stem.startswith("python3"):
+        return True
+    try:
+        with open(target, "rb") as handle:
+            first = handle.readline(256)
+    except OSError:
+        return True
+    return first.startswith(b"#!") and b"python" in first.lower()
+
+
+def shebang_interpreter(path: str | Path) -> str | None:
+    """The script interpreter of `path` (`#!...` first line), or None.
+
+    `#!/usr/bin/env NAME` forms resolve NAME on PATH. Binaries and
+    interpreter-less files yield None, as do relative interpreters
+    (refused: the closure must be absolute). Used so a scripted
+    toolchain entry contributes its interpreter to the required exec
+    closure, subject to the same non-python proof.
+    """
+    try:
+        with open(Path(str(path)), "rb") as handle:
+            first = handle.readline(256)
+    except OSError:
+        return None
+    if not first.startswith(b"#!"):
+        return None
+    text = first[2:].decode("utf-8", "replace").strip()
+    if not text:
+        return None
+    parts = text.split()
+    if os.path.basename(parts[0]) == "env" and len(parts) >= 2:
+        return shutil.which(parts[1])
+    if os.path.isabs(parts[0]):
+        return parts[0]
+    return None
+
+
+def required_exec_allowlist(test: unittest.TestCase, logdir: Path,
+                            cmd: str, java: str) -> list[str]:
+    """Executables the python-absence compile may exec: each resolved to
+    an absolute path, deduplicated, and verified non-Python.
+
+    The closure is the toolchain entry itself (+ its script
+    interpreter, when scripted), the pinned `java`, and every
+    executable directly under the pinned JDK's `bin/` (the toolchain's
+    sibling spawns such as `javac`/`jar`). `is_python_executable`
+    refuses any suspect entry LOUDLY. Everything else on the
+    filesystem -- every python, known or unknown -- is denied exec
+    because it is simply not allowlisted (fail-closed: an unlisted
+    toolchain dependency fails the compile loudly instead of ever
+    reaching a python).
+    """
+    raw: list[str] = []
+    cmd_abs = cmd if os.path.isabs(cmd) else (shutil.which(cmd) or cmd)
+    raw.append(cmd_abs)
+    interp = shebang_interpreter(cmd_abs)
+    if interp is not None:
+        raw.append(interp)
+    raw.append(java)
+    bindir = Path(java).resolve().parent
+    if bindir.name == "bin" and bindir.is_dir():
+        for entry in sorted(bindir.iterdir()):
+            if entry.is_file() and os.access(entry, os.X_OK):
+                raw.append(str(entry))
+    uniq: list[str] = []
+    for cand in raw:
+        try:
+            resolved = str(Path(cand).resolve())
+        except OSError:
+            test.fail(f"allowlist: cannot resolve {cand!r}\nlog: {logdir}")
+            raise AssertionError("unreachable")
+        if resolved not in uniq:
+            uniq.append(resolved)
+    for entry in uniq:
+        test.assertTrue(os.path.isfile(entry)
+                        and os.access(entry, os.X_OK),
+                        f"allowlist entry not executable: {entry}\n"
+                        f"log: {logdir}")
+        test.assertFalse(
+            is_python_executable(entry),
+            f"allowlist REFUSES a python interpreter: {entry}\n"
+            f"log: {logdir}")
+    (logdir / "exec-allowlist.txt").write_text(
+        "\n".join(uniq) + "\n", encoding="utf-8")
+    return uniq
+
+
+def absence_profile(allowlist: list[str]) -> str:
+    """Deny-default exec profile over an otherwise untouched sandbox.
+
+    `(allow default)` keeps file/network behavior identical to an
+    unsandboxed compile; `(deny process-exec)` then closes EVERY
+    exec; one literal allow per verified non-Python executable
+    reopens exactly the required closure. A later rule wins, so the
+    allows come last (the committed `jvm_sandbox` ordering). Any
+    python -- enumerated absolute path, shim alias, shebang
+    interpreter, or a binary never discovered here -- is denied
+    because it is not allowlisted. The control leg (15) proves the
+    enforcement empirically instead of trusting this text.
+    """
+    lines = ["(version 1)", "(allow default)", "(deny process-exec)"]
+    for path in allowlist:
+        assert not any(ch in path for ch in '"\\\n\r'), path
+        lines.append(f'(allow process-exec (literal "{path}"))')
+    return "\n".join(lines) + "\n"
+
+
+def session_shim_dir(test: unittest.TestCase, logdir: Path,
+                     pythons: list[str]) -> Path:
+    """Session-pinned owned shim dir (`python*` -> first interpreter).
+
+    Created ONCE under the session log root (no cleanup: leg 16 reuses
+    the identical paths its profile was proven against); later calls
+    verify every shim is intact and reuse the dir. Nothing here
+    touches the repo or the install.
     """
     test.assertTrue(pythons, "no python interpreter discovered to shim; "
                              "refusing to prove absence vacuously")
-    shims = fresh_work(test, "java-tc-shims-")
-    target = pythons[0]
-    made = []
-    for name in SHIM_NAMES:
-        link = shims / name
-        try:
-            link.symlink_to(target)
-            made.append(str(link))
-        except OSError as exc:
-            test.fail(f"cannot create owned shim {link}: {exc}")
-    (logdir / "shims.txt").write_text(
-        f"target={target}\n" + "\n".join(made) + "\n", encoding="utf-8")
+    shims = log_root() / SESSION_SHIMS_NAME
+    if not shims.is_dir():
+        shims.mkdir(parents=True)
+        target = pythons[0]
+        made = []
+        for name in SHIM_NAMES:
+            link = shims / name
+            if link.exists():
+                continue
+            try:
+                link.symlink_to(target)
+                made.append(str(link))
+            except OSError as exc:
+                test.fail(f"cannot create owned shim {link}: {exc}")
+        (log_root() / "python-absence-shims.txt").write_text(
+            f"target={target}\n" + "\n".join(made) + "\n", encoding="utf-8")
+    else:
+        for name in SHIM_NAMES:
+            test.assertTrue((shims / name).exists(),
+                            f"session shim missing: {shims / name}")
+    (logdir / "shims.txt").write_text(f"shims={shims}\n", encoding="utf-8")
     return shims
 
 
-def denial_profile(pythons: list[str], shim_paths: list[str]) -> str:
-    """Targeted allow-all-EXCEPT-python-exec sandbox profile.
+def session_absence_profile(test: unittest.TestCase,
+                            allowlist: list[str]) -> tuple[Path, str]:
+    """Write-once session profile; returns (path, sha256 hex).
 
-    Explicit `(deny process-exec ...)` rules name every discovered
-    interpreter absolute path plus every owned shim path literally.
-    Per the committed `jvm_sandbox` semantics a later rule wins, so the
-    denies come last, after the blanket allow. The control leg (15)
-    proves the denial empirically: if profile semantics ever changed,
-    the control fails LOUDLY instead of silently passing.
+    Leg 15 creates it; leg 16 re-reads THESE bytes and asserts the
+    control-recorded sha256, so both legs are bound to identical
+    enforcement instead of two coincidentally similar profiles.
     """
-    lines = ["(version 1)", "(allow default)"]
-    for path in pythons:
-        lines.append(f'(deny process-exec (literal "{path}"))')
-    for path in shim_paths:
-        lines.append(f'(deny process-exec (literal "{path}"))')
-    return "\n".join(lines) + "\n"
+    text = absence_profile(allowlist)
+    digest = sha256_hex(text.encode("utf-8"))
+    profile_path = log_root() / SESSION_PROFILE_NAME
+    if profile_path.is_file():
+        test.assertEqual(sha256_hex(profile_path.read_bytes()), digest,
+                         "absence profile not deterministic across builds "
+                         f"in one session\nlog root: {log_root()}")
+    else:
+        profile_path.write_bytes(text.encode("utf-8"))
+    return profile_path, digest
 
 
 class JavaSourceToolchain(unittest.TestCase):
@@ -704,7 +867,11 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_03_independent_java_validation(self) -> None:
         """Independent Java-side validation of the milestone-1 jar: the
         pinned JDK reports major 25, the jar manifest carries a
-        Main-Class, and every class entry is major 69 (Java 25).
+        Main-Class, compiler-produced classes (`hs/**` generated,
+        `ghcjvm/**` RTS) are exactly major 69, dependency classes are
+        preserved byte-exactly (older majors logged, never rewritten),
+        and multirelease versioned classes are admitted only for
+        supported versions 9..25 with Multi-Release active.
 
         Uses JDK-side means ONLY. The driver's own validator stays
         unasserted here (Python fallback paths are untouched and
@@ -751,14 +918,44 @@ class JavaSourceToolchain(unittest.TestCase):
         (logdir / "jar-entries.txt").write_text("\n".join(names) + "\n",
                                                 encoding="utf-8")
         main_class = ""
+        multi_release = ""
         for line in manifest.splitlines():
             if line.lower().startswith("main-class:"):
                 main_class = line.split(":", 1)[1].strip()
+            if line.lower().startswith("multi-release:"):
+                multi_release = line.split(":", 1)[1].strip().lower()
         self.assertTrue(main_class,
                         f"manifest carries no Main-Class\n{manifest}\n"
                         f"log: {logdir}")
         self.assertTrue(classes,
                         f"jar carries no .class entries\nlog: {logdir}")
+        # Partition (mirrors JarAsm placement: a META-INF .class is
+        # admitted ONLY under META-INF/versions/<n>/, n >= 9; every
+        # other entry merges byte-exactly, so bundled dependency
+        # bytecode legitimately carries older majors -- the accepted
+        # aff JAR corroborates 52/53/55/59/65 alongside
+        # compiler-produced 69).
+        root_classes = [n for n in classes
+                        if not n.startswith("META-INF/")]
+        versioned = [n for n in classes
+                     if n.startswith("META-INF/versions/")]
+        stray = [n for n in classes
+                 if n.startswith("META-INF/") and n not in versioned]
+        self.assertEqual(
+            stray, [],
+            f"META-INF .class outside versions/<n>: {stray}\nlog: {logdir}")
+        module_infos = [n for n in classes
+                        if n == "module-info.class"
+                        or n.endswith("/module-info.class")]
+        self.assertEqual(
+            module_infos, [],
+            f"module-info not stripped: {module_infos}\nlog: {logdir}")
+        if versioned:
+            self.assertEqual(
+                multi_release, "true",
+                "versioned classes present but manifest Multi-Release "
+                f"is {multi_release!r}\nlog: {logdir}")
+        majors: dict[str, int] = {}
         with zipfile.ZipFile(jar, "r") as archive:
             for entry in classes:
                 with archive.open(entry, "r") as handle:
@@ -766,11 +963,51 @@ class JavaSourceToolchain(unittest.TestCase):
                 self.assertTrue(len(header) == 8
                                 and header[:4] == b"\xca\xfe\xba\xbe",
                                 f"{entry}: not a classfile\nlog: {logdir}")
-                major = int.from_bytes(header[6:8], "big")
-                self.assertEqual(
-                    major, 69,
-                    f"{entry}: classfile major {major}, want 69 "
-                    f"(Java 25)\nlog: {logdir}")
+                majors[entry] = int.from_bytes(header[6:8], "big")
+        (logdir / "jar-class-majors.txt").write_text(
+            "".join(f"{major:3d} {name}\n"
+                    for name, major in sorted(majors.items())),
+            encoding="utf-8")
+        # Exact-major oracle: compiler-produced classes ONLY --
+        # generated `hs/**` (Codegen.classNameOf) and the RTS/assembler
+        # `ghcjvm/**` built with the pinned JDK 25.
+        produced = [n for n in root_classes
+                    if n.startswith("hs/") or n.startswith("ghcjvm/")]
+        self.assertTrue(
+            any(n.startswith("hs/") for n in produced),
+            f"no generated hs/ class in {sorted(root_classes)}\n"
+            f"log: {logdir}")
+        for entry in produced:
+            self.assertEqual(
+                majors[entry], COMPILER_CLASS_MAJOR,
+                f"{entry}: compiler-produced classfile major "
+                f"{majors[entry]}, want {COMPILER_CLASS_MAJOR}\n"
+                f"log: {logdir}")
+        # Dependency bytes travel untouched: older majors are
+        # legitimate (observed 52/53/55/59/65); they must simply be
+        # readable by the pinned JDK 25, never rewritten to 69.
+        for entry in sorted(set(root_classes) - set(produced)):
+            self.assertTrue(
+                45 <= majors[entry] <= COMPILER_CLASS_MAJOR,
+                f"{entry}: dependency classfile major {majors[entry]} "
+                f"outside the JDK-25-readable range "
+                f"45..{COMPILER_CLASS_MAJOR} (bytes preserved, never "
+                f"rewritten)\nlog: {logdir}")
+        # Multirelease supported-version check (mirrors JarAsm: admitted
+        # at n >= 9, activatable by the pinned JDK 25 at n <= 25).
+        # Versioned bytes are preserved exactly: no major assertion.
+        for entry in sorted(versioned):
+            parts = entry.split("/")
+            try:
+                version = int(parts[2])
+            except (IndexError, ValueError):
+                self.fail(f"{entry}: unparsable versions/<n> path\n"
+                          f"log: {logdir}")
+                raise AssertionError("unreachable")
+            self.assertTrue(
+                9 <= version <= SUPPORTED_JDK_MAJOR,
+                f"{entry}: versioned class for {version}, want a version "
+                f"supported here (9..{SUPPORTED_JDK_MAJOR})\nlog: {logdir}")
         mark_m1(logdir, "03", jar)
 
     def test_04_existing_assembly(self) -> None:
@@ -814,8 +1051,8 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_05_program_args(self) -> None:
         """GATED (milestone 1): args fixture compiles; the copied jar runs
         with argv, output asserted."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-args-")
         tmp = fresh_work(self, "jtc-args-tmp-")
@@ -844,8 +1081,8 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_06_local_import(self) -> None:
         """GATED (milestone 1): same-dir helper module compiles; the
         copied jar runs, output asserted."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-local-")
         tmp = fresh_work(self, "jtc-local-tmp-")
@@ -877,8 +1114,8 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_07_output_flag_and_spaces(self) -> None:
         """GATED (milestone 1): `-o` with spaces in paths; the jar is
         run, output asserted."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         base = fresh_work(self, "jtc-space base-")
         srcdir = base / "my sources"
@@ -916,8 +1153,8 @@ class JavaSourceToolchain(unittest.TestCase):
 
     def test_08_syntax_error_no_jar(self) -> None:
         """GATED (milestone 1): syntax error -> nonzero rc + NO final jar."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-bad-")
         tmp = fresh_work(self, "jtc-bad-tmp-")
@@ -936,8 +1173,8 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_09_unknown_option_rc2(self) -> None:
         """GATED (milestone 1): unknown option -> rc 2 exactly (never a
         guess, per the documented CLI)."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-opt-")
         tmp = fresh_work(self, "jtc-opt-tmp-")
@@ -957,8 +1194,8 @@ class JavaSourceToolchain(unittest.TestCase):
         OUT, no staging/partials/scratch residue); failed rebuild
         preserves the previous artifact bytes, and the preserved jar
         still runs."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-fail-")
         tmp = fresh_work(self, "jtc-fail-tmp-")
@@ -1026,8 +1263,8 @@ class JavaSourceToolchain(unittest.TestCase):
         nothing in the checkout is read as a fallback (dev-tree
         overrides stay stripped, so fallback would be a finding).
         """
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-stale-")
         tmp = fresh_work(self, "jtc-stale-tmp-")
@@ -1052,8 +1289,8 @@ class JavaSourceToolchain(unittest.TestCase):
     def test_12_timeout_no_publish(self) -> None:
         """GATED (milestone 1): a tiny `--timeout` fails nonzero with no
         published jar (atomic publish preserved under timeout)."""
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-timeout-")
         tmp = fresh_work(self, "jtc-timeout-tmp-")
@@ -1079,8 +1316,8 @@ class JavaSourceToolchain(unittest.TestCase):
         unsupported option (rc 2 naming it): pruning is opt-in and the
         skip reason is recorded, never silent.
         """
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         work = fresh_work(self, "jtc-prune-")
         tmp = fresh_work(self, "jtc-prune-tmp-")
@@ -1126,8 +1363,8 @@ class JavaSourceToolchain(unittest.TestCase):
         exact reason ONLY when pgrep itself is unusable; owned-dir
         inspection + procgroup reaping always execute.
         """
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         if shutil.which("sandbox-exec") != SANDBOX_EXEC:
             skip_loud(self, f"{SANDBOX_EXEC} absent; generated-program "
@@ -1275,19 +1512,22 @@ class JavaSourceToolchain(unittest.TestCase):
     # -- mandatory Python-absence proof (gated on milestone 1) ----------
 
     def test_15_python_denial_control_active(self) -> None:
-        """GATED (milestone 1) CONTROL: an absolute python exec attempt
-        FAILS inside the denial sandbox while the same binary succeeds
-        outside it -- proving the denial is active. A shim-name
-        (`python3` via the owned shim dir first on PATH) attempt fails
-        the same way.
+        """GATED (milestone 1) CONTROL: under a deny-default exec profile
+        whose allowlist holds ONLY verified non-Python executables, an
+        absolute python exec attempt FAILS while the same binary
+        succeeds outside it -- proving the denial is active. A
+        shim-name (`python3` first on PATH) and a shebang-script
+        attempt fail the same way; a permitted exec (`java -version`)
+        succeeds, proving exec is not blanket-denied.
 
-        This control carries the proof for leg 16: PATH-only hiding is
-        INSUFFICIENT, so the denial is at exec, by absolute path and by
-        shim name alike. If this control ever passes vacuously (denial
-        not enforced), leg 16 cannot count.
+        The allowlist is verified per entry (`is_python_executable`
+        refuses loudly), so an unknown absolute-path or shebang-driven
+        python is denied for the same reason: it is not allowlisted.
+        The profile bytes are session-pinned (sha256) for leg 16,
+        which reuses them byte-identically instead of rebuilding.
         """
+        cmd = need_java_cmd(self)
         require_milestone1(self)
-        need_java_cmd(self)
         logdir = case_log(self)
         if shutil.which("sandbox-exec") != SANDBOX_EXEC:
             skip_loud(self, f"{SANDBOX_EXEC} absent; exec-denial needs "
@@ -1299,15 +1539,19 @@ class JavaSourceToolchain(unittest.TestCase):
         self.assertTrue(pythons,
                         "no python interpreter discovered; refusing to "
                         f"prove denial vacuously\nlog: {logdir}")
-        shims = make_shim_dir(self, logdir, pythons)
-        shim_paths = [str(shims / name) for name in SHIM_NAMES]
-        text = denial_profile(pythons, shim_paths)
-        profile_path = logdir / "python-denial.sb"
-        profile_path.write_text(text, encoding="utf-8")
-        (logdir / "denied-pythons.txt").write_text(
-            "denied absolute paths:\n" + "\n".join(pythons) + "\n"
-            "denied shim paths:\n" + "\n".join(shim_paths) + "\n",
-            encoding="utf-8")
+        self.assertTrue(all(is_python_executable(p) for p in pythons),
+                        "discovery returned a non-python path as a "
+                        f"negative probe: {pythons}\nlog: {logdir}")
+        shims = session_shim_dir(self, logdir, pythons)
+        java, _ = resolve_java(self, cmd, logdir)
+        java_abs = str(Path(java).resolve())
+        allowlist = required_exec_allowlist(self, logdir, cmd, java_abs)
+        profile_path, digest = session_absence_profile(self, allowlist)
+        case_profile = logdir / SESSION_PROFILE_NAME
+        case_profile.write_bytes(profile_path.read_bytes())
+        self.assertEqual(sha256_hex(case_profile.read_bytes()), digest,
+                         "case profile copy differs from the session "
+                         f"profile\nlog: {logdir}")
         env = clean_env(tmpdir=tmp, homedir=home)
         env["PATH"] = str(shims) + ":/usr/bin:/bin"
         target = pythons[0]
@@ -1319,7 +1563,7 @@ class JavaSourceToolchain(unittest.TestCase):
                          f"denial control is meaningless\nlog: {logdir}")
         denied_abs = run_bare(
             self, logdir, "python-denied-abs",
-            [SANDBOX_EXEC, "-f", str(profile_path), target, "--version"],
+            [SANDBOX_EXEC, "-f", str(case_profile), target, "--version"],
             work, PROBE_TIMEOUT, env)
         self.assertNotEqual(
             denied_abs.returncode, 0,
@@ -1328,34 +1572,65 @@ class JavaSourceToolchain(unittest.TestCase):
             f"active\nlog: {logdir}")
         denied_name = run_bare(
             self, logdir, "python-denied-name",
-            [SANDBOX_EXEC, "-f", str(profile_path), "python3",
+            [SANDBOX_EXEC, "-f", str(case_profile), "python3",
              "--version"], work, PROBE_TIMEOUT, env)
         self.assertNotEqual(
             denied_name.returncode, 0,
             "CONTROL FAILED: shim-name python3 exec succeeded inside "
             f"the denial sandbox (rc=0); the denial is NOT active\n"
             f"log: {logdir}")
-        (logdir / "denial-control.txt").write_text(
+        shebang_probe = work / "shebang-probe"
+        shebang_probe.write_text(
+            f"#!{target}\nprint('SHOULD-NOT-RUN')\n", encoding="utf-8")
+        shebang_probe.chmod(0o755)
+        denied_shebang = run_bare(
+            self, logdir, "python-denied-shebang",
+            [SANDBOX_EXEC, "-f", str(case_profile), str(shebang_probe)],
+            work, PROBE_TIMEOUT, env)
+        self.assertNotEqual(
+            denied_shebang.returncode, 0,
+            "CONTROL FAILED: shebang-script python exec succeeded "
+            f"inside the denial sandbox (rc=0); the denial is NOT "
+            f"active\nlog: {logdir}")
+        permitted = run_bare(
+            self, logdir, "permitted-exec",
+            [SANDBOX_EXEC, "-f", str(case_profile), java_abs, "-version"],
+            work, PROBE_TIMEOUT, env)
+        self.assertEqual(
+            permitted.returncode, 0,
+            "POSITIVE CONTROL FAILED: allowlisted "
+            f"{java_abs} -version failed inside the profile "
+            f"(rc={permitted.returncode}); exec looks blanket-denied, "
+            f"so the negatives prove nothing\nlog: {logdir}")
+        control = (
             f"target={target}\n"
+            f"profile={profile_path}\n"
+            f"profile-sha256={digest}\n"
+            f"allowlist-entries={len(allowlist)}\n"
             f"outside-rc={outside.returncode}\n"
             f"denied-abs-rc={denied_abs.returncode}\n"
             f"denied-name-rc={denied_name.returncode}\n"
-            "verdict=DENIAL-ACTIVE\n",
-            encoding="utf-8")
+            f"denied-shebang-rc={denied_shebang.returncode}\n"
+            f"permitted-rc={permitted.returncode}\n"
+            "verdict=DENIAL-ACTIVE\n")
+        (logdir / "denial-control.txt").write_text(control, encoding="utf-8")
+        (log_root() / SESSION_CONTROL_NAME).write_text(control,
+                                                       encoding="utf-8")
 
     def test_16_python_absence_compile(self) -> None:
         """GATED (milestone 1) PYTHON ABSENCE: the installed compile of
-        fresh Hello SUCCEEDS with every discovered python absolute path
-        and every owned shim path denied exec, and the resulting jar
-        runs to byte-identical output (exact 11B stdout, empty stderr,
-        rc 0).
+        fresh Hello SUCCEEDS under the EXACT session-pinned profile
+        bytes leg 15 proved active (sha256-bound, plus a spot
+        absolute-python re-proof under those bytes), and the resulting
+        jar runs to byte-identical output (exact 11B stdout, empty
+        stderr, rc 0).
 
-        The denial profile is the same construction the control leg
-        (15) proves active; the control's verdict is re-asserted here
-        from its log so this leg cannot pass on an unenforced profile.
+        Nothing python is allowlisted -- known or unknown, absolute,
+        PATH-alias, or shebang-driven -- so no python can execute
+        during the compile, whether or not discovery enumerated it.
         """
-        require_milestone1(self)
         cmd = need_java_cmd(self)
+        require_milestone1(self)
         logdir = case_log(self)
         if shutil.which("sandbox-exec") != SANDBOX_EXEC:
             skip_loud(self, f"{SANDBOX_EXEC} absent; exec-denial needs "
@@ -1365,37 +1640,67 @@ class JavaSourceToolchain(unittest.TestCase):
         home = fresh_work(self, "jtc-noinputpy-home-")
         install_fixture(self, FIXTURES / "hello" / "Main.hs",
                         work / "Main.hs", HELLO_SRC)
+        # EXACT binding: leg 15's session-pinned profile bytes, not a
+        # rebuild. The recorded sha256 is the enforcement identity.
+        control_path = log_root() / SESSION_CONTROL_NAME
+        self.assertTrue(
+            control_path.is_file(),
+            "python-denial control (leg 15) has no verdict in this "
+            "session; run leg 15 first (ordered gating)")
+        record = control_path.read_text(encoding="utf-8")
+        self.assertIn("verdict=DENIAL-ACTIVE", record,
+                      f"denial control did not prove DENIAL-ACTIVE:\n"
+                      f"{record}\nlog: {logdir}")
+        recorded = ""
+        for line in record.splitlines():
+            if line.startswith("profile-sha256="):
+                recorded = line.split("=", 1)[1].strip()
+        self.assertTrue(recorded,
+                        f"control record carries no profile-sha256:\n"
+                        f"{record}\nlog: {logdir}")
+        session_profile = log_root() / SESSION_PROFILE_NAME
+        self.assertTrue(session_profile.is_file(),
+                        f"session profile missing: {session_profile}\n"
+                        f"log: {logdir}")
+        session_bytes = session_profile.read_bytes()
+        self.assertEqual(sha256_hex(session_bytes), recorded,
+                         "session profile bytes differ from the "
+                         f"control-proven sha256 {recorded}\nlog: {logdir}")
+        case_profile = logdir / SESSION_PROFILE_NAME
+        case_profile.write_bytes(session_bytes)
+        (logdir / "profile-binding.txt").write_text(
+            f"session-profile={session_profile}\n"
+            f"profile-sha256={recorded}\n"
+            "binding=EXACT-BYTES\n",
+            encoding="utf-8")
         pythons = discover_pythons()
         self.assertTrue(pythons,
                         "no python interpreter discovered; refusing to "
                         f"prove absence vacuously\nlog: {logdir}")
-        shims = make_shim_dir(self, logdir, pythons)
-        shim_paths = [str(shims / name) for name in SHIM_NAMES]
-        text = denial_profile(pythons, shim_paths)
-        profile_path = logdir / "python-denial.sb"
-        profile_path.write_text(text, encoding="utf-8")
-        (logdir / "denied-pythons.txt").write_text(
-            "denied absolute paths:\n" + "\n".join(pythons) + "\n"
-            "denied shim paths:\n" + "\n".join(shim_paths) + "\n",
-            encoding="utf-8")
+        shims = session_shim_dir(self, logdir, pythons)
         env = clean_env(tmpdir=tmp, homedir=home)
         env["PATH"] = str(shims) + ":/usr/bin:/bin"
-        # The control verdict travels with the session: leg 15 must have
-        # proven DENIAL-ACTIVE in this same log root first.
-        control_logs = sorted(log_root().glob(
-            "JavaSourceToolchain.test_15_python_denial_control_active*/"
-            "denial-control.txt"))
-        self.assertTrue(
-            control_logs,
-            "python-denial control (leg 15) has no verdict in this "
-            "session; run leg 15 first (ordered gating)")
-        verdict = control_logs[-1].read_text(encoding="utf-8")
-        self.assertIn("verdict=DENIAL-ACTIVE", verdict,
-                      f"denial control did not prove DENIAL-ACTIVE:\n"
-                      f"{verdict}\nlog: {logdir}")
+        # Spot re-proof under the EXACT bytes before compiling: an
+        # absolute python exec still fails here, so the compile below
+        # cannot pass on an unenforced profile.
+        spot = run_bare(
+            self, logdir, "python-denied-spot",
+            [SANDBOX_EXEC, "-f", str(case_profile), pythons[0],
+             "--version"],
+            work, PROBE_TIMEOUT, env)
+        self.assertNotEqual(
+            spot.returncode, 0,
+            f"BINDING FAILED: absolute python exec {pythons[0]} "
+            f"succeeded under the session-pinned profile (rc=0)\n"
+            f"log: {logdir}")
+        cmd_abs = cmd if os.path.isabs(cmd) else shutil.which(cmd)
+        self.assertTrue(cmd_abs,
+                        f"cannot resolve toolchain {cmd!r} to an absolute "
+                        f"path for the allowlisted exec\nlog: {logdir}")
+        assert cmd_abs is not None
         cpl = run_bare(
             self, logdir, "compile-no-python",
-            [SANDBOX_EXEC, "-f", str(profile_path), cmd, "Main.hs"],
+            [SANDBOX_EXEC, "-f", str(case_profile), cmd_abs, "Main.hs"],
             work, COMPILE_TIMEOUT, env)
         retain_build(logdir, "compile-no-python", work / "Main.hs",
                      work / "Main.jar")
