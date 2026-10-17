@@ -119,7 +119,7 @@ testAssemble = assembleCommand "/bin/java" testLayout "/p/program.jar" "/p/out.j
 orderedIn :: [String] -> [String] -> Bool
 orderedIn _ [] = True
 orderedIn [] _ = False
-orderedIn evidence@(e : es) want@(x : xs)
+orderedIn (e : es) want@(x : xs)
   | e == x = orderedIn es xs
   | otherwise = orderedIn es want
 
@@ -153,7 +153,9 @@ pureLegs =
       "compile evidence starts with java exactly once; exec args exclude it"
       (scEvidence testCompile == scTool testCompile : scArgs testCompile
         && scTool testCompile == "/bin/java"
-        && head (scArgs testCompile) /= "/bin/java"
+        && case scArgs testCompile of
+          (first : _) -> first /= "/bin/java"
+          [] -> False
         && "--require-entry" `elem` scArgs testCompile)
   , check
       "boot documents precede fresh documents in order"
