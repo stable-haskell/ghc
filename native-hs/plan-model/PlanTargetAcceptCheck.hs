@@ -124,6 +124,11 @@ families =
   , Family "word-lit-and" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawAndLitW" 36
   , Family "word-lit-or" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawOrLitW" 36
   , Family "word-lit-xor" "native-hs/plan-word-bit-literal/fixtures/bitliteral/Main.hs" "rawXorLitW" 36
+  , Family "int-shift-l" "native-hs/plan-int-shift-literal/fixtures/shift/Main.hs" "rawShiftL3" 36
+  , Family "int-shift-ra" "native-hs/plan-int-shift-literal/fixtures/shift/Main.hs" "rawShiftRA3" 36
+  , Family "int-shift-rl" "native-hs/plan-int-shift-literal/fixtures/shift/Main.hs" "rawShiftRL3" 36
+  , Family "word-shift-l" "native-hs/plan-word-shift-literal/fixtures/shift/Main.hs" "rawWordShiftL3" 24
+  , Family "word-shift-rl" "native-hs/plan-word-shift-literal/fixtures/shift/Main.hs" "rawWordShiftRL3" 24
   ]
 
 pinnedGhc :: FilePath
@@ -266,6 +271,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   require (requireWordComparisonShape name want binderId document)
   require (requireCastShape name want binderId document)
   require (requireWordBitShape name want binderId document)
+  require (requireShiftLiteralShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
       command jar = compileCommand java (buildClasspath layout) jar docs
       ordinaryCommand = command ordinary
@@ -783,6 +789,74 @@ requireWordBitShape family want binderId doc =
       && all (\c -> c >= '0' && c <= '9') digits && (length digits < 10 || digits <= "2147483647")
     ordinal _ = False
 
+-- These FIVE original fixtures pin count3, not every admitted shift count.
+-- Fresh capture must expose the exact primitive/rep/formal/order below; a
+-- rewritten arithmetic worker or a wrapper is a refusal, never substitute proof.
+requireShiftLiteralShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
+requireShiftLiteralShape family want binderId doc =
+  case lookup family
+      [("int-shift-l", ("int", "uncheckedIShiftL#")),
+       ("int-shift-ra", ("int", "uncheckedIShiftRA#")),
+       ("int-shift-rl", ("int", "uncheckedIShiftRL#")),
+       ("word-shift-l", ("word", "uncheckedShiftL#")),
+       ("word-shift-rl", ("word", "uncheckedShiftRL#"))] of
+    Nothing -> Right ()
+    Just (rep, expectedOp) -> do
+      entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc >>= object
+      binder <- field "binder" entry >>= object
+      actualId <- field "id" binder
+      identity True actualId
+      actualFields <- object actualId
+      unless (sameIdent actualId binderId && all (\(key, value) -> lookup key actualFields == Just (JStr value))
+          [("unit", wwUnit want), ("module", wwModule want), ("name", wwName want), ("ns", wwNs want)])
+        (Left "fresh shift full qualified binder differs")
+      unless (lookup "reps" binder == Just (JArr [JStr "lifted"])) (Left "fresh shift top binder is not lifted")
+      rhs <- field "rhs" entry >>= object
+      unless (all (\(key, value) -> lookup key rhs == Just value)
+          [("kind", JStr "closure"), ("update", JStr "reentrant"), ("free", JArr []), ("type_reps", JArr [JStr rep])])
+        (Left "fresh shift worker is not closed/reentrant with its original scalar result")
+      formals <- field "args" rhs >>= array
+      onlyFormal <- case formals of
+        [formal] -> do
+          fields <- object formal
+          unless (lookup "reps" fields == Just (JArr [JStr rep])) (Left "fresh shift formal rep differs")
+          ident <- field "id" fields
+          identity False ident
+          Right ident
+        _ -> Left "fresh shift worker must have exactly ONE formal"
+      body <- field "body" rhs >>= object
+      unless (lookup "e" body == Just (JStr "op") && lookup "result_reps" body == Just (JArr [JStr rep]))
+        (Left "fresh shift body is not a direct original scalar operation")
+      operation <- field "op" body >>= object
+      unless (lookup "k" operation == Just (JStr "primop") && lookup "name" operation == Just (JStr expectedOp))
+        (Left "fresh shift original primitive differs")
+      operands <- field "args" body >>= array
+      case operands of
+        [JObj [("var", actual)], JObj [("lit", JObj literal)]]
+          | sameIdent actual onlyFormal && sortOn fst literal == sortOn fst
+              [("l", JStr "number"), ("type", JStr "int"), ("value", JStr "3")] -> Right ()
+        _ -> Left "fresh shift operands must be the exact formal then number/int literal3"
+  where
+    sameIdent (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameIdent _ _ = False
+    identity isGlobal value = do
+      fields <- object value
+      let hasOrd = lookup "ord" fields /= Nothing
+          keys = ["entity", "name", "ns"] ++ (if isGlobal then ["unit", "module"] else [])
+            ++ (if hasOrd then ["ord"] else [])
+      identName <- field "name" fields >>= string
+      unless (sort (map fst fields) == sort keys && (isGlobal || hasOrd) && not (null identName)
+          && lookup "entity" fields == Just (JStr "binding") && lookup "ns" fields == Just (JStr "v"))
+        (Left "fresh shift identity fields/scope differ")
+      forM_ (if isGlobal then ["unit", "module"] else []) $ \key -> do
+        scope <- field key fields >>= string
+        unless (not (null scope)) (Left "fresh shift qualified scope is empty")
+      unless (maybe True ordinal (lookup "ord" fields)) (Left "fresh shift ordinal is not bounded canonical decimal")
+    ordinal (JNum "0") = True
+    ordinal (JNum digits@(first : _)) = first >= '1' && first <= '9' && length digits <= 10
+      && all (\c -> c >= '0' && c <= '9') digits && (length digits < 10 || digits <= "2147483647")
+    ordinal _ = False
+
 -- The JVM consumes everything before the main-class token. The trace option
 -- belongs to the compiler, so insert it after that ONE exact token only.
 traceCompilerArgs :: [String] -> Either String [String]
@@ -892,11 +966,17 @@ regularNonempty path = do
 -- The existing protected receipt validator is specialized to planWorker.
 -- Reuse its exact six-key contract/hex checks without changing its oracle or
 -- globals; apply those same checks to this actual plan's selected worker.
--- Only these SIX selectors use the explicit v1.1 dialect. Keep the old
+-- SIX bit selectors use v1.1; FIVE shift selectors use v1.2. Keep the old
 -- script byte-exact and change only its ONE admission assertion, never data
 -- or protected module globals. Drift is a loud test setup refusal.
 receiptScriptFor :: String -> Either String String
 receiptScriptFor family
+  | family `elem` ["int-shift-l", "int-shift-ra", "int-shift-rl", "word-shift-l", "word-shift-rl"] = do
+      let old = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate=protected.PLAN_GATE)"
+          versioned = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate='native-plan-v1.2')"
+          sourceLines = lines receiptScript
+      unless (length (filter (== old) sourceLines) == 1) (Left "v1 receipt admission assertion drifted")
+      Right (unlines [if line == old then versioned else line | line <- sourceLines])
   | family `elem` ["word-and", "word-or", "word-xor", "word-lit-and", "word-lit-or", "word-lit-xor"] = do
       let old = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate=protected.PLAN_GATE)"
           versioned = "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate='native-plan-v1.1')"
