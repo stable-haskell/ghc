@@ -1,0 +1,240 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | V3.2/V3.3/V3.4 only, following protected jstg2/validate.py
+-- top_binders/local_ordinals/_local_binders/_expr_binders/_root_main.
+--
+-- PRECONDITION: full schema and header validation by the caller. This is
+-- not a schema, reference-resolution, free-list, feature or table checker.
+-- Malformed walk-critical shapes and unknown forms return 'Uncovered'.
+-- A 'Pass' establishes only binder ownership, uniqueness and ordinal order.
+-- Full identity equality preserves every field while ignoring object-key
+-- order. Counters use (ns,parent,name), reset for EACH top-level RHS;
+-- global identities without ord do not consume an internal ordinal.
+module BinderValidate (validateBinders) where
+
+import Data.List (nub, sortOn)
+import Jstg.Json (JVal (..))
+import Validate (Verdict (..))
+
+type Check a = Either Verdict a
+type Key = (String, Maybe String, String)
+data Binder = Binder JVal String Key (Maybe Integer) (Maybe (String, String))
+
+validateBinders :: JVal -> Verdict
+validateBinders value = either id (const Pass) $ do
+  doc <- object "#" value
+  keys "#" ["bindings", "constructors", "externals", "format", "interface",
+             "module", "opt", "opt_flags", "producer", "profile", "requires",
+             "tycons", "version"] [] doc
+  format <- field "#" "format" doc >>= text "#/format"
+  version <- field "#" "version" doc >>= text "#/version"
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+    "#: schema/header validation prerequisite not met"
+  home <- field "#" "module" doc >>= modulePair "#/module"
+  items <- field "#" "bindings" doc >>= array "#/bindings"
+  groups <- indexedM topItem "#/bindings" items
+  let tops = concatMap fst groups
+  mapM_ (ownership home) tops
+  ordered "V3.2" "V3.3" tops
+  mapM_ (ordered "V3.4" "V3.4") (concatMap snd groups)
+
+ownership :: (String, String) -> Binder -> Check ()
+ownership home (Binder ident path _ _ origin)
+  | origin == Just home || (fst home == "main" && rootMain ident) = pure ()
+  | otherwise = violation "V3.2" path "top-level binder is not in the document module"
+
+-- Exact exception: no ord or parent, unit main, module :Main, name main,
+-- namespace v, entity binding; the document's UNIT must also be main.
+rootMain :: JVal -> Bool
+rootMain ident = ident == JObj (sortOn fst
+  [("entity", JStr "binding"), ("unit", JStr "main"), ("module", JStr ":Main"),
+   ("name", JStr "main"), ("ns", JStr "v")])
+
+ordered :: String -> String -> [Binder] -> Check ()
+ordered duplicateRule ordinalRule = go [] []
+  where
+    go _ _ [] = pure ()
+    go seen counters (Binder ident path key ordinal _ : rest) = do
+      case lookup ident seen of
+        Just first -> violation duplicateRule path ("duplicate full identity; first bound at " ++ first)
+        Nothing -> pure ()
+      case ordinal of
+        Nothing -> go ((ident, path) : seen) counters rest
+        Just actual -> do
+          let expected = maybe 0 id (lookup key counters)
+          if actual == expected
+            then go ((ident, path) : seen) ((key, expected + 1) : counters) rest
+            else violation ordinalRule (path ++ "/ord")
+              ("ordinal " ++ show actual ++ "; traversal order requires " ++ show expected)
+
+-- Return top binders plus a separate local pre-order for EACH RHS. Strings
+-- contribute top binders (including internal ordinals), but no local walk.
+topItem :: String -> JVal -> Check ([Binder], [[Binder]])
+topItem path value = do
+  item <- object path value
+  kind <- field path "kind" item >>= text (path ++ "/kind")
+  case kind of
+    "string" -> do
+      keys path ["kind", "binder", "bytes"] [] item
+      top <- field path "binder" item >>= binder True (path ++ "/binder")
+      pure ([top], [])
+    "bind" -> do
+      keys path ["kind", "binds", "rec"] [] item
+      _ <- field path "rec" item >>= boolean (path ++ "/rec")
+      binds <- field path "binds" item >>= array (path ++ "/binds")
+      ensure (not (null binds)) (path ++ ": empty bind group")
+      entries <- indexedM (bindEntry True) (path ++ "/binds") binds
+      locals <- mapM (uncurry localBinders . snd) entries
+      pure (map fst entries, locals)
+    _ -> uncovered (path ++ ": unknown top-level item kind " ++ kind)
+
+bindEntry :: Bool -> String -> JVal -> Check (Binder, (String, JVal))
+bindEntry top path value = do
+  entry <- object path value
+  keys path ["binder", "rhs"] [] entry
+  bound <- field path "binder" entry >>= binder top (path ++ "/binder")
+  rhs <- field path "rhs" entry
+  pure (bound, (path ++ "/rhs", rhs))
+
+localBinders :: String -> JVal -> Check [Binder]
+localBinders path value = do
+  rhs <- object path value
+  kind <- field path "kind" rhs >>= text (path ++ "/kind")
+  case kind of
+    "con" -> keys path ["kind", "con", "args", "ccs"] ["ticks"] rhs >> pure []
+    "closure" -> do
+      keys path ["kind", "args", "free", "body", "ccs", "update"] ["type_reps", "dead_end"] rhs
+      args <- field path "args" rhs >>= array (path ++ "/args")
+      formals <- indexedM (binder False) (path ++ "/args") args
+      body <- field path "body" rhs >>= exprBinders (path ++ "/body")
+      pure (formals ++ body)
+    _ -> uncovered (path ++ ": unknown rhs kind " ++ kind)
+
+exprBinders :: String -> JVal -> Check [Binder]
+exprBinders path value = do
+  expr <- object path value
+  tag <- field path "e" expr >>= text (path ++ "/e")
+  case tag of
+    "case" -> do
+      keys path ["e", "scrut", "binder", "alt_type", "alts"] [] expr
+      scrut <- field path "scrut" expr >>= exprBinders (path ++ "/scrut")
+      bound <- field path "binder" expr >>= binder False (path ++ "/binder")
+      alts <- field path "alts" expr >>= array (path ++ "/alts")
+      alternatives <- indexedM altBinders (path ++ "/alts") alts
+      pure (scrut ++ [bound] ++ concat alternatives)
+    "let" -> letBinders path expr
+    "let-no-escape" -> letBinders path expr
+    "tick" -> do
+      keys path ["e", "tick", "body"] [] expr
+      field path "body" expr >>= exprBinders (path ++ "/body")
+    "app" -> leaf ["e", "fun", "args"] [] expr
+    "lit" -> leaf ["e", "lit"] [] expr
+    "con" -> leaf ["e", "con", "args", "arg_reps"] [] expr
+    "op" -> leaf ["e", "op", "args", "result_reps"] ["result_tycon"] expr
+    _ -> uncovered (path ++ ": unknown expression kind " ++ tag)
+  where
+    leaf required optional expr = keys path required optional expr >> pure []
+
+altBinders :: String -> JVal -> Check [Binder]
+altBinders path value = do
+  alt <- object path value
+  keys path ["con", "binders", "rhs"] [] alt
+  binders <- field path "binders" alt >>= array (path ++ "/binders")
+  bound <- indexedM (binder False) (path ++ "/binders") binders
+  rhs <- field path "rhs" alt >>= exprBinders (path ++ "/rhs")
+  pure (bound ++ rhs)
+
+letBinders :: String -> [(String, JVal)] -> Check [Binder]
+letBinders path expr = do
+  keys path ["e", "rec", "binds", "body"] [] expr
+  _ <- field path "rec" expr >>= boolean (path ++ "/rec")
+  binds <- field path "binds" expr >>= array (path ++ "/binds")
+  ensure (not (null binds)) (path ++ ": empty let group")
+  entries <- indexedM (bindEntry False) (path ++ "/binds") binds
+  nested <- mapM (uncurry localBinders . snd) entries
+  body <- field path "body" expr >>= exprBinders (path ++ "/body")
+  pure (map fst entries ++ concat nested ++ body)
+
+binder :: Bool -> String -> JVal -> Check Binder
+binder top path value = do
+  fields <- object path value
+  keys path (["id", "reps"] ++ if top then ["exported"] else []) [] fields
+  raw <- field path "id" fields
+  ident <- object (path ++ "/id") raw
+  keys path (["entity", "name", "ns"] ++ if top then ["unit", "module"] else ["ord"])
+    (["parent"] ++ if top then ["ord"] else []) ident
+  entity <- field path "entity" ident >>= text path
+  name <- field path "name" ident >>= text path
+  ns <- field path "ns" ident >>= text path
+  ensure (entity == "binding" && not (null name) && ns `elem` ["v", "d", "t", "tv", "f"])
+    (path ++ ": malformed binding identity")
+  parent <- case lookup "parent" ident of
+    Just (JStr p) | ns == "f" -> pure (Just p)
+    Nothing | ns /= "f" -> pure Nothing
+    _ -> uncovered (path ++ ": parent must occur exactly for namespace f")
+  ordinal <- case lookup "ord" ident of
+    Just number -> Just <$> natural path number
+    Nothing -> pure Nothing
+  origin <- if top
+    then Just <$> modulePair path (JObj [(if k == "module" then "name" else k, v)
+                                      | (k, v) <- ident, k `elem` ["unit", "module"]])
+    else pure Nothing
+  pure (Binder (JObj (sortOn fst ident)) (path ++ "/id") (ns, parent, name) ordinal origin)
+
+natural :: String -> JVal -> Check Integer
+natural _ (JNum raw)
+  | valid raw = pure (foldl (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
+  where
+    valid "0" = True
+    valid s@(first : rest) = length s <= 10 && first `elem` ['1' .. '9']
+      && all (`elem` ['0' .. '9']) rest && (length s < 10 || s <= "2147483647")
+    valid [] = False
+natural path _ = uncovered (path ++ ": malformed ordinal")
+
+modulePair :: String -> JVal -> Check (String, String)
+modulePair path value = do
+  fields <- object path value
+  keys path ["unit", "name"] [] fields
+  unit <- field path "unit" fields >>= text path
+  name <- field path "name" fields >>= text path
+  ensure (not (null unit) && not (null name)) (path ++ ": empty module identity")
+  pure (unit, name)
+
+object :: String -> JVal -> Check [(String, JVal)]
+object path (JObj fields) = do
+  ensure (length (nub (map fst fields)) == length fields) (path ++ ": duplicate object keys")
+  pure fields
+object path _ = uncovered (path ++ ": expected object")
+
+keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
+keys path required optional fields = ensure
+  (all (`elem` map fst fields) required && all (`elem` (required ++ optional)) (map fst fields))
+  (path ++ ": schema prerequisite: missing or unknown keys")
+
+field :: String -> String -> [(String, JVal)] -> Check JVal
+field path key fields = maybe (uncovered (path ++ ": missing " ++ key)) pure (lookup key fields)
+
+array :: String -> JVal -> Check [JVal]
+array _ (JArr values) = pure values
+array path _ = uncovered (path ++ ": expected array")
+
+text :: String -> JVal -> Check String
+text _ (JStr value) = pure value
+text path _ = uncovered (path ++ ": expected string")
+
+boolean :: String -> JVal -> Check Bool
+boolean _ (JBool value) = pure value
+boolean path _ = uncovered (path ++ ": expected boolean")
+
+indexedM :: (String -> JVal -> Check a) -> String -> [JVal] -> Check [a]
+indexedM action path values = sequence [action (path ++ "/" ++ show i) value
+                                     | (i, value) <- zip [0 :: Int ..] values]
+
+ensure :: Bool -> String -> Check ()
+ensure True _ = pure ()
+ensure False message = uncovered message
+
+uncovered :: String -> Check a
+uncovered = Left . Uncovered . ("V3 prerequisite/coverage: " ++)
+
+violation :: String -> String -> String -> Check a
+violation rule path message = Left (Fail (rule ++ ": " ++ path ++ ": " ++ message))
