@@ -436,34 +436,50 @@ the compiler gains default-off
 @--record-targets=\<ownedfile\>@. Worker keys are JSON
 objects (spaces/escapes possible), so the record is a bounded
 versioned JSON file, never whitespace-split lines:
-@{"plan_targets_v": 1, "doc_sha256": \<hex of actual input
-bytes\>, "targets": [{"worker": \<JVal identity object\>,
-"owner": ..., "method": "b\<label\>", "bank_x": 0, "bank_y":
-1, "class": ...}]}@, from the existing Codegen final map.
+@{"plan_targets_v": 1, "entry_doc": \<module\>,
+"doc_sha256": \<hex of THOSE exact bytes\>, "targets":
+[{"worker": \<JVal identity object\>, "owner": ...,
+"method": "b\<label\>", "bank_x": 0, "bank_y": 1, "class":
+...}]}@, from the existing Codegen final map. The record
+covers ONLY the entry document declaring the
+compiler-recorded entry (selected by the exact entry flag),
+never last-doc or all-modules-under-one-hash; the worker JSON
+fullIdent matches the original binder including optional ord,
+and owner and class are both kept (no equality assumption).
 Written atomically on FULL success only; strict unique
-entries; file at most @1MiB@ with at most 1024 entries. No
-label guessing, no pretty-string parsing, no provisional
-targets. Parent first writes the route-classification API in
-plan-model (typed per-worker lane counts over the nine
-projectors: 0 Rights is outside the IR, 2+ Rights is router
-ambiguity; diagnostic strings are logs only, never control
-flow). New ONLY
-native-hs/plan-auto/{NativePlanAuto.hs, NativePlanAutoCheck.hs}:
-@decideAuto@ consumes the fresh entry doc ONLY plus the
-parsed record plus source/doc bindings and yields typed
-@KeepOrdinary NoEligible@ (zero eligible),
-@KeepOrdinary (MultipleEligible [...])@ (two or more),
-@RecompileOne worker plan@ (exactly one), or @RefuseAuto@
-for router ambiguity or bad records. Candidate matching is
-full 6-field identity between doc workers and record rows;
-the admitted plan uses the ACTUAL recorded owner/method/banks
-per bound row (never a provisional @b0@). Missing doc-side
-rows are skipped (outside experimental scope); ghost rows,
-duplicate rows, or a stale @doc_sha256@ REFUSE. On
-@RecompileOne@ the parent SourceToJar writes the owned
-sidecar and recompiles ONLY that worker through the same
-Java writer/assembler; ANY binding, plan, or replay failure
-REFUSES, never falls back. No auto-all: fixed-name plan
+entries; file at most @1MiB@ with at most 1024 entries;
+otherwise the compiler writes an explicit
+@{"plan_targets_v": 1, "outside_auto_budget": true, ...}@
+marker and @decideAuto@ yields @KeepOrdinary OutOfBudget@
+(skipped, ordinary compile stays usable) -- valid target
+evidence is never truncated and over-budget never fails the
+ordinary program. No label guessing, no pretty-string
+parsing, no provisional targets. Parent first writes the
+route-classification API in plan-model (exact frozen
+signatures):
+@data LaneVerdict = OutsideNativeIR | UniqueAdmitted Plan | AmbiguousLanes | LaneLowerRefused@
+(one projector Right whose lowering refuses is
+@LaneLowerRefused@, distinct from 2+ Rights ambiguity;
+diagnostic strings are logs only, never control flow),
+@classifyWorker :: WantedWorker -> MethodSpec -> String ->
+String -> JVal -> LaneVerdict@,
+@data KeepReason = NoEligible | MultipleEligible [WorkerIdent] | OutOfBudget@,
+@data RecordError = MissingRecord | UnparseableRecord | VersionMismatch | StaleDocSha | DuplicateRows | GhostRow WorkerIdent@,
+@data RefuseReason = RouterAmbiguous WorkerIdent | LaneRefused WorkerIdent | BadRecord RecordError@,
+@data AutoDecision = KeepOrdinary KeepReason | RecompileOne WorkerIdent Plan | RefuseAuto RefuseReason@,
+@decideAuto :: JVal -> TargetRecord -> [(WorkerIdent, MethodSpec, LaneVerdict)] -> AutoDecision@
+over the fresh entry doc ONLY. Candidate matching is full
+6-field identity between doc workers and record rows; the
+admitted plan uses the ACTUAL recorded owner/method/banks
+per bound row (never a provisional @b0@, never provisional
+eligibility). A missing record file after the required
+successful flag is @MissingRecord@ (toolchain error); a
+missing per-binding row is declared-scope skip; ghost rows,
+duplicate rows, stale @doc_sha256@, and bad bindings REFUSE;
+a failing chosen plan REFUSEs. On @RecompileOne@ the parent
+SourceToJar writes the owned sidecar and recompiles ONLY
+that worker through the same Java writer/assembler; ANY
+binding, plan, or replay failure REFUSES, never falls back. No auto-all: fixed-name plan
 resources would collide without a new collection contract,
 explicitly out of scope. The versioned file is an internal
 compiler boundary, not an inventory framework; v1 plan and
