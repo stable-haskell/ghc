@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | TEST ONLY: actual Haskell arithmetic/predicate/chain acceptance.
+-- | TEST ONLY: actual Haskell arithmetic/predicate/chain/chain-three acceptance.
 -- SOURCE ONLY until the controlled native/frontend/compiler/runtime run.
 --
 -- Args (absolute): INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC
@@ -90,6 +90,7 @@ families =
   [ Family "arithmetic" "native-hs/plan-int-arithmetic/fixtures/arith/Main.hs" "rawSub" 12
   , Family "predicate" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawLt" 72
   , Family "chain" "native-hs/plan-int-chain/fixtures/chain/Main.hs" "rawChain" 12
+  , Family "chain-three" "native-hs/plan-int-chain-three/fixtures/chain-three/Main.hs" "rawThree" 12
   ]
 
 pinnedGhc :: FilePath
@@ -144,6 +145,9 @@ check tools ownedSpelling = do
       bound = fixtures ++ helpers ++ [java, runtimeJava, compilerJar layout, rtsJar layout,
         bcprovJar layout, tEncoder tools, tGhc tools, tSupervisor tools, tSha tools, tPython tools,
         tCompilerProfile tools, self]
+  forM_ fixtures $ \path -> do
+    present <- doesFileExist path
+    unless present (ioError (userError ("UNRUN: required family fixture unavailable: " ++ path)))
   before <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
   writeFile (owned </> "caller-bindings.before.txt") (show (tools, before, pendingChecks resources) ++ "\n")
   (versionOut, versionErr) <- run tools owned "java-version" owned java ["-version"]
@@ -154,7 +158,10 @@ check tools ownedSpelling = do
   after <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
   writeFile (owned </> "caller-bindings.after.txt") (show after ++ "\n")
   assert "original fixtures, compiler, encoder, tools and helper bytes unchanged" (before == after)
-  putStrLn "PASS actual Haskell plan-target families: arithmetic/rawSub predicate/rawLt chain/rawChain; 3 native-equal copied Main IO JARs and strict six-key receipts"
+  let count = show (length families)
+      selected = unwords [name ++ "/" ++ worker | Family name _ worker _ <- families]
+  putStrLn ("PASS " ++ count ++ "/" ++ count ++ " actual Haskell plan-target families: " ++ selected
+    ++ "; " ++ count ++ " native-equal copied Main IO JARs and strict six-key receipts")
 
 checkFamily :: Tools -> FilePath -> FilePath -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> Family -> IO ()
 checkFamily tools self owned resources java runtimeJava jdk (Family name fixtureRelative workerName expectedLines) = do
