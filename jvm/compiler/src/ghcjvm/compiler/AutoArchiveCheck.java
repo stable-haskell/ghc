@@ -54,6 +54,18 @@ public final class AutoArchiveCheck {
   private static final Set<String> ID_KEYS = Set.of("entity", "unit", "module", "name", "ns");
   private static final Set<String> INTERNAL_ID_KEYS =
       Set.of("entity", "unit", "module", "name", "ns", "ord");
+  /**
+   * Schema 2 worker shapes (frozen identity seam): the schema 1 shapes
+   * above plus the binder's optional parent, preserved exactly (any
+   * string, including empty). The binding/ns gate below is unchanged:
+   * this check still validates every raw ALL-row record/archive/link
+   * mapping independently, and link-map equality stays exact with the
+   * parent compared on both sides.
+   */
+  private static final Set<String> ID_PARENT_KEYS =
+      Set.of("entity", "unit", "module", "name", "ns", "parent");
+  private static final Set<String> INTERNAL_ID_PARENT_KEYS =
+      Set.of("entity", "unit", "module", "name", "ns", "ord", "parent");
 
   private record Row(Map<String, Object> worker, String owner, String method, String classEntry) {}
   private record Record(String module, List<Row> rows) {}
@@ -162,7 +174,10 @@ public final class AutoArchiveCheck {
 
   private static Map<String, Object> identity(Object value) throws Json.Refused {
     Map<String, Object> id = object(value);
-    require(id.keySet().equals(id.containsKey("ord") ? INTERNAL_ID_KEYS : ID_KEYS),
+    boolean parented = id.containsKey("parent");
+    require(id.keySet().equals(id.containsKey("ord")
+        ? (parented ? INTERNAL_ID_PARENT_KEYS : INTERNAL_ID_KEYS)
+        : (parented ? ID_PARENT_KEYS : ID_KEYS)),
         "worker identity keys are not exact");
     require("binding".equals(id.get("entity")) && "v".equals(id.get("ns")),
         "worker is not a value binding");
@@ -171,6 +186,9 @@ public final class AutoArchiveCheck {
     }
     if (id.containsKey("ord")) {
       require(id.get("ord") instanceof Integer, "worker ordinal is not a bounded canonical integer");
+    }
+    if (parented) {
+      require(id.get("parent") instanceof String, "worker parent is not a string");
     }
     return id;
   }
@@ -199,7 +217,11 @@ public final class AutoArchiveCheck {
   private static Record decodeRecord(byte[] bytes) throws Json.Refused {
     Map<String, Object> record = parse(bytes);
     require(record.keySet().equals(RECORD_KEYS), "target record keys are not exact or record is a budget marker");
-    require(Integer.valueOf(1).equals(record.get("plan_targets_v")), "target record version mismatch");
+    // Schema 1 stays frozen and decodable; schema 2 adds the optional
+    // worker parent. No other version is admitted.
+    require(Integer.valueOf(1).equals(record.get("plan_targets_v"))
+        || Integer.valueOf(2).equals(record.get("plan_targets_v")),
+        "target record version mismatch");
     String module = string(record.get("entry_doc"));
     require(!module.isEmpty(), "empty entry document");
     String docSha = string(record.get("doc_sha256"));

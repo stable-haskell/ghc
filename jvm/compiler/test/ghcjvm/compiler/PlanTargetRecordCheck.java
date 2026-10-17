@@ -146,7 +146,7 @@ public final class PlanTargetRecordCheck {
     byte[] bytes = Files.readAllBytes(recordPath);
     check("record is nonempty and within 1MiB", bytes.length > 0 && bytes.length <= 1048576);
     Map<String, Object> record = parse(bytes);
-    check("exact record version", Integer.valueOf(1).equals(record.get("plan_targets_v")));
+    check("exact record version", Integer.valueOf(2).equals(record.get("plan_targets_v")));
     check("SHA binds EXACT entry input bytes", sha(Files.readAllBytes(entryDoc)).equals(record.get("doc_sha256")));
     try (JarFile jar = new JarFile(jarPath.toFile())) {
       Map<String, Object> entry = parse(zipBytes(jar, "META-INF/ghcjvm/entry.json"));
@@ -179,10 +179,17 @@ public final class PlanTargetRecordCheck {
         Map<String, Object> row = object(value);
         check("exact row keys", row.keySet().equals(Set.of("worker", "owner", "method", "class", "bank_x", "bank_y")));
         Map<String, Object> worker = object(row.get("worker"));
-        Set<String> keys = worker.containsKey("ord")
-            ? Set.of("entity", "unit", "module", "name", "ns", "ord")
-            : Set.of("entity", "unit", "module", "name", "ns");
-        check("exact full identity including optional ord", worker.keySet().equals(keys));
+        Set<String> keys = new HashSet<>(Set.of("entity", "unit", "module", "name", "ns"));
+        if (worker.containsKey("ord")) {
+          keys.add("ord");
+        }
+        if (worker.containsKey("parent")) {
+          keys.add("parent");
+        }
+        check("exact full identity including optional ord/parent", worker.keySet().equals(keys));
+        if (worker.containsKey("parent")) {
+          check("parent is preserved exactly as a string", worker.get("parent") instanceof String);
+        }
         String id = Json.render(worker);
         check("no duplicate or ghost full identities", identities.add(id) && original.contains(id));
         String owner = string(row.get("owner"));

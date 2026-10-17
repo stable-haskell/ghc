@@ -287,8 +287,14 @@ public final class AutoArchiveCheckTest {
     Files.writeString(duplicate, text.substring(0, text.length() - 1) + ",\"plan_targets_v\":1}");
     run(owned, "duplicate-record-key", 3, duplicate.toString(), baseJar.toString());
     Map<String, Object> changed = parse(originalRecord);
-    changed.put("plan_targets_v", 2);
+    changed.put("plan_targets_v", 3);
     recordCase(owned, "version", baseJar, changed);
+    // Schema 2 is valid with or without a worker parent; schema 1 stays
+    // decodable. The baseline record keeps its original version.
+    changed = parse(originalRecord);
+    changed.put("plan_targets_v", 2);
+    run(owned, "version-2-accept", 0, record(owned, "version-2-accept", changed).toString(),
+        baseJar.toString());
     changed = parse(originalRecord);
     changed.remove("targets");
     changed.put("outside_auto_budget", true);
@@ -319,6 +325,41 @@ public final class AutoArchiveCheckTest {
     } while (actualIds.contains(Json.render(ordinalGhost)));
     recordCase(owned, "full-ordinal-identity", baseJar,
         mutateRow(originalRecord, r -> r.put("worker", ordinalGhost)));
+    // A parent participates in link-map equality: a parented worker that
+    // matches no actual link binding refuses like any other ghost.
+    Map<String, Object> parented = new LinkedHashMap<>(worker);
+    String missingParent = "test-only-missing-parent";
+    do {
+      parented.put("parent", missingParent);
+      missingParent += "_x";
+    } while (actualIds.contains(Json.render(parented)));
+    recordCase(owned, "parent-mismatch", baseJar,
+        mutateRow(originalRecord, r -> r.put("worker", parented)));
+    Map<String, Object> badParent = new LinkedHashMap<>(worker);
+    badParent.put("parent", 7);
+    recordCase(owned, "parent-not-string", baseJar,
+        mutateRow(originalRecord, r -> r.put("worker", badParent)));
+    // A parented worker that matches its link binding exactly (parent on
+    // both sides) validates through the full archive check.
+    Map<String, Object> parentLink = parse(json(link.value()));
+    int parentedMatching = 0;
+    for (Object item : array(parentLink.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
+        id.put("parent", "test-only-archive-parent");
+        binding.put("id", id);
+        parentedMatching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", parentedMatching == 1);
+    Path parentJar = jar(owned, "parent-link", baseJar,
+        Map.of(link.entry(), json(parentLink)), Set.of());
+    Map<String, Object> parentedWorker = new LinkedHashMap<>(worker);
+    parentedWorker.put("parent", "test-only-archive-parent");
+    Path parentRecord = record(owned, "parent-row",
+        mutateRow(originalRecord, r -> r.put("worker", parentedWorker)));
+    run(owned, "parent-row-success", 0, parentRecord.toString(), parentJar.toString());
     recordCase(owned, "stale-owner", baseJar, mutateRow(originalRecord, r -> r.put("owner", owner + "/MissingOwner")));
     String staleMethod = "b2147483647".equals(row.get("method")) ? "b2147483646" : "b2147483647";
     recordCase(owned, "stale-method", baseJar, mutateRow(originalRecord, r -> r.put("method", staleMethod)));

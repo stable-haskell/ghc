@@ -374,8 +374,15 @@ public final class Main {
    * root yields no file. Never affects the program or emitted entries.
    * A record failure still fails the compiler even when the ordinary
    * JAR was already written; callers must not publish then.
+   *
+   * <p>Schema 2 (frozen identity seam): worker rows preserve the binder's
+   * optional parent exactly ({@code "parent"} only when the admitted
+   * identity carries one; absent otherwise, never coerced). Schema 1
+   * (value-only, no parent) stays frozen: decoders keep accepting v1
+   * records byte-identically. This is separate from the native-plan
+   * v1/v1.1/v1.2 gates.
    */
-  static final int TARGET_RECORD_VERSION = 1;
+  static final int TARGET_RECORD_VERSION = 2;
   static final long TARGET_RECORD_MAX_BYTES = 1048576;
   static final int TARGET_RECORD_MAX_ROWS = 1024;
 
@@ -643,7 +650,8 @@ public final class Main {
       // Structured twin of the stderr record above, for --record-targets:
       // owner and class are preserved as independent exact keys; the
       // worker object carries exactly the fields the plan-side
-      // identity check accepts (ord only when the binder has one).
+      // identity check accepts (ord and parent only when the binder
+      // carries them; parent is preserved exactly, never coerced).
       List<Map<String, Object>> rows = new ArrayList<>();
       for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
         Verdict v = verdicts.get(key);
@@ -659,6 +667,9 @@ public final class Main {
         worker.put("unit", id.unit());
         if (id.ord() >= 0) {
           worker.put("ord", id.ord());
+        }
+        if (id.parent() != null) {
+          worker.put("parent", id.parent());
         }
         Map<String, Object> row = new TreeMap<>();
         row.put("worker", worker);
