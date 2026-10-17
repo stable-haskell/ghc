@@ -62,6 +62,40 @@ acceptScalar =
     ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"lifted\"]")
       ++ "," ++ stringItem ++ "]")
 
+-- | A @con@ rhs bind entry (keys in canonical sorted order).
+conBind :: String -> String
+conBind name =
+  "{\"binder\":{\"exported\":true,"
+    ++ "\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\""
+    ++ name ++ "\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},"
+    ++ "\"rhs\":{\"args\":[],\"ccs\":\"current\","
+    ++ "\"con\":{\"entity\":\"constructor\",\"module\":\"M\",\"name\":\"C\","
+    ++ "\"ns\":\"d\",\"unit\":\"main\"},\"kind\":\"con\"}}"
+
+-- | Rewrite the single @scalarBind@ closure rhs inside a document.
+withRhs :: String -> String -> String
+withRhs rhs doc =
+  replaceOnce "\"kind\":\"closure\",\"update\":\"reentrant\"}" rhs doc
+
+-- | Closure bind entry with explicit update, ccs, args and optional
+-- segments, emitted in canonical sorted key order: @deadEnd@ is @""@
+-- or @,"dead_end":true@ (sorted between @ccs@ and @free@), @typeReps@
+-- is @""@ or a @,"type_reps":[...]@ suffix (sorted after @kind@).
+closureBind :: String -> String -> String -> String -> String -> String -> String
+closureBind name update ccs args deadEnd typeReps =
+  "{\"binder\":{\"exported\":true,"
+    ++ "\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\""
+    ++ name ++ "\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},"
+    ++ "\"rhs\":{\"args\":" ++ args ++ ",\"body\":{\"e\":\"lit\",\"lit\":{"
+    ++ "\"l\":\"number\",\"type\":\"int\",\"value\":\"1\"}},\"ccs\":\""
+    ++ ccs ++ "\"" ++ deadEnd ++ ",\"free\":[],\"kind\":\"closure\""
+    ++ typeReps ++ ",\"update\":\"" ++ update ++ "\"}}"
+
+-- | A valid closure @args@ element (local binder identity).
+closureArg :: String
+closureArg =
+  "{\"id\":{\"entity\":\"binding\",\"name\":\"x\",\"ns\":\"v\",\"ord\":0},\"reps\":[\"lifted\"]}"
+
 -- | (vector name, expected class, document). Expected class is one of
 -- @"pass"@, @"fail"@, @"uncovered"@.
 vectors :: [(String, String, String)]
@@ -85,7 +119,58 @@ vectors =
   , ("dup-requires", "fail", replaceOnce "\"requires\":[]" "\"requires\":[\"vec\",\"vec\"]" acceptScalar)
   , ("bad-external", "fail", replaceOnce "\"externals\":[]" ("\"externals\":[" ++ extMissingArity ++ "]") acceptScalar)
   , ("bad-constructor", "fail", replaceOnce "\"constructors\":[]" ("\"constructors\":[" ++ conBoth ++ "]") acceptScalar)
+  , ("accept-closure-full", "pass", acceptClosureFull)
+  , ("accept-closure-edge", "pass", acceptClosureEdge)
+  , ("bad-closure-update", "fail", withRhs "\"kind\":\"closure\",\"update\":\"nope\"}" acceptScalar)
+  , ("bad-closure-ccs", "fail", replaceOnce "\"ccs\":\"dont-care\"" "\"ccs\":\"bogus\"" acceptScalar)
+  , ("bad-closure-missing", "fail", replaceOnce ",\"free\":[]" "" acceptScalar)
+  , ("bad-closure-extra", "fail", withRhs "\"kind\":\"closure\",\"update\":\"reentrant\",\"zzz\":1}" acceptScalar)
+  , ("bad-closure-dead-end", "fail", replaceOnce "\"free\":[]" "\"dead_end\":false,\"free\":[]" acceptScalar)
+  , ("bad-closure-type-reps", "fail", withRhs "\"kind\":\"closure\",\"type_reps\":[\"int128\"],\"update\":\"reentrant\"}" acceptScalar)
+  , ("bad-closure-free-type", "fail", replaceOnce "\"free\":[]" "\"free\":{}" acceptScalar)
+  , ("accept-con", "pass", acceptCon)
+  , ("accept-con-ticks", "pass", acceptConTicks)
+  , ("bad-con-missing", "fail", replaceOnce ",\"con\":{\"entity\":\"constructor\",\"module\":\"M\",\"name\":\"C\",\"ns\":\"d\",\"unit\":\"main\"}" "" acceptCon)
+  , ("bad-con-extra", "fail", replaceOnce "\"kind\":\"con\"}" "\"kind\":\"con\",\"zzz\":1}" acceptCon)
+  , ("bad-con-ccs", "fail", replaceOnce "\"ccs\":\"current\"" "\"ccs\":\"bogus\"" acceptCon)
+  , ("bad-con-ticks-empty", "fail", replaceOnce "\"kind\":\"con\"}" "\"kind\":\"con\",\"ticks\":[]}" acceptCon)
+  , ("bad-con-ticks-member", "fail", replaceOnce "\"kind\":\"con\"}" "\"kind\":\"con\",\"ticks\":[\"prof\",\"nope\"]}" acceptCon)
   ]
+
+-- | R-CLOSURE pass shape: non-default @update@\/@ccs@, the optional
+-- @type_reps@ key, and the optional @dead_end@ key (which the oracle
+-- admits only on a reentrant closure with arguments).
+acceptClosureFull :: String
+acceptClosureFull =
+  envelope ("[" ++ bindItem "false" (closureBind "fUp" "updatable" "caf" "[]" "" ",\"type_reps\":[\"lifted\"]")
+    ++ "," ++ bindItem "false" (closureBind "fDe" "reentrant" "caf" ("[" ++ closureArg ++ "]") ",\"dead_end\":true" "")
+    ++ "]")
+
+-- | R-CLOSURE boundary shape: the remaining @update@ enum members
+-- (@jumped-to@, @single-entry@) and the remaining @ccs@ member
+-- (@singleton@, which the oracle gates on the @profiling@ feature)
+-- across two binds in one recursive item (a non-recursive group
+-- holds exactly one bind).
+acceptClosureEdge :: String
+acceptClosureEdge =
+  envelopeRequires ("[" ++ bindItem "true" (closureBind "e1" "jumped-to" "singleton" "[]" "" ""
+    ++ "," ++ closureBind "e2" "single-entry" "dont-care" "[]" "" "") ++ "]") "[\"profiling\"]"
+
+-- | R-CONRHS pass shape: a @con@ rhs bind whose constructor is
+-- declared (tycon @T@\/constructor @C@ from the shared pass shape).
+acceptCon :: String
+acceptCon =
+  replaceOnce (stringItem ++ "]") (stringItem ++ "," ++ bindItem "false" (conBind "k1") ++ "]") acceptEtc
+
+-- | R-CONRHS @ticks@ shape: all four tick kinds on one bind plus the
+-- @minItems: 1@ single-element boundary on a second bind (the oracle
+-- gates @ticks@ on the @ticks@ feature).
+acceptConTicks :: String
+acceptConTicks =
+  replaceOnce "\"kind\":\"con\"}" "\"kind\":\"con\",\"ticks\":[\"prof\"]}"
+    (replaceOnce "\"kind\":\"con\"}" "\"kind\":\"con\",\"ticks\":[\"prof\",\"hpc\",\"breakpoint\",\"source\"]}"
+      (replaceOnce "\"requires\":[]" "\"requires\":[\"ticks\"]"
+        (replaceOnce (stringItem ++ "]") (stringItem ++ "," ++ bindItem "true" (conBind "k1" ++ "," ++ conBind "k2") ++ "]") acceptEtc)))
 
 -- | R-TYC/R-CON pass shape: a tycon with one constructor ref plus the
 -- matching constructor entry (keys in canonical sorted order).

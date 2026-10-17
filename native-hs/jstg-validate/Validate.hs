@@ -48,6 +48,19 @@
 --   constructor @id@, @rep_arity@ (@$defs\/nat@), @tag@, tycon
 --   identity, and exactly one of @field_reps@ (@$defs\/reps@) or
 --   @unboxed@ (@tuple@\/@sum@).
+-- * R-CLOSURE (schema @$defs\/closure@: closed envelope with required
+--   @args@\/@body@\/@ccs@\/@free@\/@kind@\/@update@, the @update@ enum,
+--   the @ccs@ enum, optional @type_reps@ via R-REPS and optional
+--   @dead_end@ const true; nested @args@ elements, @free@ identities
+--   and the @body@ expression belong to later rules, so only their
+--   container shapes are admitted here, mirroring the oracle's
+--   shallow closure leg).
+-- * R-CONRHS (schema @$defs\/conRhs@: closed envelope with required
+--   @args@\/@ccs@\/@con@\/@kind@, the @ccs@ enum, and optional @ticks@
+--   (@minItems: 1@, tick-kind enum); the nested @con@ identity and
+--   @args@ elements belong to later rules, so only their container
+--   shapes are admitted here, mirroring the oracle's shallow conRhs
+--   leg).
 --
 -- Duplicate top-level binding names are explicitly NOT a rule: the
 -- schema's @uniqueItems@ covers only @opt_flags@ and @requires@, so a
@@ -531,9 +544,77 @@ binderIdName ident =
 checkRhsKind :: [(String, JVal)] -> Either Issue ()
 checkRhsKind rhs =
   case lookup "kind" rhs of
-    Just (JStr k) | k == "closure" || k == "con" -> Right ()
+    Just (JStr "closure") -> checkClosure rhs
+    Just (JStr "con") -> checkConRhs rhs
     Just (JStr k) -> Left (Out ("outside rule set: rhs kind: " ++ k))
     _ -> Left (Bad "R-BIND: rhs has no string kind")
+
+-- | Lift a rule refusal into the item-shape domain.
+bad :: Either String a -> Either Issue a
+bad = either (Left . Bad) Right
+
+-- | Membership in a closed string vocabulary.
+checkEnum :: String -> [String] -> JVal -> Either String ()
+checkEnum _ vocab (JStr s) | s `elem` vocab = Right ()
+checkEnum msg _ _ = Left msg
+
+-- | Schema @$defs\/closure@ @update@ enum.
+closureUpdates :: [String]
+closureUpdates = ["reentrant", "updatable", "single-entry", "jumped-to"]
+
+-- | Schema @$defs\/ccs@ enum (shared by closure and con rhs).
+ccsValues :: [String]
+ccsValues = ["current", "dont-care", "caf", "singleton"]
+
+-- | Schema @$defs\/tickKind@ enum.
+tickKinds :: [String]
+tickKinds = ["prof", "hpc", "breakpoint", "source"]
+
+-- | R-CLOSURE (schema @$defs\/closure@).
+checkClosure :: [(String, JVal)] -> Either Issue ()
+checkClosure rhs = bad $ do
+  closedKeys ["args", "body", "ccs", "free", "kind", "update"] ["type_reps", "dead_end"] rhs
+  getKey "update" rhs >>= checkEnum "unknown closure update" closureUpdates
+  getKey "ccs" rhs >>= checkEnum "unknown closure ccs" ccsValues
+  args <- getKey "args" rhs
+  case args of
+    JArr _ -> Right ()
+    _ -> Left "closure args is not an array"
+  free <- getKey "free" rhs
+  case free of
+    JArr _ -> Right ()
+    _ -> Left "closure free is not an array"
+  body <- getKey "body" rhs
+  case body of
+    JObj _ -> Right ()
+    _ -> Left "closure body is not an object"
+  case lookup "type_reps" rhs of
+    Just v -> checkRepsArray v
+    Nothing -> Right ()
+  case lookup "dead_end" rhs of
+    Just (JBool True) -> Right ()
+    Just _ -> Left "dead_end is not const true"
+    Nothing -> Right ()
+
+-- | R-CONRHS (schema @$defs\/conRhs@).
+checkConRhs :: [(String, JVal)] -> Either Issue ()
+checkConRhs rhs = bad $ do
+  closedKeys ["args", "ccs", "con", "kind"] ["ticks"] rhs
+  getKey "ccs" rhs >>= checkEnum "unknown con ccs" ccsValues
+  con <- getKey "con" rhs
+  case con of
+    JObj _ -> Right ()
+    _ -> Left "con is not an object"
+  args <- getKey "args" rhs
+  case args of
+    JArr _ -> Right ()
+    _ -> Left "con args is not an array"
+  case lookup "ticks" rhs of
+    Just (JArr ts)
+      | null ts -> Left "con ticks is empty (minItems 1)"
+      | otherwise -> mapM_ (checkEnum "unknown tick kind" tickKinds) ts
+    Just _ -> Left "con ticks is not an array"
+    Nothing -> Right ()
 
 -- | R-REPS vocabulary membership (schema @$defs\/rep@ pattern,
 -- including @vec:N:T@).
