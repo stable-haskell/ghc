@@ -363,8 +363,9 @@ exactly one case with direct-op scrutinee AND direct-op tail (a
 nested e equals case fails both arithmetic calls), negate
 demands one formal. The proposed plan reuses existing IR only
 (long bank reads, OLLoad, OLAdd/OLSub/OLMul, OLStore,
-writeback, RETURN 2): five long slots (2,4 formals; 6,8
-intermediates; 10 result, 10 units within limitMaxSlots 16),
+writeback, RETURN 2): five 2-long slots at 2/4/6/8/10 occupy
+10 non-reserved units, highest index 11, 12 total including
+reserved 0/1, within limitMaxSlots 16,
 about 30 instructions within limitMaxInstructions 64, one
 entry label within limitMaxLabels 16. No new RTS calls,
 carrier, opcodes, receipt, or ADR change. Int# only: ADR26
@@ -377,7 +378,9 @@ assertions, validatePlan). Gate: exactly two nested cases,
 each one DEFAULT alternative with no binders and alt_type
 prim int; outer scrutinee direct op, inner scrutinee direct
 op, tail direct op; all three ops +#/-#/*#; both case binders
-fresh ordinals distinct from the formals and each other;
+fresh full identities (complete 6-field ID comparison; ord is
+per-name, so a shared numeric ord across different names is
+legal) distinct from the formals and each other;
 outer binder scoped over inner region and tail, inner binder
 over tail only; fixed distinct slots with no reuse, so
 lifetimes are trivially safe; everything else refuses. SHAPE
