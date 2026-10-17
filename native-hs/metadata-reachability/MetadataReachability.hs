@@ -18,7 +18,7 @@ module MetadataReachability
   ) where
 
 import Control.Monad (foldM)
-import Data.List (foldl', sort)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import LinkMetadata (JVal (..), renderCanonical)
