@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -47,6 +47,12 @@
 --   direct-op documents), and 'routeWorker' lowers it to a plan
 --   holding ladd and no branch; the ten-lane refusal names the Word
 --   lane.
+-- * the Complement projector admits one strict direct @not#@ document
+--   while all ten other lanes refuse it (and it refuses the int and
+--   word case and direct-op documents), the route additionally refuses
+--   on nonzero bank, and 'routeWorker' lowers it to a plan holding
+--   exactly two subs and no branch; the eleven-lane refusal names the
+--   Complement lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -70,6 +76,7 @@ import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import WordComplement (projectWordComplementPlan)
 import WordProject (projectWordPlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
@@ -265,6 +272,44 @@ docWord =
           ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct not# worker identity (mirrors the WordComplementCheck rawComplement shape).
+wantCmpl :: WantedWorker
+wantCmpl = WantedWorker "main" "Main" "rawComplement" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodCmpl :: MethodSpec
+methodCmpl = MethodSpec "hs/main/Main" "b6" 0 1
+
+cmplLocal :: String -> JVal
+cmplLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+cmplGlobal :: JVal
+cmplGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawComplement"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+cmplVar :: JVal -> JVal
+cmplVar ident = JObj [("var", ident)]
+
+cmplArg :: JVal -> JVal
+cmplArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+-- | Minimal direct not# worker document: the binder/closure/op/operand
+-- shapes the Complement projector admits. Not a frontend export.
+docCmpl :: JVal
+docCmpl =
+  let only = cmplLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", cmplGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [cmplArg only]), ("body", JObj
+            [("args", JArr [cmplVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "not#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -356,6 +401,7 @@ main = do
   chainPlan <- routedPlan "Chain document routes" (routeWorker wantChain methodChain docHashA docHashB docChain)
   negPlan <- routedPlan "Negate document routes" (routeWorker wantNeg methodNeg docHashA docHashB docNeg)
   wordPlan <- routedPlan "Word document routes" (routeWorker wantWord methodWord docHashA docHashB docWord)
+  cmplPlan <- routedPlan "Complement document routes" (routeWorker wantCmpl methodCmpl docHashA docHashB docCmpl)
   fails <-
     fmap sum
       (sequence
@@ -606,6 +652,95 @@ main = do
             "ten-lane refusal names the Word lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Complement projector admits direct not# document"
+            (case projectWordComplementPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct not# document"
+            (case projectMvpWorker wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct not# document"
+            (case projectEqualWorker wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct not# document"
+            (case projectArithmeticPlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct not# document"
+            (case projectPredicatePlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct not# document"
+            (case projectChainPlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct not# document"
+            (case projectChainThreePlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct not# document"
+            (case projectOrderCasePlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct not# document"
+            (case projectNeqCasePlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct not# document"
+            (case projectNegatePlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct not# document"
+            (case projectWordPlan wantCmpl methodCmpl docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses actual ==# case document"
+            (case projectWordComplementPlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct -# document"
+            (case projectWordComplementPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct plusWord# document"
+            (case projectWordComplementPlan wantWord (toRef methodWord) docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct negate document"
+            (case projectWordComplementPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses complement document on nonzero bank"
+            (case routeWorker wantCmpl (methodCmpl { msBankX = 5 }) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Complement plan holds two subs and no branch"
+            (maybe False (\p -> length (filter isOLSub (pCode p)) == 2
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) cmplPlan)
+        , check
+            "eleven-lane refusal names the Complement lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Complement refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
