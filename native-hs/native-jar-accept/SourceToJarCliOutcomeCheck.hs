@@ -4,6 +4,15 @@
 -- actual GHC/frontend/CLI/JAR qualification remains UNRUN until a lease grant.
 -- Args (absolute): INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC SUPERVISOR
 -- SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR.
+-- Optional proof mode inserts CLOSED_EXEC_CLI_PROFILE before FRESH_OWNED_DIR.
+-- Its caller MUST independently inspect/bind a default-deny-exec compiler
+-- profile allowing ONLY the exact non-Python production executable closure.
+-- An opaque profile/file name is not proof. This mode requires different
+-- baseline/closed profile bytes, an active Python exec-denial control, all
+-- four ordinary outcomes, and two additional actual --prune echo outcomes.
+-- Python remains test-side under the baseline profile; only public CLI
+-- children inherit the closed profile. No alias/retirement claim follows
+-- without that independent policy/dependency audit and unchanged bindings.
 --
 -- The unchanged c79682eb manifest/checker bind EchoMain.hs, UncaughtMain.hs,
 -- Exit7Main.hs and RX3's program-prefix-only normalizer. Original BASENAMES
@@ -63,10 +72,11 @@ import System.Posix.Files
 data Tools = Tools
   { installHome :: FilePath, installedCli :: FilePath, nativeGhc :: FilePath
   , supervisor :: FilePath, sha256sum :: FilePath, python :: FilePath
-  , repository :: FilePath, relocatedJdk :: FilePath, compilerProfile :: FilePath }
+  , repository :: FilePath, relocatedJdk :: FilePath, compilerProfile :: FilePath
+  , closedCliProfile :: Maybe FilePath }
   deriving (Show)
 
-data ChildRole = CompilerChild | GuestRuntime FilePath FilePath FilePath
+data ChildRole = CompilerChild | InstalledCompiler | GuestRuntime FilePath FilePath FilePath
   deriving (Show)
 
 data Program = Program String FilePath String
@@ -98,9 +108,13 @@ main = do
     [home, cli, ghc, sup, sha, py, repo, jdk, profile, owned] -> do
       assert "absolute NUL-free paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
       assert "exact pinned native GHC" (ghc == pinnedGhc)
-      check (Tools home cli ghc sup sha py repo jdk profile) owned
+      check (Tools home cli ghc sup sha py repo jdk profile Nothing) owned
+    [home, cli, ghc, sup, sha, py, repo, jdk, profile, closed, owned] -> do
+      assert "absolute NUL-free paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
+      assert "exact pinned native GHC" (ghc == pinnedGhc)
+      check (Tools home cli ghc sup sha py repo jdk profile (Just closed)) owned
     _ -> ioError (userError
-      "UNRUN: expected INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR")
+      "UNRUN: expected INSTALL_HOME INSTALLED_NATIVE_CLI PINNED_GHC SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE [CLOSED_EXEC_CLI_PROFILE] FRESH_OWNED_DIR")
 
 check :: Tools -> FilePath -> IO ()
 check tools spelling = do
@@ -109,9 +123,9 @@ check tools spelling = do
       checker = repo </> checkerRelative
       brokenFixture = repo </> "native-hs/native-jar-accept/fixtures/Broken.hs"
       digest path = shaProvider (supervisor tools) (sha256sum tools) 10 5 path >>= require
-  forM_ [manifest, checker, brokenFixture, installedCli tools, nativeGhc tools,
+  forM_ ([manifest, checker, brokenFixture, installedCli tools, nativeGhc tools,
       supervisor tools, sha256sum tools, python tools, compilerProfile tools,
-      relocatedJdk tools </> "bin/java"] $ \path -> do
+      relocatedJdk tools </> "bin/java"] ++ maybe [] (:[]) (closedCliProfile tools)) $ \path -> do
     present <- doesFileExist path
     unless present (ioError (userError ("UNRUN: prerequisite unavailable: " ++ path)))
   actualCli <- canonicalizePath (installedCli tools)
@@ -133,11 +147,13 @@ check tools spelling = do
         nativeGhc tools, supervisor tools, sha256sum tools, python tools, java,
         repo </> "scripts/jvm_sandbox.py", brokenFixture, repo </> fst normalizer]
         ++ [repo </> path | Program _ path _ <- programs]
+        ++ maybe [] (\profile -> [profile, "/usr/bin/sandbox-exec"]) (closedCliProfile tools)
   before <- forM paths (\path -> (,) path <$> digest path)
   writeFile (owned </> "caller-bindings.before.txt") (show (tools, before) ++ "\n")
   forM_ programs $ \(Program _ path expected) ->
     assert ("original source hash: " ++ path) . (== expected) =<< digest (repo </> path)
   assert "protected RX3-only normalizer source" . (== snd normalizer) =<< digest (repo </> fst normalizer)
+  forM_ (closedCliProfile tools) (proofControls tools owned)
   statuses <- newIORef [(name, "UNRUN") | name <- caseNames]
   report owned statuses
   products <- forM programs (prepareNative tools owned)
@@ -160,7 +176,7 @@ check tools spelling = do
         args = [source] ++ if program == "uncaught" then ["-o", output] else []
     assert "fresh PUBLIC CLI final output absent" . not =<< doesFileExist output
     setStatus owned statuses affected "COMPILE_RUNNING; JVM_UNRUN"
-    result <- run tools dir "installed-compile" dir 300 (installedCli tools) args
+    result <- runChild InstalledCompiler tools dir "installed-compile" dir 300 (installedCli tools) args
     noteFailure owned statuses affected "COMPILE_FAILURE" 0 result
     (out, err) <- expectedBytes 0 result
     assert "exact public compile/link announcements and empty CLI stderr"
@@ -184,11 +200,12 @@ check tools spelling = do
       badOutput = badDir </> "Fresh failure.jar"
   createDirectory badDir
   copyFile brokenFixture badSource
-  failed <- run tools badDir "compile-refusal" badDir 300 (installedCli tools) [badSource, "-o", badOutput]
+  failed <- runChild InstalledCompiler tools badDir "compile-refusal" badDir 300 (installedCli tools) [badSource, "-o", badOutput]
   (_, diagnostic) <- expectedBytes 1 failed
   assert "invalid Haskell refused by real frontend" (C8.pack "source-to-jar refused: frontend failed: ProcExit 1" `BS.isInfixOf` diagnostic)
   names <- sort <$> listDirectory badDir
   assert "failed fresh creates no final JAR/staging/atomic partials" (names == ["Broken.hs", "compile-refusal"])
+  forM_ (closedCliProfile tools) $ \_ -> proofPrune tools owned java jdk locale products cases controls
   forM_ programs $ \(Program name relative _) -> do
     Product _ _ source _ <- selectProduct name products
     original <- BS.readFile (repo </> relative)
@@ -198,6 +215,58 @@ check tools spelling = do
   assert "all protected inputs/tools/profile bytes unchanged" (before == after)
   report owned statuses
   putStrLn "PASS 4/4 PUBLIC installed native CLI outcomes; 3 original-basename builds, independent native controls, copied plain JARs, failed-fresh no-final"
+  forM_ (closedCliProfile tools) $ \_ -> putStrLn
+    "PASS closed-profile evidence: 4/4 base + 2/2 prune outcomes, active Python denial; no-Python qualification also requires the caller's independent closed-policy/tool-closure audit"
+
+-- Explicit expected Darwin control: execvp failure with EX_OSERR (71) and
+-- EPERM diagnostic for this absolute Python, plus empty stdout and the frozen
+-- supervisor terminal. An apply failure/other nonzero is UNKNOWN, never proof.
+proofControls :: Tools -> FilePath -> FilePath -> IO ()
+proofControls tools owned closed = do
+  baseline <- BS.readFile (compilerProfile tools)
+  restricted <- BS.readFile closed
+  assert "closed and baseline profiles must differ" (baseline /= restricted)
+  let command = ["-I", "-B", "-c", "import sys; sys.stdout.write('ghc-jvm-python-body-ran\\n')"]
+      sentinel = C8.pack "ghc-jvm-python-body-ran\n"
+  allowed <- run tools owned "python-baseline-control" owned 120 (python tools) command
+  (out, err) <- expectedBytes 0 allowed
+  assert "baseline control actually executes this Python body" (out == sentinel && BS.null err)
+  denied@(status, _, _) <- runChild InstalledCompiler tools owned "python-denial-control" owned 120 (python tools) command
+  unless (status == ProcExit 71) (ioError (userError "UNRUN: closed-profile Python result is not Darwin exec-denial71; inspect raw control captures"))
+  (deniedOut, deniedErr) <- expectedBytes 71 denied
+  let diagnostic = C8.pack ("sandbox-exec: execvp() of '" ++ python tools ++ "' failed: Operation not permitted\n")
+  unless (BS.null deniedOut && deniedErr == diagnostic)
+    (ioError (userError "UNRUN: Python denial lacks exact execvp EPERM evidence; no no-Python claim"))
+  writeFile (owned </> "python-denial-control.txt")
+    "PASS baseline sentinel + exact closed-profile execvp EPERM71; production closure/policy audit remains a caller prerequisite\n"
+
+proofPrune :: Tools -> FilePath -> FilePath -> FilePath -> String -> [Product] -> [Case] -> [(String, Evidence)] -> IO ()
+proofPrune tools owned java jdk locale products cases controls = do
+  Product _ _ source _ <- selectProduct "echo" products
+  let dir = owned </> "closed prune with spaces"
+      output = dir </> "Echo pruned.jar"
+      selected = [item | item@(Case _ program _ _) <- cases, program == "echo"]
+      summary = dir </> "prune-case-status.txt"
+  createDirectory dir
+  assert "proof mode has exactly two protected echo cases" (length selected == 2)
+  writeFile summary "selected=2; pass=0; unrun=2\n"
+  passed <- newIORef (0 :: Int)
+  result <- runChild InstalledCompiler tools dir "installed-prune" dir 300 (installedCli tools) [source, "-o", output, "--prune"]
+  (out, err) <- expectedBytes 0 result
+  assert "real public prune compile/link announcements" (out == C8.pack ("Compiling " ++ takeFileName source ++ "\nLinking Echo pruned.jar\n") && BS.null err)
+  regularNonempty output
+  forM_ selected $ \item@(Case name _ _ expected) -> do
+    native <- maybe (ioError (userError "missing original native echo control")) return (lookup name controls)
+    jvm <- runtime tools dir ("pruned-" ++ name) java jdk locale output (Just output) item (\_ -> return ())
+    comparison <- compareCapture tools dir ("compare-pruned-" ++ name) item native jvm
+    _ <- expectedBytes 0 comparison
+    assert "protected prune echo exit remains zero" (expected == 0)
+    modifyIORef' passed (+1)
+    completed <- readIORef passed
+    appendFile summary ("PASS " ++ name ++ "; selected=2; pass=" ++ show completed
+      ++ "; unrun=" ++ show (2 - completed) ++ "\n")
+  entries <- listDirectory dir
+  assert "no pruned staging/atomic partials" (not (any (isPrefixOf ("Echo pruned.jar.")) entries))
 
 prepareNative :: Tools -> FilePath -> Program -> IO Product
 prepareNative tools owned (Program name relative _) = do
@@ -323,6 +392,7 @@ runChild role tools owned label cwd seconds tool args = do
       home = logDir </> "home"
       (environment, profile) = case role of
         CompilerChild -> (["-u", "GHC_JVM_HOME", "-u", "JAVA_HOME", "TMPDIR=" ++ tmp, "HOME=" ++ home], compilerProfile tools)
+        InstalledCompiler -> (["-u", "GHC_JVM_HOME", "-u", "JAVA_HOME", "TMPDIR=" ++ tmp, "HOME=" ++ home], maybe (compilerProfile tools) id (closedCliProfile tools))
         GuestRuntime guestProfile guestHome guestTmp ->
           (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "HOME=" ++ guestHome, "TMPDIR=" ++ guestTmp], guestProfile)
       argv = environment ++ ["/usr/bin/sandbox-exec", "-f", profile, tool] ++ args

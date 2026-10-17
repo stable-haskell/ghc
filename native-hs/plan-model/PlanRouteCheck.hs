@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/Negate).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/Negate).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-negate
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
