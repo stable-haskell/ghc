@@ -289,3 +289,22 @@ python3 scripts/goal0022_expected.py --check
 Rebuilds each positive corpus program with the oracle `ghc` binary and compares
 its output with `oracle/0022/expected/`. `--write` records every output, and
 refuses before writing anything if any of them already exists.
+
+## Native driver retirement gaps (provisional, bound results only)
+
+The canonical commands above stay Python until the gaps close.
+Goal29 (whole native backend) is distinct from driver retirement;
+the Java codegen/API writer stays intermediate. No alias changes
+until qualification; stale `prototype` headers update only after.
+
+| Obligation | Carries (exact inputs) | Still missing |
+| Fresh Hello via installed CLI | — | UNRUN (fixtures only) |
+| 4/4 basenames, 36 checks | CLI `170dac1e` + fixtures | — |
+| Default-out, -o, spaces | outcomes default + `-o` | post-fix spaced requal |
+| `--help`, `--version`, `-O` | `--version` at install | `--help`, CLI `-O` legs |
+| Local modules, no `--home` | explicit-home pre-fix | post-fix default requal |
+| Changed-source freshness | pre-fix helper change | post-fix rerun |
+| Missing dep, failed fresh | refusal + 38.9s no-final | post-fix missing-module |
+| Prune equivalence | `0aaaa` candidate | bound prune (in NoPy 4+2) |
+| Validation parity | `29f` 37+15 while closure same | — |
+| No-Python denial | — | 4+2 running, audit owed |
