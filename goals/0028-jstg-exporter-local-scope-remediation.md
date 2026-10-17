@@ -2236,12 +2236,12 @@ binary stand unchanged — no rerun for the env record.
 | Tick validator (done) | NEW `native-hs/jstg-validate/TickValidate{,Check}.hs` + `fixtures/tick/**` (19 files) | retained author DELIVERED (owner terminal), INTAKEN: pinned 9.14 `-Wall` clean, 19/19 vectors PASS rc0; schema parity self-checked (tickKind exact, positives match tickExpr envelope, embedded prof vector verbatim in pinned `VcRefusePrimTick`); parent-owned Composer wiring DONE (`validateExprFull` routes tick via `TickValidate.validateTick`; `pos-tick-body` PASS, `neg-tick-body-bad-kind` FAIL; 18/18 green pinned 9.14) |
 | Plan Java (done) | NEW `plan/**` src+test | 75/75 checks green, committed; glue untouched |
 | Plan accept (done) | NEW MVP fixture + test | 12 static green (3 leased skips), committed; +1 lane untouched |
-| Session capacity | 4/6 occupied (parent integration + 3 Root authors) | Root API 4 slots incl Root+3 children FULL; 2 unfillable by Muse workflow-tool absence, not resource exhaustion; no phantom queued agents; heavy ROOT-ACTIVE (3-JAR strict replay, first 3/6 launches PASS native-exact/empty-stderr/rc0) |
+| Session capacity | 4/6 occupied (parent integration + 3 Root authors) | Root API 4 slots incl Root+3 children FULL; 2 unfillable by Muse workflow-tool absence, not resource exhaustion; no phantom queued agents; heavy FREE (all 6 plan-JAR launches PASS 2026-10-17; Root short serial Free/Binder checks next — parent SOURCE-only until release) |
 | Free validator (active) | NEW `FreeValidate{,Check}.hs` + `fixtures/free/**`, WT @ `2b3290c8` | retained Resources author; V4.2 captured-free exactness, frozen seams/oracle; no shared edits/heavy/descendants |
 | External validator (active) | NEW `ExternalValidate{,Check}.hs` + `fixtures/externals/**`, WT @ `2b3290c8` | retained upstream (Binder) author; V4.3 table-use exactness; Binder source `a1c5ad85` COMPLETE 50 corpus, qual waiting heavy; no shared edits/heavy/descendants |
 | Feature validator (active) | NEW `FeatureValidate{,Check}.hs` + `fixtures/features/**`, WT @ `2b3290c8` | finished Capture reviewer (diagnosis completed); exact feature flags; removes native-validator Python dependency with oracle unchanged; no shared edits/heavy/descendants |
 | Installed-resources (done) | NEW `InstalledResources{,Check}.hs` only (585 lines) | retained author DELIVERED `6a4cc21c`, INTAKEN byte-equal; Root-qualified 40/40 carried without rerun (strict sandbox; structural-only vs 207 docs/648 install files); base-only + directory/filepath imports, no new layout/deps/crypto; not a native-installed-driver claim |
-| Plan JAR batch (done, parent) | `out/plan-bound-20261017/` (gitignored retention: 3 JARs + outcome + SHA256SUMS) | source→plan→JAR for original + literal4 + branch_gt via wrapper `--plan-lowering` seam, fresh prefix (compiler `d68615f4`, rts/validator/frontend qualified hashes); method `b0` matched first try on all 3 (each compile re-verified); JARs `68a24d12`/`eeca4ac6`/`e791a227`, exact 6-key receipts, hash bindings verified, `b0` bytecode is the replayed plan (bank loads/lcmp/iflt/ldc/ireturn), wrapper-called from program. Runtime UNRUN-local (EPERM known); Root strict replay ACTIVE (exec20360, first 3/6 launches PASS) vs `0194bdef` expected outputs (-1/26/2/-9223372036854775803; 2/26/2/5; 26/27/9223372036854775803/-10) |
+| Plan JAR batch (done, parent) | `out/plan-bound-20261017/` (gitignored retention: 3 JARs + outcome + SHA256SUMS) | source→plan→JAR for original + literal4 + branch_gt via wrapper `--plan-lowering` seam, fresh prefix (compiler `d68615f4`, rts/validator/frontend qualified hashes); method `b0` matched first try on all 3 (each compile re-verified); JARs `68a24d12`/`eeca4ac6`/`e791a227`, exact 6-key receipts, hash bindings verified, `b0` bytecode is the replayed plan (bank loads/lcmp/iflt/ldc/ireturn), wrapper-called from program. Runtime QUALIFIED by Root strict replay: all 6 launches PASS (2 per JAR), native-exact vs `0194bdef` expected outputs (-1/26/2/-9223372036854775803; 2/26/2/5; 26/27/9223372036854775803/-10), empty stderr, exit 0; source/plan/class 6-key receipts, runMainIO entry; strict sandbox (copied JAR only, read-only relocated pinned JDK 25.0.3), 131.975s, sealed `out/native-plan-bound-20261017/runtime-jars/` + outcome. Real changed-source behavior (mutants differ). No whole-compiler/full-compat claim |
 | Root capture reviewer (done) | `Capture.hs`/`CaptureCheck.hs` ONLY, WT `jvm-ghc-wt-0029-capture-final-correction` | MED fix `bb970b92` delivered + intaken + qualified by single header-exact threaded rerun (89/89 normal+64M); review completed; author kept through fixes, no duplicate writers |
 | Binder validator (active) | NEW `BinderValidate{,Check}.hs` + `fixtures/binders/**` | retained Scope author in new isolated WT; V3.2/3.3/3.4 identity/module/ordinal semantics, frozen `JVal->Verdict`, schema+header prerequisite, protected oracle, real `ae554`; parent Composer/Validate wiring; no heavy until after JAR/runtime priority |
 | Free validator (active) | NEW `FreeValidate{,Check}.hs` + `fixtures/free/**` | retained Resources author in new isolated WT (second lane refill); V4.2 captured-free exactness, same frozen seams/oracle/inputs; parent wiring; no heavy until after JAR/runtime priority |
@@ -2256,10 +2256,14 @@ memmove replay, Root 208 metadata stays INCOMPLETE (no retry
 admitted) except 3-sample parent PASS. Research closed: Root
 v1 replay verdict PASS (archived qualified outcome);
 bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
-(`7e9c51ad`). Next runnable results: Root strict replay of the 3
-retained plan JARs vs `0194bdef`; Binder/Free deliveries intake
-with pinned qualification; parent Composer wiring for Scope.
-Heavy FREE (3-JAR runtime next; no duplicate run).
+(`7e9c51ad`). Functional result: source→plan→JAR→runtime
+for original + literal4 + branch_gt is now QUALIFIED end to end
+(native `0194bdef` + plan JARs + strict 6/6 replay). Next concrete
+milestone — native-driver composition (owner: parent integrator;
+dependency: Free/Binder/Feature deliveries + pinned quals, then
+parent-owned Composer wiring and driver integration; Root short
+serial Free/Binder checks run first, parent SOURCE-only until
+lease release). Heavy FREE.
 
 MVP glue grounding (for plan intake review): entry labels come
 from first-pass `newBlock(blocks.size)` over the admitted top
