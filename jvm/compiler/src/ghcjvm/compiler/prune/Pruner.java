@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -157,8 +158,18 @@ public final class Pruner {
    */
   public static Map<String, Object> pruneProgramJar(
       Path source, Path destination, String validatedSha256) throws IOException {
-    Path srcAbs = source.toAbsolutePath().normalize();
-    Path dstAbs = destination.toAbsolutePath().normalize();
+    // Alias-safe identity: resolve source-file and parent-dir symlinks before
+    // the same-file guard (mirrors the oracle's Path.resolve()) and use the
+    // resolved identity for the whole operation, so a source-alias or
+    // parent-alias destination that would overwrite the attested original is
+    // refused with the original left byte-unchanged.
+    Path srcAbs;
+    try {
+      srcAbs = resolveIdentity(source);
+    } catch (IOException e) {
+      throw new PruneError("cannot read program JAR: " + e.getMessage(), e);
+    }
+    Path dstAbs = resolveIdentity(destination);
     if (srcAbs.equals(dstAbs)) {
       throw new PruneError("source and destination must be different paths");
     }
@@ -167,7 +178,7 @@ public final class Pruner {
     }
     byte[] snapshot;
     try {
-      snapshot = Files.readAllBytes(source);
+      snapshot = Files.readAllBytes(srcAbs);
     } catch (IOException e) {
       throw new PruneError("cannot read program JAR: " + e.getMessage(), e);
     }
@@ -268,6 +279,32 @@ public final class Pruner {
   }
 
   /**
+   * Resolve a path's canonical identity, following file and parent-directory
+   * symlinks like the oracle's {@code Path.resolve()}. Existing paths resolve
+   * fully; for not-yet-existing outputs the nearest existing ancestor is
+   * resolved and the remainder is appended, so parent-dir aliases are still
+   * detected before the same-file guard.
+   */
+  private static Path resolveIdentity(Path path) throws IOException {
+    try {
+      return path.toRealPath();
+    } catch (IOException e) {
+      if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw e;
+      }
+      Path abs = path.toAbsolutePath().normalize();
+      Path existing = abs.getParent();
+      while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+        existing = existing.getParent();
+      }
+      if (existing == null) {
+        return abs;
+      }
+      return existing.toRealPath().resolve(existing.relativize(abs)).normalize();
+    }
+  }
+
+  /**
    * Read the immutable snapshot through a private temp file (best-effort 0600
    * where POSIX applies, always deleted afterwards), mirroring the
    * {@code ghcjvm.rts.PrePruneValidate} snapshot discipline: validation and
@@ -316,13 +353,31 @@ public final class Pruner {
         ZipEntry info = entries.nextElement();
         order.add(new Entry(info.getName(), info.getMethod(), info.getTime(),
             info.getComment(), info.isDirectory()));
+        // Per-entry integrity, mirroring the oracle's archive.testzip(): the
+        // JDK's ZipFile does not itself verify stored CRCs, so check the CRC32
+        // AND the uncompressed size of EVERY original entry — directories
+        // included, STORED and DEFLATED alike — before any transform. A
+        // bad-CRC unused payload refuses here, before any output is written.
+        byte[] payload;
         if (info.isDirectory()) {
-          continue;
+          payload = new byte[0];
+        } else {
+          try (InputStream in = archive.getInputStream(info)) {
+            payload = readFully(in);
+          } catch (ZipException e) {
+            throw new PruneError("corrupt ZIP payload: " + info.getName(), e);
+          }
         }
-        try (InputStream in = archive.getInputStream(info)) {
-          contents.put(info.getName(), readFully(in));
-        } catch (ZipException e) {
-          throw new PruneError("corrupt ZIP payload: " + info.getName(), e);
+        CRC32 crc = new CRC32();
+        crc.update(payload);
+        if (info.getCrc() != -1 && crc.getValue() != info.getCrc()) {
+          throw new PruneError("corrupt ZIP payload: " + info.getName());
+        }
+        if (info.getSize() != -1 && payload.length != info.getSize()) {
+          throw new PruneError("corrupt ZIP payload: " + info.getName());
+        }
+        if (!info.isDirectory()) {
+          contents.put(info.getName(), payload);
         }
       }
       archiveComment = archive.getComment();
