@@ -129,6 +129,11 @@ families =
   , Family "int-shift-rl" "native-hs/plan-int-shift-literal/fixtures/shift/Main.hs" "rawShiftRL3" 36
   , Family "word-shift-l" "native-hs/plan-word-shift-literal/fixtures/shift/Main.hs" "rawWordShiftL3" 24
   , Family "word-shift-rl" "native-hs/plan-word-shift-literal/fixtures/shift/Main.hs" "rawWordShiftRL3" 24
+  , Family "int-arith-lit" "native-hs/plan-int-arithmetic-literal/fixtures/arithmeticliteral/Main.hs" "rawLitAddI" 36
+  , Family "int-complement" "native-hs/plan-int-complement/fixtures/complement/Main.hs" "rawComplementI" 12
+  , Family "int-pred-lit" "native-hs/plan-int-predicate-literal/fixtures/predicate/Main.hs" "rawLtLitI" 72
+  , Family "word-pred-lit" "native-hs/plan-word-predicate-literal/fixtures/predicateliteral/Main.hs" "rawEqLitW" 84
+  , Family "int-to-int64" "native-hs/plan-int-to-int64/fixtures/cast/Main.hs" "rawIntToInt64" 12
   ]
 
 pinnedGhc :: FilePath
@@ -642,7 +647,8 @@ requireCastShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
 requireCastShape family want binderId doc =
   case lookup family
       [("word2int", ("word2Int#", "word", "int")),
-       ("int2word", ("int2Word#", "int", "word"))] of
+       ("int2word", ("int2Word#", "int", "word")),
+       ("int-to-int64", ("intToInt64#", "int", "int64"))] of
     Nothing -> Right ()
     Just (expectedOp, inputRep, outputRep) -> do
       entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
