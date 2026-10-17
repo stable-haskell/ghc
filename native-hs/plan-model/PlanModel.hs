@@ -333,9 +333,9 @@ encodePlan p =
        , ("profile", PStr planProfile)
        , ("regions", PArr [])
        , ("reserved", PArr (map encodeReserved (pReserved p)))
+       , ("slots", PArr (map encodeSlot (pSlots p)))
        , ("source_meta", PObj [])
        , ("source_sha256", PStr (pSrcHash p))
-       , ("slots", PArr (map encodeSlot (pSlots p)))
        , ("worker", encodeWorker (pWorker p))
        ])
 

@@ -137,9 +137,12 @@ parseCanonicalInt64 text =
   in if null digs || any (not . isDigit) digs
        then Left ("rhs.body.args[1].lit.value is not canonical int64 text: "
                   ++ text)
-       else if length digs > 1 && head digs == '0'
-         then Left ("rhs.body.args[1].lit.value has leading zeros: " ++ text)
-         else
+       else case digs of
+         -- Total guarded-head: two-or-more chars starting in '0'.
+         -- Same accept set as the length/head form, no partial use.
+         '0' : _ : _ ->
+           Left ("rhs.body.args[1].lit.value has leading zeros: " ++ text)
+         _ ->
           let mag = foldl (\a c -> a * 10 + toInteger (fromEnum c - fromEnum '0')) 0 digs
               val = if neg then negate mag else mag
           in if neg && mag == 0
