@@ -1,0 +1,28 @@
+{
+  "real-pos.F1Ffi-O1.json": {
+    "requires": [
+      "ffi"
+    ],
+    "sha256": "d191a54ddd783be688f0ee26a42cdd1737faa298c7b84b955638e27b5c61f206",
+    "source": "jstg2/fixtures/pos.F1Ffi-O1.json"
+  },
+  "real-pos.F2Lits-O1.json": {
+    "requires": [],
+    "sha256": "805290523d5821357302b6c6ffa133bde7b6f8e7dc1b08a1e1b475b6bf4a0e71",
+    "source": "jstg2/fixtures/pos.F2Lits-O1.json"
+  },
+  "real-pos.F3PrimCall-O1.json": {
+    "requires": [
+      "prim-call"
+    ],
+    "sha256": "e6c577efa4f354db0fe06335f7f56463b81a47789fd5cae0f0444a22c6e471f5",
+    "source": "jstg2/fixtures/pos.F3PrimCall-O1.json"
+  },
+  "real-pos.F4Vec-O1.json": {
+    "requires": [
+      "vec"
+    ],
+    "sha256": "e38138b756ee045f4634e49cc1cd10001cca9e3f497a2090d3f11b9a3f7c676e",
+    "source": "jstg2/fixtures/pos.F4Vec-O1.json"
+  }
+}
