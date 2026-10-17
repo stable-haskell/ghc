@@ -527,7 +527,15 @@ hash/method against expected plus the matched row; no
 strings for control). @TargetRecord@/@ExpectedBindings@ are
 owned by the NativePlanAuto author, @LaneVerdict@ plus
 @classifyWorker@ by parent plan-route (implemented now, ahead
-of the author). Suggested authors: one pure NativePlanAuto
+of the author). Class-key accessor (frozen): @targetClasses
+:: TargetRecord -> [(Ident, String)]@ returns the exact
+recorded (full-Ident, class-entry-key) pairs with no
+owner-to-class inference; the parent validates every such
+key against the successful ordinary-output archive through
+the existing supervised-child inspection tooling (no new
+parsing pipeline, no Haskell zip library). Class/archive
+binding is a caller obligation verified at assembly, never
+claimed from @targetRows@ alone. Suggested authors: one pure NativePlanAuto
 author plus one actual public-CLI auto-native acceptance
 author. Status PROPOSED, not dispatched; no qualification
 claim.
