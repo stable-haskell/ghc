@@ -499,8 +499,12 @@ drainer box fd cap drain deadline =
 -- ends: exactly-once close belongs to the drainers.
 startDrainers :: Fd -> Fd -> CaptureCaps -> Double -> IO (Drainer, Drainer)
 startDrainers outR errR caps deadline = do
-  setFdOption outR NonBlockingRead True
-  setFdOption errR NonBlockingRead True
+  -- Nonblocking setup is still parent-owned: a partial failure here
+  -- (no drainer started yet) closes both read ends before
+  -- rethrowing, so no fd leaks from the bracket acquire path
+  -- (whose release never runs on acquire failure).
+  (setFdOption outR NonBlockingRead True >> setFdOption errR NonBlockingRead True)
+    `onException` (ignoreIO (closeFd outR) >> ignoreIO (closeFd errR))
   outBox <- newEmptyMVar
   outTid <-
     forkIO
