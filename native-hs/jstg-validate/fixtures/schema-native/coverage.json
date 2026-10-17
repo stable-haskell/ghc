@@ -1,0 +1,1935 @@
+{
+  "$defs/alt": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/alt/properties/binders": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/alt/properties/binders/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/alt/properties/con": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/alt/properties/rhs": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altCon": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/0": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/0/properties/c": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/1": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/1/properties/c": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/1/properties/con": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/2": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/2/properties/c": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altCon/oneOf/2/properties/lit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altType": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/0": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/0/properties/t": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/1": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/1/properties/arity": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/1/properties/t": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/2": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/2/properties/t": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/2/properties/tycon": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/3": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/3/properties/rep": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/altType/oneOf/3/properties/t": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/appExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/appExpr/properties/args": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/appExpr/properties/args/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/appExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/appExpr/properties/fun": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/arg": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/arg/oneOf/0": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/arg/oneOf/0/properties/var": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/arg/oneOf/1": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/arg/oneOf/1/properties/lit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/binds": {
+    "keywords": [
+      "items",
+      "minItems",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/binds/items": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/binds/items/properties/binder": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/binds/items/properties/rhs": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/kind": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/bindItem/properties/rec": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/binder": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/binder/properties/id": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/binder/properties/reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindingIdentity": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/bindingIdentity/oneOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindingIdentity/oneOf/1": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/bindingIdentity/oneOf/2": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/alt_type": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/alts": {
+    "keywords": [
+      "items",
+      "minItems",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/alts/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/binder": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/caseExpr/properties/scrut": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/ccs": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/closure": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/args": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/args/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/body": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/ccs": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/dead_end": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/free": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/free/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/kind": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/type_reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/closure/properties/update": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/arg_reps": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/arg_reps/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/args": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/args/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/con": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/args": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/args/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/ccs": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/con": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/kind": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/ticks": {
+    "keywords": [
+      "items",
+      "minItems",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/conRhs/properties/ticks/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry": {
+    "keywords": [
+      "additionalProperties",
+      "oneOf",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/oneOf/0": {
+    "keywords": [
+      "not",
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/oneOf/0/not": {
+    "keywords": [
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/oneOf/1": {
+    "keywords": [
+      "not",
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/oneOf/1/not": {
+    "keywords": [
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/field_reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/id": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/rep_arity": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/tag": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/tycon": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorEntry/properties/unboxed": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity/properties/entity": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity/properties/module": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity/properties/ns": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/constructorIdentity/properties/unit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/conv": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/expr": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/1": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/2": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/3": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/4": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/5": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/expr/oneOf/6": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/arity": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/dead_end": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/details": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/id": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/lf": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/externalEntry/properties/reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding": {
+    "keywords": [
+      "additionalProperties",
+      "allOf",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/allOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/entity": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/module": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/ns": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/parent": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/globalBinding/properties/unit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/hex": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding": {
+    "keywords": [
+      "additionalProperties",
+      "allOf",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/allOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/entity": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/module": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/ns": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/ord": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/parent": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/internalBinding/properties/unit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/item": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/item/oneOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/item/oneOf/1": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/binds": {
+    "keywords": [
+      "items",
+      "minItems",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/binds/items": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/binds/items/properties/binder": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/binds/items/properties/rhs": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/body": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/e": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/letExpr/properties/rec": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/0": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/0/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/0/properties/type": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/0/properties/value": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/1": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/1/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/1/properties/value": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/2": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/2/properties/bytes": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/2/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/3": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/3/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/4": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/4/properties/bits": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/4/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/5": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/5/properties/bits": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/5/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/6": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/6/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/6/properties/reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/7": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/7/properties/l": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/7/properties/name": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/lit/oneOf/7/properties/what": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/litExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/litExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/litExpr/properties/lit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding": {
+    "keywords": [
+      "additionalProperties",
+      "allOf",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/allOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/properties/entity": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/properties/ns": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/properties/ord": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/localBinding/properties/parent": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/name": {
+    "keywords": [
+      "minLength",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/nat": {
+    "keywords": [
+      "maximum",
+      "minimum",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/ns": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/op": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/0": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/0/properties/k": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/0/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/1": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/1/properties/k": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/1/properties/label": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/1/properties/unit": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/2": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/2/properties/conv": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/2/properties/k": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/2/properties/safety": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/2/properties/target": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/conv": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/is_function": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/k": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/label": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/safety": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/op/oneOf/3/properties/target": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/args": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/args/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/op": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/result_reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/opExpr/properties/result_tycon": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule": {
+    "keywords": [
+      "else",
+      "if",
+      "then"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule/else": {
+    "keywords": [
+      "not"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule/else/not": {
+    "keywords": [
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule/if": {
+    "keywords": [
+      "properties",
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule/if/properties/ns": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/parentRule/then": {
+    "keywords": [
+      "required"
+    ],
+    "witness": true
+  },
+  "$defs/rep": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/reps": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/reps/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/rhs": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/rhs/oneOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/rhs/oneOf/1": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/safety": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/stringItem": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/stringItem/properties/binder": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/stringItem/properties/bytes": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/stringItem/properties/kind": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/tag": {
+    "keywords": [
+      "maximum",
+      "minimum",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tickExpr": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tickExpr/properties/body": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tickExpr/properties/e": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/tickExpr/properties/tick": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tickKind": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder/properties/exported": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder/properties/id": {
+    "keywords": [
+      "oneOf"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder/properties/id/oneOf/0": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder/properties/id/oneOf/1": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/topBinder/properties/reps": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry/properties/constructors": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry/properties/constructors/items": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry/properties/constructors/items/properties/id": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry/properties/constructors/items/properties/tag": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconEntry/properties/id": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity/properties/entity": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity/properties/module": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity/properties/ns": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "$defs/tyconIdentity/properties/unit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "/": {
+    "keywords": [
+      "$defs",
+      "$id",
+      "$schema",
+      "additionalProperties",
+      "description",
+      "properties",
+      "required",
+      "title",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/bindings": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/bindings/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/constructors": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/constructors/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/externals": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/externals/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/format": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "properties/interface": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/interface/properties/hash": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/interface/properties/imports": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/interface/properties/imports/items": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/interface/properties/imports/items/properties/hash": {
+    "keywords": [
+      "pattern",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/interface/properties/imports/items/properties/module": {
+    "keywords": [
+      "minLength",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/module": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/module/properties/name": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/module/properties/unit": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/opt": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/opt_flags": {
+    "keywords": [
+      "items",
+      "type",
+      "uniqueItems"
+    ],
+    "witness": true
+  },
+  "properties/opt_flags/items": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/producer": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/producer/properties/frontend": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/producer/properties/ghc": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/profile": {
+    "keywords": [
+      "additionalProperties",
+      "properties",
+      "required",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/profile/properties/jstg_abi": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "properties/profile/properties/machine_model": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "properties/profile/properties/profile_id": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/profile/properties/source_profile": {
+    "keywords": [
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/profile/properties/word_bits": {
+    "keywords": [
+      "const"
+    ],
+    "witness": true
+  },
+  "properties/requires": {
+    "keywords": [
+      "items",
+      "type",
+      "uniqueItems"
+    ],
+    "witness": true
+  },
+  "properties/requires/items": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  },
+  "properties/tycons": {
+    "keywords": [
+      "items",
+      "type"
+    ],
+    "witness": true
+  },
+  "properties/tycons/items": {
+    "keywords": [
+      "$ref"
+    ],
+    "witness": true
+  },
+  "properties/version": {
+    "keywords": [
+      "enum"
+    ],
+    "witness": true
+  }
+}

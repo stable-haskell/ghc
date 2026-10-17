@@ -1,0 +1,1 @@
+[{"binder":{"exported":false,"id":{"entity":"binding","module":"x","name":"x","ns":"v","unit":"x"},"reps":[]},"rhs":{"args":[],"body":{"args":[],"e":"app","fun":{"entity":"binding","module":"x","name":"x","ns":"v","unit":"x"}},"ccs":"current","free":[],"kind":"closure","update":"reentrant"}}]

@@ -1,0 +1,1 @@
+{"alt_type":{"t":"poly"},"alts":[],"binder":{"id":{"entity":"binding","name":"x","ns":"v","ord":0},"reps":[]},"e":"case","scrut":{"args":[],"e":"app","fun":{"entity":"binding","module":"x","name":"x","ns":"v","unit":"x"}},"__unknown__":null}
