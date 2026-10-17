@@ -122,6 +122,40 @@ public final class IrBodyEmitter {
             cb -> emitBody(cb, func)));
   }
 
+  /**
+   * Builds one runnable class (owner {@code owner}): the worker method
+   * {@code op} plus {@code public static void main(String[])} printing
+   * {@code op(41L)} (the plusOne demonstration constant). This is the
+   * observable composition of a natively lowered worker through the
+   * retained API writer; production admission still uses the validated
+   * reference route.
+   */
+  public static byte[] emitProgram(IrV0.IrFunc func, ClassDesc owner) {
+    if (owner == null) {
+      throw new IrV0.Refused("emitter null class owner");
+    }
+    MethodTypeDesc mt =
+        MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_long);
+    return ClassFile.of().build(owner, clb -> {
+      clb.withMethodBody("op", mt,
+          ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+          cb -> emitBody(cb, func));
+      clb.withMethodBody("main",
+          MethodTypeDesc.of(ConstantDescs.CD_void,
+              ConstantDescs.CD_String.arrayType()),
+          ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+          cb -> {
+            cb.getstatic(ClassDesc.of("java.lang.System"), "out",
+                ClassDesc.of("java.io.PrintStream"));
+            cb.ldc(41L);
+            cb.invokestatic(owner, "op", mt);
+            cb.invokevirtual(ClassDesc.of("java.io.PrintStream"), "println",
+                MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_long));
+            cb.return_();
+          });
+    });
+  }
+
   /** Long local for node {@code i}: slot 0..1 holds the argument. */
   private static int slot(int node) {
     return 2 + 2 * node;
