@@ -61,5 +61,15 @@ main = do
     byteOnly row = case words row of [_name, "byte-only", _oracle, _hash] -> True; _ -> False
     checkRow base row = case words row of
       [name, "byte-only", _oracle, _hash] -> putStrLn ("SKIP " ++ name ++ ": byte decoder outside String API") >> pure True
-      [name, want, _oracle, _hash] -> readText (base ++ "/" ++ name) >>= check name want
+      [name, want, oracle, _hash] ->
+        -- Explicit depth256 coverage changes; protected historical TSV stays
+        -- byte-identical. Derive from its oracle only for these exact tuples.
+        let current = case (name, want, oracle) of
+              ("depth-129.json", "uncovered", "pass") -> Just oracle
+              ("depth-malformed-129.json", "uncovered", "fail") -> Just oracle
+              _ | name `elem` ["depth-129.json", "depth-malformed-129.json"] -> Nothing
+                | otherwise -> Just want
+        in case current of
+          Just expected -> readText (base ++ "/" ++ name) >>= check name expected
+          Nothing -> hPutStrLn stderr ("changed historical depth coverage tuple: " ++ row) >> pure False
       _ -> hPutStrLn stderr ("invalid oracle row: " ++ row) >> pure False
