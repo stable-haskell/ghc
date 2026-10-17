@@ -1,0 +1,1 @@
+{"alt_type":{"t":"poly"},"binder":{"id":{"entity":"binding","name":"x","ns":"v","ord":0},"reps":["lifted"]},"e":"case","scrut":{"e":"lit","lit":{"l":"null-addr"}}}
