@@ -1,0 +1,230 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Native admission and whole-method lowering of one strict Int# chain.
+--
+-- Caller prerequisites: the pinned JSTG document has passed canonical JSON,
+-- schema/header/semantic validation and input resource bounds. This is a
+-- worker gate, not another document validator. Hashes are caller-provider
+-- assertions over the actual document/source bytes, not semantic proofs.
+-- MethodSpec supplies the existing compiler-resolved owner/entry label; the
+-- unchanged Java bridge still checks that actual emission target exactly.
+--
+-- Select exactly one qualified top-level closed, reentrant two-Int# worker.
+-- Its body is ONE primitive-Int# DEFAULT case: an arithmetic scrutinee, one
+-- fresh local case binder, no alternative binders, and a direct arithmetic
+-- tail. Both operations are +#, -# or *#. The case binder is not in scope
+-- in the scrutinee. Haskell emits the strict intermediate store before the
+-- tail, all physical slots and Fiber.w transfers, and Abi.RETURN (=2).
+-- No calls, additional cases, lets, captures, reference-bank mutations or
+-- safepoints are introduced. PlanModel validates the complete bounded method.
+module IntChain (projectChainPlan) where
+
+import Control.Monad (unless)
+import Data.List (nub)
+import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
+import Jstg.Json (JVal (..))
+import qualified LowerAddLiteral as Literal (checkLitInt64)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanLower (emitAdmission)
+import PlanModel
+import T1Encoder (selectTopWorker)
+
+type Fields = [(String, JVal)]
+
+object :: String -> JVal -> Either String Fields
+object site (JObj fields)
+  | length (nub (map fst fields)) == length fields = Right fields
+  | otherwise = Left (site ++ ": duplicate object key")
+object site _ = Left (site ++ ": expected object")
+
+field :: String -> Fields -> Either String JVal
+field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+
+string :: String -> JVal -> Either String String
+string _ (JStr value) = Right value
+string site _ = Left (site ++ ": expected string")
+
+array :: String -> JVal -> Either String [JVal]
+array _ (JArr values) = Right values
+array site _ = Left (site ++ ": expected array")
+
+text :: String -> Fields -> Either String String
+text name fields = field name fields >>= string name
+
+items :: String -> Fields -> Either String [JVal]
+items name fields = field name fields >>= array name
+
+exactKeys :: String -> [String] -> Fields -> Either String ()
+exactKeys site names fields =
+  unless (length names == length fields && all (`elem` names) (map fst fields))
+    (Left (site ++ ": unsupported or missing keys"))
+
+intRep :: String -> Fields -> Either String ()
+intRep name fields = do
+  reps <- items name fields
+  unless (reps == [JStr "int"]) (Left (name ++ ": expected exactly [int]"))
+
+asciiDigit :: Char -> Bool
+asciiDigit c = c >= '0' && c <= '9'
+
+canonicalOrd :: String -> Bool
+canonicalOrd "0" = True
+canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
+  && length digits <= 10 && all asciiDigit digits
+  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd [] = False
+
+-- Gate.readIdent carries all six fields, but deliberately accepts shallow
+-- shapes. Close the value-identity shape here before using its full Eq.
+valueIdent :: String -> JVal -> Either String Ident
+valueIdent site value = do
+  fields <- object site value
+  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  entity <- text "entity" fields
+  name <- text "name" fields
+  namespace <- text "ns" fields
+  unless (entity == "binding" && namespace == "v" && not (null name))
+    (Left (site ++ ": expected named value-binding identity"))
+  case lookup "ord" fields of
+    Nothing -> Right ()
+    Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
+    _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
+  case (lookup "unit" fields, lookup "module" fields) of
+    (Nothing, Nothing) -> Right ()
+    (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
+    _ -> Left (site ++ ": partial or malformed qualified identity")
+  readIdent site value
+
+localBinder :: String -> JVal -> Either String Ident
+localBinder site value = do
+  fields <- object site value
+  intRep "reps" fields
+  ident <- field "id" fields >>= valueIdent (site ++ ".id")
+  unless (identUnit ident == Nothing && identModule ident == Nothing
+      && identOrd ident /= Nothing) (Left (site ++ ".id is not an ordinal-bearing local identity"))
+  Right ident
+
+-- Each operand is a leaf. In particular a same-short-name reference with
+-- an added/dropped/changed unit, module, entity, namespace or ordinal refuses.
+operand :: [(Ident, Int)] -> JVal -> Either String [Op]
+operand environment value = do
+  fields <- object "operand" value
+  case fields of
+    [("var", variable)] -> do
+      ident <- valueIdent "operand.var" variable
+      case lookup ident environment of
+        Just slot -> Right [OLLoad slot]
+        Nothing -> Left "operand.var is not an exact in-scope identity"
+    [("lit", literal)] -> do
+      literalFields <- object "operand.lit" literal
+      exactKeys "operand.lit" ["l", "type", "value"] literalFields
+      digits <- text "value" literalFields
+      -- Bound parsing before the shared canonical-int64 gate. A signed
+      -- int64 takes at most 20 characters; all decimal digits are ASCII.
+      unless (length digits <= 20 && all (\c -> asciiDigit c || c == '-') digits)
+        (Left "operand.lit.value exceeds canonical int64 text bounds")
+      number <- Literal.checkLitInt64 value
+      Right [OLdcLong number]
+    _ -> Left "operand must contain exactly one var or lit"
+
+-- | Pure source admission plus physical emission. Production arguments are
+-- w[0]/w[1], with the result in w[0]; MethodSpec cannot remap these banks.
+projectChainPlan :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+projectChainPlan want method docHash sourceHash doc = do
+  let worker = WorkerIdent (wwUnit want) (wwModule want) (wwName want) (wwNs want)
+  admission <- emitAdmission worker docHash sourceHash
+  unless (wwNs want == "v") (Left "wanted namespace is not v")
+  unless (msBankX method == 0 && msBankY method == 1)
+    (Left "two-Int# argument banks must be exactly (0,1)")
+  case msName method of
+    'b' : digits | not (null digits) && all asciiDigit digits -> Right ()
+    _ -> Left "method name is not b<label>"
+  _ <- object "document" doc
+  entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+  entryFields <- object "binding" entry
+  binder <- field "binder" entryFields >>= object "binding.binder"
+  binderIdent <- field "id" binder >>= valueIdent "binding.binder.id"
+  unless (identUnit binderIdent == Just (wwUnit want)
+      && identModule binderIdent == Just (wwModule want)
+      && identName binderIdent == Just (wwName want)
+      && identNs binderIdent == Just (wwNs want)) (Left "binding full qualified identity differs")
+  binderReps <- items "reps" binder
+  unless (binderReps == [JStr "lifted"]) (Left "top-level closure binder reps must be [lifted]")
+  rhsValue <- field "rhs" entryFields
+  rhs <- object "rhs" rhsValue
+  kind <- text "kind" rhs
+  unless (kind == "closure") (Left "rhs.kind is not closure")
+  checkUpdateReentrant rhsValue
+  free <- items "free" rhs
+  unless (null free) (Left "worker has free variables")
+  intRep "type_reps" rhs
+  args <- items "args" rhs
+  formals <- case args of
+    [a, b] -> do
+      first <- localBinder "formal" a
+      second <- localBinder "formal" b
+      unless (first /= second) (Left "worker has duplicate formal identities")
+      Right (first, second)
+    _ -> Left "worker arity is not exactly two Int# formals"
+  body <- field "body" rhs >>= object "rhs.body"
+  tag <- text "e" body
+  unless (tag == "case") (Left ("worker body is not the one strict case: " ++ tag))
+  let environment = [(fst formals, 2), (snd formals, 4)]
+  scrutinee <- field "scrut" body >>= arithmetic environment
+  caseBinder <- field "binder" body >>= localBinder "case binder"
+  unless (caseBinder /= fst formals && caseBinder /= snd formals)
+    (Left "case binder is not fresh relative to the formals")
+  altType <- field "alt_type" body >>= object "case alt_type"
+  altTag <- text "t" altType
+  altRep <- text "rep" altType
+  unless (altTag == "prim" && altRep == "int")
+    (Left "case alt_type is not primitive int")
+  alternatives <- items "alts" body
+  tailValue <- case alternatives of
+    [only] -> do
+      alternative <- object "case alternative" only
+      constructor <- field "con" alternative >>= object "case alternative.con"
+      exactKeys "case alternative.con" ["c"] constructor
+      conTag <- text "c" constructor
+      unless (conTag == "default") (Left "case alternative is not DEFAULT")
+      binders <- items "binders" alternative
+      unless (null binders) (Left "DEFAULT alternative binds variables")
+      field "rhs" alternative
+    _ -> Left "case must have exactly one DEFAULT alternative"
+  -- Deliberately expose the fresh binder ONLY to the tail. The emitted
+  -- lstore6 below also precedes every possible tail load of that binding.
+  tailCode <- arithmetic ((caseBinder, 6) : environment) tailValue
+  let readBank index target =
+        [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
+      code = [OLabel "entry" [0, 1]]
+        ++ readBank 0 2 ++ readBank 1 4
+        ++ scrutinee ++ [OLStore 6] ++ tailCode ++ [OLStore 8]
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore, OLdcInt 2, OIReturn]
+      plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
+        exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong, SlotDecl 8 2 TyLong]
+        code admission
+  validatePlan plan
+  Right plan
+
+-- Each source operation leaves exactly one long on the JVM operand stack.
+-- No substitution duplicates or reorders the strict intermediate computation.
+arithmetic :: [(Ident, Int)] -> JVal -> Either String [Op]
+arithmetic environment value = do
+  body <- object "arithmetic operation" value
+  tag <- text "e" body
+  unless (tag == "op") (Left ("arithmetic body is not a direct op: " ++ tag))
+  operation <- field "op" body >>= object "arithmetic operation.op"
+  opKind <- text "k" operation
+  opName <- text "name" operation
+  physical <- case (opKind, opName) of
+    ("primop", "+#") -> Right OLAdd
+    ("primop", "-#") -> Right OLSub
+    ("primop", "*#") -> Right OLMul
+    _ -> Left ("operation is not Int# +#/-#/*#: " ++ opKind ++ " " ++ opName)
+  intRep "result_reps" body
+  values <- items "args" body
+  loads <- case values of
+    [a, b] -> (++) <$> operand environment a <*> operand environment b
+    _ -> Left "binary operation arity is not two"
+  Right (loads ++ [physical])
