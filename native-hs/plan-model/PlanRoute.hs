@@ -167,6 +167,40 @@
 --   bank 0 and derives the ref; two-formal arithmetic workers never
 --   enter IntArithmeticLiteral (wrong shape) and arithmetic-literal
 --   workers never enter IntBitLiteral (wrong op);
+-- * an actual direct @notI#@ worker with exactly one formal-var routes
+--   @projectIntComplementPlan@ ONLY into its own already-physical
+--   plan (the IntComplement lane; no lowerer, the projector spells
+--   the full method under the exact @native-plan-v1@ gate). The unary
+--   lane takes a bankless 'MethodRef', so the route enforces bank 0
+--   and derives the ref; negate workers never enter IntComplement
+--   (wrong op) and complement workers never enter Negate (wrong op);
+-- * an actual direct @<#@/@<=#@/@>#@/@>=#@/@==#@/@/=#@ worker with
+--   exactly one formal-var and one @number@\/@int@ literal routes
+--   @projectIntPredicateLiteralPlan@ ONLY into its own already-physical
+--   plan (the IntPredicateLiteral lane; no lowerer, the projector
+--   spells the full method under the exact @native-plan-v1@ gate). The
+--   unary lane takes a bankless 'MethodRef', so the route enforces
+--   bank 0 and derives the ref; two-formal predicate workers never
+--   enter IntPredicateLiteral (wrong shape) and predicate-literal
+--   workers never enter IntPredicate (wrong shape);
+-- * an actual direct @eqWord#@/@neWord#@/@ltWord#@/@leWord#@/@gtWord#@/
+--   @geWord#@ worker with exactly one formal-var and one @number@\/
+--   @word@ literal routes @projectWordPredicateLiteralPlan@ ONLY into
+--   its own already-physical plan (the WordPredicateLiteral lane; no
+--   lowerer, the projector spells the full method under the exact
+--   @native-plan-v1@ gate). The unary lane takes a bankless
+--   'MethodRef', so the route enforces bank 0 and derives the ref;
+--   two-formal Word order/equality workers never enter
+--   WordPredicateLiteral (wrong shape) and predicate-literal workers
+--   never enter WordOrder\/WordEquality (wrong shape);
+-- * an actual direct @intToInt64#@ worker with exactly one @Int#@
+--   formal-var routes @projectIntToInt64Plan@ ONLY into its own
+--   already-physical plan (the IntToInt64 lane; no lowerer, the
+--   projector spells the full method under the exact @native-plan-v1@
+--   gate). The unary lane takes a bankless 'MethodRef', so the route
+--   enforces bank 0 and derives the ref; @int64ToInt#@ workers never
+--   enter IntToInt64 (wrong op\/rep) and @intToInt64#@ workers never
+--   enter Int64ToInt (wrong op\/rep);
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -185,16 +219,19 @@ module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, negateLaneFor) 
 import Data.Either (isRight)
 import EqualProject (projectEqualWorker)
 import Int64ToInt (projectInt64ToIntPlan)
+import IntToInt64 (projectIntToInt64Plan)
 import IntArithmetic (projectArithmeticPlan)
 import IntArithmeticLiteral (projectIntArithmeticLiteralPlan)
 import IntBit (projectIntBitPlan)
 import IntBitLiteral (projectIntBitLiteralPlan)
 import IntChain (projectChainPlan)
 import IntChainThree (projectChainThreePlan)
+import IntComplement (projectIntComplementPlan)
 import IntNegate (projectNegatePlan)
 import IntShiftLiteral (projectIntShiftLiteralPlan)
 import IntOrderCase (projectNeqCasePlan, projectOrderCasePlan)
 import IntPredicate (projectPredicatePlan)
+import IntPredicateLiteral (projectIntPredicateLiteralPlan)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
@@ -206,6 +243,7 @@ import WordShiftLiteral (projectWordShiftLiteralPlan)
 import WordComplement (projectWordComplementPlan)
 import WordEquality (projectWordEqualityPlan)
 import WordOrder (projectWordOrderPlan)
+import WordPredicateLiteral (projectWordPredicateLiteralPlan)
 import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
 
@@ -237,32 +275,40 @@ routeWorker want method docHash srcHash doc =
        , wordShiftLitLane
        , projectWordEqualityPlan want method docHash srcHash doc
        , projectWordOrderPlan want method docHash srcHash doc
-       , intArithLitLane) of
-    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainPlan
-    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainThreePlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker orderSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker neqSpec
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right negPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right wordPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right cmplPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right cmplPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right litPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right litPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right w2iPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right w2iPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right i2wPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right i2wPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right bitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right bitPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right bitLitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right bitLitPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intBitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right intBitPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intBitLitPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right intBitLitPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right int64Plan, Left _, Left _, Left _, Left _, Left _) -> Right int64Plan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intShiftPlan, Left _, Left _, Left _, Left _) -> Right intShiftPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordShiftPlan, Left _, Left _, Left _) -> Right wordShiftPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordEqualityPlan, Left _, Left _) -> Right wordEqualityPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordOrderPlan, Left _) -> Right wordOrderPlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right arithLitPlan) -> Right arithLitPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy, Left wordWhy, Left cmplWhy, Left litWhy, Left w2iWhy, Left i2wWhy, Left bitWhy, Left bitLitWhy, Left intBitWhy, Left intBitLitWhy, Left int64Why, Left intShiftWhy, Left wordShiftWhy, Left wordEqualityWhy, Left wordOrderWhy, Left intArithLitWhy) ->
+       , intArithLitLane
+       , intCmplLane
+       , predLitLane
+       , wordPredLitLane
+       , intTo64Lane) of
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right chainThreePlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker orderSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker neqSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right negPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right wordPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right cmplPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right cmplPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right litPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right litPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right w2iPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right w2iPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right i2wPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right i2wPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right bitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right bitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right bitLitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right bitLitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intBitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right intBitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intBitLitPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right intBitLitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right int64Plan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right int64Plan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intShiftPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right intShiftPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordShiftPlan, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> Right wordShiftPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordEqualityPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right wordEqualityPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordOrderPlan, Left _, Left _, Left _, Left _, Left _) -> Right wordOrderPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right arithLitPlan, Left _, Left _, Left _, Left _) -> Right arithLitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intCmplPlan, Left _, Left _, Left _) -> Right intCmplPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right predLitPlan, Left _, Left _) -> Right predLitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right wordPredLitPlan, Left _) -> Right wordPredLitPlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right intTo64Plan) -> Right intTo64Plan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy, Left wordWhy, Left cmplWhy, Left litWhy, Left w2iWhy, Left i2wWhy, Left bitWhy, Left bitLitWhy, Left intBitWhy, Left intBitLitWhy, Left int64Why, Left intShiftWhy, Left wordShiftWhy, Left wordEqualityWhy, Left wordOrderWhy, Left intArithLitWhy, Left intCmplWhy, Left predLitWhy, Left wordPredLitWhy, Left intTo64Why) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
         ++ "; Chain refused: " ++ chainWhy ++ "; ChainThree refused: " ++ chainThreeWhy
@@ -274,7 +320,9 @@ routeWorker want method docHash srcHash doc =
         ++ "; Int64ToInt refused: " ++ int64Why ++ "; IntShiftLiteral refused: " ++ intShiftWhy
         ++ "; WordShiftLiteral refused: " ++ wordShiftWhy
         ++ "; WordEquality refused: " ++ wordEqualityWhy ++ "; WordOrder refused: " ++ wordOrderWhy
-        ++ "; IntArithmeticLiteral refused: " ++ intArithLitWhy ++ ")")
+        ++ "; IntArithmeticLiteral refused: " ++ intArithLitWhy
+        ++ "; IntComplement refused: " ++ intCmplWhy ++ "; IntPredicateLiteral refused: " ++ predLitWhy
+        ++ "; WordPredicateLiteral refused: " ++ wordPredLitWhy ++ "; IntToInt64 refused: " ++ intTo64Why ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
   where
@@ -289,6 +337,10 @@ routeWorker want method docHash srcHash doc =
     intShiftLitLane = intShiftLitLaneFor want method docHash srcHash doc
     wordShiftLitLane = wordShiftLitLaneFor want method docHash srcHash doc
     intArithLitLane = intArithLitLaneFor want method docHash srcHash doc
+    intCmplLane = intCmplLaneFor want method docHash srcHash doc
+    predLitLane = predLitLaneFor want method docHash srcHash doc
+    wordPredLitLane = wordPredLitLaneFor want method docHash srcHash doc
+    intTo64Lane = intTo64LaneFor want method docHash srcHash doc
 
 -- | The unary lane takes a bankless 'MethodRef': one fixed bank
 -- admits no remap, so the route enforces bank 0 here and derives
@@ -388,6 +440,45 @@ intArithLitLaneFor want method docHash srcHash doc =
     then Left "intarithmeticliteral lane needs bank 0"
     else projectIntArithmeticLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
 
+-- | Mirror of the unary bank rule for the int-complement lane: it
+-- takes a bankless 'MethodRef', so the route enforces bank 0 and
+-- derives the ref. Negate workers never enter IntComplement
+-- (wrong op).
+intCmplLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+intCmplLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "intcomplement lane needs bank 0"
+    else projectIntComplementPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int-predicate-literal lane:
+-- it takes a bankless 'MethodRef', so the route enforces bank 0 and
+-- derives the ref. Two-formal predicate workers never enter
+-- IntPredicateLiteral (wrong shape).
+predLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+predLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "intpredicateliteral lane needs bank 0"
+    else projectIntPredicateLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int-to-int64 lane: it takes
+-- a bankless 'MethodRef', so the route enforces bank 0 and derives
+-- the ref. int64ToInt workers never enter IntToInt64 (wrong op/rep).
+intTo64LaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+intTo64LaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "inttoint64 lane needs bank 0"
+    else projectIntToInt64Plan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word-predicate-literal
+-- lane: it takes a bankless 'MethodRef', so the route enforces bank 0
+-- and derives the ref. Two-formal Word order/equality workers never
+-- enter WordPredicateLiteral (wrong shape).
+wordPredLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+wordPredLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "wordpredicateliteral lane needs bank 0"
+    else projectWordPredicateLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
 -- | Typed per-worker lane classification for the plan-auto
 -- consumer. Counts are over typed projector outcomes only;
 -- diagnostic strings are logs, never control flow.
@@ -432,4 +523,8 @@ classifyWorker want method docHash srcHash doc =
       , isRight (projectWordEqualityPlan want method docHash srcHash doc)
       , isRight (projectWordOrderPlan want method docHash srcHash doc)
       , isRight (intArithLitLaneFor want method docHash srcHash doc)
+      , isRight (intCmplLaneFor want method docHash srcHash doc)
+      , isRight (predLitLaneFor want method docHash srcHash doc)
+      , isRight (wordPredLitLaneFor want method docHash srcHash doc)
+      , isRight (intTo64LaneFor want method docHash srcHash doc)
       ]

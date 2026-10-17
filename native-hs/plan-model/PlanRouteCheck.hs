@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal -i../plan-word-shift-literal -i../plan-word-equality -i../plan-word-order -i../plan-int-arithmetic-literal
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal -i../plan-word-shift-literal -i../plan-word-equality -i../plan-word-order -i../plan-int-arithmetic-literal -i../plan-int-complement -i../plan-int-predicate-literal -i../plan-int-to-int64 -i../plan-word-predicate-literal
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -140,6 +140,38 @@
 --   holding OLAdd and @OLdcLong 3@ with no branch; the twenty-four-lane
 --   refusal names the IntArithmeticLiteral lane. (Lane-24 legs below
 --   are likewise UNRUN source-only.)
+-- * the IntComplement projector admits one strict direct @notI#@
+--   document with one formal-var while all twenty-four other lanes
+--   refuse it (and it refuses the negate, two-formal arithmetic, and
+--   direct-op documents), the route additionally refuses on nonzero
+--   bank, and 'routeWorker' lowers it to a plan holding two @OLSub@
+--   with @OLdcLong 0@/@OLdcLong 1@ and no branch; the twenty-five-lane
+--   refusal names the IntComplement lane. (Lane-25 legs below are
+--   likewise UNRUN source-only.)
+-- * the IntPredicateLiteral projector admits one strict direct @<#@
+--   document with one formal-var and one literal while all twenty-five
+--   other lanes refuse it (and it refuses the two-formal predicate,
+--   int-bit-literal, and direct-op documents), the route additionally
+--   refuses on nonzero bank, and 'routeWorker' lowers it to a plan
+--   holding OLCmp with @OLdcLong 1@ and a less-than branch; the
+--   twenty-six-lane refusal names the IntPredicateLiteral lane.
+--   (Lane-26 legs below are likewise UNRUN source-only.)
+-- * the WordPredicateLiteral projector admits one strict direct
+--   @geWord#@ document with one formal-var and one literal while all
+--   twenty-seven other lanes refuse it (and it refuses the two-formal
+--   Word order/equality, int-bit-literal, and direct-op documents),
+--   the route additionally refuses on nonzero bank, and 'routeWorker'
+--   lowers it to a plan holding OLCmp with @OLdcLong 1@ and a biased
+--   greater-or-equal branch; the twenty-eight-lane refusal names the
+--   WordPredicateLiteral lane. (Lane-27 legs below are likewise UNRUN
+--   source-only.)
+-- * the IntToInt64 projector admits one strict direct @intToInt64#@
+--   document with one @Int#@ formal-var while all twenty-six other
+--   lanes refuse it (and it refuses the inverse cast, two-formal, and
+--   direct-op documents), the route additionally refuses on nonzero
+--   bank, and 'routeWorker' lowers it to a plan with no arithmetic
+--   and no branch; the twenty-seven-lane refusal names the IntToInt64
+--   lane. (Lane-28 legs below are likewise UNRUN source-only.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -160,9 +192,11 @@ import IntArithmetic (projectArithmeticPlan)
 import IntArithmeticLiteral (projectIntArithmeticLiteralPlan)
 import IntChain (projectChainPlan)
 import IntChainThree (projectChainThreePlan)
+import IntComplement (projectIntComplementPlan)
 import IntNegate (projectNegatePlan)
 import IntOrderCase (projectOrderCasePlan, projectNeqCasePlan)
 import IntPredicate (projectPredicatePlan)
+import IntPredicateLiteral (projectIntPredicateLiteralPlan)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
@@ -170,6 +204,7 @@ import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import Int64ToInt (projectInt64ToIntPlan)
+import IntToInt64 (projectIntToInt64Plan)
 import IntBit (projectIntBitPlan)
 import IntBitLiteral (projectIntBitLiteralPlan)
 import IntShiftLiteral (projectIntShiftLiteralPlan)
@@ -178,6 +213,7 @@ import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
 import WordEquality (projectWordEqualityPlan)
 import WordOrder (projectWordOrderPlan)
+import WordPredicateLiteral (projectWordPredicateLiteralPlan)
 import WordShiftLiteral (projectWordShiftLiteralPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
@@ -822,6 +858,117 @@ docArithLit =
           ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct notI# worker identity (mirrors the
+-- IntComplementCheck rawComplementI shape).
+wantIntCmpl :: WantedWorker
+wantIntCmpl = WantedWorker "main" "Main" "rawComplementI" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodIntCmpl :: MethodSpec
+methodIntCmpl = MethodSpec "hs/main/Main" "b18" 0 1
+
+-- | Minimal direct notI# worker document with one formal-var: the
+-- shapes the IntComplement projector admits. Not a frontend export.
+docIntCmpl :: JVal
+docIntCmpl =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawComplementI"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" only]), ("body", JObj
+            [("args", JArr [intVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "notI#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct <# worker identity (mirrors the
+-- IntPredicateLiteralCheck rawLtLitI shape).
+wantPredLit :: WantedWorker
+wantPredLit = WantedWorker "main" "Main" "rawLtLitI" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodPredLit :: MethodSpec
+methodPredLit = MethodSpec "hs/main/Main" "b19" 0 1
+
+-- | Minimal direct <# worker document with one formal-var and one
+-- literal: the shapes the IntPredicateLiteral projector admits. Not
+-- a frontend export.
+docPredLit :: JVal
+docPredLit =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtLitI"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" only]), ("body", JObj
+            [("args", JArr [intVar only, intLit]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "<#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct intToInt64# worker identity (mirrors the
+-- IntToInt64Check rawIntToInt64 shape).
+wantIntTo64 :: WantedWorker
+wantIntTo64 = WantedWorker "main" "Main" "rawIntToInt64" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodIntTo64 :: MethodSpec
+methodIntTo64 = MethodSpec "hs/main/Main" "b20" 0 1
+
+-- | Minimal direct intToInt64# worker document with one @Int#@
+-- formal-var: the shapes the IntToInt64 projector admits. Not a
+-- frontend export.
+docIntTo64 :: JVal
+docIntTo64 =
+  let only = intLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawIntToInt64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int" only]), ("body", JObj
+            [("args", JArr [intVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "intToInt64#")])
+            ,("result_reps", JArr [JStr "int64"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct geWord# worker identity (mirrors the
+-- WordPredicateLiteralCheck rawGeLitW fixture shape).
+wantWordPredLit :: WantedWorker
+wantWordPredLit = WantedWorker "main" "Main" "rawGeLitW" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodWordPredLit :: MethodSpec
+methodWordPredLit = MethodSpec "hs/main/Main" "b21" 0 1
+
+wordPredLitGlobal :: String -> JVal
+wordPredLitGlobal name = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr name), ("ns", JStr "v"), ("unit", JStr "main")]
+
+wordLit :: JVal
+wordLit = JObj [("lit", JObj
+  [("l", JStr "number"), ("type", JStr "word"), ("value", JStr "1")])]
+
+-- | Minimal direct geWord# worker document with one formal-var and
+-- one literal: the shapes the WordPredicateLiteral projector
+-- admits. Not a frontend export.
+docWordPredLit :: JVal
+docWordPredLit =
+  let only = wordLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordPredLitGlobal "rawGeLitW"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg only]), ("body", JObj
+            [("args", JArr [wordVar only, wordLit]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "geWord#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -933,6 +1080,10 @@ main = do
   wordEqPlan <- routedPlan "WordEquality document routes" (routeWorker wantWordEq methodWordEq docHashA docHashB docWordEq)
   wordOrdPlan <- routedPlan "WordOrder document routes" (routeWorker wantWordOrd methodWordOrd docHashA docHashB docWordOrd)
   arithLitPlan <- routedPlan "IntArithmeticLiteral document routes" (routeWorker wantArithLit methodArithLit docHashA docHashB docArithLit)
+  intCmplPlan <- routedPlan "IntComplement document routes" (routeWorker wantIntCmpl methodIntCmpl docHashA docHashB docIntCmpl)
+  predLitPlan <- routedPlan "IntPredicateLiteral document routes" (routeWorker wantPredLit methodPredLit docHashA docHashB docPredLit)
+  intTo64Plan <- routedPlan "IntToInt64 document routes" (routeWorker wantIntTo64 methodIntTo64 docHashA docHashB docIntTo64)
+  wordPredLitPlan <- routedPlan "WordPredicateLiteral document routes" (routeWorker wantWordPredLit methodWordPredLit docHashA docHashB docWordPredLit)
   fails <-
     fmap sum
       (sequence
@@ -2206,6 +2357,153 @@ main = do
             "twenty-four-lane refusal names the IntArithmeticLiteral lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "IntArithmeticLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "IntComplement projector admits direct notI# document"
+            (case projectIntComplementPlan wantIntCmpl (toRef methodIntCmpl) docHashA docHashB docIntCmpl of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "Negate projector refuses direct notI# document"
+            (case projectNegatePlan wantIntCmpl (toRef methodIntCmpl) docHashA docHashB docIntCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntComplement projector refuses direct negateInt# document"
+            (case projectIntComplementPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntComplement projector refuses direct two-formal -# document"
+            (case projectIntComplementPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntComplement plan holds two subl with constants and no branch"
+            (maybe False (\p -> length (filter isOLSub (pCode p)) == 2
+              && OLdcLong 0 `elem` pCode p && OLdcLong 1 `elem` pCode p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) intCmplPlan)
+        , check
+            "route refuses intcomplement document on nonzero bank"
+            (case routeWorker wantIntCmpl (methodIntCmpl { msBankX = 5 }) docHashA docHashB docIntCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-five-lane refusal names the IntComplement lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntComplement refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "IntPredicateLiteral projector admits direct <# document"
+            (case projectIntPredicateLiteralPlan wantPredLit (toRef methodPredLit) docHashA docHashB docPredLit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "Predicate projector refuses direct <#-with-literal document"
+            (case projectPredicatePlan wantPredLit methodPredLit docHashA docHashB docPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBitLiteral projector refuses direct <# document"
+            (case projectIntBitLiteralPlan wantPredLit (toRef methodPredLit) docHashA docHashB docPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntPredicateLiteral projector refuses direct two-formal -# document"
+            (case projectIntPredicateLiteralPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntPredicateLiteral projector refuses direct andI#-with-literal document"
+            (case projectIntPredicateLiteralPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntPredicateLiteral plan holds lcmp with literal and a branch"
+            (maybe False (\p -> hasOp isOLCmp p && OLdcLong 1 `elem` pCode p
+              && hasOp isOIflt p && not (hasOp isIfeq p)) predLitPlan)
+        , check
+            "route refuses intpredicateliteral document on nonzero bank"
+            (case routeWorker wantPredLit (methodPredLit { msBankX = 5 }) docHashA docHashB docPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-six-lane refusal names the IntPredicateLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntPredicateLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordPredicateLiteral projector admits direct geWord# document"
+            (case projectWordPredicateLiteralPlan wantWordPredLit (toRef methodWordPredLit) docHashA docHashB docWordPredLit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordEquality projector refuses direct geWord#-with-literal document"
+            (case projectWordEqualityPlan wantWordPredLit methodWordPredLit docHashA docHashB docWordPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordOrder projector refuses direct geWord#-with-literal document"
+            (case projectWordOrderPlan wantWordPredLit methodWordPredLit docHashA docHashB docWordPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordPredicateLiteral projector refuses direct two-formal eqWord# document"
+            (case projectWordPredicateLiteralPlan wantWordEq (toRef methodWordEq) docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordPredicateLiteral projector refuses direct andI#-with-literal document"
+            (case projectWordPredicateLiteralPlan wantIntBitLit (toRef methodIntBitLit) docHashA docHashB docIntBitLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordPredicateLiteral plan holds lcmp with literal and a biased branch"
+            (maybe False (\p -> hasOp isOLCmp p && OLdcLong 1 `elem` pCode p
+              && hasOp isOIflt p && not (hasOp isIfeq p)) wordPredLitPlan)
+        , check
+            "route refuses wordpredicateliteral document on nonzero bank"
+            (case routeWorker wantWordPredLit (methodWordPredLit { msBankX = 5 }) docHashA docHashB docWordPredLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-eight-lane refusal names the WordPredicateLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordPredicateLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "IntToInt64 projector admits direct intToInt64# document"
+            (case projectIntToInt64Plan wantIntTo64 (toRef methodIntTo64) docHashA docHashB docIntTo64 of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "Int64ToInt projector refuses direct intToInt64# document"
+            (case projectInt64ToIntPlan wantIntTo64 (toRef methodIntTo64) docHashA docHashB docIntTo64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntToInt64 projector refuses direct int64ToInt# document"
+            (case projectIntToInt64Plan wantInt64 (toRef methodInt64) docHashA docHashB docInt64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntToInt64 projector refuses direct two-formal -# document"
+            (case projectIntToInt64Plan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed IntToInt64 plan holds no arithmetic and no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p) && not (hasOp isOLMul p)
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) intTo64Plan)
+        , check
+            "route refuses inttoint64 document on nonzero bank"
+            (case routeWorker wantIntTo64 (methodIntTo64 { msBankX = 5 }) docHashA docHashB docIntTo64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-seven-lane refusal names the IntToInt64 lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntToInt64 refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
