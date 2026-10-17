@@ -2235,6 +2235,7 @@ binary stand unchanged — no rerun for the env record.
 | Plan Java (live) | NEW `jvm/compiler/src/.../plan/**` + `jvm/compiler/test/.../plan/**` only | child `…cf39…06ea`, isolated; milestone: decoder/replay/verifier + module checks; dep: ADR26 adopted (done); glue stays parent-owned |
 | Plan accept (live) | NEW `fixtures/native-plan-mvp/` + `test_native_plan_mvp.py` only | child `…e88c…2a23`, isolated; milestone: static legs green, leased legs skip-gated; dep: parent wires plan route later |
 | Session capacity | 4/6 occupied (parent+3) | live owner immutable, no append API; 2 spare unusable until terminal |
+| Root runtime writer (loaned) | `scripts/testsuite_exec_route.py` + `test_ghc_testsuite_exec.py` ONLY | Root-side isolated; exact 4-case opt-in batch (cgrun005/006/008/009, hash-bound), original 8/oracles/flags preserved; delivers commit for integrator; counted in 6-global |
 
 Qualification carried (no rerun): accepted 8 upstream
 (denominator 227 / 219 unrun, unchanged), CString O0/O1,
