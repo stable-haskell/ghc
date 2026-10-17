@@ -33,6 +33,9 @@
 --   path to the frozen writer argv; the helper argv is exactly the
 --   frozen @AutoArchiveCheck RECORD JAR@ verifier call; sidecar names
 --   derive per document, never a fixed shared name.
+-- * the source digest binds pre-frontend with unchanged rechecks, and
+--   exclusive writes refuse any preexisting object including dangling
+--   symlinks while preserving their bytes.
 --
 -- The boot++fresh wiring into 'compileCommand' is pinned by the
 -- ordering legs above; executing the full pipeline is owed to a Root
@@ -51,6 +54,7 @@ import Control.Exception
   , bracket
   , toException
   )
+import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
@@ -67,9 +71,11 @@ import SourceToJar
   , assembleCommand
   , autoArchiveCommand
   , buildClasspath
+  , checkSourceStable
   , checkUsage
   , compileCommand
   , compileRecordCommand
+  , digestSource
   , entryDocFile
   , freshStageDir
   , isAsync
@@ -79,6 +85,7 @@ import SourceToJar
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
+  , writeBytesExclusive
   )
 import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
 import System.Directory
@@ -90,6 +97,7 @@ import System.Directory
   )
 import System.Environment (lookupEnv)
 import System.FilePath ((</>), takeFileName)
+import System.Posix.Files (createSymbolicLink)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -430,6 +438,54 @@ autoLegs = do
         && planSidecarFor "/stage/jstg/notes.txt" == "/stage/jstg/notes.txt.plan.json")
   return (first + second + third)
 
+-- | Automatic provenance-guard legs (sandbox IO plus stub providers,
+-- no tools): the source digest binds through the provider before any
+-- output, stability rechecks refuse swapped bytes, and exclusive
+-- writes refuse any preexisting object including a dangling symlink
+-- while preserving its bytes. Full-flow refusal legs stay owed to a
+-- Root strict window with real tools.
+autoGuardLegs :: FilePath -> IO Int
+autoGuardLegs sandbox = do
+  let steady = (baseReq "/abs/in.hs" "/abs/out.jar")
+        { jrDigestProvider = Just (\_ -> return (Right (replicate 64 'a'))) }
+      changed = (baseReq "/abs/in.hs" "/abs/out.jar")
+        { jrDigestProvider = Just (\_ -> return (Right (replicate 64 'b'))) }
+      noprovider = (baseReq "/abs/in.hs" "/abs/out.jar") { jrDigestProvider = Nothing }
+      fresh = sandbox </> "exclusive.bin"
+      taken = sandbox </> "taken.bin"
+      dangling = sandbox </> "dangling.bin"
+  noProv <- digestSource noprovider
+  first <- check "missing provider refuses usage before any digest" (isUsage noProv)
+  preSteady <- digestSource steady
+  second <- check "steady source digests through the provider" (preSteady == Right (replicate 64 'a'))
+  kept <- checkSourceStable steady (replicate 64 'a')
+  third <- check "stable recheck accepts unchanged source" (kept == Right ())
+  moved <- checkSourceStable changed (replicate 64 'a')
+  fourth <- check "stable recheck refuses swapped source bytes" (isAuto moved)
+  writeFile taken "untouchable"
+  createSymbolicLink (sandbox </> "absent-target") dangling
+  freshRes <- writeBytesExclusive fresh (BS.pack (bytes "plan"))
+  fifth <- check "exclusive write creates a fresh path" (freshRes == Right ())
+  againRes <- writeBytesExclusive fresh (BS.pack (bytes "plan"))
+  sixth <- check "exclusive write refuses an existing file" (isRefusal againRes)
+  takenRes <- writeBytesExclusive taken (BS.pack (bytes "plan"))
+  keptBytes <- readFile taken
+  seventh <-
+    check
+      "exclusive write preserves a preexisting file"
+      (isRefusal takenRes && keptBytes == "untouchable")
+  danglingRes <- writeBytesExclusive dangling (BS.pack (bytes "plan"))
+  eighth <- check "exclusive write refuses a dangling symlink" (isRefusal danglingRes)
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth)
+  where
+    isUsage (Left (JarUsage _)) = True
+    isUsage _ = False
+    isAuto (Left (JarAuto _)) = True
+    isAuto _ = False
+    isRefusal (Left _) = True
+    isRefusal (Right _) = False
+    bytes s = map (fromIntegral . fromEnum) s
+
 -- | Async-classification legs (pure, no tools, classification-only):
 -- RTS async and custom 'SomeAsyncException' values (e.g. a provider's
 -- 'asyncExceptionToException') classify async; sync failures stay
@@ -517,7 +573,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root])
         return (sum own))
   if fails /= 0
     then do

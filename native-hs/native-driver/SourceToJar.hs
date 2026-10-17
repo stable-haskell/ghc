@@ -107,6 +107,9 @@ module SourceToJar
   , compileRecordCommand
   , autoArchiveCommand
   , planSidecarFor
+  , writeBytesExclusive
+  , digestSource
+  , checkSourceStable
   , Announcer
   , renderFailure
   , renderPrune
@@ -178,9 +181,20 @@ import System.Directory
   , getFileSize
   , listDirectory
   , removeDirectoryRecursive
+  , removeFile
   )
 import System.FilePath ((</>), takeDirectory, takeFileName)
+import System.IO (hClose)
 import System.Posix.Files (deviceID, fileID, getFileStatus)
+import System.Posix.IO
+  ( OpenMode (..)
+  , defaultFileFlags
+  , exclusive
+  , openFd
+  , closeFd
+  , fdToHandle
+  )
+import System.Posix.Types (Fd)
 
 -- | One source-to-JAR run. The digest provider and schema are
 -- caller-bound; tool paths resolve from the discovered install
@@ -582,26 +596,29 @@ finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup t
 -- window (heavy lease held elsewhere); no GHC\/java\/build launch here.
 --
 -- Opt-in entry 'runSourceToJarAuto': the legacy entries behave
--- byte-for-byte as before. With auto enabled, the stages run the
--- ordinary pipeline, then thread ExpectedBindings (entry "Main" per
--- the slice entry contract shared with 'entryDocFile', doc/source
--- SHAs via the caller digest provider), compile once with the same
--- Java writer plus @--record-targets@ into owned staging, bounded
--- decode (1MiB, 1024 rows) plus per-row lane classification over the
--- actual entry document, and 'decideAuto'. KeepOrdinary
+-- byte-for-byte as before. With auto enabled, the stages digest the
+-- source BEFORE the frontend, run the ordinary pipeline, require the
+-- source still unchanged, then thread ExpectedBindings (entry "Main"
+-- per the slice entry contract shared with 'entryDocFile', the kept
+-- pre-frontend source SHA as the expected compiled SHA -- never a
+-- late hash -- plus the actual document SHA), compile once with the
+-- same Java writer plus @--record-targets@ into owned staging,
+-- bounded decode (1MiB, 1024 rows) plus per-row lane classification
+-- over the actual entry document, and 'decideAuto'. KeepOrdinary
 -- (zero\/multiple\/budget\/geometry) finishes the ordinary product;
 -- RefuseAuto and every post-selection failure refuse loudly with no
 -- fallback. RecompileOne binds every recorded targetClasses key
 -- against the ACTUAL ordinary JAR through the frozen compiler-owned
 -- archive helper (see 'autoArchiveCommand'), writes the per-document
--- plan sidecar (mirroring PlanBridge.sidecarFor), recompiles with the
--- same writer, revalidates the recompiled JAR through the helper,
--- assembles, and publishes atomically. A record failure fails the
--- compiler even when the ordinary JAR was already written; this
--- consumer then refuses and never publishes. Staging names are fixed
--- ONLY inside fresh exclusively-owned staging; the sidecar name
--- derives per-document and the --record\/--jar paths are always
--- distinct owned paths, so no shared resource collides.
+-- plan sidecar by exclusive creation (mirroring
+-- PlanBridge.sidecarFor), recompiles with the same writer,
+-- revalidates the recompiled JAR through the helper, assembles,
+-- rechecks source stability, and publishes atomically. A record
+-- failure fails the compiler even when the ordinary JAR was already
+-- written; this consumer then refuses and never publishes. Staging
+-- names are fixed ONLY inside fresh exclusively-owned staging; the
+-- sidecar name derives per-document and the --record\/--jar paths are
+-- always distinct owned paths, so no shared resource collides.
 -- ------------------------------------------------------------------
 
 -- | Enabling marker for the automatic single-worker path. The
@@ -698,25 +715,33 @@ runStagesAuto _tools ann req stage = do
                   programJar = stage </> "program.jar"
                   buildingJar = stage </> "out.jar"
                   recordFile = stage </> "targets.json"
-              ann ("Compiling " ++ takeFileName (jrSource req))
-              jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
-              case jstg of
-                Left failure -> return (Left (JarJSTG failure))
-                Right got -> do
-                  docs <- collectDocs jstgDir
-                  case docs of
-                    Left why ->
-                      return (Left (JarJSTG (JstgUnreadable jstgDir why)))
-                    Right files
-                      | null files ->
-                          return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
-                      | psPublish got `notElem` files ->
-                          return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
-                      | otherwise -> do
-                          extra <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
-                          case extra of
-                            Left failure -> return (Left failure)
-                            Right () -> autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile
+              -- Pre-frontend source digest: the receipt must attest the
+              -- bytes the frontend actually reads. A digest taken only
+              -- after the frontend would attest bytes swapped in
+              -- mid-build that the writer and helper never read.
+              pre <- digestSource req
+              case pre of
+                Left failure -> return (Left failure)
+                Right srcPre -> do
+                  ann ("Compiling " ++ takeFileName (jrSource req))
+                  jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  case jstg of
+                    Left failure -> return (Left (JarJSTG failure))
+                    Right got -> do
+                      docs <- collectDocs jstgDir
+                      case docs of
+                        Left why ->
+                          return (Left (JarJSTG (JstgUnreadable jstgDir why)))
+                        Right files
+                          | null files ->
+                              return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
+                          | psPublish got `notElem` files ->
+                              return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                          | otherwise -> do
+                              extra <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                              case extra of
+                                Left failure -> return (Left failure)
+                                Right () -> autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
 
 -- | Post-JSTG auto continuation: ExpectedBindings, one record
 -- compile, decode\/classify\/decide, then the ordinary finish or the
@@ -724,53 +749,62 @@ runStagesAuto _tools ann req stage = do
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile = do
+autoAfterDocs :: Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
       timeout = jrTimeoutSecs req
       cpu = jrCpuSecs req
       sup = jrSupervisor req
-  bound <- autoBindings req jstgFile
-  case bound of
+  stable <- checkSourceStable req srcPre
+  case stable of
     Left failure -> return (Left failure)
-    Right expected -> do
-      let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
-      ann ("Linking " ++ takeFileName (jrOutput req))
-      compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
-      case compiled of
-        Left why -> return (Left (JarCompile why))
-        Right () -> do
-          decision <- decideAutoFor req expected recordFile jstgFile
-          case decision of
-            Left failure -> return (Left failure)
-            Right (Auto.KeepOrdinary _, _) -> do
-              let ac = assembleCommand java layout programJar buildingJar
-              assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
-              case assembled of
-                Left why -> return (Left (JarAssemble why))
-                Right () -> finishOrdinaryAuto req got cc ac buildingJar
-            Right (Auto.RefuseAuto reason, _) ->
-              return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
-            Right (Auto.RecompileOne worker plan, decoded) ->
-              recompileAuto req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan
+    Right () -> do
+      bound <- autoBindings req jstgFile srcPre
+      case bound of
+        Left failure -> return (Left failure)
+        Right expected -> do
+          let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
+          ann ("Linking " ++ takeFileName (jrOutput req))
+          compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+          case compiled of
+            Left why -> return (Left (JarCompile why))
+            Right () -> do
+              decision <- decideAutoFor req expected recordFile jstgFile
+              case decision of
+                Left failure -> return (Left failure)
+                Right (Auto.KeepOrdinary _, _) -> do
+                  let ac = assembleCommand java layout programJar buildingJar
+                  assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                  case assembled of
+                    Left why -> return (Left (JarAssemble why))
+                    Right () -> finishOrdinaryAuto req got cc ac buildingJar srcPre
+                Right (Auto.RefuseAuto reason, _) ->
+                  return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
+                Right (Auto.RecompileOne worker plan, decoded) ->
+                  recompileAuto req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan srcPre
 
--- | Ordinary finish for the auto entry: size then atomic publish,
--- exactly the legacy product shape, with no applied worker.
-finishOrdinaryAuto :: JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-finishOrdinaryAuto req got cc ac buildingJar = do
+-- | Ordinary finish for the auto entry: size, source-stability
+-- recheck, then atomic publish -- exactly the legacy product shape,
+-- with no applied worker.
+finishOrdinaryAuto :: JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+finishOrdinaryAuto req got cc ac buildingJar srcPre = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
     Right n -> do
-      published <- tryPublish (jrOutput req) buildingJar
-      case published of
-        Left why -> return (Left (JarPublish why))
-        Right () ->
-          return
-            (Right
-              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
+      stable <- checkSourceStable req srcPre
+      case stable of
+        Left failure -> return (Left failure)
+        Right () -> do
+          published <- tryPublish (jrOutput req) buildingJar
+          case published of
+            Left why -> return (Left (JarPublish why))
+            Right () ->
+              return
+                (Right
+                  (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
 
 -- | Entry module named in ExpectedBindings: the slice entry contract
 -- shared with 'entryDocFile' (this slice runs @Main.main@), never a
@@ -778,25 +812,55 @@ finishOrdinaryAuto req got cc ac buildingJar = do
 autoEntryModule :: String
 autoEntryModule = "Main"
 
--- | Thread ExpectedBindings through the established caller digest
--- provider: the actual source SHA over the compiled source file and
--- the actual document SHA over the entry bytes the compiler just
--- consumed. No hash is computed in Haskell. A missing provider or a
--- provider refusal fails the auto path loudly.
-autoBindings :: JarRequest -> FilePath -> IO (Either JarFailure Auto.ExpectedBindings)
-autoBindings req entryDoc =
+-- | Digest the compiled source through the established caller
+-- digest provider. No hash is computed in Haskell. A missing provider
+-- or a provider refusal fails the auto path loudly, before any output
+-- beyond owned staging exists.
+digestSource :: JarRequest -> IO (Either JarFailure String)
+digestSource req =
   case jrDigestProvider req of
     Nothing ->
       return (Left (JarUsage "automatic worker selection needs a digest provider; refusing"))
     Just provider -> do
-      srcSha <- provider (jrSource req)
-      case srcSha of
+      digest <- provider (jrSource req)
+      case digest of
         Left why -> return (Left (JarAuto ("source digest refused: " ++ why)))
-        Right src -> do
-          docSha <- provider entryDoc
-          case docSha of
-            Left why -> return (Left (JarAuto ("entry document digest refused: " ++ why)))
-            Right doc -> return (Right (Auto.ExpectedBindings autoEntryModule doc src))
+        Right sha -> return (Right sha)
+
+-- | Require the source digest to still equal the pre-frontend digest:
+-- the receipt must attest the bytes the frontend actually read, never
+-- bytes swapped in mid-build (the writer and helper never read the
+-- source, so only this guard binds the attestation). Checked after
+-- the frontend run and again before final publication.
+checkSourceStable :: JarRequest -> String -> IO (Either JarFailure ())
+checkSourceStable req before = do
+  again <- digestSource req
+  case again of
+    Left failure -> return (Left failure)
+    Right now
+      | now == before -> return (Right ())
+      | otherwise ->
+          return
+            (Left
+              (JarAuto
+                "source changed during the build; refusing rather than attesting swapped bytes"))
+
+-- | Thread ExpectedBindings through the established caller digest
+-- provider: the pre-frontend source SHA is kept as the expected
+-- compiled SHA (never replaced with a late hash), and the actual
+-- document SHA is taken over the entry bytes the compiler just
+-- consumed. No hash is computed in Haskell. A missing provider or a
+-- provider refusal fails the auto path loudly.
+autoBindings :: JarRequest -> FilePath -> String -> IO (Either JarFailure Auto.ExpectedBindings)
+autoBindings req entryDoc srcPre =
+  case jrDigestProvider req of
+    Nothing ->
+      return (Left (JarUsage "automatic worker selection needs a digest provider; refusing"))
+    Just provider -> do
+      docSha <- provider entryDoc
+      case docSha of
+        Left why -> return (Left (JarAuto ("entry document digest refused: " ++ why)))
+        Right doc -> return (Right (Auto.ExpectedBindings autoEntryModule doc srcPre))
 
 -- | Bounded record read plus entry-document reread, strict decode,
 -- per-row classification, and the frozen 'decideAuto'. Returns the
@@ -866,8 +930,8 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-recompileAuto req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan = do
+recompileAuto :: JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+recompileAuto req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -906,14 +970,18 @@ recompileAuto req resources java entryDoc got files programJar buildingJar recor
                           case staged of
                             Left why -> return (Left (JarPublish why))
                             Right n -> do
-                              published <- tryPublish (jrOutput req) buildingJar
-                              case published of
-                                Left why -> return (Left (JarPublish why))
-                                Right () ->
-                                  return
-                                    (Right
-                                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
-                                        Just (AutoApplied worker classEntry)))
+                              stable <- checkSourceStable req srcPre
+                              case stable of
+                                Left failure -> return (Left failure)
+                                Right () -> do
+                                  published <- tryPublish (jrOutput req) buildingJar
+                                  case published of
+                                    Left why -> return (Left (JarPublish why))
+                                    Right () ->
+                                      return
+                                        (Right
+                                          (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
+                                            Just (AutoApplied worker classEntry)))
 
 -- | Run the frozen compiler-owned archive helper over one JAR:
 -- @AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ exits 0 silently only
@@ -999,27 +1067,43 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
           take (length base - length suffix) base ++ ".plan.json"
       | otherwise = base ++ ".plan.json"
 
+-- | Write bytes to a path that must not exist: exclusive creation
+-- (@O_CREAT|O_EXCL@) refuses ANY preexisting object including a
+-- dangling symlink, closing both the exists-then-write race and the
+-- symlink-following of a plain write. Staging freshness and producer
+-- output are never treated as proof that no sidecar exists. Only a
+-- file this call created is ever removed, and only on a failed write;
+-- a failed open removes nothing.
+writeBytesExclusive :: FilePath -> BS.ByteString -> IO (Either String ())
+writeBytesExclusive path bytes = do
+  opened <-
+    try (openFd path WriteOnly (Just 0o644) (defaultFileFlags { exclusive = True })) :: IO (Either IOException Fd)
+  case opened of
+    Left _ ->
+      return (Left ("refusing to create over an existing path: " ++ path))
+    Right fd -> do
+      written <- try (do
+        handle <- fdToHandle fd
+        BS.hPut handle bytes
+        hClose handle) :: IO (Either IOException ())
+      case written of
+        Left err -> do
+          closeFd fd `catch` ignoreOwned
+          removeFile path `catch` ignoreOwned
+          return (Left ("exclusive write failed: " ++ path ++ ": " ++ show err))
+        Right () -> return (Right ())
+  where
+    ignoreOwned :: IOException -> IO ()
+    ignoreOwned _ = return ()
+
 -- | Write the selected plan beside the entry document for the
 -- recompiling writer: canonical 'encodePlan' bytes (the same bytes
--- the public plan inspection proves canonical). A preexisting sidecar
--- refuses rather than overwriting; an unwritable path refuses. The
--- writer treats a present-but-invalid sidecar as fatal, so a bad
+-- the public plan inspection proves canonical), exclusively created.
+-- The writer treats a present-but-invalid sidecar as fatal, so a bad
 -- write here can only fail the recompile, never silently pass.
 writePlanSidecar :: FilePath -> Plan -> IO (Either String ())
-writePlanSidecar entryDoc plan = do
-  let sidecar = planSidecarFor entryDoc
-  clash <- try (doesFileExist sidecar) :: IO (Either IOException Bool)
-  case clash of
-    Left _ ->
-      return (Left ("plan sidecar state unreadable: " ++ sidecar ++ "; refusing"))
-    Right True ->
-      return (Left ("plan sidecar already present: " ++ sidecar ++ "; refusing rather than overwriting"))
-    Right False -> do
-      written <-
-        try (BS.writeFile sidecar (Encoding.encodeUtf8 (Text.pack (encodePlan plan)))) :: IO (Either IOException ())
-      case written of
-        Left err -> return (Left ("plan sidecar unwritable: " ++ sidecar ++ ": " ++ show err))
-        Right () -> return (Right ())
+writePlanSidecar entryDoc plan =
+  writeBytesExclusive (planSidecarFor entryDoc) (Encoding.encodeUtf8 (Text.pack (encodePlan plan)))
 
 -- | Target-record read cap: the producer's @TARGET_RECORD_MAX_BYTES@
 -- (1MiB). Anything larger refuses instead of truncating.
