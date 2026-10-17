@@ -71,6 +71,119 @@ class SupervisorResult:
     group_cleanup_proven: bool | None = None
 
 
+PROCESS_CENSUS_ARGV = ("/bin/ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart=")
+
+
+@dataclass(frozen=True)
+class CensusQueryDiagnostic:
+    pid: int | None
+    elapsed_seconds: float
+    returncode: int | None
+    stdout: bytes
+    stderr: bytes
+    # False after interruption, even when cleanup drains the remaining bytes:
+    # the interrupted query cannot prove a complete process-table snapshot.
+    output_complete: bool
+    reaped: bool
+    handles_closed: bool
+    error: str | None
+    cleanup_errors: tuple[str, ...]
+
+
+def query_process_census(
+    *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
+) -> bytes:
+    """Return one complete, successful fixed ps query, with a two-second cap.
+
+    Additive opt-in helper; existing supervision callers are unchanged. Never
+    retry or return partial/cached rows. On any failure, kill only this owned
+    child, allow at most one second total to drain/reap it, and close every
+    parent pipe. Cleanup failures remain explicit diagnostics/exception notes;
+    they never replace the original query failure. An unreapable child is
+    reported as such, not asserted absent. No process group is signalled.
+    """
+    started = time.monotonic()
+    proc: subprocess.Popen[bytes] | None = None
+    stdout, stderr = b"", b""
+    complete = False
+    failure: BaseException | None = None
+    cleanup_errors: list[str] = []
+    handles_closed = True
+
+    def partial(error: BaseException) -> None:
+        nonlocal stdout, stderr
+        if isinstance(error, subprocess.TimeoutExpired):
+            if error.output is not None:
+                stdout = error.output
+            if error.stderr is not None:
+                stderr = error.stderr
+
+    try:
+        proc = subprocess.Popen(
+            list(PROCESS_CENSUS_ARGV), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        stdout, stderr = proc.communicate(timeout=2.0)
+        complete = True
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(
+                proc.returncode, list(PROCESS_CENSUS_ARGV), output=stdout, stderr=stderr,
+            )
+    except BaseException as error:
+        failure = error
+        partial(error)
+    finally:
+        if proc is not None:
+            if proc.returncode is None:
+                deadline = time.monotonic() + 1.0
+                try:
+                    proc.kill()  # Popen owns this PID; never signal the caller's group.
+                except BaseException as error:
+                    cleanup_errors.append("kill: " + repr(error))
+                try:
+                    stdout, stderr = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
+                except BaseException as error:
+                    partial(error)
+                    cleanup_errors.append("drain/reap: " + repr(error))
+                if proc.returncode is None:
+                    try:
+                        proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                    except BaseException as error:
+                        cleanup_errors.append("reap: " + repr(error))
+            for name in ("stdin", "stdout", "stderr"):
+                stream = getattr(proc, name)
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except BaseException as error:
+                        handles_closed = False
+                        cleanup_errors.append(name + ".close: " + repr(error))
+                        if failure is None:
+                            failure = error
+        if diagnostic_callback is not None:
+            try:
+                diagnostic_callback(CensusQueryDiagnostic(
+                    pid=proc.pid if proc is not None else None,
+                    elapsed_seconds=time.monotonic() - started,
+                    returncode=proc.returncode if proc is not None else None,
+                    stdout=stdout, stderr=stderr, output_complete=complete,
+                    reaped=proc is not None and proc.returncode is not None,
+                    handles_closed=handles_closed,
+                    error=repr(failure) if failure is not None else None,
+                    cleanup_errors=tuple(cleanup_errors),
+                ))
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+                else:
+                    failure.add_note("census diagnostic callback failed: " + repr(error))
+        if failure is not None:
+            for detail in cleanup_errors:
+                failure.add_note("census cleanup failed: " + detail)
+            raise failure
+    return stdout
+
+
 def _descendant_count(pid: int) -> int:
     try:
         out = subprocess.check_output(["ps", "-o", "pid=", "-g", str(pid)], text=True)

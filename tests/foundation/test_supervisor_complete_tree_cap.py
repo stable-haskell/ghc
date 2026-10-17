@@ -17,8 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from agent_supervisor import (  # noqa: E402
+    PROCESS_CENSUS_ARGV,
     ProcessCapSample,
     process_group_alive,
+    query_process_census,
     run_supervised,
     wait_process_group_gone,
 )
@@ -467,6 +469,237 @@ class R01GroupLivenessTests(unittest.TestCase):
         done.wait(timeout=10)
         time.sleep(0.3)
         self.assertFalse(process_group_alive(done.pid))
+
+
+class _FakeCensusChild:
+    """No processes, clocks or sleeps: communicate outcomes are explicit."""
+
+    def __init__(self, *outcomes, kill_error=None, wait_error=None):
+        self.pid = 424242
+        self.returncode = None
+        self.stdin = None
+        self.stdout = mock.Mock()
+        self.stderr = mock.Mock()
+        self.outcomes = list(outcomes)
+        self.communicate_timeouts = []
+        self.wait_timeouts = []
+        self.kill_count = 0
+        self.kill_error = kill_error
+        self.wait_error = wait_error
+
+    def communicate(self, *, timeout):
+        self.communicate_timeouts.append(timeout)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        out, err, self.returncode = outcome
+        return out, err
+
+    def kill(self):
+        self.kill_count += 1
+        if self.kill_error is not None:
+            raise self.kill_error
+
+    def wait(self, *, timeout):
+        self.wait_timeouts.append(timeout)
+        if self.wait_error is not None:
+            raise self.wait_error
+        self.returncode = -9
+        return self.returncode
+
+
+class ProcessCensusQueryTests(unittest.TestCase):
+    """Deterministic controls for the owned observer child, not cap relaxation."""
+
+    def invoke(self, child, callback, clock=None):
+        with mock.patch("agent_supervisor.subprocess.Popen", return_value=child) as spawn:
+            with mock.patch("agent_supervisor.time.monotonic", side_effect=clock or (lambda: 10.0)):
+                with mock.patch("agent_supervisor.os.killpg") as group_signal:
+                    with mock.patch("agent_supervisor.time.sleep") as sleep:
+                        try:
+                            return query_process_census(diagnostic_callback=callback)
+                        finally:
+                            spawn.assert_called_once_with(
+                                list(PROCESS_CENSUS_ARGV), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            )
+                            group_signal.assert_not_called()
+                            sleep.assert_not_called()
+
+    def assert_closed(self, child):
+        child.stdout.close.assert_called_once_with()
+        child.stderr.close.assert_called_once_with()
+
+    def test_healthy_fixed_query_returns_exact_complete_bytes(self):
+        child = _FakeCensusChild((b"123 1 123 50 start\n", b"", 0))
+        records = []
+        result = self.invoke(child, records.append, [10.0, 10.125])
+        self.assertEqual(result, b"123 1 123 50 start\n")
+        self.assertEqual(PROCESS_CENSUS_ARGV, ("/bin/ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart="))
+        self.assertEqual(child.communicate_timeouts, [2.0])
+        self.assertEqual(child.kill_count, 0)
+        self.assert_closed(child)
+        self.assertEqual(len(records), 1)
+        rec = records[0]
+        self.assertEqual((rec.pid, rec.returncode, rec.elapsed_seconds), (424242, 0, 0.125))
+        self.assertEqual((rec.stdout, rec.stderr), (result, b""))
+        self.assertTrue(rec.output_complete and rec.reaped and rec.handles_closed)
+        self.assertIsNone(rec.error)
+        self.assertEqual(rec.cleanup_errors, ())
+
+    def test_timeout_regression_naked_communicate_leaks_but_helper_reaps(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2, output=b"partial", stderr=b"warn")
+        naked = _FakeCensusChild(failure)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            naked.communicate(timeout=2)
+        self.assertEqual(naked.kill_count, 0)
+        self.assertIsNone(naked.returncode)
+        naked.stdout.close.assert_not_called()
+
+        child = _FakeCensusChild(failure, (b"partial plus drain", b"warn", -9))
+        records = []
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(child.communicate_timeouts, [2.0, 1.0])
+        self.assertEqual(child.kill_count, 1)
+        self.assert_closed(child)
+        self.assertEqual((records[0].stdout, records[0].stderr), (b"partial plus drain", b"warn"))
+        self.assertFalse(records[0].output_complete)
+        self.assertTrue(records[0].reaped and records[0].handles_closed)
+        self.assertEqual(records[0].returncode, -9)
+
+    def test_async_and_io_failures_preserve_exact_exception_after_cleanup(self):
+        for failure in (KeyboardInterrupt("cancelled"), SystemExit(77), OSError("read failed")):
+            with self.subTest(failure=type(failure).__name__):
+                child = _FakeCensusChild(failure, (b"cancelled partial", b"", -9))
+                records = []
+                with self.assertRaises(type(failure)) as caught:
+                    self.invoke(child, records.append)
+                self.assertIs(caught.exception, failure)
+                self.assertEqual(child.kill_count, 1)
+                self.assert_closed(child)
+                self.assertFalse(records[0].output_complete)
+                self.assertTrue(records[0].reaped)
+
+    def test_nonzero_query_never_returns_rows_and_does_not_signal_reaped_pid(self):
+        child = _FakeCensusChild((b"unusable rows", b"ps failed", 7))
+        records = []
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.invoke(child, records.append)
+        self.assertEqual((caught.exception.returncode, caught.exception.output, caught.exception.stderr),
+                         (7, b"unusable rows", b"ps failed"))
+        self.assertEqual(child.kill_count, 0)
+        self.assertTrue(records[0].output_complete and records[0].reaped)
+        self.assert_closed(child)
+
+    def test_kill_failure_is_diagnostic_without_masking_query_failure(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2)
+        child = _FakeCensusChild(failure, (b"partial", b"", 0), kill_error=PermissionError("kill refused"))
+        records = []
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertTrue(records[0].reaped)
+        self.assertFalse(records[0].output_complete)
+        self.assertIn("kill refused", records[0].cleanup_errors[0])
+        self.assert_closed(child)
+
+    def test_cleanup_timeout_has_one_deadline_and_reports_unreaped(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2, output=b"first")
+        cleanup_timeout = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 0.7, output=b"later partial")
+        child = _FakeCensusChild(failure, cleanup_timeout, wait_error=TimeoutError("reap unavailable"))
+        records = []
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, records.append, [100.0, 100.1, 100.4, 101.3, 101.4])
+        self.assertIs(caught.exception, failure)
+        self.assertAlmostEqual(child.communicate_timeouts[1], 0.7)
+        self.assertEqual(child.wait_timeouts, [0.0])
+        self.assertEqual(child.kill_count, 1)
+        self.assertFalse(records[0].reaped or records[0].output_complete)
+        self.assertIsNone(records[0].returncode)
+        self.assertEqual(records[0].stdout, b"later partial")
+        self.assertEqual(len(records[0].cleanup_errors), 2)
+        self.assertIn("census cleanup failed", " ".join(failure.__notes__))
+        self.assert_closed(child)
+
+    def test_async_during_cleanup_still_attempts_bounded_reap_and_closes(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2, output=b"partial")
+        child = _FakeCensusChild(failure, KeyboardInterrupt("cleanup interrupted"))
+        records = []
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(child.wait_timeouts, [1.0])
+        self.assertTrue(records[0].reaped)
+        self.assertFalse(records[0].output_complete)
+        self.assert_closed(child)
+
+    def test_close_failure_keeps_original_query_error_and_closes_other_pipe(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2)
+        child = _FakeCensusChild(failure, (b"", b"", -9))
+        child.stdout.close.side_effect = OSError("stdout close failed")
+        records = []
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertFalse(records[0].handles_closed)
+        self.assertIn("stdout.close", records[0].cleanup_errors[0])
+        self.assert_closed(child)
+
+    def test_healthy_query_with_close_failure_is_not_success(self):
+        failure = OSError("close failed")
+        child = _FakeCensusChild((b"rows", b"", 0))
+        child.stdout.close.side_effect = failure
+        records = []
+        with self.assertRaises(OSError) as caught:
+            self.invoke(child, records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertFalse(records[0].handles_closed)
+        self.assertEqual(child.kill_count, 0)
+        self.assert_closed(child)
+
+    def test_diagnostic_failure_cannot_mask_original_timeout(self):
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2)
+        child = _FakeCensusChild(failure, (b"", b"", -9))
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(child, mock.Mock(side_effect=RuntimeError("diagnostic sink failed")))
+        self.assertIs(caught.exception, failure)
+        self.assertIn("diagnostic sink failed", " ".join(failure.__notes__))
+        self.assert_closed(child)
+
+    def test_diagnostic_failure_after_healthy_query_propagates_after_close(self):
+        failure = KeyboardInterrupt("diagnostic cancelled")
+        child = _FakeCensusChild((b"rows", b"", 0))
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            self.invoke(child, mock.Mock(side_effect=failure))
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(child.kill_count, 0)
+        self.assert_closed(child)
+
+    def test_spawn_failure_has_no_owned_pid_and_preserves_exception(self):
+        failure = FileNotFoundError("ps missing")
+        records = []
+        with mock.patch("agent_supervisor.subprocess.Popen", side_effect=failure):
+            with self.assertRaises(FileNotFoundError) as caught:
+                query_process_census(diagnostic_callback=records.append)
+        self.assertIs(caught.exception, failure)
+        self.assertIsNone(records[0].pid)
+        self.assertIsNone(records[0].returncode)
+        self.assertFalse(records[0].reaped or records[0].output_complete)
+        self.assertTrue(records[0].handles_closed)
+
+    def test_optional_diagnostic_does_not_control_cleanup_or_success(self):
+        healthy = _FakeCensusChild((b"complete", b"", 0))
+        self.assertEqual(self.invoke(healthy, None), b"complete")
+        self.assert_closed(healthy)
+        failure = subprocess.TimeoutExpired(list(PROCESS_CENSUS_ARGV), 2)
+        failed = _FakeCensusChild(failure, (b"partial", b"", -9))
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.invoke(failed, None)
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(failed.kill_count, 1)
+        self.assert_closed(failed)
 
 
 if __name__ == "__main__":
