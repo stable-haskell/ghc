@@ -116,6 +116,8 @@ families =
   , Family "int-ge" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawGe" 72
   , Family "int-ne" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawNe" 72
   , Family "int-eq" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawEq" 72
+  , Family "word2int" "native-hs/plan-word-cast/fixtures/cast/Main.hs" "rawWord2Int" 20
+  , Family "int2word" "native-hs/plan-word-cast/fixtures/cast/Main.hs" "rawInt2Word" 20
   ]
 
 pinnedGhc :: FilePath
@@ -256,6 +258,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   require (requireWordShape name want binderId document)
   require (requireUnaryWordShape name want binderId document)
   require (requireWordComparisonShape name want binderId document)
+  require (requireCastShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
       command jar = compileCommand java (buildClasspath layout) jar docs
       ordinaryCommand = command ordinary
@@ -614,6 +617,89 @@ requireWordComparisonShape family want binderId doc =
       case fields of
         [("var", actual)] | sameIdent formal actual -> Right ()
         _ -> Left "fresh Word comparison operand differs from its exact ordered formal"
+
+-- Both cast directions require the fresh ORIGINAL unary primitive envelope;
+-- preserving 64 bits in the plan does not prove producer shape by itself.
+requireCastShape :: String -> WantedWorker -> JVal -> JVal -> Either String ()
+requireCastShape family want binderId doc =
+  case lookup family
+      [("word2int", ("word2Int#", "word", "int")),
+       ("int2word", ("int2Word#", "int", "word"))] of
+    Nothing -> Right ()
+    Just (expectedOp, inputRep, outputRep) -> do
+      entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+      entryFields <- object entry
+      binderFields <- field "binder" entryFields >>= object
+      actualBinder <- field "id" binderFields
+      identity True actualBinder
+      unless (sameIdent actualBinder binderId) (Left "fresh cast full binder changed")
+      binderFieldsId <- object actualBinder
+      unless (all (\(key, value) -> lookup key binderFieldsId == Just (JStr value))
+          [("unit", wwUnit want), ("module", wwModule want), ("name", wwName want), ("ns", wwNs want)])
+        (Left "fresh cast qualified identity differs")
+      reps <- field "reps" binderFields >>= array
+      unless (reps == [JStr "lifted"]) (Left "fresh cast top binder is not lifted")
+      rhs <- field "rhs" entryFields >>= object
+      kind <- field "kind" rhs >>= string
+      update <- field "update" rhs >>= string
+      free <- field "free" rhs >>= array
+      unless (kind == "closure" && update == "reentrant" && null free)
+        (Left "fresh cast worker is not closed/reentrant")
+      returns <- field "type_reps" rhs >>= array
+      unless (returns == [JStr outputRep]) (Left "fresh cast type_reps differs from its direction")
+      formals <- field "args" rhs >>= array
+      formalFields <- case formals of
+        [only] -> object only
+        _ -> Left "fresh cast worker must have exactly ONE formal"
+      formalReps <- field "reps" formalFields >>= array
+      unless (formalReps == [JStr inputRep]) (Left "fresh cast input rep differs from its direction")
+      formalId <- field "id" formalFields
+      identity False formalId
+      bodyFields <- field "body" rhs >>= object
+      tag <- field "e" bodyFields >>= string
+      unless (tag == "op") (Left "fresh cast body is not a direct original primitive")
+      op <- field "op" bodyFields >>= object
+      unless (lookup "k" op == Just (JStr "primop") && lookup "name" op == Just (JStr expectedOp))
+        (Left "fresh cast primitive differs from its direction")
+      results <- field "result_reps" bodyFields >>= array
+      unless (results == [JStr outputRep]) (Left "fresh cast direct result differs from its direction")
+      operands <- field "args" bodyFields >>= array
+      case operands of
+        [variable] -> do
+          fields <- object variable
+          case fields of
+            [("var", actual)] | sameIdent formalId actual -> Right ()
+            _ -> Left "fresh cast operand is not the exact sole formal"
+        _ -> Left "fresh cast must have exactly ONE original operand"
+  where
+    sameIdent (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameIdent _ _ = False
+    identity isGlobal value = do
+      fields <- object value
+      let hasOrd = lookup "ord" fields /= Nothing
+          keys = ["entity", "name", "ns"] ++ (if isGlobal then ["unit", "module"] else [])
+            ++ (if hasOrd then ["ord"] else [])
+      unless (sort (map fst fields) == sort keys && (isGlobal || hasOrd))
+        (Left "fresh cast identity fields/ordinal differ")
+      entity <- field "entity" fields >>= string
+      namespace <- field "ns" fields >>= string
+      identName <- field "name" fields >>= string
+      unless (entity == "binding" && namespace == "v" && not (null identName))
+        (Left "fresh cast identity is not a named value binding")
+      if isGlobal
+        then do
+          unit <- field "unit" fields >>= string
+          modul <- field "module" fields >>= string
+          unless (not (null unit) && not (null modul)) (Left "fresh cast qualified scope is empty")
+        else Right ()
+      case lookup "ord" fields of
+        Nothing -> Right ()
+        Just (JNum "0") -> Right ()
+        Just (JNum digits@(first : _))
+          | first >= '1' && first <= '9' && length digits <= 10
+            && all (\c -> c >= '0' && c <= '9') digits
+            && (length digits < 10 || digits <= "2147483647") -> Right ()
+        _ -> Left "fresh cast ordinal is not bounded canonical decimal"
 
 -- The JVM consumes everything before the main-class token. The trace option
 -- belongs to the compiler, so insert it after that ONE exact token only.
