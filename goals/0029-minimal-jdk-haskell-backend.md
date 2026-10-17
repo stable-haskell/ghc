@@ -235,6 +235,15 @@ branches, distinct inputs, overflow; malformed label/type/
 category-2-slot/descriptor/source-binding refusals. Legacy +1
 T1, its refusals, the frozen 7-key receipt, and the explicit
 stack are preserved; Goal30 stays blocked.
+Carried native oracle (Root sealed, no rewrites): outcome
+`0194bdef…354d3f`, SHA256SUMS `0c5bde8c…887c367c22`, 31 files /
+37,790,919B under `out/native-plan-bound-20261017/
+native-oracle` — source `345785de`, literal-4 and branch_gt
+mutants, `$wplanWorker` in all STG dumps, outputs `-1,26,2,
+minBound+5` / `2,26,2,5` / `26,27,maxBound-4,-10`. Carry
+these exact inputs for the assembled-JAR checks; never rerun
+natives unchanged. Plan JVM-candidate external strict replay
+next when assembled.
 
 Resolution: the +2 family-selector queue above is FROZEN at
 contract level and does not accumulate flags — the general
