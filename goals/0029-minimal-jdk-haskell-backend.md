@@ -91,9 +91,11 @@ three nodes (Param0/Const1/Add, root 2) plus consistent IR name
 against the selected qualified binding; independent binding to the
 UNIQUE TOPLEVEL full qualified ID under the same frozen input
 snapshot (reentrant, closed, one INT arg/result, full Var
-Ident.key equality). Known gaps stay open until fixed: Gate
-operand comparison is name+ord only (not full Ident, update
-omitted); EncoderMain short-name selection stays TEST-ONLY.
+Ident.key equality). Both known gaps are fixed: Gate operand
+comparison is full six-field Ident equality including the update
+tag (`3888651d`); production selection is the exact
+`--worker` full identity (`7621b0b7`). The old short-name mode
+stays intentionally TEST-ONLY (harness surprise prevention).
 Normal Reader/Admission retained.
 
 ## Acceptance criteria
@@ -195,6 +197,54 @@ Writer prepares NEW family-proof/helper/tests while the parent
 owns shared selector + Codegen glue; fresh native/JAR evidence
 with different edge values/overflow follows assembly. Whole
 backend NOT done.
+
+## Proposal (read-only review): HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN
+
+Review findings (pinned sources, no edits): Java still chooses
+slots and opcodes (`IrBodyEmitter.emitInline`: hardcoded
+`IntFamily` +# emitter, opcode switch, per-node word locals via
+the caller `m` allocator), entry/branch/bank/return shape
+(`Codegen` prologue, `goto_`/`areturn`, result-bank delivery),
+while `Jstg.Model` is a shape summary only (bind name/reps/
+rhs-kind/nargs/body-tag/primops — no slots, labels, or typed
+instructions). Every future literal/family flag re-pays this
+interpretation cost in Java. The scalable seam is therefore a
+HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN alongside the unchanged
+T1 — not a new public flag per operator or literal.
+
+Frozen plan scope (separately versioned, tiny): full binding/
+input/profile/ABI/owner/descriptor; typed physical locals
+(Haskell slots incl. reserved receiver/Fiber and 2-width);
+typed instructions + symbolic labels/entry states;
+exception regions/source meta (empty initially);
+limits/deterministic order. Haskell owns bank loads,
+conversions, arith, branches, result stores, Abi.RETURN. Java
+does mechanical ClassFile-API replay (labels/scopes/hierarchy/
+exception translation/verify bytes) ONLY: no `m.alloc`,
+no IntFamily, no JSTG semantic interpretation.
+
+MVP: one actual closed reentrant TWO-rawInt worker with a real
+surviving branch and several `+#`/`-#`/`*#`/`<#` ops, full-method
+Haskell slots + bank delivery; native/JAR evidence on both
+branches, distinct inputs, overflow; malformed label/type/
+category-2-slot/descriptor/source-binding refusals. Legacy +1
+T1, its refusals, the frozen 7-key receipt, and the explicit
+stack are preserved; Goal30 stays blocked.
+
+Resolution: the +2 family-selector queue above is FROZEN at
+contract level and does not accumulate flags — the general
+literal is demonstrated as the first plan instance under this
+proposal, not as a second selector. After the tiny contract
+freeze, THREE disjoint writers: (a) native plan/types/layout/
+lowering, (b) Java decoder/replay/verifier, (c) maintained
+Haskell accept fixture/tests; parent owns shared Main/Codegen/
+receipt/install only.
+
+Prerequisite (not granted here): ADR 0025 is scoped to the
+3-node v0 +1 worker; whole-method plans exceed it, so an ADR 0025
+amendment (or follow-on ADR) must be accepted before any plan
+implementation. This section is an architecture proposal to
+resolve, not a decision or approval packet.
 
 ## References
 
