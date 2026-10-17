@@ -212,8 +212,9 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
       ordinaryCommand = command ordinary
   -- The ordinary command succeeds completely BEFORE its record is consumed.
   -- This invocation owns the log and output; no old record can be supplied.
+  ordinaryArgs <- require (traceCompilerArgs (scArgs ordinaryCommand))
   (_, ordinaryTrace) <- run tools dir "ordinary-compile" dir (scTool ordinaryCommand)
-    ("--trace-phases" : scArgs ordinaryCommand)
+    ordinaryArgs
   regularNonempty ordinary
   target@(owner, method) <- require (recordedTarget binderId ordinaryTrace)
   ordinaryHash <- digest ordinary
@@ -315,6 +316,15 @@ qualifiedWorker wanted doc = do
   let want = WantedWorker unit modul wanted namespace
   _ <- selectTopWorker unit modul wanted namespace doc
   Right (want, ident)
+
+-- The JVM consumes everything before the main-class token. The trace option
+-- belongs to the compiler, so insert it after that ONE exact token only.
+traceCompilerArgs :: [String] -> Either String [String]
+traceCompilerArgs args =
+  case break (== "ghcjvm.compiler.Main") args of
+    (before, mainClass : after) | mainClass `notElem` after ->
+      Right (before ++ [mainClass, "--trace-phases"] ++ after)
+    _ -> Left "ordinary compiler argv must contain exactly one ghcjvm.compiler.Main token"
 
 recordedTarget :: JVal -> BS.ByteString -> Either String (String, String)
 recordedTarget binderId trace = do
