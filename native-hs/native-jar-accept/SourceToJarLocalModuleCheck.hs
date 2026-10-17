@@ -7,7 +7,8 @@
 -- C_SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE
 -- FRESH_OWNED_DIR.
 -- The CLI must be INSTALL_HOME/bin/jvm-unknown-java25-ghc-native. Its normal
--- installed tool records are used, without schema/frontend/tool overrides.
+-- installed resources are discovered without --home/schema/frontend/tool or
+-- resource overrides. Only CLI children remove GHC_JVM_HOME and JAVA_HOME.
 -- REPOSITORY supplies the unchanged localimport fixtures and jvm_sandbox.py;
 -- Python is TEST ONLY profile construction, never the production driver.
 --
@@ -22,7 +23,7 @@
 -- already sandboxed process (sandbox.h). The supplied immutable compiler
 -- profile is applied separately to every GHC/CLI/profile-builder child.
 -- This executable is not a replacement for the outer resource guard.
--- CLI invocations have 300s wall/60s CPU bounds, internal stages 120s/60s;
+-- CLI invocations have 300s wall/60s CPU bounds and use production defaults;
 -- native build/profile/runtime invocations have 120s/60s bounds. No unbounded
 -- subprocess or shell command is used. Runtime profiles reuse jvm_sandbox,
 -- deny network/fork, and JAR runs additionally deny Nix-store reads.
@@ -64,7 +65,7 @@ data Tools = Tools
 -- Roles are chosen at the call site, never inferred from argv or log labels.
 -- A guest receives ONLY its dedicated runtime profile, never a nested compiler
 -- profile. HOME/TMPDIR belong to that guest's exclusively owned runtime work.
-data ChildRole = CompilerChild | GuestRuntime FilePath FilePath FilePath
+data ChildRole = CompilerChild | InstalledCompiler | GuestRuntime FilePath FilePath FilePath
   deriving (Show)
 
 pinnedGhc :: FilePath
@@ -134,9 +135,8 @@ check tools ownedSpelling = do
         actualHelper <- BS.readFile helper
         assert "both actual compiler inputs equal the retained source snapshot"
           (actualMain == mainBytes && actualHelper == expectedHelper)
-      cliArgs = ["--home", installHome tools, "--timeout", "120", "--cpu", "60"]
-      compile name extra = run tools owned name sourceDir 300
-        (installedCli tools) (cliArgs ++ ["Main.hs"] ++ extra)
+      compile name extra = runChild InstalledCompiler tools owned name sourceDir 300
+        (installedCli tools) (["Main.hs"] ++ extra)
       successful label jar expectedName result = do
         (out, err) <- successBytes label result
         assert (label ++ ": exact public phase output and empty tool stderr")
@@ -196,7 +196,7 @@ check tools ownedSpelling = do
   finalBindings <- bindings tools boundPaths
   writeFile (owned </> "input-bindings.after.txt") (show finalBindings ++ "\n")
   assert "consumed tools, runtime helper and protected fixtures unchanged" (finalBindings == initialBindings)
-  putStrLn "PASS local-module installed native CLI: 2 native oracles, default/-o, helper freshness, 2 missing-helper refusals, 3 copied standalone-JAR runs"
+  putStrLn "PASS local-module installed native CLI autodiscovery: 2 native oracles, default/-o, helper freshness, 2 missing-helper refusals, 3 copied standalone-JAR runs"
 
 changeGreeting :: BS.ByteString -> IO BS.ByteString
 changeGreeting input = do
@@ -235,6 +235,7 @@ runChild role tools owned label cwd seconds tool args = do
       home = logDir </> "home"
       (environment, profile) = case role of
         CompilerChild -> (["TMPDIR=" ++ tmp, "HOME=" ++ home], compilerProfile tools)
+        InstalledCompiler -> (["-u", "GHC_JVM_HOME", "-u", "JAVA_HOME", "TMPDIR=" ++ tmp, "HOME=" ++ home], compilerProfile tools)
         GuestRuntime guestProfile guestHome guestTmp ->
           (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ guestHome, "TMPDIR=" ++ guestTmp], guestProfile)
       argv = environment ++ ["/usr/bin/sandbox-exec", "-f", profile, tool] ++ args
