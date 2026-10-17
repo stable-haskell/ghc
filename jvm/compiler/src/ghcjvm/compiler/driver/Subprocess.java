@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.driver;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/**
+ * Bounded subprocess execution for driver stages.
+ *
+ * <p>Every spawn is argv-style (never a shell string), runs with an
+ * explicit working directory, carries an explicit timeout, and drains
+ * stdout and stderr through fixed per-stream caps (1 MiB each). An
+ * overrun is never truncated silently: the outcome reports {@link
+ * Outcome#overCap} and the pipeline fails the build loudly, the same
+ * way the reference driver fails a run whose output passes its cap.
+ *
+ * <p>The child environment is a sanitized allowlist, not the inherited
+ * environment minus a denylist. Credential-shaped names are stripped
+ * first (deny patterns run before any keep rule, so a kept family can
+ * never smuggle one back in); then only these survive: the POSIX /
+ * toolchain identity set, the thirteen glibc locale categories, the
+ * enumerated Nix toolchain inputs, and the salted Nix wrapper-marker
+ * shape. Everything else is dropped. This mirrors the reference
+ * {@code agent_env.sanitize_env} name for name; the comments there
+ * carry the measured rationale, which is not repeated here.
+ *
+ * <p>Caller overrides are restricted to {@code PATH} and
+ * {@code PYTHONPATH} — the only two the reference pipeline ever
+ * passes (recorded frontend tool roots, recorded validator path) —
+ * and must arrive as complete values. Anything else is refused loudly
+ * rather than forwarded.
+ *
+ * <p>Timeout handling destroys only the direct child (then
+ * forcibly), reaps it, and reports {@link Outcome#timedOut}. The
+ * driver makes no process-group or supervision claim: unlike the
+ * reference process-group runner, a Java spawn cannot end the child's
+ * own descendants, and orphaned grandchildren are possible. The
+ * agreed process-group seam is still pending; nothing here supervises
+ * production. Reader threads are joined on a bound and a linger is
+ * reported loudly instead of racing silently.
+ *
+ * <p>No Python is ever spawned from this class itself; which stages
+ * are Python (the installed validator fallback, until parity) and
+ * which are {@code java} is the pipeline's decision.
+ */
+public final class Subprocess {
+  /** Per-stream capture cap; overruns refuse the build, never truncate. */
+  public static final int MAX_OUTPUT_BYTES = 1 << 20;
+
+  /** Grace for a destroyed child to exit before it is forcibly killed. */
+  private static final long DESTROY_GRACE_SECONDS = 5;
+
+  /** Bound for joining one stream-drain thread after the child is reaped. */
+  private static final long READER_JOIN_MILLIS = 30_000;
+
+  /** The only caller-override names the reference pipeline ever passes. */
+  private static final List<String> EXTRA_NAMES = List.of("PATH", "PYTHONPATH");
+
+  /** Credential-shaped names stripped before any keep rule (case-insensitive). */
+  private static final List<Pattern> DENY = List.of(
+      Pattern.compile("API[_-]?KEY", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("ACCESS[_-]?TOKEN", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("AUTH[_-]?TOKEN", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("SECRET", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("PASSWORD", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("PRIVATE[_-]?KEY", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("SSH_AUTH_SOCK", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("SSH_AGENT_PID", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("^SSH_KEY", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GITHUB_TOKEN", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("^GH_TOKEN$", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GITLAB_TOKEN", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GITLAB_PRIVATE_TOKEN", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("^AWS_", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GOOGLE_APPLICATION_CREDENTIALS", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("OPENAI_", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("ANTHROPIC_", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("XAI_API", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GROK_API", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("CACHIX_AUTH", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("NIX_USER_CONF", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("BROWSER", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("CHROME_", Pattern.CASE_INSENSITIVE),
+      Pattern.compile("GNUPGHOME", Pattern.CASE_INSENSITIVE));
+
+  /** POSIX/toolchain identity names kept verbatim. */
+  private static final List<String> KEEP = List.of(
+      "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
+      "TMPDIR", "TMP", "TEMP", "NIX_PATH", "NIX_SSL_CERT_FILE", "DEVELOPER_DIR",
+      "SDKROOT", "SSL_CERT_FILE", "JAVA_HOME", "MACOSX_DEPLOYMENT_TARGET",
+      "GHC0", "GHC_JVM_PROFILE", "GHC_JVM_SRC", "PYTHONPATH", "TZ",
+      "PYTHONHASHSEED", "PWD", "SHLVL", "_");
+
+  /** The glibc locale categories (a strict superset on darwin). */
+  private static final List<String> KEEP_LC = List.of(
+      "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_MONETARY",
+      "LC_NUMERIC", "LC_TIME", "LC_PAPER", "LC_NAME", "LC_ADDRESS",
+      "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION");
+
+  /** Enumerated Nix toolchain inputs (never matched by prefix). */
+  private static final List<String> KEEP_NIX = List.of(
+      "NIX_PATH", "NIX_SSL_CERT_FILE", "NIX_STORE", "NIX_PROFILES",
+      "NIX_USER_PROFILE_DIR", "NIX_BUILD_CORES", "NIX_BUILD_TOP",
+      "NIX_CC", "NIX_BINTOOLS", "NIX_APPLE_SDK_VERSION",
+      "NIX_CFLAGS_COMPILE", "NIX_CFLAGS_COMPILE_FOR_TARGET",
+      "NIX_CFLAGS_LINK", "NIX_LDFLAGS", "NIX_LDFLAGS_FOR_TARGET",
+      "NIX_LDFLAGS_BEFORE", "NIX_HARDENING_ENABLE", "NIX_ENFORCE_NO_NATIVE",
+      "NIX_DONT_SET_RPATH", "NIX_DONT_SET_RPATH_FOR_BUILD",
+      "NIX_NO_SELF_RPATH", "NIX_IGNORE_LD_THROUGH_GCC");
+
+  /** Salted Nix wrapper markers: known family, known role, triple. */
+  private static final Pattern KEEP_NIX_MARKER = Pattern.compile(
+      "^NIX_(?:CC|BINTOOLS|PKG_CONFIG)_WRAPPER_TARGET_(?:HOST|BUILD|TARGET)_[A-Za-z0-9_]+$");
+
+  private Subprocess() {}
+
+  /** What a bounded stage execution produced. */
+  public record Outcome(
+      int exit,
+      String stdout,
+      String stderr,
+      /** True when a stream passed the cap: bytes were lost, fail loudly. */
+      boolean overCap,
+      /** True when a drain thread was still alive after the join bound. */
+      boolean readersLingered,
+      boolean timedOut) {}
+
+  /** The sanitized allowlist over the current process environment. */
+  public static Map<String, String> sanitizedBase() {
+    return sanitize(System.getenv());
+  }
+
+  /** The sanitized allowlist over an explicit map (test seam). */
+  static Map<String, String> sanitize(Map<String, String> env) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Map.Entry<String, String> entry : env.entrySet()) {
+      if (denied(entry.getKey())) {
+        continue;
+      }
+      if (KEEP.contains(entry.getKey())
+          || KEEP_LC.contains(entry.getKey())
+          || KEEP_NIX.contains(entry.getKey())
+          || KEEP_NIX_MARKER.matcher(entry.getKey()).matches()) {
+        out.put(entry.getKey(), entry.getValue());
+      }
+    }
+    return Map.copyOf(out);
+  }
+
+  private static boolean denied(String name) {
+    for (Pattern pattern : DENY) {
+      if (pattern.matcher(name).find()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Runs {@code argv} with {@code cwd} as its working directory.
+   *
+   * @param extraEnv complete caller-override values for {@code PATH}
+   *     and/or {@code PYTHONPATH} only; any other name is refused
+   */
+  public static Outcome run(
+      List<String> argv, Path cwd, Duration timeout, Map<String, String> extraEnv)
+      throws IOException {
+    Objects.requireNonNull(argv, "argv");
+    Objects.requireNonNull(cwd, "cwd");
+    Objects.requireNonNull(timeout, "timeout");
+    Objects.requireNonNull(extraEnv, "extraEnv");
+    if (argv.isEmpty()) {
+      throw new IllegalArgumentException("argv must not be empty");
+    }
+    for (String name : extraEnv.keySet()) {
+      if (!EXTRA_NAMES.contains(name)) {
+        throw new IllegalArgumentException(
+            "refusing to forward non-allowlisted override " + name
+                + "; the pipeline passes PATH/PYTHONPATH only");
+      }
+      if (denied(name)) {
+        throw new IllegalArgumentException("refusing to forward credential variable " + name);
+      }
+    }
+    ProcessBuilder builder = new ProcessBuilder(new ArrayList<>(argv));
+    builder.directory(cwd.toFile());
+    Map<String, String> env = builder.environment();
+    env.clear();
+    env.putAll(sanitizedBase());
+    env.putAll(extraEnv);
+    Process process = builder.start();
+    try {
+      process.getOutputStream().close();
+    } catch (IOException e) {
+      process.destroyForcibly();
+      throw new IOException("cannot close stage stdin for " + argv.get(0), e);
+    }
+    CappedReader stdoutReader = new CappedReader(process.getInputStream());
+    CappedReader stderrReader = new CappedReader(process.getErrorStream());
+    Thread stdoutThread = new Thread(stdoutReader, "driver-stdout");
+    Thread stderrThread = new Thread(stderrReader, "driver-stderr");
+    stdoutThread.setDaemon(true);
+    stderrThread.setDaemon(true);
+    stdoutThread.start();
+    stderrThread.start();
+    boolean finished;
+    try {
+      finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      process.destroyForcibly();
+      throw new IOException("interrupted while waiting for " + argv.get(0), e);
+    }
+    boolean timedOut = false;
+    if (!finished) {
+      timedOut = true;
+      process.destroy();
+      reap(process);
+    }
+    // Reap the direct child so its exit status is collected; only when
+    // this returns is the child fully reaped.
+    try {
+      process.waitFor();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      process.destroyForcibly();
+      throw new IOException("interrupted while reaping " + argv.get(0), e);
+    }
+    // Non-short-circuit | on purpose: both drains are always joined.
+    boolean lingered = !join(stdoutThread) | !join(stderrThread);
+    int exit;
+    try {
+      exit = process.exitValue();
+    } catch (IllegalThreadStateException e) {
+      exit = -1;
+    }
+    boolean overCap = stdoutReader.truncated() || stderrReader.truncated();
+    return new Outcome(
+        exit,
+        stdoutReader.text(),
+        stderrReader.text(),
+        overCap,
+        lingered,
+        timedOut);
+  }
+
+  /** Destroy, grace, forcibly destroy, grace: the direct child only. */
+  private static void reap(Process process) {
+    try {
+      if (!process.waitFor(DESTROY_GRACE_SECONDS, TimeUnit.SECONDS)) {
+        process.destroyForcibly();
+        process.waitFor(DESTROY_GRACE_SECONDS, TimeUnit.SECONDS);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      process.destroyForcibly();
+    }
+  }
+
+  /** Joins a drain thread on a bound; false when it lingered past it. */
+  private static boolean join(Thread thread) {
+    try {
+      thread.join(READER_JOIN_MILLIS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+    return !thread.isAlive();
+  }
+
+  /** Stream drain capped at {@link #MAX_OUTPUT_BYTES}; overruns flag. */
+  private static final class CappedReader implements Runnable {
+    private final InputStream stream;
+    private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    private boolean truncated;
+
+    CappedReader(InputStream stream) {
+      this.stream = stream;
+    }
+
+    @Override
+    public void run() {
+      byte[] chunk = new byte[8192];
+      try (InputStream in = stream) {
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+          int room = MAX_OUTPUT_BYTES - buffer.size();
+          if (room <= 0) {
+            truncated = true;
+            continue;
+          }
+          buffer.write(chunk, 0, Math.min(room, read));
+          if (read > room) {
+            truncated = true;
+          }
+        }
+      } catch (IOException e) {
+        truncated = true;
+      }
+    }
+
+    String text() {
+      return buffer.toString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    boolean truncated() {
+      return truncated;
+    }
+  }
+}

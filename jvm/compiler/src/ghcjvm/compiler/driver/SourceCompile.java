@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.driver;
+
+import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Source compile orchestration: frontend discovery of JSTG documents from a
+ * caller-spelled source path.
+ *
+ * <p>The frontend runs with the request's {@code invocationCwd} as its own
+ * working directory and receives the source path exactly as spelled, plus an
+ * absolute {@code -i} include root (the source's parent, joined onto one
+ * flag) and absolute driver-owned JSTG and GHC output directories. The caller's spelling is kept separate from
+ * the resolved filesystem identity at every step: when the native resolved
+ * path (symlinks, case, {@code ..}) differs from the spelled candidate, both
+ * are recorded and the spelling is still what travels downstream and into
+ * diagnostics. A native/JVM path mismatch is never normalized away.
+ */
+public final class SourceCompile {
+  private SourceCompile() {}
+
+  /**
+   * The two faces of a source: the caller's spelling and the filesystem's
+   * answer. Downstream stages must use {@link #sourceSpelling} for identity
+   * and display; {@link #resolved} exists so a mismatch can be reported,
+   * never to rewrite the spelling.
+   */
+  public record Identity(
+      String sourceSpelling, Path invocationCwd, Path candidate, Path resolved) {
+    public Identity {
+      Objects.requireNonNull(sourceSpelling, "sourceSpelling");
+      Objects.requireNonNull(invocationCwd, "invocationCwd");
+      Objects.requireNonNull(candidate, "candidate");
+      Objects.requireNonNull(resolved, "resolved");
+    }
+  }
+
+  /** Resolves the spelling against the invocation directory. */
+  public static Identity identify(String sourceSpelling, Path invocationCwd)
+      throws IOException {
+    Path candidate = invocationCwd.resolve(sourceSpelling).normalize();
+    Path resolved;
+    try {
+      resolved = candidate.toRealPath();
+    } catch (NoSuchFileException e) {
+      throw new IOException(
+          "source not found: " + sourceSpelling + " (from " + invocationCwd + ")", e);
+    }
+    return new Identity(sourceSpelling, invocationCwd, candidate, resolved);
+  }
+
+  /** The absolute {@code -i} include root: the spelled candidate's parent. */
+  public static Path sourceParent(Identity identity) throws IOException {
+    Path parent = identity.candidate().toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new IOException("source has no parent directory: " + identity.sourceSpelling());
+    }
+    return parent;
+  }
+
+  /**
+   * Records a diagnostic when the resolved identity differs from the spelled
+   * candidate. The spelling still travels downstream unchanged.
+   */
+  public static void checkSpelling(Identity identity, Diagnostics diagnostics) {
+    if (!identity.candidate().equals(identity.resolved())) {
+      diagnostics.note(
+          "source-spelling",
+          "spelling kept as given; resolved identity differs: spelled="
+              + identity.candidate()
+              + " resolved="
+              + identity.resolved());
+    } else {
+      diagnostics.note("source-spelling", "spelling matches resolved identity");
+    }
+  }
+
+  /**
+   * Frontend argv, exactly the reference executable op's frontend step:
+   * the executable, {@code --jstg-out} JSTG dir, the bare opt level, {@code
+   * -no-link}, {@code -outputdir} over a driver-owned directory, the
+   * include root joined onto {@code -i} (one argument, never separated),
+   * and the source by its original spelling. The caller runs this with
+   * the request's {@code invocationCwd} as the child working directory
+   * and the recorded frontend tool roots prepended to {@code PATH}.
+   */
+  public static List<String> frontendArgv(
+      Resources resources, Identity identity, String opt, Path jstgOutDir, Path ghcOutDir) {
+    List<String> argv = new ArrayList<>();
+    argv.add(resources.frontendExe().toString());
+    argv.add("--jstg-out");
+    argv.add(jstgOutDir.toAbsolutePath().toString());
+    argv.add(opt);
+    argv.add("-no-link");
+    argv.add("-outputdir");
+    argv.add(ghcOutDir.toAbsolutePath().toString());
+    argv.add("-i" + sourceParentUnchecked(identity).toString());
+    argv.add(identity.sourceSpelling());
+    return List.copyOf(argv);
+  }
+
+  /**
+   * The absolute {@code -i} include root, or the spelling when the
+   * source has no parent directory (the frontend then reports the real
+   * error; the driver invents none).
+   */
+  private static Path sourceParentUnchecked(Identity identity) {
+    try {
+      return sourceParent(identity);
+    } catch (IOException e) {
+      return identity.candidate().toAbsolutePath();
+    }
+  }
+}
