@@ -28,6 +28,10 @@ import java.util.zip.ZipFile;
  * compiler archive. This is not a JSTG validator or a source/doc hash provider.
  * Haskell owns those byte bindings, full document validation, classification,
  * selection, replay and atomic publication. No class is defined or executed.
+ * Link inspection is scoped to recorded owners using the current writer's
+ * exact {@code owner + ".link.json"} resource key, then binds the actual
+ * manifest contents. Unrelated boot manifests are never read. The recorded
+ * class ZIP key remains independent of this writer-owned link key.
  *
  * <p>{@code AutoArchiveCheck ABSOLUTE_RECORD_FILE ABSOLUTE_ORDINARY_JAR} emits
  * no stdout. Status 0 is silent on both streams; 2 is usage, 3 is content
@@ -226,11 +230,18 @@ public final class AutoArchiveCheck {
   private static void inspect(Record record, JarFile jar) throws IOException, Json.Refused {
     Set<String> names = new HashSet<>();
     Map<String, JarEntry> entries = new HashMap<>();
-    List<JarEntry> links = new ArrayList<>();
+    Set<String> links = new HashSet<>();
     Set<String> needed = new HashSet<>();
     needed.add(ENTRY);
     for (Row row : record.rows()) {
       needed.add(row.classEntry());
+      // Main emits this exact key from cg.className, the actual class owner.
+      // It is NOT derived from the document name or the independent class ZIP
+      // entry. Actual class bytes are checked against row.owner below before
+      // any selected manifest is accepted.
+      String link = row.owner() + ".link.json";
+      links.add(link);
+      needed.add(link);
     }
     var enumeration = jar.entries();
     while (enumeration.hasMoreElements()) {
@@ -238,9 +249,6 @@ public final class AutoArchiveCheck {
       require(names.add(entry.getName()), "duplicate ZIP entry");
       if (needed.contains(entry.getName())) {
         entries.put(entry.getName(), entry);
-      }
-      if (entry.getName().endsWith(".link.json")) {
-        links.add(entry);
       }
     }
     Map<String, Object> entry = parse(zipBytes(jar, entries.get(ENTRY), LINK_LIMIT));
@@ -275,14 +283,13 @@ public final class AutoArchiveCheck {
 
     Map<Row, Integer> hits = new HashMap<>();
     int rootHits = 0;
-    for (JarEntry link : links) {
-      Map<String, Object> manifest = parse(zipBytes(jar, link, LINK_LIMIT));
-      if (!record.module().equals(manifest.get("module"))) {
-        continue;
-      }
+    for (String link : links) {
+      Map<String, Object> manifest = parse(zipBytes(jar, entries.get(link), LINK_LIMIT));
+      require(record.module().equals(manifest.get("module")), "selected link declaring module mismatch");
       require("ghc-jvm-link".equals(manifest.get("format"))
           && Integer.valueOf(2).equals(manifest.get("version")), "invalid declaring link manifest header");
       String owner = string(manifest.get("class"));
+      require(link.equals(owner + ".link.json"), "selected link class differs from its verified owner");
       for (Object value : Json.arr(manifest.get("bindings"), "link bindings")) {
         Map<String, Object> binding = object(value);
         Object id = binding.get("id");
