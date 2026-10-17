@@ -2245,9 +2245,23 @@ admitted) except 3-sample parent PASS. Research closed: Root
 v1 replay verdict PASS (archived qualified outcome);
 bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
 (`7e9c51ad`). Next runnable results: plan terminal → intake;
-capture correction fires after. Heavy ROOT-ACTIVE (normal2
-batch exec33026 from 04:47Z; no other heavy until release;
-narrow checks may overlap).
+capture correction fires after. Heavy FREE (normal2 batch COMPLETE 4/4 new PASS native+JAR,
+exact goldens/empty/0, total 167.87s, 20 groups + 8 sandboxes
+gone, no residue; now 12 unique PASS of 227, 215 unrun, 0
+failures among selected; NOT primop/compiler qualification).
+
+MVP glue grounding (for plan intake review): entry labels come
+from first-pass `newBlock(blocks.size)` over the admitted top
+closure ordinal (`Codegen` 550-575); method `b<label>` resolves
+the fullIdent, never a guessed Haskell number. The whole-method
+plan replaces `spec.body` BEFORE the normal `m.bind`/`loadW`
+prologue (`entryBlock` 1102-1124) since it already contains
+prologue/tail. Production exact-2-rawINT formals use word
+banks 0/1 (`wi=0`); prototype indices 1/2 are toy
+parameterization only. Projection must derive positional banks
+and method identity from shared context/native naming; Java
+replays mechanically (no `m.alloc`, no JSTG lowering). Native
+oracle `0194bdef` (3 native PASS) preserved and carried.
 
 ## Fan-out complete: case + let + exec-route intaken and committed
 One owner, three concurrent isolated agents, no synthesis child.
