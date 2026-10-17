@@ -7,12 +7,13 @@
 module Main (main) where
 
 import Jstg.Gate (Ident (..), readIdent)
-import Jstg.Json (JVal (..))
+import Jstg.Json (JVal (..), parseJson)
 import NativePlanAuto
 import PlanAdmission (MethodSpec (..))
 import PlanLower
 import PlanModel
 import PlanRoute (LaneVerdict (..))
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -166,7 +167,7 @@ positiveChecks =
 badRecords :: [(String,JVal)]
 badRecords =
   [("not object",JArr [])
-  ,("version",put "plan_targets_v" (JNum "2") baseRecord)
+  ,("future version",put "plan_targets_v" (JNum "3") baseRecord)
   ,("version string",put "plan_targets_v" (JStr "1") baseRecord)
   ,("missing version",dropKey "plan_targets_v" baseRecord)
   ,("stale doc",put "doc_sha256" (JStr (replicate 64 'c')) baseRecord)
@@ -251,11 +252,191 @@ decisionChecks =
     good = plan first 7
     withDecoded check = case decodeTargetRecord expected baseRecord of Right decoded -> check decoded; Left _ -> False
 
-main :: IO ()
-main = do
-  let checks = positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
-        ++ decisionChecks
-      failures = [name | (name,ok) <- checks, not ok]
+-- Target-record schema2 is independent of the unchanged native-plan gates.
+record2 :: [JVal] -> JVal
+record2 = put "plan_targets_v" (JNum "2") . record
+
+marker2 :: JVal
+marker2 = put "plan_targets_v" (JNum "2") marker
+
+fieldIdentity :: String -> String -> JVal
+fieldIdentity name parentName = put "parent" (JStr parentName)
+  (put "ns" (JStr "f") (identity name Nothing))
+
+fieldA, fieldB, sameA, sameB :: JVal
+fieldA = fieldIdentity "fldA" "R"
+fieldB = fieldIdentity "fldB" "R"
+sameA = fieldIdentity "shared" "A"
+sameB = fieldIdentity "shared" "B"
+
+-- Exact identity retained in the qualified pinned boot document:
+-- GHC.Internal.IO.FD.jstg.json SHA256
+-- 1dc1112036e2816d37d58384bac429abe2889e53178e54242f08c93bc798a24e.
+-- This is an identity/header unit model, not a synthetic full-document oracle.
+fdField :: JVal
+fdField = JObj [("entity",JStr "binding"),("unit",JStr "ghc-internal"),
+  ("module",JStr "GHC.Internal.IO.FD"),("name",JStr "fdFD"),
+  ("ns",JStr "f"),("parent",JStr "FD")]
+
+fdExpected :: ExpectedBindings
+fdExpected = expected {expEntryDoc="GHC.Internal.IO.FD",
+  expDocSha="1dc1112036e2816d37d58384bac429abe2889e53178e54242f08c93bc798a24e"}
+
+bindRecord :: ExpectedBindings -> JVal -> JVal
+bindRecord expB = put "entry_doc" (JStr (expEntryDoc expB))
+  . put "doc_sha256" (JStr (expDocSha expB))
+
+fieldEvidenceChecks :: [(String,Bool)]
+fieldEvidenceChecks =
+  [("real FD identity empty schema1 record",run fdExpected fdDoc (bindRecord fdExpected (record [])) []
+      == KeepOrdinary NoEligible)
+  ,("real FD identity schema1 budget",run fdExpected fdDoc (bindRecord fdExpected marker) []
+      == KeepOrdinary OutOfBudget)
+  ,("real FD identity empty schema2 record",run fdExpected fdDoc (bindRecord fdExpected (record2 [])) []
+      == KeepOrdinary NoEligible)
+  ,("real FD identity schema2 budget",run fdExpected fdDoc (bindRecord fdExpected marker2) []
+      == KeepOrdinary OutOfBudget)]
+  where
+    fdDoc = put "module" (JObj [("unit",JStr "ghc-internal"),
+      ("name",JStr "GHC.Internal.IO.FD")]) (document [fdField])
+
+schema2Checks :: [(String,Bool)]
+schema2Checks =
+  [("schema2 value compatibility",run expected baseDoc (record2 [row first 7])
+      [tuple first 7 (UniqueAdmitted (plan first 7))] == RecompileOne (worker first) (plan first 7))
+  ,("schema2 field rows ordinary",run expected (document [fieldA,fieldB]) fieldsRecord [] == KeepOrdinary NoEligible)
+  ,("schema2 same name different parent",run expected (document [sameA,sameB])
+      (record2 [row sameA 7,row sameB 8]) [] == KeepOrdinary NoEligible)
+  ,("schema2 empty parent",run expected (document [emptyParent])
+      (record2 [row emptyParent 7]) [] == KeepOrdinary NoEligible)
+  ,("schema2 field rows hidden from candidate rows",case decodeTargetRecord expected fieldsRecord of
+      Right decoded -> null (targetRows decoded) && null (targetClasses decoded)
+      Left _ -> False)
+  ,("schema2 mixed exact candidate accessors",case decodeTargetRecord expected mixedRecord of
+      Right decoded -> targetRows decoded == [(ident first,method 7)]
+        && targetClasses decoded == [(ident first,"archive/Recorded Value.class")]
+      Left _ -> False)
+  ,("schema2 native candidate plus fields",run expected (document [fieldA,first,fieldB]) mixedRecord
+      [tuple first 7 (UniqueAdmitted (plan first 7))] == RecompileOne (worker first) (plan first 7))
+  ,("schema2 multiple native candidates plus fields",run expected (document [first,fieldA,second])
+      (record2 [row first 7,row fieldA 9,row second 8])
+      [tuple first 7 (UniqueAdmitted (plan first 7)),tuple second 8 (UniqueAdmitted (plan second 8))]
+      == KeepOrdinary (MultipleEligible [worker first,worker second]))
+  ,("schema2 canonical ordinal identities distinct",run expected (document [ordinal0,ordinalMax])
+      (record2 [row ordinal0 7,row ordinalMax 8]) [] == KeepOrdinary NoEligible)
+  ,("schema2 key order including parent",run expected (reverseKeys (document [sameA,sameB]))
+      (reverseKeys (record2 [row sameA 7,row sameB 8])) [] == KeepOrdinary NoEligible)
+  ,("schema1 field row still refused",isDecodeRefused (record [row fieldA 7]))
+  ,("schema1 non-value row still refused",isDecodeRefused (record [row typeName 7]))
+  ,("schema2 field cannot be a classified tuple",isRefused (run expected (document [fieldA])
+      (record2 [row fieldA 7]) [tuple fieldA 7 OutsideNativeIR]))
+  ,("schema2 field cannot smuggle an admitted plan",isRefused (run expected (document [fieldA])
+      (record2 [row fieldA 7]) [tuple fieldA 7 (UniqueAdmitted (plan first 7))]))
+  ,("schema2 missing candidate tuple",isRefused (run expected (document [fieldA,first]) mixedRecord []))
+  ,("schema2 field ghost",isRefused (run expected baseDoc (record2 [row fieldA 7]) []))
+  ,("schema2 parent ghost",isRefused (run expected (document [sameA]) (record2 [row sameB 7]) []))
+  ,("schema2 ordinal ghost",isRefused (run expected (document [ordinal0]) (record2 [row ordinalMax 7]) []))
+  ,("schema2 namespace ghost",isRefused (run expected (document [sameA])
+      (record2 [row (identity "shared" Nothing) 7]) [tuple (identity "shared" Nothing) 7 OutsideNativeIR]))
+  ,("schema2 duplicate field row",decodeTargetRecord expected (record2 [row sameA 7,row sameA 8]) == Left DuplicateRows)
+  ,("schema2 duplicate method across distinct parents",decodeTargetRecord expected
+      (record2 [row sameA 7,row sameB 7]) == Left DuplicateRows)
+  ,("schema2 duplicate original field",isRefused (run expected (document [sameA,sameA]) (record2 []) []))
+  ,("schema2 duplicate original field even under budget",isRefused (run expected (document [sameA,sameA]) marker2 []))
+  ,("schema2 unrecorded parent still checked",isRefused (run expected (document [dropKey "parent" fieldA]) (record2 []) []))
+  ,("schema2 wrong original parent type",isRefused (run expected (document [put "parent" JNull fieldA]) marker2 []))
+  ,("schema2 duplicate original parent key",isRefused (run expected
+      (document [duplicate "parent" (JStr "R") fieldA]) (record2 []) []))
+  ,("schema2 1024 fields within the row bound",case decodeTargetRecord expected (record2
+      [row (fieldIdentity ("field" ++ show n) "R") n | n <- [0..1023]]) of
+      Right decoded -> null (targetRows decoded) && null (targetClasses decoded)
+      Left _ -> False)
+  ,("schema2 1025 fields refused",isDecodeRefused (record2
+      [row (fieldIdentity ("field" ++ show n) "R") n | n <- [0..1024]]))
+  ,("schema2 outside candidate banks still checked",isDecodeRefused
+      (record2 [put "bank_x" (JNum "1") (row fieldA 7)]))
+  ,("schema2 outside candidate class still checked",isDecodeRefused
+      (record2 [put "class" (JStr "../Bad.class") (row fieldA 7)]))
+  ,("schema2 outside candidate method still checked",isDecodeRefused
+      (record2 [put "method" (JStr "b01") (row fieldA 7)]))]
+  ++ [("schema2 namespace " ++ ns,run expected (document [value]) (record2 [row value 7]) [] == KeepOrdinary NoEligible)
+     | ns <- ["d","t","tv"], let value = put "ns" (JStr ns) (identity "other" Nothing)]
+  ++ [("schema2 malformed field " ++ name,isDecodeRefused (record2 [row value 7]))
+     | (name,value) <-
+       [("missing parent",dropKey "parent" fieldA),("null parent",put "parent" JNull fieldA),
+        ("numeric parent",put "parent" (JNum "0") fieldA),
+        ("duplicate parent",duplicate "parent" (JStr "R") fieldA),
+        ("extra field",put "extra" JNull fieldA),
+        ("unknown namespace",put "ns" (JStr "unknown") fieldA),
+        ("parent on value",put "parent" (JStr "R") first),
+        ("parent on type",put "parent" (JStr "R") typeName),
+        ("local field",dropKey "module" fieldA),
+        ("nonbinding entity",put "entity" (JStr "constructor") fieldA)]]
+  ++ [("schema2 malformed field ordinal " ++ name,isDecodeRefused
+      (record2 [row (put "ord" value fieldA) 7]))
+     | (name,value) <- [("string",JStr "0"),("negative",JNum "-1"),("leading zero",JNum "01"),
+         ("positive sign",JNum "+0"),("out of range",JNum "2147483648"),("non-ASCII",JNum "٠")]]
+  where
+    emptyParent = fieldIdentity "empty" ""
+    typeName = put "ns" (JStr "t") (identity "T" Nothing)
+    ordinal0 = put "ord" (JNum "0") sameA
+    ordinalMax = put "ord" (JNum "2147483647") sameA
+    fieldsRecord = record2 [row fieldA 8,row fieldB 9]
+    mixedRecord = record2 [row fieldA 8,
+      put "class" (JStr "archive/Recorded Value.class") (row first 7),row fieldB 9]
+
+-- Optional narrow failing-first mode: consume an EXISTING bound, strict-UTF8
+-- field-containing document directly, without recompiling or fabricating it.
+-- The caller binds its SHA and full validation; these checks exercise identity
+-- selection only. Source SHA is a unit assertion and no plan is admitted here.
+realFieldChecks :: String -> JVal -> [(String,Bool)]
+realFieldChecks docSha doc@(JObj fields) = case lookup "module" fields of
+  Just (JObj moduleFields) -> case lookup "name" moduleFields of
+    Just (JStr entryName) ->
+      let expB = expected {expEntryDoc=entryName,expDocSha=docSha}
+          empty = bindRecord expB (record [])
+          budget = bindRecord expB marker
+       in [("real document contains a parent-aware field",hasField doc)
+          ,("real document empty schema1 record",run expB doc empty [] == KeepOrdinary NoEligible)
+          ,("real document schema1 budget",run expB doc budget [] == KeepOrdinary OutOfBudget)]
+    _ -> [("real document module name",False)]
+  _ -> [("real document module",False)]
+realFieldChecks _ _ = [("real document object",False)]
+
+hasField :: JVal -> Bool
+hasField (JObj fields) = case lookup "bindings" fields of
+  Just (JArr groups) -> any groupField groups
+  _ -> False
+  where
+    groupField (JObj groupFields) = case lookup "binds" groupFields of
+      Just (JArr binds) -> any bindingField binds
+      _ -> bindingField (JObj groupFields)
+    groupField _ = False
+    bindingField (JObj bindingFields) = case lookup "binder" bindingFields of
+      Just (JObj binderFields) -> case lookup "id" binderFields of
+        Just (JObj idFields) -> lookup "ns" idFields == Just (JStr "f")
+          && case lookup "parent" idFields of Just (JStr _) -> True; _ -> False
+        _ -> False
+      _ -> False
+    bindingField _ = False
+hasField _ = False
+
+report :: [(String,Bool)] -> IO ()
+report checks = do
+  let failures = [name | (name,ok) <- checks, not ok]
   mapM_ (hPutStrLn stderr . ("FAIL " ++)) failures
   if null failures then putStrLn ("NativePlanAutoCheck: " ++ show (length checks) ++ " checks passed")
     else exitFailure
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
+      ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks)
+    ["--field-document-only",path,docSha] -> do
+      raw <- readFile path
+      case parseJson raw of
+        Left why -> hPutStrLn stderr ("field document parse failed: " ++ why) >> exitFailure
+        Right doc -> report (realFieldChecks docSha doc)
+    _ -> hPutStrLn stderr "usage: NativePlanAutoCheck [--field-document-only DOC DOC_SHA256]" >> exitFailure

@@ -43,16 +43,31 @@ data AutoDecision
   deriving (Eq, Show)
 
 -- Constructors stay private: callers cannot bypass strict record decoding.
-data Row = Row Ident MethodSpec String deriving (Eq, Show)
+-- Gate.Ident is deliberately the six-field native value projection. Keep
+-- parent separately in this private key BEFORE any equality/duplicate/coverage
+-- check; field identities with the same spelling and different parents differ.
+data BindingIdentity = BindingIdentity Ident (Maybe String) deriving (Eq, Show)
+data RecordSchema = ValuesV1 | BindingsV2 deriving (Eq, Show)
+data Row = Row BindingIdentity MethodSpec String deriving (Eq, Show)
 data TargetRecord = TargetRecord ExpectedBindings Bool [Row] deriving (Eq, Show)
 
 targetRows :: TargetRecord -> [(Ident, MethodSpec)]
-targetRows (TargetRecord _ _ rows) = [(ident, method) | Row ident method _ <- rows]
+targetRows (TargetRecord _ _ rows) = [(ident, method) | (ident, method, _) <- candidates rows]
+
+-- Only value bindings belong to the unchanged native projector contract.
+-- Other schema2 rows remain in TargetRecord for full identity validation.
+nativeIdentity :: BindingIdentity -> Maybe Ident
+nativeIdentity (BindingIdentity ident Nothing) | identNs ident == Just "v" = Just ident
+nativeIdentity _ = Nothing
+
+candidates :: [Row] -> [(Ident, MethodSpec, String)]
+candidates rows = [(ident, method, entry) | Row full method entry <- rows,
+  Just ident <- [nativeIdentity full]]
 
 -- | Exact recorded ZIP entry keys, for the parent to bind against the actual
 -- successful ordinary archive. No owner-to-entry conversion or normalization.
 targetClasses :: TargetRecord -> [(Ident, String)]
-targetClasses (TargetRecord _ _ rows) = [(ident, entry) | Row ident _ entry <- rows]
+targetClasses (TargetRecord _ _ rows) = [(ident, entry) | (ident, _, entry) <- candidates rows]
 
 type Fields = [(String, JVal)]
 
@@ -94,24 +109,33 @@ expectedValid :: ExpectedBindings -> Either RecordError ()
 expectedValid expected = unless
   (not (null (expEntryDoc expected)) && hash (expDocSha expected) && hash (expSrcSha expected)) bad
 
--- Unlike Gate's deliberately shallow reader, require an exact global value
--- identity shape and a numeric canonical ordinal. Object key order is irrelevant.
-fullIdent :: JVal -> Either RecordError Ident
+-- Complete global binding key for schema2 AND the original document. The
+-- schema's parent iff ns=f rule applies even when no row is a native candidate;
+-- an empty field parent is valid. Key order has no semantic significance.
+fullIdent :: JVal -> Either RecordError BindingIdentity
 fullIdent value = do
   fields <- object value
   let required = ["entity", "unit", "module", "name", "ns"]
-  exact (if lookup "ord" fields == Nothing then required else "ord" : required) fields
+      ordinalKeys = if lookup "ord" fields == Nothing then [] else ["ord"]
   entity <- text "entity" fields
   ns <- text "ns" fields
   unit <- text "unit" fields
   modul <- text "module" fields
   name <- text "name" fields
-  unless (entity == "binding" && ns == "v" && all (not . null) [unit,modul,name]) bad
+  unless (entity == "binding" && ns `elem` ["v","d","t","tv","f"]
+      && all (not . null) [unit,modul,name]) bad
+  parent <- case (ns, lookup "parent" fields) of
+    ("f", Just (JStr valueParent)) -> Right (Just valueParent)
+    ("f", _) -> bad
+    (_, Nothing) -> Right Nothing
+    _ -> bad
+  exact (required ++ ordinalKeys ++ ["parent" | ns == "f"]) fields
   case lookup "ord" fields of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalNat ordinal -> Right ()
     _ -> bad
-  either (const bad) Right (readIdent "plan-auto.worker" value)
+  ident <- either (const bad) Right (readIdent "plan-auto.worker" value)
+  Right (BindingIdentity ident parent)
 
 workerOf :: Ident -> WorkerIdent
 workerOf ident = WorkerIdent (get identUnit) (get identModule) (get identName) (get identNs)
@@ -133,11 +157,13 @@ internalName name@(first : _) = first /= '/' && not ("/" `isSuffixOf` name)
 classEntry :: String -> Bool
 classEntry name = ".class" `isSuffixOf` name && internalName (take (length name - 6) name)
 
-decodeRow :: JVal -> Either RecordError Row
-decodeRow value = do
+decodeRow :: RecordSchema -> JVal -> Either RecordError Row
+decodeRow schema value = do
   fields <- object value
   exact ["worker","owner","method","bank_x","bank_y","class"] fields
   ident <- field "worker" fields >>= fullIdent
+  -- Schema1 remains the old closed value-only record language.
+  unless (schema == BindingsV2 || nativeIdentity ident /= Nothing) bad
   owner <- text "owner" fields
   name <- text "method" fields
   archiveEntry <- text "class" fields
@@ -150,8 +176,10 @@ decodeRow value = do
   unless (bankX == JNum "0" && bankY == JNum "1") bad
   Right (Row ident (MethodSpec owner name 0 1) archiveEntry)
 
--- | Decode only the two closed v1 shapes. An oversized targets list is a
--- producer error, NOT permission to accept truncated evidence: only the explicit
+-- | Decode the row/marker shapes of schema1 and schema2. Schema1 rows stay
+-- value-only; schema2 carries all global binding namespaces and field parents.
+-- An oversized targets list is a producer error, NOT permission to truncate:
+-- only the explicit
 -- bound marker preserves ordinary compilation. Source SHA is retained with the
 -- caller expectations even though the producer record contains only the doc SHA.
 decodeTargetRecord :: ExpectedBindings -> JVal -> Either RecordError TargetRecord
@@ -159,7 +187,10 @@ decodeTargetRecord expected value = do
   expectedValid expected
   fields <- object value
   version <- field "plan_targets_v" fields
-  unless (version == JNum "1") (Left VersionMismatch)
+  schema <- case version of
+    JNum "1" -> Right ValuesV1
+    JNum "2" -> Right BindingsV2
+    _ -> Left VersionMismatch
   entry <- text "entry_doc" fields
   unless (entry == expEntryDoc expected) bad
   docSha <- text "doc_sha256" fields
@@ -172,7 +203,7 @@ decodeTargetRecord expected value = do
       exact ["plan_targets_v","entry_doc","doc_sha256","targets"] fields
       values <- field "targets" fields
       rows <- case values of
-        JArr vs | length vs <= 1024 -> mapM decodeRow vs
+        JArr vs | length vs <= 1024 -> mapM (decodeRow schema) vs
         _ -> bad
       let identities = [ident | Row ident _ _ <- rows]
           targets = [(msOwner method,msName method) | Row _ method _ <- rows]
@@ -183,7 +214,7 @@ decodeTargetRecord expected value = do
 
 -- Read only the declaring header and top-level identities, never the body's
 -- lowering or a shape summary. Full document validation is a caller prerequisite.
-documentIds :: ExpectedBindings -> JVal -> Either RecordError [Ident]
+documentIds :: ExpectedBindings -> JVal -> Either RecordError [BindingIdentity]
 documentIds expected value = do
   fields <- object value
   modul <- field "module" fields >>= object
@@ -217,8 +248,9 @@ checkExpected expected recorded = do
   unless (expected == recorded) bad
 
 -- | Decide only after exact record/doc/tuple reconciliation. Every record row
--- must have exactly one classified tuple; missing document rows remain outside
--- this declared scope. Only UniqueAdmitted VALID plans count as eligible.
+-- is matched against the full original binding keys, including parent. Only
+-- candidate rows require classification; non-values cannot be admitted through
+-- the six-field native API. Only UniqueAdmitted VALID plans count as eligible.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideAuto expected doc (TargetRecord recorded budget rows) classified =
   case reconcile of
@@ -234,14 +266,15 @@ decideAuto expected doc (TargetRecord recorded budget rows) classified =
       asRecord (checkExpected expected recorded)
       identities <- asRecord (documentIds expected doc)
       mapM_ (checkRow identities) rows
-      unless (length classified == length rows) (Left (BadRecord UnparseableRecord))
+      unless (length classified == length nativeRows) (Left (BadRecord UnparseableRecord))
       let classifiedIds = [ident | (ident,_,_) <- classified]
       unless (length classifiedIds == length (nub classifiedIds)) (Left (BadRecord DuplicateRows))
       mapM_ checkTuple classified
-    checkRow identities (Row ident _ _) = do
-      unless (ident `elem` identities) (Left (BadRecord (GhostRow (workerOf ident))))
+    nativeRows = candidates rows
+    checkRow identities (Row full@(BindingIdentity ident _) _ _) = do
+      unless (full `elem` identities) (Left (BadRecord (GhostRow (workerOf ident))))
     checkTuple (ident,method,verdict) = do
-      case [rowMethod | Row rowIdent rowMethod _ <- rows, rowIdent == ident] of
+      case [rowMethod | (rowIdent, rowMethod, _) <- nativeRows, rowIdent == ident] of
         [rowMethod] | methodEqual method rowMethod -> Right ()
         _ -> Left (BadRecord UnparseableRecord)
       case verdict of
