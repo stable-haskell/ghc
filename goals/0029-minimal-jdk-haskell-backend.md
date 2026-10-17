@@ -289,22 +289,22 @@ dispatched; no qualification claim.
 
 ## Reserved: recorded-target family acceptance adapter (plan-target seam)
 
-The compiler now records its resolved target on success as
-`ghc-jvm-compiler: <class>: plan-target <b-label> <worker-key>`
-(Codegen entryPlan, established diagnostic channel, no receipt or
-ABI change; driver contract in lower_plan). Retained lowering
-author owns ONLY NEW
-native-hs/plan-model/PlanTargetAcceptCheck.hs: for one synthetic
-worker per family (arithmetic, predicate, chain, reusing the
-committed route-doc shapes) it asserts routeWorker admits exactly
-one lane, the plan method equals the RECORDED target for that
-worker (read from retained compile evidence, never hardcoded bN
-for new workers), validatePlan passes, and the receipt shape
-holds, with bound native-oracle outputs per fixture for the later
-differential stage. No new IR, Java, fixtures, or framework; no
-heavy execution until a lease grant. Dispatch after the
-LocalModuleCheck delivery. Status PROPOSED, not dispatched; no
-qualification claim.
+The compiler records its final admitted map under --trace-phases
+as `ghc-jvm-compiler: <class>: plan-target <b-label> <worker-key>`
+lines (Main, from the successful Codegen only, no receipt or ABI
+change; driver contract in lower_plan). Retained lowering author
+owns ONLY NEW native-hs/plan-model/PlanTargetAcceptCheck.hs: for
+each ACTUAL committed Haskell fixture (arithmetic, predicate,
+chain Main.hs) it runs the pinned native oracle for expected
+outputs, takes the frontend-produced JSTG, reads the REAL
+first-target record from a --trace-phases compile of that JSTG,
+projects via routeWorker with the recorded target, and checks
+validatePlan plus the strict receipt shape, then a copied-JAR
+differential against the native outputs. No synthetic route-doc substitution for this
+runnable result; the existing route legs stay the unit layer. No
+new IR, Java, fixtures, or framework; no heavy execution until a
+lease grant. Dispatch after the LocalModuleCheck delivery. Status
+PROPOSED, not dispatched; no qualification claim.
 
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 

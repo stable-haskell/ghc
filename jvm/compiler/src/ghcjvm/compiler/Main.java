@@ -409,6 +409,20 @@ public final class Main {
         System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
       }
     }
+    if (trace != null) {
+      // Compiler-owned plan-target record (ADR 0026 seam): the final
+      // admitted worker-key to b-label map, independent of any plan
+      // sidecar, so the FIRST exact target for a fresh worker comes
+      // from the compiler instead of a guessed bN. Only the final
+      // successful attempt is reachable here: each retry round
+      // constructs a new Codegen, and failures throw before this
+      // point. Sorted for stable output; diagnostic only, never
+      // affects the program or emitted entries.
+      for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
+        System.err.println("ghc-jvm-compiler: " + cg.className + ": plan-target b"
+            + cg.targetLabels().get(key) + " " + key);
+      }
+    }
     entries.put(cg.className + ".class", cls);
     Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
     try {

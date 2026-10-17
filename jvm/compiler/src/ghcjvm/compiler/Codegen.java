@@ -368,6 +368,16 @@ final class Codegen {
   // Tables the class and the manifest share, in index order.
   private final List<BlockSpec> blocks = new ArrayList<>();
   private final Map<String, Integer> entryLabel = new HashMap<>();
+
+  /**
+   * Admitted worker-key to entry-block label map of this emission,
+   * for the compiler-owned plan-target record. The map reflects the
+   * final successful attempt only: each retry round constructs a new
+   * {@code Codegen}, so refused rounds never leak through this view.
+   */
+  Map<String, Integer> targetLabels() {
+    return Map.copyOf(entryLabel);
+  }
   /** Top-level CAF/thunk binding key → entry block label. */
   private final Map<String, Integer> cafLabels = new LinkedHashMap<>();
   final LinkedHashMap<String, Import> imports = new LinkedHashMap<>();
@@ -1217,13 +1227,9 @@ final class Codegen {
    * so it replaces {@code spec.body} BEFORE the normal Java argument
    * prologue instead of running it. The target context check resolves
    * the admitted binding's entry label first, so the check is
-   * order-independent.
-   *
-   * <p>On success the compiler-owned resolved target is recorded on
-   * the established diagnostic channel as {@code ghc-jvm-compiler:
-   * <class>: plan-target <b-label> <worker-key>}. Later runs reuse
-   * the recorded binding instead of guessing {@code bN}; every
-   * compile still re-verifies it via {@link #checkPlanTarget}.
+   * order-independent. The resolved target for later runs is recorded
+   * by the driver from the final admitted target map (see Main), not
+   * here: this lane runs only with an already-supplied plan.
    */
   private void entryPlan(Ident fn, Closure cl) throws Failure {
     Plan.PlanData plan = planSel.plan();
@@ -1237,7 +1243,6 @@ final class Codegen {
     } catch (Failure e) {
       throw new Failure(e.getMessage() + " for admitted binding " + fn.pretty());
     }
-    System.err.println("ghc-jvm-compiler: " + className + ": plan-target " + want + " " + fn.key());
     BlockSpec spec = blocks.get(label);
     int[] lanes = laneCounts(cl.args());
     spec.wordArgs = lanes[0];
