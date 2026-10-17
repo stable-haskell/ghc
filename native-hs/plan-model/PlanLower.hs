@@ -6,9 +6,8 @@
 -- worker with a real surviving signed @<#@ branch and @+#@/@-#@/
 -- @*#@ arms: the FIRST plan instance of the general literal, not a
 -- family-selector flag. Inputs are described by 'MvpSpec' (the
--- mapping from exported JSTG case JSON to 'MvpSpec' is owned by the
--- Haskell accept-fixture writer, a disjoint slice; anything outside
--- the shape below refuses here).
+-- projection from exported JSTG case JSON to 'MvpSpec' is owned by
+-- 'PlanAdmission'; anything outside the shape below refuses here).
 --
 -- Literal text reuses the @LowerAddLiteral@ canonical-int64 form
 -- read-only: 'LowerAddLiteral.checkLitInt64' decides acceptance
