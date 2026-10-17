@@ -582,14 +582,15 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
 .NOTPARALLEL: install-demo-native native-jar-build
-native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
+native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
-	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
 	  -inative-hs/proc-adapter \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
 
