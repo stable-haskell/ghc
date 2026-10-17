@@ -13,6 +13,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -101,6 +102,12 @@ public final class Main {
     }
     if (jar == null || docs.isEmpty()) {
       return usage("--jar and at least one document are required");
+    }
+    if (recordTargets != null) {
+      String collision = findRecordCollision(jar, docs, recordTargets);
+      if (collision != null) {
+        return usage(collision);
+      }
     }
     try {
       CompileOutcome result = compileFull(docs, trace, requireEntry, recordTargets);
@@ -360,9 +367,13 @@ public final class Main {
    * Structured plan-target record for {@code --record-targets} (plan-auto
    * seam): the entry document's admitted worker rows only, with the SHA-256
    * of those exact input bytes. Written atomically beside the destination
-   * on full success; over budget yields an explicit marker instead of a
-   * truncation, and no unique entry root yields no file. Never affects the
-   * program or emitted entries.
+   * on full success through a uniquely acquired temp (no fixed sibling
+   * clobbered, no symlink followed); without atomic rename support the
+   * publish refuses and preserves any prior record. Over budget yields
+   * an explicit marker instead of a truncation, and no unique entry
+   * root yields no file. Never affects the program or emitted entries.
+   * A record failure still fails the compiler even when the ordinary
+   * JAR was already written; callers must not publish then.
    */
   static final int TARGET_RECORD_VERSION = 1;
   static final long TARGET_RECORD_MAX_BYTES = 1048576;
@@ -398,15 +409,65 @@ public final class Main {
       marker.put("outside_auto_budget", Boolean.TRUE);
       body = Json.render(marker).getBytes(StandardCharsets.UTF_8);
     }
-    Path tmp = destination.resolveSibling(destination.getFileName() + ".new");
-    Files.write(tmp, body);
-    try {
-      Files.move(tmp, destination,
-          java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-    } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-      Files.move(tmp, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    // Uniquely acquired temp in the SAME parent: no fixed sibling name is
+    // ever clobbered and no preexisting symlink is followed. Atomic move
+    // only: without atomic rename support the publish refuses, the prior
+    // record (if any) is preserved, and only the owned temp is cleaned.
+    Path parent = destination.toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new IOException("plan-target record has no parent directory: " + destination);
     }
+    Path tmp = Files.createTempFile(parent, ".targets", ".new");
+    try {
+      Files.write(tmp, body);
+      try {
+        Files.move(tmp, destination,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+        throw new IOException(
+            "plan-target record needs an atomic move; refusing without one for " + destination, e);
+      }
+    } finally {
+      Files.deleteIfExists(tmp);
+    }
+  }
+
+  /** Reject a record destination aliasing the JAR output or any input
+   * document BEFORE any mutation: without this the record write would
+   * overwrite the just-written JAR (or an input) with JSON and still
+   * report success. Compares absolute normalized paths; the native
+   * consumer always passes distinct owned paths regardless. */
+  private static String findRecordCollision(Path jar, List<Path> docs, Path record) {
+    Path owned = record.toAbsolutePath().normalize();
+    if (owned.equals(jar.toAbsolutePath().normalize())) {
+      return "--record-targets aliases --jar; refusing before mutation";
+    }
+    for (Path doc : docs) {
+      if (owned.equals(doc.toAbsolutePath().normalize())) {
+        return "--record-targets aliases an input document; refusing before mutation";
+      }
+    }
+    // A preexisting record path can alias through a symlink or hard link
+    // while spelling a different path: compare file identity before any
+    // mutation so a record symlink into the JAR or any input refuses the
+    // same way. Lookup only; nothing is created, followed for writing,
+    // or removed here.
+    try {
+      if (Files.exists(record, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(jar) && Files.isSameFile(record, jar)) {
+          return "--record-targets aliases --jar; refusing before mutation";
+        }
+        for (Path doc : docs) {
+          if (Files.exists(doc) && Files.isSameFile(record, doc)) {
+            return "--record-targets aliases an input document; refusing before mutation";
+          }
+        }
+      }
+    } catch (IOException e) {
+      return "--record-targets preflight unreadable (" + e.getMessage() + "); refusing before mutation";
+    }
+    return null;
   }
 
   private static String sha256Hex(byte[] input) throws IOException {
