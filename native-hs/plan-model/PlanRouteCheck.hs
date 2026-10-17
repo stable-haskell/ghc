@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/Negate).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --

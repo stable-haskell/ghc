@@ -37,6 +37,16 @@
 --   scrutinees plus tail from existing arithmetic IR only, no
 --   lowerer). One-case bodies never enter ChainThree (it demands
 --   two), and two-case bodies never enter Chain (it demands one);
+-- * a @case@ on @<=#@/@>=#@ with exactly one @1#@ arm plus
+--   @__DEFAULT@ routes @projectOrderCasePlan@ ONLY into
+--   @lowerMvpWorker@ (the OrderCase lane; operand-swap plus
+--   then/else exchange into the existing @iflt@ lowering, no
+--   lowerer change), and a @case@ on @/=#@ with the same arm
+--   shape routes @projectNeqCasePlan@ ONLY into
+--   @lowerEqualWorker@ (the NeqCase lane; then/else exchange
+--   into the existing @ifeq@ lowering). @<#@/@>#@ cases never
+--   enter OrderCase/NeqCase (wrong op), @==#@ cases never enter
+--   them (wrong lane), and direct bodies never enter either;
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -57,6 +67,7 @@ import IntArithmetic (projectArithmeticPlan)
 import IntChain (projectChainPlan)
 import IntChainThree (projectChainThreePlan)
 import IntNegate (projectNegatePlan)
+import IntOrderCase (projectNeqCasePlan, projectOrderCasePlan)
 import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
@@ -74,18 +85,23 @@ routeWorker want method docHash srcHash doc =
        , projectPredicatePlan want method docHash srcHash doc
        , projectChainPlan want method docHash srcHash doc
        , projectChainThreePlan want method docHash srcHash doc
+       , projectOrderCasePlan want method docHash srcHash doc
+       , projectNeqCasePlan want method docHash srcHash doc
        , negateLane) of
-    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _) -> Right chainPlan
-    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _) -> Right chainThreePlan
-    (Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left negWhy) ->
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _, Left _, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _, Left _, Left _, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right chainThreePlan, Left _, Left _, Left _) -> Right chainThreePlan
+    (Left _, Left _, Left _, Left _, Left _, Left _, Right orderSpec, Left _, Left _) -> lowerMvpWorker orderSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right neqSpec, Left _) -> lowerEqualWorker neqSpec
+    (Left _, Left _, Left _, Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left chainThreeWhy, Left orderWhy, Left neqWhy, Left negWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
         ++ "; Chain refused: " ++ chainWhy ++ "; ChainThree refused: " ++ chainThreeWhy
+        ++ "; OrderCase refused: " ++ orderWhy ++ "; NeqCase refused: " ++ neqWhy
         ++ "; Negate refused: " ++ negWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
