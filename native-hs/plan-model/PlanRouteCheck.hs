@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal -i../plan-word-shift-literal
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal -i../plan-word-shift-literal -i../plan-word-equality -i../plan-word-order
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -116,6 +116,22 @@
 --   (Lane-21 legs below are UNRUN in this shell: added source-only
 --   under the Demo-heavy window for the Root batch; no count is
 --   claimed from them.)
+-- * the WordEquality projector admits one strict direct @eqWord#@
+--   document with exactly two ordered distinct @Word#@ formals while
+--   all twenty-two other lanes refuse it (and it refuses the int
+--   equality, word order, word arithmetic, and direct-op documents),
+--   the route additionally refuses on off-pair banks, and
+--   'routeWorker' lowers it to a plan holding lcmp and ifeq with no
+--   other branch; the twenty-two-lane refusal names the WordEquality
+--   lane. (Lane-22 legs below are likewise UNRUN source-only.)
+-- * the WordOrder projector admits one strict direct @ltWord#@
+--   document with exactly two ordered distinct @Word#@ formals while
+--   all twenty-two other lanes refuse it (and it refuses the int
+--   order, word equality, word arithmetic, and direct-op documents),
+--   the route additionally refuses on off-pair banks, and
+--   'routeWorker' lowers it to a plan holding lcmp and iflt with no
+--   other branch; the twenty-three-lane refusal names the WordOrder
+--   lane. (Lane-23 legs below are likewise UNRUN source-only.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -151,6 +167,8 @@ import IntShiftLiteral (projectIntShiftLiteralPlan)
 import WordBit (projectWordBitPlan)
 import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
+import WordEquality (projectWordEqualityPlan)
+import WordOrder (projectWordOrderPlan)
 import WordShiftLiteral (projectWordShiftLiteralPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
@@ -711,6 +729,64 @@ docWordShift =
           ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct eqWord# worker identity (mirrors the WordEqualityCheck rawEqW shape).
+wantWordEq :: WantedWorker
+wantWordEq = WantedWorker "main" "Main" "rawEqW" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodWordEq :: MethodSpec
+methodWordEq = MethodSpec "hs/main/Main" "b15" 0 1
+
+-- | Direct ltWord# worker identity (mirrors the WordOrderCheck rawLtW shape).
+wantWordOrd :: WantedWorker
+wantWordOrd = WantedWorker "main" "Main" "rawLtW" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodWordOrd :: MethodSpec
+methodWordOrd = MethodSpec "hs/main/Main" "b16" 0 1
+
+wordEqGlobal :: JVal
+wordEqGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawEqW"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+wordOrdGlobal :: JVal
+wordOrdGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawLtW"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+-- | Minimal direct eqWord# worker document: the binder/closure/op/operand
+-- shapes the WordEquality projector admits. Not a frontend export.
+docWordEq :: JVal
+docWordEq =
+  let first = wordLocal "x"
+      second = wordLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordEqGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg first, wordArg second]), ("body", JObj
+            [("args", JArr [wordVar first, wordVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "eqWord#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Minimal direct ltWord# worker document: the binder/closure/op/operand
+-- shapes the WordOrder projector admits. Not a frontend export.
+docWordOrd :: JVal
+docWordOrd =
+  let first = wordLocal "x"
+      second = wordLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordOrdGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg first, wordArg second]), ("body", JObj
+            [("args", JArr [wordVar first, wordVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltWord#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -819,6 +895,8 @@ main = do
   int64Plan <- routedPlan "Int64ToInt document routes" (routeWorker wantInt64 methodInt64 docHashA docHashB docInt64)
   intShiftPlan <- routedPlan "IntShiftLiteral document routes" (routeWorker wantIntShift methodIntShift docHashA docHashB docIntShift)
   wordShiftPlan <- routedPlan "WordShiftLiteral document routes" (routeWorker wantWordShift methodWordShift docHashA docHashB docWordShift)
+  wordEqPlan <- routedPlan "WordEquality document routes" (routeWorker wantWordEq methodWordEq docHashA docHashB docWordEq)
+  wordOrdPlan <- routedPlan "WordOrder document routes" (routeWorker wantWordOrd methodWordOrd docHashA docHashB docWordOrd)
   fails <-
     fmap sum
       (sequence
@@ -1970,6 +2048,84 @@ main = do
             "twenty-one-lane refusal names the WordShiftLiteral lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordShiftLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordEquality projector admits direct eqWord# document"
+            (case projectWordEqualityPlan wantWordEq methodWordEq docHashA docHashB docWordEq of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordOrder projector refuses direct eqWord# document"
+            (case projectWordOrderPlan wantWordEq methodWordEq docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBit projector refuses direct eqWord# document"
+            (case projectIntBitPlan wantWordEq methodWordEq docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordProject projector refuses direct eqWord# document"
+            (case projectWordPlan wantWordEq methodWordEq docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "EqualProject projector refuses direct eqWord# document"
+            (case projectEqualWorker wantWordEq methodWordEq docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordEquality plan holds lcmp and ifeq"
+            (maybe False (\p -> hasOp isOLCmp p && hasOp isIfeq p
+              && not (hasOp isIflt p)) wordEqPlan)
+        , check
+            "route refuses WordEquality document on off-pair banks"
+            (case routeWorker wantWordEq (methodWordEq { msBankX = 5 }) docHashA docHashB docWordEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordOrder projector admits direct ltWord# document"
+            (case projectWordOrderPlan wantWordOrd methodWordOrd docHashA docHashB docWordOrd of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordEquality projector refuses direct ltWord# document"
+            (case projectWordEqualityPlan wantWordOrd methodWordOrd docHashA docHashB docWordOrd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBit projector refuses direct ltWord# document"
+            (case projectIntBitPlan wantWordOrd methodWordOrd docHashA docHashB docWordOrd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordProject projector refuses direct ltWord# document"
+            (case projectWordPlan wantWordOrd methodWordOrd docHashA docHashB docWordOrd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct ltWord# document"
+            (case projectOrderCasePlan wantWordOrd methodWordOrd docHashA docHashB docWordOrd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordOrder plan holds lcmp and iflt"
+            (maybe False (\p -> hasOp isOLCmp p && hasOp isIflt p
+              && not (hasOp isIfeq p)) wordOrdPlan)
+        , check
+            "route refuses WordOrder document on off-pair banks"
+            (case routeWorker wantWordOrd (methodWordOrd { msBankX = 5 }) docHashA docHashB docWordOrd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-two-lane refusal names the WordEquality lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordEquality refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "twenty-three-lane refusal names the WordOrder lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordOrder refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
