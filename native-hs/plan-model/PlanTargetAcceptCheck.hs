@@ -134,6 +134,8 @@ families =
   , Family "int-pred-lit" "native-hs/plan-int-predicate-literal/fixtures/predicate/Main.hs" "rawLtLitI" 72
   , Family "word-pred-lit" "native-hs/plan-word-predicate-literal/fixtures/predicateliteral/Main.hs" "rawLtLitW" 84
   , Family "int-to-int64" "native-hs/plan-int-to-int64/fixtures/cast/Main.hs" "rawIntToInt64" 12
+  , Family "word64-to-word" "native-hs/plan-word64-cast/fixtures/word64cast/Main.hs" "rawWord64ToWord" 10
+  , Family "word-to-word64" "native-hs/plan-word64-cast/fixtures/word64cast/Main.hs" "rawWordToWord64" 10
   ]
 
 pinnedGhc :: FilePath
@@ -648,7 +650,9 @@ requireCastShape family want binderId doc =
   case lookup family
       [("word2int", ("word2Int#", "word", "int")),
        ("int2word", ("int2Word#", "int", "word")),
-       ("int-to-int64", ("intToInt64#", "int", "int64"))] of
+       ("int-to-int64", ("intToInt64#", "int", "int64")),
+       ("word64-to-word", ("word64ToWord#", "word64", "word")),
+       ("word-to-word64", ("wordToWord64#", "word", "word64"))] of
     Nothing -> Right ()
     Just (expectedOp, inputRep, outputRep) -> do
       entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc

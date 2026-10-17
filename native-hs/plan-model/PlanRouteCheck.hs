@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
@@ -172,6 +172,20 @@
 --   bank, and 'routeWorker' lowers it to a plan with no arithmetic
 --   and no branch; the twenty-seven-lane refusal names the IntToInt64
 --   lane. (Lane-28 legs below are likewise UNRUN source-only.)
+-- * the Word64ToWord projector admits one strict direct
+--   @word64ToWord#@ document with one @Word64#@ formal-var while all
+--   twenty-nine other lanes refuse it (and it refuses the inverse
+--   cast and direct-op documents), the route additionally refuses on
+--   nonzero bank, and 'routeWorker' lowers it to a plan with no
+--   arithmetic and no branch; the thirty-lane refusal names the
+--   Word64ToWord lane. (Legs below are UNRUN source-only.)
+-- * the WordToWord64 projector admits one strict direct
+--   @wordToWord64#@ document with one @Word#@ formal-var while all
+--   twenty-nine other lanes refuse it (and it refuses the inverse
+--   cast and direct-op documents), the route additionally refuses on
+--   nonzero bank, and 'routeWorker' lowers it to a plan with no
+--   arithmetic and no branch; the thirty-lane refusal names the
+--   WordToWord64 lane. (Legs below are UNRUN source-only.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -218,6 +232,7 @@ import WordShiftLiteral (projectWordShiftLiteralPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
+import Word64Cast (projectWord64ToWordPlan, projectWordToWord64Plan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
@@ -395,6 +410,20 @@ wordVar ident = JObj [("var", ident)]
 
 wordArg :: JVal -> JVal
 wordArg ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+
+word64Local :: String -> JVal
+word64Local name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+word64Global :: String -> JVal
+word64Global worker = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr worker), ("ns", JStr "v"), ("unit", JStr "main")]
+
+word64Var :: JVal -> JVal
+word64Var ident = JObj [("var", ident)]
+
+word64Arg :: String -> JVal -> JVal
+word64Arg rep ident = JObj [("id", ident), ("reps", JArr [JStr rep])]
 
 -- | Minimal direct plusWord# worker document: the binder/closure/op/operand
 -- shapes the Word projector admits. Not a frontend export.
@@ -969,6 +998,56 @@ docWordPredLit =
           ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct word64ToWord# worker identity (mirrors the
+-- Word64CastCheck rawWord64ToWord shape).
+wantWord64ToWord :: WantedWorker
+wantWord64ToWord = WantedWorker "main" "Main" "rawWord64ToWord" "v"
+
+-- | Direct wordToWord64# worker identity (mirrors the
+-- Word64CastCheck rawWordToWord64 shape).
+wantWordToWord64 :: WantedWorker
+wantWordToWord64 = WantedWorker "main" "Main" "rawWordToWord64" "v"
+
+-- | Carried method bindings: bank 0 fixed by the unary lanes (route
+-- enforces, projectors take a bankless ref).
+methodWord64ToWord :: MethodSpec
+methodWord64ToWord = MethodSpec "hs/main/Main" "b22" 0 1
+
+methodWordToWord64 :: MethodSpec
+methodWordToWord64 = MethodSpec "hs/main/Main" "b23" 0 1
+
+-- | Minimal direct word64ToWord# worker document with one @Word64#@
+-- formal-var: the shapes the Word64ToWord projector admits. Not a
+-- frontend export.
+docWord64ToWord :: JVal
+docWord64ToWord =
+  let only = word64Local "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawWord64ToWord"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [word64Arg "word64" only]), ("body", JObj
+            [("args", JArr [word64Var only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "word64ToWord#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Minimal direct wordToWord64# worker document with one @Word#@
+-- formal-var: the shapes the WordToWord64 projector admits. Not a
+-- frontend export.
+docWordToWord64 :: JVal
+docWordToWord64 =
+  let only = wordLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawWordToWord64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg only]), ("body", JObj
+            [("args", JArr [wordVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "wordToWord64#")])
+            ,("result_reps", JArr [JStr "word64"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -1084,6 +1163,8 @@ main = do
   predLitPlan <- routedPlan "IntPredicateLiteral document routes" (routeWorker wantPredLit methodPredLit docHashA docHashB docPredLit)
   intTo64Plan <- routedPlan "IntToInt64 document routes" (routeWorker wantIntTo64 methodIntTo64 docHashA docHashB docIntTo64)
   wordPredLitPlan <- routedPlan "WordPredicateLiteral document routes" (routeWorker wantWordPredLit methodWordPredLit docHashA docHashB docWordPredLit)
+  word64ToWordPlan <- routedPlan "Word64ToWord document routes" (routeWorker wantWord64ToWord methodWord64ToWord docHashA docHashB docWord64ToWord)
+  wordToWord64Plan <- routedPlan "WordToWord64 document routes" (routeWorker wantWordToWord64 methodWordToWord64 docHashA docHashB docWordToWord64)
   fails <-
     fmap sum
       (sequence
@@ -2504,6 +2585,54 @@ main = do
             "twenty-seven-lane refusal names the IntToInt64 lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "IntToInt64 refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word64ToWord projector admits direct word64ToWord# document"
+            (case projectWord64ToWordPlan wantWord64ToWord (toRef methodWord64ToWord) docHashA docHashB docWord64ToWord of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordToWord64 projector refuses direct word64ToWord# document"
+            (case projectWordToWord64Plan wantWord64ToWord (toRef methodWordToWord64) docHashA docHashB docWord64ToWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordToWord64 projector admits direct wordToWord64# document"
+            (case projectWordToWord64Plan wantWordToWord64 (toRef methodWordToWord64) docHashA docHashB docWordToWord64 of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "Word64ToWord projector refuses direct wordToWord64# document"
+            (case projectWord64ToWordPlan wantWordToWord64 (toRef methodWord64ToWord) docHashA docHashB docWordToWord64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Word64ToWord plan holds no arithmetic and no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p) && not (hasOp isOLMul p)
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) word64ToWordPlan)
+        , check
+            "routed WordToWord64 plan holds no arithmetic and no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p) && not (hasOp isOLMul p)
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) wordToWord64Plan)
+        , check
+            "route refuses word64toword document on nonzero bank"
+            (case routeWorker wantWord64ToWord (methodWord64ToWord { msBankX = 5 }) docHashA docHashB docWord64ToWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses wordtoword64 document on nonzero bank"
+            (case routeWorker wantWordToWord64 (methodWordToWord64 { msBankX = 5 }) docHashA docHashB docWordToWord64 of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "thirty-lane refusal names the Word64ToWord lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word64ToWord refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "thirty-lane refusal names the WordToWord64 lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordToWord64 refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
