@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -37,8 +38,12 @@ import java.util.Map;
  * the actual input bytes (stale sidecars refuse); the T1 parses and
  * is exactly three nodes {@code Param(0)}, {@code ConstI64(1)},
  * {@code PrimAddInt(0,1)} with root 2; the T1 name equals the worker
- * short name. JSTG source-shape guarding stays Haskell-owned (Gate);
- * this class never invents a worker from a name or a hash.
+ * short name; AND the admitted document bytes independently carry
+ * exactly one top-level binding with that identity whose body is
+ * the gated raw-{@code Int#} worker (mirror of {@code
+ * Jstg.Gate.requirePlusOneWorker}). A matching document hash plus
+ * an x+1 sidecar never authorizes substituting a different worker
+ * body. This class never invents a worker from a name or a hash.
  */
 public final class WorkerBridge {
   /** Assembly resource carrying the lowering receipt. */
@@ -73,11 +78,27 @@ public final class WorkerBridge {
    */
   public static Sub select(Path docPath, byte[] docBytes) throws Codegen.Failure {
     Path side = sidecarFor(docPath);
+    // Presence is explicit: only a confirmed ENOENT takes the
+    // ordinary reference route. A present directory, a symlink
+    // (never followed here), or an indeterminate/read-error state
+    // never counts as absence; each fails the module loudly.
+    try {
+      java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(
+          side, java.nio.file.attribute.BasicFileAttributes.class,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS);
+      if (!attrs.isRegularFile()) {
+        throw new Codegen.Failure("worker sidecar " + side + " refused: not a regular file");
+      }
+    } catch (java.nio.file.NoSuchFileException e) {
+      return null;
+    } catch (java.io.IOException e) {
+      throw new Codegen.Failure("worker sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+    }
     byte[] raw;
     try {
       raw = Files.readAllBytes(side);
     } catch (java.io.IOException e) {
-      return null;
+      throw new Codegen.Failure("worker sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
     Object parsed;
     try {
@@ -121,6 +142,7 @@ public final class WorkerBridge {
       throw new Codegen.Failure("worker sidecar " + side + " refused: " + e.getMessage());
     }
     gate(func, name, side);
+    gateSourceShape(docBytes, unit, module, name, ns, side);
     return new Sub(unit, module, name, ns, t1, func, docSha, sourceSha, docBytes);
   }
 
@@ -157,6 +179,230 @@ public final class WorkerBridge {
     if (ops.length != 2 || ops[0] != 0 || ops[1] != 1) {
       throw new Codegen.Failure(at);
     }
+  }
+
+  /**
+   * Source-shape proof over the admitted document bytes: exactly
+   * one top-level binding entry carries the sidecar worker identity
+   * and its body is the gated raw-{@code Int#} {@code +#} worker.
+   * This mirrors {@code Jstg.Gate.requirePlusOneWorker} field for
+   * field (closure kind, reentrant update, one {@code [int]}
+   * formal, {@code [int]} result, empty capture list, bare
+   * primop-op body applying {@code +#} to the formal variable
+   * itself under full six-field ident equality plus the {@code
+   * int} literal {@code 1}, with {@code [int]} op result). Any
+   * departure refuses with no fallback and no receipt.
+   */
+  static void gateSourceShape(byte[] docBytes, String unit, String module, String name, String ns, Path side)
+      throws Codegen.Failure {
+    String at = "worker sidecar " + side + " refused: source is not the gated x+1 worker";
+    Object parsed;
+    try {
+      parsed = Json.parse(docBytes);
+    } catch (Json.Refused e) {
+      throw new Codegen.Failure("worker sidecar " + side + " refused: document does not parse");
+    }
+    Map<String, Object> doc = objAt(parsed, "document", at);
+    List<Object> bindings = arrAt(doc.get("bindings"), "document.bindings", at);
+    List<Map<String, Object>> cands = new ArrayList<>();
+    for (Object group : bindings) {
+      if (group instanceof Map<?, ?> gm) {
+        Map<String, Object> g = castMap(gm, at);
+        if (g.get("binder") instanceof Map<?, ?> && g.containsKey("rhs")) {
+          cands.add(g);
+        } else if (g.get("binds") instanceof List<?> binds) {
+          for (Object e : binds) {
+            if (e instanceof Map<?, ?> em) {
+              Map<String, Object> entry = castMap(em, at);
+              if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
+                cands.add(entry);
+              }
+            }
+          }
+        }
+      }
+    }
+    List<Map<String, Object>> hits = new ArrayList<>();
+    for (Map<String, Object> entry : cands) {
+      Map<String, Object> binder = objAt(entry.get("binder"), "binder", at);
+      if (binder.get("id") instanceof Map<?, ?> rawId) {
+        Map<String, Object> id = castMap(rawId, at);
+        if (unit.equals(strOrNull(id.get("unit")))
+            && module.equals(strOrNull(id.get("module")))
+            && name.equals(strOrNull(id.get("name")))
+            && ns.equals(strOrNull(id.get("ns")))) {
+          hits.add(entry);
+        }
+      }
+    }
+    if (hits.size() != 1) {
+      throw new Codegen.Failure("worker sidecar " + side + " refused: "
+          + (hits.isEmpty() ? "no binding " : "ambiguous binding ")
+          + unit + ":" + module + ":" + name + ":" + ns);
+    }
+    Map<String, Object> entry = hits.get(0);
+    Map<String, Object> binder = objAt(entry.get("binder"), "binder", at);
+    Map<String, Object> ident = objAt(binder.get("id"), "binder.id", at);
+    reqStr(ident.get("name"), "binder.id.name", at);
+    Map<String, Object> rhs = objAt(entry.get("rhs"), "rhs", at);
+    if (!"closure".equals(strOrNull(rhs.get("kind")))) {
+      throw new Codegen.Failure(at);
+    }
+    if (!"reentrant".equals(strOrNull(rhs.get("update")))) {
+      throw new Codegen.Failure(at);
+    }
+    List<Object> args = arrAt(rhs.get("args"), "rhs.args", at);
+    if (args.size() != 1 || !(args.get(0) instanceof Map<?, ?>)) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> arg = castMap((Map<?, ?>) args.get(0), at);
+    if (!isStrList(arrAt(arg.get("reps"), "rhs.args[0].reps", at), List.of("int"))) {
+      throw new Codegen.Failure(at);
+    }
+    Object aid = arg.get("id");
+    if (!(aid instanceof Map<?, ?>)) {
+      throw new Codegen.Failure(at);
+    }
+    String[] argIdent = ident6(castMap((Map<?, ?>) aid, at), "rhs.args[0].id", at);
+    if (!isStrList(arrAt(rhs.get("type_reps"), "rhs.type_reps", at), List.of("int"))) {
+      throw new Codegen.Failure(at);
+    }
+    if (!arrAt(rhs.get("free"), "rhs.free", at).isEmpty()) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> body = objAt(rhs.get("body"), "rhs.body", at);
+    if (!"op".equals(strOrNull(body.get("e")))) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> op = objAt(body.get("op"), "rhs.body.op", at);
+    if (!"primop".equals(strOrNull(op.get("k"))) || !"+#".equals(strOrNull(op.get("name")))) {
+      throw new Codegen.Failure(at);
+    }
+    List<Object> bargs = arrAt(body.get("args"), "rhs.body.args", at);
+    if (bargs.size() != 2 || !(bargs.get(0) instanceof Map<?, ?>) || !(bargs.get(1) instanceof Map<?, ?>)) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> vArg = castMap((Map<?, ?>) bargs.get(0), at);
+    Object varVal = vArg.get("var");
+    if (!(varVal instanceof Map<?, ?>)) {
+      throw new Codegen.Failure(at);
+    }
+    String[] varIdent = ident6(castMap((Map<?, ?>) varVal, at), "rhs.body.args[0].var", at);
+    if (!java.util.Arrays.equals(varIdent, argIdent)) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> lArg = castMap((Map<?, ?>) bargs.get(1), at);
+    Object litVal = lArg.get("lit");
+    if (!(litVal instanceof Map<?, ?>)) {
+      throw new Codegen.Failure(at);
+    }
+    Map<String, Object> lit = castMap((Map<?, ?>) litVal, at);
+    if (!"number".equals(strOrNull(lit.get("l")))
+        || !"int".equals(strOrNull(lit.get("type")))
+        || !"1".equals(strOrNull(lit.get("value")))) {
+      throw new Codegen.Failure(at);
+    }
+    if (!isStrList(arrAt(body.get("result_reps"), "rhs.body.result_reps", at), List.of("int"))) {
+      throw new Codegen.Failure(at);
+    }
+  }
+
+  /**
+   * Full six-field variable identity (entity, module, name, ns,
+   * unit, ord): a missing field is {@code null} and equality
+   * requires all six to agree. A present non-string field (a
+   * numeric {@code ord} renders in decimal) or any other shape
+   * refuses: decoys that add, drop, or change a field never
+   * match.
+   */
+  static String[] ident6(Map<String, Object> id, String where, String at) throws Codegen.Failure {
+    return new String[] {
+        optText(id.get("entity"), where + ".entity", at),
+        optText(id.get("module"), where + ".module", at),
+        optText(id.get("name"), where + ".name", at),
+        optText(id.get("ns"), where + ".ns", at),
+        optText(id.get("unit"), where + ".unit", at),
+        optOrd(id.get("ord"), where + ".ord", at),
+    };
+  }
+
+  static String optText(Object v, String where, String at) throws Codegen.Failure {
+    if (v == null) {
+      return null;
+    }
+    if (v instanceof String s) {
+      return s;
+    }
+    throw new Codegen.Failure(at + " at " + where);
+  }
+
+  static String optOrd(Object v, String where, String at) throws Codegen.Failure {
+    if (v == null) {
+      return null;
+    }
+    if (v instanceof String s) {
+      return s;
+    }
+    if (v instanceof Number n) {
+      // Integral numbers render in decimal (the only shape the
+      // captured documents carry); anything else refuses.
+      if (n.doubleValue() == Math.rint(n.doubleValue())
+          && !Double.isInfinite(n.doubleValue())) {
+        return Long.toString(n.longValue());
+      }
+      throw new Codegen.Failure(at + " at " + where);
+    }
+    throw new Codegen.Failure(at + " at " + where);
+  }
+
+  static String strOrNull(Object v) {
+    return v instanceof String s ? s : null;
+  }
+
+  static void reqStr(Object v, String where, String at) throws Codegen.Failure {
+    if (!(v instanceof String) || ((String) v).isEmpty()) {
+      throw new Codegen.Failure(at + " at " + where);
+    }
+  }
+
+  static Map<String, Object> objAt(Object v, String where, String at) throws Codegen.Failure {
+    if (v instanceof Map<?, ?> m) {
+      return castMap(m, at);
+    }
+    throw new Codegen.Failure(at + " at " + where);
+  }
+
+  static List<Object> arrAt(Object v, String where, String at) throws Codegen.Failure {
+    if (v instanceof List<?> l) {
+      List<Object> out = new ArrayList<>();
+      for (Object e : l) {
+        out.add(e);
+      }
+      return out;
+    }
+    throw new Codegen.Failure(at + " at " + where);
+  }
+
+  static boolean isStrList(List<Object> got, List<String> want) {
+    if (got.size() != want.size()) {
+      return false;
+    }
+    for (int i = 0; i < got.size(); i++) {
+      if (!want.get(i).equals(strOrNull(got.get(i)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> castMap(Map<?, ?> m, String at) throws Codegen.Failure {
+    for (Object k : m.keySet()) {
+      if (!(k instanceof String)) {
+        throw new Codegen.Failure(at + ": non-string key");
+      }
+    }
+    return (Map<String, Object>) m;
   }
 
   @SuppressWarnings("unchecked")

@@ -25,8 +25,9 @@ import java.util.Map;
  * 1)} with root 2 and the worker short name; the document hash must
  * match the compiled bytes. Absent sidecar: the reference route
  * lowers the binding with no receipt. Present-but-invalid sidecar:
- * the module fails loudly. Wrong worker identity: no substitution
- * (reference route, no receipt, no refusal).
+ * the module fails loudly. A present sidecar selecting no admitted
+ * worker (or emitting no substitution) fails the module: only an
+ * absent sidecar takes the reference route.
  *
  * <p>The Ok fixture entry is the byte-shape of the real O1 {@code
  * $wplusOne} worker (bare primop op, raw-word formal); only the
@@ -120,15 +121,17 @@ public final class WorkerBridgeCheck {
     }
     Object parsed = Json.parse(receipt);
     Map<String, Object> m = (Map<String, Object>) parsed;
+    check("receipt keys", m.keySet().equals(java.util.Set.of("schema", "worker", "source_sha256",
+        "jstg_sha256", "t1", "emitted_class", "class_sha256")), m.keySet().toString());
     check("receipt schema", Integer.valueOf(1).equals(((Number) m.get("schema")).intValue())
         || Long.valueOf(1L).equals(m.get("schema")), String.valueOf(m.get("schema")));
     Map<String, Object> w = (Map<String, Object>) m.get("worker");
     check("receipt worker", "main".equals(w.get("unit")) && "WorkerOk".equals(w.get("module"))
         && "entry".equals(w.get("name")) && "v".equals(w.get("ns")), String.valueOf(w));
-    check("receipt doc hash", sha256Hex(docBytes).equals(m.get("doc_sha256")), String.valueOf(m.get("doc_sha256")));
+    check("receipt jstg hash", sha256Hex(jstg).equals(m.get("jstg_sha256")), String.valueOf(m.get("jstg_sha256")));
     check("receipt source hash", SOURCE_SHA.equals(m.get("source_sha256")), String.valueOf(m.get("source_sha256")));
     check("receipt t1", t1.equals(m.get("t1")), String.valueOf(m.get("t1")));
-    byte[] cls = jar.get(String.valueOf(m.get("class")));
+    byte[] cls = jar.get(String.valueOf(m.get("emitted_class")));
     check("receipt class hash", cls != null && sha256Hex(cls).equals(m.get("class_sha256")),
         String.valueOf(m.get("class_sha256")));
   }
@@ -177,9 +180,9 @@ public final class WorkerBridgeCheck {
     writeSidecar(dir3, "WorkerOk.jstg.json",
         "{\"module\":\"WorkerOk\",\"name\":\"other\",\"ns\":\"v\",\"unit\":\"main\"}",
         sha256Hex(docBytes3), SOURCE_SHA, "(irv0 0 other (param 0) (const 1) (add 0 1))");
-    Map<String, byte[]> jar3 = compileJar(jstg3, "worker-decoy-");
-    check("wrong identity falls back without receipt",
-        !jar3.containsKey("META-INF/ghcjvm/lowering-receipt.json"), jar3.keySet().toString());
+    // A present sidecar that selects no admitted worker fails the
+    // module: only an ABSENT sidecar takes the reference route.
+    expectModuleFailure(jstg3, "no binding main:WorkerOk:other:v", "wrong identity fails module");
 
     Path dir4 = stageFixture("worker-stale-");
     Path jstg4 = dir4.resolve("WorkerOk.jstg.json");
@@ -198,6 +201,161 @@ public final class WorkerBridgeCheck {
     Path jstg6 = dir6.resolve("WorkerOk.jstg.json");
     Files.writeString(dir6.resolve("WorkerOk.worker.json"), "{nope", StandardCharsets.UTF_8);
     expectModuleFailure(jstg6, "refused", "malformed sidecar fails module");
+
+    // Source-shape negatives: the sidecar T1 stays exactly T1_OK
+    // with a matching document hash, but the admitted DOCUMENT no
+    // longer carries the gated x+1 worker body. Each must fail
+    // the module at the independent source-shape proof (never a
+    // silent reference substitution, never a receipt).
+    expectSourceCase("src-littwo-", "x+2 source fails module", "source is not the gated x+1 worker",
+        e -> strMap(listMap(bodyArgs(e), "args", 1, "args[1]"), "lit", "lit").put("value", "2"));
+    expectSourceCase("src-varvar-", "x+x source fails module", "source is not the gated x+1 worker", e -> {
+      Map<String, Object> b0 = listMap(bodyArgs(e), "args", 0, "args[0]");
+      Map<String, Object> b1 = listMap(bodyArgs(e), "args", 1, "args[1]");
+      b1.clear();
+      b1.put("var", new LinkedHashMap<>(strMap(b0, "var", "var")));
+    });
+    expectSourceCase("src-minus-", "x-# source fails module", "source is not the gated x+1 worker",
+        e -> strMap(bodyMap(e), "op", "op").put("name", "-#"));
+    expectSourceCase("src-wordformal-", "word formal source fails module",
+        "source is not the gated x+1 worker",
+        e -> listMap(rhsArgs(e), "args", 0, "args[0]").put("reps", List.of("word")));
+    // A genuine capture: a valid full-identity free variable the
+    // Reader accepts, so the refusal comes from the source-shape
+    // gate (empty-capture rule), not from document admission.
+    expectSourceCase("src-captured-", "captured source fails module",
+        "source is not the gated x+1 worker",
+        e -> rhsMap(e).put("free", List.of(new LinkedHashMap<>(Map.of(
+            "entity", "binding", "module", "WorkerOk", "name", "cap",
+            "ns", "v", "unit", "main", "ord", 9)))));
+    expectSourceCase("src-updatable-", "updatable source fails module",
+        "source is not the gated x+1 worker", e -> rhsMap(e).put("update", "updatable"));
+    expectSourceCase("src-doubleresult-", "double result source fails module",
+        "source is not the gated x+1 worker",
+        e -> bodyMap(e).put("result_reps", List.of("double")));
+    expectSourceCase("src-decoymodule-", "same-name other-module source finds no binding",
+        "no binding main:WorkerOk:entry:v",
+        e -> strMap(binderMap(e), "id", "id").put("module", "Other"));
+
+    // Ambiguous identity: two top-level entries carry the selected
+    // identity. The proof refuses instead of picking one.
+    {
+      Path adir = Files.createTempDirectory("src-ambiguous-");
+      Map<String, Object> adoc = mutableDoc(Files.readAllBytes(workerFixture("WorkerOk.jstg.json")));
+      Map<String, Object> agroup = groupMap(adoc);
+      List<Object> abinds = bindsList(agroup);
+      abinds.add(abinds.get(0));
+      byte[] abytes = Json.render(adoc).getBytes(StandardCharsets.UTF_8);
+      Path ajstg = adir.resolve("WorkerOk.jstg.json");
+      Files.write(ajstg, abytes);
+      writeSidecar(adir, "WorkerOk.jstg.json", WORKER, sha256Hex(abytes), SOURCE_SHA, T1_OK);
+      expectModuleFailure(ajstg, "ambiguous binding", "ambiguous source identity fails module");
+    }
+  }
+
+  /** Functional mutation of the single worker entry of a fresh fixture copy. */
+  interface EntryEdit {
+    void apply(Map<String, Object> entry) throws Exception;
+  }
+
+  /** Deep mutable copy: the reader returns unmodifiable views, but cases mutate. */
+  @SuppressWarnings("unchecked")
+  static Object mutableCopy(Object v) {
+    if (v instanceof Map<?, ?> m) {
+      Map<String, Object> out = new LinkedHashMap<>();
+      for (Map.Entry<?, ?> kv : m.entrySet()) {
+        out.put((String) kv.getKey(), mutableCopy(kv.getValue()));
+      }
+      return out;
+    }
+    if (v instanceof List<?> l) {
+      List<Object> out = new ArrayList<>();
+      for (Object x : l) {
+        out.add(mutableCopy(x));
+      }
+      return out;
+    }
+    return v;
+  }
+
+  /** Fresh mutable copy of the Ok worker document for case mutation. */
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> mutableDoc(byte[] bytes) throws Exception {
+    return (Map<String, Object>) mutableCopy(parseDoc(bytes));
+  }
+
+  static void expectSourceCase(String prefix, String label, String needle, EntryEdit edit) throws Exception {
+    Path dir = Files.createTempDirectory(prefix);
+    Map<String, Object> doc = mutableDoc(Files.readAllBytes(workerFixture("WorkerOk.jstg.json")));
+    Map<String, Object> group = groupMap(doc);
+    List<Object> binds = bindsList(group);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> entry = (Map<String, Object>) binds.get(0);
+    edit.apply(entry);
+    byte[] bytes = Json.render(doc).getBytes(StandardCharsets.UTF_8);
+    Path jstg = dir.resolve("WorkerOk.jstg.json");
+    Files.write(jstg, bytes);
+    writeSidecar(dir, "WorkerOk.jstg.json", WORKER, sha256Hex(bytes), SOURCE_SHA, T1_OK);
+    expectModuleFailure(jstg, needle, label);
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> parseDoc(byte[] bytes) throws Exception {
+    return (Map<String, Object>) Json.parse(bytes);
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> groupMap(Map<String, Object> doc) {
+    return (Map<String, Object>) ((List<Object>) doc.get("bindings")).get(0);
+  }
+
+  @SuppressWarnings("unchecked")
+  static List<Object> bindsList(Map<String, Object> group) {
+    return (List<Object>) group.get("binds");
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> strMap(Map<String, Object> m, String key, String what) {
+    Object v = m.get(key);
+    if (!(v instanceof Map)) {
+      throw new IllegalStateException("no map at " + what);
+    }
+    return (Map<String, Object>) v;
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> listMap(List<Object> xs, String what, int i, String item) {
+    Object v = xs.get(i);
+    if (!(v instanceof Map)) {
+      throw new IllegalStateException("no map at " + what + "[" + i + "]");
+    }
+    return (Map<String, Object>) v;
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> binderMap(Map<String, Object> entry) {
+    return (Map<String, Object>) entry.get("binder");
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> rhsMap(Map<String, Object> entry) {
+    return (Map<String, Object>) entry.get("rhs");
+  }
+
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> bodyMap(Map<String, Object> entry) {
+    return (Map<String, Object>) ((Map<String, Object>) entry.get("rhs")).get("body");
+  }
+
+  @SuppressWarnings("unchecked")
+  static List<Object> bodyArgs(Map<String, Object> entry) {
+    return (List<Object>) ((Map<String, Object>) ((Map<String, Object>) entry.get("rhs")).get("body"))
+        .get("args");
+  }
+
+  @SuppressWarnings("unchecked")
+  static List<Object> rhsArgs(Map<String, Object> entry) {
+    return (List<Object>) ((Map<String, Object>) entry.get("rhs")).get("args");
   }
 
   /** Runs the bridge section. Exits nonzero on any failure. */

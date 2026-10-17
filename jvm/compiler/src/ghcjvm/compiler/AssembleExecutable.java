@@ -109,9 +109,14 @@ public final class AssembleExecutable {
 
   /**
    * Extract program classes and link metadata, EXCLUDING {@code
-   * META-INF/}: the assembled manifest and the re-validated entry
-   * record come from {@link JarAsm}, never by copying the program jar's
-   * metadata entries (which would collide at assembly).
+   * META-INF/} except the exact frozen lowering-evidence resources
+   * ({@link WorkerBridge#RECEIPT_PATH} and {@link
+   * WorkerBridge#JSTG_PATH}): the assembled manifest and the
+   * re-validated entry record come from {@link JarAsm}, never by
+   * copying the program jar's other metadata entries (which would
+   * collide at assembly). The whitelisted evidence entries pass
+   * the same unsafe-entry and stage-escape checks as every other
+   * entry.
    */
   private static void extractProgram(Path program, Path stage) throws IOException {
     try (JarFile jar = new JarFile(program.toFile())) {
@@ -119,7 +124,10 @@ public final class AssembleExecutable {
       while (entries.hasMoreElements()) {
         JarEntry e = entries.nextElement();
         String name = e.getName();
-        if (e.isDirectory() || name.startsWith("META-INF/")) {
+        if (e.isDirectory()
+            || (name.startsWith("META-INF/")
+                && !name.equals(WorkerBridge.RECEIPT_PATH)
+                && !name.equals(WorkerBridge.JSTG_PATH))) {
           continue;
         }
         if (name.contains("..") || name.startsWith("/")) {

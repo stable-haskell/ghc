@@ -1147,10 +1147,12 @@ final class Codegen {
    * like the reference primop path. Entry records, runMainIO, and
    * the explicit stack are untouched.
    *
-   * <p>No body inspection: the content proof is the sidecar (worker
-   * identity, document hash, T1 gate) over the same document bytes
-   * the Haskell gate accepted. Only the single raw-word formal is
-   * required; anything else refuses instead of substituting.
+   * <p>No body inspection HERE: selection already proved the
+   * content independently (worker identity, document hash, T1
+   * gate, plus a source-shape proof over the admitted document
+   * bytes mirroring the Haskell gate). Only the single raw-word
+   * formal is required at emission; anything else refuses
+   * instead of substituting.
    */
   private void emitWorkerBody(Ident fn, Closure cl, WorkerBridge.Sub sub, Method m) throws Failure {
     if (cl.args().size() != 1) {
@@ -1174,9 +1176,14 @@ final class Codegen {
 
   /**
    * The lowering receipt for an emitted substitution, or {@code null}
-   * when this module substituted nothing. The caller hashes the
-   * emitted class bytes for {@code class_sha256}; every other
-   * binding was validated at selection time.
+   * when this module substituted nothing. Frozen v1 contract: exactly
+   * the keys {@code schema}, {@code worker}, {@code source_sha256},
+   * {@code jstg_sha256}, {@code t1}, {@code emitted_class}, {@code
+   * class_sha256}. {@code jstg_sha256} binds the exact input document
+   * bytes the assembler embeds under {@link WorkerBridge#JSTG_PATH}
+   * (selection proved the sidecar hash equals those bytes, and the
+   * caller embeds that same array); {@code emitted_class} names the
+   * class archive entry whose bytes {@code class_sha256} hashes.
    */
   byte[] loweringReceipt(byte[] cls) {
     if (usedSub == null || usedWorker == null) {
@@ -1187,11 +1194,12 @@ final class Codegen {
       return null;
     }
     String sha = WorkerBridge.sha256HexUnchecked(cls);
-    StringBuilder out = new StringBuilder("{\"class\":");
-    out.append(ghcjvm.rts.Json.render(className + ".class"));
-    out.append(",\"class_sha256\":").append(ghcjvm.rts.Json.render(sha));
-    out.append(",\"doc\":").append(ghcjvm.rts.Json.render(doc.module()));
-    out.append(",\"doc_sha256\":").append(ghcjvm.rts.Json.render(usedSub.docSha256()));
+    // Canonical V1.1 order: keys strictly sorted (the strict reader
+    // refuses unsorted objects).
+    StringBuilder out = new StringBuilder("{\"class_sha256\":");
+    out.append(ghcjvm.rts.Json.render(sha));
+    out.append(",\"emitted_class\":").append(ghcjvm.rts.Json.render(className + ".class"));
+    out.append(",\"jstg_sha256\":").append(ghcjvm.rts.Json.render(usedSub.docSha256()));
     out.append(",\"schema\":1");
     out.append(",\"source_sha256\":").append(ghcjvm.rts.Json.render(usedSub.sourceSha256()));
     out.append(",\"t1\":").append(ghcjvm.rts.Json.render(usedSub.t1()));

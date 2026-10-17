@@ -417,6 +417,15 @@ public final class Main {
           throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
         }
         entries.put(WorkerBridge.JSTG_PATH, docBytes);
+      } else if (workerSub != null) {
+        // A present sidecar selected a worker but nothing was
+        // substituted: exact-one substitution or whole-module
+        // failure. Only an ABSENT sidecar takes the normal
+        // reference route; a present-but-unrealized selection
+        // never falls back silently.
+        throw new Codegen.Failure(
+            "worker sidecar selected " + workerSub.unit() + ":" + workerSub.module() + ":"
+                + workerSub.name() + ":" + workerSub.ns() + " but no substitution was emitted");
       }
     } finally {
       end(manifest);
