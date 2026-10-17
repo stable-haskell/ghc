@@ -407,7 +407,7 @@ castLocal name = JObj
 
 castGlobal :: String -> JVal
 castGlobal name = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
-  ("name", name), ("ns", JStr "v"), ("unit", JStr "main")]
+  ("name", JStr name), ("ns", JStr "v"), ("unit", JStr "main")]
 
 castVar :: JVal -> JVal
 castVar ident = JObj [("var", ident)]
@@ -1386,7 +1386,7 @@ main = do
               Right _ -> False)
         , check
             "WordBit projector refuses direct not# document"
-            (case projectWordBitPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+            (case projectWordBitPlan wantCmpl methodCmpl docHashA docHashB docCmpl of
               Left _ -> True
               Right _ -> False)
         , check
