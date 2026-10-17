@@ -2245,7 +2245,9 @@ admitted) except 3-sample parent PASS. Research closed: Root
 v1 replay verdict PASS (archived qualified outcome);
 bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
 (`7e9c51ad`). Next runnable results: plan terminal → intake;
-capture correction fires after. Heavy FREE.
+capture correction fires after. Heavy ROOT-ACTIVE (normal2
+batch exec33026 from 04:47Z; no other heavy until release;
+narrow checks may overlap).
 
 ## Fan-out complete: case + let + exec-route intaken and committed
 One owner, three concurrent isolated agents, no synthesis child.
