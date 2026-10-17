@@ -35,10 +35,15 @@ suitable normal compile_and_run neighbours (single-line canonical
 declarations, ``.hs``+``.stdout`` only, tiny golden outputs). Their
 source/stdout hashes and expected bytes are recorded below in
 ``PROVISIONAL_CASES`` and fail-closed by ``verify_provisional_hashes``
-and ``provisional_declarations_exact``, but they stay OUT of ``CASES``
-and out of every execution leg: ``summarize`` reports them under
-``pinned-unrun``/``unrun-outcomes`` as ``unrun`` until a later leased
-native+JAR batch qualifies them. Per-case all.T/flags/input/pin data
+and ``provisional_declarations_exact``. By default they stay OUT of
+``CASES`` and out of every execution leg: ``summarize`` reports them
+under ``pinned-unrun``/``unrun-outcomes`` as ``unrun`` until a later
+leased native+JAR batch qualifies them. The explicit opt-in selector
+``GHC_JVM_EXEC_BATCH=provisional`` (see :func:`resolve_cases`) routes
+the SAME real ``run_case`` legs at exactly this batch, with
+``summarize(..., cases=...)`` denominators reflecting the selected
+batch exactly; the default run stays exactly the original 4.
+Per-case all.T/flags/input/pin data
 ride the shared pins (same ``TESTSUITE_REV``, same
 ``NATIVE_COMMON_FLAGS``/``INSTALLED_OPT``, no stdin, no per-test flags).
 
@@ -116,6 +121,13 @@ UPSTREAM_LICENSE_LINES = (1, 12)
 # Env selectors. Missing selectors SKIP loudly (never acceptance).
 EXEC_INSTALL_HOME_ENV = "GHC_JVM_EXEC_INSTALL_HOME"
 NATIVE_GHC_ENV = "GHC_JVM_EXEC_NATIVE_GHC"
+#: Batch selector: default run is exactly the original 4 (CASES) with
+#: unchanged denominators; opt-in "provisional" routes the SAME real
+#: run_case legs at the pinned next batch (PROVISIONAL_CASES). Any other
+#: value fails closed (never silent acceptance, never keyword screening).
+EXEC_BATCH_ENV = "GHC_JVM_EXEC_BATCH"
+ORIGINAL_BATCH = "original"
+PROVISIONAL_BATCH = "provisional"
 DEMO_PROG = "jvm-unknown-java25-ghc"
 
 # Bounded execution (borrowed magnitudes from the maintained utilities).
@@ -425,6 +437,26 @@ def resolve_native_ghc(explicit: str | None = None) -> Path | None:
     if _sha256(ghc) != NATIVE_GHC_SHA256:
         raise ValueError(f"native GHC at {ghc} does not match the pinned hash; refusing")
     return ghc
+
+
+def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
+    """Return the active bounded batch (default: exactly the original 4).
+
+    ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
+    (absent means ``original``). ``provisional`` selects the pinned next
+    batch; anything else raises ValueError (fail closed). The returned
+    batch runs through the SAME real :func:`run_case` legs and the SAME
+    :func:`summarize` denominators (via ``cases=``) -- no separate
+    plumbing, no keyword screening.
+    """
+    want = batch if batch is not None else os.environ.get(EXEC_BATCH_ENV, ORIGINAL_BATCH)
+    if want == ORIGINAL_BATCH:
+        return CASES
+    if want == PROVISIONAL_BATCH:
+        return PROVISIONAL_CASES
+    raise ValueError(
+        f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r} or "
+        f"{PROVISIONAL_BATCH!r}; refusing")
 
 
 # ------------------------------------------------ execution plumbing (leased)
@@ -1165,31 +1197,38 @@ def _aggregate_case(reports: list[CaseReport]) -> str:
     return worst
 
 
-def summarize(inv: Inventory, reports: list[CaseReport]) -> dict[str, object]:
+def summarize(inv: Inventory, reports: list[CaseReport],
+              cases: tuple[Case, ...] = CASES) -> dict[str, object]:
     """First-class denominators, honest counts.
 
-    ``case-outcomes`` holds FOUR per-case outcomes (one per selected
-    case), kept distinct from leg counts. ``unsupported`` counts ONLY
-    concretely adjudicated legs, never non-canonical declarations.
-    ``not-run`` is the 223 unselected declarations, never overlapping
-    ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the 4
-    provisional cases (a subset of not-run, kept inside that count):
-    they are ``unrun`` until a leased batch qualifies them, never
-    ``pass``.
+    ``cases`` is the active batch from :func:`resolve_cases` (default:
+    exactly the original 4, so default output is unchanged).
+    ``case-outcomes`` holds one per-case outcome per ACTIVE case, kept
+    distinct from leg counts. ``unsupported`` counts ONLY concretely
+    adjudicated legs, never non-canonical declarations. ``not-run`` is
+    every declaration outside the active batch, never overlapping
+    ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
+    provisional cases NOT in the active batch: under the default batch
+    that is all 4 (a subset of not-run, kept inside that count); under
+    the provisional batch it is empty (the batch being executed is
+    recorded under ``case-outcomes`` instead). ``unrun`` never becomes
+    ``pass`` without a leased native+JAR qualification.
     """
+    active = {case.name for case in cases}
     case_outcomes = {
         case.name: _aggregate_case([r for r in reports if r.name == case.name])
-        for case in CASES
+        for case in cases
     }
-    unrun_outcomes = {case.name: "unrun" for case in PROVISIONAL_CASES}
+    unrun_outcomes = {case.name: "unrun" for case in PROVISIONAL_CASES
+                      if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
-        "selected-bounded": len(CASES),
+        "selected-bounded": len(cases),
         "case-outcomes": case_outcomes,
-        "pinned-unrun": len(PROVISIONAL_CASES),
+        "pinned-unrun": len(unrun_outcomes),
         "unrun-outcomes": unrun_outcomes,
-        # Case denominators (4 selected cases; pass needs both legs).
-        "cases_total": len(CASES),
+        # Case denominators (active selected cases; pass needs both legs).
+        "cases_total": len(cases),
         "cases_pass": sum(1 for v in case_outcomes.values() if v == "pass"),
         # Leg counters below are LEG counts, kept separate from cases.
         "attempted": 0,
@@ -1198,7 +1237,7 @@ def summarize(inv: Inventory, reports: list[CaseReport]) -> dict[str, object]:
         "runtime-diff-fail": 0,
         "unsupported": 0,
         "red-unverified": 0,
-        "not-run": inv.total - len(CASES),
+        "not-run": inv.total - len(cases),
         "execution": "RED-UNVERIFIED (leased native+JVM runs integrator-owned)",
     }
     for r in reports:

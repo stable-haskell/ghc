@@ -13,6 +13,11 @@ Selectors (absolute paths; missing setup SKIPS, NOT ACCEPTANCE):
   GHC_JVM_EXEC_INSTALL_HOME: install prefix holding
     bin/jvm-unknown-java25-ghc (installed JVM leg).
   GHC_JVM_EXEC_NATIVE_GHC: pinned native GHC binary (native oracle leg).
+  GHC_JVM_EXEC_BATCH: "original" (default, exactly the original 4) or
+    "provisional" (opt-in: the SAME real run_case legs at the pinned
+    next batch T7689/cgrun001/cgrun002/cgrun004). Without the opt-in the
+    next batch stays UNRUN (loud skip, never pass); anything else fails
+    closed.
 
 With selectors present and the heavy lease held:
   python3 -B tests/e2e/test_ghc_testsuite_exec.py -v
@@ -32,6 +37,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTE_SPEC = importlib.util.spec_from_file_location(
@@ -129,6 +135,56 @@ class InventorySelfTest(unittest.TestCase):
         self.assertFalse(set(unrun) & set(summary["case-outcomes"]))
         for case in route.PROVISIONAL_CASES:
             self.assertNotIn(case.name, [c.name for c in route.CASES])
+
+
+class BatchSelectorTest(unittest.TestCase):
+    """Pure batch-selector checks (no execution, no lease)."""
+
+    def test_default_is_exactly_original_four(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(route.EXEC_BATCH_ENV, None)
+            self.assertIs(route.resolve_cases(), route.CASES)
+        self.assertIs(route.resolve_cases("original"), route.CASES)
+
+    def test_opt_in_selects_exactly_provisional_four(self) -> None:
+        self.assertIs(route.resolve_cases("provisional"), route.PROVISIONAL_CASES)
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "provisional"}):
+            self.assertIs(route.resolve_cases(), route.PROVISIONAL_CASES)
+
+    def test_unknown_batch_fails_closed(self) -> None:
+        with self.assertRaises(ValueError):
+            route.resolve_cases("next")
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "all"}):
+            with self.assertRaises(ValueError):
+                route.resolve_cases()
+
+    def test_default_denominators_unchanged(self) -> None:
+        default = route.summarize(route.inventory(), [])
+        explicit = route.summarize(route.inventory(), [], cases=route.CASES)
+        self.assertEqual(default, explicit)
+        self.assertEqual(default["selected-bounded"], 4)
+        self.assertEqual(default["cases_total"], 4)
+        self.assertEqual(set(default["case-outcomes"]),
+                         {"T6026", "T21624", "cgrun003", "cgrun007"})
+        self.assertEqual(default["pinned-unrun"], 4)
+
+    def test_provisional_denominators_reflect_selected_batch(self) -> None:
+        summary = route.summarize(route.inventory(), [],
+                                  cases=route.PROVISIONAL_CASES)
+        self.assertEqual(summary["selected-bounded"], 4)
+        self.assertEqual(summary["cases_total"], 4)
+        self.assertEqual(summary["cases_pass"], 0)
+        self.assertEqual(set(summary["case-outcomes"]),
+                         {"T7689", "cgrun001", "cgrun002", "cgrun004"})
+        self.assertTrue(all(v == "not-run" for v in summary["case-outcomes"].values()))
+        # Active batch is recorded under case-outcomes, never as pass:
+        # nothing pinned-unrun remains, not-run still covers the 223
+        # outside the active batch (now including the original 4).
+        self.assertEqual(summary["pinned-unrun"], 0)
+        self.assertEqual(summary["unrun-outcomes"], {})
+        self.assertEqual(summary["not-run"], 223)
+        self.assertFalse(set(summary["case-outcomes"]) & {"T6026", "T21624",
+                                                          "cgrun003", "cgrun007"})
 
 
 class RecordedBytesTest(unittest.TestCase):
@@ -300,15 +356,18 @@ class ExecRoute(unittest.TestCase):
             self.assertFalse(sorted(rdir.glob(f"{rep.name}-{rep.leg}-jdk.json")),
                              f"{rep.name} {rep.leg}: unexpected jdk.json for native leg")
 
-    def _paired_case(self, name: str) -> None:
+    def _paired_case(self, name: str,
+                     pool: tuple[route.Case, ...] | None = None) -> None:
         """One paired test per case: native first (required), then JVM.
 
         The native leg must pass independently BEFORE the JVM leg can
         qualify anything: a native failure marks the JVM unqualified and
         fails the case. Both legs' recorded bytes must then agree with
-        each other and the upstream golden.
+        each other and the upstream golden. ``pool`` is the active batch
+        (default: exactly the original CASES).
         """
-        case = next(c for c in route.CASES if c.name == name)
+        active = route.CASES if pool is None else pool
+        case = next(c for c in active if c.name == name)
         ghc = self._native_ghc(self)
         if ghc is None:
             return
@@ -347,6 +406,39 @@ class ExecRoute(unittest.TestCase):
 
     def test_cgrun007(self) -> None:
         self._paired_case("cgrun007")
+
+    def _require_provisional_opt_in(self, test: unittest.TestCase) -> bool:
+        """Gate the next batch: without the explicit opt-in it stays
+        UNRUN (loud skip, never pass). An unknown selector fails closed."""
+        try:
+            active = route.resolve_cases()
+        except ValueError as e:
+            loud_skip(test, f"batch refused (fail closed): {e}")
+            return False
+        if active is not route.PROVISIONAL_CASES:
+            loud_skip(test, f"{route.EXEC_BATCH_ENV} != "
+                            f"{route.PROVISIONAL_BATCH!r}: next batch stays "
+                            "UNRUN until the opt-in leased batch (never pass)")
+            return False
+        return True
+
+    def _paired_provisional(self, name: str) -> None:
+        """Next-batch entry: the SAME real run_case legs, provisional pool."""
+        if not self._require_provisional_opt_in(self):
+            return
+        self._paired_case(name, pool=route.PROVISIONAL_CASES)
+
+    def test_provisional_T7689(self) -> None:
+        self._paired_provisional("T7689")
+
+    def test_provisional_cgrun001(self) -> None:
+        self._paired_provisional("cgrun001")
+
+    def test_provisional_cgrun002(self) -> None:
+        self._paired_provisional("cgrun002")
+
+    def test_provisional_cgrun004(self) -> None:
+        self._paired_provisional("cgrun004")
 
 
 if __name__ == "__main__":
