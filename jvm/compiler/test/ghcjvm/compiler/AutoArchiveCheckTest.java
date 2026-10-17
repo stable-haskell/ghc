@@ -27,9 +27,12 @@ import java.util.jar.JarOutputStream;
  * <p>Run: {@code java -cp CHECK_CLASSES:COMPILER_CP
  * ghcjvm.compiler.AutoArchiveCheckTest RECORD_FILE ORDINARY_JAR ABSENT_OWNED_DIR}.
  * All arguments are absolute. Supply a caller-bound, valid bounded record and
- * matching REAL compiled ordinary JAR, with entry metadata, at least one row,
- * its actual class/link binding, another compiled class, and an original
- * unrelated link manifest larger than 1MiB. No source/record or
+ * matching REAL compiled ordinary JAR, with entry metadata, exactly one
+ * non-root ns=v parent-absent value row, its actual class/link binding,
+ * another compiled class, and an original
+ * unrelated link manifest larger than 1MiB. Every mutant targets that same
+ * value row by full identity; the compiler-recorded entry root is never
+ * mutated. No source/record or
  * archive is generated to stand in for that baseline. Only owned copies mutate.
  * Inputs, original/copy hashes, raw results and all mutant files are retained.
  *
@@ -145,18 +148,58 @@ public final class AutoArchiveCheckTest {
     return path;
   }
 
-  private static Map<String, Object> firstRow(Map<String, Object> record) throws Exception {
+  // The compiler-recorded entry root is never a mutation target: field
+  // mutants on the root remove its admitted root and old matched pairs fail
+  // root checks instead of the rule under test. Select the single non-root
+  // ns=v parent-absent value row by its five-key identity projection
+  // against the actual JAR ENTRY; ord may be present on the value row.
+  private static Map<String, Object> selectValueRow(Map<String, Object> record,
+      Map<String, Object> rootId) throws Exception {
     List<Object> rows = array(record.get("targets"));
-    if (rows.isEmpty()) {
-      throw new IllegalArgumentException("UNRUN: actual record must have at least one row");
+    Map<String, Object> selected = null;
+    for (Object item : rows) {
+      Map<String, Object> row = object(item);
+      Map<String, Object> id = object(row.get("worker"));
+      Map<String, Object> shape = new LinkedHashMap<>();
+      for (String key : List.of("entity", "unit", "module", "name", "ns")) {
+        shape.put(key, id.get(key));
+      }
+      if (rootId.equals(shape)) {
+        continue;
+      }
+      if (!"v".equals(id.get("ns")) || id.containsKey("parent")) {
+        continue;
+      }
+      if (selected != null) {
+        throw new IllegalArgumentException("UNRUN: fixture record must have exactly one non-root ns=v parent-absent value row");
+      }
+      selected = row;
     }
-    return object(rows.get(0));
+    if (selected == null) {
+      throw new IllegalArgumentException("UNRUN: fixture record has no non-root ns=v parent-absent value row");
+    }
+    return selected;
   }
 
-  private static Map<String, Object> mutateRow(byte[] base, Consumer<Map<String, Object>> edit)
-      throws Exception {
+  // Every mutant targets the SAME selected full-identity row: the key must
+  // match exactly one row, never targets[0] and never a guessed row name.
+  private static Map<String, Object> mutateRow(byte[] base, String key,
+      Consumer<Map<String, Object>> edit) throws Exception {
     Map<String, Object> copy = parse(base);
-    edit.accept(firstRow(copy));
+    Map<String, Object> target = null;
+    for (Object item : array(copy.get("targets"))) {
+      Map<String, Object> row = object(item);
+      if (key.equals(Json.render(object(row.get("worker"))))) {
+        if (target != null) {
+          throw new IllegalArgumentException("UNRUN: selected worker key matches more than one row");
+        }
+        target = row;
+      }
+    }
+    if (target == null) {
+      throw new IllegalArgumentException("UNRUN: selected worker key matches no row");
+    }
+    edit.accept(target);
     return copy;
   }
 
@@ -222,8 +265,13 @@ public final class AutoArchiveCheckTest {
         + sha(originalRecord) + "\n" + sourceJar + " " + jarHash + "\n");
     run(owned, "baseline-real-pair", 0, baseRecord.toString(), baseJar.toString());
     Map<String, Object> base = parse(originalRecord);
-    Map<String, Object> row = firstRow(base);
+    Map<String, Object> entryMeta;
+    try (JarFile archive = new JarFile(baseJar.toFile())) {
+      entryMeta = parse(entryBytes(archive, ENTRY));
+    }
+    Map<String, Object> row = selectValueRow(base, object(entryMeta.get("entry")));
     Map<String, Object> worker = object(row.get("worker"));
+    String selectedKey = Json.render(worker);
     String owner = string(row.get("owner"));
     String classEntry = string(row.get("class"));
     Set<String> selectedOwners = new java.util.HashSet<>();
@@ -267,7 +315,7 @@ public final class AutoArchiveCheckTest {
       }
     }
     if (otherClass == null || unrelatedEntry == null || unrelatedBytes == null) {
-      throw new IllegalArgumentException("UNRUN: supply a real pair with another class and unrelated original link metadata over 1MiB");
+      throw new IllegalArgumentException("UNRUN: supply a real pair with another class, unrelated original link metadata over 1MiB, and exactly one non-root ns=v parent-absent value row");
     }
     check("original unrelated manifest exceeds selected-link cap", unrelatedBytes.length > LINK_CAP);
     // Reinsert the ORIGINAL legitimate payload, not malformed padding or a
@@ -317,14 +365,14 @@ public final class AutoArchiveCheckTest {
       ghost.put("name", ghostName);
       ghostName += "_x";
     } while (actualIds.contains(Json.render(ghost)));
-    recordCase(owned, "ghost-row", baseJar, mutateRow(originalRecord, r -> r.put("worker", ghost)));
+    recordCase(owned, "ghost-row", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("worker", ghost)));
     Map<String, Object> ordinalGhost = new LinkedHashMap<>(worker);
     int ordinal = 0;
     do {
       ordinalGhost.put("ord", ordinal++);
     } while (actualIds.contains(Json.render(ordinalGhost)));
     recordCase(owned, "full-ordinal-identity", baseJar,
-        mutateRow(originalRecord, r -> r.put("worker", ordinalGhost)));
+        mutateRow(originalRecord, selectedKey, r -> r.put("worker", ordinalGhost)));
     // A parent participates in link-map equality: a parented worker that
     // matches no actual link binding refuses like any other ghost.
     Map<String, Object> parented = new LinkedHashMap<>(worker);
@@ -334,11 +382,11 @@ public final class AutoArchiveCheckTest {
       missingParent += "_x";
     } while (actualIds.contains(Json.render(parented)));
     recordCase(owned, "parent-mismatch", baseJar,
-        mutateRow(originalRecord, r -> r.put("worker", parented)));
+        mutateRow(originalRecord, selectedKey, r -> r.put("worker", parented)));
     Map<String, Object> badParent = new LinkedHashMap<>(worker);
     badParent.put("parent", 7);
     recordCase(owned, "parent-not-string", baseJar,
-        mutateRow(originalRecord, r -> r.put("worker", badParent)));
+        mutateRow(originalRecord, selectedKey, r -> r.put("worker", badParent)));
     Map<String, Object> fieldWorker = new LinkedHashMap<>(worker);
     fieldWorker.put("ns", "f");
     fieldWorker.put("parent", "test-only-field-parent");
@@ -364,7 +412,7 @@ public final class AutoArchiveCheckTest {
     parentedWorker.put("parent", "test-only-archive-parent");
     // Schema 2 keeps the parentRule: ns=v+parent on both sides refuses —
     // exact map equality cannot make an invalid identity valid.
-    Map<String, Object> v2valueParent = mutateRow(originalRecord, r -> r.put("worker", parentedWorker));
+    Map<String, Object> v2valueParent = mutateRow(originalRecord, selectedKey, r -> r.put("worker", parentedWorker));
     v2valueParent.put("plan_targets_v", 2);
     Path valueParentRecord = record(owned, "value-parent-row", v2valueParent);
     run(owned, "value-parent-refuses", 3, valueParentRecord.toString(), parentJar.toString());
@@ -385,13 +433,13 @@ public final class AutoArchiveCheckTest {
         Map.of(link.entry(), json(noParentLink)), Set.of());
     Map<String, Object> noParent = new LinkedHashMap<>(worker);
     noParent.put("ns", "f");
-    Map<String, Object> missingFieldParent = mutateRow(originalRecord, r -> r.put("worker", noParent));
+    Map<String, Object> missingFieldParent = mutateRow(originalRecord, selectedKey, r -> r.put("worker", noParent));
     missingFieldParent.put("plan_targets_v", 2);
     Path missingFieldRecord = record(owned, "field-missing-parent-row", missingFieldParent);
     run(owned, "field-missing-parent", 3, missingFieldRecord.toString(), noParentJar.toString());
     // Schema 1 stays value-only: the valid matched v2 field pair refuses
     // with ONLY the version flipped to 1.
-    Map<String, Object> v1parent = mutateRow(originalRecord, r -> r.put("worker", parentedWorker));
+    Map<String, Object> v1parent = mutateRow(originalRecord, selectedKey, r -> r.put("worker", parentedWorker));
     v1parent.put("plan_targets_v", 1);
     Path v1parentRecord = record(owned, "v1-parent-row", v1parent);
     run(owned, "v1-parent", 3, v1parentRecord.toString(), parentJar.toString());
@@ -414,10 +462,21 @@ public final class AutoArchiveCheckTest {
     check("actual full-identity link row exists exactly once", fieldMatching == 1);
     Path fieldJar = jar(owned, "field-link", baseJar,
         Map.of(link.entry(), json(fieldLink)), Set.of());
-    Map<String, Object> fieldMutant = mutateRow(originalRecord, r -> r.put("worker", fieldWorker));
+    Map<String, Object> fieldMutant = mutateRow(originalRecord, selectedKey, r -> r.put("worker", fieldWorker));
     fieldMutant.put("plan_targets_v", 2);
     Path fieldRecord = record(owned, "field-row", fieldMutant);
     run(owned, "field-row-success", 0, fieldRecord.toString(), fieldJar.toString());
+    // A different VALID field parent on the record side alone refuses on the
+    // same actual field JAR: both identities are well-formed field rows, so
+    // only full-identity link equality distinguishes them. The existing
+    // parent-mismatch leg uses ns=v+parent and refuses at shape parse.
+    Map<String, Object> wrongParentWorker = new LinkedHashMap<>(worker);
+    wrongParentWorker.put("ns", "f");
+    wrongParentWorker.put("parent", "test-only-field-parent-other");
+    Map<String, Object> wrongParentMutant = mutateRow(originalRecord, selectedKey, r -> r.put("worker", wrongParentWorker));
+    wrongParentMutant.put("plan_targets_v", 2);
+    Path wrongParentRecord = record(owned, "field-wrong-parent-row", wrongParentMutant);
+    run(owned, "field-wrong-parent", 3, wrongParentRecord.toString(), fieldJar.toString());
     // The same valid matched pair refuses with ONLY the version flipped
     // to 1: schema 1 stays value-only even for the field shape.
     Map<String, Object> v1fieldOnly = parse(json(Files.readString(fieldRecord)));
@@ -443,7 +502,7 @@ public final class AutoArchiveCheckTest {
         Map.of(link.entry(), json(negLink)), Set.of());
     Map<String, Object> negWorker = new LinkedHashMap<>(worker);
     negWorker.put("ord", -1);
-    Map<String, Object> negMutant = mutateRow(originalRecord, r -> r.put("worker", negWorker));
+    Map<String, Object> negMutant = mutateRow(originalRecord, selectedKey, r -> r.put("worker", negWorker));
     negMutant.put("plan_targets_v", 2);
     Path negRecord = record(owned, "neg-ord-row", negMutant);
     run(owned, "negative-ord", 3, negRecord.toString(), negJar.toString());
@@ -466,21 +525,21 @@ public final class AutoArchiveCheckTest {
     Map<String, Object> emptyWorker = new LinkedHashMap<>(worker);
     emptyWorker.put("ns", "f");
     emptyWorker.put("parent", "");
-    Map<String, Object> emptyMutant = mutateRow(originalRecord, r -> r.put("worker", emptyWorker));
+    Map<String, Object> emptyMutant = mutateRow(originalRecord, selectedKey, r -> r.put("worker", emptyWorker));
     emptyMutant.put("plan_targets_v", 2);
     Path emptyRecord = record(owned, "empty-parent-row", emptyMutant);
     run(owned, "field-empty-parent-success", 0, emptyRecord.toString(), emptyJar.toString());
     Map<String, Object> unknownNs = new LinkedHashMap<>(worker);
     unknownNs.put("ns", "q");
     recordCase(owned, "unknown-ns", baseJar,
-        mutateRow(originalRecord, r -> r.put("worker", unknownNs)));
-    recordCase(owned, "stale-owner", baseJar, mutateRow(originalRecord, r -> r.put("owner", owner + "/MissingOwner")));
+        mutateRow(originalRecord, selectedKey, r -> r.put("worker", unknownNs)));
+    recordCase(owned, "stale-owner", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("owner", owner + "/MissingOwner")));
     String staleMethod = "b2147483647".equals(row.get("method")) ? "b2147483646" : "b2147483647";
-    recordCase(owned, "stale-method", baseJar, mutateRow(originalRecord, r -> r.put("method", staleMethod)));
+    recordCase(owned, "stale-method", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("method", staleMethod)));
     String staleClass = otherClass;
-    recordCase(owned, "stale-class", baseJar, mutateRow(originalRecord, r -> r.put("class", staleClass)));
-    recordCase(owned, "wrong-bank-x", baseJar, mutateRow(originalRecord, r -> r.put("bank_x", 1)));
-    recordCase(owned, "wrong-bank-y", baseJar, mutateRow(originalRecord, r -> r.put("bank_y", 0)));
+    recordCase(owned, "stale-class", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("class", staleClass)));
+    recordCase(owned, "wrong-bank-x", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("bank_x", 1)));
+    recordCase(owned, "wrong-bank-y", baseJar, mutateRow(originalRecord, selectedKey, r -> r.put("bank_y", 0)));
     jarCase(owned, "missing-class", 3, baseRecord, baseJar, Map.of(), Set.of(classEntry));
     jarCase(owned, "missing-link", 3, baseRecord, baseJar, Map.of(), Set.of(link.entry()));
     jarCase(owned, "missing-entry", 3, baseRecord, baseJar, Map.of(), Set.of(ENTRY));
