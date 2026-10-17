@@ -437,11 +437,11 @@ public final class Main {
    * document BEFORE any mutation: without this the record write would
    * overwrite the just-written JAR (or an input) with JSON and still
    * report success. One namespace seam covers every spelling: each
-   * path resolves to the real path of its nearest existing ancestor
-   * plus the remaining leaf names, so an absent leaf under a symlinked
-   * parent compares equal to the spelled-through path, and a dangling
-   * link refuses via the resulting I/O error. Surviving hardlink
-   * aliases (no shared spelling) are caught by file identity.
+   * path resolves component-wise with no leading normalization, so an
+   * absent leaf under a symlinked parent and a {@code ..} through a
+   * symlink both compare equal to the spelled-through path, and a
+   * dangling link refuses via the resulting I/O error. Surviving
+   * hardlink aliases (no shared spelling) are caught by file identity.
    * Lookup only; nothing is created, followed for writing, or removed.
    * Concurrently moving parents are out of scope: callers own a static
    * tree for the run. The native consumer always passes distinct owned
@@ -473,28 +473,41 @@ public final class Main {
     return null;
   }
 
-  /** Namespace form of a path: the real path of its nearest existing
-   * ancestor plus the remaining leaf names. Every level is probed
-   * without following its final link, so the stopping ancestor's own
-   * symlinks resolve through {@code toRealPath} while absent leaves
-   * (which cannot hide symlinks) stay lexical. A missing ancestor
-   * chain refuses instead of degrading to a spelling comparison. */
+  /** Namespace form of a path, resolved one POSIX component at a time
+   * with NO leading lexical normalization: {@code ..} must pop the
+   * already-resolved prefix (a symlink parent changes what {@code ..}
+   * means), never a pre-stripped spelling. From the filesystem root,
+   * each {@code .} is skipped, each {@code ..} pops the resolved
+   * prefix, and each other name resolves through {@code toRealPath}
+   * when it exists (following that level's links) or appends
+   * lexically when absent (absent names cannot hide links, and a
+   * later {@code ..} still pops them). A dangling or unreadable link
+   * refuses via the resulting I/O error, fail closed before mutation. */
   private static Path canonicalNamespace(Path path) throws IOException {
-    Path absolute = path.toAbsolutePath().normalize();
-    List<String> rest = new ArrayList<>();
-    Path existing = absolute;
-    while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
-      rest.add(0, existing.getFileName().toString());
-      existing = existing.getParent();
+    Path absolute = path.toAbsolutePath();
+    Path resolved = absolute.getRoot();
+    if (resolved == null) {
+      throw new IOException("record preflight needs an absolute path for " + path);
     }
-    if (existing == null) {
-      throw new IOException("record preflight found no existing ancestor for " + path);
+    for (Path part : absolute) {
+      String name = part.toString();
+      if (name.equals(".") || name.isEmpty()) {
+        continue;
+      }
+      if (name.equals("..")) {
+        Path parent = resolved.getParent();
+        if (parent != null) {
+          resolved = parent;
+        }
+        continue;
+      }
+      Path next = resolved.resolve(name);
+      if (Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+        next = next.toRealPath();
+      }
+      resolved = next;
     }
-    Path base = existing.toRealPath();
-    for (String leaf : rest) {
-      base = base.resolve(leaf);
-    }
-    return base;
+    return resolved;
   }
 
   private static String sha256Hex(byte[] input) throws IOException {
