@@ -249,22 +249,33 @@ proofPrune tools owned java jdk locale products cases controls = do
       summary = dir </> "prune-case-status.txt"
   createDirectory dir
   assert "proof mode has exactly two protected echo cases" (length selected == 2)
-  writeFile summary "selected=2; pass=0; unrun=2\n"
-  passed <- newIORef (0 :: Int)
+  statuses <- newIORef [(name, "UNRUN") | Case name _ _ _ <- selected]
+  let save = do
+        rows <- readIORef statuses
+        let count value = length (filter ((== value) . snd) rows)
+            passed = count "PASS"
+            compileFailed = count "COMPILE_FAILURE"
+            runtimeFailed = count "RUNTIME_DIFF_FAILURE"
+        writeFile summary ("selected=2; pass=" ++ show passed ++ "; compile_failure=" ++ show compileFailed
+          ++ "; runtime_diff_failure=" ++ show runtimeFailed ++ "; unrun=" ++ show (2-passed-compileFailed-runtimeFailed)
+          ++ "\n" ++ show rows ++ "\n")
+      set names value = modifyIORef' statuses (map (\row@(name, _) -> if name `elem` names then (name, value) else row)) >> save
+      observe names failure expected (status, _, _) = when (status /= expectedStatus expected) $
+        set names (case status of ProcExit _ -> failure; ProcOk -> failure; _ -> "UNRUN " ++ show status)
+  save
   result <- runChild InstalledCompiler tools dir "installed-prune" dir 300 (installedCli tools) [source, "-o", output, "--prune"]
+  observe [name | Case name _ _ _ <- selected] "COMPILE_FAILURE" 0 result
   (out, err) <- expectedBytes 0 result
   assert "real public prune compile/link announcements" (out == C8.pack ("Compiling " ++ takeFileName source ++ "\nLinking Echo pruned.jar\n") && BS.null err)
   regularNonempty output
   forM_ selected $ \item@(Case name _ _ expected) -> do
     native <- maybe (ioError (userError "missing original native echo control")) return (lookup name controls)
-    jvm <- runtime tools dir ("pruned-" ++ name) java jdk locale output (Just output) item (\_ -> return ())
+    jvm <- runtime tools dir ("pruned-" ++ name) java jdk locale output (Just output) item (observe [name] "RUNTIME_DIFF_FAILURE" expected)
     comparison <- compareCapture tools dir ("compare-pruned-" ++ name) item native jvm
+    observe [name] "RUNTIME_DIFF_FAILURE" 0 comparison
     _ <- expectedBytes 0 comparison
     assert "protected prune echo exit remains zero" (expected == 0)
-    modifyIORef' passed (+1)
-    completed <- readIORef passed
-    appendFile summary ("PASS " ++ name ++ "; selected=2; pass=" ++ show completed
-      ++ "; unrun=" ++ show (2 - completed) ++ "\n")
+    set [name] "PASS"
   entries <- listDirectory dir
   assert "no pruned staging/atomic partials" (not (any (isPrefixOf ("Echo pruned.jar.")) entries))
 
