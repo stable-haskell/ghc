@@ -2221,26 +2221,26 @@ binary stand unchanged — no rerun for the env record.
 
 | Owner | Paths | Result / next |
 |---|---|---|
-| Integrator (live) | shared bridge/build/receipt/install, goals | v1 JAR retained+replayed; ADR26 rev2 for delta sign-off |
+| Integrator (live) | shared bridge/build/receipt/install, goals | parent INTEGRATION 1; v1 JAR retained+replayed; ADR26 adopted |
 | Validator slices (done) | Expr/Case/LetValidate + fixtures | 54+50+24 pinned-verified, committed |
 | Link-metadata (done) | native-hs/link-metadata | parent fix, Root small-sample PASS |
 | Lower-literal (done) | LowerAddLiteral* | intaken, committed |
 | Acceptance (done) | single-source test+fixture | static green, leased legs ran in batch |
 | Exec-route (done) | summarize label + test | label derived, 40 green |
 | Case/let/exec fan-out (done) | one owner, 3 concurrent | terminal received, all intaken+committed |
-| Plan writers (queued) | native model / Java replay / accept | ADR26 ADOPTED 7e9c51ad; fire when live owner ends |
-| Composition (live) | NEW composer in jstg-validate | child 01a14817-d684…cfd0d, isolated |
-| Proc capture (live) | proc-adapter + new tests | child 01a14817-fca6…35cdf, isolated; C protocol kept |
-| Session capacity note | 3/6 occupied (parent+2) | live owner immutable: no append API; 3 spare slots unusable until terminal, then plan writers fire in one owner |
+| Composition (done) | NEW composer in jstg-validate | COMPLETED `42a97c38`/17 pinned-verified, committed |
+| Proc capture (done) | proc-adapter + new tests | SOURCE-INTEGRATED `1573493b`, author TERMINAL; correction QUEUED (not active): strict drain advance + bounded heap regression |
+| Plan writers (live) | native model / Java replay / accept | one owner, 3 concurrent isolated: `01a1481c-b454…2379` / `cf39…06ea` / `e88c…2a23`; next terminal → intake allowlisted paths only |
+| Session capacity | 4/6 occupied (parent+3) | live owner immutable, no append API; 2 spare unusable until terminal |
 
-Qualification carried (no rerun): 8 upstream, CString O0/O1,
-memmove replay, 208-batch INCOMPLETE except 3-sample parent
-PASS. Research closed: Root v1 replay verdict PASS (archived
-qualified outcome); bank/member confirm folded into ADR26 rev2
-and ADR26 ACCEPTED (`7e9c51ad`). Next runnable results:
-composer/proc terminal → intake; plan writers as one owner
-when the live owner ends; Root 208 qual in its window.
-Heavy FREE.
+Qualification carried (no rerun): accepted 8 upstream
+(denominator 227 / 219 unrun, unchanged), CString O0/O1,
+memmove replay, Root 208 metadata stays INCOMPLETE (no retry
+admitted) except 3-sample parent PASS. Research closed: Root
+v1 replay verdict PASS (archived qualified outcome);
+bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
+(`7e9c51ad`). Next runnable results: plan terminal → intake;
+capture correction fires after. Heavy FREE.
 
 ## Fan-out complete: case + let + exec-route intaken and committed
 One owner, three concurrent isolated agents, no synthesis child.
