@@ -536,9 +536,19 @@ startDrainers outR errR caps marks = do
   outBox <- newEmptyMVar
   outTid <- forkIO (drainer outBox outR (capStdout caps) (drainStdout caps))
   writeIORef marks (True, False)
-  errBox <- newEmptyMVar
-  errTid <-
-    forkIO (drainer errBox errR (capStderr caps) (drainStderr caps))
+  -- The whole second-drainer acquire (box AND fork) sits inside ONE
+  -- 'onException': if the box allocation itself throws, the already
+  -- started out-drainer would otherwise orphan with its read end
+  -- held open (the outer emergency only cancels the child and
+  -- closes never-started ends, so an uncontained writer could hold
+  -- outR forever and hang the join). Grouped here, the handler
+  -- kills and bounded-joins it first.
+  (errBox, errTid) <-
+    ( do
+        errBox <- newEmptyMVar
+        errTid <- forkIO (drainer errBox errR (capStderr caps) (drainStderr caps))
+        return (errBox, errTid)
+    )
       `onException` ( do
                         killThread outTid
                         -- Bounded join: the kill is promptly
