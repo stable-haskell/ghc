@@ -439,7 +439,7 @@ main = do
   let lanes = [laneA, laneB]
       checks = concatMap positiveChecks lanes ++ concatMap modelChecks lanes
         ++ concatMap modelDiscriminationChecks lanes
-        ++ concat [(name, refused (project lane doc)) | lane <- lanes, (name, doc) <- negativeDocuments lane]
+        ++ [(name, refused (project lane doc)) | lane <- lanes, (name, doc) <- negativeDocuments lane]
         ++ concatMap parameterChecks lanes ++ concatMap layoutChecks lanes
         ++ crossChecks ++ concatMap gateChecks lanes
       failures = [name | (name, passed) <- checks, not passed]
