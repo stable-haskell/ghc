@@ -432,7 +432,7 @@ gateChecks lane = case project lane (mkBase lane) of
     [(laneOp lane ++ " old v1 admission unchanged", aGate (pAdmission plan) == planGate && roundTrip plan)
     ,(laneOp lane ++ " unknown gate refuses", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aGate = "native-plan-v2"}})))
     ,(laneOp lane ++ " admission document mismatch refuses", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aDocHash = sourceHash}})))
-    ,(laneOp lane ++ " admission source mismatch refuses", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aSrcHash = docHash}}))]
+    ,(laneOp lane ++ " admission source mismatch refuses", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aSrcHash = docHash}})))]
 
 main :: IO ()
 main = do
