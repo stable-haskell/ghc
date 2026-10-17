@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.plan;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Decodes {@code META-INF/ghcjvm/method-plan.json} bytes to typed
+ * {@link Plan} records.
+ *
+ * <p>Decode checks WIRE SHAPE only: exact keys per record (no extra keys
+ * anywhere), canonical sorted-key order at every object, and value
+ * encodings (integer ranges, canonical-int64 strings, sha hex, sorted
+ * unique init sets). Every semantic contract rule — descriptor, reserved,
+ * profile, and method binding, slot intervals, definite-init label
+ * states, forward DAG, template replay, canonical order of execution,
+ * admission bindings, limits use — lives in {@link PlanVerify}.
+ *
+ * <p>Fail-closed: any deviation throws {@link PlanRefused}; null, raw
+ * cast, format, or index exceptions never escape.
+ */
+public final class PlanDecode {
+  private PlanDecode() {}
+
+  /** Maximum plan document size in bytes (v1 plans are tiny). */
+  public static final int MAX_BYTES = 1 << 20;
+
+  private static final Set<String> TOP_KEYS = Set.of(
+      "plan_schema", "worker", "method", "source_sha256", "doc_sha256",
+      "profile", "descriptor", "reserved", "slots", "code", "admission",
+      "regions", "source_meta", "limits");
+  private static final Set<String> WORKER_KEYS =
+      Set.of("unit", "module", "name", "ns");
+  private static final Set<String> METHOD_KEYS = Set.of("owner", "name");
+  private static final Set<String> RESERVED_KEYS =
+      Set.of("slot", "cat", "type", "role");
+  private static final Set<String> SLOT_KEYS = Set.of("start", "cat", "type");
+  private static final Set<String> ADMISSION_KEYS =
+      Set.of("worker", "doc_sha256", "source_sha256", "gate");
+  private static final Set<String> LIMITS_KEYS =
+      Set.of("max_slots", "max_instructions", "max_labels");
+  private static final Set<String> LOAD_KEYS = Set.of("op", "slot");
+  private static final Set<String> LDC_LONG_KEYS = Set.of("op", "value");
+  private static final Set<String> LDC_INT_KEYS = Set.of("op", "value");
+  private static final Set<String> GETFIELD_KEYS =
+      Set.of("op", "owner", "name", "descriptor");
+  private static final Set<String> BARE_KEYS = Set.of("op");
+  private static final Set<String> BRANCH_KEYS = Set.of("op", "target");
+  private static final Set<String> LABEL_KEYS =
+      Set.of("op", "name", "initialized");
+
+  private static final Set<String> KNOWN_OPS = Set.of(
+      "aload", "lload", "iload", "lstore", "istore", "ldc_long", "ldc_int",
+      "getfield", "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
+      "ifeq", "iflt", "goto", "label", "ireturn");
+
+  /**
+   * Decodes one plan document; refuses every wire-shape deviation.
+   *
+   * @param json the exact {@code method-plan.json} document text
+   * @return the typed plan (unchecked against contract rules)
+   */
+  public static Plan.PlanData decode(String json) {
+    if (json == null) {
+      throw new PlanRefused("null plan document");
+    }
+    if (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
+      throw new PlanRefused("plan document exceeds " + MAX_BYTES + " bytes");
+    }
+    Object root;
+    try {
+      root = PlanJson.parse(json);
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("plan JSON unreadable: " + e);
+    }
+    try {
+      return decodeRoot(obj(root, "plan"));
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("plan decode internal refusal: " + e);
+    }
+  }
+
+  private static Plan.PlanData decodeRoot(Map<String, Object> root) {
+    exactKeys(root, TOP_KEYS, "plan");
+    int schema = intVal(root.get("plan_schema"), "plan.plan_schema");
+    Plan.Worker worker = worker(obj(root.get("worker"), "plan.worker"), "plan.worker");
+    Plan.MethodBind method =
+        method(obj(root.get("method"), "plan.method"));
+    String sourceSha = sha(root.get("source_sha256"), "plan.source_sha256");
+    String docSha = sha(root.get("doc_sha256"), "plan.doc_sha256");
+    String profile = str(root.get("profile"), "plan.profile");
+    String descriptor = str(root.get("descriptor"), "plan.descriptor");
+    List<Plan.ReservedSlot> reserved =
+        reserved(arr(root.get("reserved"), "plan.reserved"));
+    List<Plan.SlotRange> slots = slots(arr(root.get("slots"), "plan.slots"));
+    List<Plan.Op> code = code(arr(root.get("code"), "plan.code"));
+    Plan.Admission admission =
+        admission(obj(root.get("admission"), "plan.admission"));
+    List<Object> regions = arr(root.get("regions"), "plan.regions");
+    if (!regions.isEmpty()) {
+      throw new PlanRefused("plan.regions must be [] in v1");
+    }
+    Map<String, Object> meta = obj(root.get("source_meta"), "plan.source_meta");
+    exactKeys(meta, Set.of(), "plan.source_meta");
+    Plan.Limits limits = limits(obj(root.get("limits"), "plan.limits"));
+    return new Plan.PlanData(schema, worker, method, sourceSha, docSha,
+        profile, descriptor, reserved, slots, code, admission, limits);
+  }
+
+  private static Plan.Worker worker(Map<String, Object> m, String what) {
+    exactKeys(m, WORKER_KEYS, what);
+    return new Plan.Worker(
+        nonEmpty(str(m.get("unit"), what + ".unit"), what + ".unit"),
+        nonEmpty(str(m.get("module"), what + ".module"), what + ".module"),
+        nonEmpty(str(m.get("name"), what + ".name"), what + ".name"),
+        nonEmpty(str(m.get("ns"), what + ".ns"), what + ".ns"));
+  }
+
+  private static Plan.MethodBind method(Map<String, Object> m) {
+    exactKeys(m, METHOD_KEYS, "plan.method");
+    return new Plan.MethodBind(
+        nonEmpty(str(m.get("owner"), "plan.method.owner"), "plan.method.owner"),
+        nonEmpty(str(m.get("name"), "plan.method.name"), "plan.method.name"));
+  }
+
+  private static List<Plan.ReservedSlot> reserved(List<Object> list) {
+    List<Plan.ReservedSlot> out = new ArrayList<>();
+    for (int i = 0; i < list.size(); i++) {
+      Map<String, Object> m = obj(list.get(i), "plan.reserved[" + i + "]");
+      exactKeys(m, RESERVED_KEYS, "plan.reserved[" + i + "]");
+      out.add(new Plan.ReservedSlot(
+          slotInt(m.get("slot"), "plan.reserved[" + i + "].slot"),
+          slotInt(m.get("cat"), "plan.reserved[" + i + "].cat"),
+          str(m.get("type"), "plan.reserved[" + i + "].type"),
+          str(m.get("role"), "plan.reserved[" + i + "].role")));
+    }
+    return out;
+  }
+
+  private static List<Plan.SlotRange> slots(List<Object> list) {
+    List<Plan.SlotRange> out = new ArrayList<>();
+    for (int i = 0; i < list.size(); i++) {
+      Map<String, Object> m = obj(list.get(i), "plan.slots[" + i + "]");
+      exactKeys(m, SLOT_KEYS, "plan.slots[" + i + "]");
+      out.add(new Plan.SlotRange(
+          slotInt(m.get("start"), "plan.slots[" + i + "].start"),
+          slotInt(m.get("cat"), "plan.slots[" + i + "].cat"),
+          str(m.get("type"), "plan.slots[" + i + "].type")));
+    }
+    return out;
+  }
+
+  private static List<Plan.Op> code(List<Object> list) {
+    List<Plan.Op> out = new ArrayList<>();
+    for (int i = 0; i < list.size(); i++) {
+      Map<String, Object> m = obj(list.get(i), "plan.code[" + i + "]");
+      out.add(op(m, i));
+    }
+    return out;
+  }
+
+  private static Plan.Op op(Map<String, Object> m, int index) {
+    String where = "plan.code[" + index + "]";
+    Object rawOp = m.get("op");
+    if (!(rawOp instanceof String name)) {
+      throw new PlanRefused(where + ".op must be a string");
+    }
+    if (!KNOWN_OPS.contains(name)) {
+      throw new PlanRefused(where + " unknown op `" + name + "`");
+    }
+    return switch (name) {
+      case "aload", "lload", "iload" -> {
+        exactKeys(m, LOAD_KEYS, where);
+        yield new Plan.LoadOp(name,
+            slotInt(m.get("slot"), where + ".slot"));
+      }
+      case "lstore", "istore" -> {
+        exactKeys(m, LOAD_KEYS, where);
+        yield new Plan.StoreOp(name,
+            slotInt(m.get("slot"), where + ".slot"));
+      }
+      case "ldc_long" -> {
+        exactKeys(m, LDC_LONG_KEYS, where);
+        yield new Plan.LdcLongOp(canonicalInt64(
+            str(m.get("value"), where + ".value"), where + ".value"));
+      }
+      case "ldc_int" -> {
+        exactKeys(m, LDC_INT_KEYS, where);
+        long v = longVal(m.get("value"), where + ".value");
+        if (v < Integer.MIN_VALUE || v > Integer.MAX_VALUE) {
+          throw new PlanRefused(where + ".value out of int32 range");
+        }
+        yield new Plan.LdcIntOp((int) v);
+      }
+      case "getfield" -> {
+        exactKeys(m, GETFIELD_KEYS, where);
+        yield new Plan.GetFieldOp(
+            str(m.get("owner"), where + ".owner"),
+            str(m.get("name"), where + ".name"),
+            str(m.get("descriptor"), where + ".descriptor"));
+      }
+      case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp" -> {
+        exactKeys(m, BARE_KEYS, where);
+        yield new Plan.SimpleOp(name);
+      }
+      case "ifeq", "iflt", "goto" -> {
+        exactKeys(m, BRANCH_KEYS, where);
+        yield new Plan.BranchOp(name, nonEmpty(
+            str(m.get("target"), where + ".target"), where + ".target"));
+      }
+      case "label" -> {
+        exactKeys(m, LABEL_KEYS, where);
+        yield new Plan.LabelOp(
+            nonEmpty(str(m.get("name"), where + ".name"), where + ".name"),
+            initSet(arr(m.get("initialized"), where + ".initialized"), where));
+      }
+      case "ireturn" -> {
+        exactKeys(m, BARE_KEYS, where);
+        yield new Plan.IreturnOp();
+      }
+      default -> throw new PlanRefused(where + " unknown op `" + name + "`");
+    };
+  }
+
+  private static List<Integer> initSet(List<Object> list, String where) {
+    List<Integer> out = new ArrayList<>();
+    long prev = Long.MIN_VALUE;
+    boolean first = true;
+    for (int i = 0; i < list.size(); i++) {
+      long v = longVal(list.get(i), where + ".initialized[" + i + "]");
+      if (v < 0 || v > Integer.MAX_VALUE) {
+        throw new PlanRefused(where + ".initialized[" + i + "] out of range");
+      }
+      if (!first && v <= prev) {
+        throw new PlanRefused(
+            where + ".initialized must be sorted unique slot starts");
+      }
+      first = false;
+      prev = v;
+      out.add((int) v);
+    }
+    return out;
+  }
+
+  private static Plan.Admission admission(Map<String, Object> m) {
+    exactKeys(m, ADMISSION_KEYS, "plan.admission");
+    return new Plan.Admission(
+        worker(obj(m.get("worker"), "plan.admission.worker"),
+            "plan.admission.worker"),
+        sha(m.get("doc_sha256"), "plan.admission.doc_sha256"),
+        sha(m.get("source_sha256"), "plan.admission.source_sha256"),
+        str(m.get("gate"), "plan.admission.gate"));
+  }
+
+  private static Plan.Limits limits(Map<String, Object> m) {
+    exactKeys(m, LIMITS_KEYS, "plan.limits");
+    long slots = longVal(m.get("max_slots"), "plan.limits.max_slots");
+    long insns = longVal(m.get("max_instructions"), "plan.limits.max_instructions");
+    long labels = longVal(m.get("max_labels"), "plan.limits.max_labels");
+    if (slots < 0 || insns < 0 || labels < 0
+        || slots > Integer.MAX_VALUE || insns > Integer.MAX_VALUE
+        || labels > Integer.MAX_VALUE) {
+      throw new PlanRefused("plan.limits values out of range");
+    }
+    return new Plan.Limits((int) slots, (int) insns, (int) labels);
+  }
+
+  // ---- scalar helpers ----
+
+  private static void exactKeys(Map<String, Object> m, Set<String> keys,
+      String what) {
+    for (String key : m.keySet()) {
+      if (!keys.contains(key)) {
+        throw new PlanRefused(what + " has extra key `" + key + "`");
+      }
+    }
+    for (String key : keys) {
+      if (!m.containsKey(key)) {
+        throw new PlanRefused(what + " is missing key `" + key + "`");
+      }
+    }
+    String prev = null;
+    for (String key : m.keySet()) {
+      if (prev != null && key.compareTo(prev) <= 0) {
+        throw new PlanRefused(
+            what + " keys are not in canonical sorted order");
+      }
+      prev = key;
+    }
+  }
+
+  private static Map<String, Object> obj(Object v, String what) {
+    if (v instanceof Map<?, ?> map) {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> typed = (Map<String, Object>) map;
+      return typed;
+    }
+    throw new PlanRefused(what + " must be a JSON object");
+  }
+
+  private static List<Object> arr(Object v, String what) {
+    if (v instanceof List<?> list) {
+      @SuppressWarnings("unchecked")
+      List<Object> typed = (List<Object>) list;
+      return typed;
+    }
+    throw new PlanRefused(what + " must be a JSON array");
+  }
+
+  private static String str(Object v, String what) {
+    if (v instanceof String text) {
+      return text;
+    }
+    throw new PlanRefused(what + " must be a JSON string");
+  }
+
+  private static String nonEmpty(String text, String what) {
+    if (text.isEmpty()) {
+      throw new PlanRefused(what + " must be a nonempty string");
+    }
+    return text;
+  }
+
+  private static long longVal(Object v, String what) {
+    if (v instanceof Long n) {
+      return n;
+    }
+    throw new PlanRefused(what + " must be a JSON integer");
+  }
+
+  private static int intVal(Object v, String what) {
+    return (int) longVal(v, what);
+  }
+
+  private static int slotInt(Object v, String what) {
+    long n = longVal(v, what);
+    if (n < 0 || n > Integer.MAX_VALUE) {
+      throw new PlanRefused(what + " out of slot range");
+    }
+    return (int) n;
+  }
+
+  private static String sha(Object v, String what) {
+    String text = str(v, what);
+    if (text.length() != 64) {
+      throw new PlanRefused(what + " must be 64 hex chars");
+    }
+    for (int i = 0; i < 64; i++) {
+      if (Character.digit(text.charAt(i), 16) < 0) {
+        throw new PlanRefused(what + " must be 64 hex chars");
+      }
+    }
+    return text;
+  }
+
+  /**
+   * Canonical-int64 decimal string (LowerAddLiteral form): optional
+   * minus, then {@code 0} or a nonzero leading digit, in long range.
+   * Rejects {@code +1}, leading zeros, fractions, and overflow.
+   */
+  private static long canonicalInt64(String text, String what) {
+    if (text.isEmpty()) {
+      throw new PlanRefused(what + " must be a canonical int64 string");
+    }
+    int i = 0;
+    if (text.charAt(0) == '-') {
+      i = 1;
+      if (text.length() == 1) {
+        throw new PlanRefused(what + " must be a canonical int64 string");
+      }
+    }
+    String digits = text.substring(i);
+    if (digits.isEmpty()) {
+      throw new PlanRefused(what + " must be a canonical int64 string");
+    }
+    if (digits.length() > 1 && digits.charAt(0) == '0') {
+      throw new PlanRefused(what + " has a non-canonical leading zero");
+    }
+    for (int k = 0; k < digits.length(); k++) {
+      if (!Character.isDigit(digits.charAt(k))) {
+        throw new PlanRefused(what + " must be a canonical int64 string");
+      }
+    }
+    try {
+      return Long.parseLong(text);
+    } catch (NumberFormatException e) {
+      throw new PlanRefused(what + " overflows int64");
+    }
+  }
+}

@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.plan;
+
+import ghcjvm.rts.Fiber;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.MethodModel;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Checks for the whole-method plan v1 slice (ADR 0026): decode,
+ * verify, and replay.
+ *
+ * <p>Positive legs decode, verify, and replay a closed linear worker
+ * ({@code w[1]+w[1]} into {@code w[0]}) plus a forward-branch worker
+ * (two bank reads, {@code lcmp}, both sides deliver {@code w[0]}),
+ * then execute both through the Class-File API shape
+ * ({@code private b0(Fiber)I}) against a live {@link Fiber}:
+ * {@code 21 -> w[0] == 42}, branch legs {@code 9}/{@code 7}, every
+ * exit status {@code 2}. Negative legs refuse one contract rule at a
+ * time and prove replay of a refused plan fails too.
+ *
+ * <p>Run: {@code javac --release 25 -Xlint:all -Werror -d <classes>
+ * -cp <rts-classes> jvm/compiler/src/ghcjvm/compiler/plan/*.java
+ * jvm/compiler/test/ghcjvm/compiler/plan/PlanCheck.java
+ * && java -cp <classes>:<rts-classes> ghcjvm.compiler.plan.PlanCheck}.
+ */
+public final class PlanCheck {
+  private PlanCheck() {}
+
+  private static int checks;
+  private static int failures;
+
+  private static final String D =
+      "\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"";
+  private static final String S =
+      "\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"";
+
+  private static final String BASE = "{"
+      + "\"admission\":%%ADMISSION%%,"
+      + "\"code\":[%%CODE%%],"
+      + "\"descriptor\":%%DESC%%,"
+      + "\"doc_sha256\":%%DOC%%,"
+      + "\"limits\":%%LIMITS%%,"
+      + "\"method\":%%METHOD%%,"
+      + "\"plan_schema\":%%SCHEMA%%,"
+      + "\"profile\":%%PROFILE%%,"
+      + "\"regions\":%%REGIONS%%,"
+      + "\"reserved\":[%%RESERVED%%],"
+      + "\"slots\":[%%SLOTS%%],"
+      + "\"source_meta\":%%META%%,"
+      + "\"source_sha256\":%%SRC%%,"
+      + "\"worker\":%%WORKER%%}";
+
+  private static final String WORKER =
+      "{\"module\":\"Main\",\"name\":\"wplus\",\"ns\":\"default\",\"unit\":\"main\"}";
+  private static final String ADMISSION = "{\"doc_sha256\":" + D
+      + ",\"gate\":\"native-plan-v1\",\"source_sha256\":" + S
+      + ",\"worker\":" + WORKER + "}";
+  private static final String METHOD = "{\"name\":\"b0\",\"owner\":\"hs/main/Main\"}";
+  private static final String LIMITS =
+      "{\"max_instructions\":64,\"max_labels\":16,\"max_slots\":16}";
+  private static final String RESERVED = "{\"cat\":1,\"role\":\"receiver\","
+      + "\"slot\":0,\"type\":\"ref\"},{\"cat\":1,\"role\":\"fiber\","
+      + "\"slot\":1,\"type\":\"ref\"}";
+  private static final String SLOTS1 = "{\"cat\":2,\"start\":2,\"type\":\"long\"}";
+  private static final String SLOTS2 = SLOTS1
+      + ",{\"cat\":2,\"start\":4,\"type\":\"long\"}";
+
+  private static final String L0 =
+      "{\"initialized\":[0,1],\"name\":\"L0\",\"op\":\"label\"}";
+  private static final String GET =
+      "{\"descriptor\":\"[J\",\"name\":\"w\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm/rts/Fiber\"}";
+  private static final String A1 = "{\"op\":\"aload\",\"slot\":1}";
+  private static final String LDC1 = "{\"op\":\"ldc_int\",\"value\":1}";
+  private static final String LDC0 = "{\"op\":\"ldc_int\",\"value\":0}";
+  private static final String LDC2 = "{\"op\":\"ldc_int\",\"value\":2}";
+  private static final String LALOAD = "{\"op\":\"laload\"}";
+  private static final String LASTORE = "{\"op\":\"lastore\"}";
+  private static final String ST2 = "{\"op\":\"lstore\",\"slot\":2}";
+  private static final String LD2 = "{\"op\":\"lload\",\"slot\":2}";
+  private static final String READ1 = A1 + "," + GET + "," + LDC1 + ","
+      + LALOAD + "," + ST2;
+  private static final String EXIT = A1 + "," + GET + "," + LDC0 + ","
+      + LD2 + "," + LASTORE + "," + LDC2 + ",{\"op\":\"ireturn\"}";
+
+  private static final String LINEAR = L0 + "," + READ1 + ","
+      + LD2 + "," + LD2 + ",{\"op\":\"ladd\"}," + ST2 + "," + EXIT;
+
+  private static final String BRANCH = L0 + "," + READ1 + ","
+      + A1 + "," + GET + ",{\"op\":\"ldc_int\",\"value\":2}," + LALOAD + ","
+      + "{\"op\":\"lstore\",\"slot\":4},"
+      + LD2 + ",{\"op\":\"lload\",\"slot\":4},{\"op\":\"lcmp\"},"
+      + "{\"op\":\"ifeq\",\"target\":\"LEQ\"},"
+      + "{\"op\":\"ldc_long\",\"value\":\"7\"}," + ST2 + ","
+      + "{\"op\":\"goto\",\"target\":\"LEND\"},"
+      + "{\"initialized\":[0,1,2,4],\"name\":\"LEQ\",\"op\":\"label\"},"
+      + "{\"op\":\"ldc_long\",\"value\":\"9\"}," + ST2 + ","
+      + "{\"initialized\":[0,1,2,4],\"name\":\"LEND\",\"op\":\"label\"},"
+      + EXIT;
+
+  private static final String SUBMUL = L0 + "," + READ1 + ","
+      + A1 + "," + GET + ",{\"op\":\"ldc_int\",\"value\":2}," + LALOAD + ","
+      + "{\"op\":\"lstore\",\"slot\":4},"
+      + LD2 + ",{\"op\":\"lload\",\"slot\":4},{\"op\":\"lmul\"},"
+      + "{\"op\":\"lstore\",\"slot\":4},"
+      + "{\"op\":\"lload\",\"slot\":4}," + LD2 + ",{\"op\":\"lsub\"},"
+      + ST2 + "," + EXIT;
+
+  private static final String INTLEG = L0 + "," + READ1 + ","
+      + "{\"op\":\"ldc_int\",\"value\":5},"
+      + "{\"op\":\"istore\",\"slot\":4},"
+      + "{\"op\":\"iload\",\"slot\":4},"
+      + "{\"op\":\"ifeq\",\"target\":\"LEQ\"},"
+      + "{\"op\":\"ldc_long\",\"value\":\"7\"}," + ST2 + ","
+      + "{\"op\":\"goto\",\"target\":\"LEND\"},"
+      + "{\"initialized\":[0,1,2,4],\"name\":\"LEQ\",\"op\":\"label\"},"
+      + "{\"op\":\"ldc_long\",\"value\":\"9\"}," + ST2 + ","
+      + "{\"initialized\":[0,1,2,4],\"name\":\"LEND\",\"op\":\"label\"},"
+      + EXIT;
+
+  private static String doc(String code, String... kv) {
+    Map<String, String> m = new LinkedHashMap<>();
+    m.put("%%ADMISSION%%", ADMISSION);
+    m.put("%%CODE%%", code);
+    m.put("%%DESC%%", "\"(Lghcjvm/rts/Fiber;)I\"");
+    m.put("%%DOC%%", D);
+    m.put("%%LIMITS%%", LIMITS);
+    m.put("%%METHOD%%", METHOD);
+    m.put("%%SCHEMA%%", "1");
+    m.put("%%PROFILE%%", "\"mplan-blockInt-v1\"");
+    m.put("%%REGIONS%%", "[]");
+    m.put("%%RESERVED%%", RESERVED);
+    m.put("%%SLOTS%%", SLOTS1);
+    m.put("%%META%%", "{}");
+    m.put("%%SRC%%", S);
+    m.put("%%WORKER%%", WORKER);
+    for (int i = 0; i < kv.length; i += 2) {
+      m.put(kv[i], kv[i + 1]);
+    }
+    String out = BASE;
+    for (Map.Entry<String, String> e : m.entrySet()) {
+      out = out.replace(e.getKey(), e.getValue());
+    }
+    return out;
+  }
+
+  private static void check(String name, boolean ok) {
+    checks++;
+    if (!ok) {
+      failures++;
+      System.err.println("FAIL " + name);
+      return;
+    }
+    System.out.println("PASS " + name);
+  }
+
+  private static void expectRefused(String name, String json) {
+    boolean refused = false;
+    try {
+      PlanVerify.verify(PlanDecode.decode(json));
+    } catch (PlanRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  private static final class BytesLoader extends ClassLoader {
+    BytesLoader() {
+      super(PlanCheck.class.getClassLoader());
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
+  private static Object runWorker(String json, long w1, long w2,
+      String slots) throws Exception {
+    Plan.PlanData plan = PlanDecode.decode(
+        doc(json, "%%SLOTS%%", slots));
+    PlanVerify.verify(plan);
+    ClassDesc owner = ClassDesc.of("plancheck.Echo");
+    MethodTypeDesc mt =
+        MethodTypeDesc.of(ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber"));
+    byte[] bytes = ClassFile.of().build(owner, clb -> {
+      clb.withMethodBody("<init>",
+          MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC,
+          cb -> {
+            cb.aload(0);
+            cb.invokespecial(ConstantDescs.CD_Object, "<init>",
+                MethodTypeDesc.of(ConstantDescs.CD_void));
+            cb.return_();
+          });
+      clb.withMethodBody("b0", mt, ClassFile.ACC_PRIVATE,
+          cb -> PlanReplay.replay(cb, plan));
+    });
+    MethodModel parsed = ClassFile.of().parse(bytes)
+        .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    check("replay keeps b0 descriptor",
+        parsed.methodTypeSymbol().descriptorString()
+            .equals("(Lghcjvm/rts/Fiber;)I"));
+    Class<?> cls = new BytesLoader().define(bytes);
+    Object self = cls.getDeclaredConstructor().newInstance();
+    Method target = cls.getDeclaredMethod("b0", Fiber.class);
+    target.setAccessible(true);
+    Fiber fiber = new Fiber(1L << 20, 1024, false);
+    fiber.w[1] = w1;
+    fiber.w[2] = w2;
+    Object rc = target.invoke(self, fiber);
+    check("exit status is 2", Integer.valueOf(2).equals(rc));
+    return fiber.w[0];
+  }
+
+  /** Entry point; fails loud with a nonzero exit on any red check. */
+  public static void main(String[] args) throws Exception {
+    // Positive legs.
+    Plan.PlanData linear = PlanDecode.decode(doc(LINEAR));
+    PlanVerify.verify(linear);
+    check("linear plan verifies", true);
+    check("linear replay runs 21+21",
+        Long.valueOf(42L).equals(runWorker(LINEAR, 21L, 0L, SLOTS1)));
+    PlanVerify.verify(PlanDecode.decode(doc(BRANCH, "%%SLOTS%%", SLOTS2)));
+    check("branch plan verifies", true);
+    check("branch equal leg delivers 9",
+        Long.valueOf(9L).equals(runWorker(BRANCH, 5L, 5L, SLOTS2)));
+    check("branch fall leg delivers 7",
+        Long.valueOf(7L).equals(runWorker(BRANCH, 5L, 6L, SLOTS2)));
+    String iflt = BRANCH.replace("\"ifeq\"", "\"iflt\"");
+    PlanVerify.verify(PlanDecode.decode(doc(iflt, "%%SLOTS%%", SLOTS2)));
+    check("iflt plan verifies", true);
+    check("iflt taken leg delivers 9",
+        Long.valueOf(9L).equals(runWorker(iflt, 5L, 6L, SLOTS2)));
+    check("iflt fall leg delivers 7",
+        Long.valueOf(7L).equals(runWorker(iflt, 6L, 5L, SLOTS2)));
+    PlanVerify.verify(PlanDecode.decode(doc(SUBMUL, "%%SLOTS%%", SLOTS2)));
+    check("sub/mul plan verifies", true);
+    check("sub/mul replays 5*6-5=25",
+        Long.valueOf(25L).equals(runWorker(SUBMUL, 5L, 6L, SLOTS2)));
+    PlanVerify.verify(PlanDecode.decode(
+        doc(INTLEG, "%%SLOTS%%",
+            SLOTS1 + ",{\"cat\":1,\"start\":4,\"type\":\"int\"}")));
+    check("int-slot plan verifies", true);
+    check("int-slot leg delivers 7",
+        Long.valueOf(7L).equals(runWorker(INTLEG, 11L, 0L,
+            SLOTS1 + ",{\"cat\":1,\"start\":4,\"type\":\"int\"}")));
+
+    // Wire-shape refusals.
+    String goodLinear = doc(LINEAR);
+    expectRefused("extra top key refuses",
+        goodLinear.substring(0, goodLinear.length() - 1) + ",\"zzz\":1}");
+    expectRefused("missing profile refuses",
+        goodLinear.replace(",\"profile\":\"mplan-blockInt-v1\"", ""));
+    expectRefused("unsorted top keys refuse",
+        goodLinear.replace(
+            "\"plan_schema\":1,\"profile\":\"mplan-blockInt-v1\"",
+            "\"profile\":\"mplan-blockInt-v1\",\"plan_schema\":1"));
+    expectRefused("schema 2 refuses", doc(LINEAR, "%%SCHEMA%%", "2"));
+    expectRefused("null document refuses", null);
+    expectRefused("trailing content refuses", doc(LINEAR) + " {}");
+    expectRefused("duplicate key refuses",
+        doc(LINEAR).replace("{\"op\":\"ireturn\"}",
+            "{\"op\":\"ireturn\",\"op\":\"ireturn\"}"));
+    expectRefused("unknown op refuses",
+        doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"lneg\"}"));
+    expectRefused("extra op key refuses",
+        doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"ladd\",\"x\":1}"));
+    expectRefused("ldc_int range refuses",
+        doc(LINEAR).replace(LDC2, "{\"op\":\"ldc_int\",\"value\":2147483648}"));
+    expectRefused("ldc_int float refuses",
+        doc(LINEAR).replace(LDC2, "{\"op\":\"ldc_int\",\"value\":2.0}"));
+    expectRefused("ldc_long leading zero refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("{\"op\":\"ldc_long\",\"value\":\"7\"}",
+                "{\"op\":\"ldc_long\",\"value\":\"07\"}"));
+    expectRefused("ldc_long overflow refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("{\"op\":\"ldc_long\",\"value\":\"7\"}",
+                "{\"op\":\"ldc_long\",\"value\":\"9223372036854775808\"}"));
+    expectRefused("ldc_long number refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("{\"op\":\"ldc_long\",\"value\":\"7\"}",
+                "{\"op\":\"ldc_long\",\"value\":7}"));
+    expectRefused("regions nonempty refuses",
+        doc(LINEAR, "%%REGIONS%%", "[1]"));
+    expectRefused("source_meta nonempty refuses",
+        doc(LINEAR, "%%META%%", "{\"a\":1}"));
+
+    // Binding refusals.
+    expectRefused("profile refuses",
+        doc(LINEAR, "%%PROFILE%%", "\"other\""));
+    expectRefused("descriptor refuses",
+        doc(LINEAR, "%%DESC%%", "\"(I)I\""));
+    expectRefused("reserved role refuses",
+        doc(LINEAR, "%%RESERVED%%",
+            RESERVED.replace("\"fiber\"", "\"arg\"")));
+    expectRefused("method owner refuses",
+        doc(LINEAR, "%%METHOD%%",
+            "{\"name\":\"b0\",\"owner\":\"hs/other/Mod\"}"));
+    expectRefused("method name refuses",
+        doc(LINEAR, "%%METHOD%%",
+            "{\"name\":\"run\",\"owner\":\"hs/main/Main\"}"));
+    expectRefused("admission gate refuses",
+        doc(LINEAR, "%%ADMISSION%%",
+            ADMISSION.replace("native-plan-v1", "other-gate")));
+    expectRefused("admission binding refuses",
+        doc(LINEAR, "%%ADMISSION%%", ADMISSION.replace(D, S)));
+    expectRefused("worker mismatch refuses",
+        doc(LINEAR, "%%WORKER%%",
+            WORKER.replace("wplus", "other")));
+
+    // Slot refusals.
+    expectRefused("overlap refuses", doc(LINEAR, "%%SLOTS%%",
+        SLOTS1 + ",{\"cat\":1,\"start\":3,\"type\":\"int\"}"));
+    expectRefused("cat mismatch refuses", doc(LINEAR, "%%SLOTS%%",
+        "{\"cat\":1,\"start\":2,\"type\":\"long\"}"));
+    expectRefused("slot under 2 refuses", doc(LINEAR, "%%SLOTS%%",
+        "{\"cat\":1,\"start\":1,\"type\":\"int\"}"));
+    expectRefused("bad slot type refuses", doc(LINEAR, "%%SLOTS%%",
+        "{\"cat\":1,\"start\":2,\"type\":\"float\"}"));
+    expectRefused("limits envelope refuses", doc(LINEAR, "%%LIMITS%%",
+        "{\"max_instructions\":64,\"max_labels\":16,\"max_slots\":17}"));
+    expectRefused("limits use refuses", doc(LINEAR, "%%LIMITS%%",
+        "{\"max_instructions\":64,\"max_labels\":0,\"max_slots\":16}"));
+
+    // Control-flow refusals.
+    expectRefused("undefined label refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("\"target\":\"LEQ\"", "\"target\":\"NOPE\""));
+    expectRefused("duplicate label refuses",
+        doc(LINEAR.replace(LDC2, L0 + "," + LDC2)));
+    expectRefused("backward branch refuses",
+        doc((L0 + "," + READ1 + ","
+            + "{\"op\":\"goto\",\"target\":\"L0\"}," + EXIT)
+            .replace(EXIT, ST2 + "," + EXIT)));
+    expectRefused("unreachable refuses",
+        doc(L0 + "," + READ1 + ",{\"op\":\"goto\",\"target\":\"LX\"},"
+            + LD2 + ","
+            + "{\"initialized\":[0,1,2],\"name\":\"LX\",\"op\":\"label\"},"
+            + ST2 + "," + EXIT));
+    expectRefused("double ireturn refuses",
+        doc(LINEAR.replace("{\"op\":\"ireturn\"}",
+            "{\"op\":\"ireturn\"},{\"op\":\"ireturn\"}")));
+    expectRefused("non-label entry refuses", doc(LD2 + "," + LINEAR));
+
+    // Dataflow refusals.
+    expectRefused("uninitialized load refuses",
+        doc(L0 + "," + LD2 + "," + ST2 + "," + EXIT));
+    expectRefused("load type refuses",
+        doc(L0 + "," + READ1 + ",{\"op\":\"iload\",\"slot\":2}," + ST2 + ","
+            + EXIT));
+    expectRefused("load undeclared refuses",
+        doc(L0 + "," + READ1 + ",{\"op\":\"lload\",\"slot\":6}," + ST2 + ","
+            + EXIT));
+    expectRefused("store reserved refuses",
+        doc(L0 + "," + READ1 + ",{\"op\":\"istore\",\"slot\":1}," + ST2 + ","
+            + EXIT));
+    expectRefused("stack at label refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("{\"op\":\"ldc_long\",\"value\":\"9\"}," + ST2 + ",",
+                "{\"op\":\"ldc_long\",\"value\":\"9\"}," + ST2 + "," + LDC1
+                    + ","));
+    expectRefused("init intersection refuses",
+        doc(BRANCH, "%%SLOTS%%", SLOTS2)
+            .replace("{\"initialized\":[0,1,2,4],\"name\":\"LEND\"",
+                "{\"initialized\":[0,1],\"name\":\"LEND\""));
+    expectRefused("missing w0 store refuses",
+        doc(L0 + "," + READ1 + "," + LDC2 + ",{\"op\":\"ireturn\"}"));
+    expectRefused("exit status refuses",
+        doc(LINEAR.replace(LDC2,
+            "{\"op\":\"ldc_int\",\"value\":3}")));
+
+    // Template refusals.
+    expectRefused("getfield member refuses",
+        doc(LINEAR.replace("\"owner\":\"ghcjvm/rts/Fiber\"",
+            "\"owner\":\"ghcjvm/rts/Other\"")));
+    expectRefused("stray getfield refuses",
+        doc(L0 + ",{\"op\":\"aload\",\"slot\":0}," + GET + "," + LDC1 + ","
+            + LALOAD + "," + ST2 + "," + EXIT));
+    expectRefused("stray laload refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + LDC1 + "," + LALOAD + ","
+            + ST2 + "," + EXIT));
+    expectRefused("write index refuses",
+        doc(LINEAR.replace(A1 + "," + GET + "," + LDC0 + "," + LD2 + ","
+            + LASTORE, A1 + "," + GET + "," + LDC1 + "," + LD2 + ","
+            + LASTORE)));
+
+    // Replay of a refused plan fails too.
+    boolean replayRefused = false;
+    try {
+      Plan.PlanData bad =
+          PlanDecode.decode(doc(LINEAR.replace(LDC2,
+              "{\"op\":\"ldc_int\",\"value\":3}")));
+      ClassDesc owner = ClassDesc.of("plancheck.Bad");
+      MethodTypeDesc badMt = MethodTypeDesc.of(ConstantDescs.CD_int,
+          ClassDesc.of("ghcjvm.rts.Fiber"));
+      ClassFile.of().build(owner, clb -> clb.withMethodBody("b0", badMt,
+          ClassFile.ACC_PRIVATE, cb -> PlanReplay.replay(cb, bad)));
+    } catch (PlanRefused expected) {
+      replayRefused = true;
+    }
+    check("replay of refused plan refuses", replayRefused);
+
+    System.out.println("checks=" + checks + " failures=" + failures);
+    if (failures != 0) {
+      System.exit(1);
+    }
+  }
+}

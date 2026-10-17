@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.plan;
+
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Typed whole-method plan v1 (ADR 0026): the Haskell-produced record the
+ * Java adapter replays against the Class-File API.
+ *
+ * <p>This file owns the SHAPE only: exact contract constants and immutable
+ * records. Wire parsing lives in {@link PlanDecode}, every contract rule in
+ * {@link PlanVerify}, and API emission in {@link PlanReplay}. Nothing here
+ * interprets JSTG, chooses opcodes, or allocates slots.
+ */
+public final class Plan {
+  private Plan() {}
+
+  /** Required {@code plan_schema} value. */
+  public static final int PLAN_SCHEMA = 1;
+
+  /** Required {@code profile} value (instance block ABI). */
+  public static final String PROFILE = "mplan-blockInt-v1";
+
+  /** Required method descriptor: instance {@code b<label>(Fiber)I}. */
+  public static final String DESCRIPTOR = "(Lghcjvm/rts/Fiber;)I";
+
+  /** Required admission gate literal. */
+  public static final String GATE = "native-plan-v1";
+
+  /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
+  public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
+
+  /** Sole v1 field name: the word-lane bank. */
+  public static final String FIBER_BANK = "w";
+
+  /** Sole v1 field descriptor: {@code long[]}. */
+  public static final String FIBER_BANK_DESC = "[J";
+
+  /** Contract-fixed exit status ({@code Abi.RETURN}, never Java-chosen). */
+  public static final int RETURN_STATUS = 2;
+
+  /** V1 envelope caps for the declared {@code limits} record. */
+  public static final int LIMIT_MAX_SLOTS = 16;
+
+  /** V1 envelope cap for the declared {@code limits} record. */
+  public static final int LIMIT_MAX_INSTRUCTIONS = 64;
+
+  /** V1 envelope cap for the declared {@code limits} record. */
+  public static final int LIMIT_MAX_LABELS = 16;
+
+  /** Full worker identity {@code {unit, module, name, ns}}. */
+  public record Worker(String unit, String module, String name, String ns) {
+    /** Compact constructor canonicalizing null rejection. */
+    public Worker {
+      Objects.requireNonNull(unit, "worker.unit");
+      Objects.requireNonNull(module, "worker.module");
+      Objects.requireNonNull(name, "worker.name");
+      Objects.requireNonNull(ns, "worker.ns");
+    }
+  }
+
+  /** Emitted-method binding {@code {owner, name}}. */
+  public record MethodBind(String owner, String name) {
+    /** Compact constructor canonicalizing null rejection. */
+    public MethodBind {
+      Objects.requireNonNull(owner, "method.owner");
+      Objects.requireNonNull(name, "method.name");
+    }
+  }
+
+  /** One reserved-slot entry {@code {slot, cat, type, role}}. */
+  public record ReservedSlot(int slot, int cat, String type, String role) {
+    /** Compact constructor canonicalizing null rejection. */
+    public ReservedSlot {
+      Objects.requireNonNull(type, "reserved.type");
+      Objects.requireNonNull(role, "reserved.role");
+    }
+  }
+
+  /** One Haskell slot interval {@code {start, cat, type}}. */
+  public record SlotRange(int start, int cat, String type) {
+    /** Compact constructor canonicalizing null rejection. */
+    public SlotRange {
+      Objects.requireNonNull(type, "slots.type");
+    }
+  }
+
+  /** Producer assertion {@code {worker, doc_sha256, source_sha256, gate}}. */
+  public record Admission(
+      Worker worker, String docSha256, String sourceSha256, String gate) {
+    /** Compact constructor canonicalizing null rejection. */
+    public Admission {
+      Objects.requireNonNull(worker, "admission.worker");
+      Objects.requireNonNull(docSha256, "admission.doc_sha256");
+      Objects.requireNonNull(sourceSha256, "admission.source_sha256");
+      Objects.requireNonNull(gate, "admission.gate");
+    }
+  }
+
+  /** Declared bounds {@code {max_slots, max_instructions, max_labels}}. */
+  public record Limits(int maxSlots, int maxInstructions, int maxLabels) {}
+
+  /** Whole decoded plan. */
+  public record PlanData(
+      int planSchema,
+      Worker worker,
+      MethodBind method,
+      String sourceSha256,
+      String docSha256,
+      String profile,
+      String descriptor,
+      List<ReservedSlot> reserved,
+      List<SlotRange> slots,
+      List<Op> code,
+      Admission admission,
+      Limits limits) {
+    /** Compact constructor canonicalizing null rejection and copies. */
+    public PlanData {
+      Objects.requireNonNull(worker, "worker");
+      Objects.requireNonNull(method, "method");
+      Objects.requireNonNull(sourceSha256, "source_sha256");
+      Objects.requireNonNull(docSha256, "doc_sha256");
+      Objects.requireNonNull(profile, "profile");
+      Objects.requireNonNull(descriptor, "descriptor");
+      Objects.requireNonNull(admission, "admission");
+      Objects.requireNonNull(limits, "limits");
+      reserved = List.copyOf(reserved);
+      slots = List.copyOf(slots);
+      code = List.copyOf(code);
+    }
+  }
+
+  /** One physical JVM op; the closed v1 grammar. */
+  public sealed interface Op
+      permits LoadOp, StoreOp, LdcLongOp, LdcIntOp, GetFieldOp, SimpleOp,
+          BranchOp, LabelOp, IreturnOp {}
+
+  /** {@code aload}/{@code lload}/{@code iload} with a slot operand. */
+  public record LoadOp(String op, int slot) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public LoadOp {
+      Objects.requireNonNull(op, "load.op");
+    }
+  }
+
+  /** {@code lstore}/{@code istore} with a slot operand. */
+  public record StoreOp(String op, int slot) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public StoreOp {
+      Objects.requireNonNull(op, "store.op");
+    }
+  }
+
+  /** {@code ldc_long} with a canonical-int64 decimal string value. */
+  public record LdcLongOp(long value) implements Op {}
+
+  /** {@code ldc_int} with an in-range int value. */
+  public record LdcIntOp(int value) implements Op {}
+
+  /** {@code getfield} with owner/name/descriptor strings. */
+  public record GetFieldOp(String owner, String name, String descriptor)
+      implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public GetFieldOp {
+      Objects.requireNonNull(owner, "getfield.owner");
+      Objects.requireNonNull(name, "getfield.name");
+      Objects.requireNonNull(descriptor, "getfield.descriptor");
+    }
+  }
+
+  /** Operand-free ALU/stack op: {@code laload}/{@code lastore}/
+   * {@code ladd}/{@code lsub}/{@code lmul}/{@code lcmp}. */
+  public record SimpleOp(String op) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public SimpleOp {
+      Objects.requireNonNull(op, "simple.op");
+    }
+  }
+
+  /** {@code ifeq}/{@code iflt}/{@code goto} with a label target. */
+  public record BranchOp(String op, String target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public BranchOp {
+      Objects.requireNonNull(op, "branch.op");
+      Objects.requireNonNull(target, "branch.target");
+    }
+  }
+
+  /** Symbolic label with its declared definite-init merge state. */
+  public record LabelOp(String name, List<Integer> initialized) implements Op {
+    /** Compact constructor canonicalizing null rejection and copies. */
+    public LabelOp {
+      Objects.requireNonNull(name, "label.name");
+      initialized = List.copyOf(initialized);
+    }
+  }
+
+  /** Terminal {@code ireturn}: exactly one, last. */
+  public record IreturnOp() implements Op {}
+}
