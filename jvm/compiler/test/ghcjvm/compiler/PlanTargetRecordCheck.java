@@ -35,9 +35,10 @@ import java.util.jar.JarFile;
  * <p>This calls package {@link Main#run(String[])} in-process; the caller owns
  * the single-threaded JVM, strict filesystem/network sandbox and complete-tree
  * CPU/wall/RSS/process/output limits. It compiles four complete programs plus
- * four early-refusal controls. No generated class or Haskell code is executed.
+ * seven early-refusal controls. No generated class or Haskell code is executed.
  * All copied inputs, original hashes, argv, raw diagnostics and products are
- * retained in the exclusively created directory. Nothing is deleted.
+ * retained in the exclusively created directory. Nothing is deleted. Atomic
+ * move unsupported behavior is UNTESTED: this check installs no provider/hook.
  *
  * <p>Compile this ONE file with {@code javac --release 25 -Xlint:all -Werror
  * -cp COMPILER_CP -d CHECK_CLASSES <this-file>}. Source-only until that strict
@@ -228,6 +229,16 @@ public final class PlanTargetRecordCheck {
     }
   }
 
+  private static void aliasRefusal(Path owned, String name, Path jar, Path record,
+      List<Path> docs, Path input, byte[] originalInput) throws Exception {
+    Result result = run(owned, name, command(jar, record, docs));
+    check(name + " is an early usage refusal", result.status() == 2);
+    check(name + " has a record diagnostic", result.out().length == 0
+        && new String(result.err(), StandardCharsets.UTF_8).contains("record"));
+    check(name + " leaves no fresh JAR", !Files.exists(jar, LinkOption.NOFOLLOW_LINKS));
+    check(name + " preserves supplied input copy", Arrays.equals(originalInput, Files.readAllBytes(input)));
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length < 3) {
       throw new IllegalArgumentException("UNRUN: expected ABSENT_OWNED_DIR ENTRY_DOC DEPENDENCY_DOC [DEPENDENCY...]");
@@ -263,7 +274,21 @@ public final class PlanTargetRecordCheck {
       check("default off creates only normal outputs", children.map(path -> path.getFileName().toString()).collect(java.util.stream.Collectors.toSet())
           .equals(Set.of("exact supplied documents", "input-bindings.before.txt", "default-off", "ordinary.jar")));
     }
+    byte[] aliasInput = Files.readAllBytes(entry);
+    Path sameJarRecord = owned.resolve("same-jar-and-record.jar");
+    aliasRefusal(owned, "record-is-jar", sameJarRecord, sameJarRecord, docs, entry, aliasInput);
+    aliasRefusal(owned, "record-is-input", owned.resolve("input-alias-output.jar"), entry, docs, entry, aliasInput);
+    Path inputAlias = Files.createSymbolicLink(owned.resolve("record-input-alias.json"), entry);
+    aliasRefusal(owned, "record-symlinks-input", owned.resolve("symlink-alias-output.jar"), inputAlias, docs, entry, aliasInput);
+    check("input alias itself survives", Files.isSymbolicLink(inputAlias) && Files.readSymbolicLink(inputAlias).equals(entry));
+    Path sentinel = owned.resolve("owned-temp-sentinel.txt");
+    byte[] sentinelBytes = "preserve existing temp target\n".getBytes(StandardCharsets.UTF_8);
+    Files.write(sentinel, sentinelBytes);
+    Path fixedTemp = Files.createSymbolicLink(owned.resolve("targets.json.new"), sentinel);
     success(run(owned, "record-on", command(recorded, record, docs)));
+    check("preexisting record temp symlink survives", Files.isSymbolicLink(fixedTemp)
+        && Files.readSymbolicLink(fixedTemp).equals(sentinel));
+    check("preexisting temp target bytes survive", Arrays.equals(sentinelBytes, Files.readAllBytes(sentinel)));
     check("record flag never changes program JAR bytes", Arrays.equals(Files.readAllBytes(ordinary), Files.readAllBytes(recorded)));
     validateRecord(record, recorded, entry);
     byte[] originalRecord = Files.readAllBytes(record);
