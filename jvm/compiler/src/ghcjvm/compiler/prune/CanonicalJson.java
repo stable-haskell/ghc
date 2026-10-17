@@ -22,7 +22,7 @@ import java.util.Map;
  * objects with string keys, arrays, strings, integers in {@code [0, 2^31)},
  * {@code true}, {@code false}. No {@code null}, no fractions, no NaN/Infinity.
  * Keys render sorted by Unicode code point with no whitespace outside strings;
- * only {@code \"}, {@code \\}, and {@code \u00XX} control escapes are canonical.
+ * only double-quote, backslash, and backslash-u00XX control escapes are canonical.
  *
  * <p>Parsing accepts general JSON whitespace and escape forms and then requires
  * the re-rendered bytes to equal the raw input exactly, so any non-canonical
@@ -70,7 +70,7 @@ public final class CanonicalJson {
     if (value instanceof String s) {
       StringBuilder sb = new StringBuilder(s.length() + 2);
       sb.append('"');
-      // Unit-by-unit so a lone surrogate (only reachable via \u escapes) is
+      // Unit-by-unit so a lone surrogate (only reachable via backslash-u escapes) is
       // emitted raw and dies in the UTF-8 re-render comparison, exactly like
       // the Python oracle, instead of throwing elsewhere.
       for (int i = 0; i < s.length(); i++) {

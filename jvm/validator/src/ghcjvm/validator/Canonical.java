@@ -594,7 +594,7 @@ public final class Canonical {
   /**
    * Python {@code repr} of a string: single quotes unless the text holds a
    * single quote but no double quote; short escapes for tab/newline/return;
-   * {@code \xhh} / {@code \uxxxx} / {@code \Uxxxxxxxx} for the rest of the
+   * backslash-xhh / backslash-uxxxx / backslash-Uxxxxxxxx for the rest of the
    * non-printables. Mirrors CPython's {@code unicode_repr}.
    */
   public static String pyRepr(String s) {
@@ -744,3 +744,4 @@ public final class Canonical {
     }
     throw new IllegalArgumentException("no repr for " + v);
   }
+}

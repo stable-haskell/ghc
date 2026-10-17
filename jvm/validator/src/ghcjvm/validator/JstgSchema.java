@@ -245,7 +245,7 @@ final class JstgSchema {
                     "con", any(),
                     "args", m("type", "array", "items", any()),
                     "ticks",
-                        m("type", "array", "minItems", 1L, "items", ref("tickKind"))));
+                        m("type", "array", "minItems", 1L, "items", ref("tickKind")))));
 
     // Stripped: the expr oneOf is dropped; the walk dispatches on e.
     defs.put("expr", any());
