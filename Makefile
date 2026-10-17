@@ -710,12 +710,12 @@ native-int-ordercase-check-build: ## Strict single-job build of the Int# order/n
 	  native-hs/plan-int-ordercase/IntOrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-ordercase-check"
 
-native-plan-auto-check-build: ## Strict single-job build of the plan-auto decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-auto, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-plan-auto-check-build: ## Strict single-job build of the plan-auto decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-auto, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planauto-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planauto-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-auto -inative-hs/plan-model \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
 	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-auto-check \
 	  native-hs/plan-auto/NativePlanAutoCheck.hs \
