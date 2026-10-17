@@ -2236,7 +2236,7 @@ binary stand unchanged — no rerun for the env record.
 | Tick validator (done) | NEW `native-hs/jstg-validate/TickValidate{,Check}.hs` + `fixtures/tick/**` (19 files) | retained author DELIVERED (owner terminal), INTAKEN: pinned 9.14 `-Wall` clean, 19/19 vectors PASS rc0; schema parity self-checked (tickKind exact, positives match tickExpr envelope, embedded prof vector verbatim in pinned `VcRefusePrimTick`); parent-owned Composer wiring DONE (`validateExprFull` routes tick via `TickValidate.validateTick`; `pos-tick-body` PASS, `neg-tick-body-bad-kind` FAIL; 18/18 green pinned 9.14) |
 | Plan Java (done) | NEW `plan/**` src+test | 75/75 checks green, committed; glue untouched |
 | Plan accept (done) | NEW MVP fixture + test | 12 static green (3 leased skips), committed; +1 lane untouched |
-| Session capacity | 4/6 occupied (parent integration + 3 Root authors) | Root API 4 slots incl Root+3 children FULL; 2 unfillable by Muse workflow-tool absence, not resource exhaustion; no phantom queued agents; heavy FREE (all 6 plan-JAR launches PASS 2026-10-17; Root short serial Free/Binder checks next — parent SOURCE-only until release) |
+| Session capacity | 4/6 occupied (parent integration + 3 Root authors) | Root API 4 slots incl Root+3 children FULL; 2 unfillable by Muse workflow-tool absence, not resource exhaustion; no phantom queued agents; heavy ROOT-ACTIVE (Root native-validation batch claimed 05:56:39Z; Free author granted first compile/check; other ports source-only; parent SOURCE-only until release) |
 | Free validator (active) | NEW `FreeValidate{,Check}.hs` + `fixtures/free/**`, WT @ `2b3290c8` | retained Resources author; V4.2 captured-free exactness, frozen seams/oracle; no shared edits/heavy/descendants |
 | External validator (active) | NEW `ExternalValidate{,Check}.hs` + `fixtures/externals/**`, WT @ `2b3290c8` | retained upstream (Binder) author; V4.3 table-use exactness; Binder source `a1c5ad85` COMPLETE 50 corpus, qual waiting heavy; no shared edits/heavy/descendants |
 | Feature validator (active) | NEW `FeatureValidate{,Check}.hs` + `fixtures/features/**`, WT @ `2b3290c8` | finished Capture reviewer (diagnosis completed); exact feature flags; removes native-validator Python dependency with oracle unchanged; no shared edits/heavy/descendants |
@@ -2260,10 +2260,13 @@ bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
 for original + literal4 + branch_gt is now QUALIFIED end to end
 (native `0194bdef` + plan JARs + strict 6/6 replay). Next concrete
 milestone — native-driver composition (owner: parent integrator;
-dependency: Free/Binder/Feature deliveries + pinned quals, then
-parent-owned Composer wiring and driver integration; Root short
-serial Free/Binder checks run first, parent SOURCE-only until
-lease release). Heavy FREE.
+dependency: Binder pending 50 vectors/full-actual, Free 43
+vectors + 3-real (59 captures IO) in qual now; External/Feature
+active. Parent milestone (Muse-owned, source-only, no
+heavy/production rerun until lease release): bounded
+ProcAdapter+Capture composition, resource admission, JVal
+Composer wiring — maintain Uncovered refusals, no full-schema
+claim). Heavy ROOT-ACTIVE.
 
 MVP glue grounding (for plan intake review): entry labels come
 from first-pass `newBlock(blocks.size)` over the admitted top
