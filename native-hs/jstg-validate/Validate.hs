@@ -19,7 +19,8 @@
 --   @bindings@ element is kind @bind@ (non-empty @binds@, boolean @rec@,
 --   each entry an object with @binder@ and @rhs@ objects) or kind
 --   @string@ (@binder@ plus @bytes@); binders carry @exported@, @id@
---   and @reps@.
+--   and @reps@. V5.1 additionally requires exactly one entry in a
+--   non-recursive top-level bind group.
 -- * R-REPS (schema @$defs\/rep@, @reps@): every @reps@ entry is a
 --   vocabulary member, including the @vec:N:T@ family.
 -- * R-IFACE (schema @properties.interface@: @required@, hash @pattern@,
@@ -62,10 +63,10 @@
 --   shapes are admitted here, mirroring the oracle's shallow conRhs
 --   leg).
 --
--- Duplicate top-level binding names are explicitly NOT a rule: the
--- schema's @uniqueItems@ covers only @opt_flags@ and @requires@, so a
--- duplicate name yields 'Uncovered' (no contract verdict), never a
--- pass or a fail from this slice.
+-- Once R-BIND and V5.1 admit the groups, duplicate full top-level binding
+-- identities remain outside this slice's rule set: the schema's
+-- @uniqueItems@ covers only @opt_flags@ and @requires@, so such a duplicate
+-- yields 'Uncovered', never a pass or a fail from this slice.
 --
 -- Anything else outside this rule set (unknown item kinds, unknown
 -- @rhs@ kinds, or any deeper shape this slice does not own) yields
@@ -501,9 +502,11 @@ itemNames _ = Left (Bad "R-BIND: bindings item is not an object")
 bindNames :: [(String, JVal)] -> Either Issue [String]
 bindNames kvs =
   case (lookup "binds" kvs, lookup "rec" kvs) of
-    (Just (JArr binds), Just (JBool _))
-      | not (null binds) -> mapM bindEntryName binds
-      | otherwise -> Left (Bad "R-BIND: bind item has empty binds")
+    (Just (JArr binds), Just (JBool recursive))
+      | null binds -> Left (Bad "R-BIND: bind item has empty binds")
+      | not recursive && length binds /= 1 ->
+          Left (Bad ("V5.1: a non-recursive group has exactly one BIND, not " ++ show (length binds)))
+      | otherwise -> mapM bindEntryName binds
     (Just (JArr _), _) -> Left (Bad "R-BIND: bind item rec is not boolean")
     _ -> Left (Bad "R-BIND: bind item needs binds array and rec")
 

@@ -246,6 +246,24 @@ Make/acceptance wiring. Independent pinned-native/JAR
 differential evidence required later. Status PROPOSED ready lane,
 not dispatched; no qualification claim.
 
+## Reserved: Int# chain family (unboxed DEFAULT-case binder, direct tail)
+
+Diagnosed from the ACTUAL ae554 document: one unboxed primitive
+DEFAULT-case binder followed by a direct arithmetic tail, with
+captured +# to *# and *# to -# shapes. The 26 existing Plan IR ops
+cover it with no ABI extension, and the shape is disjoint from the
+current four lanes (case-on-compare, direct comparison op, direct
+arithmetic op). Source author may implement ONLY NEW
+native-hs/plan-int-chain/IntChain.hs, IntChainCheck.hs,
+fixtures/chain/Main.hs in an isolated WT. Frozen seam: pure
+projectChainPlan :: WantedWorker -> MethodSpec -> String -> String
+-> JVal -> Either String Plan. Source-only two ops, rejects
+additional cases/calls/lets/captures; scoped bind ident fresh;
+slots 2/4/6/8; fixed banks 0/1. NO PlanModel/Java/receipt/RTS/ABI
+change, NO widening of any admitted family. Parent owns routing
+plus Make/acceptance. Status PROPOSED ready lane, not dispatched;
+no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
