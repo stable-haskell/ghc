@@ -70,8 +70,26 @@ public final class Validation {
     List<String> before = fingerprint(bootDocs);
     List<Path> ordered = new ArrayList<>(bootDocs);
     ordered.addAll(freshDocs);
+    // The timeout is a real bound, enforced at document granularity on
+    // this thread: no worker is started, so none can be left active.
+    // A hard per-run kill belongs to the future validator-CLI-under-
+    // supervisor seam; until then a pathological single document can
+    // only overrun its own read, never run past the next boundary.
+    long deadlineNanos;
+    try {
+      deadlineNanos = Math.addExact(System.nanoTime(), timeout.toNanos());
+    } catch (ArithmeticException e) {
+      deadlineNanos = Long.MAX_VALUE;
+    }
     diagnostics.mark("validator[full]");
+    int done = 0;
     for (Path doc : ordered) {
+      if (System.nanoTime() - deadlineNanos >= 0) {
+        throw new RefusedException("validator-timeout",
+            "validator budget " + timeout + " exhausted after " + done
+                + " of " + ordered.size() + " documents");
+      }
+      done++;
       byte[] bytes;
       try {
         bytes = Files.readAllBytes(doc);

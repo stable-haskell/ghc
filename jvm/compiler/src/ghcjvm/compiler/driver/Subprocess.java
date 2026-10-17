@@ -316,14 +316,30 @@ public final class Subprocess {
     stdoutThread.start();
     stderrThread.start();
     long deadline = System.nanoTime() + timeout.toNanos();
+    // An already-expired deadline is NOT success: it must take the
+    // cancel path below, never return while the helper/tool may live.
     boolean finished;
     try {
-      finished = process.waitFor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      long waitNanos = deadline - System.nanoTime();
+      finished = waitNanos > 0 && process.waitFor(waitNanos, TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      // Bounded uninterruptible cleanup: the interrupt flag stays clear
+      // until the helper has had its EOF-cancel grace, so the grace wait
+      // cannot spuriously throw and force-destroy past the helper's own
+      // group cleanup. The flag is restored before propagating.
       closeQuietly(stdin);
-      process.destroyForcibly();
-      throw new IOException("interrupted while waiting for supervisor", e);
+      boolean reaped = waitUninterruptibly(process, SUPERVISED_JOIN_MILLIS);
+      if (!reaped) {
+        process.destroyForcibly();
+        reaped = waitUninterruptibly(process, SUPERVISED_JOIN_MILLIS);
+      }
+      joinMillisQuietly(stdoutThread, SUPERVISED_JOIN_MILLIS);
+      joinMillisQuietly(stderrThread, SUPERVISED_JOIN_MILLIS);
+      Thread.currentThread().interrupt();
+      throw new IOException(
+          "interrupted while waiting for supervisor; helper "
+              + (reaped ? "reaped after EOF-cancel" : "force-destroyed past grace"),
+          e);
     }
     boolean timedOut = false;
     if (!finished) {
@@ -362,6 +378,65 @@ public final class Subprocess {
     }
   }
 
+  /** Bounded cooperative reap wait; true when the child exited in bound. */
+  private static boolean reapMillis(Process process, long millis) {
+    try {
+      return process.waitFor(Math.max(0, millis), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /**
+   * Uninterruptible bounded reap: loops through interrupts until the
+   * child exits or the bound elapses. The caller's interrupt flag is
+   * left untouched; the caller restores and propagates it after
+   * cleanup. Used only on the interruption path, where a spurious
+   * throw would skip the helper's EOF-cancel grace.
+   */
+  private static boolean waitUninterruptibly(Process process, long millis) {
+    long end = System.nanoTime() + Math.max(0, millis) * 1_000_000L;
+    boolean interrupted = false;
+    try {
+      while (true) {
+        long left = end - System.nanoTime();
+        if (left <= 0) {
+          return false;
+        }
+        try {
+          return process.waitFor(left, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  /** Bounded pump join that survives interrupts; the flag is preserved. */
+  private static void joinMillisQuietly(Thread thread, long millis) {
+    long end = System.nanoTime() + Math.max(0, millis) * 1_000_000L;
+    while (thread.isAlive()) {
+      long left = end - System.nanoTime();
+      if (left <= 0) {
+        return;
+      }
+      try {
+        thread.join(left / 1_000_000L, (int) (left % 1_000_000L));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        return;
+      }
+    }
+  }
+
   /** Destroy, grace, forcibly destroy, grace: the direct child only. */
   private static void reap(Process process) {
     try {
@@ -381,6 +456,9 @@ public final class Subprocess {
   }
 
   private static boolean joinMillis(Thread thread, long millis) {
+    if (millis <= 0) {
+      return !thread.isAlive();
+    }
     try {
       thread.join(millis);
     } catch (InterruptedException e) {
@@ -391,6 +469,9 @@ public final class Subprocess {
   }
 
   private static boolean joinNanos(Thread thread, long nanos) {
+    if (nanos <= 0) {
+      return !thread.isAlive();
+    }
     try {
       thread.join(nanos / 1_000_000L, (int) (nanos % 1_000_000L));
     } catch (InterruptedException e) {

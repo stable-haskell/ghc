@@ -171,6 +171,13 @@ public record Resources(
     List<BootDoc> bootDocs = loadBootlibDocs(bootlibIndex);
     Map<String, String> hashes = toolHashes(
         frontend, compilerJar, rtsJar, bcprovJar, validatorSchema, javaExe);
+    String schemaHash = hashes.get("validator");
+    String contractHash = ghcjvm.validator.Validator.SCHEMA_SHA256;
+    if (!contractHash.equals(schemaHash)) {
+      throw new IOException(
+          "validator schema drift: install schema sha256 " + schemaHash
+              + " != validator contract " + contractHash + "; refusing before frontend");
+    }
     return new Resources(
         home.toAbsolutePath(),
         frontend.toAbsolutePath(),
