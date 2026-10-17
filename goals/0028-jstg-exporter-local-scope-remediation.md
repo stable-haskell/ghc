@@ -2267,14 +2267,19 @@ milestone — native-driver composition (owner: parent integrator;
 dependency: Binder/Free/External/Feature/Table all QUALIFIED+INTAKEN;
 Schema active, Metadata reserved, Literal source-ready awaiting guard).
 Parent work (Muse-owned): bounded ProcAdapter+Capture composition
-(`SupervisedCapture.hs`, 4 HIGHs repaired in source), resource
-admission (`ResourceAdmission.hs`), JVal Composer fusion
-(Binder/Scope/Free behind envelope pass) — maintain Uncovered
-refusals, no full-schema claim. Heavy MINE for the first actual
-narrow check (pinned-GHC module build + refusal/machinery checks;
-early signal: `SupervisedCaptureCheck` compile rc=1, diagnosing from
-full log; no frontend/JVM). 2 slots unfilled by API/tool limits,
-not fake agents.
+(`SupervisedCapture.hs` `3aa887c5`: second-RO HIGHs repaired —
+nonblocking event-driven drain seam reusing Capture pure
+accumulator, exactly-once drainer-owned close, bounded join with
+kill + finally-filled boxes collected after release, owned
+control-stdin pipe; live probes in check source: `--live-machinery`
+yes burst/abandon, `--live-supervisor` DEVNULL/exact-burst/
+writer-hold), resource admission (`ResourceAdmission.hs`),
+JVal Composer fusion (Binder/Scope/Free behind envelope pass) —
+maintain Uncovered refusals, no full-schema claim. Source
+typechecks rc=0 pinned 9.14 `-Wall -Werror -fno-code`; binaries
+UNRUN here (nested EPERM, no unsandboxed-qualification claim);
+bound 3-check + Literal/Metadata owed to Root window. 2 slots
+unfilled by API/tool limits, not fake agents.
 
 MVP glue grounding (for plan intake review): entry labels come
 from first-pass `newBlock(blocks.size)` over the admitted top
