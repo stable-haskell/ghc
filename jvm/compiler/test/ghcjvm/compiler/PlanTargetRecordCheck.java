@@ -40,6 +40,14 @@ import java.util.jar.JarFile;
  * retained in the exclusively created directory. Nothing is deleted. Atomic
  * move unsupported behavior is UNTESTED: this check installs no provider/hook.
  *
+ * <p>Focused selector {@code --jar-write-only ABSENT_OWNED_DIR BASELINE_RECORD
+ * BASELINE_JAR ENTRY.jstg.json DEPENDENCY...} revalidates the caller-bound
+ * real existing baseline record against the exact entry/JAR, copies record and
+ * documents into the exclusive owned workdir, then reruns only the two final
+ * JAR-write refusal probes (fresh absent vs copied prior record plus sentinel
+ * preserved). No success recompilation; same assertions and retention
+ * contract; default mode is unchanged when the token is absent.
+ *
  * <p>Compile this ONE file with {@code javac --release 25 -Xlint:all -Werror
  * -cp COMPILER_CP -d CHECK_CLASSES <this-file>}. Source-only until that strict
  * build and the actual supplied-document check have run under an owned lease.
@@ -246,7 +254,70 @@ public final class PlanTargetRecordCheck {
     check(name + " preserves supplied input copy", Arrays.equals(originalInput, Files.readAllBytes(input)));
   }
 
+  private static void jarWriteOnly(String[] args) throws Exception {
+    if (args.length < 6) {
+      throw new IllegalArgumentException("UNRUN: expected --jar-write-only ABSENT_OWNED_DIR BASELINE_RECORD BASELINE_JAR ENTRY_DOC DEPENDENCY_DOC [DEPENDENCY...]");
+    }
+    for (int i = 1; i < args.length; i++) {
+      if (!Path.of(args[i]).isAbsolute()) {
+        throw new IllegalArgumentException("UNRUN: all paths must be absolute");
+      }
+    }
+    Path owned = Files.createDirectory(Path.of(args[1]));
+    Path baselineRecord = Path.of(args[2]);
+    Path baselineJar = Path.of(args[3]);
+    check("real baseline record", Files.isRegularFile(baselineRecord));
+    check("real baseline recorded JAR", Files.isRegularFile(baselineJar));
+    byte[] baselineRecordBytes = Files.readAllBytes(baselineRecord);
+    byte[] baselineJarBytes = Files.readAllBytes(baselineJar);
+    Path inputDir = Files.createDirectory(owned.resolve("exact supplied documents"));
+    List<Path> docs = new ArrayList<>();
+    List<String> bindings = new ArrayList<>();
+    for (int i = 4; i < args.length; i++) {
+      Path input = Path.of(args[i]);
+      check("real input file", Files.isRegularFile(input));
+      check("no caller plan sidecar", !Files.exists(PlanBridge.sidecarFor(input), LinkOption.NOFOLLOW_LINKS));
+      byte[] bytes = Files.readAllBytes(input);
+      Path copy = inputDir.resolve("D" + (i - 3) + ".jstg.json");
+      Files.write(copy, bytes);
+      docs.add(copy);
+      bindings.add(input + " " + sha(bytes));
+    }
+    Files.writeString(owned.resolve("input-bindings.before.txt"), String.join("\n", bindings) + "\n");
+    Path entry = docs.get(0);
+    check("entry is NOT the last supplied document", !module(entry).equals(module(docs.get(docs.size() - 1))));
+    Path record = owned.resolve("targets.json");
+    Files.write(record, baselineRecordBytes);
+    byte[] originalRecord = Files.readAllBytes(record);
+    Path sentinel = owned.resolve("owned-temp-sentinel.txt");
+    byte[] sentinelBytes = "preserve existing temp target\n".getBytes(StandardCharsets.UTF_8);
+    Files.write(sentinel, sentinelBytes);
+    Path fixedTemp = Files.createSymbolicLink(owned.resolve("targets.json.new"), sentinel);
+    validateRecord(record, baselineJar, entry);
+    Path impossibleJar = Files.createDirectory(owned.resolve("occupied.jar"));
+    Files.writeString(impossibleJar.resolve("unowned-by-compiler.txt"), "preserve me\n");
+    failure(owned, "jar-write-fresh", impossibleJar, owned.resolve("jar-failure.json"), docs, 4, null);
+    failure(owned, "jar-write-preserve", impossibleJar, record, docs, 4, originalRecord);
+    check("failed JAR output preserves existing data", Files.readString(impossibleJar.resolve("unowned-by-compiler.txt")).equals("preserve me\n"));
+    check("preexisting record temp symlink survives", Files.isSymbolicLink(fixedTemp)
+        && Files.readSymbolicLink(fixedTemp).equals(sentinel));
+    check("preexisting temp target bytes survive", Arrays.equals(sentinelBytes, Files.readAllBytes(sentinel)));
+    List<String> after = new ArrayList<>();
+    for (int i = 4; i < args.length; i++) {
+      after.add(Path.of(args[i]) + " " + sha(Files.readAllBytes(Path.of(args[i]))));
+    }
+    Files.writeString(owned.resolve("input-bindings.after.txt"), String.join("\n", after) + "\n");
+    check("supplied actual documents unchanged", bindings.equals(after));
+    check("caller baseline record stable", Arrays.equals(baselineRecordBytes, Files.readAllBytes(baselineRecord)));
+    check("caller baseline JAR stable", Arrays.equals(baselineJarBytes, Files.readAllBytes(baselineJar)));
+    System.out.println("PlanTargetRecordCheck: " + checks + " checks passed over supplied real documents");
+  }
+
   public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("--jar-write-only")) {
+      jarWriteOnly(args);
+      return;
+    }
     if (args.length < 3) {
       throw new IllegalArgumentException("UNRUN: expected ABSENT_OWNED_DIR ENTRY_DOC DEPENDENCY_DOC [DEPENDENCY...]");
     }
