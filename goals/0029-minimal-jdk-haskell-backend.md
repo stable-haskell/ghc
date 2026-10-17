@@ -426,6 +426,38 @@ owns route, Encoder, Make. Capture owed: fresh NOINLINE
 order/neq workers at O1 native and JAR. Status PROPOSED, not
 dispatched; no qualification claim.
 
+## Reserved: plan-auto default seam (typed router-selected native compile)
+
+Assessment: ordinary SourceToJar invokes the Java compiler
+directly and never routes; the four native examples are
+manual sidecars. The default path cannot reuse
+@--trace-phases@ (@~4MB@ exceeds the @1MiB@ stage caps), so
+the compiler gains default-off
+@--record-targets=\<ownedfile\>@: on FULL success only it
+writes one line per admitted worker, @plan-target \<b-label\>
+\<worker-key\> \<class\> \<doc-sha\>@, from the existing
+Codegen final map (sorted, no label guessing, no provisional
+targets). New ONLY
+native-hs/plan-auto/{NativePlanAuto.hs, NativePlanAutoCheck.hs}:
+it consumes the original validated doc plus the recorded map
+plus source/doc bindings, applies typed @routeWorker@ per
+Main-source pure worker, and yields None (zero admitted, keep
+ordinary compile), Ambiguous (multiple, keep ordinary
+compile), or One (exactly one: parent SourceToJar writes the
+owned sidecar and recompiles ONLY that worker through the
+same Java writer/assembler; ANY binding, plan, or replay
+failure REFUSES, never falls back). No auto-all: fixed-name
+plan resources would collide without a new collection
+contract, explicitly out of scope. No default activation and
+no semantic widening before assembled qualification; no
+IR/ABI/runtime change; the full-export library route is
+unchanged; no startup or speed claim. Parent owns the Main
+flag/record write, the SourceToJar invocation plus
+sidecar/recompile, route, and Make. Suggested authors: one
+pure NativePlanAuto author plus one actual public-CLI
+auto-native acceptance author. Status PROPOSED, not
+dispatched; no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
