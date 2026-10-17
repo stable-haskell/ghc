@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast -i../plan-word-bit -i../plan-word-bit-literal -i../plan-int-bit -i../plan-int-bit-literal -i../plan-int64-to-int -i../plan-int-shift-literal -i../plan-word-shift-literal
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -106,16 +106,28 @@
 --   the route additionally refuses on nonzero bank, and 'routeWorker'
 --   lowers it to a plan holding lshl and @ldc_int 3@ with no branch;
 --   the twenty-lane refusal names the IntShiftLiteral lane.
+-- * the WordShiftLiteral projector admits one strict direct
+--   @uncheckedShiftL#@ document with one formal-var and one 0..63
+--   count literal while all twenty other lanes refuse it (and it
+--   refuses the word case, two-formal, cast, and direct-op documents),
+--   the route additionally refuses on nonzero bank, and 'routeWorker'
+--   lowers it to a plan holding lshl and @ldc_int 3@ with no branch;
+--   the twenty-one-lane refusal names the WordShiftLiteral lane.
+--   (Lane-21 legs below are UNRUN in this shell: added source-only
+--   under the Demo-heavy window for the Root batch; no count is
+--   claimed from them.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
 -- update instead of testing a half-swapped document. Exit non-zero on
 -- any unexpected verdict.
 --
--- Status: integrator focused run GREEN (pinned GHC 9.14 @-Wall
--- -Werror@ strict build of all 28 route-closure modules plus full
--- execution, scratch @/tmp@ only, no shared @.build@ writes); the
--- leased qualification batch is still owed to a Root strict window.
+-- Status: integrator focused run GREEN for the twenty-lane state
+-- (pinned GHC 9.14 @-Wall -Werror@ strict build of all 28
+-- route-closure modules plus full execution, scratch @/tmp@ only,
+-- no shared @.build@ writes); the lane-21 legs below are added
+-- UNRUN for the Root batch, and the leased qualification batch is
+-- still owed to a Root strict window.
 module Main where
 
 import Data.List (isInfixOf, isPrefixOf)
@@ -139,6 +151,7 @@ import IntShiftLiteral (projectIntShiftLiteralPlan)
 import WordBit (projectWordBitPlan)
 import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
+import WordShiftLiteral (projectWordShiftLiteralPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
@@ -668,6 +681,36 @@ docIntShift =
           ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct uncheckedShiftL# worker identity (mirrors the
+-- WordShiftLiteralCheck rawWordShiftL3 shape).
+wantWordShift :: WantedWorker
+wantWordShift = WantedWorker "main" "Main" "rawWordShiftL3" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodWordShift :: MethodSpec
+methodWordShift = MethodSpec "hs/main/Main" "b14" 0 1
+
+wordShiftGlobal :: JVal
+wordShiftGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawWordShiftL3"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+-- | Minimal direct uncheckedShiftL# worker document with one
+-- formal-var and one 0..63 count literal: the shapes the
+-- WordShiftLiteral projector admits. Not a frontend export.
+docWordShift :: JVal
+docWordShift =
+  let only = wordLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordShiftGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg only]), ("body", JObj
+            [("args", JArr [wordVar only, intLit]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "uncheckedShiftL#")])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -775,6 +818,7 @@ main = do
   intBitLitPlan <- routedPlan "IntBitLiteral document routes" (routeWorker wantIntBitLit methodIntBitLit docHashA docHashB docIntBitLit)
   int64Plan <- routedPlan "Int64ToInt document routes" (routeWorker wantInt64 methodInt64 docHashA docHashB docInt64)
   intShiftPlan <- routedPlan "IntShiftLiteral document routes" (routeWorker wantIntShift methodIntShift docHashA docHashB docIntShift)
+  wordShiftPlan <- routedPlan "WordShiftLiteral document routes" (routeWorker wantWordShift methodWordShift docHashA docHashB docWordShift)
   fails <-
     fmap sum
       (sequence
@@ -1882,6 +1926,50 @@ main = do
             "twenty-lane refusal names the IntShiftLiteral lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "IntShiftLiteral refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordShiftLiteral projector admits direct uncheckedShiftL# document"
+            (case projectWordShiftLiteralPlan wantWordShift (toRef methodWordShift) docHashA docHashB docWordShift of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntBit projector refuses direct uncheckedShiftL# document"
+            (case projectIntBitPlan wantWordShift methodWordShift docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntBitLiteral projector refuses direct uncheckedShiftL# document"
+            (case projectIntBitLiteralPlan wantWordShift (toRef methodWordShift) docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntShiftLiteral projector refuses direct uncheckedShiftL# document"
+            (case projectIntShiftLiteralPlan wantWordShift (toRef methodWordShift) docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordBit projector refuses direct uncheckedShiftL# document"
+            (case projectWordBitPlan wantWordShift methodWordShift docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct uncheckedShiftL# document"
+            (case projectArithmeticPlan wantWordShift methodWordShift docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed WordShiftLiteral plan holds lshl and count with no branch"
+            (maybe False (\p -> hasOp isOLShl p && OLdcInt 3 `elem` pCode p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) wordShiftPlan)
+        , check
+            "route refuses wordshiftliteral document on nonzero bank"
+            (case routeWorker wantWordShift (methodWordShift { msBankX = 5 }) docHashA docHashB docWordShift of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "twenty-one-lane refusal names the WordShiftLiteral lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordShiftLiteral refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
