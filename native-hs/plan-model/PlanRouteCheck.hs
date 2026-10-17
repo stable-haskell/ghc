@@ -1,9 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused lane-pairing regression for 'PlanRoute' (LT/Eq/Arithmetic).
+-- | Focused lane-pairing regression for 'PlanRoute'
+-- (LT/Eq/Arithmetic/Predicate).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -25,7 +26,12 @@
 --   while LT and Eq refuse it (and vice versa for the @==#@\/@<#@
 --   documents), and 'routeWorker' lowers it to a physical plan
 --   containing @sub@ and no branch;
--- * a triple refusal names the Arithmetic lane alongside LT and Eq.
+-- * a triple refusal names the Arithmetic lane alongside LT and Eq;
+-- * the Predicate projector admits a direct @==#@ worker document
+--   while LT, Eq, and Arithmetic refuse it (and it refuses the @==#@
+--   and @<#@ case documents and the direct @-#@ document), and
+--   'routeWorker' lowers it to a plan holding compare-branch and no
+--   arithmetic op; a quad refusal names the Predicate lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -40,6 +46,7 @@ module Main where
 import Data.List (isInfixOf, isPrefixOf)
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
+import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanModel (Op (..), Plan (..), validatePlan)
@@ -55,6 +62,35 @@ wantEq = WantedWorker "main" "Main" "$wequalWorker" "v"
 -- depend on it).
 methodEq :: MethodSpec
 methodEq = MethodSpec "hs/main/Equal" "b0" 0 1
+
+-- | Direct ==# worker identity (mirrors the IntPredicateCheck shape).
+wantPred :: WantedWorker
+wantPred = WantedWorker "main" "Main" "rawEq" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodPred :: MethodSpec
+methodPred = MethodSpec "hs/main/Main" "b8" 0 1
+
+predGlobal :: JVal
+predGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawEq"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+-- | Minimal direct ==# worker document: the binder/closure/op/operand
+-- shapes the Predicate projector admits. Not a frontend export.
+docPred :: JVal
+docPred =
+  let first = arithLocal "x"
+      second = arithLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", predGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [arithArg first, arithArg second]), ("body", JObj
+            [("args", JArr [arithVar first, arithVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "==#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
 
 -- | Direct -# worker identity (mirrors the IntArithmeticCheck rawSub shape).
 wantArith :: WantedWorker
@@ -114,13 +150,15 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
 isIflt _ = False
 isOLSub OLSub = True
 isOLSub _ = False
+isOLCmp OLCmp = True
+isOLCmp _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -176,6 +214,7 @@ main = do
   eqPlan <- routedPlan "Eq document routes" (routeWorker wantEq methodEq docHashA docHashB docEq)
   ltPlan <- routedPlan "swapped document routes" (routeWorker wantEq methodEq docHashA docHashB docLt)
   arithPlan <- routedPlan "Arithmetic document routes" (routeWorker wantArith methodArith docHashA docHashB docArith)
+  predPlan <- routedPlan "Predicate document routes" (routeWorker wantPred methodPred docHashA docHashB docPred)
   fails <-
     fmap sum
       (sequence
@@ -242,6 +281,50 @@ main = do
             "triple refusal names the Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Arithmetic refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Predicate projector admits direct ==# document"
+            (case projectPredicatePlan wantPred methodPred docHashA docHashB docPred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct ==# document"
+            (case projectMvpWorker wantPred methodPred docHashA docHashB docPred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct ==# document"
+            (case projectEqualWorker wantPred methodPred docHashA docHashB docPred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct ==# document"
+            (case projectArithmeticPlan wantPred methodPred docHashA docHashB docPred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses actual ==# case document"
+            (case projectPredicatePlan wantEq methodEq docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses swapped <# case document"
+            (case projectPredicatePlan wantEq methodEq docHashA docHashB docLt of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct -# document"
+            (case projectPredicatePlan wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Predicate plan holds compare-branch and no arithmetic"
+            (maybe False (\p -> hasOp isOLCmp p && hasOp isIfeq p && not (hasOp isIflt p)
+              && not (hasOp isOLSub p)) predPlan)
+        , check
+            "quad refusal names the Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Predicate refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0

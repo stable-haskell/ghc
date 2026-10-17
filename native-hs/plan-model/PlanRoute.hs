@@ -14,9 +14,14 @@
 -- * an actual direct @+#@/@-#@/@*#@ worker routes @projectArithmeticPlan@
 --   ONLY into its own already-physical plan (the Arithmetic lane; no
 --   lowerer, the projector spells the full method);
+-- * an actual direct comparison worker (@<#@/@<=#@/@>#@/@>=#@/@==#@/@/=#@,
+--   @Int#@ 0/1 result) routes @projectPredicatePlan@ ONLY into its own
+--   already-physical plan (the Predicate lane; @lcmp@ plus branch and
+--   join labels from existing IR only, no lowerer). The arithmetic
+--   gate stays exact: comparison ops never enter the Arithmetic lane;
 -- * a document no projector admits refuses outright -- a malformed Eq
---   worker is never reinterpreted as LT or Arithmetic (and vice versa
---   for every pair), and there is no Java-side fallback;
+--   worker is never reinterpreted as LT, Arithmetic, or Predicate (and
+--   vice versa for every pair), and there is no Java-side fallback;
 -- * a document MORE THAN ONE projector admits refuses as ambiguous
 --   rather than guessing (unreachable for single-operator worker
 --   bodies -- @case@ on @<#@/@==#@ versus direct @op@ @+#@/@-#@/@*#@
@@ -31,6 +36,7 @@ module PlanRoute (routeWorker) where
 
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
+import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec, WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
@@ -43,12 +49,14 @@ routeWorker :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either 
 routeWorker want method docHash srcHash doc =
   case ( projectMvpWorker want method docHash srcHash doc
        , projectEqualWorker want method docHash srcHash doc
-       , projectArithmeticPlan want method docHash srcHash doc) of
-    (Right ltSpec, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan) -> Right arithPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy) ->
+       , projectArithmeticPlan want method docHash srcHash doc
+       , projectPredicatePlan want method docHash srcHash doc) of
+    (Right ltSpec, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan) -> Right predPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
-        ++ "; Arithmetic refused: " ++ arithWhy ++ ")")
+        ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
