@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-full-validation-check-build \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -581,7 +581,7 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	echo "install-demo-java: installed to $$P"
 
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
-.NOTPARALLEL: install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build
+.NOTPARALLEL: install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-full-validation-check-build
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
@@ -617,6 +617,26 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-check \
 	  native-hs/native-jar-accept/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
+
+# Caller-bound reuse inputs (exact list relayed by Root/author; read-only, never written):
+#   FULLVAL_REUSE_OBJDIR = dir holding the 19 verified bound .hi/.o (sibling .hi resolve the check's imports)
+#   FULLVAL_BOUND_OBJS   = exact space-separated bound .o list for the link step
+native-full-validation-check-build: ## Strict two-step build of FullValidationCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + bound .o; no --make/rebuild/timestamp assumption; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
+	@set -eu; \
+	: "$${FULLVAL_REUSE_OBJDIR:?caller must supply FULLVAL_REUSE_OBJDIR}"; \
+	: "$${FULLVAL_BOUND_OBJS:?caller must supply FULLVAL_BOUND_OBJS}"; \
+	OUTDIR="$(BUILD_ROOT)/fullval-check/obj"; DUMPDIR="$(BUILD_ROOT)/fullval-check/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/fullval-check/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i"$$FULLVAL_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fullval-check \
+	  native-hs/jstg-validate/FullValidationCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$$OUTDIR/Main.o"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -with-rtsopts=-M384m \
+	  -o "$(BUILD_ROOT)/fullval-check/bin/full-validation-check" \
+	  "$$OUTDIR/Main.o" $(FULLVAL_BOUND_OBJS)
 
 SUPERVISOR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/supervisor
 supervisor-build: ## Build the frozen C supervisor with the recorded build-tree clang (no install)
