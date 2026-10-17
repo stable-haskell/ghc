@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused lane-pairing regression for 'PlanRoute' (base only).
+-- | Focused lane-pairing regression for 'PlanRoute' (LT/Eq/Arithmetic).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -20,7 +20,12 @@
 --   lowers it to a plan containing @iflt@ and no @ifeq@ (so a
 --   swapped-lane plan is never silently rewritten);
 -- * an unknown comparison operator refuses on both lanes (malformed
---   Eq never falls back anywhere).
+--   Eq never falls back anywhere);
+-- * the Arithmetic projector admits a direct @-#@ worker document
+--   while LT and Eq refuse it (and vice versa for the @==#@\/@<#@
+--   documents), and 'routeWorker' lowers it to a physical plan
+--   containing @sub@ and no branch;
+-- * a triple refusal names the Arithmetic lane alongside LT and Eq.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -34,7 +39,8 @@ module Main where
 
 import Data.List (isInfixOf, isPrefixOf)
 import EqualProject (projectEqualWorker)
-import Jstg.Json (JVal, parseJson)
+import IntArithmetic (projectArithmeticPlan)
+import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanModel (Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
@@ -49,6 +55,45 @@ wantEq = WantedWorker "main" "Main" "$wequalWorker" "v"
 -- depend on it).
 methodEq :: MethodSpec
 methodEq = MethodSpec "hs/main/Equal" "b0" 0 1
+
+-- | Direct -# worker identity (mirrors the IntArithmeticCheck rawSub shape).
+wantArith :: WantedWorker
+wantArith = WantedWorker "main" "Main" "rawSub" "v"
+
+-- | Carried method binding (production bank shape; op routing does not
+-- depend on it).
+methodArith :: MethodSpec
+methodArith = MethodSpec "hs/main/Main" "b7" 0 1
+
+arithLocal :: String -> JVal
+arithLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+arithGlobal :: JVal
+arithGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawSub"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+arithVar :: JVal -> JVal
+arithVar ident = JObj [("var", ident)]
+
+arithArg :: JVal -> JVal
+arithArg ident = JObj [("id", ident), ("reps", JArr [JStr "int"])]
+
+-- | Minimal direct -# worker document: the binder/closure/op/operand
+-- shapes the Arithmetic projector admits. Not a frontend export.
+docArith :: JVal
+docArith =
+  let first = arithLocal "x"
+      second = arithLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", arithGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [arithArg first, arithArg second]), ("body", JObj
+            [("args", JArr [arithVar first, arithVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "-#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
 
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
@@ -69,11 +114,13 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt :: Op -> Bool
+isIfeq, isIflt, isOLSub :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
 isIflt _ = False
+isOLSub OLSub = True
+isOLSub _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -128,6 +175,7 @@ main = do
   docBad <- loadDoc badText
   eqPlan <- routedPlan "Eq document routes" (routeWorker wantEq methodEq docHashA docHashB docEq)
   ltPlan <- routedPlan "swapped document routes" (routeWorker wantEq methodEq docHashA docHashB docLt)
+  arithPlan <- routedPlan "Arithmetic document routes" (routeWorker wantArith methodArith docHashA docHashB docArith)
   fails <-
     fmap sum
       (sequence
@@ -161,6 +209,39 @@ main = do
             "unknown comparison operator refuses on both lanes"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses actual ==# document"
+            (case projectArithmeticPlan wantEq methodEq docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses swapped <# document"
+            (case projectArithmeticPlan wantEq methodEq docHashA docHashB docLt of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector admits direct -# document"
+            (case projectArithmeticPlan wantArith methodArith docHashA docHashB docArith of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct -# document"
+            (case projectMvpWorker wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct -# document"
+            (case projectEqualWorker wantArith methodArith docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Arithmetic plan holds sub and no branch"
+            (maybe False (\p -> hasOp isOLSub p && not (hasOp isIfeq p) && not (hasOp isIflt p)) arithPlan)
+        , check
+            "triple refusal names the Arithmetic lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Arithmetic refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0

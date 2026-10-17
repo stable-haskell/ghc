@@ -1,21 +1,26 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Production lane router: pair each projector strictly with its
--- lowerer, selected by the document's ACTUAL comparison operator --
--- never by a CLI flag, never by fallback.
+-- lowering, selected by the document's ACTUAL operator -- never by a
+-- CLI flag, never by fallback.
 --
 -- FROZEN shared-owner seam (parent-owned; declared to the Eq author
--- before capture\/consumer layers depend on it):
+-- before capture\/consumer layers depend on it, extended for the
+-- arithmetic author under the same fail-closed rule):
 --
 -- * an actual @<#@\/@>#@ worker routes @projectMvpWorker@ ONLY into
 --   @lowerMvpWorker@ (the @<#@ lane; @>#@ arrives operand-swapped);
 -- * an actual @==#@ worker routes @projectEqualWorker@ ONLY into
 --   @lowerEqualWorker@ (the @==#@ lane);
--- * a document neither projector admits refuses outright -- a
---   malformed Eq worker is never reinterpreted as LT (and vice versa),
---   and there is no Java-side fallback;
--- * a document BOTH projectors admit refuses as ambiguous rather than
---   guessing (unreachable for single-operator worker bodies, kept
---   fail-closed);
+-- * an actual direct @+#@/@-#@/@*#@ worker routes @projectArithmeticPlan@
+--   ONLY into its own already-physical plan (the Arithmetic lane; no
+--   lowerer, the projector spells the full method);
+-- * a document no projector admits refuses outright -- a malformed Eq
+--   worker is never reinterpreted as LT or Arithmetic (and vice versa
+--   for every pair), and there is no Java-side fallback;
+-- * a document MORE THAN ONE projector admits refuses as ambiguous
+--   rather than guessing (unreachable for single-operator worker
+--   bodies -- @case@ on @<#@/@==#@ versus direct @op@ @+#@/@-#@/@*#@
+--   are mutually exclusive tags -- kept fail-closed);
 -- * the 'PlanModel' ABI and receipt shape are unchanged: routing only
 --   chooses which whole-method lowering proves the plan.
 --
@@ -25,6 +30,7 @@
 module PlanRoute (routeWorker) where
 
 import EqualProject (projectEqualWorker)
+import IntArithmetic (projectArithmeticPlan)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec, WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
@@ -36,10 +42,13 @@ import PlanModel (Plan)
 routeWorker :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
 routeWorker want method docHash srcHash doc =
   case ( projectMvpWorker want method docHash srcHash doc
-       , projectEqualWorker want method docHash srcHash doc) of
-    (Right ltSpec, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec) -> lowerEqualWorker eqSpec
-    (Left ltWhy, Left eqWhy) ->
-      Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy ++ ")")
-    (Right _, Right _) ->
-      Left "ambiguous: both LT and Eq lanes admitted; refusing rather than guessing"
+       , projectEqualWorker want method docHash srcHash doc
+       , projectArithmeticPlan want method docHash srcHash doc) of
+    (Right ltSpec, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan) -> Right arithPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy) ->
+      Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
+        ++ "; Arithmetic refused: " ++ arithWhy ++ ")")
+    _ ->
+      Left "ambiguous: more than one lane admitted; refusing rather than guessing"
