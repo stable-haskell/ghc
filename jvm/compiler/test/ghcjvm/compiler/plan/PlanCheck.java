@@ -440,6 +440,16 @@ public final class PlanCheck {
     expectRefused("v1.1 unknown gate refuses",
         doc(LINEAR, "%%ADMISSION%%",
             ADMISSION.replace("native-plan-v1", "native-plan-v9")));
+    boolean v9LandDecodeRefused = false;
+    try {
+      PlanDecode.decode(doc(
+          LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"land\"}"),
+          "%%ADMISSION%%",
+          ADMISSION.replace("native-plan-v1", "native-plan-v9")));
+    } catch (PlanRefused expected) {
+      v9LandDecodeRefused = true;
+    }
+    check("v9 land decode refuses", v9LandDecodeRefused);
     Plan.PlanData otherGate = PlanDecode.decode(doc(LINEAR, "%%ADMISSION%%",
         ADMISSION.replace("native-plan-v1", "other-gate")));
     check("unknown gate old-ops decodes structurally", true);

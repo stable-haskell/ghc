@@ -306,6 +306,20 @@ checkGateV11 plan golden = fmap sum (sequence legs)
       p {pAdmission = (pAdmission p) {aGate = gate}}
     hasBitSite = any (== OLAdd) (pCode plan)
     v9Old = withGate "native-plan-v9" plan
+    v11Old = withGate planGateV11 plan
+    roundtripV11old =
+      case parseJson (encodePlan v11Old) of
+        Left _ -> False
+        Right val ->
+          case decodePlan val of
+            Left _ -> False
+            Right back ->
+              back == v11Old
+              && aGate (pAdmission back) == planGateV11
+              && isRight (validatePlan back)
+    v9landJson =
+      replaceOnce "\"op\":\"ladd\"" "\"op\":\"land\"" golden
+        >>= replaceOnce "\"gate\":\"native-plan-v1\"" "\"gate\":\"native-plan-v9\""
     variants :: [(Op, String)]
     variants = [(OLAnd, "land"), (OLOr, "lor"), (OLXor, "lxor")]
     rawDecode :: String -> Either String Plan
@@ -365,6 +379,9 @@ checkGateV11 plan golden = fmap sum (sequence legs)
         ++ [ check "unknown-gate-typed-refused" (isLeft (validatePlan v9Old))
            , check "json-unknown-gate-decodes" (fst splitUnknown)
            , check "json-unknown-gate-validates-refuses" (snd splitUnknown)
+           , check "v11-oldops-roundtrip-gate" roundtripV11old
+           , check "v9-land-decode-refuses"
+               (maybe False (== Left "unknown op: land") (rawDecode <$> v9landJson))
            , check "v11-emitter-bindings" emitterV11
            ]
     check label verdict =
