@@ -35,11 +35,12 @@
 --
 -- Actual remaining native-CLI support (NOT claimed as migrated):
 --
--- * metadata pruning: @--prune@ resolves the prune toolchain from
---   the installed layout exactly as the future real call will, then
---   refuses loudly until real-Java/Python parity + publication
---   acceptance lands (observable behavior unchanged; the library
---   keeps its own refusal too);
+-- * metadata pruning: @--prune@ runs the real pruning candidate
+--   through the additive consumer (toolchain bound as below);
+--   UNQUALIFIED — real-Java/Python parity + publication acceptance
+--   are mandatory before any support claim, and the installed 334
+--   binary stays bound until a new candidate passes. The legacy
+--   library entry keeps its loud refusal for direct API callers;
 -- * no timings record, no per-stage diagnostics beyond refusal
 --   evidence, fixed 1MiB stage caps;
 -- * validation is native 'FullValidation' where the reference uses
@@ -69,6 +70,7 @@ import SourceToJar
   , JarRequest (..)
   , renderFailure
   , runSourceToJarAnnounced
+  , runSourceToJarPrunedAnnounced
   )
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory (getCurrentDirectory)
@@ -133,8 +135,9 @@ usage prog =
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
-    ++ "  prototype limits (unverified): no prune, no timings, fixed\n"
-    ++ "  1MiB caps, native validation without Python-parity proof."
+    ++ "  prototype limits (unverified): prune is an unqualified\n"
+    ++ "  candidate, no timings, fixed 1MiB caps, native validation\n"
+    ++ "  without Python-parity proof."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@ like the reference CLI.
@@ -233,27 +236,6 @@ pruneTools resources =
 pruneAdapterSecs :: JarCliOpts -> Double
 pruneAdapterSecs opts = coTimeoutSecs opts + 30
 
--- | Prune dispatch (wired, not yet qualified): bind the toolchain
--- exactly as the real call will, show the binding in the refusal
--- diagnostic, then refuse loudly until real-Java/Python parity +
--- publication acceptance lands. Observable behavior is unchanged
--- (refusal, exit 2); flipping to the announced pruned entry is a
--- one-line change once qualified.
-runPruneRefusal :: DiscoveredResources -> JarCliOpts -> IO ExitCode
-runPruneRefusal resources opts =
-  case pruneTools resources of
-    Left why -> do
-      hPutStrLn stderr ("prune toolchain unbound: " ++ why)
-      return (ExitFailure 2)
-    Right tools -> do
-      hPutStrLn stderr
-        ( "prune not yet qualified (needs real-Java/Python parity + publication acceptance); refusing: "
-            ++ "java=" ++ ptJava tools
-            ++ " cp=" ++ show (ptClasspath tools)
-            ++ " adapterSecs=" ++ show (pruneAdapterSecs opts)
-        )
-      return (ExitFailure 2)
-
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
@@ -289,36 +271,51 @@ runJar opts = do
         Left why -> do
           hPutStrLn stderr why
           return (ExitFailure 2)
-        Right val ->
+        Right val -> do
+          (src, out) <- resolvePaths opts
+          let req =
+                JarRequest
+                  { jrHome = coHome opts
+                  , jrDigestProvider = Just provider
+                  , jrSchema = val
+                  , jrMaxJstgBytes = coMaxJstgBytes opts
+                  , jrSupervisor = sup
+                  , jrTimeoutSecs = coTimeoutSecs opts
+                  , jrCpuSecs = coCpuSecs opts
+                  , jrCaps = jarCaps
+                  , jrSource = src
+                  , jrOutput = out
+                  , jrOpt = coOpt opts
+                  , jrPrune = coPrune opts
+                  }
+          -- Real pruning candidate (UNQUALIFIED: no parity/publication
+          -- acceptance yet, so no support claim): the pruned announced
+          -- entry keeps the exact Compiling/Linking phase lines. The
+          -- legacy entry keeps its loud 'jrPrune' refusal for direct
+          -- API callers; the installed 334 binary stays bound until a
+          -- new candidate passes.
           if coPrune opts
-            then runPruneRefusal resources opts
+            then case pruneTools resources of
+              Left why -> do
+                hPutStrLn stderr ("prune toolchain unbound: " ++ why)
+                return (ExitFailure 2)
+              Right tools -> do
+                outcome <-
+                  runSourceToJarPrunedAnnounced putStrLn tools (pruneAdapterSecs opts) req
+                report outcome
             else do
-              (src, out) <- resolvePaths opts
-              outcome <-
-                runSourceToJarAnnounced putStrLn
-                  (JarRequest
-                    { jrHome = coHome opts
-                    , jrDigestProvider = Just provider
-                    , jrSchema = val
-                    , jrMaxJstgBytes = coMaxJstgBytes opts
-                    , jrSupervisor = sup
-                    , jrTimeoutSecs = coTimeoutSecs opts
-                    , jrCpuSecs = coCpuSecs opts
-                    , jrCaps = jarCaps
-                    , jrSource = src
-                    , jrOutput = out
-                    , jrOpt = coOpt opts
-                    , jrPrune = coPrune opts
-                    })
-              case outcome of
-                Left failure -> do
-                  hPutStrLn stderr ("source-to-jar refused: " ++ renderFailure failure)
-                  case failure of
-                    JarUsage _ -> return (ExitFailure 2)
-                    _ -> return (ExitFailure 1)
-                -- The typed receipt stays internal: required stdout is
-                -- exactly the two phase lines from the announcer.
-                Right _ -> return ExitSuccess
+              outcome <- runSourceToJarAnnounced putStrLn req
+              report outcome
+    report outcome =
+      case outcome of
+        Left failure -> do
+          hPutStrLn stderr ("source-to-jar refused: " ++ renderFailure failure)
+          case failure of
+            JarUsage _ -> return (ExitFailure 2)
+            _ -> return (ExitFailure 1)
+        -- The typed receipt stays internal: required stdout is
+        -- exactly the two phase lines from the announcer.
+        Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.
 main :: IO ()

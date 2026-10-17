@@ -93,6 +93,7 @@ module SourceToJar
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
+  , runSourceToJarPrunedAnnounced
   , Announcer
   , renderFailure
   , renderPrune
@@ -325,8 +326,17 @@ runSourceToJarAnnounced ann req = do
 -- claim; the adapter bound must exceed the tool timeout (enforced
 -- inside 'runPruneStage').
 runSourceToJarPruned :: PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
-runSourceToJarPruned tools adapterSecs req = do
-  outcome <- entryWith (Just (tools, adapterSecs)) silentAnnouncer req
+runSourceToJarPruned tools adapterSecs =
+  runSourceToJarPrunedAnnounced silentAnnouncer tools adapterSecs
+
+-- | 'runSourceToJarPruned' with stage announcements. The announcer
+-- fires exactly twice on the success path just like the plain
+-- announced entry, so @Compiling@\/@Linking@ phase lines are
+-- preserved on pruned runs; typed receipts and raw bytes are
+-- unchanged.
+runSourceToJarPrunedAnnounced :: Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
+runSourceToJarPrunedAnnounced ann tools adapterSecs req = do
+  outcome <- entryWith (Just (tools, adapterSecs)) ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, Just pruned) -> return (Right (success, pruned))
