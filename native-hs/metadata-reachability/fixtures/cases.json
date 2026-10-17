@@ -1,0 +1,789 @@
+{
+  "cases": [
+    {
+      "file": "entry-only.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "56c626ca706ad391d7a59660586c95d45c7ff903de31d5db7781fa5d829402fb",
+      "status": "ok"
+    },
+    {
+      "file": "entry-wrapper-runMainIO-chain.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"runMainIO\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "6646bee3dd3117711db8ca1dbc3b4707e24b0793db7d309592723f7273e263f0",
+      "status": "ok"
+    },
+    {
+      "file": "unreferenced-runMainIO-not-extra-root.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "c31b69c64f3a96026a5ac362179e5eaccf89da4f8200fe8f57244b46ff4f71c5",
+      "status": "ok"
+    },
+    {
+      "file": "optional-flush-root.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}"
+      ],
+      "sha256": "c3d7f1d16bf5c7247b27d5105256f9414afe8b0e6b785aa746df121b8b2156f1",
+      "status": "ok"
+    },
+    {
+      "file": "optional-flush-alternate-unit-namespace.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"x\",\"unit\":\"alternate-unit\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"x\",\"unit\":\"alternate-unit\"}"
+      ],
+      "sha256": "5ffcc38a0cbeeeb46eb50ada2b8f2e9a189eb81efddba7bf0b4d7e4eef06dfd0",
+      "status": "ok"
+    },
+    {
+      "file": "optional-flush-numbered-not-root.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "2467b8e48190d4197eb0f5a63211f3c549e19fe28a9008a2f64c5c7108432bf7",
+      "status": "ok"
+    },
+    {
+      "file": "optional-flush-wrong-owner-not-root.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "c2876e5d70dd565a6c9dba73e96b9bbd72edb94b3b7b5a29e32fec0a024f73ed",
+      "status": "ok"
+    },
+    {
+      "file": "optional-flush-wrong-id-module-not-root.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "8c19edbf5f46a5cd5976036a527c7968a39b9753db465398ef19f9738245a0f9",
+      "status": "ok"
+    },
+    {
+      "error_contains": "ambiguous GHC.Internal.TopHandler.flushStdHandles root",
+      "file": "optional-flush-ambiguous.json",
+      "sha256": "b88e722140c3ab0c0619711de828d6dbfeff399c46408177da83c1a0e66311d6",
+      "status": "refused"
+    },
+    {
+      "error_contains": "recorded entry root is not declared",
+      "file": "entry-wrong-declaring-module.json",
+      "sha256": "82785a2d8dd11940aa52223c00aea56b3f2e94fa1ed9bd53098e33cc69bf0d99",
+      "status": "refused"
+    },
+    {
+      "error_contains": "recorded entry root is absent",
+      "file": "entry-root-absent.json",
+      "sha256": "473650f7b1057a43fce0b75f711559e0d7aac4ac87c5a1193e3be347f1649120",
+      "status": "refused"
+    },
+    {
+      "error_contains": "only the recorded unnumbered :Main.main root is supported",
+      "file": "entry-numbered-root-refused.json",
+      "sha256": "7d95463e84e8197f82cd550c3939b2b855847649057e74f4589934c9d96a389e",
+      "status": "refused"
+    },
+    {
+      "error_contains": "only the recorded unnumbered :Main.main root is supported",
+      "file": "entry-wrong-namespace-refused.json",
+      "sha256": "ac00781290c1af80ab532141ec069aed51a5db95ee422ef4586c0ef1def44bad",
+      "status": "refused"
+    },
+    {
+      "error_contains": "unsupported executable-entry record",
+      "file": "entry-unknown-field-refused.json",
+      "sha256": "93f8e97d721446f4ae91f5c8a53635c80d4abb06d144161ab3282a79929206c1",
+      "status": "refused"
+    },
+    {
+      "error_contains": "expected schema 1 IO executable entry",
+      "file": "entry-non-io-refused.json",
+      "sha256": "e66a11f45d5196daabe643a03d422cdd553b08580db571f4fcc6f4964a6cb89f",
+      "status": "refused"
+    },
+    {
+      "file": "entry-python-schema-true-graph-boundary.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "184098a7f66276114f697795fb8dc60a8dbfea76c3132f4f2e01bf2b9d493b71",
+      "status": "ok"
+    },
+    {
+      "error_contains": "no link manifests",
+      "file": "no-manifests.json",
+      "sha256": "87eee6b2bfcaef0c3ffc5e2e06e81e7e23cb4b6da5abacafdfb671cbe65463a5",
+      "status": "refused"
+    },
+    {
+      "error_contains": "duplicate manifest for module Main",
+      "file": "duplicate-module-global.json",
+      "sha256": "fc66e5359f81df1f7a7cb4e61b6251a5ce2379c343e72673119faf40f00fa547",
+      "status": "refused"
+    },
+    {
+      "error_contains": "duplicate binding identity",
+      "file": "duplicate-unreachable-binding-global.json",
+      "sha256": "4e7719b4e00e2de9512b1b35d2d84e623ca9d0cc56cac7530f55400f055a020b",
+      "status": "refused"
+    },
+    {
+      "error_contains": "identity must be a non-empty object",
+      "file": "malformed-unreachable-binding-id-global.json",
+      "sha256": "ad26b837df05fb1382bb0308c9eadf2ac00b84b262c49a66542fa8062ee98522",
+      "status": "refused"
+    },
+    {
+      "error_contains": "must be an object",
+      "file": "nonobject-unreachable-binding-global.json",
+      "sha256": "4a825267ec5ec11976d8dfedd136d18fe660a107d2b4c004885e492ea0849a0a",
+      "status": "refused"
+    },
+    {
+      "error_contains": "must be an object",
+      "file": "nonobject-unreachable-constructor-global.json",
+      "sha256": "2e19b1280f9bda6392c24793fd0b0acf900f33af2477ecadde16c9692f4338f7",
+      "status": "refused"
+    },
+    {
+      "error_contains": "identity must be a non-empty object",
+      "file": "malformed-unreachable-constructor-id-global.json",
+      "sha256": "142f697648989d7c4b989de2dfed6d8a11d9b73e80ea7334c6923410c6b99e48",
+      "status": "refused"
+    },
+    {
+      "error_contains": "constructors must be an array",
+      "file": "constructor-table-required-globally.json",
+      "sha256": "21142ef80fe417f4dcdab3f4d2343943ab8018b0bb85256d202262b9c8cf33cb",
+      "status": "refused"
+    },
+    {
+      "error_contains": "bindings must be an array",
+      "file": "bindings-array-required-globally.json",
+      "sha256": "94a7da2953311e8a3f01a668bf699e707a29a71344cadc731131a6ac9d548b2f",
+      "status": "refused"
+    },
+    {
+      "error_contains": "missing module name",
+      "file": "module-name-required.json",
+      "sha256": "d6d0e74ec3dd197c088e94f9aac992359758ab9aafe51a5d45b7de16bcdbe61e",
+      "status": "refused"
+    },
+    {
+      "error_contains": "expected ghc-jvm-link version 2",
+      "file": "link-version-required.json",
+      "sha256": "1703c96ace1aa90521c0a05cb366453379326bf6a0c4ccd08c13f8aab25a7d98",
+      "status": "refused"
+    },
+    {
+      "error_contains": "expected ghc-jvm-link version 2",
+      "file": "link-format-required.json",
+      "sha256": "3040e80197ddac772a25c333c614aac8cf22620fb3a061e6df70107f7f66e4f4",
+      "status": "refused"
+    },
+    {
+      "error_contains": "missing RTS ABI",
+      "file": "abi-required-globally.json",
+      "sha256": "555fd6c662fdbb822f0b2fcaa0a5d2e77b35356679cdbf864a70e8033f4e3fe3",
+      "status": "refused"
+    },
+    {
+      "file": "full-identity-ordinal-unit-parent.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"same\",\"ns\":\"v\",\"ord\":0,\"parent\":\"ParentA\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "03c025f2116fd48ce7f9614ec549a0106f787f06992edbf45f6985128fd580ac",
+      "status": "ok"
+    },
+    {
+      "file": "constructor-present.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "924994ad1791f6ace6e4ecaa2a0b962a7908f407c50e88414aa56ca186938477",
+      "status": "ok"
+    },
+    {
+      "error_contains": "names a missing constructor",
+      "file": "constructor-missing.json",
+      "sha256": "6e30c33f8c32409404d7149e7c2c0fc3597876bb256d93a207fc4918b82a8f61",
+      "status": "refused"
+    },
+    {
+      "error_contains": "names a missing constructor",
+      "file": "constructor-full-identity.json",
+      "sha256": "936f10e2207175331a9b5e050bcf003dcfd2a80dfbc586105423e8353ea97901",
+      "status": "refused"
+    },
+    {
+      "error_contains": "unsupported reference identity",
+      "file": "unsupported-reference-entity.json",
+      "sha256": "da0118db8788bde4c2499d4a0ee7bcb6e30810034bd349bb1a380c955c3dc591",
+      "status": "refused"
+    },
+    {
+      "error_contains": "non-object reference",
+      "file": "nonobject-reference.json",
+      "sha256": "fd02684340725bd43af71c30bbfb96662c8bbacba425df1b907f1889f524fd22",
+      "status": "refused"
+    },
+    {
+      "error_contains": "has no refs array",
+      "file": "reachable-refs-required.json",
+      "sha256": "0403a7373267736c6ef1abd5204a81b9ff0a05a486715a10fde89e91c2aecbdc",
+      "status": "refused"
+    },
+    {
+      "file": "unreachable-refs-opaque.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "4d91ae2eb329e9286439fac2add26b9652d1d2a01e5ea4b58dade04054aa25cd",
+      "status": "ok"
+    },
+    {
+      "error_contains": "reachable binding is missing",
+      "file": "missing-transitive-binding.json",
+      "sha256": "e64ba4347e40681817ed28fc9b6fc949b6122ee19ccf1b9d372601991cf21c62",
+      "status": "refused"
+    },
+    {
+      "file": "static-cycle.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static2\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "2c8c72a4f0953e861d7da2c0679e98fa2a111c31722132696db24c329e31cb3b",
+      "status": "ok"
+    },
+    {
+      "file": "static-last-definition-wins.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "c7d641a03efc1def59e13ab39e6c0812b92ae3c26bdc25b0867808db6b6c1baa",
+      "status": "ok"
+    },
+    {
+      "error_contains": "has no args array",
+      "file": "static-last-invalid-args-refused.json",
+      "sha256": "69616414bc408e747814566ffb4da5ccac2612b49c1a238fc684c031186cd49d",
+      "status": "refused"
+    },
+    {
+      "error_contains": "has no static definition",
+      "file": "static-defining-module-only.json",
+      "sha256": "aa27f551cde7861eb59cde22fb1bf220dfb6614b89fb7b9371e630610c74707f",
+      "status": "refused"
+    },
+    {
+      "file": "static-other-module-cannot-shadow.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "0469adec5f04dd4ad32ecd9918b4fd7f46535190f808e2ad0221296d3fe63535",
+      "status": "ok"
+    },
+    {
+      "error_contains": "has no static definition",
+      "file": "static-definition-required.json",
+      "sha256": "18ec28b72f18cca8c2077c4d49c49035ea833bf930b18c4392220d787ff6f95e",
+      "status": "refused"
+    },
+    {
+      "error_contains": "has no args array",
+      "file": "static-args-required.json",
+      "sha256": "8aa9e640cc9a16add78c82c87bc03e188ff7c8714e84625903404d827e7973e0",
+      "status": "refused"
+    },
+    {
+      "file": "unreachable-static-definitions-opaque.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "056deeb343b5d5a874b83406dc7ed7897f07a7bc380b9634d48baaa624ac127b",
+      "status": "ok"
+    },
+    {
+      "file": "unkeyable-static-rows-ignored.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "623105a44a4f8712f145795d2e29efdcae0a26092c6bffce1b51358add24ece6",
+      "status": "ok"
+    },
+    {
+      "file": "unkeyable-last-row-does-not-shadow.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "56bed08394f64342cbbf668bb14f5998dbacc5ebcb26264ecb7aa992dcce1c90",
+      "status": "ok"
+    },
+    {
+      "file": "nonstatic-definition-not-traversed.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "ab9113d8437df5ba10c171684a98feda901849b0e1e85448596f27d0f37092a4",
+      "status": "ok"
+    },
+    {
+      "file": "static-constructor-kind-not-binding-edge.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "508b2d24d13096ebfcb25731238fba5520b83eef9803aa1138fc92f4b05a25aa",
+      "status": "ok"
+    },
+    {
+      "file": "static-nonbinding-opaque-arguments.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "722b814365806c6e990ab01b05d7ad03d5ec384212ccae4f86b233753b75526c",
+      "status": "ok"
+    },
+    {
+      "file": "static-default-kind-binding-edge.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "b0775137b20b36a7e6083506465e47d59e997dce8de41135ad73698fe26bd1d8",
+      "status": "ok"
+    },
+    {
+      "file": "static-addr-without-refs.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"address\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "9e7bea607c8e6201acad26d7b9beb55636ffbb71d3b0c453490bf2235842d371",
+      "status": "ok"
+    },
+    {
+      "file": "addr-list-refs-traversed.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"address\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "efcbcbdc054dc95a724609bdc92e6a2e074539ae196b64bdad34cd6b7e601c22",
+      "status": "ok"
+    },
+    {
+      "file": "addr-nonarray-refs-opaque.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"address\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "5a06505cf441a22726310ffee2c22b67f951317a68a984f79727b026f5ee21df",
+      "status": "ok"
+    },
+    {
+      "error_contains": "unsupported reference identity",
+      "file": "addr-list-refs-validated.json",
+      "sha256": "d02734685ba39ca44a697fe91b0893fb0360da29f14dc2ebf82a6ee8bdba8a1a",
+      "status": "refused"
+    },
+    {
+      "file": "unicode-full-key-order.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"quote\\\"\\\\\\u000a\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"𐀀\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "4779b818f15ac73897f865520134f26aa6970c19cd0b843c5db1ecaf0620da84",
+      "status": "ok"
+    },
+    {
+      "file": "finite-chain-256.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node000\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node001\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node002\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node003\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node004\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node005\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node006\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node007\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node008\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node009\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node010\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node011\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node012\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node013\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node014\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node015\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node016\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node017\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node018\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node019\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node020\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node021\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node022\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node023\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node024\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node025\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node026\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node027\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node028\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node029\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node030\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node031\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node032\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node033\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node034\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node035\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node036\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node037\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node038\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node039\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node040\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node041\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node042\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node043\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node044\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node045\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node046\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node047\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node048\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node049\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node050\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node051\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node052\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node053\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node054\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node055\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node056\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node057\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node058\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node059\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node060\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node061\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node062\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node063\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node064\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node065\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node066\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node067\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node068\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node069\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node070\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node071\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node072\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node073\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node074\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node075\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node076\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node077\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node078\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node079\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node080\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node081\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node082\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node083\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node084\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node085\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node086\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node087\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node088\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node089\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node090\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node091\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node092\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node093\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node094\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node095\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node096\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node097\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node098\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node099\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node100\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node101\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node102\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node103\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node104\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node105\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node106\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node107\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node108\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node109\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node110\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node111\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node112\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node113\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node114\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node115\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node116\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node117\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node118\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node119\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node120\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node121\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node122\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node123\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node124\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node125\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node126\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node127\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node128\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node129\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node130\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node131\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node132\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node133\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node134\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node135\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node136\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node137\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node138\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node139\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node140\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node141\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node142\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node143\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node144\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node145\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node146\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node147\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node148\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node149\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node150\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node151\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node152\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node153\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node154\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node155\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node156\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node157\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node158\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node159\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node160\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node161\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node162\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node163\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node164\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node165\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node166\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node167\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node168\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node169\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node170\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node171\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node172\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node173\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node174\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node175\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node176\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node177\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node178\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node179\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node180\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node181\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node182\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node183\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node184\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node185\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node186\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node187\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node188\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node189\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node190\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node191\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node192\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node193\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node194\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node195\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node196\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node197\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node198\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node199\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node200\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node201\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node202\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node203\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node204\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node205\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node206\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node207\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node208\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node209\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node210\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node211\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node212\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node213\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node214\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node215\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node216\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node217\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node218\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node219\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node220\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node221\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node222\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node223\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node224\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node225\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node226\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node227\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node228\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node229\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node230\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node231\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node232\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node233\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node234\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node235\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node236\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node237\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node238\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node239\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node240\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node241\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node242\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node243\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node244\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node245\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node246\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node247\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node248\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node249\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node250\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node251\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node252\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node253\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node254\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"node255\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "dac7fcabd33a0de7ce1eb27d45bf7a3cd0541a05d6be190f193ca30e2d4be1e1",
+      "status": "ok"
+    },
+    {
+      "file": "self-and-diamond-cycle.json",
+      "reachable": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static2\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "roots": [
+        "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
+      ],
+      "sha256": "939d1cd0783139a70fd273bb1e56a98715a696117b692b804da96d59ec646fc5",
+      "status": "ok"
+    }
+  ],
+  "format": "metadata-reachability-fixtures-1",
+  "oracle": {
+    "path": "scripts/prune_executable_metadata.py",
+    "sha256": "c60c625c5e4fabc5bde9639ae7d02986eaee770b114df68c429c6edba6965cec"
+  }
+}

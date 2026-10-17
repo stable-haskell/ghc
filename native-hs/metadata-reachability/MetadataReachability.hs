@@ -1,0 +1,199 @@
+{-# LANGUAGE BangPatterns #-}
+-- SPDX-License-Identifier: Apache-2.0
+-- | Actual-metadata graph seam, ported from the protected Python pruner's
+-- _roots/_reachable and their metadata indexing prerequisites.
+--
+-- Caller prerequisites: finite canonical values from LinkMetadata.parseCanonical,
+-- original whole-program production Linker validation, and binding these values
+-- to that SAME immutable program snapshot. This is not that validation prepass.
+-- In particular, do not replace raw values with stricter decodeManifest results:
+-- opaque unreachable static rows must not be reinterpreted or rejected here.
+--
+-- This module has no IO, ZIP, hash, CRC, filter, class/payload or publication
+-- operation. It returns full canonical identity keys only. The separate existing
+-- string-ref PruneCore model and its bounds are not a substitute for this seam.
+module MetadataReachability
+  ( Reachability (..)
+  , analyzeReachability
+  ) where
+
+import Control.Monad (foldM)
+import Data.List (foldl', sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import LinkMetadata (JVal (..), renderCanonical)
+
+-- | Sorted, duplicate-free full canonical identities, never short names.
+data Reachability = Reachability
+  { rootKeys :: [String]
+  , reachableKeys :: [String]
+  } deriving (Eq, Show)
+
+type Fields = [(String, JVal)]
+type Bindings = Map.Map String (String, Fields)
+type Definitions = Map.Map String (Map.Map String Fields)
+
+-- | Entry record plus link values in archive order. Duplicate module/binding
+-- identities refuse globally, including unreachable bindings. Constructor tables
+-- are retained by the eventual caller; their full keys are checked, not reached.
+-- Error text is diagnostic; which error wins for multiply-invalid input is not
+-- an API guarantee. No pruning/write may occur after a Left result.
+analyzeReachability :: JVal -> [JVal] -> Either String Reachability
+analyzeReachability entry links = do
+  (declaring, entryKey) <- entryRoot entry
+  (manifests, bindings, constructors) <- indexLinks links
+  roots <- rootsFor declaring entryKey bindings
+  reached <- reach roots bindings constructors (staticDefinitions manifests)
+  pure (Reachability (Set.toAscList roots) (Set.toAscList reached))
+
+object :: String -> JVal -> Either String Fields
+object _ (JObj fields) = Right fields
+object what _ = Left (what ++ " must be an object")
+
+nonemptyString :: String -> Maybe JVal -> Either String String
+nonemptyString _ (Just (JStr text)) | not (null text) = Right text
+nonemptyString what _ = Left what
+
+array :: String -> Maybe JVal -> Either String [JVal]
+array _ (Just (JArr values)) = Right values
+array what _ = Left what
+
+identityKey :: String -> Maybe JVal -> Either String String
+identityKey _ (Just value@(JObj (_ : _))) = Right (renderCanonical value)
+identityKey what _ = Left (what ++ ": identity must be a non-empty object")
+
+entryRoot :: JVal -> Either String (String, String)
+entryRoot entry = do
+  fields <- object "entry.json" entry
+  if sort (map fst fields) /= ["declaring_module", "entry", "io", "schema"]
+    then Left "entry.json: unsupported executable-entry record"
+    else pure ()
+  -- Python's numeric equality treats True as 1. Preserve that graph-helper
+  -- behavior; the mandatory original Linker prepass owns actual entry schema.
+  if lookup "schema" fields `notElem` [Just (JNum 1), Just (JBool True)]
+      || lookup "io" fields /= Just (JBool True)
+    then Left "entry.json: expected schema 1 IO executable entry"
+    else pure ()
+  declaring <- nonemptyString "entry.json: missing declaring module or root identity"
+                             (lookup "declaring_module" fields)
+  let wanted = JObj [("entity", JStr "binding"), ("module", JStr ":Main")
+                   , ("name", JStr "main"), ("ns", JStr "v"), ("unit", JStr "main")]
+  key <- identityKey "entry root" (lookup "entry" fields)
+  if key /= renderCanonical wanted
+    then Left "entry.json: only the recorded unnumbered :Main.main root is supported"
+    else pure (declaring, key)
+
+indexLinks :: [JVal] -> Either String
+  (Map.Map String Fields, Bindings, Set.Set String)
+indexLinks [] = Left "program contains no link manifests"
+indexLinks links = foldM add (Map.empty, Map.empty, Set.empty) links
+  where
+    add (!manifests, !bindings, !constructors) value = do
+      fields <- object "link manifest" value
+      name <- nonemptyString "link manifest: missing module name" (lookup "module" fields)
+      if Map.member name manifests
+        then Left ("duplicate manifest for module " ++ name)
+        else pure ()
+      if lookup "format" fields /= Just (JStr "ghc-jvm-link")
+          || lookup "version" fields /= Just (JNum 2)
+        then Left (name ++ ": expected ghc-jvm-link version 2")
+        else pure ()
+      _ <- nonemptyString (name ++ ": missing RTS ABI") (lookup "rts_abi" fields)
+      rows <- array (name ++ ": bindings must be an array") (lookup "bindings" fields)
+      cons <- array (name ++ ": constructors must be an array") (lookup "constructors" fields)
+      constructors' <- foldM (addConstructor name) constructors (zip [0 :: Int ..] cons)
+      bindings' <- foldM (addBinding name) bindings (zip [0 :: Int ..] rows)
+      pure (Map.insert name fields manifests, bindings', constructors')
+
+    addConstructor name keys (index, value) = do
+      fields <- object (name ++ ": constructor " ++ show index) value
+      key <- identityKey (name ++ ": constructor " ++ show index) (lookup "id" fields)
+      pure (Set.insert key keys)
+
+    addBinding name bindings (index, value) = do
+      fields <- object (name ++ ": binding " ++ show index) value
+      key <- identityKey (name ++ ": binding " ++ show index) (lookup "id" fields)
+      if Map.member key bindings
+        then Left (name ++ ": duplicate binding identity " ++ key)
+        else pure (Map.insert key (name, fields) bindings)
+
+rootsFor :: String -> String -> Bindings -> Either String (Set.Set String)
+rootsFor declaring entryKey bindings = do
+  case Map.lookup entryKey bindings of
+    Nothing -> Left "recorded entry root is absent from the link manifests"
+    Just (owner, _)
+      | owner /= declaring ->
+          Left "recorded entry root is not declared by entry.json's declaring module"
+      | otherwise -> Right ()
+  let flushes = [key | (key, (owner, fields)) <- Map.toList bindings
+                    , owner == "GHC.Internal.TopHandler"
+                    , Just (JObj ident) <- [lookup "id" fields]
+                    , lookup "module" ident == Just (JStr owner)
+                    , lookup "name" ident == Just (JStr "flushStdHandles")
+                    , lookup "ord" ident == Nothing]
+  case flushes of
+    [] -> Right (Set.singleton entryKey)
+    [key] -> Right (Set.fromList [entryKey, key])
+    _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+
+-- Defining-module, last valid matching definition wins. Invalid/unkeyable
+-- rows and non-array static_defs remain opaque, as in the Python oracle.
+staticDefinitions :: Map.Map String Fields -> Definitions
+staticDefinitions = Map.map definitions
+  where
+    definitions fields = case lookup "static_defs" fields of
+      Just (JArr rows) -> foldl' add Map.empty rows
+      _ -> Map.empty
+    add defs (JObj fields) = case identityKey "static definition" (lookup "id" fields) of
+      Right key -> Map.insert key fields defs
+      Left _ -> defs
+    add defs _ = defs
+
+reach :: Set.Set String -> Bindings -> Set.Set String -> Definitions
+      -> Either String (Set.Set String)
+reach roots bindings constructors definitions = go Set.empty (Set.toList roots)
+  where
+    go !reached [] = Right reached
+    go !reached (key : pending)
+      | Set.member key reached = go reached pending
+      | otherwise = case Map.lookup key bindings of
+          Nothing -> Left ("reachable binding is missing: " ++ key)
+          Just (owner, fields) -> do
+            refs <- case lookup "refs" fields of
+              Just (JArr values) -> Right values
+              _ | lookup "kind" fields == Just (JStr "addr") -> Right []
+                | otherwise -> Left ("reachable binding " ++ key ++ " has no refs array")
+            work <- foldM (reference key) pending refs
+            work' <- if lookup "kind" fields == Just (JStr "static")
+              then staticEdges key owner work
+              else Right work
+            go (Set.insert key reached) work'
+
+    reference key work (JObj fields) = case lookup "entity" fields of
+      Just (JStr "binding") -> do
+        dep <- identityKey ("reference from " ++ key) (Just (JObj fields))
+        pure (dep : work)
+      Just (JStr "constructor") -> do
+        con <- identityKey ("constructor reference from " ++ key) (Just (JObj fields))
+        if Set.member con constructors
+          then Right work
+          else Left ("reachable binding " ++ key ++ " names a missing constructor")
+      _ -> Left ("reachable binding " ++ key ++ " has an unsupported reference identity")
+    reference key _ _ = Left ("binding " ++ key ++ " has a non-object reference")
+
+    staticEdges key owner work = do
+      fields <- case Map.lookup owner definitions >>= Map.lookup key of
+        Nothing -> Left ("reachable static binding " ++ key ++ " has no static definition")
+        Just value -> Right value
+      args <- array ("static definition " ++ key ++ " has no args array")
+                    (lookup "args" fields)
+      foldM (staticArg key) work args
+
+    staticArg key work (JObj fields) = case lookup "static" fields of
+      Just value@(JObj ident)
+        | lookup "entity" ident == Just (JStr "binding")
+          && lookup "kind" fields /= Just (JStr "constructor") -> do
+            dep <- identityKey ("static dependency from " ++ key) (Just value)
+            pure (dep : work)
+      _ -> Right work
+    staticArg _ work _ = Right work
