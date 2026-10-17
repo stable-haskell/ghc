@@ -60,7 +60,7 @@ parseObject s =
     ('}' : rest) -> Right ([], rest)
     s' -> do
       (key, r1) <- parseString s'
-      r2 <- expect ':' r1
+      r2 <- expect ':' (skipWs r1)
       (val, r3) <- parseValue (skipWs r2)
       (more, r4) <- restOfObject (skipWs r3)
       Right ((key, val) : more, r4)
@@ -71,7 +71,7 @@ restOfObject ('}' : rest) = Right ([], rest)
 restOfObject (',' : rest) = do
   let s' = skipWs rest
   (key, r1) <- parseString s'
-  r2 <- expect ':' r1
+  r2 <- expect ':' (skipWs r1)
   (val, r3) <- parseValue (skipWs r2)
   (more, r4) <- restOfObject (skipWs r3)
   Right ((key, val) : more, r4)
