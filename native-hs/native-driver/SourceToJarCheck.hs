@@ -77,7 +77,7 @@ import System.Directory
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr, userError)
+import System.IO (hPutStrLn, stderr)
 
 -- | Fixed test schema document (usage legs never parse it).
 testSchema :: JVal
@@ -364,11 +364,12 @@ pruneLegs = do
     isPruneRefusal (Left (JarUsage why)) = "prune not yet migrated" `isInfixOf` why
     isPruneRefusal _ = False
 
--- | Async-classification legs (pure, no tools): RTS async and custom
--- 'SomeAsyncException' values (e.g. a provider's
--- 'asyncExceptionToException') classify async and rethrow after
--- cleanup; sync failures stay refusal values. ThreadKilled keeps its
--- existing async behavior.
+-- | Async-classification legs (pure, no tools, classification-only):
+-- RTS async and custom 'SomeAsyncException' values (e.g. a provider's
+-- 'asyncExceptionToException') classify async; sync failures stay
+-- refusal values. ThreadKilled keeps its existing async behavior.
+-- Rethrow-after-cleanup lives in 'entryWith' and is owed to a real
+-- run, not exercised here.
 asyncLegs :: IO Int
 asyncLegs = do
   first <-
