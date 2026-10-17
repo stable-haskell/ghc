@@ -109,9 +109,11 @@ public final class PlanBridge {
     }
     if (!Plan.GATE.equals(plan.admission().gate())
         && !Plan.GATE_V11.equals(plan.admission().gate())
-        && !Plan.GATE_V12.equals(plan.admission().gate())) {
+        && !Plan.GATE_V12.equals(plan.admission().gate())
+        && !Plan.GATE_V13.equals(plan.admission().gate())) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: gate must be `"
-          + Plan.GATE + "`, `" + Plan.GATE_V11 + "`, or `" + Plan.GATE_V12 + "`");
+          + Plan.GATE + "`, `" + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, or `"
+          + Plan.GATE_V13 + "`");
     }
     String docSha = plan.docSha256();
     String sourceSha = plan.sourceSha256();

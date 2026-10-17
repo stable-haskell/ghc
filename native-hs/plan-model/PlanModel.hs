@@ -28,6 +28,7 @@ module PlanModel
   , planGate
   , planGateV11
   , planGateV12
+  , planGateV13
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -100,6 +101,7 @@ data Op
   | OLShl
   | OLShr
   | OLUShr
+  | OL2I
   | OIfeq String
   | OIflt String
   | OGoto String
@@ -161,6 +163,17 @@ planGateV11 = "native-plan-v1.1"
 -- readers refuse v1.2 plans, new readers accept all three dialects.
 planGateV12 :: String
 planGateV12 = "native-plan-v1.2"
+
+-- | Explicit wire-dialect tag for the additive v1.3 table (frozen
+-- dynamic-count shift seam): the v1.2 grammar plus @l2i@, admitted
+-- ONLY inside the adjacent @lload@ (initialized LONG), @l2i@, shift
+-- triple, alongside the unchanged literal @ldc_int@ 0..63 count form.
+-- Arbitrary @iload@-fed counts, stores/reloads, and general
+-- conversions refuse. The v1, v1.1, and v1.2 constants and every
+-- older equation stay byte-identical; older readers refuse v1.3
+-- plans, new readers accept all four dialects.
+planGateV13 :: String
+planGateV13 = "native-plan-v1.3"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -319,6 +332,7 @@ encodeOp OLXor = PObj [("op", PStr "lxor")]
 encodeOp OLShl = PObj [("op", PStr "lshl")]
 encodeOp OLShr = PObj [("op", PStr "lshr")]
 encodeOp OLUShr = PObj [("op", PStr "lushr")]
+encodeOp OL2I = PObj [("op", PStr "l2i")]
 encodeOp (OIfeq t) = PObj [("op", PStr "ifeq"), ("target", PStr t)]
 encodeOp (OIflt t) = PObj [("op", PStr "iflt"), ("target", PStr t)]
 encodeOp (OGoto t) = PObj [("op", PStr "goto"), ("target", PStr t)]
@@ -509,6 +523,7 @@ decodeOpBody "lxor" kvs = noOperands kvs >> Right OLXor
 decodeOpBody "lshl" kvs = noOperands kvs >> Right OLShl
 decodeOpBody "lshr" kvs = noOperands kvs >> Right OLShr
 decodeOpBody "lushr" kvs = noOperands kvs >> Right OLUShr
+decodeOpBody "l2i" kvs = noOperands kvs >> Right OL2I
 decodeOpBody "ifeq" kvs = OIfeq <$> targetField kvs
 decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
 decodeOpBody "goto" kvs = OGoto <$> targetField kvs
@@ -539,22 +554,26 @@ noOperands kvs = do
   Right ()
 
 -- | Per-gate raw opcode vocabulary (accepted ADR26 amendment plus
--- the frozen v1.2 shift seam): the three bitwise ops decode ONLY
--- under the exact v1.1 or v1.2 gate, and the three shift ops ONLY
--- under the exact v1.2 gate. v1 or an unknown gate carrying either
--- family refuses in the historical unknown-op class; unknown gates
--- with old ops still decode structurally (their refusal stays at
--- validation, preserving existing fixtures). Typed validators
--- independently reject older gates carrying newer ops for
+-- the frozen v1.2 shift seam and the frozen v1.3 dynamic-count seam):
+-- the three bitwise ops decode ONLY under the exact v1.1, v1.2, or
+-- v1.3 gate, the three shift ops ONLY under the exact v1.2 or v1.3
+-- gate, and @l2i@ ONLY under the exact v1.3 gate. Older or unknown
+-- gates carrying a newer op refuse in the historical unknown-op
+-- class; unknown gates with old ops still decode structurally (their
+-- refusal stays at validation, preserving existing fixtures). Typed
+-- validators independently reject older gates carrying newer ops for
 -- manually-built plans that bypass decode.
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op =
   case bitOpName op of
-    Just name | gate /= planGateV11 && gate /= planGateV12 -> Left ("unknown op: " ++ name)
+    Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 -> Left ("unknown op: " ++ name)
     _ ->
       case shiftOpName op of
-        Just name | gate /= planGateV12 -> Left ("unknown op: " ++ name)
-        _ -> Right ()
+        Just name | gate /= planGateV12 && gate /= planGateV13 -> Left ("unknown op: " ++ name)
+        _ ->
+          case convOpName op of
+            Just name | gate /= planGateV13 -> Left ("unknown op: " ++ name)
+            _ -> Right ()
 
 bitOpName :: Op -> Maybe String
 bitOpName OLAnd = Just "land"
@@ -567,6 +586,10 @@ shiftOpName OLShl = Just "lshl"
 shiftOpName OLShr = Just "lshr"
 shiftOpName OLUShr = Just "lushr"
 shiftOpName _ = Nothing
+
+convOpName :: Op -> Maybe String
+convOpName OL2I = Just "l2i"
+convOpName _ = Nothing
 
 decodeAdmission :: JVal -> Either String Admission
 decodeAdmission val = do
@@ -673,8 +696,8 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12
-    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, or native-plan-v1.2"
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13
+    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
   if aWorker a /= pWorker p
@@ -685,30 +708,41 @@ checkTop p = do
     else Right ()
 
 -- | Per-gate opcode vocabulary (accepted ADR26 amendment plus the
--- frozen v1.2 shift seam): v1 admits exactly the frozen v1 opcodes;
--- v1.1 additionally admits land/lor/lxor; v1.2 additionally admits
--- lshl/lshr/lushr. Raw decode is structural and retains any gate, so
--- every validated-use path refuses here: an older gate carrying a
--- newer op, and any unknown gate carrying any code, are both hard
--- refusals.
+-- frozen v1.2 shift seam and the frozen v1.3 dynamic-count seam):
+-- v1 admits exactly the frozen v1 opcodes; v1.1 additionally admits
+-- land/lor/lxor; v1.2 additionally admits lshl/lshr/lushr; v1.3
+-- additionally admits l2i (only inside the adjacent template, which
+-- the shift/count guard enforces separately). Raw decode is
+-- structural and retains any gate, so every validated-use path
+-- refuses here: an older gate carrying a newer op, and any unknown
+-- gate carrying any code, are both hard refusals.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
   | gate == planGateV11 = mapM_ admitV11 ops
   | gate == planGate = mapM_ admitV1 ops
-  | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, or native-plan-v1.2"
+  | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
   where
     admitV1 op
       | op `elem` [OLAnd, OLOr, OLXor] =
-          Left "bitwise op requires gate native-plan-v1.1 or native-plan-v1.2"
+          Left "bitwise op requires gate native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
       | op `elem` [OLShl, OLShr, OLUShr] =
-          Left "shift op requires gate native-plan-v1.2"
+          Left "shift op requires gate native-plan-v1.2 or native-plan-v1.3"
+      | op == OL2I =
+          Left "l2i requires gate native-plan-v1.3"
       | otherwise = Right ()
     admitV11 op
       | op `elem` [OLShl, OLShr, OLUShr] =
-          Left "shift op requires gate native-plan-v1.2"
+          Left "shift op requires gate native-plan-v1.2 or native-plan-v1.3"
+      | op == OL2I =
+          Left "l2i requires gate native-plan-v1.3"
       | otherwise = Right ()
+    admitV12 OL2I =
+      Left "l2i requires gate native-plan-v1.3"
     admitV12 _ = Right ()
+    admitV13 OL2I = Right ()
+    admitV13 op = admitV12 op
 
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
 -- Returns the lookup table and the full occupied index list.
@@ -862,14 +896,21 @@ checkCmpNext (OLCmp : next : rest) =
 checkCmpNext (_ : rest) = checkCmpNext rest
 
 -- | Every shift op is immediately preceded by its bounded count
--- literal: @ldc_int@ 0..63 directly before lshl/lshr/lushr, with the
--- shifted LONG below it (LONG,INT->LONG, no @l2i@, no dynamic
--- count). The linear predecessor check is sound because branches are
+-- literal (@ldc_int@ 0..63 directly before lshl/lshr/lushr, with the
+-- shifted LONG below it), or — under the frozen v1.3 seam only — by
+-- the adjacent @lload@\/@l2i@ conversion pair. Gate membership itself
+-- is enforced by the per-gate vocabulary (older gates cannot carry
+-- @l2i@ at all), so this linear rule is gate-independent: any @l2i@
+-- anywhere must sit exactly inside an @lload@\/@l2i@\/shift triple.
+-- The linear predecessor check is sound because branches are
 -- label-only and every label requires an empty operand stack: no
 -- control path can arrive at a shift with stack values pushed
 -- elsewhere, so the count on top must come from the op directly
--- above. Out-of-range counts, missing counts, and label/branch
--- splits between the count and the shift all refuse here.
+-- above. Out-of-range counts, missing counts, template breaks, and
+-- label/branch splits between the count and the shift all refuse
+-- here. Slot initialization and LONG\/INT typing of the triple ride
+-- the typed dataflow, which independently refuses uninitialized
+-- loads and stack mismatches.
 checkShifts :: [Op] -> Either String ()
 checkShifts code = go (zip ([0 ..] :: [Int]) code)
   where
@@ -879,12 +920,22 @@ checkShifts code = go (zip ([0 ..] :: [Int]) code)
         OLShl -> requireCount idx
         OLShr -> requireCount idx
         OLUShr -> requireCount idx
+        OL2I -> requireTemplate idx
         _ -> Right ()
       go rest
     requireCount idx =
       case drop (idx - 1) code of
         (OLdcInt n : _) | n >= 0 && n <= 63 -> Right ()
+        (OL2I : _) ->
+          case drop (idx - 2) code of
+            (OLLoad _ : _) -> Right ()
+            _ -> Left "shift without an immediately-preceding ldc_int 0..63 count or lload/l2i conversion"
         _ -> Left "shift without an immediately-preceding ldc_int 0..63 count"
+    requireTemplate idx =
+      case (drop (idx - 1) code, drop (idx + 1) code) of
+        (OLLoad _ : _, shift : _)
+          | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
+        _ -> Left "l2i outside the adjacent lload/l2i/shift template"
 
 -- | Every @getfield@ sits in a canonical bank template and every
 -- @laload@\/@lastore@ belongs to one; the single @ireturn@ is
@@ -1007,6 +1058,10 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step OLShl s = shiftOp s
     step OLShr s = shiftOp s
     step OLUShr s = shiftOp s
+    step OL2I s =
+      case fStack s of
+        (StkLong : rest) -> Right (s {fStack = StkInt : rest})
+        _ -> Left "l2i stack mismatch"
     step OLCmp s =
       case fStack s of
         (StkLong : StkLong : rest) -> Right (s {fStack = StkInt : rest})

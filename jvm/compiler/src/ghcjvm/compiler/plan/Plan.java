@@ -42,6 +42,15 @@ public final class Plan {
    * readers refuse v1.2 plans.
    */
   public static final String GATE_V12 = "native-plan-v1.2";
+  /**
+   * Additive v1.3 wire-dialect tag (frozen dynamic-count shift seam):
+   * the v1.2 grammar plus {@code l2i}, admitted ONLY inside the
+   * adjacent {@code lload} (initialized {@code LONG}), {@code l2i},
+   * shift triple, alongside the unchanged literal {@code ldc_int}
+   * 0..63 count form. The v1, v1.1, and v1.2 constants are frozen;
+   * older validated readers refuse v1.3 plans.
+   */
+  public static final String GATE_V13 = "native-plan-v1.3";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
