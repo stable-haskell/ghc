@@ -7,12 +7,16 @@
 -- @executable_command@ (the canonical source-to-executable-JAR operation).
 --
 -- This module performs no I/O beyond inspecting the @argv@ list it is
--- given: 'parseArgs' is a total pure function, and 'discoverResources'
--- refuses every request that would need install-tree, JDK, or index
--- access with an explicit unimplemented refusal. Real discovery
--- (@GHC_JVM_HOME@\/@--home@\/install-prefix resolution, install-tree
--- tool validation, the Java 25 probe, boot-library index
--- re-verification) stays with the Python driver.
+-- given: 'parseArgs' is a total pure function. 'discoverResources' is
+-- the original pure refusal stub. Real read-only discovery lives in
+-- 'discoverResourcesAt'/'discoverResourcesIO': install-home resolution
+-- (@--home@, @GHC_JVM_HOME@, install prefix, in that precedence) plus
+-- metadata-only @access(2)@ probes for the jdk-home record, the
+-- boot-library index, and the frontend binary. Discovery never writes,
+-- spawns processes, or touches the network, and every gap is an
+-- explicit 'ResourceRefusal' (never an exception, never a guess).
+-- The Java 25 probe and per-file boot-library re-verification stay
+-- with the Python driver.
 module DriverSlice
   ( -- * Constants mirroring the driver
     progName
@@ -34,7 +38,24 @@ module DriverSlice
   , ResourceRefusal (..)
   , discoverResources
   , refusalExitCode
+    -- * Real read-only discovery (metadata probes only, base only)
+  , resolveInstallHome
+  , installToolsFor
+  , discoverResourcesAt
+  , discoverResourcesIO
   ) where
+
+import Control.Exception (SomeException, try)
+import System.Environment (lookupEnv)
+import System.Posix.Files (fileAccess)
+
+-- | Pinned toolchain identity for the imports above: GHC 9.14
+-- (binary sha256 4239868a...; @ghc --version@ reports
+-- @The Glorious Glasgow Haskell Compilation System, version 9.14@)
+-- with provisioned boot packages base-4.22.0.0 and unix-2.8.8.0
+-- (package db names @base-4.22.0.0.conf@, @unix-2.8.8.0.conf@).
+-- No cabal, no extra packages, no handwritten FFI: metadata probes go
+-- through the provisioned @fileAccess@ call.
 
 -- | Installed command name (@scripts/jvm_unknown_java25_ghc.py@: @PROG@).
 progName :: String
@@ -68,6 +89,14 @@ data OptLevel = OptO0 | OptO1
 -- | A validated compile request. Field defaults mirror the driver:
 -- output defaults to 'defaultOutputJar', level to 'defaultOptLevel',
 -- timeout to 'defaultTimeoutSecs'.
+--
+-- 'crHome' and 'crPruneMetadata' are EXPERIMENTAL-ONLY programmatic
+-- inputs: the public CLI surface (the wrapper's @--help@: source,
+-- @-o@, @-O0@\/@-O1@, @--timeout@, @--timings@, @--version@) accepts
+-- neither @--home@ nor @--prune-metadata@, so 'parseArgs' rejects both
+-- as 'UnknownOption'. They may be set only through an explicit
+-- experimental discovery selector calling 'discoverResourcesAt'
+-- directly; this changes no user-default behavior.
 data CompileRequest = CompileRequest
   { crSource        :: FilePath
   , crOutput        :: FilePath
@@ -154,16 +183,17 @@ parseCompile argv = walk argv emptyPartial >>= finish
     walk ("-O0" : rest) p = walk rest (p { pOptO0 = True })
     walk ("-O1" : rest) p = walk rest (p { pOptO1 = True })
     walk ("--timings" : rest) p = walk rest (p { pTimings = True })
-    walk ("--prune-metadata" : rest) p = walk rest (p { pPrune = True })
+    -- NOTE: @--home@/@--home=@ and @--prune-metadata@ are NOT public
+    -- CLI surface (absent from the wrapper's @--help@), so they fall
+    -- through to 'UnknownOption' below. 'crHome'/'crPruneMetadata' stay
+    -- settable only programmatically (experimental selectors).
     walk ["-o"] _ = Left (MissingOptionValue "-o")
     walk ["--output"] _ = Left (MissingOptionValue "--output")
     walk ["--timeout"] _ = Left (MissingOptionValue "--timeout")
-    walk ["--home"] _ = Left (MissingOptionValue "--home")
     walk ("-o" : val : rest) p = walk rest (p { pOutput = Just val })
     walk ("--output" : val : rest) p = walk rest (p { pOutput = Just val })
     walk ("--timeout" : val : rest) p =
       parseTimeout val >>= \t -> walk rest (p { pTimeout = Just t })
-    walk ("--home" : val : rest) p = walk rest (p { pHome = Just val })
     walk (arg : rest) p
       | Just val <- stripPrefix "-o" arg, not (null val) =
           walk rest (p { pOutput = Just val })
@@ -173,10 +203,6 @@ parseCompile argv = walk argv emptyPartial >>= finish
             else walk rest (p { pOutput = Just val })
       | Just val <- stripPrefix "--timeout=" arg =
           parseTimeout val >>= \t -> walk rest (p { pTimeout = Just t })
-      | Just val <- stripPrefix "--home=" arg =
-          if null val
-            then Left (MissingOptionValue "--home")
-            else walk rest (p { pHome = Just val })
       | isOption arg = Left (UnknownOption arg)
       | otherwise = walk rest (p { pSource = pSource p ++ [arg] })
     finish :: Partial -> Either ParseError CompileRequest
@@ -267,3 +293,162 @@ discoverResources (Compile req) =
     , "index re-verification; use scripts/ghc_jvm.py"
     , "executable_command instead."
     ]))
+
+-- | Pure install-home resolution: @--home@ wins, then @GHC_JVM_HOME@,
+-- then the explicit install prefix. Empty values count as absent and
+-- fall through. A 'Left' names the unresolvable home explicitly.
+resolveInstallHome
+  :: Maybe FilePath -- ^ @--home@ value ('crHome')
+  -> Maybe String   -- ^ @GHC_JVM_HOME@ value
+  -> FilePath       -- ^ explicit install prefix argument
+  -> Either ResourceRefusal FilePath
+resolveInstallHome mHome mEnv prefix =
+  case firstPresent [mHome, mEnv] of
+    Just home -> Right home
+    Nothing
+      | null prefix -> Left (ResourceDiscoveryUnimplemented
+          ("no install home: --home absent, GHC_JVM_HOME unset or empty,"
+           ++ " and no install prefix provided; refusing to guess."))
+      | otherwise -> Right prefix
+  where
+    firstPresent :: [Maybe String] -> Maybe FilePath
+    firstPresent [] = Nothing
+    firstPresent (Just h : rest)
+      | null h = firstPresent rest
+      | otherwise = Just h
+    firstPresent (Nothing : rest) = firstPresent rest
+
+-- | Pure install-tree layout mapping, mirroring
+-- @scripts\/ghc_jvm.py discover_executable_tools@ (the authority for
+-- the source PREFIX layout): the frontend binary, compiler\/RTS jars,
+-- validator home, boot-library index, JDK record, and frontend-tools
+-- record under the given install prefix. Jars live under
+-- @libexec\/ghc-jvm\/jvm\/@ (not @lib\/jvm\/@); the boot-library index
+-- lives under @share\/ghc-jvm\/@.
+installToolsFor :: FilePath -> ResolvedTools
+installToolsFor rawHome =
+  let home = stripTrailingSlashes rawHome
+      lib = home ++ "/libexec/ghc-jvm"
+      share = home ++ "/share/ghc-jvm"
+  in ResolvedTools
+    { toolFrontend = lib ++ "/frontend/bin/ghc-jvm-frontend"
+    , toolCompilerJar = lib ++ "/jvm/ghc-jvm-compiler.jar"
+    , toolRtsJar = lib ++ "/jvm/ghc-jvm-rts.jar"
+    , toolValidatorHome = lib
+    , toolBootlibIndex = share ++ "/bootlib.index.json"
+    , toolJdkRecord = lib ++ "/jdk-home.txt"
+    , toolFrontendTools = lib ++ "/frontend-tools-path.txt"
+    }
+  where
+    stripTrailingSlashes :: FilePath -> FilePath
+    stripTrailingSlashes p
+      | length p > 1 && last p == '/' = stripTrailingSlashes (init p)
+      | otherwise = p
+
+-- | Real read-only discovery with an explicit environment value (kept
+-- separate from 'discoverResourcesIO' so checks stay deterministic).
+-- 'ShowHelp' and 'ShowVersion' need no resources ('Right Nothing',
+-- no I/O). A 'Compile' request resolves the install home, then probes
+-- exactly three tool records: the jdk-home record (present+readable),
+-- the boot-library index (present+readable), and the frontend binary
+-- (present+executable). The first gap is an explicit named refusal.
+-- Performs no writes, spawns no processes, uses no network, and never
+-- throws: every probe failure is a 'Left'.
+discoverResourcesAt
+  :: FilePath -- ^ explicit install prefix argument (last resort)
+  -> Maybe String -- ^ @GHC_JVM_HOME@ value
+  -> DriverRequest
+  -> IO (Either ResourceRefusal (Maybe ResolvedTools))
+discoverResourcesAt _ _ ShowHelp = return (Right Nothing)
+discoverResourcesAt _ _ ShowVersion = return (Right Nothing)
+discoverResourcesAt prefix mEnv (Compile req) =
+  case resolveInstallHome (crHome req) mEnv prefix of
+    Left refusal -> return (Left refusal)
+    Right home -> do
+      let tools = installToolsFor home
+      gap <- firstGap
+        [ checkReadable home (toolJdkRecord tools) "jdk-home record"
+        , checkReadable home (toolBootlibIndex tools) "bootlib index"
+        , checkExecutable home (toolFrontend tools) "frontend binary"
+        ]
+      case gap of
+        Just refusal -> return (Left refusal)
+        Nothing -> return (Right (Just tools))
+  where
+    firstGap :: [IO (Maybe ResourceRefusal)] -> IO (Maybe ResourceRefusal)
+    firstGap [] = return Nothing
+    firstGap (probe : rest) = do
+      hit <- probe
+      case hit of
+        Just refusal -> return (Just refusal)
+        Nothing -> firstGap rest
+
+-- | Real read-only discovery reading @GHC_JVM_HOME@ from the process
+-- environment. Same contract as 'discoverResourcesAt': no writes, no
+-- spawned processes, no network, never throws.
+discoverResourcesIO
+  :: FilePath -- ^ explicit install prefix argument (last resort)
+  -> DriverRequest
+  -> IO (Either ResourceRefusal (Maybe ResolvedTools))
+discoverResourcesIO prefix req = do
+  eEnv <- try (lookupEnv "GHC_JVM_HOME")
+    :: IO (Either SomeException (Maybe String))
+  discoverResourcesAt prefix (either (const Nothing) id eEnv) req
+
+-- | Metadata-only probe through the provisioned @unix@ boot package:
+-- 'True' when the access check succeeds, 'False' on absence\/denial,
+-- 'Left' when even the probe throws (for example a NUL byte in the
+-- path). Never throws. No handwritten FFI.
+probeAccess :: FilePath -> Bool -> Bool -> Bool -> IO (Either String Bool)
+probeAccess path wantRead _wantWrite wantExec = do
+  result <- try (fileAccess path wantRead False wantExec)
+    :: IO (Either SomeException Bool)
+  case result of
+    Left err -> return (Left (show err))
+    Right ok -> return (Right ok)
+
+-- | Refuse unless the path exists and is readable.
+checkReadable
+  :: FilePath -> FilePath -> String -> IO (Maybe ResourceRefusal)
+checkReadable home path desc = do
+  exists <- probeAccess path False False False
+  case exists of
+    Left detail -> return (Just (ResourceDiscoveryUnimplemented
+      ("cannot probe " ++ desc ++ " at " ++ path
+       ++ " under install tree " ++ home ++ ": " ++ detail)))
+    Right False -> return (Just (ResourceDiscoveryUnimplemented
+      ("install tree " ++ home ++ " is missing " ++ desc
+       ++ ": " ++ path)))
+    Right True -> do
+      readable <- probeAccess path True False False
+      case readable of
+        Left detail -> return (Just (ResourceDiscoveryUnimplemented
+          ("cannot probe readability of " ++ desc ++ " at " ++ path
+           ++ " under install tree " ++ home ++ ": " ++ detail)))
+        Right False -> return (Just (ResourceDiscoveryUnimplemented
+          ("install tree " ++ home ++ " has an unreadable " ++ desc
+           ++ ": " ++ path ++ "; refusing to guess.")))
+        Right True -> return Nothing
+
+-- | Refuse unless the path exists and is executable.
+checkExecutable
+  :: FilePath -> FilePath -> String -> IO (Maybe ResourceRefusal)
+checkExecutable home path desc = do
+  exists <- probeAccess path False False False
+  case exists of
+    Left detail -> return (Just (ResourceDiscoveryUnimplemented
+      ("cannot probe " ++ desc ++ " at " ++ path
+       ++ " under install tree " ++ home ++ ": " ++ detail)))
+    Right False -> return (Just (ResourceDiscoveryUnimplemented
+      ("install tree " ++ home ++ " is missing " ++ desc
+       ++ ": " ++ path)))
+    Right True -> do
+      runnable <- probeAccess path False False True
+      case runnable of
+        Left detail -> return (Just (ResourceDiscoveryUnimplemented
+          ("cannot probe executability of " ++ desc ++ " at " ++ path
+           ++ " under install tree " ++ home ++ ": " ++ detail)))
+        Right False -> return (Just (ResourceDiscoveryUnimplemented
+          ("install tree " ++ home ++ " has a non-executable " ++ desc
+           ++ ": " ++ path ++ "; refusing to guess.")))
+        Right True -> return Nothing
