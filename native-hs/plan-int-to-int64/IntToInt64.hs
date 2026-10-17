@@ -1,0 +1,166 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Original Int# -> Int64# on the caller-bound pinned jvm64 profile.
+--
+-- Caller prerequisites: bounded original JSTG, full canonical/schema/header/
+-- semantic validation on the matching 64-bit profile, established raw source/
+-- document hashes, and actual compiler-recorded MethodRef. Parent routing owns
+-- unary bank0. Hashes are bound assertions, not independent semantic or source
+-- freshness proof. No claim for the 32-bit GHC machine model is made.
+--
+-- Exact qualified top[lifted], closed/reentrant, one ordinal local [int]
+-- formal, direct original intToInt64# on its sole exact full-ID variable,
+-- closure type_reps[int64] and operation result_reps[int64]. Int and Int64
+-- remain distinct source reps; word/word64/int64 input, literals, boxes,
+-- calls, cases, captures, the inverse operation and other ops refuse.
+--
+-- Pinned GHC2c2ebfa8 compiler/GHC/Builtin/primops.txt.pp:615 declares
+-- Int# -> Int64#. The existing jvm64 ABI transports both through long locals
+-- and Fiber.w:[J. This is the inverse Int64ToInt lane's unchanged 15-op
+-- copy: w0 -> slot2 -> slot4 -> w0, then explicit Abi.RETURN2/IRETURN.
+-- There is no numeric conversion, narrowing or extra JVM/RTS call here.
+--
+-- The original fixture is a future capture/native/JAR acceptance input.
+-- Fresh pinned capture must prove this original op/envelope survives; no
+-- synthetic document, rewritten capture or guessed worker is source evidence.
+module IntToInt64 (projectIntToInt64Plan) where
+
+import Control.Monad (unless)
+import Data.List (nub)
+import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
+import Jstg.Json (JVal (..))
+import PlanAdmission (WantedWorker (..))
+import PlanLower (emitAdmission)
+import PlanModel
+import T1Encoder (selectTopWorker)
+
+type Fields = [(String, JVal)]
+
+object :: String -> JVal -> Either String Fields
+object site (JObj fields)
+  | length (nub (map fst fields)) == length fields = Right fields
+  | otherwise = Left (site ++ ": duplicate object key")
+object site _ = Left (site ++ ": expected object")
+
+field :: String -> Fields -> Either String JVal
+field name fields = maybe (Left ("missing field: " ++ name)) Right (lookup name fields)
+
+text :: String -> Fields -> Either String String
+text name fields = do
+  value <- field name fields
+  case value of
+    JStr string -> Right string
+    _ -> Left (name ++ ": expected string")
+
+items :: String -> Fields -> Either String [JVal]
+items name fields = do
+  value <- field name fields
+  case value of
+    JArr values -> Right values
+    _ -> Left (name ++ ": expected array")
+
+singleRep :: String -> String -> Fields -> Either String ()
+singleRep expected name fields = do
+  reps <- items name fields
+  unless (reps == [JStr expected]) (Left (name ++ ": expected exactly [" ++ expected ++ "]"))
+
+asciiDigit :: Char -> Bool
+asciiDigit c = c >= '0' && c <= '9'
+
+canonicalOrd :: String -> Bool
+canonicalOrd "0" = True
+canonicalOrd digits@(first : _) = first >= '1' && first <= '9'
+  && length digits <= 10 && all asciiDigit digits
+  && (length digits < 10 || digits <= "2147483647")
+canonicalOrd [] = False
+
+-- Close the shallow Gate reader before comparing all six identity fields.
+-- This lane is ns=v, for which the schema excludes a parent field.
+valueIdent :: String -> JVal -> Either String Ident
+valueIdent site value = do
+  fields <- object site value
+  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+      (map fst fields)) (Left (site ++ ": unsupported identity field"))
+  entity <- text "entity" fields
+  name <- text "name" fields
+  namespace <- text "ns" fields
+  unless (entity == "binding" && namespace == "v" && not (null name))
+    (Left (site ++ ": expected named value-binding identity"))
+  case lookup "ord" fields of
+    Nothing -> Right ()
+    Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
+    _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
+  case (lookup "unit" fields, lookup "module" fields) of
+    (Nothing, Nothing) -> Right ()
+    (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
+    _ -> Left (site ++ ": partial or malformed qualified identity")
+  readIdent site value
+
+formal :: String -> JVal -> Either String Ident
+formal inputRep value = do
+  fields <- object "formal" value
+  singleRep inputRep "reps" fields
+  ident <- field "id" fields >>= valueIdent "formal.id"
+  unless (identUnit ident == Nothing && identModule ident == Nothing
+      && identOrd ident /= Nothing) (Left "formal.id is not an ordinal-bearing local identity")
+  Right ident
+
+-- | Sole long argument/result at w[0]; MethodRef cannot remap banks.
+projectIntToInt64Plan :: WantedWorker -> MethodRef -> String -> String -> JVal -> Either String Plan
+projectIntToInt64Plan want method docHash sourceHash doc = do
+  let worker = WorkerIdent (wwUnit want) (wwModule want) (wwName want) (wwNs want)
+  admission <- emitAdmission worker docHash sourceHash
+  unless (wwNs want == "v") (Left "wanted namespace is not v")
+  case mName method of
+    'b' : digits | canonicalOrd digits -> Right ()
+    _ -> Left "method name is not canonical b<label> within int32"
+  _ <- object "document" doc
+  entry <- selectTopWorker (wwUnit want) (wwModule want) (wwName want) (wwNs want) doc
+  entryFields <- object "binding" entry
+  binder <- field "binder" entryFields >>= object "binding.binder"
+  binderIdent <- field "id" binder >>= valueIdent "binding.binder.id"
+  unless (identUnit binderIdent == Just (wwUnit want)
+      && identModule binderIdent == Just (wwModule want)
+      && identName binderIdent == Just (wwName want)
+      && identNs binderIdent == Just (wwNs want)) (Left "binding full qualified identity differs")
+  binderReps <- items "reps" binder
+  unless (binderReps == [JStr "lifted"]) (Left "top-level closure binder reps must be [lifted]")
+  rhsValue <- field "rhs" entryFields
+  rhs <- object "rhs" rhsValue
+  kind <- text "kind" rhs
+  unless (kind == "closure") (Left "rhs.kind is not closure")
+  checkUpdateReentrant rhsValue
+  free <- items "free" rhs
+  unless (null free) (Left "worker has free variables")
+  singleRep "int64" "type_reps" rhs
+  args <- items "args" rhs
+  argument <- case args of
+    [only] -> formal "int" only
+    _ -> Left "worker arity is not exactly one primitive formal"
+  body <- field "body" rhs >>= object "rhs.body"
+  tag <- text "e" body
+  unless (tag == "op") (Left ("worker body is not a direct op: " ++ tag))
+  operation <- field "op" body >>= object "rhs.body.op"
+  opKind <- text "k" operation
+  opName <- text "name" operation
+  unless (opKind == "primop" && opName == "intToInt64#")
+    (Left ("operation is not direct intToInt64#: " ++ opKind ++ " " ++ opName))
+  singleRep "int64" "result_reps" body
+  values <- items "args" body
+  variable <- case values of
+    [only] -> do
+      operand <- object "operand" only
+      case operand of
+        [("var", ident)] -> valueIdent "operand.var" ident
+        _ -> Left "cast operand must contain exactly one var"
+    _ -> Left "cast arity is not one"
+  unless (variable == argument) (Left "operand.var is not the exact formal identity")
+  let code =
+        [ OLabel "entry" [0, 1]
+        , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+        , OLLoad 2, OLStore 4
+        , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn ]
+      plan = Plan worker method docHash sourceHash
+        exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
+  validatePlan plan
+  Right plan
