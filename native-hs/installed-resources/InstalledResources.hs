@@ -1,0 +1,398 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Read-only discovery of the CURRENT installed compiler layout.
+--
+-- Mirrors scripts/ghc_jvm.py and compiler/driver/Resources.java; this is
+-- a composable native driver seam, not another compiler pipeline. Uses the
+-- provisioned base, directory, filepath and unix boot packages and Jstg.Json.
+-- No processes, Java, frontend, native libraries or Python are executed.
+--
+-- A 'DiscoveredResources' is STRUCTURALLY checked, never admitted for use:
+-- all bytes still need digest checks, Java must be probed for major 25,
+-- and native production validation remains the caller's responsibility.
+-- 'verifyResourceDigests' requires a caller-supplied established raw-byte
+-- SHA-256 provider. It does not implement crypto or assume a missing
+-- provider succeeded. Even its result is an integrity snapshot, not proof
+-- of compiler/RTS compatibility or semantic validation. Recheck bindings
+-- at use time if concurrent modification is possible (no filesystem locks).
+module InstalledResources
+  ( DiscoveryInput (..), DiscoveredResources (..), InstalledLayout (..)
+  , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
+  , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
+  , expectedProfile, schemaSha256, installLayout, selectInstallHome
+  , parseBootIndex, parseFrontendTools, discoverInstalledResources
+  , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
+  ) where
+
+import Control.Exception (Exception, IOException, evaluate, throwIO, try)
+import Control.Monad (forM, unless, when)
+import Data.Bits ((.&.), (.|.))
+import Data.Char (isSpace, ord)
+import Data.List (nub)
+import Jstg.Json (JVal (..), parseJson)
+import System.Directory
+  ( canonicalizePath, doesDirectoryExist, doesFileExist, getPermissions
+  , makeAbsolute, readable )
+import System.Environment (getExecutablePath, lookupEnv)
+import System.FilePath
+  ( (</>), isAbsolute, normalise, searchPathSeparator, takeDirectory, takeFileName )
+import System.IO
+  ( IOMode (ReadMode), hFileSize, hGetContents, hSetEncoding, utf8, withFile )
+import System.Posix.Files
+  ( fileMode, getFileStatus, groupExecuteMode, otherExecuteMode, ownerExecuteMode )
+
+data RefusalCode = MissingResource | UnreadableResource | MalformedResource
+  | IncompatibleResource | InvalidResourcePath | DigestUnavailable | DigestMismatch
+  deriving (Eq, Show)
+
+data ResourceRefusal = ResourceRefusal
+  { refusalCode :: RefusalCode, refusalPath :: FilePath, refusalDetail :: String }
+  deriving (Eq, Show)
+instance Exception ResourceRefusal
+
+refusalExitCode :: ResourceRefusal -> Int
+refusalExitCode _ = 2
+
+-- | Expected profile, NOT inferred from the host or an unverified jar.
+expectedProfile :: [(String, String)]
+expectedProfile =
+  [ ("source_profile", "stable-ghc-9.14"), ("ghc_version", "9.14")
+  , ("base", "4.22.0.0"), ("jstg_abi", "jstg-2.2-draft")
+  , ("rts_abi", "ghc-jvm-rts-0.4-draft"), ("jdk_profile", "jdk-25")
+  , ("machine_model", "jvm64"), ("word_bits", "64") ]
+
+-- | Existing validator's immutable schema contract, not a generated golden.
+schemaSha256 :: String
+schemaSha256 = "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11"
+
+data DiscoveryInput = DiscoveryInput
+  { explicitHome :: Maybe FilePath, environmentHome :: Maybe FilePath
+  , environmentJavaHome :: Maybe FilePath, callerExecutable :: FilePath }
+  deriving (Eq, Show)
+
+data InstalledLayout = InstalledLayout
+  { installHome :: FilePath, frontendExe :: FilePath, compilerJar :: FilePath
+  , rtsJar :: FilePath, bcprovJar :: FilePath, rtsClasses :: FilePath
+  , nativeDir :: FilePath, licensesDir :: FilePath, validatorSchema :: FilePath
+  , bootlibIndex :: FilePath, jdkRecord :: FilePath, frontendToolsRecord :: FilePath }
+  deriving (Eq, Show)
+
+data JavaBinding = AmbientJava FilePath | RecordedJava FilePath | SearchPathJava
+  deriving (Eq, Show)
+
+data BootDoc = BootDoc { bootPath :: FilePath, bootSha256 :: String }
+  deriving (Eq, Show)
+
+data DigestRequest = DigestRequest
+  { digestLabel :: String, digestPath :: FilePath, expectedSha256 :: Maybe String }
+  deriving (Eq, Show)
+
+data DigestSnapshot = DigestSnapshot
+  { snapshotRequest :: DigestRequest, snapshotSha256 :: String }
+  deriving (Eq, Show)
+
+type DigestProvider = FilePath -> IO (Either String String)
+
+data DiscoveredResources = DiscoveredResources
+  { discoveredLayout :: InstalledLayout, discoveredJava :: JavaBinding
+  , frontendToolsDirs :: [FilePath], bootDocs :: [BootDoc]
+  , digestRequests :: [DigestRequest], pendingChecks :: [String] }
+  deriving (Eq, Show)
+
+-- | Pure precedence: --home, GHC_JVM_HOME, then executable prefix.
+-- Caller resolves the executable's symlinks first, as the installed wrapper
+-- does. Recognizes both existing bin/cmd and libexec/ghc-jvm/cmd layouts;
+-- refuses arbitrary directory guessing. Empty overrides count as absent.
+selectInstallHome :: DiscoveryInput -> Either ResourceRefusal FilePath
+selectInstallHome input = case present (explicitHome input) of
+  Just p -> path p
+  Nothing -> case present (environmentHome input) of
+    Just p -> path p
+    Nothing ->
+      let exe = callerExecutable input; dir = takeDirectory exe
+      in if takeFileName dir == "bin"
+         then path (takeDirectory dir)
+         else if takeFileName dir == "ghc-jvm"
+              && takeFileName (takeDirectory dir) == "libexec"
+         then path (takeDirectory (takeDirectory dir))
+         else Left (ResourceRefusal InvalidResourcePath exe
+           "cannot infer install prefix: expected bin/cmd or libexec/ghc-jvm/cmd")
+  where
+    present (Just "") = Nothing
+    present p = p
+    path p | '\0' `elem` p = Left (ResourceRefusal InvalidResourcePath p "NUL in install path")
+           | null p = Left (ResourceRefusal InvalidResourcePath p "empty install path")
+           | otherwise = Right p
+
+installLayout :: FilePath -> InstalledLayout
+installLayout home =
+  let lib = home </> "libexec/ghc-jvm"; share = home </> "share/ghc-jvm"
+  in InstalledLayout home (lib </> "frontend/bin/ghc-jvm-frontend")
+       (lib </> "jvm/ghc-jvm-compiler.jar") (lib </> "jvm/ghc-jvm-rts.jar")
+       (lib </> "deps/bcprov-jdk18on-1.83.jar") (lib </> "jvm/rts")
+       (lib </> "native") (lib </> "licenses") (lib </> "schemas/jstg-v2.schema.json")
+       (share </> "bootlib.index.json") (lib </> "jdk-home.txt")
+       (lib </> "frontend-tools-path.txt")
+
+-- | Pure parser of the existing schema-1 index. Relative docs are relative
+-- to the index directory; absolute docs and symlinks remain accepted, as
+-- in the reference. No containment/sandbox guarantee is made here.
+parseBootIndex :: FilePath -> String -> Either ResourceRefusal (String, [BootDoc])
+parseBootIndex index raw = do
+  obj <- jsonObject index raw
+  schema <- field index "schema" obj
+  unlessE (schema == JNum "1") IncompatibleResource index "unknown bootlib index schema"
+  profile <- field index "profile" obj >>= object index
+  checkString index profile "ghc_version" "9.14"
+  checkString index profile "jstg_abi" "jstg-2.2-draft"
+  frontendHash <- field index "frontend_sha256" profile >>= sha index
+  rows <- field index "docs" obj >>= array index
+  unlessE (not (null rows)) MalformedResource index "bootlib index lists no docs"
+  docs <- mapM row rows
+  pure (frontendHash, docs)
+  where
+    row value = do
+      obj <- object index value
+      p <- field index "path" obj >>= string index
+      validPath index p
+      hash <- field index "sha256" obj >>= sha index
+      pure (BootDoc (normalise (if isAbsolute p then p else takeDirectory index </> p)) hash)
+
+parseFrontendTools :: FilePath -> String -> Either ResourceRefusal [FilePath]
+parseFrontendTools record raw = do
+  -- Unlike filepath's splitSearchPath, the reference discards empty fields
+  -- instead of interpreting them as the current directory.
+  let dirs = filter (not . null) (splitRecord (strip raw))
+  unlessE (not (null dirs)) MalformedResource record "frontend tools record is empty"
+  mapM_ (validPath record) dirs
+  unlessE (all isAbsolute dirs) MalformedResource record "frontend tools record has a non-absolute entry"
+  unlessE (all (not . any (`elem` "\r\n")) dirs) MalformedResource record "frontend tools record must be one line"
+  pure dirs
+  where
+    splitRecord text = case break (== searchPathSeparator) text of
+      (part, []) -> [part]
+      (part, _:rest) -> part : splitRecord rest
+
+-- | Environment lookup and executable discovery; no PATH tool lookup or
+-- execution. An explicit/home override never falls back to a different tree.
+discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
+discoverInstalledResources home = protect "environment/executable" $ do
+  envHome <- lookupEnv "GHC_JVM_HOME"
+  envJava <- lookupEnv "JAVA_HOME"
+  exe <- getExecutablePath
+  discover (DiscoveryInput home envHome envJava exe)
+
+-- | Deterministic test/composition seam. Relative overrides resolve against
+-- cwd. Prefix and executable symlinks are followed; required asset symlinks
+-- are accepted if their targets have the required file/directory kind.
+discoverInstalledResourcesAt :: DiscoveryInput -> IO (Either ResourceRefusal DiscoveredResources)
+discoverInstalledResourcesAt input = protect (callerExecutable input) (discover input)
+
+discover :: DiscoveryInput -> IO DiscoveredResources
+discover input = do
+  -- Resolving an executable is unnecessary when an override owns selection.
+  resolved <- if any nonempty [explicitHome input, environmentHome input]
+    then pure input
+    else do
+      either throwIO pure (validPath (callerExecutable input) (callerExecutable input))
+      exe <- canonicalizePath =<< makeAbsolute (callerExecutable input)
+      pure input { callerExecutable = exe }
+  home <- either throwIO pure (selectInstallHome resolved)
+  absolute <- canonicalizePath =<< makeAbsolute home
+  let layout = installLayout absolute
+      files = [frontendExe layout, compilerJar layout, rtsJar layout, bcprovJar layout
+              , validatorSchema layout, bootlibIndex layout, jdkRecord layout, frontendToolsRecord layout]
+  mapM_ requireFile files
+  mapM_ requireDir [rtsClasses layout, nativeDir layout, licensesDir layout]
+  requireExecutable (frontendExe layout)
+  toolsRaw <- readRecord (frontendToolsRecord layout)
+  dirs <- either throwIO pure (parseFrontendTools (frontendToolsRecord layout) toolsRaw)
+  mapM_ requireDir dirs
+  jdk <- readRecord (jdkRecord layout)
+  java <- case firstNonempty (environmentJavaHome input) of
+    Just p -> AmbientJava <$> javaPath (jdkRecord layout) p
+    Nothing | null (strip jdk) -> pure SearchPathJava
+            | otherwise -> RecordedJava <$> javaPath (jdkRecord layout) (strip jdk)
+  index <- readRecord (bootlibIndex layout)
+  (frontHash, docs) <- either throwIO pure (parseBootIndex (bootlibIndex layout) index)
+  mapM_ (requireFile . bootPath) docs
+  schema <- readRecord (validatorSchema layout)
+  _ <- either throwIO pure (jsonObject (validatorSchema layout) schema)
+  assets <- readNativeAssets (nativeDir layout </> "native.json")
+  let requests =
+        [ DigestRequest "frontend" (frontendExe layout) (Just frontHash)
+        , DigestRequest "validator schema" (validatorSchema layout) (Just schemaSha256)
+        , DigestRequest "compiler.jar snapshot" (compilerJar layout) Nothing
+        , DigestRequest "rts.jar snapshot" (rtsJar layout) Nothing
+        , DigestRequest "bcprov.jar snapshot" (bcprovJar layout) Nothing
+        , DigestRequest "bootlib index snapshot" (bootlibIndex layout) Nothing ]
+        ++ [DigestRequest "metadata snapshot" p Nothing | p <-
+             [jdkRecord layout, frontendToolsRecord layout, nativeDir layout </> "native.json"]]
+        ++ [DigestRequest "bootlib doc" (bootPath d) (Just (bootSha256 d)) | d <- docs]
+        ++ assets
+  pure (DiscoveredResources layout java dirs docs requests
+    [ "All digestRequests require a caller-supplied raw-byte SHA-256 provider"
+    , "Selected Java requires a successful exact-major-25 executable probe"
+    , "Compiler/RTS jar ABI, native assets and license contents require production validation"
+    , "Boot-library JSTG semantic validation/reuse receipt is not established" ])
+  where
+    nonempty = maybe False (not . null)
+    firstNonempty (Just "") = Nothing
+    firstNonempty p = p
+    javaPath record p = do
+      either throwIO pure (validPath record p)
+      when (any (`elem` "\r\n") p) (refuse MalformedResource record "JDK home must be one line")
+      -- Relative JAVA_HOME/record values retain reference cwd-relative semantics.
+      exe <- makeAbsolute (p </> "bin/java")
+      requireFile exe
+      requireExecutable exe
+      pure exe
+
+readNativeAssets :: FilePath -> IO [DigestRequest]
+readNativeAssets manifest = do
+  requireFile manifest
+  raw <- readRecord manifest
+  obj <- either throwIO pure (jsonObject manifest raw)
+  schema <- either throwIO pure (field manifest "schema" obj)
+  unless (schema == JNum "1") (refuse IncompatibleResource manifest "unknown native asset schema")
+  rows <- either throwIO pure (field manifest "assets" obj >>= array manifest)
+  forM rows $ \value -> do
+    row <- either throwIO pure (object manifest value)
+    rel <- either throwIO pure (field manifest "path" row >>= string manifest)
+    either throwIO pure (validPath manifest rel)
+    hash <- either throwIO pure (field manifest "sha256" row >>= sha manifest)
+    let p = if isAbsolute rel then rel else takeDirectory manifest </> rel
+    requireFile p
+    pure (DigestRequest "native asset (not loaded)" p (Just hash))
+
+-- | Explicit integrity stage. No provider is a structured refusal. Provider
+-- output must be lowercase SHA-256 hex; expected bindings must match. Tools
+-- without an expected digest are ONLY snapshotted, never authenticated.
+verifyResourceDigests :: Maybe DigestProvider -> DiscoveredResources
+  -> IO (Either ResourceRefusal [DigestSnapshot])
+verifyResourceDigests Nothing resources = pure (Left (ResourceRefusal DigestUnavailable
+  (installHome (discoveredLayout resources)) "raw-byte SHA-256 provider is required"))
+verifyResourceDigests (Just provider) resources = protect "digest provider" $
+  forM (digestRequests resources) $ \request -> do
+    got <- provider (digestPath request) >>= either
+      (refuse DigestUnavailable (digestPath request)) pure
+    unless (isSha got) (refuse MalformedResource (digestPath request) "provider returned malformed SHA-256")
+    case expectedSha256 request of
+      Just want | want /= got -> refuse DigestMismatch (digestPath request)
+        (digestLabel request ++ " changed; refusing substitution")
+      _ -> pure (DigestSnapshot request got)
+
+protect :: FilePath -> IO a -> IO (Either ResourceRefusal a)
+protect p action = do
+  outer <- try (try action) -- Catch IO errors, never async exceptions.
+  pure $ case outer of
+    Left err -> Left (ResourceRefusal UnreadableResource p (show (err :: IOException)))
+    Right inner -> inner
+
+refuse :: RefusalCode -> FilePath -> String -> IO a
+refuse code p detail = throwIO (ResourceRefusal code p detail)
+
+requireFile :: FilePath -> IO ()
+requireFile p = do
+  either throwIO pure (validPath p p)
+  ok <- doesFileExist p
+  unless ok (refuse MissingResource p "required regular file is missing or has wrong kind")
+  perms <- getPermissions p
+  unless (readable perms) (refuse UnreadableResource p "required file is unreadable")
+
+requireDir :: FilePath -> IO ()
+requireDir p = do
+  ok <- doesDirectoryExist p
+  unless ok (refuse MissingResource p "required directory is missing or has wrong kind")
+
+requireExecutable :: FilePath -> IO ()
+requireExecutable p = do
+  -- Inspect declared mode, not access(X_OK): a deny-exec qualification sandbox
+  -- intentionally forbids running discovered tools. Actual runnability is a
+  -- separate caller probe; this slice must never execute a discovered tool.
+  mode <- fileMode <$> getFileStatus p
+  let executeBits = ownerExecuteMode .|. groupExecuteMode .|. otherExecuteMode
+  unless (mode .&. executeBits /= 0) (refuse UnreadableResource p "required file has no execute mode bits")
+
+readRecord :: FilePath -> IO String
+readRecord p = withFile p ReadMode $ \h -> do
+  size <- hFileSize h
+  when (size > 1048576) (refuse MalformedResource p "metadata record exceeds 1 MiB")
+  hSetEncoding h utf8
+  text <- hGetContents h
+  _ <- evaluate (length text)
+  pure text
+
+strip :: String -> String
+strip = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+validPath :: FilePath -> FilePath -> Either ResourceRefusal ()
+validPath record p = unlessE (not (null p) && '\0' `notElem` p)
+  InvalidResourcePath record "empty path or NUL in resource path"
+
+unlessE :: Bool -> RefusalCode -> FilePath -> String -> Either ResourceRefusal ()
+unlessE True _ _ _ = Right ()
+unlessE False code p detail = Left (ResourceRefusal code p detail)
+
+jsonObject :: FilePath -> String -> Either ResourceRefusal [(String, JVal)]
+jsonObject p raw = do
+  -- Jstg.Json intentionally leaves policy to consumers. Bound nesting before
+  -- parsing, and reject raw controls in strings (its parser accepts them).
+  preflight 0 False False raw
+  value <- case parseJson raw of
+    Left err -> Left (ResourceRefusal MalformedResource p err)
+    Right result -> Right result
+  checkTree value
+  object p value
+  where
+    preflight :: Int -> Bool -> Bool -> String -> Either ResourceRefusal ()
+    preflight _ _ _ [] = Right ()
+    preflight depth quoted escaped (c:cs)
+      | quoted && ord c < 32 = Left (ResourceRefusal MalformedResource p "raw control in JSON string")
+      | escaped = preflight depth quoted False cs
+      | quoted && c == '\\' = preflight depth True True cs
+      | c == '"' = preflight depth (not quoted) False cs
+      | quoted = preflight depth True False cs
+      | c `elem` "[{" = do
+          unlessE (depth < 128) MalformedResource p "JSON nesting exceeds 128"
+          preflight (depth + 1) False False cs
+      | c `elem` "]}" = preflight (depth - 1) False False cs
+      | otherwise = preflight depth False False cs
+    checkTree (JObj obj) = object p (JObj obj) >> mapM_ (checkTree . snd) obj
+    checkTree (JArr rows) = mapM_ checkTree rows
+    checkTree (JNum text) = unlessE (all (`elem` "0123456789eE+.-") text
+      && not ("--" `contains` text)) MalformedResource p "malformed JSON number"
+    checkTree _ = Right ()
+    contains needle hay = any (\tailText -> take (length needle) tailText == needle) (tails hay)
+    tails [] = [[]]
+    tails s@(_:rest) = s : tails rest
+
+object :: FilePath -> JVal -> Either ResourceRefusal [(String, JVal)]
+object p (JObj obj) = do
+  unlessE (length (nub (map fst obj)) == length obj) MalformedResource p "duplicate JSON object key"
+  pure obj
+object p _ = Left (ResourceRefusal MalformedResource p "expected JSON object")
+
+array :: FilePath -> JVal -> Either ResourceRefusal [JVal]
+array _ (JArr rows) = Right rows
+array p _ = Left (ResourceRefusal MalformedResource p "expected JSON array")
+
+field :: FilePath -> String -> [(String, JVal)] -> Either ResourceRefusal JVal
+field p key obj = maybe (Left (ResourceRefusal MalformedResource p ("missing field: " ++ key))) Right (lookup key obj)
+
+string :: FilePath -> JVal -> Either ResourceRefusal String
+string _ (JStr text) = Right text
+string p _ = Left (ResourceRefusal MalformedResource p "expected JSON string")
+
+isSha :: String -> Bool
+isSha text = length text == 64 && all (`elem` "0123456789abcdef") text
+
+sha :: FilePath -> JVal -> Either ResourceRefusal String
+sha p value = do
+  text <- string p value
+  unlessE (isSha text) MalformedResource p "expected 64 lowercase SHA-256 hex digits"
+  pure text
+
+checkString :: FilePath -> [(String, JVal)] -> String -> String -> Either ResourceRefusal ()
+checkString p obj key want = do
+  got <- field p key obj >>= string p
+  unlessE (got == want) IncompatibleResource p (key ++ ": expected " ++ want ++ ", got " ++ got)
