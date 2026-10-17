@@ -1,0 +1,65 @@
+SPDX-License-Identifier: Apache-2.0
+V9.1/V9.2/V9.3 projection only; full schema/header prerequisite.
+Protected fixtures copied byte-for-byte; original provenance jstg2/fixtures/PROVENANCE.json.
+Synthetic headers derive production ae55452f2c9376f21a24ec166ce9cc10bfc5458bec077ed737473bf4a69e248c.
+Uncovered is malformed prerequisite, not admission. V5/V6/feature rules stay outside this slice.
+Each Fail independently has a protected Python V9.1/2/3 finding; each Pass has none.
+neg-V9.1.neg.constructor-twice.json Fail oracle=V9.1 source=jstg2/fixtures/V9.1.neg.constructor-twice.json
+neg-V9.1.neg.constructors-unsorted.json Fail oracle=V9.1 source=jstg2/fixtures/V9.1.neg.constructors-unsorted.json
+unc-V9.1.neg.field-reps-and-unboxed.json Uncovered oracle=V9.1 source=jstg2/fixtures/V9.1.neg.field-reps-and-unboxed.json
+neg-V9.1.neg.result-tycon-constructor-missing.json Fail oracle=V9.1 source=jstg2/fixtures/V9.1.neg.result-tycon-constructor-missing.json
+unc-V9.1.neg.tag-zero.json Uncovered oracle=V9.1 source=jstg2/fixtures/V9.1.neg.tag-zero.json
+unc-V9.1.neg.tycon-listing-binding-identity.json Uncovered oracle=V9.1 source=jstg2/fixtures/V9.1.neg.tycon-listing-binding-identity.json
+neg-V9.1.neg.used-constructor-missing.json Fail oracle=V9.1 source=jstg2/fixtures/V9.1.neg.used-constructor-missing.json
+neg-V9.1.neg.used-local-con-constructor-missing.json Fail oracle=V9.1 source=jstg2/fixtures/V9.1.neg.used-local-con-constructor-missing.json
+unc-V9.2.neg.listing-tag-zero.json Uncovered oracle=V9.2 source=jstg2/fixtures/V9.2.neg.listing-tag-zero.json
+neg-V9.2.neg.result-tycon-unknown-tycon.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.result-tycon-unknown-tycon.json
+neg-V9.2.neg.tags-not-one-to-n.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.tags-not-one-to-n.json
+neg-V9.2.neg.tycon-of-alternative-missing.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.tycon-of-alternative-missing.json
+neg-V9.2.neg.tycon-of-constructor-entry-missing.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.tycon-of-constructor-entry-missing.json
+neg-V9.2.neg.tycon-twice.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.tycon-twice.json
+neg-V9.2.neg.tycons-unsorted.json Fail oracle=V9.2 source=jstg2/fixtures/V9.2.neg.tycons-unsorted.json
+neg-V9.3.neg.tag-disagrees.json Fail oracle=V9.3 source=jstg2/fixtures/V9.3.neg.tag-disagrees.json
+neg-V9.3.neg.tycon-does-not-list-constructor.json Fail oracle=V9.3 source=jstg2/fixtures/V9.3.neg.tycon-does-not-list-constructor.json
+pos-real-pos.C4Rec-O0.json Pass oracle=VALID source=jstg2/fixtures/pos.C4Rec-O0.json
+pos-real-pos.C5Unar-O1.json Pass oracle=VALID source=jstg2/fixtures/pos.C5Unar-O1.json
+pos-real-pos.C6Xmod-O0.json Pass oracle=VALID source=jstg2/fixtures/pos.C6Xmod-O0.json
+pos-real-V6.6.pos.synthetic-tagtoenum-bool.json Pass oracle=VALID source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-bool.json
+pos-real-V6.6.pos.synthetic-tagtoenum-unit.json Pass oracle=VALID source=jstg2/fixtures/V6.6.pos.synthetic-tagtoenum-unit.json
+pos-empty-tables.json Pass oracle=VALID source=synthetic V9 contract
+pos-unused-tycon-list-exempt.json Pass oracle=VALID source=synthetic V9 contract
+pos-unused-complete-constructor-entry.json Pass oracle=VALID source=synthetic V9 contract
+pos-empty-unused-tycon.json Pass oracle=VALID source=synthetic V9 contract
+pos-listing-duplicate-id-with-matching-tag.json Pass oracle=VALID source=synthetic V9 contract
+pos-field-reps-not-arity-count.json Pass oracle=VALID source=synthetic V9 contract
+pos-unboxed-tuple.json Pass oracle=VALID source=synthetic V9 contract
+pos-unboxed-sum.json Pass oracle=VALID source=synthetic V9 contract
+pos-canonical-constructor-json-order.json Pass oracle=VALID source=synthetic V9 contract
+neg-raw-name-order-is-not-canonical.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-canonical-tycon-json-order.json Pass oracle=VALID source=synthetic V9 contract
+neg-raw-tycon-name-order-is-not-canonical.json Fail oracle=V9.2 source=synthetic V9 contract
+pos-collect-con-expression.json Pass oracle=VALID source=synthetic V9 contract
+neg-missing-used-con-expression.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-collect-top-con-rhs.json Pass oracle=VALID source=synthetic V9 contract
+neg-missing-used-top-con-rhs.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-collect-local-con-rhs.json Pass oracle=VALID source=synthetic V9 contract
+neg-missing-used-local-con-rhs.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-collect-noescape-local-con-rhs.json Pass oracle=VALID source=synthetic V9 contract
+neg-missing-used-noescape-local-con-rhs.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-collect-data-alternative.json Pass oracle=VALID source=synthetic V9 contract
+neg-missing-used-data-alternative.json Fail oracle=V9.1 source=synthetic V9 contract
+neg-constructor-unit-is-part-of-id.json Fail oracle=V9.1 source=synthetic V9 contract
+neg-crosslisting-full-identity.json Fail oracle=V9.3 source=synthetic V9 contract
+neg-result-tycon-list-not-exempt.json Fail oracle=V9.1 source=synthetic V9 contract
+pos-result-tycon-complete.json Pass oracle=VALID source=synthetic V9 contract
+neg-result-tycon-unknown-type.json Fail oracle=V9.2 source=synthetic V9 contract
+pos-wrong-op-present-v66-only.json Pass oracle=V6.6 source=synthetic V9 contract
+neg-wrong-op-still-v9-obligation.json Fail oracle=V6.6,V9.1 source=synthetic V9 contract
+pos-missing-result-field-v66-only.json Pass oracle=V6.6 source=synthetic V9 contract
+pos-empty-enum-v66-only.json Pass oracle=V6.6 source=synthetic V9 contract
+neg-alg-case-needs-tycon.json Fail oracle=V9.2 source=synthetic V9 contract
+pos-alg-case-unused-con-list-exempt.json Pass oracle=VALID source=synthetic V9 contract
+unc-constructors-not-array.json Uncovered oracle=V9.1 source=synthetic V9 contract
+unc-constructor-extra-id-field.json Uncovered oracle=V3.1 source=synthetic V9 contract
+unc-unknown-expression.json Uncovered oracle=V6.1 source=synthetic V9 contract
+unc-tag-overflow.json Uncovered oracle=V1.1 source=synthetic V9 contract
