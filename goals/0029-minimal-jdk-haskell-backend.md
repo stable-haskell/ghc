@@ -463,7 +463,7 @@ signatures):
 diagnostic strings are logs only, never control flow),
 @classifyWorker :: WantedWorker -> MethodSpec -> String ->
 String -> JVal -> LaneVerdict@,
-@data KeepReason = NoEligible | MultipleEligible [WorkerIdent] | OutOfBudget@,
+@data KeepReason = NoEligible | MultipleEligible [WorkerIdent] | OutOfBudget | OutsideNativeLimits@,
 @data RecordError = MissingRecord | UnparseableRecord | VersionMismatch | StaleDocSha | DuplicateRows | GhostRow WorkerIdent@,
 @data RefuseReason = RouterAmbiguous WorkerIdent | LaneRefused WorkerIdent | BadRecord RecordError@,
 @data AutoDecision = KeepOrdinary KeepReason | RecompileOne WorkerIdent Plan | RefuseAuto RefuseReason@,
@@ -476,7 +476,22 @@ eligibility). A missing record file after the required
 successful flag is @MissingRecord@ (toolchain error); a
 missing per-binding row is declared-scope skip; ghost rows,
 duplicate rows, stale @doc_sha256@, and bad bindings REFUSE;
-a failing chosen plan REFUSEs. On @RecompileOne@ the parent
+a failing chosen plan REFUSEs. Eligibility decision: only
+@UniqueAdmitted@ valid plans count toward NoEligible /
+Multiple / One; @LaneLowerRefused@ (e.g. admitted projection
+whose native geometry exceeds 16 slots / 64 ops) is
+ineligible with typed reason kept, yielding @KeepOrdinary@
+(@OutsideNativeLimits@ when it explains the zero) so
+existing ordinary programs are preserved -- never a global
+refuse, and native PlanModel caps are not relaxed. Router
+2+ admissions stay hard refuse; corrupt bindings stay hard
+refuse; after @RecompileOne@ any sidecar/replay failure is
+hard refuse. The @class@ field names the exact emitted
+archive entry (@\<ClassName\>.class@ key string); authors
+compare exact strings, no normalization. Required focused
+regressions (author): one unsupported oversized worker
+preserves ordinary; one selected valid plan with failing
+replay cannot fall back. On @RecompileOne@ the parent
 SourceToJar writes the owned sidecar and recompiles ONLY
 that worker through the same Java writer/assembler; ANY
 binding, plan, or replay failure REFUSES, never falls back. No auto-all: fixed-name plan
