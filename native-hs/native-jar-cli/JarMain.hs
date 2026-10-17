@@ -184,7 +184,9 @@ parseArgs argv = go argv emptyOpts
 resolvePaths :: JarCliOpts -> IO (FilePath, FilePath)
 resolvePaths opts = do
   cwd <- getCurrentDirectory
-  let src = cwd </> coSource opts
+  let src
+        | isAbsolutePath (coSource opts) = coSource opts
+        | otherwise = cwd </> coSource opts
       out = case coJarOut opts of
         Just given
           | isAbsolutePath given -> given
