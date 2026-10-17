@@ -211,13 +211,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.module == "compiler":
         rts = build_root() / "jvm" / "rts"
+        validator = build_root() / "jvm" / "validator"
         if not rts.is_dir():
             raise SystemExit("compiler-build-fast requires rts-build-fast first")
+        if not validator.is_dir():
+            raise SystemExit("compiler-build-fast requires validator-build-fast first")
         compile_module(
             name="compiler",
             src=ROOT / "jvm" / "compiler" / "src",
             out_rel="jvm/compiler",
-            classpath=[rts],
+            classpath=[rts, validator],
             jar_name="ghc-jvm-compiler.jar",
         )
     elif args.module == "rts-test":
