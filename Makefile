@@ -589,7 +589,7 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
-	  -inative-hs/proc-adapter \
+	  -inative-hs/proc-adapter -inative-hs/prune-stage \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
@@ -601,7 +601,7 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
-	  -inative-hs/proc-adapter \
+	  -inative-hs/proc-adapter -inative-hs/prune-stage \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-check \
 	  native-hs/native-driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"

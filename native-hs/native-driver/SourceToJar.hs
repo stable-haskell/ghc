@@ -320,10 +320,15 @@ runSourceToJarPruned tools adapterSecs req = do
 
 -- | Shared guarded entry: usage/identity preflight, masked staging,
 -- and genuine-async propagation are identical for every consumer.
+-- The pruned entry uses the prune-aware preflight (usage core plus
+-- identity, WITHOUT the legacy prune refusal); the legacy entry
+-- keeps the full refusal.
 entryWith :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
 entryWith spec ann req = do
   result <- try (do
-    pre <- preflight req
+    pre <- case spec of
+      Nothing -> preflight req
+      Just _ -> preflightPruned req
     case pre of
       Left failure -> return (Left failure)
       Right () -> maskedRun spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
@@ -359,8 +364,17 @@ maskedRun spec ann req =
 -- | Usage plus identity checks: no file or directory is created by
 -- this module before these pass.
 preflight :: JarRequest -> IO (Either JarFailure ())
-preflight req =
-  case checkUsage req of
+preflight = preflightWith checkUsage
+
+-- | Prune-aware preflight for the pruning consumer: usage core plus
+-- identity, WITHOUT the legacy prune refusal (the entry implies
+-- pruning whenever tools are supplied; the flag is not consulted).
+preflightPruned :: JarRequest -> IO (Either JarFailure ())
+preflightPruned = preflightWith checkUsageCore
+
+preflightWith :: (JarRequest -> Either String ()) -> JarRequest -> IO (Either JarFailure ())
+preflightWith usage req =
+  case usage req of
     Left why -> return (Left (JarUsage why))
     Right () -> do
       identical <- checkIdentity req
@@ -505,15 +519,24 @@ finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup t
 -- level, and the explicit prune refusal (pruning is outstanding,
 -- never silently skipped).
 checkUsage :: JarRequest -> Either String ()
-checkUsage req
+checkUsage req = case checkUsageCore req of
+  Left why -> Left why
+  Right ()
+    | jrPrune req ->
+        Left "prune not yet migrated: refusing loudly until the pruning slice lands"
+    | otherwise -> Right ()
+
+-- | Usage core shared by both entries: everything above EXCEPT the
+-- prune refusal, so the pruned entry keeps usage shape and identity
+-- checks while the legacy entry owns the flag's refusal.
+checkUsageCore :: JarRequest -> Either String ()
+checkUsageCore req
   | not (isAbsolute (jrSource req)) =
       Left "source path is not absolute; refusing unbound source"
   | not (isAbsolute (jrOutput req)) =
       Left "output path is not absolute; refusing unbound output"
   | jrOpt req /= "-O0" && jrOpt req /= "-O1" =
       Left ("unknown opt level (want -O0 or -O1): " ++ jrOpt req)
-  | jrPrune req =
-      Left "prune not yet migrated: refusing loudly until the pruning slice lands"
   | otherwise = Right ()
   where
     isAbsolute :: FilePath -> Bool

@@ -344,9 +344,10 @@ pruneLegs :: IO Int
 pruneLegs = do
   let tools = PruneTools "/bin/java" ["/abs/cp.jar"]
       badReq = (baseReq "/abs/in.hs" "/abs/out.jar") {jrPrune = True, jrOpt = "bogus"}
+      pruneReq = (baseReq "/abs/in.hs" "/abs/out.jar") {jrPrune = True}
   prunedRefused <- runSourceToJarPruned tools 6.0 badReq
   first <- check "pruned entry refuses usage before any spawn" (isUsage prunedRefused)
-  legacyRefused <- runSourceToJar badReq
+  legacyRefused <- runSourceToJar pruneReq
   second <- check "legacy entry keeps loud prune refusal" (isPruneRefusal legacyRefused)
   return (first + second)
   where
