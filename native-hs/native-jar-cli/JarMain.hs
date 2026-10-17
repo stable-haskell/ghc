@@ -3,16 +3,19 @@
 -- installed JAR out, through the frozen 'SourceToJar' library.
 --
 -- Operator prototype evolving toward real compiler UX (still a
--- prototype -- NOT the installed compiler): the canonical invocation
--- is positional with defaults (@Main.hs@, default @Main.jar@, @-o@,
--- @--help@\/@--version@), while install discovery is automatic where
--- the install records it. This CLI reconciles with the existing JSTG
--- prototype CLI ('NativeDriverMain') instead of growing another
--- driver pipeline: schema trust comes from the shared
--- 'DriverBinding' implementation, the installed Python path is
--- untouched, and exit-code\/async behavior matches (0
--- admitted+published, 1 stage refusal, 2 caller usage\/input; async
--- cancels propagate).
+-- prototype -- installed alongside the Python driver, qualified
+-- only on bound scope, not the default compiler): the canonical
+-- invocation is positional with defaults (@Main.hs@, default
+-- @Main.jar@, @-o@, @--help@\/@--version@), while install
+-- discovery is automatic where the install records it. This CLI
+-- reconciles with the existing JSTG prototype CLI
+-- ('NativeDriverMain') instead of growing another driver
+-- pipeline: schema trust comes from the shared 'DriverBinding'
+-- implementation, the installed Python path is untouched, and
+-- exit-code\/async behavior matches (0 admitted+published, 1
+-- stage refusal, 2 caller usage\/input; async cancels
+-- propagate). Whole-backend Goal29 stays open; Java codegen is
+-- the intermediate writer.
 --
 -- What is automatic vs manual today:
 --
@@ -85,7 +88,8 @@ import Text.Read (readMaybe)
 nativeVersion :: String
 nativeVersion =
   "jvm-unknown-java25-ghc-native 0.1.0-prototype "
-    ++ "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)"
+    ++ "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25; "
+    ++ "driver: native Haskell, Java codegen intermediate)"
 
 -- | Parsed operator invocation. Tool bindings stay explicit (see the
 -- header); everything else resolves with install defaults.
@@ -135,9 +139,10 @@ usage prog =
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
-    ++ "  prototype limits (unverified): prune is an unqualified\n"
-    ++ "  candidate, no timings, fixed 1MiB caps, native validation\n"
-    ++ "  without Python-parity proof."
+    ++ "  prototype limits (unverified): prune passed bound\n"
+    ++ "  closed-profile 4+2 on the 170 prefix only, no timings,\n"
+    ++ "  fixed 1MiB caps, native validation without Python-parity\n"
+    ++ "  proof."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@ like the reference CLI.
