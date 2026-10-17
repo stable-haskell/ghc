@@ -383,18 +383,19 @@ public final class Main {
     record.put("doc_sha256", sha256Hex(input));
     if (rows.size() > TARGET_RECORD_MAX_ROWS) {
       record.put("outside_auto_budget", Boolean.TRUE);
-      record.put("targets", List.of());
     } else {
       record.put("targets", rows);
     }
     byte[] body = Json.render(record).getBytes(StandardCharsets.UTF_8);
     if (body.length > TARGET_RECORD_MAX_BYTES) {
+      // Budget marker carries NO targets key: the strict decoder
+      // accepts exactly plan_targets_v, entry_doc, doc_sha256,
+      // outside_auto_budget:true.
       Map<String, Object> marker = new TreeMap<>();
       marker.put("plan_targets_v", TARGET_RECORD_VERSION);
       marker.put("entry_doc", entryModule);
       marker.put("doc_sha256", sha256Hex(input));
       marker.put("outside_auto_budget", Boolean.TRUE);
-      marker.put("targets", List.of());
       body = Json.render(marker).getBytes(StandardCharsets.UTF_8);
     }
     Path tmp = destination.resolveSibling(destination.getFileName() + ".new");
