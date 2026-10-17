@@ -9,15 +9,19 @@ present in the emitted JSTG, so the test cannot pass vacuously if GHC
 ever drops the call), then adds its Int# argument.
 
 Natively the entry computes 97 + n (byte 'a'); on the JVM the static
-profile refuses loudly (target-defined: the readOffAddr family reads
-live memory, and static-literal support belongs to the index sibling).
-The run must therefore fault with status 4 and exactly the shared
-1-byte-read static refusal on stderr. That fault can only be produced by
+1-byte read is served as an immutable load (H2b seven-op adoption:
+the refusal made legal static-literal byte reads unrepresentable).
+The run must therefore exit 0 with exactly the native bytes on
+stdout and empty stderr. That value can only be produced by
 executing the emitter's ``invokevirtual Addr.readInt8Off`` against the
 static operand, so it proves the lowering is wired end to end; the
 native-profile value semantics (index==offset, base+index composition,
 zero-extension) are pinned by the Word8OffAddrRead/Offset conformance
-twins, the readword8 MemCheck cases, and the emit-run test.
+twins, the readword8 MemCheck cases, and the emit-run test. The
+superseded fault-4 refusal (status 4, empty stdout, ``REFUSED:
+readInt8OffAddr# on a static Addr# byte region``) is retained as
+RED evidence in the goal record; it was a specified candidate
+limitation, never an independent native oracle.
 
 Single-hunk emitter mutants (committed beside this test, TL-9
 precedent), each killed here or in the emit-run test — replay with
@@ -25,17 +29,17 @@ precedent), each killed here or in the emit-run test — replay with
 ``fixtures/mutants/readword8-drop-read-call.patch`` (M1: the emitter is
 reduced to ``lload(a[1]); lstore(r[0])``, so the lowering never reaches
 ``Addr.readInt8Off``) fails both levels with exit 0 and ``stdout='7\\n'``
-instead of faulting;
+instead of the native bytes;
 ``fixtures/mutants/readword8-null-receiver.patch`` (M2: the receiver load
 is replaced by null) faults both levels with NullPointerException
-instead of the refusal. The mutants live beside this test, not under
+instead of producing the native bytes. The mutants live beside this test, not under
 ``conformance/mutants/``: no addr case can declare ``jvm_entry`` for a
 readWord8OffAddr# observer, so the check-jvm runner could never report
 DIFFERENT for them and ``make ready`` would go red (PLUSADDR precedent).
 Index-operand mutant ``fixtures/mutants/readword8-index-const0.patch``
 (M3: the index load becomes ``lconst_0``) survives this test — the
-static profile refuses before the index is observed (proven: OK 2/2
-in scratch) — and is killed instead by the readword8 emit-run test
+served static byte at index 0 is identical to the argument-7 result
+— and is killed instead by the readword8 emit-run test
 (M3: probe exits 1 with ``FAIL emitrun-ix-2: ix=2``), which closes
 the WC-1-style residual.
 """
@@ -64,9 +68,10 @@ COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 
 ARG = "7"
-# The shared 1-byte native read path names readInt8OffAddr# (pre-existing
-# RTS message; jvm/rts/src is owned elsewhere for this slice).
-WANT_FAULT = "REFUSED: readInt8OffAddr# on a static Addr# byte region"
+# Unchanged native result: byte 'a' (97) + 7 = 104, empty stderr, exit 0.
+# The static 1-byte read is served (H2b); the superseded fault-4 refusal
+# text is retained as RED evidence in the module docstring and goal record.
+WANT_OUT = "104\n"
 
 
 def _ensure_toolchain() -> None:
@@ -135,17 +140,17 @@ class ReadWord8Exec(unittest.TestCase):
     def setUpClass(cls) -> None:
         _ensure_toolchain()
 
-    def test_O0_static_read_faults_exact(self) -> None:
+    def test_O0_static_read_matches_native(self) -> None:
         status, out, err = _build_and_launch("-O0")
-        self.assertEqual(status, 4, f"stdout={out!r} stderr={err[-2000:]}")
-        self.assertEqual(out, "", f"stdout={out!r}")
-        self.assertIn(WANT_FAULT, err)
+        self.assertEqual(status, 0, f"stdout={out!r} stderr={err[-2000:]}")
+        self.assertEqual(out, WANT_OUT, f"stdout={out!r}")
+        self.assertEqual(err, "", f"stderr={err[-2000:]}")
 
-    def test_O1_static_read_faults_exact(self) -> None:
+    def test_O1_static_read_matches_native(self) -> None:
         status, out, err = _build_and_launch("-O1")
-        self.assertEqual(status, 4, f"stdout={out!r} stderr={err[-2000:]}")
-        self.assertEqual(out, "", f"stdout={out!r}")
-        self.assertIn(WANT_FAULT, err)
+        self.assertEqual(status, 0, f"stdout={out!r} stderr={err[-2000:]}")
+        self.assertEqual(out, WANT_OUT, f"stdout={out!r}")
+        self.assertEqual(err, "", f"stderr={err[-2000:]}")
 
 
 if __name__ == "__main__":
