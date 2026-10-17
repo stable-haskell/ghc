@@ -61,7 +61,8 @@ public final class Fixture {
         + "\"unattributed\":\"JVM startup/exec overhead and other untimed launcher/runtime work; compare only outer wall time\"}";
       Files.writeString(Path.of(trace), first + "\n" + second + "\n");
     }
-    System.out.write("Hello JVM!".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    String output = args.length > 0 && args[0].equals("missing-lf") ? "Hello JVM!" : "Hello JVM!\n";
+    System.out.write(output.getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
   static final class ManagementFactoryArgs {
     static List<String> input() {
@@ -126,7 +127,7 @@ class JarStartupTimingCheck(unittest.TestCase):
         run_dir = output / "launch-01"
         self.assertEqual(run["launch_class"], "first_launch")
         self.assertTrue(run["accepted_trace"])
-        self.assertEqual((run_dir / "stdout.bin").read_bytes(), b"Hello JVM!")
+        self.assertEqual((run_dir / "stdout.bin").read_bytes(), b"Hello JVM!\n")
         self.assertEqual((run_dir / "stderr.bin").read_bytes(), b"")
         self.assertEqual(len(run["trace_records"]), 2)
         self.assertEqual(run["orphan_verdict"], "clean")
@@ -142,6 +143,15 @@ class JarStartupTimingCheck(unittest.TestCase):
         self.assertFalse(run["accepted"])
         self.assertFalse(run["trace_present"])
         self.assertEqual(run["status"], 0)
+        self.assertEqual((output / "launch-01" / "stdout.bin").read_bytes(), b"Hello JVM!\n")
+
+    def test_missing_stdout_newline_is_rejected_and_raw_output_is_retained(self) -> None:
+        output = self.root / "missing-lf"
+        proc = self.invoke(output, "missing-lf")
+        self.assertEqual(proc.returncode, 1)
+        run = json.loads((output / "launch-01" / "run.json").read_text(encoding="utf-8"))
+        self.assertFalse(run["accepted"])
+        self.assertEqual(run["stdout_bytes"], 10)
         self.assertEqual((output / "launch-01" / "stdout.bin").read_bytes(), b"Hello JVM!")
 
     def test_timeout_is_rejected_and_output_is_retained(self) -> None:

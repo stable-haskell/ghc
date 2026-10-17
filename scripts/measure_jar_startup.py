@@ -267,7 +267,7 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
                 and not sampled.get("rss_cap_exceeded") and sampled.get("rss_sampling_error") is None
                 and sampled.get("rss_sample_count", 0) > 0
                 and not sampled.get("rss_sampling_unknown", True)
-                and stdout_bytes == b"Hello JVM!" and stderr_bytes == b"")
+                and stdout_bytes == b"Hello JVM!\n" and stderr_bytes == b"")
     result["accepted"] = accepted
     (run_dir / "run.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return result
