@@ -1,40 +1,60 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Installed native compiler CLI entry: argv into 'PipelineRequest'.
 --
--- This module connects the qualified pieces toward the installed native
--- CLI\/JAR path (Goals 0029\/0030 direction): it parses an operator
--- invocation, reads the caller-bound schema document through the frozen
--- 'BoundedInput' helper, builds the qualified-frontend 'SupervisedRequest',
--- and runs 'Pipeline.runPipeline'. It adds argv handling and exit codes
--- only -- no new validation, no new crypto, no new spawn machinery:
+-- PROTOTYPE JSTG-only wiring toward the installed native CLI\/JAR path
+-- (Goals 0029\/0030 direction) -- explicitly NOT an installed user
+-- compiler: it does not version-bind the frontend, does not vet
+-- @--frontend-args@, and trusts the operator-supplied tool paths below.
+-- It adds argv handling and exit codes only -- no new validation, no
+-- new crypto, no new spawn machinery:
 --
 -- * discovery\/integrity\/admission\/binding\/freshness\/supervised run\/
 --   bounded read\/full validation\/atomic publish are all 'Pipeline';
--- * digests come from the established pinned @sha256sum@ tool executed
+-- * the consumed schema is BOUND before parse\/use: the @--schema@
+--   file must be byte-identical to the discovered installed validator
+--   schema ('InstalledLayout.validatorSchema'), whose recomputed digest
+--   must equal the pinned 'schemaSha256' (mirroring the live harness
+--   warm-hash check); an alternate file without matching bytes refuses.
+--   No caller hash assertion is accepted as proof -- without this, a
+--   real frontend output could be validated against a weakened
+--   alternate schema while borrowing the installed digest.
+-- * the consumed schema text passes the established
+--   'CanonicalValidate' size\/depth preflight BEFORE the recursive
+--   'parseJson' sees it (bounded bytes alone do not bound depth).
+-- * digests come from the operator-supplied @sha256sum@ tool executed
 --   through qualified 'SupervisedCapture'; Haskell only transports and
---   parses the one-line ASCII output (first token must be exactly 64
---   hex characters). A manifest-as-PASS provider is refused by
---   construction: every digest is recomputed per file per run.
--- * the schema document is read bounded ('readBoundedInput') and parsed
---   with 'Jstg.Json.parseJson'; unreadable\/unparsable schema is a
---   caller usage failure, never a pipeline refusal.
+--   parses the one-line ASCII output. The @--sha256sum@\/@--supervisor@
+--   paths are operator-trusted prototype inputs (relative\/unresolvable
+--   refused downstream by the supervisor argv gate); their pinning is
+--   the operator's, NOT proven here. The provider recomputes a digest
+--   per file per run (no manifest cache), but that alone does not make
+--   the tool pinned-by-construction.
 --
 -- Exit codes: 0 admitted+published; 1 pipeline refusal (evidence on
--- stderr); 2 caller usage\/input failure. Genuine async cancels
--- propagate: nothing here catches 'SomeException', so a killed caller
--- stays killed (matching 'Pipeline.runPipeline').
+-- stderr); 2 caller usage\/input\/environment failure. Genuine async
+-- cancels propagate: nothing here catches 'SomeException', so a killed
+-- caller stays killed (matching 'Pipeline.runPipeline').
 --
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14
--- @-Wall -Werror@ typecheck plus the exact @-i@ search-path wiring are
--- owed to a Root strict window; no GHC\/java\/build launch happened
--- here (Root holds the heavy lease for the live Pipeline qualification).
--- Pinned GHC 9.14, base\/directory\/filepath\/unix plus the committed
--- sibling modules (imported read-only, never edited).
+-- @-Wall -Werror@ typecheck, argv-parse\/refusal check legs, and the
+-- exact @-i@ search-path wiring are owed to a Root strict window; no
+-- GHC\/java\/build launch happened here (Root holds the heavy lease
+-- for the live Pipeline qualification). Pinned GHC 9.14,
+-- base\/directory\/filepath\/unix plus the committed sibling modules
+-- (imported read-only, never edited).
 module Main where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
+import qualified CanonicalValidate
 import Capture (DrainOutcome (..))
-import Data.Char (chr, isHexDigit)
+import Data.Char (chr)
+import InstalledResources
+  ( DigestProvider
+  , DiscoveredResources (..)
+  , InstalledLayout (..)
+  , discoverInstalledResources
+  , schemaSha256
+  )
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline
   ( PipelineRequest (..)
@@ -52,6 +72,7 @@ import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hPutStrLn, stderr, stdout)
 import Text.Read (readMaybe)
+import Validate (Verdict (..))
 
 -- | Parsed operator invocation. Every tool path is caller-bound; this
 -- module resolves nothing and defaults no provider.
@@ -71,7 +92,8 @@ data CliOpts = CliOpts
   } deriving (Eq, Show)
 
 -- | Small fixed caps for the one-line digest runs: a complete sha256sum
--- line is ~100 bytes; anything capped or undrained refuses loudly.
+-- line is ~100 bytes plus the supervisor terminal line; anything
+-- capped, hit-bound, or undrained refuses loudly.
 digestCaps :: CaptureCaps
 digestCaps =
   CaptureCaps
@@ -81,34 +103,105 @@ digestCaps =
     , drainStderr = 4096
     }
 
--- | Digest provider over the established pinned @sha256sum@: run
--- @sha256sum path@ through qualified supervised capture and take the
--- first whitespace-delimited token iff it is exactly 64 hex characters.
--- Anything else (non-'ProcOk', capped\/undrained stdout, malformed
--- output) is a 'Left' refusal string, which 'Pipeline' carries as an
--- integrity refusal. No hash is computed in Haskell.
+-- | Exact supervisor terminal marker observed on a clean tool run
+-- (supervisor protocol; same marker the live harness requires on
+-- stderr). A digest run counts only when stderr is EXACTLY this line:
+-- anything else means the run did not reach the expected terminal.
+supervisorTerminal :: String
+supervisorTerminal = "supervisor: tool-terminal si_code si_status 1 0\n"
+
+-- | Digest provider over the operator-supplied @sha256sum@: run
+-- @sha256sum -- path@ through qualified supervised capture and take
+-- the first whitespace-delimited token iff it is exactly 64 lowercase
+-- hex characters. Acceptance needs the full conjunction: 'ProcOk',
+-- BOTH streams fully drained to EOF with no cap, no hit drain bound
+-- and no failure, plus the expected terminal on stderr. Anything less
+-- is a 'Left' refusal string, which 'Pipeline' carries as an integrity
+-- refusal. No hash is computed in Haskell. The @--@ separator keeps a
+-- @-@-leading path from being option-interpreted.
 shaProvider :: FilePath -> FilePath -> Double -> Double -> FilePath -> IO (Either String String)
 shaProvider supervisor shaExe timeoutSecs cpuSecs path = do
   outcome <-
     runCaptured
-      (SupervisedRequest supervisor shaExe [path] timeoutSecs cpuSecs timeoutSecs)
+      (SupervisedRequest supervisor shaExe ["--", path] timeoutSecs cpuSecs timeoutSecs)
       digestCaps
-  case coProc outcome of
-    ProcOk ->
-      case coStdout outcome of
-        Left capFail ->
-          return (Left ("sha256sum stdout undrained for " ++ path ++ ": " ++ show capFail))
-        Right drain
-          | doCapped drain ->
-              return (Left ("sha256sum stdout capped for " ++ path ++ "; refusing"))
-          | otherwise ->
-              case words (map (chr . fromIntegral) (doKept drain)) of
-                (token : _)
-                  | length token == 64 && all isHexDigit token -> return (Right token)
-                _ ->
-                  return (Left ("sha256sum output malformed for " ++ path))
-    proc ->
-      return (Left ("sha256sum run refused for " ++ path ++ ": " ++ show proc))
+  case (coProc outcome, coStdout outcome, coStderr outcome) of
+    (ProcOk, Right out, Right err)
+      | doEOF out && doEOF err
+      && not (doCapped out) && not (doCapped err)
+      && not (doHitDrainBound out) && not (doHitDrainBound err)
+      && map (chr . fromIntegral) (doKept err) == supervisorTerminal ->
+        case words (map (chr . fromIntegral) (doKept out)) of
+          (token : _)
+            | length token == 64 && all (`elem` "0123456789abcdef") token ->
+                return (Right token)
+          _ -> return (Left ("sha256sum output malformed for " ++ path))
+    _ -> return (Left ("sha256sum run incomplete for " ++ path ++ ": " ++ show outcome))
+
+-- | Provider constructor from CLI options.
+mkProvider :: CliOpts -> DigestProvider
+mkProvider opts =
+  shaProvider (optSupervisor opts) (optSha256sum opts) (optTimeoutSecs opts) (optCpuSecs opts)
+
+-- | Installed schema file from discovered layout.
+installedSchemaOf :: DiscoveredResources -> FilePath
+installedSchemaOf disco = validatorSchema layout
+  where
+    layout :: InstalledLayout
+    layout = discoveredLayout disco
+
+-- | Bind the consumed schema BEFORE parse\/use, in this order:
+--
+-- 1. read the @--schema@ file bounded (unreadable refuses);
+-- 2. read the discovered installed schema file bounded (unreadable refuses);
+-- 3. require byte-identical contents -- an alternate file without
+--    matching bytes refuses here, so a weakened schema can never be
+--    validated while borrowing the installed digest;
+-- 4. recompute the installed file's digest and require it to equal the
+--    pinned 'schemaSha256' (live-harness warm-hash leg; computed, never
+--    a caller assertion);
+-- 5. run the established 'CanonicalValidate' size\/depth preflight over
+--    the consumed text BEFORE the recursive 'parseJson' sees it.
+--
+-- Failure at any leg is a caller usage failure ('Left'), never a
+-- pipeline stage refusal.
+bindSchema :: CliOpts -> DigestProvider -> FilePath -> IO (Either String JVal)
+bindSchema opts provider installedSchema = do
+  consumed <- readBoundedInput (optMaxJstgBytes opts) (optSchema opts)
+  case consumed of
+    Left failure -> return (Left ("schema unreadable: " ++ show failure))
+    Right got -> do
+      installed <- readBoundedInput (optMaxJstgBytes opts) installedSchema
+      case installed of
+        Left failure ->
+          return (Left ("installed schema unreadable: " ++ show failure))
+        Right want
+          | rawBytes got /= rawBytes want ->
+              return
+                (Left
+                  ("schema file does not match the installed validator schema byte-for-byte; refusing alternate schema"))
+          | otherwise -> do
+              warm <- provider installedSchema
+              case warm of
+                Right digest | digest == schemaSha256 -> checkText (decodedText got)
+                Right _ ->
+                  return
+                    (Left
+                      ("installed schema digest does not match the pinned schema hash; refusing"))
+                Left why ->
+                  return (Left ("installed schema digest failed: " ++ why))
+  where
+    checkText :: String -> IO (Either String JVal)
+    checkText text =
+      case CanonicalValidate.validateCanonical text of
+        Pass ->
+          case parseJson text of
+            Left err -> return (Left ("schema unparsable: " ++ err))
+            Right val -> return (Right val)
+        other ->
+          return
+            (Left
+              ("schema text refused by canonical size/depth preflight: " ++ show other))
 
 -- | Usage text naming every required flag.
 usage :: String -> String
@@ -190,61 +283,50 @@ parseOpts argv = go argv emptyOpts
       | null (optSha256sum opts) = Left "missing --sha256sum"
       | otherwise = Right opts
 
--- | Read and parse the caller-bound schema document. Failure is usage
--- (exit 2), never a pipeline stage refusal.
-readSchema :: FilePath -> Integer -> IO (Either String JVal)
-readSchema path cap = do
-  input <- readBoundedInput cap path
-  case input of
-    Left failure -> return (Left ("schema unreadable: " ++ show failure))
-    Right bounded ->
-      case parseJson (decodedText bounded) of
-        Left err -> return (Left ("schema unparsable: " ++ err))
-        Right val -> return (Right val)
-
--- | Run one installed compilation: schema in, pipeline through,
--- receipt out.
+-- | Run one installed compilation: discover, bind schema, pipeline
+-- through, receipt out. Discovery or schema-binding failure is caller
+-- usage (exit 2); only a run pipeline refusal is exit 1.
 runCli :: CliOpts -> IO ExitCode
 runCli opts = do
-  schema <- readSchema (optSchema opts) (optMaxJstgBytes opts)
-  case schema of
-    Left why -> do
-      hPutStrLn stderr why
+  disco <- discoverInstalledResources (optHome opts)
+  case disco of
+    Left refusal -> do
+      hPutStrLn stderr ("install undiscoverable: " ++ show refusal)
       return (ExitFailure 2)
-    Right val -> do
-      let req =
-            PipelineRequest
-              { plHome = optHome opts
-              , plDigestProvider =
-                  Just
-                    ( shaProvider
+    Right resources -> do
+      let provider = mkProvider opts
+      schema <- bindSchema opts provider (installedSchemaOf resources)
+      case schema of
+        Left why -> do
+          hPutStrLn stderr why
+          return (ExitFailure 2)
+        Right val -> do
+          let req =
+                PipelineRequest
+                  { plHome = optHome opts
+                  , plDigestProvider = Just provider
+                  , plFrontend =
+                      SupervisedRequest
                         (optSupervisor opts)
-                        (optSha256sum opts)
+                        (optFrontend opts)
+                        (optFrontendArgs opts)
                         (optTimeoutSecs opts)
                         (optCpuSecs opts)
-                    )
-              , plFrontend =
-                  SupervisedRequest
-                    (optSupervisor opts)
-                    (optFrontend opts)
-                    (optFrontendArgs opts)
-                    (optTimeoutSecs opts)
-                    (optCpuSecs opts)
-                    (optTimeoutSecs opts)
-              , plCaps = optCaps opts
-              , plJstgOut = optJstgOut opts
-              , plMaxJstgBytes = optMaxJstgBytes opts
-              , plSchema = val
-              , plPublish = optPublish opts
-              }
-      outcome <- runPipeline req
-      case outcome of
-        Left failure -> do
-          hPutStrLn stderr ("pipeline refused: " ++ show failure)
-          return (ExitFailure 1)
-        Right success -> do
-          hPutStrLn stdout ("published " ++ psPublish success ++ " " ++ show (psJstgBytes success) ++ "B via " ++ psTool success)
-          return ExitSuccess
+                        (optTimeoutSecs opts)
+                  , plCaps = optCaps opts
+                  , plJstgOut = optJstgOut opts
+                  , plMaxJstgBytes = optMaxJstgBytes opts
+                  , plSchema = val
+                  , plPublish = optPublish opts
+                  }
+          outcome <- runPipeline req
+          case outcome of
+            Left failure -> do
+              hPutStrLn stderr ("pipeline refused: " ++ show failure)
+              return (ExitFailure 1)
+            Right success -> do
+              hPutStrLn stdout ("published " ++ psPublish success ++ " " ++ show (psJstgBytes success) ++ "B via " ++ psTool success)
+              return ExitSuccess
 
 -- | Entry point.
 main :: IO ()
