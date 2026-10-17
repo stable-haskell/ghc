@@ -710,6 +710,11 @@ def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
     return r
 
 
+def doc_base_separator_bad(doc_base: str) -> bool:
+    """True unless the document base is a plain module file stem."""
+    return not doc_base or "/" in doc_base or "\\" in doc_base or doc_base in (".", "..")
+
+
 def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[str]) -> int:
     """Opt-in Haskell worker lowering: run the encoder tool on the selected
     exported user document and write the sidecar the Java bridge discovers.
@@ -738,9 +743,27 @@ def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list
         print(f"{DEMO_PROG}: --worker-lowering document {want} not among exported user docs", file=sys.stderr)
         return 1
     doc_bytes = Path(doc).read_bytes()
+    # The only Haskell source this script can prove the frontend
+    # consumed is `src` itself (it is passed explicitly on the
+    # frontend command line). The lowered document's source is bound
+    # to that exact file: <doc_base>.hs must BE the compiled source,
+    # never merely a same-directory guess. In particular a supplied
+    # A.hs declaring `module Main` next to an untouched Main.hs
+    # refuses: binding Main.hs would hash a file the frontend never
+    # read. Documents reached only through sibling imports likewise
+    # refuse until a module-to-file mapping is proven.
+    if doc_base_separator_bad(doc_base):
+        print(f"{DEMO_PROG}: --worker-lowering document {want} is not a plain module file name",
+              file=sys.stderr)
+        return 1
     hs = src.parent / (doc_base + ".hs")
-    if not hs.is_file():
-        print(f"{DEMO_PROG}: --worker-lowering source {hs} missing", file=sys.stderr)
+    try:
+        same_file = hs.resolve() == src.resolve()
+    except OSError:
+        same_file = False
+    if not same_file or not hs.is_file():
+        print(f"{DEMO_PROG}: --worker-lowering source {hs} is not the compiled source {src}",
+              file=sys.stderr)
         return 1
     try:
         # Production selection: exact qualified identity via the
