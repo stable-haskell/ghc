@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-negate -i../plan-word -i../plan-word-complement -i../plan-word-literal -i../plan-word-cast
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -60,6 +60,14 @@
 --   nonzero bank, and 'routeWorker' lowers it to a plan holding sub
 --   and ldc with no branch; the twelve-lane refusal names the Literal
 --   lane.
+-- * the Word2Int projector admits one strict direct @word2Int#@ document
+--   while all thirteen other lanes refuse it (and it refuses the int
+--   and word case and direct-op documents, including the reverse cast),
+--   the route additionally refuses on nonzero bank, and 'routeWorker'
+--   lowers it to a traffic-only plan with no arithmetic and no branch;
+--   the fourteen-lane refusal names both cast lanes.
+-- * the Int2Word projector admits one strict direct @int2Word#@ document
+--   with the mirror image of the Word2Int legs.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -85,6 +93,7 @@ import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import WordCast (projectInt2WordPlan, projectWord2IntPlan)
 import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
@@ -364,6 +373,53 @@ docLit =
           ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct word2Int# worker identity (mirrors the WordCastCheck rawWord2Int shape).
+wantW2I :: WantedWorker
+wantW2I = WantedWorker "main" "Main" "rawWord2Int" "v"
+
+-- | Direct int2Word# worker identity (mirrors the WordCastCheck rawInt2Word shape).
+wantI2W :: WantedWorker
+wantI2W = WantedWorker "main" "Main" "rawInt2Word" "v"
+
+-- | Carried method bindings: bank 0 fixed by the unary lanes (route
+-- enforces, projectors take bankless refs).
+methodW2I, methodI2W :: MethodSpec
+methodW2I = MethodSpec "hs/main/Main" "b4" 0 1
+methodI2W = MethodSpec "hs/main/Main" "b3" 0 1
+
+castLocal :: String -> JVal
+castLocal name = JObj
+  [("entity", JStr "binding"), ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+castGlobal :: String -> JVal
+castGlobal name = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", name), ("ns", JStr "v"), ("unit", JStr "main")]
+
+castVar :: JVal -> JVal
+castVar ident = JObj [("var", ident)]
+
+castArg :: String -> JVal -> JVal
+castArg rep ident = JObj [("id", ident), ("reps", JArr [JStr rep])]
+
+-- | Minimal direct cast worker documents: the binder/closure/op/operand
+-- shapes the cast projectors admit. Not frontend exports.
+castDoc :: String -> String -> String -> String -> JVal
+castDoc worker fromRep opName toRep =
+  let only = castLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", castGlobal worker), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [castArg fromRep only]), ("body", JObj
+            [("args", JArr [castVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr opName)])
+            ,("result_reps", JArr [JStr toRep])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr toRep]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+docW2I, docI2W :: JVal
+docW2I = castDoc "rawWord2Int" "word" "word2Int#" "int"
+docI2W = castDoc "rawInt2Word" "int" "int2Word#" "word"
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -459,6 +515,8 @@ main = do
   wordPlan <- routedPlan "Word document routes" (routeWorker wantWord methodWord docHashA docHashB docWord)
   cmplPlan <- routedPlan "Complement document routes" (routeWorker wantCmpl methodCmpl docHashA docHashB docCmpl)
   litPlan <- routedPlan "Literal document routes" (routeWorker wantLit methodLit docHashA docHashB docLit)
+  w2iPlan <- routedPlan "Word2Int document routes" (routeWorker wantW2I methodW2I docHashA docHashB docW2I)
+  i2wPlan <- routedPlan "Int2Word document routes" (routeWorker wantI2W methodI2W docHashA docHashB docI2W)
   fails <-
     fmap sum
       (sequence
@@ -897,6 +955,238 @@ main = do
             "twelve-lane refusal names the Literal lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Literal refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word2Int projector admits direct word2Int# document"
+            (case projectWord2IntPlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct word2Int# document"
+            (case projectMvpWorker wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct word2Int# document"
+            (case projectEqualWorker wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct word2Int# document"
+            (case projectArithmeticPlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct word2Int# document"
+            (case projectPredicatePlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct word2Int# document"
+            (case projectChainPlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct word2Int# document"
+            (case projectChainThreePlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct word2Int# document"
+            (case projectOrderCasePlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct word2Int# document"
+            (case projectNeqCasePlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct word2Int# document"
+            (case projectNegatePlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct word2Int# document"
+            (case projectWordPlan wantW2I methodW2I docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct word2Int# document"
+            (case projectWordComplementPlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct word2Int# document"
+            (case projectWordLiteralPlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses actual ==# case document"
+            (case projectWord2IntPlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct -# document"
+            (case projectWord2IntPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct plusWord# document"
+            (case projectWord2IntPlan wantWord (toRef methodWord) docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct negate document"
+            (case projectWord2IntPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses direct not# document"
+            (case projectWord2IntPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses literal document"
+            (case projectWord2IntPlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word2Int projector refuses reverse int2Word# document"
+            (case projectWord2IntPlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses word2Int document on nonzero bank"
+            (case routeWorker wantW2I (methodW2I { msBankX = 5 }) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Word2Int plan is traffic-only with no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p)
+              && not (hasOp isOLMul p) && not (hasOp isOLCmp p)
+              && not (hasOp isOLdcLong p) && not (hasOp isIfeq p)
+              && not (hasOp isIflt p)) w2iPlan)
+        , check
+            "Int2Word projector admits direct int2Word# document"
+            (case projectInt2WordPlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct int2Word# document"
+            (case projectMvpWorker wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct int2Word# document"
+            (case projectEqualWorker wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct int2Word# document"
+            (case projectArithmeticPlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct int2Word# document"
+            (case projectPredicatePlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct int2Word# document"
+            (case projectChainPlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "ChainThree projector refuses direct int2Word# document"
+            (case projectChainThreePlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "OrderCase projector refuses direct int2Word# document"
+            (case projectOrderCasePlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "NeqCase projector refuses direct int2Word# document"
+            (case projectNeqCasePlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct int2Word# document"
+            (case projectNegatePlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word projector refuses direct int2Word# document"
+            (case projectWordPlan wantI2W methodI2W docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Complement projector refuses direct int2Word# document"
+            (case projectWordComplementPlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Literal projector refuses direct int2Word# document"
+            (case projectWordLiteralPlan wantI2W (toRef methodI2W) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses actual ==# case document"
+            (case projectInt2WordPlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct -# document"
+            (case projectInt2WordPlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct plusWord# document"
+            (case projectInt2WordPlan wantWord (toRef methodWord) docHashA docHashB docWord of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct negate document"
+            (case projectInt2WordPlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses direct not# document"
+            (case projectInt2WordPlan wantCmpl (toRef methodCmpl) docHashA docHashB docCmpl of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses literal document"
+            (case projectInt2WordPlan wantLit (toRef methodLit) docHashA docHashB docLit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int2Word projector refuses reverse word2Int# document"
+            (case projectInt2WordPlan wantW2I (toRef methodW2I) docHashA docHashB docW2I of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses int2Word document on nonzero bank"
+            (case routeWorker wantI2W (methodI2W { msBankX = 5 }) docHashA docHashB docI2W of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Int2Word plan is traffic-only with no branch"
+            (maybe False (\p -> not (hasOp isOLAdd p) && not (hasOp isOLSub p)
+              && not (hasOp isOLMul p) && not (hasOp isOLCmp p)
+              && not (hasOp isOLdcLong p) && not (hasOp isIfeq p)
+              && not (hasOp isIflt p)) i2wPlan)
+        , check
+            "fourteen-lane refusal names the Word2Int lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word2Int refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "fourteen-lane refusal names the Int2Word lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int2Word refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
