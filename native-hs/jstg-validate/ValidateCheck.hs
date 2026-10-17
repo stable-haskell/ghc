@@ -36,9 +36,15 @@ envelopeRequires bindings requires =
     ++ ",\"requires\":" ++ requires ++ ",\"tycons\":[],\"version\":\"2.2-draft\"}"
 
 scalarBind :: String -> String -> String
-scalarBind name reps =
+scalarBind = scalarBindMod "M"
+
+-- | Closure bind entry with an explicit binder module. The runMainIO
+-- wrapper shape -- the same @name@ under distinct modules (e.g.
+-- @Main@ vs @:Main@) -- is two identities, not a duplicate.
+scalarBindMod :: String -> String -> String -> String
+scalarBindMod modName name reps =
   "{\"binder\":{\"exported\":true,"
-    ++ "\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\""
+    ++ "\"id\":{\"entity\":\"binding\",\"module\":\"" ++ modName ++ "\",\"name\":\""
     ++ name ++ "\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":" ++ reps ++ "},"
     ++ "\"rhs\":{\"args\":[],\"body\":{\"e\":\"lit\",\"lit\":{\"l\":\"number\","
     ++ "\"type\":\"int\",\"value\":\"1\"}},\"ccs\":\"dont-care\",\"free\":[],"
@@ -106,6 +112,7 @@ vectors =
   , ("wrong-type", "fail", envelope "{}")
   , ("bad-reps", "fail", envelope ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"int128\"]") ++ "]"))
   , ("dup-name", "uncovered", envelope ("[" ++ bindItem "false" (scalarBind "plusOne" "[\"lifted\"]" ++ "," ++ scalarBind "plusOne" "[\"lifted\"]") ++ "]"))
+  , ("dup-name-distinct-module", "pass", envelope ("[" ++ bindItem "false" (scalarBindMod "Main" "main" "[\"lifted\"]" ++ "," ++ scalarBindMod ":Main" "main" "[\"lifted\"]") ++ "]"))
   , ("uncovered-kind", "uncovered", envelope "[{\"kind\":\"data\"}]")
   , ("uncovered-rhs", "uncovered", envelope ("[" ++ bindItem "false" "{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"t\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"kind\":\"thunk\"}}" ++ "]"))
   , ("accept-vec", "pass", envelopeRequires ("[" ++ bindItem "false" (scalarBind "vdot" "[\"vec:4:float\"]") ++ "]") "[\"vec\"]")

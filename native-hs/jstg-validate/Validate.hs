@@ -76,6 +76,7 @@ module Validate
   , validateJson
   ) where
 
+import Data.List (sortOn)
 import Jstg.Json (JVal (..), parseJson)
 
 data Verdict
@@ -475,8 +476,9 @@ data Issue = Bad String | Out String
   deriving (Eq, Show)
 
 -- | R-BIND: check every @bindings@ element; returns the collected
--- top-level binder names. Unknown item or @rhs@ kinds are outside the
--- rule set: 'Uncovered', never a pass.
+-- top-level binder identities (canonical full identities, not bare
+-- names). Unknown item or @rhs@ kinds are outside the rule set:
+-- 'Uncovered', never a pass.
 checkItems :: [JVal] -> Either Verdict [String]
 checkItems = go []
   where
@@ -535,11 +537,20 @@ topBinderName binder =
       Right name
     _ -> Left "R-BIND: binder needs exported boolean, id object, reps array"
 
+-- | Canonical full binder identity for R-DUP: the whole id object
+-- with sorted keys, rendered deterministically. String equality here
+-- is whole-id-object equality (the 'BinderValidate' @ordered@ notion):
+-- every present field must agree, so a wrapper differing only in
+-- @module@ (e.g. @:Main@ vs @M@ under the same @name@) is NOT a
+-- duplicate. The bare @name@ alone must never decide duplication.
 binderIdName :: [(String, JVal)] -> Either String String
 binderIdName ident =
   case lookup "name" ident of
-    Just (JStr n) | not (null n) -> Right n
+    Just (JStr n) | not (null n) -> Right (canonicalIdent ident)
     _ -> Left "R-BIND: binder id needs a non-empty name string"
+
+canonicalIdent :: [(String, JVal)] -> String
+canonicalIdent fields = show (JObj (sortOn fst fields))
 
 checkRhsKind :: [(String, JVal)] -> Either Issue ()
 checkRhsKind rhs =
@@ -655,10 +666,12 @@ validNat "0" = True
 validNat (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 validNat _ = False
 
--- | Duplicate top-level binding names: NO contract rule (the schema's
--- @uniqueItems@ covers only @opt_flags@ and @requires@), so this is
--- 'Uncovered', never a pass or a slice-level fail. Name-identity
--- admission stays with the production pipeline.
+-- | Duplicate top-level binder identities: NO contract rule (the
+-- schema's @uniqueItems@ covers only @opt_flags@ and @requires@), so
+-- this is 'Uncovered', never a pass or a slice-level fail. Comparison
+-- is over canonical full identities (every id field must agree);
+-- sharing a bare @name@ across distinct identities is not a duplicate.
+-- True full-identity duplicates still refuse here.
 checkNames :: [String] -> Verdict
 checkNames names =
   case findDup names of
