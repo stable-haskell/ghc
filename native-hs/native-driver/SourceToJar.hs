@@ -133,6 +133,7 @@ import Control.Exception
   , finally
   , fromException
   , mask
+  , onException
   , throwIO
   , try
   )
@@ -831,7 +832,9 @@ digestSource req =
 -- the receipt must attest the bytes the frontend actually read, never
 -- bytes swapped in mid-build (the writer and helper never read the
 -- source, so only this guard binds the attestation). Checked after
--- the frontend run and again before final publication.
+-- the frontend run and again before final publication. This is a
+-- stable-input assumption, not an immutability proof: an ABA swap
+-- back to identical bytes between the two digests is undetectable.
 checkSourceStable :: JarRequest -> String -> IO (Either JarFailure ())
 checkSourceStable req before = do
   again <- digestSource req
@@ -1074,25 +1077,33 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
 -- output are never treated as proof that no sidecar exists. Only a
 -- file this call created is ever removed, and only on a failed write;
 -- a failed open removes nothing.
+--
+-- Async discipline: the whole acquisition runs masked and only the
+-- blocking write restores interruptibility. The raw descriptor is
+-- closed ONLY before the handle transfer; after the transfer the
+-- handle is the single owner and only 'hClose' runs, so no
+-- double-close can hand a recycled descriptor to another thread.
+-- Cleanup on failure closes and unlinks exactly once per outcome.
 writeBytesExclusive :: FilePath -> BS.ByteString -> IO (Either String ())
-writeBytesExclusive path bytes = do
+writeBytesExclusive path bytes = mask $ \restore -> do
   opened <-
     try (openFd path WriteOnly (Just 0o644) (defaultFileFlags { exclusive = True })) :: IO (Either IOException Fd)
   case opened of
     Left _ ->
       return (Left ("refusing to create over an existing path: " ++ path))
     Right fd -> do
-      written <- try (do
-        handle <- fdToHandle fd
-        BS.hPut handle bytes
+      result <- try (do
+        handle <- fdToHandle fd `onException` closeRaw fd
+        restore (BS.hPut handle bytes) `onException` abandon handle
         hClose handle) :: IO (Either IOException ())
-      case written of
+      case result of
         Left err -> do
-          closeFd fd `catch` ignoreOwned
           removeFile path `catch` ignoreOwned
           return (Left ("exclusive write failed: " ++ path ++ ": " ++ show err))
         Right () -> return (Right ())
   where
+    closeRaw fd = closeFd fd `catch` ignoreOwned
+    abandon handle = (hClose handle `catch` ignoreOwned) >> (removeFile path `catch` ignoreOwned)
     ignoreOwned :: IOException -> IO ()
     ignoreOwned _ = return ()
 
