@@ -65,3 +65,36 @@ shape, v0 is refused, never widened silently.
   vs native GHC).
 - No JNI/Unsafe assumption; no goal activation; no other primop may
   claim this contract.
+
+## Amendment T1: frozen text transport (2026-10-17, integrator)
+
+DECISION: the ONE concrete transport producers and consumers depend
+on is a single-line ASCII S-expression, total length at most 4096
+bytes, no tabs or newlines:
+
+```
+transport := "(irv0 0 " name " " node {" " node} ")"
+node      := "(param " uint ")"
+           | "(const " int64 ")"
+           | "(add " uint " " uint ")"
+name      := [A-Za-z_$][A-Za-z0-9_$]*   (1 to 64 chars)
+uint      := 0 | [1-9][0-9]*            (value at most 63)
+int64     := -?(0 | [1-9][0-9]*)        (value in [-2^63, 2^63-1])
+```
+
+Exactly one space between tokens. Nodes define indices 0..n-1 in
+order; at most 64 nodes. The parser decodes into the v0 builder (or
+its faithful equivalent), so every builder refusal applies after a
+successful parse.
+
+Refuse-before-consume on: over-4096 bytes, non-ASCII bytes, wrong
+head or version token (head is literally `(irv0 0 `), bad name,
+unknown node head, bad `uint`/`int64` syntax or range, wrong spacing,
+empty node list, trailing bytes, more than 64 nodes. No byte
+serialization is frozen; this text form is the only frozen transport.
+
+Example: `(irv0 0 plusOne (param 0) (const 1) (add 0 1))`
+
+Reference producer: the Haskell worker lowerer (pretty-prints this
+form). Reference consumer: the Java API-writer slice (parses, builds,
+emits). Both are independently testable against these vectors.
