@@ -103,12 +103,18 @@ public final class Main {
       return usage("--jar and at least one document are required");
     }
     try {
-      Map<String, byte[]> out = compile(docs, trace, requireEntry, recordTargets);
+      CompileOutcome result = compileFull(docs, trace, requireEntry, recordTargets);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
-        writeJar(jar, out);
+        writeJar(jar, result.entries);
       } finally {
         end(writing);
+      }
+      // The target record publishes only FULL compiler success including
+      // the JAR write: a writeJar failure publishes no record even though
+      // compilation itself succeeded.
+      if (recordTargets != null && result.entryModule != null) {
+        writeTargetRecord(recordTargets, result.entryModule, result.targetRows, result.docBytes);
       }
       return 0;
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
@@ -133,10 +139,33 @@ public final class Main {
 
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
-    return compile(paths, null, false, null);
+    return compileFull(paths, null, false, null).entries;
   }
 
   private static Map<String, byte[]> compile(
+      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
+      throws IOException, Json.Refused, Codegen.Failure {
+    return compileFull(paths, trace, requireEntry, recordTargets).entries;
+  }
+
+  /** Full compilation result: JAR entries plus plan-target record inputs. */
+  static final class CompileOutcome {
+    final Map<String, byte[]> entries;
+    final String entryModule;
+    final Map<String, List<Map<String, Object>>> targetRows;
+    final Map<String, byte[]> docBytes;
+
+    CompileOutcome(
+        Map<String, byte[]> entries, String entryModule,
+        Map<String, List<Map<String, Object>>> targetRows, Map<String, byte[]> docBytes) {
+      this.entries = entries;
+      this.entryModule = entryModule;
+      this.targetRows = targetRows;
+      this.docBytes = docBytes;
+    }
+  }
+
+  private static CompileOutcome compileFull(
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
@@ -147,7 +176,7 @@ public final class Main {
     }
   }
 
-  private static Map<String, byte[]> compileProgram(
+  private static CompileOutcome compileProgram(
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
@@ -230,10 +259,7 @@ public final class Main {
     } finally {
       end(entry);
     }
-    if (recordTargets != null && entryModule != null) {
-      writeTargetRecord(recordTargets, entryModule, targetRows, docBytes);
-    }
-    return entries;
+    return new CompileOutcome(entries, entryModule, targetRows, docBytes);
   }
 
   /**

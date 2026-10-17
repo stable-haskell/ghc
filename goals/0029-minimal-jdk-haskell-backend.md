@@ -450,7 +450,8 @@ compiler-recorded entry (selected by the exact entry flag),
 never last-doc or all-modules-under-one-hash; the worker JSON
 fullIdent matches the original binder including optional ord,
 and owner and class are both kept (no equality assumption).
-Written atomically on FULL success only; strict unique
+Written atomically on FULL success including the JAR
+write only (a write failure publishes nothing); strict unique
 entries; file at most @1MiB@ with at most 1024 entries;
 otherwise the compiler writes an explicit
 @{"plan_targets_v": 1, "outside_auto_budget": true, ...}@
