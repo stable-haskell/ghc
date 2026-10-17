@@ -718,7 +718,7 @@ final class Semantics {
         }
       }
     } else if ("prim".equals(Value.text(altType, "t"))) {
-      rep(Value.text((Value.Obj) Value.field(altType, "rep"), "rep"), path + "/alt_type/rep");
+      rep(Value.text(altType, "rep"), path + "/alt_type/rep");
     }
     ArrayList<Integer> defaults = new ArrayList<>();
     for (int k = 0; k < alts.size(); k++) {
