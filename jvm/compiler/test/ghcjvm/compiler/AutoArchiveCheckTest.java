@@ -27,8 +27,9 @@ import java.util.jar.JarOutputStream;
  * <p>Run: {@code java -cp CHECK_CLASSES:COMPILER_CP
  * ghcjvm.compiler.AutoArchiveCheckTest RECORD_FILE ORDINARY_JAR ABSENT_OWNED_DIR}.
  * All arguments are absolute. Supply a caller-bound, valid bounded record and
- * matching REAL compiled ordinary JAR, with entry metadata, exactly one
- * non-root ns=v parent-absent value row, its actual class/link binding,
+ * matching REAL compiled ordinary JAR, with entry metadata, at least one
+ * non-root ns=v parent-absent value row (first eligible in recorded order
+ * is the mutation target), its actual class/link binding,
  * another compiled class, and an original
  * unrelated link manifest larger than 1MiB. Every mutant targets that same
  * value row by full identity; the compiler-recorded entry root is never
@@ -150,35 +151,26 @@ public final class AutoArchiveCheckTest {
 
   // The compiler-recorded entry root is never a mutation target: field
   // mutants on the root remove its admitted root and old matched pairs fail
-  // root checks instead of the rule under test. Select the single non-root
-  // ns=v parent-absent value row by its five-key identity projection
-  // against the actual JAR ENTRY; ord may be present on the value row.
+  // root checks instead of the rule under test. Select the first eligible
+  // row in recorded order: any ns=v parent-absent worker that is not the
+  // exact compiler-recorded root identity from the actual JAR ENTRY.
+  // At least one eligible row is required (explicit UNRUN if none); the
+  // selected FULL identity must then match exactly one row via mutateRow.
   private static Map<String, Object> selectValueRow(Map<String, Object> record,
       Map<String, Object> rootId) throws Exception {
     List<Object> rows = array(record.get("targets"));
-    Map<String, Object> selected = null;
     for (Object item : rows) {
       Map<String, Object> row = object(item);
       Map<String, Object> id = object(row.get("worker"));
-      Map<String, Object> shape = new LinkedHashMap<>();
-      for (String key : List.of("entity", "unit", "module", "name", "ns")) {
-        shape.put(key, id.get(key));
-      }
-      if (rootId.equals(shape)) {
+      if (rootId.equals(id)) {
         continue;
       }
       if (!"v".equals(id.get("ns")) || id.containsKey("parent")) {
         continue;
       }
-      if (selected != null) {
-        throw new IllegalArgumentException("UNRUN: fixture record must have exactly one non-root ns=v parent-absent value row");
-      }
-      selected = row;
+      return row;
     }
-    if (selected == null) {
-      throw new IllegalArgumentException("UNRUN: fixture record has no non-root ns=v parent-absent value row");
-    }
-    return selected;
+    throw new IllegalArgumentException("UNRUN: fixture record has no eligible non-root ns=v parent-absent value row");
   }
 
   // Every mutant targets the SAME selected full-identity row: the key must
@@ -315,7 +307,7 @@ public final class AutoArchiveCheckTest {
       }
     }
     if (otherClass == null || unrelatedEntry == null || unrelatedBytes == null) {
-      throw new IllegalArgumentException("UNRUN: supply a real pair with another class, unrelated original link metadata over 1MiB, and exactly one non-root ns=v parent-absent value row");
+      throw new IllegalArgumentException("UNRUN: supply a real pair with another class, unrelated original link metadata over 1MiB, and at least one non-root ns=v parent-absent value row");
     }
     check("original unrelated manifest exceeds selected-link cap", unrelatedBytes.length > LINK_CAP);
     // Reinsert the ORIGINAL legitimate payload, not malformed padding or a
