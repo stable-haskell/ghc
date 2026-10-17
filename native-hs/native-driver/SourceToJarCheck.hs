@@ -35,6 +35,7 @@ module Main where
 
 import Control.Exception (bracket)
 import Data.List (isInfixOf)
+import DriverBinding (readToolRecord)
 import InstalledResources (InstalledLayout (..))
 import Jstg.Json (JVal (..), parseJson)
 import SourceToJar
@@ -206,6 +207,37 @@ noOutputLeg sandbox = do
       Left (JarUsage _) -> not (any (".stage" `isInfixOf`) entries)
       _ -> False)
 
+-- | Installed tool records resolve exactly one absolute path line and
+-- refuse missing, relative, blank, or multi-line records loudly
+-- (no PATH search, no guessing; interior spaces are preserved).
+recordLegs :: FilePath -> IO Int
+recordLegs sandbox = do
+  let home = sandbox </> "home"
+      recordDir = home </> "libexec/ghc-jvm"
+  createDirectoryIfMissing True recordDir
+  writeFile (recordDir </> "good.txt") "/abs/sup\n"
+  writeFile (recordDir </> "spaced.txt") "/abs/with space/sup\n"
+  writeFile (recordDir </> "relative.txt") "rel/sup\n"
+  writeFile (recordDir </> "blank.txt") "\n   \n"
+  writeFile (recordDir </> "multi.txt") "/abs/a\n/abs/b\n"
+  good <- readToolRecord home "good.txt"
+  spaced <- readToolRecord home "spaced.txt"
+  missing <- readToolRecord home "absent.txt"
+  relative <- readToolRecord home "relative.txt"
+  blank <- readToolRecord home "blank.txt"
+  multi <- readToolRecord home "multi.txt"
+  first <- check "tool record resolves absolute path" (good == Right "/abs/sup")
+  second <- check "tool record preserves interior spaces" (spaced == Right "/abs/with space/sup")
+  third <- check "missing record refuses" (isRefusal missing)
+  fourth <- check "relative record refuses" (isRefusal relative)
+  fifth <- check "blank record refuses" (isRefusal blank)
+  sixth <- check "multi-line record refuses" (isRefusal multi)
+  return (first + second + third + fourth + fifth + sixth)
+  where
+    isRefusal :: Either String FilePath -> Bool
+    isRefusal (Left _) = True
+    isRefusal (Right _) = False
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -215,7 +247,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root])
         return (sum own))
   if fails /= 0
     then do
