@@ -1088,8 +1088,11 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
 -- handle transfer (transfer failure closes and unlinks); after the
 -- transfer the handle is the single owner closed exactly once by the
 -- bracket release, so no double-close can hand a recycled descriptor
--- to another thread. Every failure unlinks the owned created path
--- and async cancellations propagate; a failed open removes nothing.
+-- to another thread. The whole bracket expression carries the unlink
+-- guard (not only the body), so even an async rethrown by the
+-- release close after a completed flush still unlinks; every failure
+-- unlinks the owned created path and async cancellations propagate.
+-- A failed open removes nothing.
 writeBytesExclusive :: FilePath -> BS.ByteString -> IO (Either String ())
 writeBytesExclusive path bytes = mask $ \restore -> do
   opened <-
@@ -1101,7 +1104,7 @@ writeBytesExclusive path bytes = mask $ \restore -> do
       result <- try (bracket
         (fdToHandle fd `onException` (closeRaw fd >> unlinkOwned))
         hClose
-        (\handle -> restore (BS.hPut handle bytes) `onException` unlinkOwned)) :: IO (Either IOException ())
+        (\handle -> restore (BS.hPut handle bytes)) `onException` unlinkOwned) :: IO (Either IOException ())
       case result of
         Left err -> do
           removeFile path `catch` ignoreOwned
