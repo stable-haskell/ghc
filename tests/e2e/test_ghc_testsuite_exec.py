@@ -25,6 +25,7 @@ invocation claim and no Goal 17 claim.
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import sys
 import tempfile
@@ -173,14 +174,28 @@ class ExecRoute(unittest.TestCase):
         return ghc
 
     def _resultdir(self) -> Path:
+        """Caller-owned resultdir when GHC_JVM_EXEC_RESULTDIR is set.
+
+        Owned dir: per-case child dirs retained, never cleaned (caller
+        evidence). Default tmp still cleans up after itself.
+        """
+        owned_env = os.environ.get("GHC_JVM_EXEC_RESULTDIR")
+        if owned_env:
+            owned = Path(owned_env) / self.id().replace(".", "_")
+            owned.mkdir(parents=True, exist_ok=True)
+            return owned
         owned = Path(tempfile.mkdtemp(prefix="exec-evidence-"))
         self.addCleanup(shutil.rmtree, owned, True)
         return owned
 
     def _check_stage_files(self, rdir: Path, rep: route.CaseReport) -> None:
         for stage_name, sev in rep.stages.items():
-            metas = sorted(rdir.glob(f"{rep.name}-*-{stage_name}.json"))
-            self.assertTrue(metas, f"{rep.name} {rep.leg}: no persisted {stage_name} evidence")
+            # Exact per-leg match: a "{case}-*" glob would read the OTHER
+            # leg's compile evidence once both legs persist.
+            metas = sorted(rdir.glob(f"{rep.name}-{rep.leg}-{stage_name}.json"))
+            self.assertEqual(len(metas), 1,
+                             f"{rep.name} {rep.leg}: want exactly one persisted "
+                             f"{stage_name} evidence file, found {len(metas)}")
             raw_out = metas[0].with_name(metas[0].name[:-len(".json")] + ".stdout")
             raw_err = metas[0].with_name(metas[0].name[:-len(".json")] + ".stderr")
             self.assertTrue(raw_out.is_file(), f"missing raw stdout for {stage_name}")
@@ -225,11 +240,19 @@ class ExecRoute(unittest.TestCase):
             assert rep.jdk is not None
             self.assertTrue(rep.jdk.java_argv0, "JDK argv0 not recorded")
             self.assertTrue(rep.jdk.java_resolved, "resolved java not recorded")
-            self.assertIsInstance(rep.jdk.java_home_set, bool)
-            self.assertIsInstance(rep.jdk.from_java_home, bool)
-            self.assertIsInstance(rep.jdk.verified, bool)
-            jdk_metas = sorted(rdir.glob(f"{rep.name}-*-jdk.json"))
-            self.assertTrue(jdk_metas, "JDK verification not persisted under resultdir")
+            # Derivation/pin asserts (legacy JAVA_HOME booleans exist but
+            # prove nothing): the JDK must come from the install record,
+            # carry its binary pin, and verify.
+            self.assertTrue(rep.jdk.jdk_home, "install jdk_home not recorded")
+            self.assertTrue(rep.jdk.java_sha256, "java binary pin not recorded")
+            self.assertTrue(rep.jdk.verified, f"install JDK not verified: {rep.jdk.note}")
+            jdk_metas = sorted(rdir.glob(f"{rep.name}-{rep.leg}-jdk.json"))
+            self.assertEqual(len(jdk_metas), 1,
+                             f"{rep.name} {rep.leg}: want exactly one persisted "
+                             f"jdk.json, found {len(jdk_metas)}")
+        else:
+            self.assertFalse(sorted(rdir.glob(f"{rep.name}-{rep.leg}-jdk.json")),
+                             f"{rep.name} {rep.leg}: unexpected jdk.json for native leg")
 
     def _paired_case(self, name: str) -> None:
         """One paired test per case: native first (required), then JVM.
