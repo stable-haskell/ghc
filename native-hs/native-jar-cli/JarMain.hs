@@ -83,11 +83,13 @@ import System.FilePath ((</>), takeBaseName)
 import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 
--- | Installed-program version line for @--version@ (parallel to the
--- Java CLI's line, with a distinct provisional binary name).
-nativeVersion :: String
-nativeVersion =
-  "jvm-unknown-java25-ghc-native 0.1.0-prototype "
+-- | Installed-program version line for @--version@: the ACTUAL
+-- invoked command name (parallel to the Java CLI's line), so the
+-- normal alias never permanently prints @-native@. Target,
+-- profile, and driver/backend direction stay fixed and truthful.
+nativeVersion :: String -> String
+nativeVersion prog =
+  prog ++ " 0.1.0-prototype "
     ++ "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25; "
     ++ "driver: native Haskell, Java codegen intermediate)"
 
@@ -333,7 +335,7 @@ main = do
       exitWith ExitSuccess
     else if "--version" `elem` argv
       then do
-        putStrLn nativeVersion
+        putStrLn (nativeVersion prog)
         exitWith ExitSuccess
       else case parseArgs argv of
         Left why -> do
