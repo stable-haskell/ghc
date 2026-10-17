@@ -61,9 +61,9 @@
 -- * Bounded waits only: every wait is a nonblocking
 --   @getProcessStatus False@ poll; there is no blocking waitpid
 --   anywhere, so cleanup cannot overshoot its bound. Signal-send
---   failures are preserved (in the refusal text, and on stderr where
---   the outcome value has no channel for them), never silently
---   dropped.
+--   failures are carried in the refusal text, never silently dropped;
+--   cleanup paths perform no blocking diagnostic IO, so a full
+--   inherited stderr cannot stall a bounded cancel.
 --
 -- Scope honesty (NOT implemented, NOT claimed):
 --
@@ -104,6 +104,7 @@ module ProcAdapter
 import Control.Concurrent (threadDelay)
 import Control.Exception
   ( SomeException
+  , bracketOnError
   , catch
   , finally
   , mask
@@ -114,7 +115,7 @@ import Control.Exception
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import GHC.Clock (getMonotonicTime)
 import System.Exit (ExitCode (..))
-import System.IO (hFlush, hPutStrLn, stderr, stdout)
+import System.IO (hFlush, stderr, stdout)
 import System.Posix.Files (fileAccess)
 import System.Posix.IO (closeFd, createPipe, dupTo, stdInput)
 import System.Posix.Process
@@ -412,14 +413,6 @@ signalLive reaped pid sig = mask_ $ do
         Right () -> return (Right ())
         Left err -> return (Left ("signal send failed: " ++ show err))
 
--- | Note a signal-send failure on stderr (best effort): refusal texts
--- carry failures where the outcome value has a channel for them; this
--- preserves the ones it does not.
-noteSendFailure :: Either String () -> IO ()
-noteSendFailure (Right ()) = return ()
-noteSendFailure (Left why) =
-  ignoreIO (hPutStrLn stderr ("proc-adapter: " ++ why) >> hFlush stderr)
-
 -- | Bounded nonblocking reap: at most @n@ poll slices, never a
 -- blocking waitpid, so cleanup cannot overshoot its bound.
 boundedReap :: Reaped -> ProcessID -> Int -> IO (Maybe ProcessStatus)
@@ -459,11 +452,14 @@ mapCancelled termRes st = case st of
 -- seconds. Holds the supervisor control-stdin pipe open for the run,
 -- polls against a per-invocation monotonic deadline, SIGTERMs (frozen
 -- cancel) then conditionally SIGKILLs on expiry, and always reaps.
--- Acquisition (pipe\/fork\/parent-close) runs under 'mask' with
--- bracket-style cleanup: async abandonment at any point kills (via
--- the containing cancel path, so the tool group is contained) and
--- reaps at most the still-owned child, closes both pipe ends, and
--- converts the failure to a 'ProcRefused' value.
+-- Acquisition runs under 'mask': ownership bookkeeping is allocated
+-- BEFORE fork, the pipe is held by 'bracketOnError' (a fork failure
+-- closes both ends), and owned-child cleanup is installed IMMEDIATELY
+-- after fork with the parent-close INSIDE the emergency coverage.
+-- Async abandonment at any point therefore kills (via the containing
+-- cancel path, so the tool group is contained) and reaps at most the
+-- still-owned child, closes both pipe ends, and converts the failure
+-- to a 'ProcRefused' value.
 runSupervisorArgv :: FilePath -> [String] -> Double -> IO ProcOutcome
 runSupervisorArgv sup argv adapterSecs
   | not (isFiniteDouble adapterSecs) =
@@ -478,28 +474,35 @@ runSupervisorArgv sup argv adapterSecs
       hFlush stderr
       start <- getMonotonicTime
       let deadline = start + adapterSecs
-      (pipeR, pipeW) <- createPipe
-      pid <- forkProcess (supervisorChild sup argv pipeR pipeW)
+      -- Ownership bookkeeping BEFORE fork: a throw from fork (or
+      -- anything after) still finds a valid flag for the handler.
       reaped <- newIORef False
-      let emergency :: IO ()
-          emergency =
-            catch
-              (cancelSupervised pid reaped >> return ())
-              (\(_ :: SomeException) -> return ())
-          supervised :: IO ProcOutcome
-          supervised = do
-            closeFd pipeR
-            restore (waitForSupervisor pid reaped deadline)
-              `onException` emergency
-      (supervised `finally` ignoreIO (closeFd pipeW))
-        `catch` \(err :: SomeException) ->
-          return
-            ( ProcRefused
-                ( "adapter wait failed ("
-                    ++ show err
-                    ++ "); supervisor cancelled and reaped (best effort)"
-                )
-            )
+      let cleanupPipe (pipeR, pipeW) =
+            ignoreIO (closeFd pipeR) >> ignoreIO (closeFd pipeW)
+      bracketOnError createPipe cleanupPipe $ \(pipeR, pipeW) -> do
+        pid <- forkProcess (supervisorChild sup argv pipeR pipeW)
+        -- Owned-child cleanup installed IMMEDIATELY after fork (still
+        -- masked, so no async gap): any later failure cancels/reaps at
+        -- most this child. The parent-close sits INSIDE the emergency
+        -- coverage, so its failure still cancels and reaps the child.
+        let emergency :: IO ()
+            emergency =
+              catch
+                (cancelSupervised pid reaped >> return ())
+                (\(_ :: SomeException) -> return ())
+            supervised :: IO ProcOutcome
+            supervised =
+              (closeFd pipeR >> restore (waitForSupervisor pid reaped deadline))
+                `onException` emergency
+        (supervised `finally` ignoreIO (closeFd pipeW))
+          `catch` \(err :: SomeException) ->
+            return
+              ( ProcRefused
+                  ( "adapter wait failed ("
+                      ++ show err
+                      ++ "); supervisor cancelled and reaped (best effort)"
+                  )
+              )
   where
     waitForSupervisor :: ProcessID -> Reaped -> Double -> IO ProcOutcome
     waitForSupervisor pid reaped deadline = do
@@ -514,8 +517,10 @@ runSupervisorArgv sup argv adapterSecs
 
     cancelSupervised :: ProcessID -> Reaped -> IO ProcOutcome
     cancelSupervised pid reaped = do
+      -- No diagnostic IO here: 'termRes' already travels in the
+      -- outcome via 'mapCancelled'/'sendNotes'; blocking on an
+      -- inherited stderr could stall a bounded cancel.
       termRes <- signalLive reaped pid sigTERM
-      noteSendFailure termRes
       graceLoop pid reaped termRes cancelGraceSlices
 
     graceLoop :: ProcessID -> Reaped -> Either String () -> Int -> IO ProcOutcome
@@ -533,8 +538,10 @@ runSupervisorArgv sup argv adapterSecs
     -- The observed status is preserved in the text.
     escalateSupervised :: ProcessID -> Reaped -> Either String () -> IO ProcOutcome
     escalateSupervised pid reaped termRes = do
+      -- No diagnostic IO here: both send results travel in the outcome
+      -- via 'sendNotes'; blocking on an inherited stderr could stall a
+      -- bounded escalation.
       killRes <- signalLive reaped pid sigKILL
-      noteSendFailure killRes
       mst <- boundedReap reaped pid reapBoundSlices
       case mst of
         Just st ->

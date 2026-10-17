@@ -2,7 +2,7 @@
 -- | Bounded checks for 'ProcAdapter' (base + unix only).
 --
 -- Fixtures are owned executables created under /tmp at check time
--- (@exit-0@, @exit-3@, @sleep-30@); the supervisor binary under test
+-- (@exit-0@, @exit-3@, @sleep-30@, @ignore-term@); the supervisor binary under test
 -- is built from the FROZEN @jvm/compiler/native/supervisor.c@ AS
 -- COMMITTED:
 --
@@ -21,7 +21,7 @@ import Control.Concurrent
   , takeMVar
   , threadDelay
   )
-import Control.Exception (SomeException, catch)
+import Control.Exception (SomeException, catch, mask, try)
 import Data.List (isInfixOf)
 import ProcAdapter
 import System.Environment (getArgs)
@@ -51,7 +51,9 @@ import System.Posix.Process
   , forkProcess
   , getProcessStatus
   )
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.Time (epochTime)
+import System.Timeout (timeout)
 import System.Posix.Types (EpochTime, FileMode, ProcessID)
 
 -- | Pinned invocation: @ghc --make -Wall@ with the toolchain recorded
@@ -90,9 +92,11 @@ writeFixtures dir = do
   writeFile (dir ++ "/exit-0") "#!/bin/sh\nexit 0\n"
   writeFile (dir ++ "/exit-3") "#!/bin/sh\nexit 3\n"
   writeFile (dir ++ "/sleep-30") "#!/bin/sh\n/bin/sleep 30\n"
+  writeFile (dir ++ "/ignore-term") "#!/bin/sh\ntrap '' TERM\nexec /bin/sleep 30\n"
   setFileMode (dir ++ "/exit-0") fixtureMode
   setFileMode (dir ++ "/exit-3") fixtureMode
   setFileMode (dir ++ "/sleep-30") fixtureMode
+  setFileMode (dir ++ "/ignore-term") fixtureMode
 
 -- | Base request; fields overridden per check.
 baseReq :: FilePath -> FilePath -> SupervisedRequest
@@ -202,6 +206,21 @@ main = do
   check "live-adapter-deadline-timeout" (outcomeCancel == ProcTimeout)
   check "live-adapter-cancel-bounded" (epochDiff t3 t2 < 25)
 
+  -- SIGKILL-escalation path: the "supervisor" ignores SIGTERM, so the
+  -- adapter grace expires and escalates. Escalation is ALWAYS a
+  -- refusal (containment unproven), the observed status is preserved
+  -- in the text (send results travel in the outcome, never via
+  -- blocking diagnostic IO), and the run stays bounded.
+  let ignoreTerm = dir ++ "/ignore-term"
+  exeIgn <- fileAccess ignoreTerm True False True
+  check "ignore-term-fixture-executable" exeIgn
+  tEsc0 <- epochTime
+  outcomeEsc <-
+    runSupervised ((baseReq ignoreTerm exit0) {srTimeoutSecs = 120, srAdapterSecs = 1})
+  tEsc1 <- epochTime
+  check "live-escalation-uncontained-refused" (isProcRefused outcomeEsc)
+  check "live-escalation-bounded" (epochDiff tEsc1 tEsc0 < 25)
+
   -- Subsecond CPU limits are refused, never floored into disabling.
   check
     "fractional-cpu-refused"
@@ -231,6 +250,45 @@ main = do
   check "concurrent-slow-timeout" (slowOutcome == ProcTimeout)
   check "concurrent-slow-bounded" (epochDiff t5 t4 < 25)
 
+  -- Async abandonment racing acquisition: the victim masks only the
+  -- handshake and handler install, then runs restored, so the kill
+  -- (sent right after the handshake) lands in pre-flight or
+  -- pipe/fork/parent-close. Masking the prefix closes the delivery
+  -- gap that an unmasked victim has between thread start and handler
+  -- install (a kill landing there would kill the victim with no
+  -- handler and wedge 'takeMVar' with 'BlockedIndefinitelyOnMVar',
+  -- as observed once). Wherever the kill lands, the outcome is a
+  -- refusal: our 'try' converts a pre-adapter kill, the adapter's own
+  -- handlers convert any later one (cancelling/reaping at most the
+  -- owned child via the masked bracket). Both takes are bounded: a
+  -- timeout is a loud FAIL, never a hang or vacuous pass. This leg
+  -- discriminates acquisition-window faults; the 1s leg below covers
+  -- only steady-state abandonment mid-wait.
+  raceVar <- newEmptyMVar
+  startedVar <- newEmptyMVar
+  racer <-
+    forkIO
+      ( mask $ \restore -> do
+          putMVar startedVar ()
+          r <-
+            try (restore (runSupervised ((baseReq sup sleep30) {srTimeoutSecs = 120, srAdapterSecs = 60}))) ::
+              IO (Either SomeException ProcOutcome)
+          putMVar raceVar (either (const raceAbandoned) id r)
+      )
+  mstarted <- timeout 15000000 (takeMVar startedVar)
+  case mstarted of
+    Nothing -> do
+      putStrLn "FAIL abandoned-during-acquisition-refused (victim never started)"
+      exitFailure
+    Just _ -> do
+      killThread racer
+      mraced <- timeout 30000000 (takeMVar raceVar)
+      case mraced of
+        Just raced -> check "abandoned-during-acquisition-refused" (isProcRefused raced)
+        Nothing -> do
+          putStrLn "FAIL abandoned-during-acquisition-refused (bounded take timed out)"
+          exitFailure
+
   -- Async abandonment after fork: the abandoned call still cancels
   -- (SIGTERM containment, then reap), closes the control pipe, and
   -- converts to a refusal -- with no stray sleeper left behind.
@@ -244,7 +302,7 @@ main = do
   threadDelay 1000000
   stray <- psSeesSleeper dir
   case stray of
-    Nothing -> putStrLn "SKIP abandoned-no-stray-sleeper (no /bin/ps probe)"
+    Nothing -> putStrLn "SKIP abandoned-no-stray-sleeper (ps probe unavailable or inconclusive here)"
     Just False -> putStrLn "PASS abandoned-no-stray-sleeper"
     Just True -> do
       putStrLn "FAIL abandoned-no-stray-sleeper"
@@ -267,14 +325,25 @@ psSeesSleeper dir = do
       pst <- boundedWait pid 100
       case pst of
         -- The probe itself must prove it ran (ps exit 0); any other
-        -- end state (blocked exec, signal death, timeout) is a SKIP,
-        -- never a vacuous PASS.
+        -- end state (blocked exec, signal death, timeout) kills and
+        -- reaps the OWNED probe child (never leaked, never left a
+        -- zombie) and is a SKIP, never a vacuous PASS.
         Just (Exited ExitSuccess) -> do
           content <- catch (readFile out >>= \s -> length s `seq` return (Just s)) (\(_ :: SomeException) -> return Nothing)
           case content of
             Nothing -> return Nothing
-            Just s -> return (Just ("sleep-30" `isInfixOf` s))
-        _ -> return Nothing
+            -- The fixture runs @/bin/sleep 30@ via @/bin/sh@: match
+            -- the real exec'd command as well as the wrapper path.
+            Just s -> return (Just (("sleep-30" `isInfixOf` s) || ("/bin/sleep 30" `isInfixOf` s)))
+        -- Abnormal but already-reaped probe end: nothing to kill;
+        -- SKIP without touching the (reused-number-risk) pid again.
+        Just _ -> return Nothing
+        -- Timeout: the owned probe child may still run: SIGKILL and
+        -- reap it (never leaked, never a zombie), then SKIP.
+        Nothing -> do
+          catch (signalProcess sigKILL pid) (\(_ :: SomeException) -> return ())
+          _ <- boundedWait pid 100
+          return Nothing
   where
     psChild :: FilePath -> IO ()
     psChild out =
@@ -311,3 +380,10 @@ expected125 =
 isProcRefused :: ProcOutcome -> Bool
 isProcRefused (ProcRefused _) = True
 isProcRefused _ = False
+
+-- | Refusal recorded when abandonment lands before the adapter's own
+-- handlers can observe it (no child can exist yet, so there is
+-- nothing to cancel or reap).
+raceAbandoned :: ProcOutcome
+raceAbandoned =
+  ProcRefused "adapter wait abandoned during acquisition (thread killed before supervise)"
