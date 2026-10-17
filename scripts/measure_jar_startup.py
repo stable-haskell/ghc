@@ -303,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     opts = parser.parse_args(argv)
     args = opts.args[1:] if opts.args[:1] == ["--"] else opts.args
     jar = opts.jar.resolve()
+    opts.output = opts.output.resolve()
     if not jar.is_file() or not zipfile.is_zipfile(jar):
         parser.error(f"--jar is not a readable JAR: {jar}")
     if not 1 <= opts.runs <= 20 or opts.timeout <= 0 or opts.cpu_cap < 1 or opts.rss_cap_mib < 1:

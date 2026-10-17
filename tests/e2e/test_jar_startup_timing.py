@@ -135,6 +135,19 @@ class JarStartupTimingCheck(unittest.TestCase):
         self.assertIsNotNone(run["observed_peak_rss_bytes"])
         self.assertTrue(any(arg.startswith("-Djava.io.tmpdir=") for arg in run["vm_flags"]))
 
+    def test_relative_output_path_is_resolved_before_sandbox_launch(self) -> None:
+        relative_output = Path("out") / f"startup-relative-{os.getpid()}-{threading.get_ident()}"
+        output = ROOT / relative_output
+        try:
+            proc = self.invoke(relative_output)
+            self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+            summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+            run = summary["runs"][0]
+            self.assertTrue(run["accepted_trace"])
+            self.assertEqual((output / "launch-01" / "stdout.bin").read_bytes(), b"Hello JVM!\n")
+        finally:
+            shutil.rmtree(output, ignore_errors=True)
+
     def test_missing_trace_is_rejected_but_raw_success_evidence_remains(self) -> None:
         output = self.root / "missing-trace"
         proc = self.invoke(output, "missing")
