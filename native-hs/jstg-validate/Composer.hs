@@ -32,9 +32,11 @@
 --   @let@\/@let-no-escape@ first takes the shallow
 --   'LetValidate.validateLet' verdict (R-LET and below) and, on
 --   'Pass', deepens each @binds@ entry (@binder@ via R-BINDER, @rhs@
---   via 'validateRhsDeep') and the @body@ via 'validateExprFull'. The
---   @tick@ shape, a missing or unknown @e@ discriminator, and any
---   deeper shape no slice owns yield 'Uncovered', never a pass.
+--   via 'validateRhsDeep') and the @body@ via 'validateExprFull'.
+--   @tick@ takes 'TickValidate.validateTick' (R-TICK) with this
+--   module as the body callback. A missing or unknown @e@
+--   discriminator, and any deeper shape no slice owns, yield
+--   'Uncovered', never a pass.
 --
 -- Helpers this module needs but no slice exports (closed-object
 -- discipline, the closure @update@\/@ccs@ enums, the @ticks@ enum, the
@@ -52,6 +54,7 @@ import qualified CaseValidate
 import qualified ExprValidate
 import Jstg.Json (JVal (..), parseJson)
 import qualified LetValidate
+import qualified TickValidate
 import Validate (Verdict (..))
 import qualified Validate
 
@@ -143,9 +146,11 @@ deepCon kvs =
 
 -- | The recursive expression seam. In-slice leaves go to R-EXPR;
 -- @case@ recurses through 'CaseValidate' with this module as the
--- callback; @let@\/@let-no-escape@ deepens through 'deepLet'. The
--- @tick@ shape and unknown shapes are outside every slice:
--- 'Uncovered', never a pass.
+-- callback; @let@\/@let-no-escape@ deepens through 'deepLet';
+-- @tick@ checks the R-TICK envelope through 'TickValidate' with
+-- this module as the body callback (a nested 'Fail' refuses, a
+-- nested 'Uncovered' stays uncovered). Unknown shapes are outside
+-- every slice: 'Uncovered', never a pass.
 validateExprFull :: JVal -> Verdict
 validateExprFull v@(JObj kvs) =
   case lookup "e" kvs of
@@ -153,7 +158,7 @@ validateExprFull v@(JObj kvs) =
       | e `elem` ["lit", "app", "con", "op"] -> ExprValidate.validateExpr v
       | e == "case" -> CaseValidate.validateCase validateExprFull v
       | e == "let" || e == "let-no-escape" -> deepLet v
-      | e == "tick" -> Uncovered "outside expression slice: recursive shape: tick"
+      | e == "tick" -> TickValidate.validateTick validateExprFull v
       | otherwise -> Uncovered ("outside expression slice: expression kind: " ++ e)
     _ -> Uncovered "outside expression slice: expression has no string e"
 validateExprFull _ = Fail "R-EXPR: expression is not an object"

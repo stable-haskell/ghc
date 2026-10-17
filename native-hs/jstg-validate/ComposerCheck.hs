@@ -212,13 +212,21 @@ vectors =
       envelope ("[" ++ bindItem "false"
         ("{\"binder\":" ++ topBinder "fRep" "[\"int128\"]"
           ++ ",\"rhs\":" ++ closureRhs "[]" "[]" "{\"e\":\"lit\",\"lit\":{\"l\":\"null-addr\"}}" ++ "}") ++ "]"))
-  -- Composition defers: each stays 'Uncovered', never a pass.
-  , ("unc-tick-body", "uncovered",
+  -- Tick is wired: a well-formed envelope over a passing body passes.
+  , ("pos-tick-body", "pass",
       envelope ("[" ++ bindItem "false"
         (topEntry "fTick"
           (closureRhs "[]" "[]"
             ("{\"body\":{\"e\":\"lit\",\"lit\":{\"l\":\"null-addr\"}},"
               ++ "\"e\":\"tick\",\"tick\":\"prof\"}"))) ++ "]"))
+  -- A bad tick kind refuses even when the body would pass.
+  , ("neg-tick-body-bad-kind", "fail",
+      envelope ("[" ++ bindItem "false"
+        (topEntry "fTickBad"
+          (closureRhs "[]" "[]"
+            ("{\"body\":{\"e\":\"lit\",\"lit\":{\"l\":\"null-addr\"}},"
+              ++ "\"e\":\"tick\",\"tick\":\"bogus\"}"))) ++ "]"))
+  -- Composition defers: each stays 'Uncovered', never a pass.
   , ("unc-dup-name", "uncovered",
       envelope ("[" ++ bindItem "false" (topEntry "fDup" (closureRhs "[]" "[]" "{\"e\":\"lit\",\"lit\":{\"l\":\"null-addr\"}}"))
         ++ "," ++ bindItem "false" (topEntry "fDup" (closureRhs "[]" "[]" "{\"e\":\"lit\",\"lit\":{\"l\":\"null-addr\"}}")) ++ "]"))
