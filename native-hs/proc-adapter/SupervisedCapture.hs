@@ -505,14 +505,18 @@ drainer box fd cap drain = do
 -- centralized emergency closer.
 type StartedMarks = IORef (Bool, Bool)
 
--- | Idempotent fd close: exactly one actual close no matter how
--- many owners call it (normal path, emergency, or both racing an
--- async unwind). The flag flip is a single atomic step, so
--- concurrent closers cannot both proceed.
-newCloseOnce :: Fd -> IO (IO ())
-newCloseOnce fd = do
+-- | Idempotent fd close, allocated in two phases: the flag is
+-- allocated BEFORE any pipe/fork acquire (so an allocation throw
+-- happens with nothing owned yet), and the fd is bound later by
+-- pure application. The close action masks itself, so async
+-- cannot land between the atomic flag flip and the actual close
+-- even when callers invoke it unmasked: exactly one actual close
+-- no matter how many owners call it (normal path, emergency, or
+-- both racing an unwind).
+newCloseOnce :: IO (Fd -> IO ())
+newCloseOnce = do
   ref <- newIORef False
-  return $ do
+  return $ \fd -> mask_ $ do
     done <- atomicModifyIORef' ref (\b -> (True, b))
     unless done (ignoreIO (closeFd fd))
 
@@ -650,6 +654,12 @@ runCaptured req caps = do
           start <- getMonotonicTime
           let deadline = start + srAdapterSecs req
           reaped <- newIORef False
+          -- Ownership refs allocated FIRST (before any pipe/fork
+          -- acquire): a throw here owns nothing yet and propagates
+          -- cleanly to the outer converter. The fd binds later by
+          -- pure application below.
+          marks <- newIORef (False, False)
+          closeOnce <- newCloseOnce
           -- Explicit six-fd ownership (NO nested bracketOnError:
           -- its cleanups would double-close read ends whose
           -- drainers already closed them on async unwind). Each
@@ -680,14 +690,12 @@ runCaptured req caps = do
           ignoreIO (closeFd outW)
           ignoreIO (closeFd errW)
           ignoreIO (closeFd ctlR)
-          -- Centralized per-run ownership state (still masked, so no
-          -- async gap before the emergency below reads it): the
-          -- idempotent ctlW token both the normal path and the
-          -- emergency call (exactly one actual close either way),
-          -- and the read-end transfer markers the emergency uses to
-          -- close ONLY never-started read ends.
-          marks <- newIORef (False, False)
-          closeCtlW <- newCloseOnce ctlW
+          -- Bind the pre-allocated idempotent token to ctlW (pure:
+          -- cannot throw). Both the normal path and the emergency
+          -- call it, with exactly one actual close either way; the
+          -- transfer markers let the emergency close ONLY
+          -- never-started read ends.
+          let closeCtlW = closeOnce ctlW
           -- Owned-child cleanup installed IMMEDIATELY after fork:
           -- any later failure cancels/reaps at most this child,
           -- closes ctlW idempotently, and closes exactly the
