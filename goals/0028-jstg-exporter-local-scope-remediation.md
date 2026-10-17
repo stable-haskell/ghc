@@ -1816,3 +1816,401 @@ clocks/STOP/deviations preserved. New task MUST correct static
 prototype expectations against the frozen contract and review
 complete factoring/tests before acceptance. No tests under the new
 budget until review, adoption, and freeze complete.
+
+## Upstream 4-case qualified 2026-10-17 + assembled build next
+
+FACT (Root leased batch, released FREE 01:45:22Z): T6026 `11\n`,
+T21624 `True\n`, cgrun003 `42\n`, cgrun007 `5\n` -- native/JVM actual
+bytes equal + upstream golden, empty runtime stderr, rc 0. 4/4
+selected, compile-fail 0, runtime-diff-fail 0, unsupported 0; 223
+not-run of 227. First CPU/preexec + native-0644 setup failures
+preserved separately as setup, not product defects; two 0700 native
+copies (same bytes) replay 0.757s. Immutable Python-prefix 5b66/6f8e
+backend profile; early adapted cases only -- NOT official harness,
+Goal 17, or Java-driver qualification. Outcome
+`/private/tmp/jvm-ghc-upstream4-mode-correction-20261017-5jtt8o2q/outcome.json`,
+archive `out/ghc-testsuite-bound-20261017` (Root).
+
+FACT (integrator): ADR 0025 amended -- IR v0 is a raw-`Int#` worker
+(Param/ConstI64/PrimAddInt), builder-API-only, serialization pending;
+intake reconciled 21/21 narrow green, commit `925b81a9` (3 IR paths
+only; 5 staged blobs restored to staged state by directed repair).
+
+NEXT: integrator-owned assembled source-bound build (record source
+SHA map + base commit + dirty overlays to artifacts) for 029 baseline
+selection prep; driver caller/install wiring continues. Writers: 1/6
+(integrator only); all child authors terminal.
+
+DONE 01:53:28Z (lease FREE): BEFORE manifest (14278 hashes) captured,
+bounded rebuild green, sources byte-stable across it, installed to
+`/tmp/jvm-ghc-assembled-20261017`, scalar plusOne fresh compile RC=0,
+retained jar `bbcdc717…`. Map: `out/assembled-build-20261017/`.
+Runtime strict pair OWED to external replay; 029 baseline selection
+awaits that outcome. No driver-qual claim from this route.
+
+## 029 BASELINE SELECTED 01:57Z (strict pair PASS, lease FREE)
+
+DECISION (integrator): the executable anchor for Goal 0029
+implementation is base commit `925b81a9` + rebuilt compiler `56ec292a`
+/ RTS `73be8b51` + retained scalar jar `bbcdc717`, provisioned inputs
+per `.build/demo-bootlib/provenance.txt`. Strict external replay PASS
+both argv (19B/30B exact vs carried native O0, empty err, rc 0;
+410 embedded RTS classes match new RTS jar byte-for-byte). Outcome
+`/private/tmp/jvm-ghc-sourcebound-scalar-20261017-8xsvi1gp/outcome.json`.
+
+Scope preserved: this selects the anchor ONLY; 029 completion keeps
+the existing protected regression/negative/broad-family requirements
+and does not shrink to these 2 runs. Older artifacts stay separate
+evidence. No Java-SourceDriver or native-backend completion claim.
+
+INTAKE BINDINGS (isolated WTs lack ignored `out/`; apply at intake,
+no frontend recapture): captured ScalarSupport JSTG at
+`out/jstg-scalar-control-bound-20261016/O0/demo-e2e-dpojffri/JstgOnlyScalarConsumer.test_O0/artifacts/jstg/ScalarSupport.jstg.json`
+(O1 parallel `.../O1/...fliiilgw...` path too); anchor strict runtime
+files at `out/assembled-build-20261017/qualified-runtime` (outcome SHA
+`2c34df3995660dc0bd24b4df4153728658cfdf88f43c5e805e8c2c7a9d280820`).
+Skipped-input checks are not qualification; run fixture-dependent
+checks at intake against these absolute paths. Writers 5/6 (2 native
+impl + 2 regression/consumer-test + integrator).
+
+INTAKE DONE dc97a3d3 (9 files): reader parses captured O0+O1 docs;
+strict JVal gate accepts the real O1 `$wplusOne` worker (op primop
+`+#`, var `ww`, int-lit `1`) and refuses 9 mutated negatives;
+CLI slice 18/18; IrWorkerCheck 17/17 (ClassFile test-harness-only);
+anchor compare 4/4 after same-index pairing fix. O0 `plusOne` stays
+case/let-wrapped (no worker split): the lowerer must handle or
+refuse that shape, never assume it. Writers back to 1/6
+(integrator); next slices refill as seams freeze.
+
+LOWERER INTAKE b1b22316: gate-first lowerer committed (2 files);
+embedded 7/7 + real-O1-file lowering to the exact 3-node worker,
+-Wall clean. Live lanes: java-api-writer + cli-discover +
+gate-accept (3 children) + integrator = 4/6.
+
+LOAD-BEARING INTAKE RULES for the validate/prune/proc queues
+(lanes run; these bind at intake, no cancellation):
+PRUNE is metadata-only: keep ALL non-metadata ZIP payloads/classes
+byte-identical; filter ONLY bindings/static_defs by full qualified
+IDs/ref closure. Entry crc/compressed is an archive-validation
+precondition, NOT a license for ZIP-entry/class DCE; the pure model
+is not real CRC/alias qualification.
+PROC adapter MUST invoke the real C supervisor binary and preserve
+its control-stdin pipe (timeout/output-cap closes control; the helper
+owns tool-group kill+reap). READY 0x52 is the INTERNAL C status pipe,
+never stdout or anything for Haskell to invent. No second
+direct-tool-kill/alarm supervisor, no numeric tool-PGID kill after
+reap. Fixture legs must drive the REAL helper (tools may be owned
+fixtures); capture/drain both streams concurrently (16MiB cap,
+bounded drain) to avoid wait-before-drain deadlock; the scoped
+trusted-compiler-tool precondition stays as-is. Unit-only partials
+get labeled honestly with the owner retained for bounded correction.
+
+INDIVIDUAL INTAKE 0ca177c8 (no join-hold): validate rewired to
+committed Jstg.Json (fork proven identical, removed), R-DUP demoted
+to Uncovered (schema uniqueItems is opt_flags/requires only --
+verified), file mode added; vectors 10/10 + real O0+O1 Pass.
+T1Run composer (integrator-owned): real-doc T1 executes x+1 exact
+over 5 boundary values incl both wraps. Prune-core HELD: kernel
+mechanics green in /tmp but pruneDecision drops unreachable archive
+entries incl payloads = entry DCE, violating metadata-only;
+bounded correction (EntryKind + force-keep payloads) retained-owner,
+dispatched at workflow terminal. Production admission untouched.
+
+INTAKE bd616c2b: prune bounded correction committed (17/17:
+payload-unreachable-kept + metadata-unreachable-dropped new;
+crc/alias/empty-roots refusals kept; pure model only, no real-ZIP
+parity claim). Proc-adapter committed: real C supervisor built
+strict-C11 clean; adapter holds control-stdin open, SIGTERM =
+frozen cancel, SIGKILL escalation reports uncontained, direct-pid
+signals only, always reaps; live legs green (exit-0/3,
+missing-tool/relative/bad-timeout refusals, 1s-timeout kill+reap,
+3s-cancel bound); no stray sleepers; READY never parsed outside C.
+T1Program + emitProgram committed: runnable class from real-doc
+worker T1 prints 42, RC=0. All Lane children terminal; writers 1/6
+(integrator). Staged blobs preserved throughout; no push.
+
+MILESTONE CORRECTION (binding): T1Program/emitProgram printing
+op(41)=42 is a Java test-harness composition with narrowed
+evidence ONLY — not a compiled Haskell program through runMainIO.
+The next functional bridge replaces the gated real ScalarSupport
+worker inside the normal closure/runtime ABI and assembled Haskell
+JAR, preserving wrappers/runMainIO/entry/explicit stack. Java
+print-42 is never the final milestone.
+ROSTER: Luna CString dispatched by Root (reserved 4 path groups,
+branch agent/grok/0028-cstring-length); me + Luna + 3 follow-through
+children (validate-extend, prune-reality, native-program-accept) =
+5/6. EncoderMain short-name lookup stays TEST-ONLY until exact
+qualified-identity selection with ambiguous/missing refusal lands.
+
+LIVE STEER native-program-accept (queued, author/worktree retained,
+no cancel): T1Program println42 legs do NOT meet acceptance; child
+now prepares the fixture on the existing source-to-jar-demo sandbox
+harness shape, accepts the explicit integration-owned worker route +
+actual JAR/receipt, checks the compiler-recorded entry/runMainIO
+route and exact output/refusal. No fresh frontend/compiler/GHC/JVM
+runs or plain unsandboxed java from that lane (owed to ONE
+integration leased batch post-bridge); pin/source/syntax/mock now;
+missing bridge = explicit BLOCKED/SKIP, never println substitute.
+PRUNE PARITY RULE (binding at intake): fabricated roots/refs never
+count as metadata-pruner equivalence; the lane must keep the derived
+actual qualified record/reference graph and state exact limitations.
+
+CSTRING INTAKE a82565e3: Luna d16fe2bb + correction dd9b60d2 (5
+reserved files only). Helper re-verified 28/28 RC=0 in my tree;
+source SHA b41c5f7d matches; runner PY_OK. Old byte-buggy fixture
+never integrated as qualified. Native O0/O1 reference PASS carried
+from Root (12B exact, outcome SHA 1d930584, out/cstring-bound-
+20261017/native-qualified); JVM/JAR legs OWED to my wiring + heavy
+batch. No primop-name addition: base-foreign support.
+FOLLOW-THROUGH INTAKES (all 3 lanes terminal, authors retained):
+855a4188 validate-extend (R-IFACE/R-PROD/R-PROF/R-OPT/R-REQ/R-EXT/
+R-TYC/R-CON, all vectors PASS, 0 non-PASS); a24de33e prune-reality
+(PruneCore vectors ALL PASSED + adapter PARITY green: bindings
+2130/2130, statics 544/544, 6674 payload entries byte-identical);
+c410ee95 native-program-accept (Worker/Main fixture + leased test:
+8 tests OK, 3 behavior legs loud-SKIP, BLOCKED-ON-SHARED until
+bridge receipt). Staged blobs + sequencer preserved; no push.
+ROSTER: me + proc-fix + memcpy-accept (dispatched, isolated,
+source-only, NEW memcpy fixture/test paths) = 3/6. Terminal:
+validate/prune/accept authors, Luna (available for fixes).
+Spare slots HELD with named limitation: ready float/double +
+memcpy admission deltas share Admission/Codegen/Loader files now
+under serialized strlen wiring; no loan until strlen commits.
+Heavy FREE; next heavy MINE (assembled rebuild + JVM replay).
+STRLEN SEAM (frozen, no primop): single foreign row (ccall/unsafe/
+static/function "strlen", (addr,void#)->int) covers O0 via linked
+boot c_strlen body AND O1 via inlined op; boot doc carries the exact
+row. Committed 84c7f19f: Admission row + Codegen emit to
+CStringOps.strlen + Loader allowlist + StrlenCheck all-green (ok
+admit/lower/link + 5 mutation pairs); memmove neighbor green.
+ROSTER: me only (bridge committed d345cec1; all authors
+terminal and intaken except atomic-acquire-fix + exec-nextbatch,
+which run narrow). Root holds heavy for upstream-4 batch.
+BRIDGE d345cec1: WorkerBridge sidecar selection (exact JSON keys,
+full worker ID, doc-hash, 3-node T1 gate, name consistency) +
+Codegen emitWorkerBody (prologue shared, emitInline with m
+allocator, raw-word Tail delivery, owner-attributed failures) +
+receipt/jstg.json emission. WorkerBridgeCheck 18/18; neighbors
+green (strlen/memmove/ir). O1-shape workers only (real O1 body is
+a bare primop op; boxing lives in the wrapper). End-to-end
+42-output + receipt validation owed to next leased batch.
+STRLEN BUILD BATCH (MINE 03:08:37Z-03:12:15Z): rts/compiler fast
+rebuild RC=0, snapshot-reuse stage RC=0, install to
+/tmp/jvm-ghc-strlen-20261017 RC=0, fresh O0+O1 compiles RC=0.
+Jars O0 eb525af2 / O1 819a5b05 retained; record
+out/strlen-bound-20261017/build-record/outcome.json. Product src
+clean at 84c7f19f, before==after; validator/build-script dirt
+labeled; no nested-sandbox runtime. Root runtime replay next.
+STRLEN QUALIFIED O0+O1 (Root strict replay 03:14:23Z, lease FREE):
+same retained jars, exact 12B == carried natives, empty/0, 411 RTS
+classes == new RTS 292a6751, Main IO entry valid. This is
+base-foreign support with actual compiled-Haskell O0/O1 evidence;
+NOT a primop addition, NOT native-backend completion. O0 routes via
+linked boot c_strlen body, O1 via inlined op (jar evidence).
+BRIDGE SCOPE: O0 plusOne formal is [lifted] with let-body -- the
+Haskell gate (raw-int formal) accepts the O1 $wplusOne worker shape
+only. Bridge milestone = O1-shape workers; O0 keeps reference route.
+FROZEN LOWERING-RECEIPT CONTRACT v1 (integrator-owned): assembled
+JAR carries META-INF/ghcjvm/lowering-receipt.json (sibling of
+entry.json) with exact keys schema=1, worker={unit,module,name,ns}
+(real qualified worker identity, no guessed numbered names),
+source_sha256, jstg_sha256, t1 (exact transported IR text),
+emitted_class + class_sha256. Validation: parse + every binding
+recomputed and equal; missing/mismatch = refusal, never keyword or
+filename existence. Attestation split: source_sha256 is
+producer-attested through the sidecar (the batch helper hashes the
+source it compiles; the compiler transcribes, never observes
+source); doc/t1/class bindings are compiler-verified. Emission is bridge-owned (later); legs stay
+BLOCKED-ON-SHARED until a valid receipt exists. Stdout equality
+alone never attributes lowering.
+FROZEN EMITINLINE (helper generic, caller-supplied slots): production
+IntSupplier MUST be Codegen's own m allocator (next=2 / alloc(false)
+advances by 2, Codegen 462-496), never a separate cb.allocateLocal
+cursor; m.local(Ident) (513-519) for bound-arg access. JDK
+allocateLocal returns int (no .slot() in executable code). Brief doc
+example correction applies at narrow-javac intake; writer not
+stopped. Bridge closure delivery stays parent-Codegen-owned.
+
+BRIDGE GROUNDING (integrator-owned, design pending): production
+Codegen emits each top-level Closure as a labeled entry block
+(Codegen.java `compile` 537-571, `entryBlock` 1072, `newBlock`
+1064; calls resolve via the entryLabel map) — the worker is entered
+through the closure protocol, never as a bare static method.
+`entryBlock` binds args to locals (loadW/loadTakeR prologue) then
+lowers the body with `expr(..., new Tail(), m)`; foreign calls lower
+via `emitForeign` (1147). Sane seam: per-binding body substitution
+at the Expr level for gate-whitelisted workers (prologue, Tail
+continuation, Method context intact; nodes cross-checked against
+the body op/args, refuse on mismatch) — NOT byte surgery. Draft +
+fresh RO review before any decision or implementer dispatch.
+STRLEN INTEGRATION CHECKLIST (owed on Luna delivery, memmove
+precedent): Admission label + `cStrlen(OpE)` predicate (shape:
+exact foreign ccall unsafe static `strlen`, args (ADDR), result
+Int; mirror 613-626/2241-2246 + chain row 1295); Codegen
+`emitForeign` leg (mirror 4484-4520 + row check 5796-5819) with
+invokestatic CStringOps.strlen; Loader allowlist line 128;
+compiler-side admission/lowering check for the new leg (helper
+check comes with Luna). No primop-name addition.
+
+STRLEN LANE RESERVED for Luna (Root dispatches; counts toward six):
+NEW `jvm/rts/src/ghcjvm/rts/CStringOps.java` + NEW
+`jvm/rts/test/ghcjvm/rts/CStringLengthCheck.java` + NEW
+`tests/e2e/test_packaged_haskell_cstring_length.py` +
+`tests/e2e/fixtures/source-to-jar-demo/cstring-length/` — all
+verified free, no conflicts, no existing owner/seam hold found
+(refusal shape documented at
+`patches/ghc/adapter/fixtures/foreign-prim-real.txt` only).
+Frozen API: `public static long strlen(Addr)`; no
+Addr/NativeSegment/NativeOpLease/Codegen/Loader/build edits;
+mutable allocations readable when caller-held-stable (no blind
+read-only-only copy); STATIC uses existing virtual end-NUL
+convention; NATIVE requires actual in-span NUL via owner-local
+bounded getByte scan with acquireSpan pin (no unbounded libc call,
+no synthetic NUL past end, no perf claim). Shared Admission/
+Codegen/Loader wiring stays integrator-owned. AGENTS deployment
+bullet corrected (0029 active, 0030 blocked).
+INTAKE RULES recorded for cli-discover: executable/readable FS checks
+may use already-provisioned 9.14 boot packages (directory/filepath/
+unix) only after recording ghc-pkg versions/identity -- no cabal,
+no global 9.8, no new handwritten FS-FFI, no external fetch; freeze
+the source PREFIX install-record layout consistent with the existing
+Python route; --home stays out of the public CLI unless behind an
+explicit experimental discovery selector, no user-default change.
+
+## LIVE 03:33Z 2026-10-17 (integrator, session close)
+Roster: 1/6 active (integrator only). All child authors terminal;
+Root holds no writer and no heavy job; heavy lease FREE (released
+03:33:30Z before the 03:36 boundary). Upstream 8/8 PASS of 227
+sealed (original 4 + provisional 4, combined summary,
+summarize-label fix still owed, no rerun). CString native + JVM
+O0/O1 qualified (exact 12B, 411 RTS classes == 292a6751).
+Bridge: production encoder selection committed `7621b0b7`
+(driver passes full DOC=unit:module:name:ns to `worker-encode
+--worker` via selectTopWorker; narrow-verified on the real O1
+doc). Uncommitted in tree: HIGH1 source-shape proof
+(gateSourceShape mirrors Gate.hs + 9 negatives), HIGH2
+exact-one/unreadable-sidecar rule + decoy-is-failure, assembler
+evidence whitelist, driver source-tree binding. Owed next window:
+narrow compiler javac, rebuild+reinstall, full-log worker JAR
+batch (`Worker=main:Worker:$wplusOne:v`), retained-JAR external
+replay. Intake done (untracked, compile+run owed): NEW
+`native-hs/jstg-lowerer/LowerAddLiteral*.hs` (general +#-literal
+lowerer, strict-+1 path untouched) and NEW
+`native-hs/link-metadata/` (manifest codec + CLI + fixture,
+Json.java-exact canonical). Five operator staged blobs preserved;
+no bulk staging. No completion claim on the bridge.
+
+## LIVE session 01a147ec (integrator): bridge MEDs closed, acceptance dispatched
+Correction-delta review findings closed in tree (uncommitted):
+sidecar presence is NOFOLLOW + ENOENT-only (dir/symlink/read-error
+fails the module); source binding is same_file==src with the A.hs
+decoy regression (`tests/e2e/test_worker_source_binding.py` 3/3);
+captured-source negative uses a valid fullIdent free var so the
+gate (not the Reader) refuses. Narrow verification: javac
+compiler/compiler-test/validator green; WorkerBridgeCheck all
+passed (9 source-shape negatives + ambiguous + decoy/stale/
+malformed); imported-Worker route deliberately REFUSES worker
+lowering under the honest interim rule. Dispatched retained
+acceptance lineage (1 workflow child, isolated): single-source
+fixture + legs in `test_native_lowered_worker_program.py`;
+static in-child, behavior awaits the leased worker JAR; exact raw
+worker name recorded at the leased compile. Lower-literal /
+link-metadata authors held for dispatch until PATH-ONLY intake
+lands (untracked files are invisible in isolated worktrees).
+Carried unchanged, no rerun: 8 upstream, CString native+JVM O0/O1.
+Heavy lease FREE. Next: worker JAR batch + retained-JAR Root
+external strict runtime.
+
+## LIVE session 01a147ec cont.: acceptance intaken, worker named, lower-literal in
+Acceptance child terminal result intaken verbatim (test +
+NEW `native-worker-single/`; 2-file fixture byte-identical):
+static 8 passed / 5 leased skip, reproduced in-tree (13 tests OK).
+Worker identity RECORDED from actual pinned-frontend scratch -O1
+export of the fixture: `main:Main:$wapplySucc:v`, body exactly the
+gated x+1 shape; `EXPECTED_WORKER_SINGLE` armed, sentinel kept.
+Lower-literal intake COMMITTED (2 files) after one intake
+correction (dropped literal now bound and returned); self-check
+passes interpreted. Git incident on intake (bare commit swept the
+5 operator blobs) repaired immediately: backup ref kept, HEAD
+holds only the 2 intake files, all 5 blobs staged byte-identical
+(hashes match). LinkMetadata: Root runs the 208-entry snapshot
+qualification; no duplication here, author kept for defects.
+In-shell limits observed: no nix daemon/SDK, so native link and
+install-demo belong to a provisioned window; heavy lease stays
+FREE for it. OWED leased batch recipe: fresh install from current
+sources, build encoder binary, compile single Main.hs with
+`--worker-lowering Main=main:Main:$wapplySucc:v`, assert
+final-JAR receipt/JSTG/class hashes, retain JAR for Root strict
+runtime (no in-shell exec retries). Carried unchanged: 8 upstream,
+CString native+JVM O0/O1, bridge MED fixes uncommitted.
+
+## LIVE session 01a147ec cont.: worker batch leased, prefix installed
+Heavy lease MINE (04:05Z) for the single-source worker JAR batch.
+Fresh prefix `/tmp/jvm-ghc-worker-single-20261017` installed via
+install-demo; all bindings verified equal to the fast-rebuilt
+jars (compiler 5bc40895, rts 292a6751, validator d4bdb466) and
+the same_file ghc_jvm.py. Production encoder selection proven
+interpreted: exact T1 `(irv0 0 $wapplySucc (param 0) (const 1)
+(add 0 1))`, rc 0. In-shell native link is impossible (no nix
+daemon/SDK; GNU libiconv exports libiconv* not iconv*; even the
+bare pinned clang-wrapper cannot resolve -liconv here) — Root
+builds the real encoder binary in the provisioned window.
+Encoder closure confirmed EXACTLY the 5 seen files, base-only:
+EncoderMain.hs (entry, module Main), T1Encoder.hs, Lowerer.hs,
+Jstg/Json.hs, Jstg/Gate.hs. Compile+asserts run on encoder
+delivery; runtime stays Root external strict (no exec retries).
+
+## LIVE session 01a147ec cont.: v1 candidate retained, linkmeta intaken
+V1 receipt fix (frozen 7 keys, canonical order) verified:
+WorkerBridgeCheck all green; candidate JAR `f2427a5f` generated
+fresh (no patching), frozen-contract validator passes, x+2 mutant
+refused rc=1 with no JAR. Retained under
+`out/worker-v1-bound-20261017/` (outcome `a1576234`); first
+wrong-receipt candidate preserved separately by Root as RED
+(`attempt0-wrong-receipt`, `871fdfb7`, runtime UNRUN) — keys
+re-verified distinct in both retained JARs. Heavy released FREE.
+Link-metadata parent/ord correction intaken (7 paths) after
+byte-exact accept on all 3 minimal actual samples; full 208 is
+Root's qualification, no in-shell repeat. Validator ExprValidate
+slice dispatched (isolated, NEW paths only, parent Validate.hs
+untouched). Roster 2/6: integrator + linkmeta (done) /
+validator-expr (live); acceptance completed, not active.
+
+## Queued (blocked only by the live-owner rule, no seam conflict)
+Validator case/let envelope families (NEW CaseValidate*/LetValidate*
++ fixtures, frozen (JVal->Verdict)->JVal->Verdict seam, no dep on
+ExprValidate internals) and the exec-route summarize fix (derive
+`execution` at scripts/testsuite_exec_route.py:1241 from actual
+per-case outcomes instead of the static RED-UNVERIFIED string;
+raw evidence unchanged) are staged for dispatch once the live
+validator-expr owner terminates — one workflow at a time. That
+lands at 5/6 with one heavy; worker JAR replay stays priority.
+
+## LinkMetadata qual PASS (Root, small-sample, intaken bytes)
+`out/linkmeta-bound-20261017/corrected-small/outcome.json`:
+pinned GHC -Wall -Werror compile 4.384s, self-checks + 3 smallest
+actual failing manifests byte-exact roundtrip, runtime 0.111s,
+empty stderr/exit 0, no residue, total 4.644s. Specific parent
+repro closed; prior 208 batch stays INCOMPLETE with no broader
+claim. Validator-expr owner terminal and intaken (54/54 pinned-verified);
+case/let and exec-route dispatches fire next as one fan-out owner.
+
+## Binding correction (record-only, no rebuild)
+Root preflight: installed prefix compiler is `8aeb8889`, not the
+recorded `5bc40895` (pre-receipt-fix hash reused in error).
+Verified prefix == .build jar; original outcome preserved as
+`outcome.orig.json`, corrected outcome re-hashed. The retained v1
+JAR's 7-key receipt independently proves the installed compiler
+is the fixed build. Root holds heavy for native O1 of `25d9a6`
+source + same-JAR `f2427a5f` strict replay; no second
+frontend/JVM in this shell.
+
+## Fan-out plan (fires on expr terminal, ONE workflow, parallel agent()s)
+Single owner with concurrent agent calls: validator-case
+(NEW CaseValidate* + fixtures/case/), validator-let
+(NEW LetValidate* + fixtures/let/), exec-route label fix
+(scripts/testsuite_exec_route.py + test only). All isolated,
+disjoint allowlists, compact report schemas, no synthesis child
+(result returns refs directly). That is 3 children + integrator
+(+ expr done) = within 5+you; useful capacity only, authors
+retained, no new framework.

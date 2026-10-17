@@ -81,6 +81,21 @@ maintained after the independent writer is introduced.
 6. Run relevant integrated compiler checks once on the assembled backend.
    Retain the API writer and its regression route as a supported backend.
 
+## Bridge enforcement decision (native-inline seam)
+
+Entry-block prologue to `emitInline` (via `m.local`/`m.alloc`) to Tail
+delivery is the correct shape for the pure fixed worker; no extra
+safepoint/ref protocol there. The production bridge additionally
+enforces, since `emitInline` accepts any generic T1 DAG: exact gated
+three nodes (Param0/Const1/Add, root 2) plus consistent IR name
+against the selected qualified binding; independent binding to the
+UNIQUE TOPLEVEL full qualified ID under the same frozen input
+snapshot (reentrant, closed, one INT arg/result, full Var
+Ident.key equality). Known gaps stay open until fixed: Gate
+operand comparison is name+ord only (not full Ident, update
+omitted); EncoderMain short-name selection stays TEST-ONLY.
+Normal Reader/Admission retained.
+
 ## Acceptance criteria
 
 1. Every supported case in the bound baseline corpus compiles through the
@@ -149,6 +164,37 @@ improvement, runtime-image size or compatibility claim is established
 by this goal record. Exact commands, bound artifacts and remaining
 unsupported cases belong in the existing project completion/status
 record when executed. Goal 0030 stays blocked.
+
+## Functional milestone 2026-10-17: one native Haskell-lowered raw worker
+
+ONE native Haskell-lowered raw worker through the actual compiled
+Haskell program, runMainIO, and the explicit closure ABI: single
+supplied `Main.hs` (own NOINLINE `applySucc`), worker
+`main:Main:$wapplySucc:v` with the exact gated x+1 body,
+installed-command compile rc 0, retained JAR `f2427a5f`
+(`out/worker-v1-bound-20261017/`, outcome `6dfcc15a` after the
+binding correction), strict external replay TWO launches exact
+`42\n`/empty/0 native-equal, frozen 7-key receipt + source/JSTG/T1/
+class/entry bindings all held, 411 RTS classes == `292a6751`,
+compiler `8aeb8889` stable, x+2 mutant refused rc 1 with no JAR.
+NOT a whole native compiler, Python retirement, primop addition,
+or full-compat claim; acceptance criteria unchanged.
+
+## Queued next: general +#-literal worker (+2) via explicit family selector
+
+Delivered general lowerer (`LowerAddLiteral`, intaken) supports any
+in-range literal through the existing IR Param/ConstI64/AddInt +
+emitter (no new IR nodes/carrier/ABI). An ACTUAL compiled +2/rawINT
+worker requires an EXPLICIT new experimental family selector with
+a frozen small family-selector/source-proof contract recorded here
+(or linked status) BEFORE parallel consumers: the legacy +1 route
+keeps its current wrong-literal refusal and frozen 7-key receipt
+meaning (no silent widening of the old guard); source↔T1 constant
+equality, fullIdent, closed-reentrant-INT guards carry over.
+Writer prepares NEW family-proof/helper/tests while the parent
+owns shared selector + Codegen glue; fresh native/JAR evidence
+with different edge values/overflow follows assembly. Whole
+backend NOT done.
 
 ## References
 
