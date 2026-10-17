@@ -195,6 +195,51 @@ public final class AutoArchiveCheckTest {
     return copy;
   }
 
+  // Exact-once raw byte replacement, loud if the canonical rendering
+  // ever stops composing nested values verbatim.
+  private static byte[] rawReplaceOnce(byte[] base, byte[] needle, byte[] replacement,
+      String what) {
+    int first = -1;
+    for (int i = 0; i + needle.length <= base.length; i++) {
+      boolean hit = true;
+      for (int j = 0; j < needle.length; j++) {
+        if (base[i + j] != needle[j]) {
+          hit = false;
+          break;
+        }
+      }
+      if (hit) {
+        if (first != -1) {
+          throw new IllegalArgumentException("UNRUN: " + what + " matches more than once");
+        }
+        first = i;
+      }
+    }
+    if (first == -1) {
+      throw new IllegalArgumentException("UNRUN: " + what + " matches no bytes");
+    }
+    byte[] out = new byte[base.length - needle.length + replacement.length];
+    System.arraycopy(base, 0, out, 0, first);
+    System.arraycopy(replacement, 0, out, first, replacement.length);
+    System.arraycopy(base, first + needle.length, out, first + replacement.length,
+        base.length - first - needle.length);
+    return out;
+  }
+
+  // Raw negative-ordinal boundary: the selected worker forced to ord 0
+  // renders canonically, then exactly those ord bytes become -1 raw.
+  private static byte[] rawNegativeOrd(byte[] base, Map<String, Object> id) throws Exception {
+    Map<String, Object> withOrd = new LinkedHashMap<>(id);
+    withOrd.put("ord", 0);
+    String needle = Json.render(withOrd);
+    String edited = needle.replaceFirst("\"ord\":\\s*0(?![0-9])", "\"ord\":-1");
+    if (edited.equals(needle)) {
+      throw new IllegalArgumentException("UNRUN: selected worker renders no ord span");
+    }
+    return rawReplaceOnce(base, needle.getBytes(StandardCharsets.UTF_8),
+        edited.getBytes(StandardCharsets.UTF_8), "selected worker ord bytes");
+  }
+
   private static byte[] entryBytes(JarFile jar, String name) throws Exception {
     JarEntry entry = jar.getJarEntry(name);
     if (entry == null || entry.isDirectory()) {
@@ -475,28 +520,33 @@ public final class AutoArchiveCheckTest {
     v1fieldOnly.put("plan_targets_v", 1);
     Path v1fieldRecord = record(owned, "v1-field-row", v1fieldOnly);
     run(owned, "v1-field", 3, v1fieldRecord.toString(), fieldJar.toString());
-    // A negative ordinal refuses even with exact link equality on both
-    // sides: ordinals are nat0..2147483647, and the previous checker
-    // accepted any Integer.
-    Map<String, Object> negLink = parse(json(link.value()));
-    int negMatching = 0;
-    for (Object item : array(negLink.get("bindings"))) {
+    // A negative ordinal is canonical-unreachable: render rejects
+    // negative Integer and the public parser takes only 0..9, so no
+    // matched pair can discriminate the nat0 guard and no false-accept
+    // claim is made for it. Both checkers refuse these malformed raw
+    // bytes; the boundary below preserves exactly that raw refusal with
+    // entry/root/caller files intact.
+    Map<String, Object> rawOrdLink = parse(json(link.value()));
+    int rawOrdMatching = 0;
+    for (Object item : array(rawOrdLink.get("bindings"))) {
       Map<String, Object> binding = object(item);
       if (worker.equals(binding.get("id"))) {
         Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
-        id.put("ord", -1);
+        id.put("ord", 0);
         binding.put("id", id);
-        negMatching++;
+        rawOrdMatching++;
       }
     }
-    check("actual full-identity link row exists exactly once", negMatching == 1);
+    check("actual full-identity link row exists exactly once", rawOrdMatching == 1);
     Path negJar = jar(owned, "neg-ord-link", baseJar,
-        Map.of(link.entry(), json(negLink)), Set.of());
-    Map<String, Object> negWorker = new LinkedHashMap<>(worker);
-    negWorker.put("ord", -1);
-    Map<String, Object> negMutant = mutateRow(originalRecord, selectedKey, r -> r.put("worker", negWorker));
-    negMutant.put("plan_targets_v", 2);
-    Path negRecord = record(owned, "neg-ord-row", negMutant);
+        Map.of(link.entry(), rawNegativeOrd(json(rawOrdLink), worker)), Set.of());
+    Map<String, Object> negOrdWorker = new LinkedHashMap<>(worker);
+    negOrdWorker.put("ord", 0);
+    Map<String, Object> negCanonical =
+        mutateRow(originalRecord, selectedKey, r -> r.put("worker", negOrdWorker));
+    negCanonical.put("plan_targets_v", 2);
+    Path negRecord = owned.resolve("neg-ord-row.json");
+    Files.write(negRecord, rawNegativeOrd(json(negCanonical), worker));
     run(owned, "negative-ord", 3, negRecord.toString(), negJar.toString());
     // A field with the valid empty parent string validates the same way.
     Map<String, Object> emptyLink = parse(json(link.value()));
