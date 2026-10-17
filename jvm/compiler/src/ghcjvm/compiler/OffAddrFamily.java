@@ -39,9 +39,11 @@ import java.util.Set;
  * <p>Pure {@code index*} emitters issue the same load as the stateful
  * {@code read*} (F-P1; effect difference is sequencing-only). Bounds are
  * fail-closed (F-B1): overflow-checked index scaling and token addition
- * plus FFM span faults; pure/static/closed profiles refuse inside {@code
- * Addr}. Claims: {@code primops/families/offaddr.json}. {@code Primops}
- * keeps the Spec shapes (coordinator wires at READY).
+ * plus FFM span faults; pure/closed profiles refuse inside {@code Addr}
+ * and static writes refuse, while static 1-byte reads are served by
+ * the shared {@code Addr.readInt8Off} path (H2b adoption). Claims:
+ * {@code primops/families/offaddr.json}. {@code Primops} keeps the
+ * Spec shapes (coordinator wires at READY).
  */
 public final class OffAddrFamily implements PrimopFamilySpi {
   @Override

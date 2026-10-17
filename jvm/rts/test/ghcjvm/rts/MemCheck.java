@@ -932,13 +932,33 @@ public final class MemCheck {
       pureRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
     }
     check("readword8-pure-refused", pureRefused, "");
-    boolean staticRefused = false;
+    Addr staticBase = Addr.staticBytes(new byte[] {'a', (byte) 0x80, 0x00, 'd'});
+    check("readword8-static-served-00", staticBase.readInt8Off(0) == (byte) 'a', "");
+    check("readword8-static-served-80", staticBase.readInt8Off(1) == (byte) 0x80, "");
+    check("readword8-static-served-nul", staticBase.readInt8Off(2) == (byte) 0x00, "");
+    check("readword8-static-served-03", staticBase.readInt8Off(3) == (byte) 'd', "");
+    check("readword8-static-nul-at-len", staticBase.readInt8Off(4) == (byte) 0x00, "");
+    boolean staticPastTerminator = false;
     try {
-      Addr.staticBytes(new byte[] {'a', 'b', 'c', 'd'}).readInt8Off(0);
-    } catch (IllegalStateException e) {
-      staticRefused = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+      staticBase.readInt8Off(5);
+    } catch (IndexOutOfBoundsException e) {
+      staticPastTerminator = true;
     }
-    check("readword8-static-refused", staticRefused, "");
+    check("readword8-static-oob-past-terminator", staticPastTerminator, "");
+    boolean staticNegative = false;
+    try {
+      staticBase.readInt8Off(-1);
+    } catch (IndexOutOfBoundsException e) {
+      staticNegative = true;
+    }
+    check("readword8-static-oob-negative", staticNegative, "");
+    boolean staticOverflow = false;
+    try {
+      staticBase.readInt8Off(Long.MAX_VALUE);
+    } catch (IndexOutOfBoundsException e) {
+      staticOverflow = true;
+    }
+    check("readword8-static-oob-overflow", staticOverflow, "");
     NativeSegment closed = new NativeSegment(8);
     Addr doomed = closed.addr(0);
     closed.close();

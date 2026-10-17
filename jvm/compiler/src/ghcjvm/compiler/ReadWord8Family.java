@@ -22,11 +22,12 @@ import java.util.Set;
  * slot, like {@code readWord8Array#}). Word8 width is 1, so the element
  * index is the byte offset (no scaling) and the read delegates to the
  * shared 1-byte native path {@code Addr.readInt8Off}; the emitter
- * zero-extends ({@code & 0xFF}) into the word lane. Pure and static
- * addresses refuse inside {@code Addr.readInt8Off} (target-defined); the
- * refusal text names the shared {@code readInt8OffAddr#} read path (the
- * RTS read predates this slice and {@code jvm/rts/src} is owned
- * elsewhere).
+ * zero-extends ({@code & 0xFF}) into the word lane. Pure addresses
+ * refuse inside {@code Addr.readInt8Off} (target-defined); static
+ * regions are served there as immutable readonly loads (H2b fix), so
+ * this emitter needs no static branch and its behavior is unchanged.
+ * {@code jvm/rts/src} is owned elsewhere; this note tracks the
+ * delegation contract only.
  */
 public final class ReadWord8Family implements PrimopFamilySpi {
   @Override

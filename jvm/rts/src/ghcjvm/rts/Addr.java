@@ -51,9 +51,12 @@ public final class Addr {
      * (native: a {@code write(2)} from {@code plusAddr# lit n#} writes the
      * suffix). {@code minusAddr#} on static addresses stays REFUSED
      * (target-defined: native defines it within one literal; H2b may lift
-     * this). Every other operation stays refused; a cross-profile {@code
-     * eqAddr#} comparison answers false instead (different backings are
-     * unequal).
+     * this). The 1-byte immutable read closure ({@code readInt8OffAddr#}
+     * and its Char/Word8/index siblings, all sharing {@link
+     * Addr#readInt8Off}) is served with the same NUL-terminator rule
+     * (H2b adoption); every other operation stays refused; a
+     * cross-profile {@code eqAddr#} comparison answers false instead
+     * (different backings are unequal).
      */
     STATIC,
     /**
@@ -380,9 +383,36 @@ public final class Addr {
     ((NativeSegment) owner).setByte(token + offset, v);
   }
 
-  /** Native {@code readInt8OffAddr#} at {@code this + offset}. */
+  /**
+   * {@code readInt8OffAddr#} at {@code this + offset}: native memory, or
+   * (H2b fix) one signed byte of a static region. Static bytes are an
+   * immutable copy, so serving them is a readonly safe load. The
+   * effective index admits exactly the stored bytes plus the literal
+   * NUL terminator at {@code len} (same convention as {@link
+   * #readCharOff(long)}); a negative offset is valid when the effective
+   * index lands in span. The final token+offset addition is checked
+   * (no silent wrap) and before/past-span refuses with {@code
+   * IndexOutOfBoundsException}. Static writes, wide reads, and atomics
+   * stay refused; pure and managed addresses stay refused.
+   */
   public byte readInt8Off(long offset) {
-    refuseIfStatic("readInt8OffAddr#");
+    if (profile == Profile.STATIC) {
+      long at;
+      try {
+        at = Math.addExact(token, offset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("static addr+offset overflow");
+      }
+      byte[] bytes = (byte[]) owner;
+      if (at < 0 || at > bytes.length) {
+        throw new IndexOutOfBoundsException(
+            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+      }
+      if (at == bytes.length) {
+        return (byte) 0;
+      }
+      return bytes[(int) at];
+    }
     require(Profile.NATIVE);
     requireOpenOwner();
     return ((NativeSegment) owner).getByte(token + offset);
