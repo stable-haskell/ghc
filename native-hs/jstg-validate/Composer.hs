@@ -18,6 +18,23 @@
 --   'Fail' refuses and its 'Uncovered' (duplicate top-level names,
 --   unknown item or @rhs@ kinds) propagates unchanged: 'Uncovered' is
 --   never a pass anywhere in this module.
+-- * On an envelope 'Pass', the delivered whole-document slices run
+--   next over the same document: 'BinderValidate.validateBinders'
+--   (V3.2\/V3.3\/V3.4 binder ownership\/uniqueness\/ordinals),
+--   'ScopeValidate.validateScope' (V4.1 lexical\/global reference
+--   resolution), and 'FreeValidate.validateFree' (V4.2
+--   captured-free-list legality). A slice 'Fail' refuses; a slice
+--   'Uncovered' stays uncovered. The slices' schema\/header
+--   precondition is discharged by the envelope pass that precedes
+--   them here; a document the envelope admits but a slice rejects
+--   is refused (or left uncovered), never passed on the deep legs
+--   alone.
+-- * NOT wired here (still 'Uncovered' or deferred, never a pass):
+--   V4.3 external-table exactness, V9.1\/V9.2\/V9.3
+--   constructor\/tycon tables, feature flags, and every deeper shape
+--   no slice owns.
+--   This composition is therefore not full-schema validation, and
+--   no verdict here claims it.
 -- * On an envelope 'Pass', every top-level @bind@ entry's @rhs@ is
 --   deepened by 'validateRhsDeep': closure @args@ elements go to
 --   'ExprValidate.validateLocalBinder' (R-BINDER), closure @free@
@@ -50,10 +67,13 @@ module Composer
   , validateRhsDeep
   ) where
 
+import qualified BinderValidate
 import qualified CaseValidate
 import qualified ExprValidate
+import qualified FreeValidate
 import Jstg.Json (JVal (..), parseJson)
 import qualified LetValidate
+import qualified ScopeValidate
 import qualified TickValidate
 import Validate (Verdict (..))
 import qualified Validate
@@ -65,15 +85,25 @@ validateComposedJson input =
     Left err -> Fail ("json syntax: " ++ err)
     Right val -> validateComposed val
 
--- | Envelope first, then the per-binding deepening. An envelope
--- 'Fail' or 'Uncovered' propagates unchanged; only an envelope
--- 'Pass' reaches the slices.
+-- | Envelope first, then the whole-document slices, then the
+-- per-binding deepening. An envelope 'Fail' or 'Uncovered'
+-- propagates unchanged; only an envelope 'Pass' reaches the slices
+-- and the deep legs. 'combine' keeps refusal priority (first
+-- 'Fail', else first 'Uncovered'), so a stricter slice verdict is
+-- never masked by a passing deep leg.
 validateComposed :: JVal -> Verdict
 validateComposed v@(JObj top) =
   case Validate.validateDoc v of
     Pass ->
       case lookup "bindings" top of
-        Just (JArr items) -> combine (map deepItem items)
+        Just (JArr items) ->
+          combine
+            ( combine (map deepItem items)
+                : [ BinderValidate.validateBinders v
+                  , ScopeValidate.validateScope v
+                  , FreeValidate.validateFree v
+                  ]
+            )
         _ -> Fail "R-TOP: bindings is not an array"
     other -> other
 validateComposed v = Validate.validateDoc v

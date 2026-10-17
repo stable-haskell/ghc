@@ -2239,7 +2239,9 @@ binary stand unchanged — no rerun for the env record.
 | Session capacity | 4/6 occupied (parent integration + 3 Root authors) | Root API 4 slots incl Root+3 children FULL; 2 unfillable by Muse workflow-tool absence, not resource exhaustion; no phantom queued agents; heavy FREE (Root released after Table QUALIFIED; External/Binder/Free/Feature/Table all QUALIFIED+INTAKEN; Literal source-ready awaiting guard; parent shared-composition first actual test next) |
 | Free validator (done) | NEW `FreeValidate{,Check}.hs` + `fixtures/free/**` (46 files, 428 lines, pure-additive) | retained Resources author DELIVERED `b562eccf`, INTAKEN byte-equal (aggregate `e4c48741` both sides); Root-qualified carried (strict 9.14 `-Wall -Werror` rc0 5.503s; 43 vectors 17 Pass/19 Fail/7 Uncovered + 3 real docs, runtime 0.112s, inputs stable, groups gone); V4.2-only, `JVal->Verdict` seam intact; parent Composer wiring later; author COMPLETED |
 | Table validator (done) | NEW `TableValidate{,Check}.hs` + `fixtures/tables/**` (62 files, pure-additive) | retained Free author DELIVERED `9f9fddb95125…0fbebaada98` (branch `agent/grok/0029-tables-validation` @ `b562eccf`), INTAKEN byte-equal (aggregate `b5ec9236` both sides); Root-qualified carried (strict 9.14 `-Wall -Werror` rc0 46.898s; 59 vectors 25 Pass/26 Fail/8 Uncovered + 3 real docs + key order, runtime 0.986s, stderr 0, 72 bindings stable, groups gone; binary `59bf3ede`; modules `05139b5f`/`25588492`); V9.1/V9.2/V9.3-only, `JVal->Verdict` seam intact; author finished |
-| Schema validator (reserved) | NEW `SchemaValidate.hs`/`SchemaValidateCheck.hs` + `fixtures/schema-native/**` (verified: no existing owner anywhere in `native-hs`/`scripts`/`jvm/compiler`; no native full-schema validator exists) | reserved for completed External author; CLOSED pinned-JSTG schema validation filling real partial-envelope gap; exact 7 schema patterns/keywords only, current read-only schema JVal supplied by bound caller, unsupported Uncovered; existing `Validate.hs`/Composer protected from author (NEW files only); dependency is protected schema + Python oracle read-only, no new framework |
+| Schema validator (active) | NEW `SchemaValidate.hs`/`SchemaValidateCheck.hs` + `fixtures/schema-native/**` (verified: no existing owner anywhere in `native-hs`/`scripts`/`jvm/compiler`; no native full-schema validator exists) | completed External author STARTED in existing isolated WT (new `agent/grok/0029-schema-validation` from `7321b152`); CLOSED pinned validation, whole-schema Pass/Fail vs independent protected Python with 7 actual patterns/closed keywords, unsupported Uncovered, `JVal→JVal→Verdict` (exact pinned schema bound by caller); no `Validate.hs`/Composer/oracle edits, no heavy; fills real full-schema PREREQ for semantic ports |
+| Metadata validator (reserved) | NEW `MetadataValidate{,Check}.hs` + `fixtures/metadata/**` (paths verified absent in W) | reserved for finished Free/Table author; exact V6.4 `dead_end` declaration version/top-reentrant-args/external-LF + V6.6 `tagToEnum` result-type constraints; existing Case/empty-alt semantics untouched |
+| Header validator (reserved) | NEW `HeaderValidate.hs`/`HeaderValidateCheck.hs` + `fixtures/header-native/**` (verified absent: no `native*Header*.hs`, no fixtures dir, no prior owner) | reserved for completed Literal author (`94b8aafe` source-only, native 154 queued); exact `header.top_level`/profile/interface/header V1.2/V2.3/.4/.6/.7 per protected `jstg2/header.py`; existing Validate profile allows ABI enum without coupling version, interface only hash shape not sort/uniqueness; header pass is NOT schema/full semantics; Schema author owns whole-schema only, Meta author declaration/op metadata only; source-only, existing `JVal->Verdict`, no shared edits/deps/framework |
 | External validator (done) | NEW `ExternalValidate{,Check}.hs` + `fixtures/externals/**` (53 + Unicode follow-up, incl local `oracle.tsv` helper, pure-additive) | retained upstream author DELIVERED `1f237ea2` + `7321b15230dc…f53b7fd`, INTAKEN byte-equal (aggregate `5b2881d9` both sides); Root-qualified carried (strict 9.14 `-Wall -Werror` rc0 43.144s; 50 vectors 25 Pass/16 V4.3-Fail/9 Uncovered + actual `ae554` + touch 2 real + 7 probes incl missing-external V4.1-owned + canonical quote/backslash/control/Unicode, runtime 32.145s, stderr 0, 66 inputs stable, groups gone; binary `6c3a61e6`); V4.3-only, `JVal->Verdict` seam intact; author COMPLETED |
 | Feature validator (done) | NEW `FeatureValidate{,Check}.hs` + `fixtures/features/**` (161 files, pure-additive) | finished Capture reviewer DELIVERED `cf5fb74f3ec2…f075`, INTAKEN byte-equal (aggregate `0c30cc88` both sides); Root-qualified carried (strict 9.14 `-Wall -Werror` rc0 23.703s; 162/162 predicates: actual `ae554` + 7 mutants + 154 vectors 67 Pass/69 Fail/18 Uncovered, runtime 2.510s, stderr 0, inputs stable, groups gone; binary `7f781202`); V2.5-only, `JVal->Verdict` seam intact; author COMPLETED |
 | Literal validator (reserved) | NEW `LiteralValidate{,Check}.hs` + `fixtures/literals/**` (paths verified absent in W) | reserved for finished Feature author; exact protected numeric/Char range semantics V7.2, existing `JVal->Verdict`/caller-prereq; Root reads references before dispatch; no new framework |
@@ -2262,13 +2264,17 @@ bank/member confirm folded into ADR26 rev2 and ADR26 ACCEPTED
 for original + literal4 + branch_gt is now QUALIFIED end to end
 (native `0194bdef` + plan JARs + strict 6/6 replay). Next concrete
 milestone — native-driver composition (owner: parent integrator;
-dependency: Binder QUALIFIED+INTAKEN `a1c5ad85`, Free
-QUALIFIED+INTAKEN `b562eccf`; External/Feature active (2 writers).
-Parent milestone (Muse-owned, source-only, no
-heavy/production rerun until lease release): bounded
-ProcAdapter+Capture composition, resource admission, JVal
-Composer wiring — maintain Uncovered refusals, no full-schema
-claim). Heavy ROOT-ACTIVE.
+dependency: Binder/Free/External/Feature/Table all QUALIFIED+INTAKEN;
+Schema active, Metadata reserved, Literal source-ready awaiting guard).
+Parent work (Muse-owned): bounded ProcAdapter+Capture composition
+(`SupervisedCapture.hs`, 4 HIGHs repaired in source), resource
+admission (`ResourceAdmission.hs`), JVal Composer fusion
+(Binder/Scope/Free behind envelope pass) — maintain Uncovered
+refusals, no full-schema claim. Heavy MINE for the first actual
+narrow check (pinned-GHC module build + refusal/machinery checks;
+early signal: `SupervisedCaptureCheck` compile rc=1, diagnosing from
+full log; no frontend/JVM). 2 slots unfilled by API/tool limits,
+not fake agents.
 
 MVP glue grounding (for plan intake review): entry labels come
 from first-pass `newBlock(blocks.size)` over the admitted top
