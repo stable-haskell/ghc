@@ -1,83 +1,116 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Full native JSTG admission pipeline: canonical text, bound
--- schema, header, then composed semantics -- in that order, from
--- public slice APIs only.
+-- schema, header, then every delivered semantic slice, then the
+-- composed deep legs -- as PHASE BARRIERS over a SINGLE parsed
+-- tree, from public slice APIs only.
 --
--- Pipeline (each stage's contract is its own module's; this module
--- only orders and conjoins):
+-- Barrier order (each stage MUST 'Pass' before the next runs; the
+-- first 'Fail' or 'Uncovered' returns immediately -- later stages
+-- never evaluate on an unmet precondition):
 --
 -- 1. 'CanonicalValidate.validateCanonical' over the raw document
---    text (caller supplies strict-UTF8-decoded 'String'; byte
---    encoding remains a caller prerequisite).
--- 2. JSON parse ('Jstg.Json.parseJson'); a syntax error is a
---    'Fail', never silent.
+--    text FIRST, before any recursive parse: the canonical
+--    preflight bounds size\/depth on text, so the unbounded
+--    recursive parser below never sees oversized\/deep raw.
+--    (Caller supplies strict-UTF8-decoded 'String'; byte encoding
+--    remains a caller prerequisite, as does the exact schema hash.)
+-- 2. Single JSON parse ('Jstg.Json.parseJson'); a syntax error is
+--    a 'Fail'. The resulting tree is the ONLY document every later
+--    stage sees -- there is no second parsed input to diverge
+--    from the canonical text (no canonicalize-one\/judge-another
+--    substitution).
 -- 3. 'SchemaValidate.validateSchema' with the caller-bound exact
---    pinned schema document (schema hash binding, e.g.
---    @28acda00@, is the CALLER's job; this module never fetches a
---    schema and never defaults one).
--- 4. 'HeaderValidate.validateHeader' over the document.
--- 5. 'Composer.validateComposed' (envelope + deep legs +
---    V3\/V4.1\/V4.2 slices) over the document.
+--    pinned schema document (this module never fetches a schema
+--    and never defaults one).
+-- 4. 'HeaderValidate.validateHeader'.
+-- 5. 'FeatureValidate.validateFeatures' (V2.5).
+-- 6. 'ExternalValidate.validateExternals' (V4.3).
+-- 7. 'MetadataValidate.validateMetadata' (V6.4\/V6.6).
+-- 8. 'LiteralValidate.validateLiterals' (V7.2).
+-- 9. 'TableValidate.validateTables' (V9.1\/V9.2\/V9.3).
+-- 10. 'Composer.validateComposed' (envelope + deep legs +
+--    V3\/V4.1\/V4.2 slices) as the deep closer.
 --
--- Conjunction keeps refusal priority: the first 'Fail' wins, else
--- the first 'Uncovered' wins, else 'Pass'. In particular an
--- envelope 'Pass' here genuinely discharges the slices'
--- schema\/header precondition -- unlike a bare 'Composer' call,
--- whose envelope alone does NOT establish full schema or header
--- standing. Do not promote a bare composed pass to this
+-- An envelope 'Pass' inside this pipeline genuinely discharges the
+-- slices' schema\/header precondition -- unlike a bare 'Composer'
+-- call, whose envelope alone does NOT establish full schema or
+-- header standing. Do not promote a bare composed pass to this
 -- pipeline's verdict.
 --
--- What 'Pass' does NOT cover (each stays a separate consumer):
--- V4.3 external-table exactness, V9 constructor\/tycon tables,
--- feature flags, literal ranges, declaration\/op metadata, and
--- resource admission ('ResourceAdmission': layout integrity and
--- carried production obligations). This pipeline is admission of
--- the document's shape and composed semantics only -- not driver
--- completion, not a compiler proof, not full production
--- validation.
+-- What 'Pass' does NOT cover: resource admission
+-- ('ResourceAdmission': layout integrity and carried production
+-- obligations stays a separate IO obligation). This pipeline is
+-- admission of the document's text, shape, and semantics only --
+-- not driver completion, not a compiler proof.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall@, base only plus
 -- the committed sibling modules (imported read-only, never
 -- edited).
 module FullValidation
   ( validatePipeline
-  , validatePipelineJson
+  , validatePipelineStages
   ) where
 
 import qualified CanonicalValidate
 import qualified Composer
+import qualified ExternalValidate
+import qualified FeatureValidate
 import qualified HeaderValidate
 import Jstg.Json (JVal (..), parseJson)
+import qualified LiteralValidate
+import qualified MetadataValidate
 import qualified SchemaValidate
+import qualified TableValidate
 import Validate (Verdict (..))
 
--- | Parse then run the pipeline; a JSON syntax error is a 'Fail'.
-validatePipelineJson :: JVal -> String -> Verdict
-validatePipelineJson schema raw =
-  case parseJson raw of
-    Left err -> Fail ("json syntax: " ++ err)
-    Right doc -> validatePipeline schema raw doc
+-- | One pipeline stage: its name (for refusal diagnostics) and its
+-- verdict over the single parsed tree.
+type Stage = (String, Verdict)
 
--- | Full pipeline over raw text plus its parsed document. The raw
--- text feeds the canonical leg; the parsed document feeds schema,
--- header, and composed legs. Stages conjoin with refusal
--- priority: first 'Fail', else first 'Uncovered', else 'Pass'.
-validatePipeline :: JVal -> String -> JVal -> Verdict
-validatePipeline schema raw doc =
-  combine
-    [ CanonicalValidate.validateCanonical raw
-    , SchemaValidate.validateSchema schema doc
-    , HeaderValidate.validateHeader doc
-    , Composer.validateComposed doc
-    ]
+-- | Public admission over raw text ONLY: canonical preflight,
+-- then a single parse, then barrier stages over that one tree.
+-- The first non-'Pass' stage returns immediately.
+validatePipeline :: JVal -> String -> Verdict
+validatePipeline schema raw =
+  case CanonicalValidate.validateCanonical raw of
+    Pass -> case parseJson raw of
+      Left err -> Fail ("json syntax: " ++ err)
+      Right doc -> runBarriers (stages schema doc)
+    other -> other
 
--- | Verdict conjunction with refusal priority: the first 'Fail'
--- wins, else the first 'Uncovered' wins, else 'Pass'. In
--- particular 'Uncovered' never becomes a pass.
-combine :: [Verdict] -> Verdict
-combine = foldr step Pass
-  where
-    step (Fail err) _ = Fail err
-    step (Uncovered _) (Fail err) = Fail err
-    step (Uncovered u) _ = Uncovered u
-    step Pass rest = rest
+-- | Stage-by-stage verdicts for diagnostics (same barrier order;
+-- stages past the first refusal are reported as barred, never
+-- evaluated).
+validatePipelineStages :: JVal -> String -> [Stage]
+validatePipelineStages schema raw =
+  case CanonicalValidate.validateCanonical raw of
+    Pass -> case parseJson raw of
+      Left err -> [("canonical", Pass), ("parse", Fail ("json syntax: " ++ err))]
+      Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
+    other -> [("canonical", other)]
+
+-- | All barrier stages over the single parsed tree, in order.
+stages :: JVal -> JVal -> [Stage]
+stages schema doc =
+  [ ("schema", SchemaValidate.validateSchema schema doc)
+  , ("header", HeaderValidate.validateHeader doc)
+  , ("features", FeatureValidate.validateFeatures doc)
+  , ("externals", ExternalValidate.validateExternals doc)
+  , ("metadata", MetadataValidate.validateMetadata doc)
+  , ("literals", LiteralValidate.validateLiterals doc)
+  , ("tables", TableValidate.validateTables doc)
+  , ("composed", Composer.validateComposed doc)
+  ]
+
+-- | Barrier conjunction: the first non-'Pass' wins immediately.
+runBarriers :: [Stage] -> Verdict
+runBarriers [] = Pass
+runBarriers ((_, Pass) : rest) = runBarriers rest
+runBarriers ((_, verdict) : _) = verdict
+
+-- | Diagnostic prefix: stages through the first refusal, then one
+-- marker showing the rest never evaluated.
+takeBarriers :: [Stage] -> [Stage]
+takeBarriers [] = []
+takeBarriers ((name, Pass) : rest) = (name, Pass) : takeBarriers rest
+takeBarriers ((name, verdict) : _) = [(name, verdict), ("barred", Uncovered "later stages not evaluated past refusal")]

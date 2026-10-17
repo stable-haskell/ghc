@@ -4,18 +4,20 @@
 --
 -- Usage: @FullValidationCheck SCHEMA DOC...@ parses the bound
 -- pinned schema once, then prints one verdict class per document
--- (@pass@, @fail@, @uncovered@), exiting non-zero unless every
--- document passes. Unlike 'ComposerCheck' FILE mode, 'Uncovered'
--- IS an error here: the pipeline is an admission gate, and
--- anything but 'Pass' refuses. Real-document legs use the retained
--- pinned exports (e.g. the @ae554@ MVP doc must pass all five
--- stages); stage mutants must fail at exactly their stage. The
--- protected Python oracle and schema stay read-only references.
+-- (@pass@, @fail@, @uncovered@) plus the refusing stage, exiting
+-- non-zero unless every document passes. Unlike 'ComposerCheck'
+-- FILE mode, 'Uncovered' IS an error here: the pipeline is an
+-- admission gate, and anything but 'Pass' refuses. Real-document
+-- legs use one integrated actual doc plus per-stage bad cases (no
+-- repeated port suites): e.g. the retained @ae554@ MVP doc must
+-- pass all ten stages; each stage mutant must refuse at exactly
+-- its stage with later stages barred. The protected Python oracle
+-- and schema stay read-only references.
 --
 -- Toolchain: pinned GHC 9.14, @ghc --make -Wall -Werror@, base only.
 module Main where
 
-import FullValidation (validatePipelineJson)
+import FullValidation (validatePipeline, validatePipelineStages)
 import Jstg.Json (JVal (..), parseJson)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -36,8 +38,12 @@ isAdmitted _ = False
 checkFile :: JVal -> FilePath -> IO Bool
 checkFile schema path = do
   content <- readFile path
-  let verdict = validatePipelineJson schema content
-  putStrLn (verdictClass verdict ++ ": " ++ path)
+  let verdict = validatePipeline schema content
+      stages = validatePipelineStages schema content
+      refusedAt = case filter (not . isAdmitted . snd) stages of
+        (name, _) : _ -> name
+        [] -> "-"
+  putStrLn (verdictClass verdict ++ " @" ++ refusedAt ++ ": " ++ path)
   return (isAdmitted verdict)
 
 main :: IO ()
