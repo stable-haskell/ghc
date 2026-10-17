@@ -132,7 +132,7 @@ families =
   , Family "int-arith-lit" "native-hs/plan-int-arithmetic-literal/fixtures/arithmeticliteral/Main.hs" "rawLitAddI" 36
   , Family "int-complement" "native-hs/plan-int-complement/fixtures/complement/Main.hs" "rawComplementI" 12
   , Family "int-pred-lit" "native-hs/plan-int-predicate-literal/fixtures/predicate/Main.hs" "rawLtLitI" 72
-  , Family "word-pred-lit" "native-hs/plan-word-predicate-literal/fixtures/predicateliteral/Main.hs" "rawEqLitW" 84
+  , Family "word-pred-lit" "native-hs/plan-word-predicate-literal/fixtures/predicateliteral/Main.hs" "rawLtLitW" 84
   , Family "int-to-int64" "native-hs/plan-int-to-int64/fixtures/cast/Main.hs" "rawIntToInt64" 12
   ]
 
