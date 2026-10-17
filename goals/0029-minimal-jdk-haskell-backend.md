@@ -98,6 +98,10 @@ tag (`3888651d`); production selection is the exact
 stays intentionally TEST-ONLY (harness surprise prevention).
 Normal Reader/Admission retained.
 
+## Memo decision (SchemaValidate completed-expr memo)
+
+Memo DECISION after measured K065c plus fresh adversarial RO: authorize bounded completed-expr memo in SchemaValidate ONLY — keep full prepare (all unused schema) and raw bounds; per-run immutable defs, exact 7 ref expr plus exact JVal; completed idle Bool only (no active/incomplete/Uncovered); local False; positive fuel plus current-depth check first; a hit is 1 ACTUAL dispatched Eval with no children and the 2m cap unchanged (old ref/const-fusion precedent, no counterfactual old-cost charge); logical relative peak composes nested hits/ref depth and all active ancestors even under saturation; reuse only when depth+peak <= 8192 else original eval; 4096 entries/frames full fallback; no performance/compat claim until remeasure; independent RO author read 86f0e while Root bridges 2c via byte-equal semantic run/tail proof plus full observer review (the RO read claims no 2c new code); Native author SOURCE-implements SchemaValidate while Root SEPARATELY owns the ENTIRE SchemaWorkCheck physical-trace 3 deltas plus new adversarial controls (no overlap); protected 53/884/native goldens and semantic-Bool/cycles/depth/fuel expectations unchanged with the original 175/K trace archived; stats new ssExprMemoHits/ssExprMemoDepthFallbacks frozen while existing stats stay ACTUAL depth with a separate cache LOGICAL proof; BUILD routine goal, no approval packet.
+
 ## Acceptance criteria
 
 1. Every supported case in the bound baseline corpus compiles through the
