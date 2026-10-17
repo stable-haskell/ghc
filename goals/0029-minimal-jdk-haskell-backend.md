@@ -433,30 +433,48 @@ directly and never routes; the four native examples are
 manual sidecars. The default path cannot reuse
 @--trace-phases@ (@~4MB@ exceeds the @1MiB@ stage caps), so
 the compiler gains default-off
-@--record-targets=\<ownedfile\>@: on FULL success only it
-writes one line per admitted worker, @plan-target \<b-label\>
-\<worker-key\> \<class\> \<doc-sha\>@, from the existing
-Codegen final map (sorted, no label guessing, no provisional
-targets). New ONLY
+@--record-targets=\<ownedfile\>@. Worker keys are JSON
+objects (spaces/escapes possible), so the record is a bounded
+versioned JSON file, never whitespace-split lines:
+@{"plan_targets_v": 1, "doc_sha256": \<hex of actual input
+bytes\>, "targets": [{"worker": \<JVal identity object\>,
+"owner": ..., "method": "b\<label\>", "bank_x": 0, "bank_y":
+1, "class": ...}]}@, from the existing Codegen final map.
+Written atomically on FULL success only; strict unique
+entries; file at most @1MiB@ with at most 1024 entries. No
+label guessing, no pretty-string parsing, no provisional
+targets. Parent first writes the route-classification API in
+plan-model (typed per-worker lane counts over the nine
+projectors: 0 Rights is outside the IR, 2+ Rights is router
+ambiguity; diagnostic strings are logs only, never control
+flow). New ONLY
 native-hs/plan-auto/{NativePlanAuto.hs, NativePlanAutoCheck.hs}:
-it consumes the original validated doc plus the recorded map
-plus source/doc bindings, applies typed @routeWorker@ per
-Main-source pure worker, and yields None (zero admitted, keep
-ordinary compile), Ambiguous (multiple, keep ordinary
-compile), or One (exactly one: parent SourceToJar writes the
-owned sidecar and recompiles ONLY that worker through the
-same Java writer/assembler; ANY binding, plan, or replay
-failure REFUSES, never falls back). No auto-all: fixed-name
-plan resources would collide without a new collection
-contract, explicitly out of scope. No default activation and
-no semantic widening before assembled qualification; no
-IR/ABI/runtime change; the full-export library route is
-unchanged; no startup or speed claim. Parent owns the Main
-flag/record write, the SourceToJar invocation plus
-sidecar/recompile, route, and Make. Suggested authors: one
-pure NativePlanAuto author plus one actual public-CLI
-auto-native acceptance author. Status PROPOSED, not
-dispatched; no qualification claim.
+@decideAuto@ consumes the fresh entry doc ONLY plus the
+parsed record plus source/doc bindings and yields typed
+@KeepOrdinary NoEligible@ (zero eligible),
+@KeepOrdinary (MultipleEligible [...])@ (two or more),
+@RecompileOne worker plan@ (exactly one), or @RefuseAuto@
+for router ambiguity or bad records. Candidate matching is
+full 6-field identity between doc workers and record rows;
+the admitted plan uses the ACTUAL recorded owner/method/banks
+per bound row (never a provisional @b0@). Missing doc-side
+rows are skipped (outside experimental scope); ghost rows,
+duplicate rows, or a stale @doc_sha256@ REFUSE. On
+@RecompileOne@ the parent SourceToJar writes the owned
+sidecar and recompiles ONLY that worker through the same
+Java writer/assembler; ANY binding, plan, or replay failure
+REFUSES, never falls back. No auto-all: fixed-name plan
+resources would collide without a new collection contract,
+explicitly out of scope. The versioned file is an internal
+compiler boundary, not an inventory framework; v1 plan and
+6-key receipt untouched. No default activation and no
+semantic widening before assembled qualification; no
+IR/ABI/runtime change; no startup or speed claim. Parent owns
+the Main flag/record write, the classification API, the
+SourceToJar invocation plus sidecar/recompile, route, and
+Make. Suggested authors: one pure NativePlanAuto author plus
+one actual public-CLI auto-native acceptance author. Status
+PROPOSED, not dispatched; no qualification claim.
 
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
