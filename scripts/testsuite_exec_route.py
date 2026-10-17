@@ -24,32 +24,63 @@ cases are not GPL exceptions. License text is NOT copied into this file.
 
 Case selection: primops/should_run T6026 + T21624, codeGen/should_run
 cgrun003 + cgrun007. Every declaration is exactly
-``test(NAME,normal,compile_and_run,[''])``; only unchanged ``.hs``/``.stdout``
-are used (no companions/stdin/runargs/stderr; exit 0, empty stderr).
+``test(NAME,normal,compile_and_run,[''])`` in its CORRECT ``all.T`` file
+(primops cases in primops, codeGen cases in codeGen); only unchanged
+``.hs``/``.stdout`` are used (no companions/stdin/runargs/stderr; exit 0,
+empty stderr).
 
-Ways: native legs carry NO per-test/threaded/optimization flags. The common
-driver flags the helper itself uses are recorded in ``NATIVE_COMMON_FLAGS``.
-The pre-existing ``run_conformance.native_capture`` ``-threaded`` default is
-preserved as the explicitly recorded ``native-threaded`` WAY variant, never
-silently treated as original-test qualification. Installed CLI legs pass
-``-O0`` explicitly (the route's normal default, not the driver's own O1
-default).
+Ways: the route covers the single original ``normal`` way per leg. Native
+legs carry NO per-test/threaded/optimization flags beyond the pinned
+upstream common recipe (``--make`` mode plus the hadrian
+runTestGhcFlags list recorded on NATIVE_COMMON_FLAGS). Installed CLI
+legs pass ``-O0`` explicitly (the route's normal default, not the
+driver's own O1 default). No ``-threaded`` variant is recorded: the
+initial normal ways need no extra variant. Cases run paired: native
+first (independent pass required), then installed, then byte comparison.
+
+Evidence: every executed stage records FULL argv, cwd, child env keys
+only (never values), stdin-bytes-hash, raw stdout/stderr bytes (stored in
+full for these small golden outputs; clipped at EVIDENCE_BYTES_CAP with
+an explicit marker beyond), exit code, sandbox end marker, fatal report
+text, and artifact+source hashes. Compile evidence is retained even when
+the compile raises; run evidence (with its end marker) is retained even
+when the run raises. Evidence files plus case inputs (source, oracle,
+license lines, bindings) plus produced artifacts (native binary, jar)
+are persisted under the caller-owned ``resultdir`` BEFORE any scratch
+is deleted, and never deleted here. Owned scratch trees are removed
+and the removal is verified into ``cleanup_owned`` (True only when the
+tree is actually gone, False otherwise).
+
+JDK: the installed-JVM leg DERIVES ``java`` from the selected install
+record (no ambient JAVA_HOME/PATH) and records the derivation, the
+binary pin, and a ``java -version`` verification with raw bytes. An
+underived or unverified JDK is a setup refusal (unsupported), never a
+compile-fail. Owned HOME is pinned for launches. Existing
+``sanitize_env`` hygiene is kept everywhere.
+
+Acceptance compares ACTUAL recorded bytes leg-vs-leg and leg-vs-upstream
+golden, plus stderr-empty, exit-0, clean-end, and no-fatal-report
+checks; no summary-level (length/count) equality is used. A case passes
+only with BOTH legs passing.
 
 Inventory: comments-aware parse of both ``all.T`` files counts 53 primops +
 174 codeGen = 227 live declarations with no duplicate names. The naive
 ``test\\(`` regex wrongly admits the COMMENTED duplicate T7319 at codeGen
 ``all.T:123``; the parser below strips comments first and asserts the
 exclusion. Selected 4/227; the other 223 are reported not-run, never
-skipped-silently. Unsupported dynamic ``all.T`` setup/features
-(``setTestOpts``, non-canonical declarations) stay explicit in the report;
-no regex admits new cases.
+skipped-silently. Unsupported means ONLY concrete adjudication on an
+executed leg, never a count of non-canonical declarations, and never
+overlaps not-run. ``summarize`` reports FOUR per-case outcomes distinctly
+from leg counts. No regex admits new cases.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -76,19 +107,29 @@ DEMO_PROG = "jvm-unknown-java25-ghc"
 COMPILE_TIMEOUT = 1800.0
 RUN_TIMEOUT = 120.0
 CPU_FACTOR = 4
+JDK_VERSION_TIMEOUT = 60.0
 
 # Installed CLI legs pass -O0 explicitly (route normal default).
 INSTALLED_OPT = "-O0"
-# Native legs: no per-test/threaded/optimization flags. These common driver
-# flags are the only ones the helper itself adds (mode + output layout; no
-# lint/package/diagnostic extras).
-NATIVE_COMMON_FLAGS: tuple[str, ...] = ("--make",)
-NATIVE_WAY_BASE = "native"
-# Explicitly recorded WAY variant mirroring run_conformance.native_capture's
-# -threaded default (+ -rtsopts is added only when runtime_flags exist, which
-# the selected cases never declare). Never original-test qualification.
-NATIVE_WAY_THREADED = "native-threaded"
-NATIVE_WAYS = (NATIVE_WAY_BASE, NATIVE_WAY_THREADED)
+INSTALLED_LEG = "installed-jvm-O0"
+# Native legs: the single original normal way. No per-test/threaded/
+# optimization flags beyond the pinned upstream common recipe below
+# (hadrian/src/Settings/Builders/RunTest.hs runTestGhcFlags lines 53-61,
+# verified: lint/package/diagnostic flags with EXTRA_HC_OPTS empty on a
+# registered target, so no -optc-fno-builtin). The helper adds --make
+# (mode) plus that recipe verbatim; nothing else.
+NATIVE_COMMON_FLAGS: tuple[str, ...] = (
+    "--make",
+    "-dcore-lint", "-dstg-lint", "-dcmm-lint",
+    "-no-user-package-db", "-fno-dump-with-ways",
+    "-fprint-error-index-links=never", "-rtsopts",
+    "-fno-warn-missed-specialisations", "-fshow-warning-groups",
+    "-fdiagnostics-color=never", "-fno-diagnostics-show-caret",
+    "-Werror=compat", "-dno-debug-output",
+)
+NATIVE_WAY = "native"
+# Pinned native oracle GHC binary hash (fail closed on mismatch).
+NATIVE_GHC_SHA256 = "4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483"
 
 
 @dataclass(frozen=True)
@@ -239,19 +280,42 @@ def inventory() -> Inventory:
     return inv
 
 
+def _exact_declaration_line(name: str) -> str:
+    return f"test('{name}', normal, compile_and_run, [''])"
+
+
 def selected_declarations_exact(inv: Inventory) -> None:
-    """Every selected declaration is exactly test(NAME,normal,compile_and_run,[''])."""
+    """Each selected case is exactly declared in its CORRECT all.T file.
+
+    Combined live-set membership is not enough: T6026/T21624 must sit in
+    primops/should_run/all.T and cgrun003/cgrun007 in
+    codeGen/should_run/all.T, each exactly once as the canonical line,
+    with no stray declaration in the other file.
+    """
     live = set(inv.primops_names) | set(inv.codegen_names)
+    files = {
+        "primops/should_run": PRIMOPS_ALL_T,
+        "codeGen/should_run": CODEGEN_ALL_T,
+    }
     for case in CASES:
         if case.name not in live:
             raise ValueError(f"{case.name}: not a live declaration")
-    for path in (PRIMOPS_ALL_T, CODEGEN_ALL_T):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            for case in CASES:
-                if line.startswith(f"test('{case.name}'"):
-                    want = f"test('{case.name}', normal, compile_and_run, [''])"
-                    if line != want:
-                        raise ValueError(f"{case.name}: declaration not exact: {line!r}")
+        if case.subdir not in files:
+            raise ValueError(f"{case.name}: unknown subdir {case.subdir}")
+        want = _exact_declaration_line(case.name)
+        own = files[case.subdir].read_text(encoding="utf-8").splitlines()
+        hits = [ln for ln in own if ln.startswith(f"test('{case.name}'")]
+        if hits != [want]:
+            raise ValueError(
+                f"{case.name}: not exactly {want!r} in {case.subdir}/all.T: {hits!r}")
+        for other_subdir, other_path in files.items():
+            if other_subdir == case.subdir:
+                continue
+            strays = [ln for ln in other_path.read_text(encoding="utf-8").splitlines()
+                      if ln.startswith(f"test('{case.name}'")]
+            if strays:
+                raise ValueError(f"{case.name}: stray declaration in "
+                                 f"{other_subdir}/all.T: {strays!r}")
 
 
 # ------------------------------------------------ selectors (missing => SKIP)
@@ -265,22 +329,104 @@ def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
 
 
 def resolve_native_ghc(explicit: str | None = None) -> Path | None:
+    """Resolve the pinned native GHC; fail closed on hash mismatch.
+
+    Existence alone is not identity: the binary bytes must match
+    NATIVE_GHC_SHA256, otherwise ValueError (never silent acceptance).
+    """
     raw = explicit or os.environ.get(NATIVE_GHC_ENV)
     if not raw:
         return None
     ghc = Path(raw)
-    return ghc if ghc.is_file() else None
+    if not ghc.is_file():
+        return None
+    if _sha256(ghc) != NATIVE_GHC_SHA256:
+        raise ValueError(f"native GHC at {ghc} does not match the pinned hash; refusing")
+    return ghc
 
 
 # ------------------------------------------------ execution plumbing (leased)
 
+#: Evidence byte cap. Golden outputs are a few bytes and are always stored
+#: in full; anything beyond this cap is clipped with an explicit marker
+#: (the transport caps underneath are larger, so the marker is reachable).
+EVIDENCE_BYTES_CAP = 1 << 20  # 1 MiB
+
+#: stdin disposition for sandbox runs (DEVNULL): sha256 of empty input.
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+def _scripts_on_path() -> None:
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+
+
+def _sandbox_child_env_keys() -> list[str]:
+    """Child env keys for copied-jar/native run stages.
+
+    The sandbox builds a fixed env (ENVIRONMENT + TMPDIR); read the keys
+    read-only from the utility instead of restating them.
+    """
+    _scripts_on_path()
+    import jvm_sandbox  # noqa: E402
+    return sorted(set(jvm_sandbox.ENVIRONMENT) | {"TMPDIR"})
+
+
 @dataclass
 class StageEvidence:
+    """Full per-stage evidence: argv, cwd, env keys only (never values),
+    stdin-bytes-hash, raw stdout/stderr bytes (full up to
+    EVIDENCE_BYTES_CAP, explicit truncation marker beyond), exit code,
+    sandbox end marker, and artifact+source hashes."""
+
     argv: list[str] = field(default_factory=list)
+    cwd: str = ""
+    env_keys: list[str] = field(default_factory=list)
+    stdin_sha256: str | None = None
     returncode: int | None = None
-    stdout_bytes: int = 0
-    stderr_bytes: int = 0
+    ended: str | None = None  # sandbox "timeout"/"output cap" marker, else None
+    stdout: bytes = b""
+    stderr: bytes = b""
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
     artifact_sha256: str | None = None
+    source_sha256: str | None = None
+    fatal: str | None = None  # fatal runtime report text (capped), else None
+
+    @property
+    def stdout_bytes(self) -> int:
+        return len(self.stdout)
+
+    @property
+    def stderr_bytes(self) -> int:
+        return len(self.stderr)
+
+
+@dataclass
+class JdkEvidence:
+    """Installed-JDK verification for the JVM leg.
+
+    The `java` is DERIVED from the selected install record
+    (``<home>/libexec/ghc-jvm/jdk-home.txt``), never ambient JAVA_HOME
+    or PATH: no ambient interpreter can qualify the run. Records the
+    derived paths, the java binary hash (pin), and the raw
+    `java -version` bytes. Never records env values. The legacy
+    JAVA_HOME booleans stay as fields (always False: JAVA_HOME is never
+    consulted) so persisted records keep their shape.
+    """
+
+    java_argv0: str = ""
+    java_resolved: str = ""
+    java_home_set: bool = False
+    from_java_home: bool = False
+    jdk_home: str = ""
+    java_sha256: str | None = None
+    version_returncode: int | None = None
+    version_stdout: bytes = b""
+    version_stderr: bytes = b""
+    version_truncated: bool = False
+    verified: bool = False
+    note: str = ""
 
 
 @dataclass
@@ -292,43 +438,212 @@ class CaseReport:
     jar_sha256: str | None = None
     copied_run_bytes: int = 0
     stages: dict[str, StageEvidence] = field(default_factory=dict)
+    jdk: JdkEvidence | None = None
     cleanup_owned: bool = False
     note: str = ""
+    # Per-stage extra doc entries for persistence (stage name -> dict),
+    # e.g. tool pins recorded alongside the stage that used them.
+    stage_extra: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
-def _scripts_on_path() -> None:
-    if str(SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS))
+class CompileFailed(RuntimeError):
+    """A compile step failed; carries its stage evidence (never dropped)."""
+
+    def __init__(self, msg: str, evidence: StageEvidence):
+        super().__init__(msg)
+        self.evidence = evidence
 
 
-def compile_native(case: Case, hs: Path, work: Path, ghc: Path,
-                   way: str = NATIVE_WAY_BASE) -> tuple[Path, StageEvidence]:
-    """Build the oracle binary. No per-test flags; way selects -threaded variant."""
+def _to_bytes(data: object) -> bytes:
+    if data is None:
+        return b""
+    if isinstance(data, bytes):
+        return data
+    return str(data).encode("utf-8", errors="replace")
+
+
+def _cap_bytes(data: bytes) -> tuple[bytes, bool]:
+    if len(data) > EVIDENCE_BYTES_CAP:
+        return data[:EVIDENCE_BYTES_CAP], True
+    return data, False
+
+
+def _build_stage(*, argv: list[str], cwd: object, env_keys: list[str],
+                 stdin_sha256: str | None, returncode: int | None,
+                 ended: str | None, stdout: object, stderr: object,
+                 artifact_sha256: str | None = None,
+                 source_sha256: str | None = None,
+                 fatal: object = None) -> StageEvidence:
+    out, out_tr = _cap_bytes(_to_bytes(stdout))
+    err, err_tr = _cap_bytes(_to_bytes(stderr))
+    fatal_text = _to_bytes(fatal).decode("utf-8", errors="replace") if fatal else None
+    if fatal_text is not None and len(fatal_text) > 8192:
+        fatal_text = fatal_text[:8192] + "\n[... fatal report clipped ...]"
+    return StageEvidence(
+        argv=list(argv), cwd=str(cwd), env_keys=list(env_keys),
+        stdin_sha256=stdin_sha256, returncode=returncode, ended=ended,
+        stdout=out, stderr=err,
+        stdout_truncated=out_tr, stderr_truncated=err_tr,
+        artifact_sha256=artifact_sha256, source_sha256=source_sha256,
+        fatal=fatal_text)
+
+
+def _safe_stem(*parts: str) -> str:
+    return "-".join(
+        "".join(c if (c.isalnum() or c in "._-") else "_" for c in str(p))
+        for p in parts)
+
+
+def _persist_stage(resultdir: Path, case_name: str, leg: str, stage: str,
+                   ev: StageEvidence,
+                   extra: dict[str, object] | None = None) -> Path:
+    """Write one stage's evidence files. Caller-owned dir; never deleted here."""
+    resultdir.mkdir(parents=True, exist_ok=True)
+    stem = _safe_stem(case_name, leg, stage)
+    (resultdir / f"{stem}.stdout").write_bytes(ev.stdout)
+    (resultdir / f"{stem}.stderr").write_bytes(ev.stderr)
+    doc: dict[str, object] = {
+        "case": case_name, "leg": leg, "stage": stage,
+        "argv": ev.argv, "flags": ev.argv[1:],
+        "cwd": ev.cwd, "env_keys": ev.env_keys,
+        "stdin_sha256": ev.stdin_sha256,
+        "returncode": ev.returncode, "ended": ev.ended,
+        "stdout_file": f"{stem}.stdout", "stdout_len": len(ev.stdout),
+        "stdout_truncated": ev.stdout_truncated,
+        "stderr_file": f"{stem}.stderr", "stderr_len": len(ev.stderr),
+        "stderr_truncated": ev.stderr_truncated,
+        "artifact_sha256": ev.artifact_sha256,
+        "source_sha256": ev.source_sha256,
+        "fatal": ev.fatal,
+    }
+    if extra:
+        doc.update(extra)
+    meta = resultdir / f"{stem}.json"
+    meta.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return meta
+
+
+def _persist_jdk(resultdir: Path, case_name: str, leg: str, jdk: JdkEvidence) -> Path:
+    """Write the JDK verification files. Caller-owned dir; never deleted here."""
+    resultdir.mkdir(parents=True, exist_ok=True)
+    stem = _safe_stem(case_name, leg, "jdk")
+    (resultdir / f"{stem}.version.stdout").write_bytes(jdk.version_stdout)
+    (resultdir / f"{stem}.version.stderr").write_bytes(jdk.version_stderr)
+    doc = {
+        "case": case_name, "leg": leg,
+        "java_argv0": jdk.java_argv0, "java_resolved": jdk.java_resolved,
+        "java_home_set": jdk.java_home_set, "from_java_home": jdk.from_java_home,
+        "jdk_home": jdk.jdk_home, "java_sha256": jdk.java_sha256,
+        "version_returncode": jdk.version_returncode,
+        "version_stdout_len": len(jdk.version_stdout),
+        "version_stderr_len": len(jdk.version_stderr),
+        "version_truncated": jdk.version_truncated,
+        "verified": jdk.verified, "note": jdk.note,
+    }
+    meta = resultdir / f"{stem}.json"
+    meta.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return meta
+
+
+def resolve_install_jdk(demo_cmd: Path) -> tuple[Path, str, str]:
+    """Derive (java, jdk_home, java_sha256) from the SELECTED install.
+
+    Reads ``<install-home>/libexec/ghc-jvm/jdk-home.txt`` (the install's
+    own record, same self-contained discovery the driver uses) and fails
+    closed when the record or the binary is missing. No ambient
+    JAVA_HOME or PATH fallback: an unrecorded interpreter never
+    qualifies a run.
+    """
+    home = demo_cmd.resolve().parent.parent
+    rec = home / "libexec/ghc-jvm/jdk-home.txt"
+    if not rec.is_file():
+        raise ValueError(f"install JDK record missing: {rec}; refusing")
+    jdk_home = rec.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    java = Path(jdk_home) / "bin/java"
+    if not java.is_file():
+        raise ValueError(f"install JDK java missing: {java}; refusing")
+    return java, jdk_home, _sha256(java)
+
+
+def verify_jdk(java: Path, *, timeout: float = JDK_VERSION_TIMEOUT) -> JdkEvidence:
+    """Verify the DERIVED install JDK: run `java -version`.
+
+    Takes the java binary from :func:`resolve_install_jdk` (never
+    ambient). Records the derivation, the binary pin, and the raw
+    version bytes. Keeps sanitize_env() hygiene for the probe child.
+    """
     _scripts_on_path()
     import procgroup  # noqa: E402
     from agent_env import sanitize_env  # noqa: E402
-    if way not in NATIVE_WAYS:
-        raise ValueError(f"unknown native way: {way}")
+    ev = JdkEvidence(java_argv0=str(java), java_resolved=str(java),
+                     jdk_home=str(java.parent.parent),
+                     java_sha256=_sha256(java))
+    try:
+        r = procgroup.run([str(java), "-version"], cwd="/tmp", timeout=timeout,
+                          env=sanitize_env(), text=False)
+    except Exception as e:  # derivation above is still recorded evidence
+        ev.note = f"java -version probe failed: {type(e).__name__}: {e}"
+        return ev
+    out, out_tr = _cap_bytes(_to_bytes(r.stdout))
+    err, err_tr = _cap_bytes(_to_bytes(r.stderr))
+    ev.version_returncode = r.returncode
+    ev.version_stdout, ev.version_stderr = out, err
+    ev.version_truncated = out_tr or err_tr
+    combined = (out + err).lower()
+    ev.verified = r.returncode == 0 and b"version" in combined
+    ev.note = ("install JDK accepted (rc=0, version token present)"
+               if ev.verified else f"install JDK not accepted (rc={r.returncode})")
+    return ev
+
+
+def compile_native(case: Case, hs: Path, work: Path, ghc: Path,
+                   ) -> tuple[Path, StageEvidence]:
+    """Build the oracle binary. No per-test flags (single normal way).
+
+    Raises CompileFailed carrying the stage evidence (including timeout
+    and transport-cap partials); evidence is never dropped.
+    """
+    _scripts_on_path()
+    import procgroup  # noqa: E402
+    from agent_env import sanitize_env  # noqa: E402
     out = work / "native-out"
     out.mkdir(parents=True, exist_ok=True)
     binary = work / "prog"
-    argv = [str(ghc), *NATIVE_COMMON_FLAGS, "-outputdir", "out", "-o", str(binary)]
-    if way == NATIVE_WAY_THREADED:
-        argv.append("-threaded")  # recorded variant of run_conformance's default
-    argv.append(hs.name)
+    argv = [str(ghc), *NATIVE_COMMON_FLAGS, "-outputdir", "out",
+            "-o", str(binary), hs.name]
     env = sanitize_env()
     env["TMPDIR"] = str(work)
-    r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env)
-    ev = StageEvidence(argv=argv, returncode=r.returncode,
-                       stdout_bytes=len(r.stdout or ""),
-                       stderr_bytes=len(r.stderr or ""))
+    keys = sorted(env)
+    source_sha = _sha256(hs)
+    try:
+        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env, text=False)
+    except subprocess.TimeoutExpired as e:
+        ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                          returncode=None, ended="timeout",
+                          stdout=getattr(e, "output", None),
+                          stderr=getattr(e, "stderr", None),
+                          source_sha256=source_sha)
+        raise CompileFailed(f"{case.name} native: build timed out", ev) from e
+    except procgroup.CaptureTruncatedError as e:
+        ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                          returncode=None, ended="output cap",
+                          stdout=None, stderr=None, source_sha256=source_sha)
+        raise CompileFailed(f"{case.name} native: build output refused: {e}", ev) from e
+    ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                      returncode=r.returncode, ended=None,
+                      stdout=r.stdout, stderr=r.stderr, source_sha256=source_sha)
     if r.returncode != 0:
-        raise RuntimeError(f"{case.name} {way}: native build rc={r.returncode}")
+        raise CompileFailed(f"{case.name} native: build rc={r.returncode}", ev)
     return binary, ev
 
 
-def compile_installed(case: Case, hs: Path, work: Path, demo_cmd: Path) -> tuple[Path, StageEvidence]:
-    """Compile FRESH .hs via the INSTALLED compiler with -O0 explicit."""
+def compile_installed(case: Case, hs: Path, work: Path, demo_cmd: Path,
+                      ) -> tuple[Path, StageEvidence]:
+    """Compile FRESH .hs via the INSTALLED compiler with -O0 explicit.
+
+    Raises CompileFailed carrying the stage evidence; evidence is never
+    dropped.
+    """
     _scripts_on_path()
     import procgroup  # noqa: E402
     from agent_env import sanitize_env  # noqa: E402
@@ -337,52 +652,89 @@ def compile_installed(case: Case, hs: Path, work: Path, demo_cmd: Path) -> tuple
     env = sanitize_env()
     env["TMPDIR"] = str(work)
     env["HOME"] = str(work)
-    r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env)
-    ev = StageEvidence(argv=argv, returncode=r.returncode,
-                       stdout_bytes=len(r.stdout or ""),
-                       stderr_bytes=len(r.stderr or ""),
-                       artifact_sha256=_sha256(jar) if jar.is_file() else None)
+    keys = sorted(env)
+    source_sha = _sha256(hs)
+    try:
+        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env, text=False)
+    except subprocess.TimeoutExpired as e:
+        ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                          returncode=None, ended="timeout",
+                          stdout=getattr(e, "output", None),
+                          stderr=getattr(e, "stderr", None),
+                          source_sha256=source_sha)
+        raise CompileFailed(f"{case.name} installed: build timed out", ev) from e
+    except procgroup.CaptureTruncatedError as e:
+        ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                          returncode=None, ended="output cap",
+                          stdout=None, stderr=None, source_sha256=source_sha)
+        raise CompileFailed(f"{case.name} installed: build output refused: {e}", ev) from e
+    ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
+                      returncode=r.returncode, ended=None,
+                      stdout=r.stdout, stderr=r.stderr,
+                      artifact_sha256=_sha256(jar) if jar.is_file() else None,
+                      source_sha256=source_sha)
     if r.returncode != 0 or not jar.is_file():
-        raise RuntimeError(f"{case.name} installed: build rc={r.returncode}")
+        present = "present" if jar.is_file() else "missing"
+        raise CompileFailed(f"{case.name} installed: build rc={r.returncode} jar={present}", ev)
     return jar, ev
 
 
-def run_copied_jar(case: Case, jar: Path, run_dir: Path) -> tuple[bytes, bytes, StageEvidence]:
-    """Copy ONLY the jar elsewhere; run plain copied `java -jar` sandboxed."""
+def run_copied_jar(case: Case, jar: Path, run_dir: Path, java_argv0: str,
+                    ) -> tuple[bytes, bytes, StageEvidence]:
+    """Copy ONLY the jar elsewhere; run plain copied `java -jar` sandboxed.
+
+    Owned HOME is pinned via env_extra (the pinned JDK crashes with HOME
+    unset); the home dir rides the readable set so its reads are covered.
+    """
     _scripts_on_path()
     import shutil as _shutil
     import jvm_sandbox  # noqa: E402
     copied = run_dir / f"{case.name}-copy.jar"
     _shutil.copyfile(jar, copied)
-    java_home = os.environ.get("JAVA_HOME")
-    java = str(Path(java_home) / "bin/java") if java_home else (
-        shutil.which("java") or "java")
-    argv = [java, "-jar", str(copied)]
-    jdk = Path(java).resolve().parent.parent if java != "java" else None
-    rec = jvm_sandbox.launch(argv, readable=[copied], timeout=RUN_TIMEOUT,
+    home = run_dir / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    argv = [java_argv0, "-jar", str(copied)]
+    jdk: Path | None = None
+    jp = Path(java_argv0)
+    if jp.is_absolute():
+        cand = jp.resolve().parent.parent
+        jdk = cand if cand.is_dir() else None
+    rec = jvm_sandbox.launch(argv, readable=[copied, home], timeout=RUN_TIMEOUT,
                              cpu_seconds=CPU_FACTOR * int(RUN_TIMEOUT),
-                             jdk=jdk if (jdk and jdk.is_dir()) else None)
+                             jdk=jdk, env_extra={"HOME": str(home)})
     out = rec.stdout if isinstance(rec.stdout, bytes) else rec.stdout.encode()
     err = rec.stderr if isinstance(rec.stderr, bytes) else rec.stderr.encode()
-    ev = StageEvidence(argv=argv, returncode=rec.status,
-                       stdout_bytes=len(out), stderr_bytes=len(err),
-                       artifact_sha256=_sha256(copied))
+    ev = _build_stage(argv=argv, cwd="(jvm_sandbox work dir, sandbox-owned)",
+                      env_keys=_sandbox_child_env_keys() + ["HOME"],
+                      stdin_sha256=EMPTY_SHA256, returncode=rec.status,
+                      ended=rec.ended, stdout=out, stderr=err,
+                      artifact_sha256=_sha256(copied),
+                      fatal=rec.fatal_error_report)
     return out, err, ev
 
 
-def run_native_binary(case: Case, binary: Path) -> tuple[bytes, bytes, StageEvidence]:
-    """Run the oracle binary under the sandbox (mirrors run_conformance)."""
+def run_native_binary(case: Case, binary: Path, home_base: Path,
+                      ) -> tuple[bytes, bytes, StageEvidence]:
+    """Run the oracle binary under the sandbox (mirrors run_conformance).
+
+    Owned HOME is pinned via env_extra like the JVM leg.
+    """
     _scripts_on_path()
     import jvm_sandbox  # noqa: E402
+    home = home_base / "native-home"
+    home.mkdir(parents=True, exist_ok=True)
     rec = jvm_sandbox.launch([str(binary)],
-                             readable=jvm_sandbox.native_inputs(binary),
+                             readable=[*jvm_sandbox.native_inputs(binary), home],
                              timeout=RUN_TIMEOUT,
                              cpu_seconds=CPU_FACTOR * int(RUN_TIMEOUT),
-                             jdk=None)
+                             jdk=None, env_extra={"HOME": str(home)})
     out = rec.stdout if isinstance(rec.stdout, bytes) else rec.stdout.encode()
     err = rec.stderr if isinstance(rec.stderr, bytes) else rec.stderr.encode()
-    ev = StageEvidence(argv=[str(binary)], returncode=rec.status,
-                       stdout_bytes=len(out), stderr_bytes=len(err))
+    ev = _build_stage(argv=[str(binary)], cwd="(jvm_sandbox work dir, sandbox-owned)",
+                      env_keys=_sandbox_child_env_keys() + ["HOME"],
+                      stdin_sha256=EMPTY_SHA256, returncode=rec.status,
+                      ended=rec.ended, stdout=out, stderr=err,
+                      fatal=rec.fatal_error_report)
     return out, err, ev
 
 
@@ -395,87 +747,376 @@ def _fresh_hs(case: Case, work: Path) -> Path:
     return dst
 
 
+def _leg_accepts(case: Case, out: bytes, err: bytes, rc: int | None,
+                 ended: str | None = None, fatal: str | None = None,
+                 ) -> tuple[bool, str]:
+    """Byte-level acceptance of one leg: actual bytes vs the upstream
+    golden, stderr empty, exit 0, clean end, no fatal report. Never
+    length/count equality. A leg that did not end cleanly (timeout/cap)
+    or that carries a fatal runtime report is rejected even when its
+    bytes happen to match: PASS requires Record.ended is None and no
+    fatal report."""
+    if ended is not None:
+        return False, f"run did not end cleanly: {ended}"
+    if fatal:
+        return False, "fatal runtime report present"
+    if rc != 0:
+        return False, f"exit {rc} != 0"
+    if err != b"":
+        return False, f"stderr not empty ({len(err)} bytes)"
+    if out != case.expected:
+        return False, (f"bytes differ from upstream golden "
+                       f"({len(out)} vs {len(case.expected)} bytes)")
+    return True, ("bytes identical to upstream golden; stderr empty; "
+                  "exit 0; clean end; no fatal report")
+
+
+def compare_case_legs(case: Case, native_out: bytes, jvm_out: bytes,
+                      native_err: bytes, jvm_err: bytes,
+                      native_rc: int | None, jvm_rc: int | None,
+                      native_ended: str | None = None,
+                      jvm_ended: str | None = None,
+                      native_fatal: str | None = None,
+                      jvm_fatal: str | None = None,
+                      ) -> tuple[bool, str]:
+    """Byte-level native/JVM comparison on ACTUAL recorded bytes.
+
+    Each leg must match the upstream exact golden with empty stderr,
+    exit 0, clean end, and no fatal report, and the legs must match
+    each other byte-for-byte. No summary-level equality is used
+    anywhere.
+    """
+    ok, why = _leg_accepts(case, native_out, native_err, native_rc,
+                           native_ended, native_fatal)
+    if not ok:
+        return False, f"native leg rejected: {why}"
+    ok, why = _leg_accepts(case, jvm_out, jvm_err, jvm_rc,
+                           jvm_ended, jvm_fatal)
+    if not ok:
+        return False, f"jvm leg rejected: {why}"
+    if native_out != jvm_out:
+        return False, "legs differ from each other"
+    return True, ("both legs byte-identical to each other and the upstream "
+                  "golden; stderr empty; exit 0; clean ends; no fatal reports")
+
+
+def legs_agree(case: Case, native_rep: CaseReport, jvm_rep: CaseReport,
+               ) -> tuple[bool, str]:
+    """Apply :func:`compare_case_legs` to the ACTUAL recorded stage bytes
+    of two leg reports (never summary counters)."""
+    empty = StageEvidence()
+    nrun = native_rep.stages.get("run", empty)
+    jrun = jvm_rep.stages.get("copied-run", empty)
+    return compare_case_legs(case, nrun.stdout, jrun.stdout,
+                             nrun.stderr, jrun.stderr,
+                             nrun.returncode, jrun.returncode,
+                             nrun.ended, jrun.ended,
+                             nrun.fatal, jrun.fatal)
+
+
+def _note_gone(note: str, gone: bool) -> str:
+    tag = f"[owned-scratch-gone={gone}]"
+    return f"{note} {tag}" if note else tag
+
+
+def retain_artifact(resultdir: Path, case: Case, leg: str, path: Path) -> str | None:
+    """Copy a produced artifact (native binary, jar) into the caller-owned
+    resultdir BEFORE its scratch is deleted. Returns the sha or None when
+    the artifact is absent (failed compile)."""
+    if not path.is_file():
+        return None
+    dest = resultdir / f"{case.name}-{_safe_stem(leg)}-artifact"
+    dest.write_bytes(path.read_bytes())
+    return _sha256(dest)
+
+
+def _persist_case_inputs(resultdir: Path, case: Case) -> None:
+    """Retain case inputs BEFORE any scratch is deleted (once per case).
+
+    Writes the staged source bytes, the upstream oracle bytes, the
+    license reference lines, and an inputs.json binding record. Guarded
+    by a marker so repeated legs persist once.
+    """
+    resultdir.mkdir(parents=True, exist_ok=True)
+    marker = resultdir / f"{case.name}.inputs-done"
+    if marker.is_file():
+        return
+    src = case_dir(case) / f"{case.name}.hs"
+    oracle = case_dir(case) / f"{case.name}.stdout"
+    (resultdir / f"{case.name}.hs").write_bytes(src.read_bytes())
+    (resultdir / f"{case.name}.stdout").write_bytes(oracle.read_bytes())
+    lic_lines = UPSTREAM_LICENSE.read_text(encoding="utf-8").splitlines()
+    (resultdir / f"{case.name}.LICENSE").write_text(
+        "\n".join(lic_lines[UPSTREAM_LICENSE_LINES[0] - 1:UPSTREAM_LICENSE_LINES[1]])
+        + "\n", encoding="utf-8")
+    (resultdir / f"{case.name}.inputs.json").write_text(json.dumps({
+        "case": case.name, "subdir": case.subdir,
+        "testsuite_rev": TESTSUITE_REV,
+        "hs_sha256": case.hs_sha256, "stdout_sha256": case.stdout_sha256,
+        "expected_len": len(case.expected),
+        "license": f"{UPSTREAM_LICENSE}:"
+                   f"{UPSTREAM_LICENSE_LINES[0]}-{UPSTREAM_LICENSE_LINES[1]}",
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    marker.write_text("inputs retained\n", encoding="utf-8")
+
+
 def run_case(case: Case, *, demo_cmd: Path | None, native_ghc: Path | None,
-             legs: tuple[str, ...] = ("native", "installed")) -> list[CaseReport]:
-    """Run one case across legs. Owned scratch only; owned cleanup always."""
+             legs: tuple[str, ...] = ("native", "installed"),
+             resultdir: Path | None = None) -> list[CaseReport]:
+    """Run one case across legs (single normal way per leg).
+
+    ``resultdir`` is caller-owned: every stage's evidence files plus the
+    JDK verification are persisted there and NEVER deleted here. Owned
+    scratch trees are removed and the removal is verified into
+    ``cleanup_owned`` (True only when actually gone, False otherwise).
+    """
     reports: list[CaseReport] = []
+    rdir = Path(resultdir) if resultdir is not None else None
     if "native" in legs:
+        leg = NATIVE_WAY
         if native_ghc is None:
-            reports.append(CaseReport(case.name, NATIVE_WAY_BASE, "red-unverified",
+            reports.append(CaseReport(case.name, leg, "red-unverified",
                                       note="native GHC selector absent; leased run owed"))
         else:
-            for way in NATIVE_WAYS:
-                work = Path(tempfile.mkdtemp(prefix=f"exec-{case.name}-{way}-"))
+            work = Path(tempfile.mkdtemp(prefix=f"exec-{case.name}-{leg}-"))
+            before = len(reports)
+            cev: StageEvidence | None = None
+            extras: dict[str, dict[str, object]] = {
+                "compile": {"native_ghc": str(native_ghc),
+                            "native_ghc_sha256": NATIVE_GHC_SHA256}}
+            try:
+                hs = _fresh_hs(case, work)
+                binary, cev = compile_native(case, hs, work, native_ghc)
                 try:
-                    hs = _fresh_hs(case, work)
-                    binary, cev = compile_native(case, hs, work, native_ghc, way)
-                    out, err, rev = run_native_binary(case, binary)
-                    stages = {"compile": cev, "run": rev}
-                    if rev.returncode != 0 or err != b"" or out != case.expected:
-                        status = "runtime-diff-fail"
-                    else:
-                        status = "pass"
-                    reports.append(CaseReport(case.name, way, status,
-                                              native_bytes=len(out), stages=stages,
-                                              note="native oracle leg"))
-                except RuntimeError as e:
-                    reports.append(CaseReport(case.name, way, "compile-fail", note=str(e)))
-                finally:
-                    shutil.rmtree(work, ignore_errors=True)
-                    for r in reports:
-                        if r.name == case.name and r.leg == way:
-                            r.cleanup_owned = True
+                    out, err, rev = run_native_binary(case, binary, work)
+                except (OSError, ValueError) as e:
+                    rev = _build_stage(
+                        argv=[f"run {binary.name}"], cwd=str(work),
+                        env_keys=[], stdin_sha256=EMPTY_SHA256,
+                        returncode=None, ended=type(e).__name__,
+                        stdout=b"", stderr=str(e).encode())
+                    reports.append(CaseReport(
+                        case.name, leg, "unsupported",
+                        stages={"compile": cev, "run": rev},
+                        stage_extra=extras,
+                        note=f"run refused (concrete adjudication): "
+                             f"{type(e).__name__}: {e}"))
+                else:
+                    ok, why = _leg_accepts(case, out, err, rev.returncode,
+                                           rev.ended, rev.fatal)
+                    reports.append(CaseReport(
+                        case.name, leg, "pass" if ok else "runtime-diff-fail",
+                        native_bytes=len(out),
+                        stages={"compile": cev, "run": rev},
+                        stage_extra=extras,
+                        note=f"native oracle leg: {why}"))
+            except CompileFailed as e:
+                reports.append(CaseReport(case.name, leg, "compile-fail",
+                                          stages={"compile": e.evidence},
+                                          stage_extra=extras,
+                                          note=str(e)))
+            except (RuntimeError, ValueError) as e:
+                stages = {"compile": cev} if cev is not None else {}
+                reports.append(CaseReport(case.name, leg, "compile-fail",
+                                          stages=stages,
+                                          stage_extra=extras,
+                                          note=f"{type(e).__name__}: {e}"))
+            except Exception as e:  # post-compile surprise: adjudicate, keep evidence
+                stages = {"compile": cev} if cev is not None else {}
+                reports.append(CaseReport(case.name, leg, "unsupported",
+                                          stages=stages,
+                                          stage_extra=extras,
+                                          note="concrete adjudication: "
+                                               f"{type(e).__name__}: {e}"))
+            finally:
+                if rdir is not None:
+                    _persist_case_inputs(rdir, case)
+                    for r in reports[before:]:
+                        for stage_name, sev in r.stages.items():
+                            _persist_stage(rdir, r.name, r.leg, stage_name, sev,
+                                           extra=r.stage_extra.get(stage_name))
+                    retain_artifact(rdir, case, leg, work / "prog")
+                shutil.rmtree(work, ignore_errors=True)
+                gone = not work.exists()
+                for r in reports[before:]:
+                    r.cleanup_owned = gone
+                    r.note = _note_gone(r.note, gone)
     if "installed" in legs:
-        leg = "installed-jvm-O0"
+        leg = INSTALLED_LEG
         if demo_cmd is None:
             reports.append(CaseReport(case.name, leg, "red-unverified",
                                       note=f"{EXEC_INSTALL_HOME_ENV} absent; leased run owed"))
         else:
+            # JDK setup FIRST: derivation failure or an unverified JDK is
+            # a setup refusal (unsupported, concrete), never a
+            # compile-fail. The JVM leg cannot qualify without it.
+            java_path: Path | None = None
+            jdk_ev0: JdkEvidence | None = None
+            setup_error: str | None = None
+            try:
+                java_path, _, _ = resolve_install_jdk(demo_cmd)
+                jdk_ev0 = verify_jdk(java_path)
+                if not jdk_ev0.verified:
+                    setup_error = f"install JDK not verified: {jdk_ev0.note}"
+            except ValueError as e:
+                setup_error = str(e)
+            if setup_error is not None or java_path is None:
+                reports.append(CaseReport(
+                    case.name, leg, "unsupported", jdk=jdk_ev0,
+                    note=f"JDK setup refused (concrete adjudication): {setup_error}"))
+                if rdir is not None:
+                    _persist_case_inputs(rdir, case)
+                    for r in reports[-1:]:
+                        if r.jdk is not None:
+                            _persist_jdk(rdir, r.name, r.leg, r.jdk)
+                return reports
+            assert jdk_ev0 is not None
+            extras: dict[str, dict[str, object]] = {
+                "compile": {"install_cmd": str(demo_cmd),
+                            "jdk_home": jdk_ev0.jdk_home,
+                            "java_sha256": jdk_ev0.java_sha256,
+                            "jdk_verified": jdk_ev0.verified}}
             work = Path(tempfile.mkdtemp(prefix=f"exec-{case.name}-jvm-"))
+            before = len(reports)
+            cev = None
+            jdk_ev: JdkEvidence | None = jdk_ev0
+            run_gone: bool | None = None
             try:
                 hs = _fresh_hs(case, work)
                 jar, cev = compile_installed(case, hs, work, demo_cmd)
                 jar_sha = cev.artifact_sha256
                 run_dir = Path(tempfile.mkdtemp(prefix=f"exec-{case.name}-rundir-"))
                 try:
-                    out, err, rev = run_copied_jar(case, jar, run_dir)
+                    try:
+                        out, err, rev = run_copied_jar(case, jar, run_dir,
+                                                       str(java_path))
+                    except (OSError, ValueError) as e:
+                        rev = _build_stage(
+                            argv=[f"run {jar.name}"], cwd=str(run_dir),
+                            env_keys=[], stdin_sha256=EMPTY_SHA256,
+                            returncode=None, ended=type(e).__name__,
+                            stdout=b"", stderr=str(e).encode(),
+                            artifact_sha256=jar_sha)
+                        reports.append(CaseReport(
+                            case.name, leg, "unsupported",
+                            jar_sha256=jar_sha,
+                            stages={"compile": cev, "copied-run": rev},
+                            stage_extra=extras,
+                            jdk=jdk_ev,
+                            note="copied run refused (concrete adjudication): "
+                                 f"{type(e).__name__}: {e}"))
+                    else:
+                        ok, why = _leg_accepts(case, out, err, rev.returncode,
+                                               rev.ended, rev.fatal)
+                        reports.append(CaseReport(
+                            case.name, leg, "pass" if ok else "runtime-diff-fail",
+                            jar_sha256=jar_sha, copied_run_bytes=len(out),
+                            stages={"compile": cev, "copied-run": rev},
+                            stage_extra=extras,
+                            jdk=jdk_ev,
+                            note=f"executable-JAR acceptance path: {why}"))
                 finally:
                     shutil.rmtree(run_dir, ignore_errors=True)
-                stages = {"compile": cev, "copied-run": rev}
-                if rev.returncode != 0 or err != b"" or out != case.expected:
-                    status = "runtime-diff-fail"
-                else:
-                    status = "pass"
-                reports.append(CaseReport(case.name, leg, status,
-                                          jar_sha256=jar_sha,
-                                          copied_run_bytes=len(out),
-                                          stages=stages,
-                                          note="executable-JAR acceptance path"))
-            except RuntimeError as e:
-                reports.append(CaseReport(case.name, leg, "compile-fail", note=str(e)))
+                    run_gone = not run_dir.exists()
+            except CompileFailed as e:
+                reports.append(CaseReport(case.name, leg, "compile-fail",
+                                          stages={"compile": e.evidence},
+                                          stage_extra=extras,
+                                          jdk=jdk_ev, note=str(e)))
+            except (RuntimeError, ValueError) as e:
+                stages = {"compile": cev} if cev is not None else {}
+                reports.append(CaseReport(case.name, leg, "compile-fail",
+                                          stages=stages, jdk=jdk_ev,
+                                          stage_extra=extras,
+                                          note=f"{type(e).__name__}: {e}"))
+            except Exception as e:  # post-compile surprise: adjudicate, keep evidence
+                stages = {"compile": cev} if cev is not None else {}
+                reports.append(CaseReport(case.name, leg, "unsupported",
+                                          stages=stages, jdk=jdk_ev,
+                                          stage_extra=extras,
+                                          note="concrete adjudication: "
+                                               f"{type(e).__name__}: {e}"))
             finally:
+                if rdir is not None:
+                    _persist_case_inputs(rdir, case)
+                    for r in reports[before:]:
+                        for stage_name, sev in r.stages.items():
+                            _persist_stage(rdir, r.name, r.leg, stage_name, sev,
+                                           extra=r.stage_extra.get(stage_name))
+                        if r.jdk is not None:
+                            _persist_jdk(rdir, r.name, r.leg, r.jdk)
+                    retain_artifact(rdir, case, leg, work / f"{case.name}.jar")
                 shutil.rmtree(work, ignore_errors=True)
-                for r in reports:
-                    if r.name == case.name and r.leg == leg:
-                        r.cleanup_owned = True
+                gone = (not work.exists()) and (run_gone if run_gone is not None else True)
+                for r in reports[before:]:
+                    r.cleanup_owned = gone
+                    r.note = _note_gone(r.note, gone)
     return reports
 
 
-def summarize(inv: Inventory, reports: list[CaseReport]) -> dict[str, int | str]:
-    """First-class denominators and counts."""
-    counts: dict[str, int | str] = {
+#: Per-case outcome priority (worst wins): a failed leg beats an
+#: unadjudicated one; red-unverified beats pass only by presence.
+_CASE_OUTCOME_RANK = {
+    "compile-fail": 4,
+    "runtime-diff-fail": 3,
+    "unsupported": 2,
+    "red-unverified": 1,
+    "pass": 0,
+}
+
+
+def _aggregate_case(reports: list[CaseReport]) -> str:
+    """Worst leg wins, but pass needs BOTH legs.
+
+    A single passing leg never qualifies a case: pass requires the
+    native and the installed reports present and passing. Anything less
+    is red-unverified (incomplete), never pass.
+    """
+    if not reports:
+        return "not-run"
+    worst = max((r.status for r in reports),
+                key=lambda s: _CASE_OUTCOME_RANK.get(s, -1))
+    if worst == "pass":
+        legs = {r.leg for r in reports}
+        if NATIVE_WAY not in legs or INSTALLED_LEG not in legs:
+            return "red-unverified"
+    return worst
+
+
+def summarize(inv: Inventory, reports: list[CaseReport]) -> dict[str, object]:
+    """First-class denominators, honest counts.
+
+    ``case-outcomes`` holds FOUR per-case outcomes (one per selected
+    case), kept distinct from leg counts. ``unsupported`` counts ONLY
+    concretely adjudicated legs, never non-canonical declarations.
+    ``not-run`` is the 223 unselected declarations, never overlapping
+    ``unsupported``.
+    """
+    case_outcomes = {
+        case.name: _aggregate_case([r for r in reports if r.name == case.name])
+        for case in CASES
+    }
+    summary: dict[str, object] = {
         "scanned-all.T": inv.total,
         "selected-bounded": len(CASES),
+        "case-outcomes": case_outcomes,
+        # Case denominators (4 selected cases; pass needs both legs).
+        "cases_total": len(CASES),
+        "cases_pass": sum(1 for v in case_outcomes.values() if v == "pass"),
+        # Leg counters below are LEG counts, kept separate from cases.
         "attempted": 0,
         "pass": 0,
         "compile-fail": 0,
         "runtime-diff-fail": 0,
-        "unsupported": len(inv.noncanonical),
+        "unsupported": 0,
+        "red-unverified": 0,
         "not-run": inv.total - len(CASES),
         "execution": "RED-UNVERIFIED (leased native+JVM runs integrator-owned)",
     }
     for r in reports:
         if r.status in ("pass", "compile-fail", "runtime-diff-fail"):
-            counts["attempted"] = int(counts["attempted"]) + 1
-            counts[r.status] = int(counts[r.status]) + 1
-    return counts
+            summary["attempted"] = int(summary["attempted"]) + 1
+            summary[r.status] = int(summary[r.status]) + 1
+        elif r.status in ("unsupported", "red-unverified"):
+            summary[r.status] = int(summary[r.status]) + 1
+    return summary

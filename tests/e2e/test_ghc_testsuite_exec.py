@@ -5,12 +5,13 @@
 Status: RED-UNVERIFIED. Leased native+JVM execution stays integrator-owned.
 Without selectors every execution leg SKIPS LOUDLY (a skip is NOT
 acceptance); the inventory self-test always runs (pure file reads, no
-execution, no lease).
+execution, no lease). Recorded-bytes tests are pure byte comparisons over
+fabricated stage evidence (no execution, no lease).
 
 Selectors (absolute paths; missing setup SKIPS, NOT ACCEPTANCE):
   GHC_JVM_EXEC_INSTALL_HOME: install prefix holding
     bin/jvm-unknown-java25-ghc (installed JVM leg).
-  GHC_JVM_EXEC_NATIVE_GHC: pinned native GHC binary (native oracle legs).
+  GHC_JVM_EXEC_NATIVE_GHC: pinned native GHC binary (native oracle leg).
 
 With selectors present and the heavy lease held:
   python3 -B tests/e2e/test_ghc_testsuite_exec.py -v
@@ -24,8 +25,9 @@ invocation claim and no Goal 17 claim.
 from __future__ import annotations
 
 import importlib.util
-import os
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -88,6 +90,67 @@ class InventorySelfTest(unittest.TestCase):
         self.assertEqual(summary["selected-bounded"], 4)
         self.assertEqual(summary["not-run"], 223)
         self.assertEqual(summary["attempted"], 0)
+        # Unsupported is concrete adjudication only: nothing ran, so zero --
+        # never a count of non-canonical declarations, never overlapping
+        # the 223 not-run.
+        self.assertEqual(summary["unsupported"], 0)
+        outcomes = summary["case-outcomes"]
+        self.assertEqual(set(outcomes), {"T6026", "T21624", "cgrun003", "cgrun007"})
+        self.assertTrue(all(v == "not-run" for v in outcomes.values()))
+
+
+class RecordedBytesTest(unittest.TestCase):
+    """Pure byte-comparison checks (no execution, no lease)."""
+
+    def test_compare_accepts_golden_bytes(self) -> None:
+        for case in route.CASES:
+            ok, _ = route.compare_case_legs(
+                case, case.expected, case.expected, b"", b"", 0, 0)
+            self.assertTrue(ok, f"{case.name}: identical golden bytes must agree")
+
+    def test_compare_rejects_equal_length_different_bytes(self) -> None:
+        # Same LENGTH is not equality: b"12\n" is len 3 like b"11\n".
+        case = next(c for c in route.CASES if c.name == "T6026")
+        ok, why = route.compare_case_legs(
+            case, b"11\n", b"12\n", b"", b"", 0, 0)
+        self.assertFalse(ok, f"summary-level equality must never pass: {why}")
+
+    def test_compare_rejects_nonempty_stderr(self) -> None:
+        case = next(c for c in route.CASES if c.name == "cgrun003")
+        ok, _ = route.compare_case_legs(
+            case, case.expected, case.expected, b"warn\n", b"", 0, 0)
+        self.assertFalse(ok, "non-empty stderr must fail even with golden stdout")
+
+    def test_compare_rejects_nonzero_exit(self) -> None:
+        case = next(c for c in route.CASES if c.name == "cgrun007")
+        ok, _ = route.compare_case_legs(
+            case, case.expected, case.expected, b"", b"", 0, 1)
+        self.assertFalse(ok, "non-zero exit must fail even with golden stdout")
+
+    def test_legs_agree_reads_recorded_bytes(self) -> None:
+        case = next(c for c in route.CASES if c.name == "T21624")
+        mk = lambda out, err, rc: route.StageEvidence(
+            argv=["x"], returncode=rc, stdout=out, stderr=err)  # noqa: E731
+        native_rep = route.CaseReport(case.name, route.NATIVE_WAY, "pass",
+                                      stages={"compile": mk(b"", b"", 0),
+                                              "run": mk(case.expected, b"", 0)})
+        jvm_rep = route.CaseReport(case.name, route.INSTALLED_LEG, "pass",
+                                   stages={"compile": mk(b"", b"", 0),
+                                           "copied-run": mk(b"False\n", b"", 0)})
+        ok, _ = route.legs_agree(case, native_rep, jvm_rep)
+        self.assertFalse(ok, "legs_agree must use recorded bytes, not status fields")
+        jvm_rep.stages["copied-run"] = mk(case.expected, b"", 0)
+        ok, _ = route.legs_agree(case, native_rep, jvm_rep)
+        self.assertTrue(ok, "matching recorded bytes must agree")
+
+    def test_selected_cases_map_to_correct_files(self) -> None:
+        by_name = {c.name: c.subdir for c in route.CASES}
+        self.assertEqual(by_name, {
+            "T6026": "primops/should_run",
+            "T21624": "primops/should_run",
+            "cgrun003": "codeGen/should_run",
+            "cgrun007": "codeGen/should_run",
+        })
 
 
 class ExecRoute(unittest.TestCase):
@@ -109,65 +172,112 @@ class ExecRoute(unittest.TestCase):
                             "native oracle leg OWED to leased window (RED-UNVERIFIED)")
         return ghc
 
-    def _check_report(self, rep: route.CaseReport, case: route.Case) -> None:
+    def _resultdir(self) -> Path:
+        owned = Path(tempfile.mkdtemp(prefix="exec-evidence-"))
+        self.addCleanup(shutil.rmtree, owned, True)
+        return owned
+
+    def _check_stage_files(self, rdir: Path, rep: route.CaseReport) -> None:
+        for stage_name, sev in rep.stages.items():
+            metas = sorted(rdir.glob(f"{rep.name}-*-{stage_name}.json"))
+            self.assertTrue(metas, f"{rep.name} {rep.leg}: no persisted {stage_name} evidence")
+            raw_out = metas[0].with_name(metas[0].name[:-len(".json")] + ".stdout")
+            raw_err = metas[0].with_name(metas[0].name[:-len(".json")] + ".stderr")
+            self.assertTrue(raw_out.is_file(), f"missing raw stdout for {stage_name}")
+            self.assertTrue(raw_err.is_file(), f"missing raw stderr for {stage_name}")
+            self.assertEqual(raw_out.read_bytes(), sev.stdout,
+                             f"{stage_name}: persisted stdout != recorded bytes")
+            self.assertEqual(raw_err.read_bytes(), sev.stderr,
+                             f"{stage_name}: persisted stderr != recorded bytes")
+            # Untruncated evidence must fit the cap; truncated must say so.
+            if not sev.stdout_truncated:
+                self.assertLessEqual(len(sev.stdout), route.EVIDENCE_BYTES_CAP)
+            if not sev.stderr_truncated:
+                self.assertLessEqual(len(sev.stderr), route.EVIDENCE_BYTES_CAP)
+
+    def _check_report(self, rep: route.CaseReport, case: route.Case,
+                      rdir: Path, expect_jdk: bool) -> None:
         self.assertTrue(rep.cleanup_owned, f"{rep.name} {rep.leg}: owned scratch not cleaned")
-        self.assertEqual(rep.stages.get("compile", route.StageEvidence()).returncode, 0,
+        cev = rep.stages.get("compile")
+        self.assertIsNotNone(cev, f"{rep.name} {rep.leg}: compile evidence must be retained")
+        assert cev is not None
+        self.assertEqual(cev.returncode, 0,
                          f"{rep.name} {rep.leg}: compile failed: {rep.note}")
+        self.assertEqual(cev.source_sha256, case.hs_sha256,
+                         f"{rep.name} {rep.leg}: staged source hash != upstream .hs hash")
+        self.assertTrue(cev.argv, f"{rep.name} {rep.leg}: compile argv not recorded")
         run_ev = rep.stages.get("copied-run") or rep.stages.get("run")
         self.assertIsNotNone(run_ev, f"{rep.name} {rep.leg}: no run evidence")
         assert run_ev is not None
+        # Byte-level acceptance on ACTUAL recorded bytes (finding 5):
+        # upstream exact golden, stderr empty, exit 0, clean end, no
+        # fatal report -- never lengths.
+        self.assertIsNone(run_ev.ended, f"{rep.name} {rep.leg}: run ended {run_ev.ended}")
+        self.assertIsNone(run_ev.fatal, f"{rep.name} {rep.leg}: fatal report present")
         self.assertEqual(run_ev.returncode, 0, f"{rep.name} {rep.leg}: exit != 0")
-        self.assertEqual(run_ev.stderr_bytes, 0, f"{rep.name} {rep.leg}: stderr not empty")
+        self.assertEqual(run_ev.stderr, b"", f"{rep.name} {rep.leg}: stderr not empty")
+        self.assertEqual(run_ev.stdout, case.expected,
+                         f"{rep.name} {rep.leg}: recorded bytes != upstream golden")
         self.assertEqual(rep.status, "pass", f"{rep.name} {rep.leg}: {rep.note}")
+        self._check_stage_files(rdir, rep)
+        if expect_jdk:
+            self.assertIsNotNone(rep.jdk, f"{rep.name} {rep.leg}: JDK evidence missing")
+            assert rep.jdk is not None
+            self.assertTrue(rep.jdk.java_argv0, "JDK argv0 not recorded")
+            self.assertTrue(rep.jdk.java_resolved, "resolved java not recorded")
+            self.assertIsInstance(rep.jdk.java_home_set, bool)
+            self.assertIsInstance(rep.jdk.from_java_home, bool)
+            self.assertIsInstance(rep.jdk.verified, bool)
+            jdk_metas = sorted(rdir.glob(f"{rep.name}-*-jdk.json"))
+            self.assertTrue(jdk_metas, "JDK verification not persisted under resultdir")
 
-    def _installed_leg(self, name: str) -> None:
-        case = next(c for c in route.CASES if c.name == name)
-        cmd = self._demo_cmd(self)
-        if cmd is None:
-            return
-        reports = route.run_case(case, demo_cmd=cmd, native_ghc=None,
-                                 legs=("installed",))
-        self.assertEqual(len(reports), 1)
-        rep = reports[0]
-        self.assertIsNotNone(rep.jar_sha256, "missing jar sha evidence")
-        self.assertGreater(rep.copied_run_bytes, 0, "missing copied-run bytes")
-        self._check_report(rep, case)
+    def _paired_case(self, name: str) -> None:
+        """One paired test per case: native first (required), then JVM.
 
-    def _native_legs(self, name: str) -> None:
+        The native leg must pass independently BEFORE the JVM leg can
+        qualify anything: a native failure marks the JVM unqualified and
+        fails the case. Both legs' recorded bytes must then agree with
+        each other and the upstream golden.
+        """
         case = next(c for c in route.CASES if c.name == name)
         ghc = self._native_ghc(self)
         if ghc is None:
             return
-        reports = route.run_case(case, demo_cmd=None, native_ghc=ghc,
-                                 legs=("native",))
-        self.assertEqual(len(reports), 2, "both native ways owed per run")
-        for rep in reports:
-            self.assertGreater(rep.native_bytes, 0, "missing native bytes")
-            self._check_report(rep, case)
+        cmd = self._demo_cmd(self)
+        if cmd is None:
+            return
+        rdir = self._resultdir()
+        reports = route.run_case(case, demo_cmd=cmd, native_ghc=ghc,
+                                 legs=("native", "installed"),
+                                 resultdir=rdir)
+        by_leg = {r.leg: r for r in reports}
+        native = by_leg.get(route.NATIVE_WAY)
+        jvm = by_leg.get(route.INSTALLED_LEG)
+        self.assertIsNotNone(native, f"{name}: native leg missing")
+        self.assertIsNotNone(jvm, f"{name}: installed leg missing")
+        assert native is not None and jvm is not None
+        self.assertGreater(native.native_bytes, 0, f"{name}: missing native bytes")
+        self._check_report(native, case, rdir, expect_jdk=False)
+        self.assertEqual(native.status, "pass",
+                         f"{name}: native leg must pass before JVM qualifies: {native.note}")
+        self.assertIsNotNone(jvm.jar_sha256, f"{name}: missing jar sha evidence")
+        self.assertGreater(jvm.copied_run_bytes, 0, f"{name}: missing copied-run bytes")
+        self._check_report(jvm, case, rdir, expect_jdk=True)
+        ok, why = route.legs_agree(case, native, jvm)
+        self.assertTrue(ok, f"{name}: legs disagree: {why}")
+        self.assertEqual(jvm.status, "pass", f"{name}: jvm leg: {jvm.note}")
 
-    def test_T6026_native(self) -> None:
-        self._native_legs("T6026")
+    def test_T6026(self) -> None:
+        self._paired_case("T6026")
 
-    def test_T6026_installed_jvm(self) -> None:
-        self._installed_leg("T6026")
+    def test_T21624(self) -> None:
+        self._paired_case("T21624")
 
-    def test_T21624_native(self) -> None:
-        self._native_legs("T21624")
+    def test_cgrun003(self) -> None:
+        self._paired_case("cgrun003")
 
-    def test_T21624_installed_jvm(self) -> None:
-        self._installed_leg("T21624")
-
-    def test_cgrun003_native(self) -> None:
-        self._native_legs("cgrun003")
-
-    def test_cgrun003_installed_jvm(self) -> None:
-        self._installed_leg("cgrun003")
-
-    def test_cgrun007_native(self) -> None:
-        self._native_legs("cgrun007")
-
-    def test_cgrun007_installed_jvm(self) -> None:
-        self._installed_leg("cgrun007")
+    def test_cgrun007(self) -> None:
+        self._paired_case("cgrun007")
 
 
 if __name__ == "__main__":
