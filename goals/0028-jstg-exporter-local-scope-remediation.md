@@ -2205,12 +2205,50 @@ is the fixed build. Root holds heavy for native O1 of `25d9a6`
 source + same-JAR `f2427a5f` strict replay; no second
 frontend/JVM in this shell.
 
-## Fan-out plan (fires on expr terminal, ONE workflow, parallel agent()s)
-Single owner with concurrent agent calls: validator-case
-(NEW CaseValidate* + fixtures/case/), validator-let
-(NEW LetValidate* + fixtures/let/), exec-route label fix
-(scripts/testsuite_exec_route.py + test only). All isolated,
-disjoint allowlists, compact report schemas, no synthesis child
-(result returns refs directly). That is 3 children + integrator
-(+ expr done) = within 5+you; useful capacity only, authors
-retained, no new framework.
+## Native build env correction (Root): SDK was omit-from-launch, not absent
+My in-shell "native link impossible" claim is SUPERSEDED: the fresh
+CLI launch allowlist omitted the Nix SDK/linker env. Actual pinned
+bindings: SDKROOT apple-sdk-14.4 MacOSX.sdk, DEVELOPER_DIR same Nix
+SDK, NIX_LDFLAGS with Apple libiconv (correct `_iconv`), pinned
+clang-wrapper on PATH. Exact safe whitelist (8 vars, no creds):
+`out/native-worker-bound-20261017/encoder-build/compiler-environment.bound.json`.
+Future native-build children load sanitized env from that resource +
+pinned clang PATH; no daemon/host-SDK repair, no API-env mixing,
+no CLI global config mutation. Qualified worker JAR and encoder
+binary stand unchanged — no rerun for the env record.
+
+## CURRENT roster (one table; no new framework)
+
+| Owner | Paths | Result / next |
+|---|---|---|
+| Integrator (live) | shared bridge/build/receipt/install, goals | v1 JAR retained+replayed; ADR26 rev2 for delta sign-off |
+| Validator slices (done) | Expr/Case/LetValidate + fixtures | 54+50+24 pinned-verified, committed |
+| Link-metadata (done) | native-hs/link-metadata | parent fix, Root small-sample PASS |
+| Lower-literal (done) | LowerAddLiteral* | intaken, committed |
+| Acceptance (done) | single-source test+fixture | static green, leased legs ran in batch |
+| Exec-route (done) | summarize label + test | label derived, 40 green |
+| Case/let/exec fan-out (done) | one owner, 3 concurrent | terminal received, all intaken+committed |
+| Plan writers (queued) | native model / Java replay / accept | ADR26 ADOPTED 7e9c51ad; fire when live owner ends |
+| Composition (live) | NEW composer in jstg-validate | child 01a14817-d684…cfd0d, isolated |
+| Proc capture (live) | proc-adapter + new tests | child 01a14817-fca6…35cdf, isolated; C protocol kept |
+| Session capacity note | 3/6 occupied (parent+2) | live owner immutable: no append API; 3 spare slots unusable until terminal, then plan writers fire in one owner |
+
+Qualification carried (no rerun): 8 upstream, CString O0/O1,
+memmove replay, 208-batch INCOMPLETE except 3-sample parent
+PASS. Research closed: Root v1 replay verdict PASS (archived
+qualified outcome); bank/member confirm folded into ADR26 rev2
+and ADR26 ACCEPTED (`7e9c51ad`). Next runnable results:
+composer/proc terminal → intake; plan writers as one owner
+when the live owner ends; Root 208 qual in its window.
+Heavy FREE.
+
+## Fan-out complete: case + let + exec-route intaken and committed
+One owner, three concurrent isolated agents, no synthesis child.
+Case slice (50/50 pinned-verified) and let slice (24/24 pinned,
+zero warnings) intaken as NEW paths; parent Validate.hs
+untouched; expr/parent wiring stays a later explicit step.
+Exec-route `execution` now derives from actual per-case outcomes
+(PASS N/N, FAIL on compile/runtime fail, UNSUPPORTED alone, else
+RED-UNVERIFIED); 40 tests green, raw evidence byte-identical.
+Committed as three pathspec slices; 5 operator blobs still
+staged. Roster back to integrator-only; heavy FREE.

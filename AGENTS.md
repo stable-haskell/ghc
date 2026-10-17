@@ -201,31 +201,11 @@ A task is complete only when:
   research / queued / completed separately; queued and idle are not active.
   With spare slots, name the concrete resource/interface/ownership/ready-work
   limitation instead of inventing work. No push.
-- Current roster (2026-10-17, branch `agent/grok/0028-standalone-adopt`):
-  integrator Muse owns shared interfaces/wiring/build/install/Spec/Codegen/
-  Loader/inventory. Completed intakes: BCO/Primops/spec_gen+S2b, Float+Double
-  ABI, pruner+SIMD, validator port+5 fixes+CLI, driver facade+CLI parity
-  batch (phase messages, bounded diagnostics, timeout bound, identity
-  refusal), C supervisor helper (+9 tests), memmove joint slice, UTF8
-  consumer, pruner regression suite, upstream exec route (+Make target).
-  Qualification green: SubprocessCheck 3/3, MemMoveCheck 44/44,
-  MemmoveCopyCheck all, validator CLI 3/3, pruner 6/6+23/23, offaddr setup
-  5/5, byte-model 240/240, exec inventory 7/7. Carried natives: Float/Double
-  O0/O1, UTF8 O0/O1, Hello 11B legs; memmove installed-compile rc=0.
-  Active writers: none; integrator only. All slices terminal and intaken:
-  floatdouble-foreign (loan returned), exec-route + evidence fix + stale
-  fixes, pruner suite, memmove joint, supervisor delta + hard-bound
-  sequel, validator CLI, offaddr, UTF8.
-  Completed since: memmove RUNTIME green via Root replay (retained jar
-  b44e4b72, exact 9B == native O1, empty/0; outcome sealed bbe8a10a in
-  out/utf8-bound-20261017/memmove-runtime-replay/). test_04 mechanics
-  verified file-only in this shell (OK; semantic proof is Root's replay).
-  Exec route fully intaken (422cf2df + 1ced4f08): paired native-first
-  tests, install-derived pinned JDK, Hadrian recipe, ended/fatal gates,
-  case/leg denominators, inputs+artifacts retained, GHC pin fail-closed.
-  Queued (integrator-owned):
-  schema-drift negative, supervisor caller/install wiring, array intake,
-  offaddr/acceptance/pruner JVM legs, 4-case exec replay (Root window).
-  Blocked in this shell: any sandbox-exec leg (nested-sandbox EPERM;
-  owed to Root windows, never a product failure). Heavy lease: FREE; next
-  bounded heavy on fresh admission.
+- Current roster: see the CURRENT roster table in
+  `goals/0028-jstg-exporter-local-scope-remediation.md` (single
+  source of truth for live counts, owner status, closed states,
+  and narrow evidence; history lives in the Goal28 LIVE
+  sections, not here). Heavy lease: current value in the Goal28
+  CURRENT table; fresh admission per standing policy.
+  Blocked in this shell: any sandbox-exec leg (nested-sandbox
+  EPERM; owed to Root windows, never a product failure).
