@@ -28,7 +28,8 @@ import java.util.jar.JarOutputStream;
  * ghcjvm.compiler.AutoArchiveCheckTest RECORD_FILE ORDINARY_JAR ABSENT_OWNED_DIR}.
  * All arguments are absolute. Supply a caller-bound, valid bounded record and
  * matching REAL compiled ordinary JAR, with entry metadata, at least one row,
- * its actual class/link binding and another compiled class. No source/record or
+ * its actual class/link binding, another compiled class, and an original
+ * unrelated link manifest larger than 1MiB. No source/record or
  * archive is generated to stand in for that baseline. Only owned copies mutate.
  * Inputs, original/copy hashes, raw results and all mutant files are retained.
  *
@@ -225,31 +226,54 @@ public final class AutoArchiveCheckTest {
     Map<String, Object> worker = object(row.get("worker"));
     String owner = string(row.get("owner"));
     String classEntry = string(row.get("class"));
+    Set<String> selectedOwners = new java.util.HashSet<>();
+    Set<String> selectedLinks = new java.util.HashSet<>();
+    for (Object item : array(base.get("targets"))) {
+      String selectedOwner = string(object(item).get("owner"));
+      selectedOwners.add(selectedOwner);
+      selectedLinks.add(selectedOwner + ".link.json");
+    }
     String otherClass = null;
-    List<Link> links = new ArrayList<>();
+    String unrelatedEntry = null;
+    byte[] unrelatedBytes = null;
+    Link link;
     byte[] classBytes;
     byte[] entryBytes;
     try (JarFile archive = new JarFile(baseJar.toFile())) {
       classBytes = entryBytes(archive, classEntry);
       entryBytes = entryBytes(archive, ENTRY);
+      // The producer freezes this manifest key independently of row.class.
+      String linkEntry = owner + ".link.json";
+      Map<String, Object> selected = parse(entryBytes(archive, linkEntry));
+      check("selected manifest has exact recorded owner", owner.equals(selected.get("class")));
+      link = new Link(linkEntry, selected);
       var entries = archive.entries();
       while (entries.hasMoreElements()) {
-        String name = entries.nextElement().getName();
+        JarEntry archiveEntry = entries.nextElement();
+        String name = archiveEntry.getName();
         if (name.endsWith(".class") && !name.equals(classEntry)) {
           otherClass = name;
         }
-        if (name.endsWith(".link.json")) {
-          Map<String, Object> metadata = parse(entryBytes(archive, name));
-          if (owner.equals(metadata.get("class"))) {
-            links.add(new Link(name, metadata));
+        if (unrelatedBytes == null && name.endsWith(".link.json")
+            && archiveEntry.getSize() > LINK_CAP && !selectedLinks.contains(name)) {
+          byte[] bytes = entryBytes(archive, name);
+          Map<String, Object> metadata = parse(bytes);
+          if (!selectedOwners.contains(metadata.get("class"))
+              && !base.get("entry_doc").equals(metadata.get("module"))) {
+            unrelatedEntry = name;
+            unrelatedBytes = bytes;
           }
         }
       }
     }
-    if (otherClass == null || links.size() != 1) {
-      throw new IllegalArgumentException("UNRUN: supply a real pair with another compiled class and one exact owner link manifest");
+    if (otherClass == null || unrelatedEntry == null || unrelatedBytes == null) {
+      throw new IllegalArgumentException("UNRUN: supply a real pair with another class and unrelated original link metadata over 1MiB");
     }
-    Link link = links.get(0);
+    check("original unrelated manifest exceeds selected-link cap", unrelatedBytes.length > LINK_CAP);
+    // Reinsert the ORIGINAL legitimate payload, not malformed padding or a
+    // guessed metadata fixture; selected class/link/entry bytes stay intact.
+    jarCase(owned, "unrelated-large-link-success", 0, baseRecord, baseJar,
+        Map.of(unrelatedEntry, unrelatedBytes), Set.of());
     run(owned, "usage-argc", 2);
     run(owned, "usage-relative", 2, "relative-record.json", baseJar.toString());
     run(owned, "usage-relative-jar", 2, baseRecord.toString(), "relative-program.jar");
