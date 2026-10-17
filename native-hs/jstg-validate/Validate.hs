@@ -22,6 +22,32 @@
 --   and @reps@.
 -- * R-REPS (schema @$defs\/rep@, @reps@): every @reps@ entry is a
 --   vocabulary member, including the @vec:N:T@ family.
+-- * R-IFACE (schema @properties.interface@: @required@, hash @pattern@,
+--   imports items): closed object with a 32-hex @hash@ and @imports@
+--   entries carrying a 32-hex @hash@ plus a non-empty @module@.
+-- * R-PROD (schema @properties.producer@: @required@, string types):
+--   closed object with string @frontend@ and @ghc@.
+-- * R-PROF (schema @properties.profile@: @required@, @enum@\/@const@):
+--   closed object; @jstg_abi@ enum, @machine_model@ @"jvm64"@, string
+--   @profile_id@\/@source_profile@, @word_bits@ 64.
+-- * R-OPT (schema @properties.opt@ + @properties.opt_flags@ with
+--   @uniqueItems: true@): @opt@ is a string; @opt_flags@ holds strings
+--   only and duplicates fail (the REAL @uniqueItems@ rule).
+-- * R-REQ (schema @properties.requires@ with @uniqueItems: true@ and a
+--   7-member @enum@): members are vocabulary members and duplicates
+--   fail (the REAL @uniqueItems@ rule).
+-- * R-EXT (schema @properties.externals@ items @$defs\/externalEntry@):
+--   closed entries with required @arity@ (@$defs\/nat@), @details@
+--   and @lf@ enums, a @$defs\/globalBinding@ @id@, optional @reps@
+--   (@$defs\/reps@) and optional @dead_end@ (@const true@).
+-- * R-TYC (schema @properties.tycons@ items @$defs\/tyconEntry@):
+--   closed entries with a @$defs\/tyconIdentity@ @id@ and
+--   @constructors@ refs (@$defs\/constructorIdentity@ + @$defs\/tag@).
+-- * R-CON (schema @properties.constructors@ items
+--   @$defs\/constructorEntry@ with @oneOf@): closed entries with
+--   constructor @id@, @rep_arity@ (@$defs\/nat@), @tag@, tycon
+--   identity, and exactly one of @field_reps@ (@$defs\/reps@) or
+--   @unboxed@ (@tuple@\/@sum@).
 --
 -- Duplicate top-level binding names are explicitly NOT a rule: the
 -- schema's @uniqueItems@ covers only @opt_flags@ and @requires@, so a
@@ -52,8 +78,9 @@ validateJson input =
     Left err -> Fail ("json syntax: " ++ err)
     Right val -> validateDoc val
 
--- | Structural envelope check. Order: R-TOP, R-BIND (+R-REPS inline),
--- R-DUP, then the coverage boundary.
+-- | Structural envelope check. Order: R-TOP, the envelope section
+-- rules (R-IFACE, R-PROD, R-PROF, R-OPT, R-REQ, R-EXT, R-TYC, R-CON),
+-- R-BIND (+R-REPS inline), R-DUP, then the coverage boundary.
 validateDoc :: JVal -> Verdict
 validateDoc (JObj top) = doTop top
 validateDoc _ = Fail "R-TOP: document is not a JSON object"
@@ -74,7 +101,7 @@ doTop top =
                         (require "R-TOP" top "tycons" isArr
                           (require "R-TOP" top "version" isStr
                             (checkConst top "format" "jstg"
-                              (checkVersion top (checkBindings top)))))))))))))))
+                              (checkVersion top (checkEnvelope top (checkBindings top))))))))))))))))
   where
     checkBindings t =
       case lookup "bindings" t of
@@ -111,6 +138,323 @@ checkVersion top next =
   case lookup "version" top of
     Just (JStr v) | v `elem` ["2.0-draft", "2.1-draft", "2.2-draft"] -> next
     _ -> Fail "R-TOP: wrong value for field: version"
+
+-- | Apply one envelope-section rule to an R-TOP-admitted field.
+-- A violation is a 'Fail'; the field is always present here.
+ruleField :: String -> [(String, JVal)] -> String -> (JVal -> Either String ()) -> Verdict -> Verdict
+ruleField rule top name check next =
+  case lookup name top of
+    Just v ->
+      case check v of
+        Left err -> Fail (rule ++ ": " ++ err)
+        Right () -> next
+    Nothing -> Fail ("R-TOP: missing field: " ++ name)
+
+-- | Envelope section rules: R-IFACE, R-PROD, R-PROF, R-OPT, R-REQ,
+-- R-EXT, R-TYC, R-CON, ending in the given R-BIND verdict.
+checkEnvelope :: [(String, JVal)] -> Verdict -> Verdict
+checkEnvelope top next =
+  ruleField "R-IFACE" top "interface" checkInterface
+    (ruleField "R-PROD" top "producer" checkProducer
+      (ruleField "R-PROF" top "profile" checkProfile
+        (ruleField "R-OPT" top "opt" checkOpt
+          (ruleField "R-OPT" top "opt_flags" checkOptFlags
+            (ruleField "R-REQ" top "requires" checkRequires
+              (ruleField "R-EXT" top "externals" checkExternals
+                (ruleField "R-TYC" top "tycons" checkTycons
+                  (ruleField "R-CON" top "constructors" checkConstructors
+                    next))))))))
+
+-- | Closed-object key discipline (schema @additionalProperties: false@
+-- plus @required@): every required key present, no other key admitted.
+closedKeys :: [String] -> [String] -> [(String, JVal)] -> Either String ()
+closedKeys required optional kvs = do
+  mapM_ (requireKey kvs) required
+  case filter (`notElem` (required ++ optional)) (map fst kvs) of
+    (k : _) -> Left ("unexpected key: " ++ k)
+    [] -> Right ()
+
+requireKey :: [(String, JVal)] -> String -> Either String ()
+requireKey kvs k
+  | k `elem` map fst kvs = Right ()
+  | otherwise = Left ("missing key: " ++ k)
+
+getKey :: String -> [(String, JVal)] -> Either String JVal
+getKey k kvs =
+  case lookup k kvs of
+    Just v -> Right v
+    Nothing -> Left ("missing key: " ++ k)
+
+-- | Schema @$defs\/name@ (@minLength: 1@).
+checkName :: JVal -> Either String ()
+checkName (JStr s) | not (null s) = Right ()
+checkName _ = Left "expected a non-empty string"
+
+-- | Plain string (schema @type: string@, no minimum).
+checkString :: JVal -> Either String ()
+checkString (JStr _) = Right ()
+checkString _ = Left "expected a string"
+
+-- | Schema @properties.interface.hash@ (@pattern: ^[0-9a-f]{32}$@).
+checkHash :: JVal -> Either String ()
+checkHash (JStr s) | isHash32 s = Right ()
+checkHash _ = Left "expected a 32-character lowercase hex hash"
+
+isHash32 :: String -> Bool
+isHash32 s = length s == 32 && all (`elem` "0123456789abcdef") s
+
+-- | R-IFACE (schema @properties.interface@).
+checkInterface :: JVal -> Either String ()
+checkInterface (JObj kvs) = do
+  closedKeys ["hash", "imports"] [] kvs
+  getKey "hash" kvs >>= checkHash
+  imports <- getKey "imports" kvs
+  case imports of
+    JArr items -> mapM_ checkImport items
+    _ -> Left "imports is not an array"
+checkInterface _ = Left "interface is not an object"
+
+checkImport :: JVal -> Either String ()
+checkImport (JObj kvs) = do
+  closedKeys ["hash", "module"] [] kvs
+  getKey "hash" kvs >>= checkHash
+  getKey "module" kvs >>= checkName
+checkImport _ = Left "import entry is not an object"
+
+-- | R-PROD (schema @properties.producer@: closed, string
+-- @frontend@ and @ghc@).
+checkProducer :: JVal -> Either String ()
+checkProducer (JObj kvs) = do
+  closedKeys ["frontend", "ghc"] [] kvs
+  getKey "frontend" kvs >>= checkString
+  getKey "ghc" kvs >>= checkString
+checkProducer _ = Left "producer is not an object"
+
+-- | R-PROF (schema @properties.profile@: closed; @jstg_abi@ enum,
+-- @machine_model@ const, @word_bits@ const).
+checkProfile :: JVal -> Either String ()
+checkProfile (JObj kvs) = do
+  closedKeys ["jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits"] [] kvs
+  abi <- getKey "jstg_abi" kvs
+  case abi of
+    JStr a | a `elem` ["jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft"] -> Right ()
+    _ -> Left "jstg_abi is not a known draft"
+  machine <- getKey "machine_model" kvs
+  case machine of
+    JStr "jvm64" -> Right ()
+    _ -> Left "machine_model is not jvm64"
+  getKey "profile_id" kvs >>= checkString
+  getKey "source_profile" kvs >>= checkString
+  bits <- getKey "word_bits" kvs
+  case bits of
+    JNum "64" -> Right ()
+    _ -> Left "word_bits is not 64"
+checkProfile _ = Left "profile is not an object"
+
+-- | R-OPT, @opt@ half (schema @properties.opt@: string).
+checkOpt :: JVal -> Either String ()
+checkOpt (JStr _) = Right ()
+checkOpt _ = Left "opt is not a string"
+
+-- | Collect a string array's members.
+strMembers :: JVal -> Either String [String]
+strMembers (JArr xs) = mapM strMember xs
+  where
+    strMember (JStr s) = Right s
+    strMember _ = Left "expected an array of strings"
+strMembers _ = Left "expected an array"
+
+-- | R-OPT, @opt_flags@ half (schema @properties.opt_flags@:
+-- string items plus @uniqueItems: true@).
+checkOptFlags :: JVal -> Either String ()
+checkOptFlags v = do
+  members <- strMembers v
+  case findDup members of
+    Just d -> Left ("duplicate opt_flags entry (uniqueItems): " ++ d)
+    Nothing -> Right ()
+
+-- | Schema @properties.requires@ item vocabulary.
+reqFeatures :: [String]
+reqFeatures =
+  [ "bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec" ]
+
+-- | R-REQ (schema @properties.requires@: @enum@ items plus
+-- @uniqueItems: true@).
+checkRequires :: JVal -> Either String ()
+checkRequires v = do
+  members <- strMembers v
+  mapM_ checkFeature members
+  case findDup members of
+    Just d -> Left ("duplicate requires entry (uniqueItems): " ++ d)
+    Nothing -> Right ()
+  where
+    checkFeature f
+      | f `elem` reqFeatures = Right ()
+      | otherwise = Left ("unknown requires feature: " ++ f)
+
+-- | Schema @$defs\/nat@ (@integer@, 0..2147483647) over raw JSON
+-- number text: canonical digits only, so @1.0@\/@1e2@\/@-0@ fail.
+checkNat :: JVal -> Either String ()
+checkNat (JNum raw) | isNatText raw && natValue raw <= 2147483647 = Right ()
+checkNat _ = Left "expected a nat (integer 0..2147483647)"
+
+-- | Schema @$defs\/tag@ (@integer@, 1..2147483647).
+checkTag :: JVal -> Either String ()
+checkTag (JNum raw) | isNatText raw && natValue raw >= 1 && natValue raw <= 2147483647 = Right ()
+checkTag _ = Left "expected a tag (integer 1..2147483647)"
+
+isNatText :: String -> Bool
+isNatText "0" = True
+isNatText (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
+isNatText _ = False
+
+natValue :: String -> Integer
+natValue = foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+
+-- | Schema @$defs\/ns@.
+checkNs :: JVal -> Either String ()
+checkNs (JStr n) | n `elem` ["v", "d", "t", "tv", "f"] = Right ()
+checkNs _ = Left "expected an ns member (v/d/t/tv/f)"
+
+-- | Schema @$defs\/globalBinding@ (closed; @parent@ optional).
+checkGlobalBinding :: JVal -> Either String ()
+checkGlobalBinding (JObj kvs) = do
+  closedKeys ["entity", "module", "name", "ns", "unit"] ["parent"] kvs
+  checkBindingHead "binding" kvs
+  case lookup "parent" kvs of
+    Just v -> checkString v
+    Nothing -> Right ()
+checkGlobalBinding _ = Left "expected a global binding object"
+
+-- | Shared @entity@\/@module@\/@name@\/@ns@\/@unit@ head check with a
+-- fixed @entity@ const (schema @$defs\/globalBinding@ head).
+checkBindingHead :: String -> [(String, JVal)] -> Either String ()
+checkBindingHead entity kvs = do
+  ent <- getKey "entity" kvs
+  case ent of
+    JStr e | e == entity -> Right ()
+    _ -> Left "wrong entity const"
+  getKey "module" kvs >>= checkName
+  getKey "name" kvs >>= checkName
+  getKey "unit" kvs >>= checkName
+  getKey "ns" kvs >>= checkNs
+
+-- | Schema @$defs\/tyconIdentity@ (@entity@ tycon, @ns@ t).
+checkTyconIdentity :: JVal -> Either String ()
+checkTyconIdentity (JObj kvs) = do
+  closedKeys ["entity", "module", "name", "ns", "unit"] [] kvs
+  ent <- getKey "entity" kvs
+  case ent of
+    JStr "tycon" -> Right ()
+    _ -> Left "wrong entity const"
+  getKey "module" kvs >>= checkName
+  getKey "name" kvs >>= checkName
+  getKey "unit" kvs >>= checkName
+  ns <- getKey "ns" kvs
+  case ns of
+    JStr "t" -> Right ()
+    _ -> Left "tycon ns is not t"
+checkTyconIdentity _ = Left "expected a tycon identity object"
+
+-- | Schema @$defs\/constructorIdentity@ (@entity@ constructor, @ns@ d).
+checkConstructorIdentity :: JVal -> Either String ()
+checkConstructorIdentity (JObj kvs) = do
+  closedKeys ["entity", "module", "name", "ns", "unit"] [] kvs
+  ent <- getKey "entity" kvs
+  case ent of
+    JStr "constructor" -> Right ()
+    _ -> Left "wrong entity const"
+  getKey "module" kvs >>= checkName
+  getKey "name" kvs >>= checkName
+  getKey "unit" kvs >>= checkName
+  ns <- getKey "ns" kvs
+  case ns of
+    JStr "d" -> Right ()
+    _ -> Left "constructor ns is not d"
+checkConstructorIdentity _ = Left "expected a constructor identity object"
+
+-- | Schema @$defs\/reps@ container (members via R-REPS).
+checkRepsArray :: JVal -> Either String ()
+checkRepsArray (JArr xs) = mapM_ checkRep xs
+checkRepsArray _ = Left "reps is not an array"
+
+-- | R-EXT (schema @properties.externals@ items
+-- @$defs\/externalEntry@: closed, @oneOf@-free optionals).
+checkExternals :: JVal -> Either String ()
+checkExternals (JArr items) = mapM_ checkExternalEntry items
+checkExternals _ = Left "externals is not an array"
+
+checkExternalEntry :: JVal -> Either String ()
+checkExternalEntry (JObj kvs) = do
+  closedKeys ["arity", "details", "id", "lf"] ["reps", "dead_end"] kvs
+  getKey "id" kvs >>= checkGlobalBinding
+  getKey "arity" kvs >>= checkNat
+  lf <- getKey "lf" kvs
+  case lf of
+    JStr l | l `elem` ["function", "thunk", "constructor", "unknown", "unlifted", "let-no-escape", "absent"] -> Right ()
+    _ -> Left "unknown external lf"
+  details <- getKey "details" kvs
+  case details of
+    JStr d | d `elem` ["con-worker", "con-wrapper", "record-selector", "class-op", "primop", "foreign", "other"] -> Right ()
+    _ -> Left "unknown external details"
+  case lookup "reps" kvs of
+    Just v -> checkRepsArray v
+    Nothing -> Right ()
+  case lookup "dead_end" kvs of
+    Just (JBool True) -> Right ()
+    Just _ -> Left "dead_end is not const true"
+    Nothing -> Right ()
+checkExternalEntry _ = Left "external entry is not an object"
+
+-- | R-TYC (schema @properties.tycons@ items @$defs\/tyconEntry@).
+checkTycons :: JVal -> Either String ()
+checkTycons (JArr items) = mapM_ checkTyconEntry items
+checkTycons _ = Left "tycons is not an array"
+
+checkTyconEntry :: JVal -> Either String ()
+checkTyconEntry (JObj kvs) = do
+  closedKeys ["constructors", "id"] [] kvs
+  getKey "id" kvs >>= checkTyconIdentity
+  ctors <- getKey "constructors" kvs
+  case ctors of
+    JArr items -> mapM_ checkTyconCtor items
+    _ -> Left "tycon constructors is not an array"
+checkTyconEntry _ = Left "tycon entry is not an object"
+
+checkTyconCtor :: JVal -> Either String ()
+checkTyconCtor (JObj kvs) = do
+  closedKeys ["id", "tag"] [] kvs
+  getKey "id" kvs >>= checkConstructorIdentity
+  getKey "tag" kvs >>= checkTag
+checkTyconCtor _ = Left "tycon constructor ref is not an object"
+
+-- | R-CON (schema @properties.constructors@ items
+-- @$defs\/constructorEntry@ with @oneOf@: exactly one of
+-- @field_reps@, @unboxed@).
+checkConstructors :: JVal -> Either String ()
+checkConstructors (JArr items) = mapM_ checkConstructorEntry items
+checkConstructors _ = Left "constructors is not an array"
+
+checkConstructorEntry :: JVal -> Either String ()
+checkConstructorEntry (JObj kvs) = do
+  closedKeys ["id", "rep_arity", "tag", "tycon"] ["field_reps", "unboxed"] kvs
+  getKey "id" kvs >>= checkConstructorIdentity
+  getKey "rep_arity" kvs >>= checkNat
+  getKey "tag" kvs >>= checkTag
+  getKey "tycon" kvs >>= checkTyconIdentity
+  let hasFields = "field_reps" `elem` map fst kvs
+      hasUnboxed = "unboxed" `elem` map fst kvs
+  case (hasFields, hasUnboxed) of
+    (True, False) ->
+      case lookup "field_reps" kvs of
+        Just v -> checkRepsArray v
+        Nothing -> Left "missing key: field_reps"
+    (False, True) ->
+      case lookup "unboxed" kvs of
+        Just (JStr u) | u == "tuple" || u == "sum" -> Right ()
+        _ -> Left "unboxed is not tuple/sum"
+    _ -> Left "constructor entry needs exactly one of field_reps, unboxed"
+checkConstructorEntry _ = Left "constructor entry is not an object"
 
 -- | A rule refusal ('Bad') versus a shape outside the implemented
 -- rule set ('Out', reported as 'Uncovered', never a pass).

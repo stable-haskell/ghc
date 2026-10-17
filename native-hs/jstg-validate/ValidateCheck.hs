@@ -76,7 +76,51 @@ vectors =
   , ("uncovered-rhs", "uncovered", envelope ("[" ++ bindItem "false" "{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"t\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"kind\":\"thunk\"}}" ++ "]"))
   , ("accept-vec", "pass", envelopeRequires ("[" ++ bindItem "false" (scalarBind "vdot" "[\"vec:4:float\"]") ++ "]") "[\"vec\"]")
   , ("bad-vec-zero", "fail", envelope ("[" ++ bindItem "false" (scalarBind "v" "[\"vec:02:int8\"]") ++ "]"))
+  , ("accept-etc", "pass", acceptEtc)
+  , ("bad-iface-hash", "fail", replaceOnce "\"hash\":\"0123456789abcdef0123456789abcdef\"" "\"hash\":\"xyz\"" acceptScalar)
+  , ("bad-producer", "fail", replaceOnce "\"producer\":{\"frontend\":\"ghc\",\"ghc\":\"9.14\"}" "\"producer\":{\"frontend\":\"ghc\"}" acceptScalar)
+  , ("bad-profile-bits", "fail", replaceOnce "\"word_bits\":64" "\"word_bits\":32" acceptScalar)
+  , ("dup-opt-flags", "fail", replaceOnce "\"opt_flags\":[]" "\"opt_flags\":[\"O2\",\"O2\"]" acceptScalar)
+  , ("bad-requires", "fail", replaceOnce "\"requires\":[]" "\"requires\":[\"nope\"]" acceptScalar)
+  , ("dup-requires", "fail", replaceOnce "\"requires\":[]" "\"requires\":[\"vec\",\"vec\"]" acceptScalar)
+  , ("bad-external", "fail", replaceOnce "\"externals\":[]" ("\"externals\":[" ++ extMissingArity ++ "]") acceptScalar)
+  , ("bad-constructor", "fail", replaceOnce "\"constructors\":[]" ("\"constructors\":[" ++ conBoth ++ "]") acceptScalar)
   ]
+
+-- | R-TYC/R-CON pass shape: a tycon with one constructor ref plus the
+-- matching constructor entry (keys in canonical sorted order).
+acceptEtc :: String
+acceptEtc =
+  replaceOnce "\"tycons\":[]" ("\"tycons\":[" ++ tyconT ++ "]")
+    (replaceOnce "\"constructors\":[]" ("\"constructors\":[" ++ conC ++ "]") acceptScalar)
+
+tyconT :: String
+tyconT =
+  "{\"constructors\":[{\"id\":{\"entity\":\"constructor\",\"module\":\"M\","
+    ++ "\"name\":\"C\",\"ns\":\"d\",\"unit\":\"main\"},\"tag\":1}],"
+    ++ "\"id\":{\"entity\":\"tycon\",\"module\":\"M\",\"name\":\"T\",\"ns\":\"t\","
+    ++ "\"unit\":\"main\"}}"
+
+conC :: String
+conC =
+  "{\"field_reps\":[],\"id\":{\"entity\":\"constructor\",\"module\":\"M\","
+    ++ "\"name\":\"C\",\"ns\":\"d\",\"unit\":\"main\"},\"rep_arity\":0,"
+    ++ "\"tag\":1,\"tycon\":{\"entity\":\"tycon\",\"module\":\"M\",\"name\":\"T\","
+    ++ "\"ns\":\"t\",\"unit\":\"main\"}}"
+
+-- | R-EXT fail shape: external entry missing required @arity@.
+extMissingArity :: String
+extMissingArity =
+  "{\"details\":\"primop\",\"id\":{\"entity\":\"binding\",\"module\":\"M\","
+    ++ "\"name\":\"f\",\"ns\":\"v\",\"unit\":\"main\"},\"lf\":\"function\"}"
+
+-- | R-CON fail shape: @oneOf@ violated (both @field_reps@ and @unboxed@).
+conBoth :: String
+conBoth =
+  "{\"field_reps\":[],\"id\":{\"entity\":\"constructor\",\"module\":\"M\","
+    ++ "\"name\":\"C\",\"ns\":\"d\",\"unit\":\"main\"},\"rep_arity\":0,"
+    ++ "\"tag\":1,\"tycon\":{\"entity\":\"tycon\",\"module\":\"M\",\"name\":\"T\","
+    ++ "\"ns\":\"t\",\"unit\":\"main\"},\"unboxed\":\"tuple\"}"
 
 -- | Remove the @"format":"jstg"@ pair (first occurrence) to simulate a
 -- missing required field.
