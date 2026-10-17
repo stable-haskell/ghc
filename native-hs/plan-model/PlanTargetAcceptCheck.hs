@@ -288,8 +288,9 @@ pipelineChild home sup sha source fresh = do
 qualifiedWorker :: String -> JVal -> Either String (WantedWorker, JVal)
 qualifiedWorker wanted doc = do
   top <- object doc
-  unit <- field "unit" top >>= string
-  modul <- field "module" top >>= string
+  moduleFields <- field "module" top >>= object
+  unit <- field "unit" moduleFields >>= string
+  modul <- field "name" moduleFields >>= string
   groups <- field "bindings" top >>= array
   let entries group = case group of
         JObj fields | Just (JArr binds) <- lookup "binds" fields -> binds
