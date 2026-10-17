@@ -60,8 +60,9 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck is owed to a Root strict window; no GHC\/java\/build
 -- launch happened here.
-module PlanRoute (routeWorker) where
+module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, negateLaneFor) where
 
+import Data.Either (isRight)
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
 import IntChain (projectChainPlan)
@@ -106,12 +107,45 @@ routeWorker want method docHash srcHash doc =
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
   where
-    -- | The unary lane takes a bankless 'MethodRef': one fixed bank
-    -- admits no remap, so the route enforces bank 0 here and derives
-    -- the ref. Bank Y is vestigial under the single production
-    -- caller, which always supplies banks 0 and 1.
-    negateLane :: Either String Plan
-    negateLane =
-      if msBankX method /= 0
-        then Left "negate lane needs bank 0"
-        else projectNegatePlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+    negateLane = negateLaneFor want method docHash srcHash doc
+
+-- | The unary lane takes a bankless 'MethodRef': one fixed bank
+-- admits no remap, so the route enforces bank 0 here and derives
+-- the ref. Bank Y is vestigial under the single production
+-- caller, which always supplies banks 0 and 1.
+negateLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+negateLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "negate lane needs bank 0"
+    else projectNegatePlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Typed per-worker lane classification for the plan-auto
+-- consumer. Counts are over typed projector outcomes only;
+-- diagnostic strings are logs, never control flow.
+-- 'LaneLowerRefused' is exactly one projector admission whose
+-- lowering refuses, distinct from multi-lane ambiguity.
+data LaneVerdict
+  = OutsideNativeIR
+  | UniqueAdmitted Plan
+  | AmbiguousLanes
+  | LaneLowerRefused
+
+classifyWorker :: WantedWorker -> MethodSpec -> String -> String -> JVal -> LaneVerdict
+classifyWorker want method docHash srcHash doc =
+  case (length (filter id admissions), routeWorker want method docHash srcHash doc) of
+    (0, _) -> OutsideNativeIR
+    (1, Right plan) -> UniqueAdmitted plan
+    (1, Left _) -> LaneLowerRefused
+    _ -> AmbiguousLanes
+  where
+    admissions =
+      [ isRight (projectMvpWorker want method docHash srcHash doc)
+      , isRight (projectEqualWorker want method docHash srcHash doc)
+      , isRight (projectArithmeticPlan want method docHash srcHash doc)
+      , isRight (projectPredicatePlan want method docHash srcHash doc)
+      , isRight (projectChainPlan want method docHash srcHash doc)
+      , isRight (projectChainThreePlan want method docHash srcHash doc)
+      , isRight (projectOrderCasePlan want method docHash srcHash doc)
+      , isRight (projectNeqCasePlan want method docHash srcHash doc)
+      , isRight (negateLaneFor want method docHash srcHash doc)
+      ]

@@ -488,9 +488,30 @@ semantic widening before assembled qualification; no
 IR/ABI/runtime change; no startup or speed claim. Parent owns
 the Main flag/record write, the classification API, the
 SourceToJar invocation plus sidecar/recompile, route, and
-Make. Suggested authors: one pure NativePlanAuto author plus
-one actual public-CLI auto-native acceptance author. Status
-PROPOSED, not dispatched; no qualification claim.
+Make. Stale-binding closure: @JVal@ carries no byte hash and
+Haskell implements no crypto, so the caller passes
+@ExpectedBindings@ (doc/source SHAs from the established
+provider) into both decode and decide; matching uses
+@Jstg.Gate.Ident@ full 6-field identity including optional
+ord (planv1 @WorkerIdent@ stays 4 fields for plan/receipt,
+decisions return it only after the exact full match). Exact
+frozen author-owned surface:
+@data ExpectedBindings = ExpectedBindings { expEntryDoc ::
+String, expDocSha :: String, expSrcSha :: String }@,
+@decodeTargetRecord :: ExpectedBindings -> JVal -> Either
+RecordError TargetRecord@ (validates version, entry doc, doc
+SHA, row uniqueness/bounds),
+@decideAuto :: ExpectedBindings -> JVal -> TargetRecord ->
+[(Ident, MethodSpec, LaneVerdict)] -> AutoDecision@
+(validates each admitted plan's embedded doc/source
+hash/method against expected plus the matched row; no
+strings for control). @TargetRecord@/@ExpectedBindings@ are
+owned by the NativePlanAuto author, @LaneVerdict@ plus
+@classifyWorker@ by parent plan-route (implemented now, ahead
+of the author). Suggested authors: one pure NativePlanAuto
+author plus one actual public-CLI auto-native acceptance
+author. Status PROPOSED, not dispatched; no qualification
+claim.
 
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
