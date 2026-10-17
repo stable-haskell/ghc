@@ -125,6 +125,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StackClone$CloneFailedException",
       "ghcjvm/rts/StackDecodeFacade",
       "ghcjvm/rts/AddrCopyOps",
+      "ghcjvm/rts/MemMoveOps",
       "ghcjvm/rts/ByteArrayAddrCopyOps",
       "ghcjvm/rts/TraceSink",
       "ghcjvm/rts/Queue2VoidApply",

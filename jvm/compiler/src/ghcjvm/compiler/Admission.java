@@ -610,6 +610,22 @@ public final class Admission {
   static final String FREE_LABEL = "free";
 
   /**
+   * UTF8-HANDLES memmove row: the exact {@code foreign ccall unsafe
+   * static} function {@code memmove} with shape {@code (addr, addr,
+   * word64, void#) -> addr} observed in the pinned UTF8 closure JSTG
+   * ({@code GHC.Internal.IO.Handle.Internals.$wreadTextDevice'},
+   * {@code GHC.Internal.IO.Buffer.slideContents1}, and {@code
+   * GHC.Internal.Event.Array.removeAt} share the one C {@code
+   * memmove(dst, src, n)} declaration, destination first). Lowers to
+   * the synchronous {@code ghcjvm.rts.MemMoveOps.move} leg (leased
+   * spans, oversized refusal, overlap semantics, original-dst
+   * identity, no park, no errno). Every other conv, safety,
+   * target, label, function flag, arity, or rep stays refused; in
+   * particular {@code memcpy} is not admitted by this row.
+   */
+  static final String MEMMOVE_LABEL = "memmove";
+
+  /**
    * HELLO-FFI fstat row: exact {@code foreign ccall unsafe
    * static} label {@code __hscore_fstat} with shape {@code
    * (int32, addr, void#) -> int32} observed in pinned Hello
@@ -1248,7 +1264,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
                 for (Arg a : op.args()) {
@@ -2190,6 +2206,32 @@ public final class Admission {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * UTF8-HANDLES memmove row: exact {@code foreign ccall unsafe
+     * static} function {@code (addr, addr, word64, void#) -> addr}
+     * under the pinned label. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean memmoveCopy(OpE op) {
+      Op o = op.op();
+      if (!MEMMOVE_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(3));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 

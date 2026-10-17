@@ -138,6 +138,9 @@ final class Codegen {
       MethodTypeDesc.of(CD_ADDR, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_FREE =
       MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
+  static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
+      MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXTERMOPS_FSTAT =
       MethodTypeDesc.of(CD_int, CD_long, CD_ADDR);
   static final MethodTypeDesc MT_POSIXTERMOPS_STATMODE =
@@ -4475,6 +4478,8 @@ final class Codegen {
     } else if (Admission.MALLOC_LABEL.equals(label)
         || Admission.FREE_LABEL.equals(label)) {
       emitMallocFree(op, k, m);
+    } else if (Admission.MEMMOVE_LABEL.equals(label)) {
+      emitMemmoveCopy(op, k, m);
     } else if (Admission.FSTAT_LABEL.equals(label)) {
       emitHscoreFstat(op, k, m);
     } else if (Admission.ST_DEV_LABEL.equals(label)
@@ -5753,6 +5758,50 @@ final class Codegen {
       return;
     }
     cb.invokestatic(CD_MALLOCOPS, "malloc", MT_MALLOCOPS_MALLOC);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * UTF8-HANDLES memmove row: the exact {@code (addr dst, addr src,
+   * word64 len, void#) -> addr} shape into the synchronous {@code
+   * MemMoveOps.move} leg (leased native spans, oversized-unsigned
+   * refusal, overlap copy, no park, no errno). The JSTG lanes ride C
+   * order (destination first, confirmed by tracing {@code removeAt}:
+   * {@code sat10 = base + i*size} is the destination, {@code sat8 =
+   * base + (i+1)*size} the source). {@code move} returns the ORIGINAL
+   * destination reference — calling the void copy without carrying
+   * dst is insufficient — and that reference is what the continuation
+   * receives. Admission has already refused every other shape; the
+   * guards below stay as backstops.
+   */
+  private void emitMemmoveCopy(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.MEMMOVE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.ADDR).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val dst = argVal(op.args().get(0), m);
+    Val src = argVal(op.args().get(1), m);
+    Val len = argVal(op.args().get(2), m);
+    Arg token = op.args().get(3);
+    if (!dst.ref() || !src.ref() || len.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(dst, cb);
+    cb.checkcast(CD_ADDR);
+    load(src, cb);
+    cb.checkcast(CD_ADDR);
+    load(len, cb);
+    cb.invokestatic(CD_MEMMOVEOPS, "move", MT_MEMMOVEOPS_MOVE);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
