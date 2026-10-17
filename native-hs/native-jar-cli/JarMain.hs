@@ -35,8 +35,11 @@
 --
 -- Actual remaining native-CLI support (NOT claimed as migrated):
 --
--- * metadata pruning: @--prune@ passes through and the library
---   refuses it loudly until the pruning slice lands;
+-- * metadata pruning: @--prune@ resolves the prune toolchain from
+--   the installed layout exactly as the future real call will, then
+--   refuses loudly until real-Java/Python parity + publication
+--   acceptance lands (observable behavior unchanged; the library
+--   keeps its own refusal too);
 -- * no timings record, no per-stage diagnostics beyond refusal
 --   evidence, fixed 1MiB stage caps;
 -- * validation is native 'FullValidation' where the reference uses
@@ -57,8 +60,10 @@ import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToo
 import InstalledResources
   ( DiscoveredResources (..)
   , InstalledLayout (..)
+  , JavaBinding (..)
   , discoverInstalledResources
   )
+import PruneStage (PruneTools (..))
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
@@ -207,6 +212,48 @@ resolveTool home recordName given =
     Just path -> return (Right path)
     Nothing -> readToolRecord home recordName
 
+-- | Resolve the prune toolchain a real pruned call would use: the
+-- install-bound java plus the compiler/RTS/Bouncy-Castle jars, in
+-- the order the Pruner command line takes them. Search-path java
+-- refuses: pruning must never run against an unbound toolchain.
+pruneTools :: DiscoveredResources -> Either String PruneTools
+pruneTools resources =
+  case discoveredJava resources of
+    SearchPathJava -> Left "java executable is not install-bound (search-path); refusing"
+    AmbientJava java -> Right (PruneTools java jars)
+    RecordedJava java -> Right (PruneTools java jars)
+  where
+    layout = discoveredLayout resources
+    jars = [compilerJar layout, rtsJar layout, bcprovJar layout]
+
+-- | Adapter window for the future real pruned call. The PruneStage
+-- contract requires it to exceed the tool timeout; the +30s
+-- supervisor margin is provisional and flagged for review at
+-- qualification time.
+pruneAdapterSecs :: JarCliOpts -> Double
+pruneAdapterSecs opts = coTimeoutSecs opts + 30
+
+-- | Prune dispatch (wired, not yet qualified): bind the toolchain
+-- exactly as the real call will, show the binding in the refusal
+-- diagnostic, then refuse loudly until real-Java/Python parity +
+-- publication acceptance lands. Observable behavior is unchanged
+-- (refusal, exit 2); flipping to the announced pruned entry is a
+-- one-line change once qualified.
+runPruneRefusal :: DiscoveredResources -> JarCliOpts -> IO ExitCode
+runPruneRefusal resources opts =
+  case pruneTools resources of
+    Left why -> do
+      hPutStrLn stderr ("prune toolchain unbound: " ++ why)
+      return (ExitFailure 2)
+    Right tools -> do
+      hPutStrLn stderr
+        ( "prune not yet qualified (needs real-Java/Python parity + publication acceptance); refusing: "
+            ++ "java=" ++ ptJava tools
+            ++ " cp=" ++ show (ptClasspath tools)
+            ++ " adapterSecs=" ++ show (pruneAdapterSecs opts)
+        )
+      return (ExitFailure 2)
+
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
@@ -242,33 +289,36 @@ runJar opts = do
         Left why -> do
           hPutStrLn stderr why
           return (ExitFailure 2)
-        Right val -> do
-          (src, out) <- resolvePaths opts
-          outcome <-
-            runSourceToJarAnnounced putStrLn
-              (JarRequest
-                { jrHome = coHome opts
-                , jrDigestProvider = Just provider
-                , jrSchema = val
-                , jrMaxJstgBytes = coMaxJstgBytes opts
-                , jrSupervisor = sup
-                , jrTimeoutSecs = coTimeoutSecs opts
-                , jrCpuSecs = coCpuSecs opts
-                , jrCaps = jarCaps
-                , jrSource = src
-                , jrOutput = out
-                , jrOpt = coOpt opts
-                , jrPrune = coPrune opts
-                })
-          case outcome of
-            Left failure -> do
-              hPutStrLn stderr ("source-to-jar refused: " ++ renderFailure failure)
-              case failure of
-                JarUsage _ -> return (ExitFailure 2)
-                _ -> return (ExitFailure 1)
-            -- The typed receipt stays internal: required stdout is
-            -- exactly the two phase lines from the announcer.
-            Right _ -> return ExitSuccess
+        Right val ->
+          if coPrune opts
+            then runPruneRefusal resources opts
+            else do
+              (src, out) <- resolvePaths opts
+              outcome <-
+                runSourceToJarAnnounced putStrLn
+                  (JarRequest
+                    { jrHome = coHome opts
+                    , jrDigestProvider = Just provider
+                    , jrSchema = val
+                    , jrMaxJstgBytes = coMaxJstgBytes opts
+                    , jrSupervisor = sup
+                    , jrTimeoutSecs = coTimeoutSecs opts
+                    , jrCpuSecs = coCpuSecs opts
+                    , jrCaps = jarCaps
+                    , jrSource = src
+                    , jrOutput = out
+                    , jrOpt = coOpt opts
+                    , jrPrune = coPrune opts
+                    })
+              case outcome of
+                Left failure -> do
+                  hPutStrLn stderr ("source-to-jar refused: " ++ renderFailure failure)
+                  case failure of
+                    JarUsage _ -> return (ExitFailure 2)
+                    _ -> return (ExitFailure 1)
+                -- The typed receipt stays internal: required stdout is
+                -- exactly the two phase lines from the announcer.
+                Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.
 main :: IO ()
