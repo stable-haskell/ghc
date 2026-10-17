@@ -282,7 +282,8 @@ public final class OffAddrCheck {
         check("int8-negative-write", true);
       }
     }
-    // Profiles: pure/static/closed refuse.
+    // Profiles: pure/closed refuse; static writes refuse; static reads
+    // are served as immutable loads (H2b adoption, same native byte).
     try {
       read(rd, Addr.pure(0), 0);
       throw new AssertionError("int8-pure-read did not refuse");
@@ -296,12 +297,7 @@ public final class OffAddrCheck {
       check("int8-pure-write", true);
     }
     Addr st = Addr.staticBytes(new byte[] {1, 2, 3, 4});
-    try {
-      read(rd, st, 0);
-      throw new AssertionError("int8-static-read did not refuse");
-    } catch (IllegalStateException expected) {
-      check("int8-static-read", true);
-    }
+    check("int8-static-read", read(rd, st, 0) == 1L);
     try {
       write(wr, st, 0, 1);
       throw new AssertionError("int8-static-write did not refuse");
