@@ -166,13 +166,13 @@ check tools closed spelling = do
   regularNonempty binary
   controls <- forM cases $ \item@(Case name _ _ _) -> do
     native <- runtime tools owned ("native-" ++ name) java jdk locale binary Nothing item
-      (observe owned statuses [name] "NATIVE_ORACLE_FAILURE" 0)
+      (noteOutcome owned statuses [name] "NATIVE_ORACLE_FAILURE" 0)
     oracle <- compareCapture tools owned ("native-control-" ++ name) item native native
-    observe owned statuses [name] "NATIVE_ORACLE_FAILURE" 0 oracle
+    noteOutcome owned statuses [name] "NATIVE_ORACLE_FAILURE" 0 oracle
     _ <- expectedBytes 0 oracle
     return (name, native)
   result <- runChild InstalledCompiler tools owned "public-prune" sourceDir 300 (installedCli tools) [source, "-o", output, "--prune"]
-  observe owned statuses caseNames "COMPILE_FAILURE" 0 result
+  noteOutcome owned statuses caseNames "COMPILE_FAILURE" 0 result
   (out, err) <- expectedBytes 0 result
   assert "exact public prune phase lines/empty stderr"
     (out == C8.pack ("Compiling " ++ takeFileName source ++ "\nLinking " ++ takeFileName output ++ "\n") && BS.null err)
@@ -181,9 +181,9 @@ check tools closed spelling = do
   forM_ cases $ \item@(Case name _ _ _) -> do
     native <- require (maybe (Left "missing native control") Right (lookup name controls))
     jvm <- runtime tools owned ("pruned-" ++ name) java jdk locale output (Just output) item
-      (observe owned statuses [name] "RUNTIME_DIFF_FAILURE" 0)
+      (noteOutcome owned statuses [name] "RUNTIME_DIFF_FAILURE" 0)
     comparison <- compareCapture tools owned ("compare-" ++ name) item native jvm
-    observe owned statuses [name] "RUNTIME_DIFF_FAILURE" 0 comparison
+    noteOutcome owned statuses [name] "RUNTIME_DIFF_FAILURE" 0 comparison
     _ <- expectedBytes 0 comparison
     setStatus owned statuses [name] "PASS"
   BS.writeFile (owned </> "published.sha256") (C8.pack (publishedHash ++ "\n"))
@@ -193,7 +193,7 @@ check tools closed spelling = do
   BS.writeFile (owned </> "refusal-source.bin") bad
   let refuse label target = do
         failed <- runChild InstalledCompiler tools owned label sourceDir 300 (installedCli tools) [source, "-o", target, "--prune"]
-        observe owned statuses [label] "PUBLICATION_FAILURE" 1 failed
+        noteOutcome owned statuses [label] "PUBLICATION_FAILURE" 1 failed
         (failureOut, failureErr) <- expectedBytes 1 failed
         assert "actual frontend-stage public --prune refusal, no Linking"
           (failureOut == C8.pack ("Compiling " ++ takeFileName source ++ "\n")
@@ -211,9 +211,9 @@ check tools closed spelling = do
   forM_ [item | item@(Case name _ _ _) <- cases, name == "echo-boundaries"] $ \item -> do
     native <- require (maybe (Left "missing preserved-output native control") Right (lookup "echo-boundaries" controls))
     again <- runtime tools owned "preserved-output" java jdk locale output (Just output) item
-      (observe owned statuses ["preserved-output-rerun"] "RUNTIME_DIFF_FAILURE" 0)
+      (noteOutcome owned statuses ["preserved-output-rerun"] "RUNTIME_DIFF_FAILURE" 0)
     comparison <- compareCapture tools owned "compare-preserved-output" item native again
-    observe owned statuses ["preserved-output-rerun"] "RUNTIME_DIFF_FAILURE" 0 comparison
+    noteOutcome owned statuses ["preserved-output-rerun"] "RUNTIME_DIFF_FAILURE" 0 comparison
     _ <- expectedBytes 0 comparison
     setStatus owned statuses ["preserved-output-rerun"] "PASS"
   BS.writeFile source original
@@ -241,8 +241,8 @@ setStatus owned statuses names value = do
   modifyIORef' statuses (map (\row@(name, _) -> if name `elem` names then (name, value) else row))
   report owned statuses
 
-observe :: FilePath -> IORef [(String, String)] -> [String] -> String -> Int -> (ProcOutcome, BS.ByteString, BS.ByteString) -> IO ()
-observe owned statuses names failure expected (status, _, _) = when (status /= expectedStatus expected) $
+noteOutcome :: FilePath -> IORef [(String, String)] -> [String] -> String -> Int -> (ProcOutcome, BS.ByteString, BS.ByteString) -> IO ()
+noteOutcome owned statuses names failure expected (status, _, _) = when (status /= expectedStatus expected) $
   setStatus owned statuses names (case status of ProcExit _ -> failure; ProcOk -> failure; _ -> "UNRUN")
 
 readEchoSpec :: JVal -> Either String (String, FilePath, String, [Case], FilePath, String)
