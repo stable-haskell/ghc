@@ -2421,7 +2421,7 @@ main = do
         , check
             "routed IntPredicateLiteral plan holds lcmp with literal and a branch"
             (maybe False (\p -> hasOp isOLCmp p && OLdcLong 1 `elem` pCode p
-              && hasOp isOIflt p && not (hasOp isIfeq p)) predLitPlan)
+              && hasOp isIflt p && not (hasOp isIfeq p)) predLitPlan)
         , check
             "route refuses intpredicateliteral document on nonzero bank"
             (case routeWorker wantPredLit (methodPredLit { msBankX = 5 }) docHashA docHashB docPredLit of
@@ -2460,7 +2460,7 @@ main = do
         , check
             "routed WordPredicateLiteral plan holds lcmp with literal and a biased branch"
             (maybe False (\p -> hasOp isOLCmp p && OLdcLong 1 `elem` pCode p
-              && hasOp isOIflt p && not (hasOp isIfeq p)) wordPredLitPlan)
+              && hasOp isIflt p && not (hasOp isIfeq p)) wordPredLitPlan)
         , check
             "route refuses wordpredicateliteral document on nonzero bank"
             (case routeWorker wantWordPredLit (methodWordPredLit { msBankX = 5 }) docHashA docHashB docWordPredLit of
