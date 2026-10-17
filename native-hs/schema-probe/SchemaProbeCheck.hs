@@ -112,7 +112,8 @@ traceChecks =
   , ("allOf category trace", ssAllOfGroups allStats == 1 && ssAllOfBranchesScheduled allStats == 2
       && ssCollectEveryTasks allStats == 4 && ssFuelConsumed allStats == 10)
   , ("negation category trace", ssNegateTasks negated == 1 && ssFuelConsumed negated == 7)
-  , ("conditional category trace", ssBranchTasks branched == 1 && ssFuelConsumed branched == 10)
+  , ("conditional category trace", ssBranchTasks branched == 1 && ssFuelConsumed branched == 8
+      && ssConstOnlyFusedEvents branched == 1)
   , ("schema preparation refusal has no evaluator work", ssPhase unknown == SchemaPreparation
       && ssTasksDispatched unknown == 0 && ssFuelConsumed unknown == 0)
   , ("document bound refusal has no evaluator work", ssPhase nodeBound == DocumentBounds
