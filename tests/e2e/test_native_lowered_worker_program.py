@@ -30,6 +30,14 @@ bridge-emitted lowering receipt — absent the receipt it records
 explicit BLOCKED-ON-SHARED naming the missing piece, never presenting
 plain run output as lowered-path evidence. The Java `T1Program`
 `println` composition is explicitly NOT acceptance here.
+
+The `native-worker-single` lane mirrors this discipline for ONE
+supplied `Main.hs` defining its own worker (no `Worker` import): the
+bridge binds a worker sidecar ONLY to the exact supplied source file.
+Its worker name is `TBD-AT-LEASED-COMPILE` until the integrator
+records the exact identity from the leased compile (raw workers are
+`$w`-prefixed, never guessed); leased single legs additionally need
+`GHC_JVM_WORKER_ENCODER_BIN` for the `--worker-lowering` compile.
 """
 from __future__ import annotations
 
@@ -84,6 +92,32 @@ WORKER_OUT = b"42\n"
 # Non-worker-shaped mutant (gate "wrong-literal" class): must be refused.
 MUTATED_WORKER_SRC = WORKER_SRC.replace("applySucc n = n + 1", "applySucc n = n + 2")
 
+# Single-source lane: ONE supplied Main.hs defining its own worker
+# (no Worker import, no lifted wrapper). The bridge binds a worker
+# sidecar ONLY to the exact supplied source file, and the old
+# imported-Worker route deliberately REFUSES worker lowering.
+SINGLE_FIXTURE = (
+    ROOT / "tests" / "e2e" / "fixtures" / "source-to-jar-demo" / "native-worker-single"
+)
+SINGLE_MAIN_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "\n"
+    "{-# NOINLINE applySucc #-}\n"
+    "applySucc :: Int -> Int\n"
+    "applySucc n = n + 1\n"
+    "\n"
+    "main :: IO ()\n"
+    "main = print (applySucc 41)\n"
+)
+SINGLE_OUT = b"42\n"
+
+# Non-worker-shaped single mutant (gate "wrong-literal" class): refused.
+SINGLE_MUTATED_SRC = SINGLE_MAIN_SRC.replace("applySucc n = n + 1", "applySucc n = n + 2")
+
+# JSTG document stem of the SINGLE supplied source file.
+SINGLE_DOC = "Main"
+
 # Committed read-only bridge sources this lane consumes (never edits).
 BRIDGE_SOURCES = [
     "native-hs/jstg-reader/GateCheck.hs",
@@ -136,7 +170,29 @@ EXPECTED_WORKER = {
     "ns": "v",
 }
 
-# Exact receipt key set: no missing keys, no extra keys.
+# Single-source worker identity, RECORDED from the actual pinned-frontend
+# export (scratch -O1 export of the committed fixture bytes via
+# .build/frontend/bin/ghc-jvm-frontend; the $wapplySucc binding carries
+# the exact gated x+1 body: one int formal, bare primop +# on the same
+# formal plus int literal 1, int result, no captures, reentrant).
+# Raw workers are $w-prefixed, never the source-level name; this value
+# was observed, never guessed. The sentinel stays for harness reuse.
+WORKER_NAME_SENTINEL = "TBD-AT-LEASED-COMPILE"
+EXPECTED_WORKER_SINGLE = {
+    "unit": "main",
+    "module": "Main",
+    "name": "$wapplySucc",
+    "ns": "v",
+}
+
+# Leased-batch wiring for the worker-encoder binary (no default: the
+# integrator-owned batch must point at it explicitly, else LOUD SKIP).
+ENCODER_BIN_VAR = "GHC_JVM_WORKER_ENCODER_BIN"
+
+# Exact receipt key set: no missing keys, no extra keys. This is the
+# frozen v1 contract (Goal28): `jstg_sha256` binds the embedded input
+# JSTG bytes (also stored as LOWERING_JSTG_PATH) and `emitted_class`/
+# `class_sha256` name and hash the emitted class archive entry.
 RECEIPT_KEYS = frozenset({
     "schema",
     "worker",
@@ -160,6 +216,41 @@ def need_leased(test: unittest.TestCase) -> str:
         print(f"[native-worker] {msg}", flush=True)
         test.skipTest(msg)
     return demo.need_cmd(test)
+
+
+def need_single_worker_name(test: unittest.TestCase) -> str:
+    """Recorded single-source worker identity, else LOUD SKIP (not acceptance)."""
+    name = EXPECTED_WORKER_SINGLE["name"]
+    if name == WORKER_NAME_SENTINEL:
+        msg = (
+            "SKIP (NOT ACCEPTANCE): single-source worker name still "
+            "TBD-AT-LEASED-COMPILE; the integrator records the exact "
+            "worker identity from the leased compile (raw workers are "
+            "$w-prefixed, never guessed)"
+        )
+        print(f"[native-worker-single] {msg}", flush=True)
+        test.skipTest(msg)
+    return name
+
+
+def need_encoder_bin(test: unittest.TestCase) -> str:
+    """Worker-encoder binary path, else LOUD SKIP (not acceptance)."""
+    enc = os.environ.get(ENCODER_BIN_VAR)
+    if not enc:
+        msg = (
+            f"SKIP (NOT ACCEPTANCE): {ENCODER_BIN_VAR} unset; the leased "
+            "batch must point at the worker-encoder binary for the "
+            "--worker-lowering compile"
+        )
+        print(f"[native-worker-single] {msg}", flush=True)
+        test.skipTest(msg)
+    return enc
+
+
+def single_lowering_spec() -> str:
+    """`--worker-lowering` DOC=unit:module:name:ns for the SINGLE source."""
+    w = EXPECTED_WORKER_SINGLE
+    return f"{SINGLE_DOC}={w['unit']}:{w['module']}:{w['name']}:{w['ns']}"
 
 
 def read_entry(jar: Path) -> dict:
@@ -329,17 +420,21 @@ def _is_sha256_hex(value: object) -> bool:
     )
 
 
-def validate_lowering_receipt(jar: Path, worker_src: bytes) -> None:
+def validate_lowering_receipt(
+    jar: Path, worker_src: bytes, expected_worker: dict | None = None
+) -> None:
     """Strict native-lowering attribution for the fixture worker.
 
     Reads ``META-INF/ghcjvm/lowering-receipt.json`` from the assembled
     JAR and fully binds it. Returns None only when EVERY binding holds:
 
     * exact key set ``RECEIPT_KEYS`` with ``schema == 1``;
-    * ``worker`` equals the fixture's real qualified identity (unit
-      ``main``, module ``Worker``, name ``applySucc``, ns ``v``);
+    * ``worker`` equals the fixture's real qualified identity
+      (``expected_worker``, defaulting to the two-file ``Worker``
+      identity);
     * ``source_sha256`` equals the sha256 of the exact compiled
-      ``Worker.hs`` bytes;
+      worker-source bytes (``Worker.hs`` for the two-file lane,
+      ``Main.hs`` for the single-source lane);
     * ``jstg_sha256`` equals the sha256 of the bridge-recorded input
       JSTG doc bytes (``META-INF/ghcjvm/jstg.json`` in the same JAR);
     * ``t1`` is the exact transported IR text (non-empty string);
@@ -390,10 +485,11 @@ def validate_lowering_receipt(jar: Path, worker_src: bytes) -> None:
         raise AssertionError(
             f"REFUSED: {LOWERING_RECEIPT_PATH} schema={receipt['schema']!r} want 1"
         )
-    if receipt["worker"] != EXPECTED_WORKER:
+    want_worker = EXPECTED_WORKER if expected_worker is None else expected_worker
+    if receipt["worker"] != want_worker:
         raise AssertionError(
             f"REFUSED: {LOWERING_RECEIPT_PATH} worker={receipt['worker']!r} "
-            f"want {EXPECTED_WORKER!r}"
+            f"want {want_worker!r}"
         )
     for field in ("source_sha256", "jstg_sha256", "class_sha256"):
         if not _is_sha256_hex(receipt[field]):
@@ -413,7 +509,7 @@ def validate_lowering_receipt(jar: Path, worker_src: bytes) -> None:
     if actual_source != receipt["source_sha256"]:
         raise AssertionError(
             f"REFUSED: source_sha256 mismatch: receipt={receipt['source_sha256']} "
-            f"recomputed={actual_source} over the exact compiled Worker.hs bytes"
+            f"recomputed={actual_source} over the exact compiled worker-source bytes"
         )
     try:
         with zipfile.ZipFile(jar) as zf:
@@ -448,6 +544,150 @@ def validate_lowering_receipt(jar: Path, worker_src: bytes) -> None:
             f"REFUSED: class_sha256 mismatch: receipt={receipt['class_sha256']} "
             f"recomputed={actual_class} over {receipt['emitted_class']} bytes"
         )
+
+
+class NativeWorkerSingleStaticContract(unittest.TestCase):
+    """Single-source static legs: runnable in any lane, no toolchain execution."""
+
+    maxDiff = 4096
+
+    def test_00_single_fixture_bytes_exact(self) -> None:
+        self.assertEqual(
+            (SINGLE_FIXTURE / "Main.hs").read_text(encoding="utf-8"), SINGLE_MAIN_SRC
+        )
+        self.assertFalse(
+            (SINGLE_FIXTURE / "Worker.hs").exists(),
+            "single-source lane must stay ONE file: no Worker.hs beside Main.hs",
+        )
+        readme = (SINGLE_FIXTURE / "README.md").read_text(encoding="utf-8")
+        for marker in ("skip is not acceptance", "skip-is-not-acceptance",
+                       "UNRUN", "fresh originals",
+                       "explicitly NOT", "BLOCKED-ON-SHARED",
+                       "TBD-AT-LEASED-COMPILE"):
+            self.assertIn(marker, readme, f"README missing honesty marker: {marker}")
+
+    def test_01_single_gate_shape_markers(self) -> None:
+        self.assertIn("{-# NOINLINE applySucc #-}", SINGLE_MAIN_SRC)
+        self.assertIn("applySucc :: Int -> Int", SINGLE_MAIN_SRC)
+        self.assertIn("applySucc n = n + 1", SINGLE_MAIN_SRC)
+        self.assertIn("print (applySucc 41)", SINGLE_MAIN_SRC)
+        # NO lifted-wrapper import: the worker lives in the supplied file.
+        self.assertNotIn("import Worker", SINGLE_MAIN_SRC)
+        self.assertIn("module Main where", SINGLE_MAIN_SRC)
+        # The mutant really leaves the worker shape (wrong literal).
+        self.assertIn("applySucc n = n + 2", SINGLE_MUTATED_SRC)
+        self.assertNotIn("n + 1", SINGLE_MUTATED_SRC)
+
+    def test_02_single_worker_identity_harness_shape(self) -> None:
+        # Harness shape the integrator fills: exact key set with the
+        # fixed unit/module/ns lanes; the name stays the TBD sentinel
+        # until the leased compile records the exact worker identity.
+        # This leg passes both before AND after that recording.
+        self.assertEqual(
+            set(EXPECTED_WORKER_SINGLE), {"unit", "module", "name", "ns"}
+        )
+        self.assertEqual(EXPECTED_WORKER_SINGLE["unit"], "main")
+        self.assertEqual(EXPECTED_WORKER_SINGLE["module"], "Main")
+        self.assertEqual(EXPECTED_WORKER_SINGLE["ns"], "v")
+        name = EXPECTED_WORKER_SINGLE["name"]
+        self.assertIsInstance(name, str)
+        self.assertTrue(name, "worker name must be recorded, never empty")
+        # The lowering spec always addresses the SINGLE supplied file.
+        spec = single_lowering_spec()
+        doc, eq, ident = spec.partition("=")
+        self.assertEqual((doc, eq), (SINGLE_DOC, "="))
+        self.assertEqual(ident.split(":"), ["main", "Main", name, "v"])
+
+
+class NativeWorkerSingleLeasedBatch(unittest.TestCase):
+    """Single-source behavior legs: ONE integration leased batch only.
+
+    Same lane discipline as the two-file batch: the installed command
+    compiles the SINGLE supplied ``Main.hs`` with worker lowering for
+    ``Main``; ONLY the jar is copied elsewhere; clean-environment
+    deny-profile ``java -jar`` prints exactly ``42\\n`` with empty
+    stderr and exit 0; the jar carries the compiler-recorded entry
+    identity plus the hash-bound lowering receipt (absent receipt ->
+    explicit BLOCKED-ON-SHARED, never plain output as evidence); a
+    matching-source ``x + 2`` mutant is refused loudly with NO final
+    jar. Additionally these legs need the integrator-recorded worker
+    name (never a guess) and the encoder binary wiring, else LOUD
+    SKIP.
+    """
+
+    maxDiff = 4096
+
+    def test_20_single_jar_prints_42(self) -> None:
+        """Acceptance: worker-lowered single-source compile -> ONLY jar
+        copied -> sandboxed `java -jar` prints exactly `42\\n`, empty
+        stderr, rc 0, with entry identity and hash-bound receipt."""
+        cmd = need_leased(self)
+        need_single_worker_name(self)
+        enc = need_encoder_bin(self)
+        logdir = demo.case_log(self)
+        work = demo.fresh_work(self, "nw-single-")
+        tmp = demo.fresh_work(self, "nw-single-tmp-")
+        home = demo.fresh_work(self, "nw-single-home-")
+        demo.install_fixture(self, SINGLE_FIXTURE / "Main.hs",
+                             work / "Main.hs", SINGLE_MAIN_SRC)
+        env = demo.clean_env(tmpdir=tmp, homedir=home)
+        cpl = demo.run_child(self, logdir, "compile",
+                             [cmd, "Main.hs",
+                              "--worker-lowering", single_lowering_spec(),
+                              "--worker-encoder-bin", enc],
+                             work, demo.COMPILE_TIMEOUT, env)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"single worker compile rc={cpl.returncode}\nlog: {logdir}")
+        jar = work / "Main.jar"
+        self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
+        entry = read_entry(jar)
+        self.assertEqual(entry, EXPECTED_ENTRY, f"entry.json={entry!r}\nlog: {logdir}")
+        receipt = hashlib.sha256(jar.read_bytes()).hexdigest()
+        (logdir / "jar-receipt.txt").write_text(
+            f"sha256={receipt}\nentry={json.dumps(entry, sort_keys=True)}\n",
+            encoding="utf-8",
+        )
+        elsewhere = demo.fresh_work(self, "nw-single-run-")
+        shutil.copy(jar, elsewhere / "Main.jar")
+        run = demo.run_child(self, logdir, "run",
+                             [demo.resolve_java(), "-jar", "Main.jar"], elsewhere,
+                             demo.RUN_TIMEOUT, demo.clean_env(tmpdir=tmp, homedir=home))
+        self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
+        self.assertEqual(run.stdout, SINGLE_OUT, f"stdout={run.stdout!r}\nlog: {logdir}")
+        self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+        # Stdout 42-equality above is an independent functional check only:
+        # attribution requires the hash-bound lowering receipt bound to the
+        # exact compiled Main.hs bytes and the RECORDED worker identity.
+        main_src_bytes = (work / "Main.hs").read_bytes()
+        try:
+            validate_lowering_receipt(jar, main_src_bytes, EXPECTED_WORKER_SINGLE)
+        except LoweringReceiptMissing as exc:
+            msg = f"BLOCKED-ON-SHARED: {exc}"
+            print(f"[native-worker-single] {msg}", flush=True)
+            self.skipTest(msg)
+
+    def test_21_single_mutated_refused(self) -> None:
+        """Refusal: a non-worker-shaped single copy (literal 2) is refused
+        loudly — nonzero rc and NO final jar (never a jar printing 42)."""
+        cmd = need_leased(self)
+        need_single_worker_name(self)
+        enc = need_encoder_bin(self)
+        logdir = demo.case_log(self)
+        work = demo.fresh_work(self, "nw-single-mutant-")
+        tmp = demo.fresh_work(self, "nw-single-mutant-tmp-")
+        home = demo.fresh_work(self, "nw-single-mutant-home-")
+        (work / "Main.hs").write_text(SINGLE_MUTATED_SRC, encoding="utf-8")
+        cpl = demo.run_child(self, logdir, "compile",
+                             [cmd, "Main.hs",
+                              "--worker-lowering", single_lowering_spec(),
+                              "--worker-encoder-bin", enc],
+                             work, demo.COMPILE_TIMEOUT,
+                             demo.clean_env(tmpdir=tmp, homedir=home))
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertNotEqual(cpl.returncode, 0, "mutated single worker must be refused")
+        self.assertFalse((work / "Main.jar").exists(),
+                         f"refused build left a FINAL jar\nlog: {logdir}")
 
 
 if __name__ == "__main__":
