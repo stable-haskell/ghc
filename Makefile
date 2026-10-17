@@ -137,6 +137,9 @@ conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearr
 	# Addr has no jvm_entry yet — check-jvm refuses addr.
 	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 1
 
+testsuite-exec-check: ## Upstream GHC testsuite executable-JAR route (selected T6026/T21624/cgrun003/cgrun007; needs GHC_JVM_EXEC_NATIVE_GHC + GHC_JVM_EXEC_INSTALL_HOME, otherwise loud skips)
+	@$(PYTHON) -m unittest tests.e2e.test_ghc_testsuite_exec -v
+
 # MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
 array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)
 	@$(PYTHON) scripts/array_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",)
@@ -320,7 +323,7 @@ frontend-test: ## Frontend smoke: binary exists under BUILD_ROOT
 rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling wipe)
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts
 
-compiler-build-fast: ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
+compiler-build-fast: validator-build-fast ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
 	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
 
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
