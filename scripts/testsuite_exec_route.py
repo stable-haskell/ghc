@@ -82,6 +82,16 @@ companions, input, per-test flags or extra ways are selected. Each batch
 has its own four-case denominator; historical results on other installed
 profiles are never promoted to current-profile passes here.
 
+Sixth normal batch (PINNED but UNRUN): codeGen/should_run cgrun031 and
+cgrun032. Explicit ``GHC_JVM_EXEC_BATCH=normal6`` selects only these TWO
+cases through the same native-first source/JAR route. They exercise mixed
+boxed/Int# constructor fields and constructor-pattern functions returning
+Int#. Both use only GHC.Base and implicit Prelude; no extra package,
+companion, input or per-test flag is required. Their exact goldens are
+``b"35\\n35\\n"`` and ``b"42\\n"``. These are the next declared cases after
+cgrun028: cgrun029/030 have no declaration or source in this pinned suite.
+This batch has denominator 2, independent of every earlier profile/result.
+
 Ways: the route covers the single original ``normal`` way per leg. Native
 legs carry NO per-test/threaded/optimization flags beyond the pinned
 upstream common recipe (``--make`` mode plus the hadrian
@@ -158,7 +168,7 @@ EXEC_INSTALL_HOME_ENV = "GHC_JVM_EXEC_INSTALL_HOME"
 NATIVE_GHC_ENV = "GHC_JVM_EXEC_NATIVE_GHC"
 #: Batch selector: default run is exactly the original 4 (CASES) with
 #: unchanged active denominators; opt-in "provisional", "normal2", "normal3",
-#: "normal4" or "normal5" routes
+#: "normal4", "normal5" or "normal6" routes
 #: the SAME real run_case legs at the respective pinned batch. Any other
 #: value fails closed (never silent acceptance, never keyword screening).
 EXEC_BATCH_ENV = "GHC_JVM_EXEC_BATCH"
@@ -168,6 +178,7 @@ NORMAL2_BATCH = "normal2"
 NORMAL3_BATCH = "normal3"
 NORMAL4_BATCH = "normal4"
 NORMAL5_BATCH = "normal5"
+NORMAL6_BATCH = "normal6"
 DEMO_PROG = "jvm-unknown-java25-ghc"
 
 # Bounded execution (borrowed magnitudes from the maintained utilities).
@@ -334,6 +345,19 @@ NORMAL5_CASES: tuple[Case, ...] = (
          b"58\n"),
     Case("cgrun028", "codeGen/should_run",
          "c51aab8a6ab669f22038bf75a3897b9f6a2676cdeaad591aa11aef843d4ee571",
+         "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+         b"42\n"),
+)
+
+#: Two subsequent base-only codeGen normal declarations, selected before
+#: execution. Source/oracle bytes stay upstream; all shared pins apply.
+NORMAL6_CASES: tuple[Case, ...] = (
+    Case("cgrun031", "codeGen/should_run",
+         "8501db36070e4b51ce8df6a73319a056bc46483e30822790c49ba0697421e717",
+         "1b53793e8fa838de056369219f8a0423aa0bd8d254b93f9d5fc25d0042fd5837",
+         b"35\n35\n"),
+    Case("cgrun032", "codeGen/should_run",
+         "2d41b551423753f4b4a0a4c6a34848b4ec25fcb11719f339f8e043c48d435792",
          "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
          b"42\n"),
 )
@@ -587,6 +611,22 @@ def normal5_declarations_exact(inv: Inventory) -> None:
             raise ValueError(f"{case.name}: unexpected companion/input files: {names!r}")
 
 
+def normal6_declarations_exact(inv: Inventory) -> None:
+    """Check disjoint, unique exact normal declarations and source/golden only."""
+    previous = {c.name for c in CASES + PROVISIONAL_CASES + NORMAL2_CASES
+                + NORMAL3_CASES + NORMAL4_CASES + NORMAL5_CASES}
+    names = [c.name for c in NORMAL6_CASES]
+    if len(names) != len(set(names)):
+        raise ValueError("normal6 duplicates a selected case")
+    if previous & set(names):
+        raise ValueError("normal6 overlaps an existing batch")
+    selected_declarations_exact(inv, NORMAL6_CASES)
+    for case in NORMAL6_CASES:
+        files = {p.name for p in case_dir(case).glob(f"{case.name}*")}
+        if files != {f"{case.name}.hs", f"{case.name}.stdout"}:
+            raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
+
+
 # ------------------------------------------------ selectors (missing => SKIP)
 
 def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
@@ -619,7 +659,7 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
 
     ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
     (absent means ``original``). ``provisional``, ``normal2``, ``normal3``,
-    ``normal4`` and ``normal5`` select
+    ``normal4``, ``normal5`` and ``normal6`` select
     their respective pinned batches; anything else raises ValueError
     (fail closed). The returned batch runs through the SAME real
     :func:`run_case` legs and the SAME
@@ -639,10 +679,12 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
         return NORMAL4_CASES
     if want == NORMAL5_BATCH:
         return NORMAL5_CASES
+    if want == NORMAL6_BATCH:
+        return NORMAL6_CASES
     raise ValueError(
         f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r}, "
         f"{PROVISIONAL_BATCH!r}, {NORMAL2_BATCH!r}, {NORMAL3_BATCH!r}, "
-        f"{NORMAL4_BATCH!r} or {NORMAL5_BATCH!r}; refusing")
+        f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r} or {NORMAL6_BATCH!r}; refusing")
 
 
 # ------------------------------------------------ execution plumbing (leased)
@@ -1437,8 +1479,9 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     every declaration outside the active batch, never overlapping
     ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
     pinned opt-in cases NOT in the active batch: under the default batch
-    that is all 20 (a subset of not-run, kept inside that count); under
-    any opt-in batch it is the other 16 (the active batch is recorded
+    that is all 22 (a subset of not-run, kept inside that count); under
+    a four-case opt-in batch it is the other 18, or 20 for normal6
+    (the active batch is recorded
     under ``case-outcomes`` instead). ``unrun`` never becomes
     ``pass`` without a leased native+JAR qualification. ``execution``
     is derived from the active per-case outcomes via
@@ -1454,7 +1497,7 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     }
     unrun_outcomes = {case.name: "unrun"
                       for case in (PROVISIONAL_CASES + NORMAL2_CASES + NORMAL3_CASES
-                                   + NORMAL4_CASES + NORMAL5_CASES)
+                                   + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES)
                       if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
