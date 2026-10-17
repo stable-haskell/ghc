@@ -198,6 +198,25 @@ owns shared selector + Codegen glue; fresh native/JAR evidence
 with different edge values/overflow follows assembly. Whole
 backend NOT done.
 
+## Reserved: Int# arithmetic family (+#,-#, *#) via PlanRoute
+
+Read-only diagnosis finds straight-line closed/reentrant
+2Int#->Int# bodies with +#,-#, *# absent, while PlanModel/ladd/
+lsub/lmul are already sufficient. Retained author implements ONLY
+NEW native-hs/plan-int-arithmetic/IntArithmetic.hs,
+IntArithmeticCheck.hs, fixtures/arith/Main.hs in an isolated WT.
+Frozen seam: pure projectArithmeticPlan :: WantedWorker ->
+MethodSpec -> String -> String -> JVal -> Either String Plan with
+existing qualified selection, full operand idents, closed 2Int
+rep, source hash, canonical validation; first 3 ops only;
+rejects cases/calls/lets/captures; explicit Fiber bank preserved.
+NO PlanModel/Java/receipt/RTS/ABI changes. Parent owns PlanRoute
+(exactly one LT/Eq/Arithmetic or refuse ambiguity, no fallback)
+plus Make/acceptance wiring. First milestone: rawSub boxed
+ordinary/negative/overflow native-vs-JAR with actual capture/plan
+bindings; legacy/+1/Eq/LT regressions kept. Status SOURCE
+reservation only; no qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
