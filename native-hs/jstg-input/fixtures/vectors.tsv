@@ -1,0 +1,41 @@
+label	cap	hex	expected	codepoints
+empty-zero	0		Accept	
+empty-one	1		Accept	
+ascii-exact	3	616263	Accept	97,98,99
+ascii-overflow	2	616263	TooLarge	
+zero-overflow	0	61	TooLarge	
+astral-exact	4	f09f9880	Accept	128512
+astral-byte-bound	3	f09f9880	TooLarge	
+mixed space path	13	000a41c3a9e282acf09f98800a	Accept	0,10,65,233,8364,128512,10
+bom-preserved	4	efbbbf0a	Accept	65279,10
+crlf-preserved	4	610d0a62	Accept	97,13,10,98
+boundary-7f	1	7f	Accept	127
+boundary-80	2	c280	Accept	128
+boundary-7ff	2	dfbf	Accept	2047
+boundary-800	3	e0a080	Accept	2048
+boundary-d7ff	3	ed9fbf	Accept	55295
+boundary-e000	3	ee8080	Accept	57344
+boundary-ffff	3	efbfbf	Accept	65535
+boundary-10000	4	f0908080	Accept	65536
+boundary-10ffff	4	f48fbfbf	Accept	1114111
+lone-continuation-80	1	80	BadUtf8	
+lone-continuation-bf	1	bf	BadUtf8	
+overlong-nul	2	c080	BadUtf8	
+overlong-c1	2	c1bf	BadUtf8	
+overlong-three	3	e08080	BadUtf8	
+overlong-four	4	f0808080	BadUtf8	
+surrogate-first	3	eda080	BadUtf8	
+surrogate-last	3	edbfbf	BadUtf8	
+above-unicode	4	f4908080	BadUtf8	
+leading-f5	4	f5808080	BadUtf8	
+leading-fe	1	fe	BadUtf8	
+leading-ff	1	ff	BadUtf8	
+bad-continuation-two	2	c241	BadUtf8	
+bad-continuation-three	3	e228a1	BadUtf8	
+bad-continuation-four	4	f0288cbc	BadUtf8	
+truncated-two	1	c2	BadUtf8	
+truncated-three	2	e282	BadUtf8	
+truncated-four	3	f09f98	BadUtf8	
+invalid-after-nul	2	00ff	BadUtf8	
+truncated-after-ascii	2	41c3	BadUtf8	
+overflow-before-utf8	0	ff	TooLarge	

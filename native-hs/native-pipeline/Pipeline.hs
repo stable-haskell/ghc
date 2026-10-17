@@ -35,14 +35,17 @@
 --    non-'ProcOk' outcome refuses with the captured outcome as
 --    evidence -- the pipeline never validates output of a tool
 --    run it did not observe succeeding.
--- 7. Strict binary bounded read of the fresh output: symlink-safe
---    open ('O_NOFOLLOW'), regular-file kind check, size bound
---    enforced BEFORE reading, fully-forced strict-UTF-8 decode
---    (same discipline as the encoder's reader: undecodable bytes
---    refuse loudly, never mojibake). Byte length is exact UTF-8
---    bytes (not 'length' chars) and the same validated text is
---    what gets published (UTF-8 decode-then-encode is
---    byte-identical on well-formed input).
+-- 7. Bounded binary read of the fresh output through the frozen
+--    'BoundedInput' helper: at most cap+1 bytes read, strict
+--    UTF-8 decode via established boot libs (undecodable bytes
+--    refuse loudly, never mojibake). Symlink/ownership policy is
+--    the CALLER's (freshness above plus single-driver owned
+--    producer path) -- the helper makes no TOCTOU promise and
+--    neither does this module. Publication writes the EXACT
+--    observed bytes ('rawBytes'), never a re-encoded String, so
+--    the published artifact is byte-identical to what the
+--    validation stages admitted; the byte count is exact UTF-8
+--    bytes (not 'length' chars).
 -- 8. 'FullValidation.validatePipeline' over the produced bytes
 --    (canonical\/schema\/header\/all slices\/composed barriers).
 --    Anything but 'Pass' refuses with the refusing stage.
@@ -73,7 +76,8 @@ module Pipeline
   ) where
 
 import qualified AtomicOutput
-import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import qualified Data.ByteString as BS
 import Control.Exception
   ( AsyncException
   , IOException
@@ -192,12 +196,11 @@ runStages req = do
                   case coProc captured of
                     ProcOk -> do
                       -- Migration-blocking read transport: the frozen
-                      -- 'BoundedInput' helper owns symlink-safe open,
-                      -- regular-file kind, cap+1 bounded read, and
-                      -- strict UTF-8 via established boot libs. The
-                      -- owned-producer-regular-file precondition is
-                      -- the caller's (freshness above + single
-                      -- driver); no false TOCTOU claim here.
+                      -- 'BoundedInput' helper owns the cap+1 bounded
+                      -- binary read and strict UTF-8 via established
+                      -- boot libs. The owned-producer-file
+                      -- precondition is the caller's (freshness above
+                      -- + single driver); no false TOCTOU claim here.
                       input <- readBoundedInput (plMaxJstgBytes req) (plJstgOut req)
                       case input of
                         Left failure ->
@@ -205,6 +208,7 @@ runStages req = do
                         Right bounded ->
                           let content = decodedText bounded
                               nBytes = byteCount bounded
+                              bytes = rawBytes bounded
                            in case FullValidation.validatePipeline (plSchema req) content of
                                 Pass -> case buildSupervisorArgv (plFrontend req) of
                                   -- Unreachable in practice: the same
@@ -214,7 +218,7 @@ runStages req = do
                                   -- outcome stands, receipt or not.
                                   Left _ -> return (Left (FrontendFailed captured))
                                   Right argv -> do
-                                    published <- tryPublish (plPublish req) content
+                                    published <- tryPublish (plPublish req) bytes
                                     case published of
                                       Left why -> return (Left (PublishFailed (plPublish req) why))
                                       Right () ->
@@ -268,8 +272,30 @@ checkAbsent path = do
     handleIO :: IOException -> IO Bool
     handleIO _ = return True
 
+-- | First refusing stage name for diagnostics, from the same
+-- barrier order 'FullValidation' enforces. Falls back to
+-- @"pipeline" when every stage passes (unreachable on a refusal
+-- path, kept total).
+refusingStage :: JVal -> String -> String
+refusingStage schema raw =
+  case [name | (name, verdict) <- FullValidation.validatePipelineStages schema raw, verdict /= Pass] of
+    (name : _) -> name
+    [] -> "pipeline"
+
+-- | Publish the EXACT observed bytes atomically: observers see the
+-- old output or the complete new bytes, never partial; a failure
+-- leaves any previous output intact. Synchronous IO trouble
+-- becomes a refusal string; genuine async propagates after the
+-- atomic helper's owned cleanup.
+tryPublish :: FilePath -> BS.ByteString -> IO (Either String ())
+tryPublish final bytes = do
+  result <- try (AtomicOutput.withAtomicOutput final (`BS.writeFile` bytes)) :: IO (Either IOException ())
+  case result of
+    Left err -> return (Left ("atomic publish failed: " ++ show err))
+    Right () -> return (Right ())
+
 -- Produced-output reading is delegated ENTIRELY to the frozen
--- 'BoundedInput' helper ('readBoundedInput' owns symlink-safe
--- open, regular-file kind, cap+1 bounded read, and strict UTF-8
--- via established boot libs). No local read reimplementation
--- exists in this module by design.
+-- 'BoundedInput' helper ('readBoundedInput' owns the cap+1
+-- bounded binary read and strict UTF-8 via established boot
+-- libs). No local read reimplementation exists in this module
+-- by design.
