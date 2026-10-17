@@ -21,6 +21,7 @@ module PlanLower
   , MvpSpec (..)
   , Resolved (..)
   , lowerMvpWorker
+  , lowerEqualWorker
   , emitAdmission
   , resolveOperand
   ) where
@@ -185,8 +186,24 @@ checkBank ctx idx =
 -- malformed specs (bad hashes, bank indices, literals, empty
 -- worker strings) with no emission, and re-validates the built
 -- plan before returning it.
+-- | The signed-@<@ lane: @specCond@ lowered to @lcmp@ + @iflt@.
+-- Output is byte-identical to the pre-sibling implementation;
+-- the pinned structure/golden checks guard it.
 lowerMvpWorker :: MvpSpec -> Either String Plan
-lowerMvpWorker spec = do
+lowerMvpWorker = lowerCond OIflt
+
+-- | The @==#@ sibling: identical admission, slot, bank, and tail
+-- discipline, but the surviving condition lowers to @lcmp@ +
+-- @ifeq@. 'MvpSpec' carries no operator tag, so nothing here
+-- rewrites one condition into the other: an 'MvpSpec' reaching
+-- this function must come from a projector that admitted an
+-- actual @==#@ JSTG document (doc/source hashes bind it, and the
+-- equality projector refuses non-@==#@ shapes loudly).
+lowerEqualWorker :: MvpSpec -> Either String Plan
+lowerEqualWorker = lowerCond OIfeq
+
+lowerCond :: (String -> Op) -> MvpSpec -> Either String Plan
+lowerCond branch spec = do
   let w = specWorker spec
   if all (not . null) [wUnit w, wModule w, wName w, wNs w]
     then Right ()
@@ -212,7 +229,7 @@ lowerMvpWorker spec = do
         ++ bankRead (specBankY spec) slotY
         ++ leafOf condL
         ++ leafOf condR
-        ++ [OLCmp, OIflt thenLabel]
+        ++ [OLCmp, branch thenLabel]
         ++ elseOps
         ++ [OGoto joinLabel]
         ++ [OLabel thenLabel [0, 1, slotX, slotY]]
