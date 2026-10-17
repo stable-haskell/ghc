@@ -266,6 +266,25 @@ change, NO widening of any admitted family. Parent owns routing
 plus Make/acceptance. Status PROPOSED ready lane, not dispatched;
 no qualification claim.
 
+## Reserved: local-module dependency driver acceptance (criterion 8)
+
+The c79682eb outcome harness (echo/uncaught/exit7, single-module)
+stays with its accept-branch author for intake; this slice adds
+only the missing local-module leg. Retained lowering author owns
+ONLY NEW tests/e2e/fixtures/source-to-jar-demo/local-modules/
+(Main.hs plus one Helper module, ASCII-only) and NEW outcome legs
+through the PUBLIC installed entry (fresh compile, exact stdout,
+exit code, golden, copied-JAR independence). No driver, producer,
+routing, or harness edits; no new framework. The leg consumes the
+c796 cases schema once that harness is intaken, standalone
+exact-output legs until then. Native-first: pinned native oracle
+runs the same two modules first, installed JAR must match byte for
+byte. If the driver cannot resolve the helper module, the leg
+records the refusal loudly (failing-first finding, no driver
+repair in this slice). No overlap with shared PlanRoute or the
+static8 RTS qualification. Status PROPOSED, not dispatched; no
+qualification claim.
+
 ## Adopted: HASKELL-PRODUCED TYPED WHOLE-METHOD PLAN (ADR 0026)
 
 Review findings (pinned sources, no edits): Java still chooses
