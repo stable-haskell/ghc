@@ -1,5 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | CLI: @worker-encode DOC BINDING@.
+-- | CLI: @worker-encode DOC BINDING@. TEST-ONLY harness: the short-name
+-- lookup below is NOT a production selection rule. Production
+-- integration must select by exact qualified identity with
+-- ambiguous/missing refusal; this CLI refuses on ambiguous short
+-- names instead of guessing.
 --
 -- Finds the binding named BINDING in the JSTG document DOC, runs the
 -- committed gate-first lowerer ('Lowerer.lowerPlusOneWorker') on that
@@ -8,9 +12,10 @@
 -- 'putStr', never 'putStrLn'). All diagnostics, refusals and usage go
 -- to stderr.
 --
--- Exit codes: 0 lowered; 1 gate/refusal (emits nothing on stdout);
--- 2 usage/parse errors. The binding name is only a lookup key and a
--- transport label: only a gate pass authorizes rendering.
+-- Exit codes: 0 lowered; 1 gate/refusal (emits nothing on stdout),
+-- including missing or AMBIGUOUS binding names; 2 usage/parse errors.
+-- The binding name is only a lookup key and a transport label: only
+-- a gate pass authorizes rendering.
 module Main where
 
 import Jstg.Json (JVal (..), parseJson)
@@ -49,10 +54,13 @@ run docPath binding = do
       Right val -> return val
   entry <-
     case findBinding docVal binding of
-      Nothing -> do
+      [] -> do
         hPutStrLn stderr (prog ++ ": refused: no binding named " ++ binding)
         exitWith (ExitFailure 1)
-      Just found -> return found
+      [found] -> return found
+      _ -> do
+        hPutStrLn stderr (prog ++ ": refused: ambiguous binding name " ++ binding)
+        exitWith (ExitFailure 1)
   nodes <-
     case lowerPlusOneWorker entry of
       Left why -> do
@@ -67,27 +75,23 @@ run docPath binding = do
       putStr line
       exitSuccess
 
--- | Find the binding entry whose @binder.id.name@ equals the wanted
--- name (mirrors @GateCheck.findWorker@, but matches by name). The
--- returned value is the whole binding entry (@{binder, rhs, ...}@),
+-- | Collect EVERY binding entry whose @binder.id.name@ equals the
+-- wanted name. The caller refuses on zero (missing) or more than one
+-- (ambiguous) match: a short name never silently selects. The
+-- returned values are whole binding entries (@{binder, rhs, ...}@),
 -- which is what the gate consumes.
-findBinding :: JVal -> String -> Maybe JVal
+findBinding :: JVal -> String -> [JVal]
 findBinding (JObj kvs) want =
   case (lookup "binder" kvs, lookup "rhs" kvs) of
     (Just (JObj bkvs), Just _) ->
       case lookup "id" bkvs of
         Just (JObj ikvs) ->
           case lookup "name" ikvs of
-            Just (JStr got) | got == want -> Just (JObj kvs)
+            Just (JStr got) | got == want -> JObj kvs : descend
             _ -> descend
         _ -> descend
     _ -> descend
   where
-    descend = firstJust (map (\(_, v) -> findBinding v want) kvs)
-findBinding (JArr vs) want = firstJust (map (`findBinding` want) vs)
-findBinding _ _ = Nothing
-
-firstJust :: [Maybe JVal] -> Maybe JVal
-firstJust [] = Nothing
-firstJust (Just v : _) = Just v
-firstJust (Nothing : rest) = firstJust rest
+    descend = concatMap (\(_, v) -> findBinding v want) kvs
+findBinding (JArr vs) want = concatMap (`findBinding` want) vs
+findBinding _ _ = []
