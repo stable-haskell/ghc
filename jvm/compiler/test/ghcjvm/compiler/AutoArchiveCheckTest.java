@@ -342,26 +342,59 @@ public final class AutoArchiveCheckTest {
     Map<String, Object> fieldWorker = new LinkedHashMap<>(worker);
     fieldWorker.put("ns", "f");
     fieldWorker.put("parent", "test-only-field-parent");
-    // Schema 2 keeps the parentRule: a parent on a value worker refuses
-    // even when the link side would match exactly — exact map equality
-    // cannot make an invalid identity valid.
-    Map<String, Object> v2valueParent = mutateRow(originalRecord, r -> r.put("worker", parented));
+    // Matched link mutants below: record AND link identities agree, so
+    // each refusal below must come from the rule itself — the previous
+    // buggy checker accepts the matched value-parent pair and the
+    // matched v1 pairs, which the fixed checker refuses.
+    Map<String, Object> parentLink = parse(json(link.value()));
+    int parentedMatching = 0;
+    for (Object item : array(parentLink.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
+        id.put("parent", "test-only-archive-parent");
+        binding.put("id", id);
+        parentedMatching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", parentedMatching == 1);
+    Path parentJar = jar(owned, "parent-link", baseJar,
+        Map.of(link.entry(), json(parentLink)), Set.of());
+    Map<String, Object> parentedWorker = new LinkedHashMap<>(worker);
+    parentedWorker.put("parent", "test-only-archive-parent");
+    // Schema 2 keeps the parentRule: ns=v+parent on both sides refuses —
+    // exact map equality cannot make an invalid identity valid.
+    Map<String, Object> v2valueParent = mutateRow(originalRecord, r -> r.put("worker", parentedWorker));
     v2valueParent.put("plan_targets_v", 2);
-    recordCase(owned, "value-parent-refuses", baseJar, v2valueParent);
-    // A field namespace without its required parent refuses.
+    Path valueParentRecord = record(owned, "value-parent-row", v2valueParent);
+    run(owned, "value-parent-refuses", 3, valueParentRecord.toString(), parentJar.toString());
+    // A field namespace without its required parent refuses on both sides.
+    Map<String, Object> noParentLink = parse(json(link.value()));
+    int noParentMatching = 0;
+    for (Object item : array(noParentLink.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
+        id.put("ns", "f");
+        binding.put("id", id);
+        noParentMatching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", noParentMatching == 1);
+    Path noParentJar = jar(owned, "no-parent-link", baseJar,
+        Map.of(link.entry(), json(noParentLink)), Set.of());
     Map<String, Object> noParent = new LinkedHashMap<>(worker);
     noParent.put("ns", "f");
     Map<String, Object> missingFieldParent = mutateRow(originalRecord, r -> r.put("worker", noParent));
     missingFieldParent.put("plan_targets_v", 2);
-    recordCase(owned, "field-missing-parent", baseJar, missingFieldParent);
-    // Schema 1 stays value-only: fields and parents refuse there even
-    // though schema 2 admits the field shape.
-    Map<String, Object> v1field = mutateRow(originalRecord, r -> r.put("worker", fieldWorker));
-    v1field.put("plan_targets_v", 1);
-    recordCase(owned, "v1-field", baseJar, v1field);
-    Map<String, Object> v1parent = mutateRow(originalRecord, r -> r.put("worker", parented));
+    Path missingFieldRecord = record(owned, "field-missing-parent-row", missingFieldParent);
+    run(owned, "field-missing-parent", 3, missingFieldRecord.toString(), noParentJar.toString());
+    // Schema 1 stays value-only: the valid matched v2 field pair refuses
+    // with ONLY the version flipped to 1.
+    Map<String, Object> v1parent = mutateRow(originalRecord, r -> r.put("worker", parentedWorker));
     v1parent.put("plan_targets_v", 1);
-    recordCase(owned, "v1-parent", baseJar, v1parent);
+    Path v1parentRecord = record(owned, "v1-parent-row", v1parent);
+    run(owned, "v1-parent", 3, v1parentRecord.toString(), parentJar.toString());
     // A field-selector row (non-v namespace with parent) that matches its
     // link binding exactly validates: general raw identity admits any
     // stable ns form, and selected-worker admission stays plan-gated.
@@ -385,6 +418,35 @@ public final class AutoArchiveCheckTest {
     fieldMutant.put("plan_targets_v", 2);
     Path fieldRecord = record(owned, "field-row", fieldMutant);
     run(owned, "field-row-success", 0, fieldRecord.toString(), fieldJar.toString());
+    // The same valid matched pair refuses with ONLY the version flipped
+    // to 1: schema 1 stays value-only even for the field shape.
+    Map<String, Object> v1fieldOnly = parse(json(Files.readString(fieldRecord)));
+    v1fieldOnly.put("plan_targets_v", 1);
+    Path v1fieldRecord = record(owned, "v1-field-row", v1fieldOnly);
+    run(owned, "v1-field", 3, v1fieldRecord.toString(), fieldJar.toString());
+    // A negative ordinal refuses even with exact link equality on both
+    // sides: ordinals are nat0..2147483647, and the previous checker
+    // accepted any Integer.
+    Map<String, Object> negLink = parse(json(link.value()));
+    int negMatching = 0;
+    for (Object item : array(negLink.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
+        id.put("ord", -1);
+        binding.put("id", id);
+        negMatching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", negMatching == 1);
+    Path negJar = jar(owned, "neg-ord-link", baseJar,
+        Map.of(link.entry(), json(negLink)), Set.of());
+    Map<String, Object> negWorker = new LinkedHashMap<>(worker);
+    negWorker.put("ord", -1);
+    Map<String, Object> negMutant = mutateRow(originalRecord, r -> r.put("worker", negWorker));
+    negMutant.put("plan_targets_v", 2);
+    Path negRecord = record(owned, "neg-ord-row", negMutant);
+    run(owned, "negative-ord", 3, negRecord.toString(), negJar.toString());
     // A field with the valid empty parent string validates the same way.
     Map<String, Object> emptyLink = parse(json(link.value()));
     int emptyMatching = 0;
