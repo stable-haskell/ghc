@@ -436,46 +436,27 @@ public final class Main {
   /** Reject a record destination aliasing the JAR output or any input
    * document BEFORE any mutation: without this the record write would
    * overwrite the just-written JAR (or an input) with JSON and still
-   * report success. Compares absolute normalized paths; the native
-   * consumer always passes distinct owned paths regardless. */
+   * report success. One namespace seam covers every spelling: each
+   * path resolves to the real path of its nearest existing ancestor
+   * plus the remaining leaf names, so an absent leaf under a symlinked
+   * parent compares equal to the spelled-through path, and a dangling
+   * link refuses via the resulting I/O error. Surviving hardlink
+   * aliases (no shared spelling) are caught by file identity.
+   * Lookup only; nothing is created, followed for writing, or removed.
+   * Concurrently moving parents are out of scope: callers own a static
+   * tree for the run. The native consumer always passes distinct owned
+   * paths regardless. */
   private static String findRecordCollision(Path jar, List<Path> docs, Path record) {
-    Path owned = record.toAbsolutePath().normalize();
-    if (owned.equals(jar.toAbsolutePath().normalize())) {
-      return "--record-targets aliases --jar; refusing before mutation";
-    }
-    for (Path doc : docs) {
-      if (owned.equals(doc.toAbsolutePath().normalize())) {
-        return "--record-targets aliases an input document; refusing before mutation";
-      }
-    }
-    // A record symlink whose target does not exist yet (e.g. pointing at
-    // the fresh JAR location) escapes identity comparison: resolve the
-    // link target against the record's parent and compare lexically.
-    // Lookup only; nothing is created, followed for writing, or removed.
     try {
-      if (Files.isSymbolicLink(record)) {
-        Path parent = record.toAbsolutePath().getParent();
-        Path target = parent == null
-            ? Path.of(Files.readSymbolicLink(record).toString())
-            : parent.resolve(Files.readSymbolicLink(record)).normalize();
-        if (target.equals(jar.toAbsolutePath().normalize())) {
-          return "--record-targets aliases --jar; refusing before mutation";
-        }
-        for (Path doc : docs) {
-          if (target.equals(doc.toAbsolutePath().normalize())) {
-            return "--record-targets aliases an input document; refusing before mutation";
-          }
+      Path owned = canonicalNamespace(record);
+      if (owned.equals(canonicalNamespace(jar))) {
+        return "--record-targets aliases --jar; refusing before mutation";
+      }
+      for (Path doc : docs) {
+        if (owned.equals(canonicalNamespace(doc))) {
+          return "--record-targets aliases an input document; refusing before mutation";
         }
       }
-    } catch (IOException e) {
-      return "--record-targets preflight unreadable (" + e.getMessage() + "); refusing before mutation";
-    }
-    // A preexisting record path can alias through a symlink or hard link
-    // while spelling a different path: compare file identity before any
-    // mutation so a record symlink into the JAR or any input refuses the
-    // same way. Lookup only; nothing is created, followed for writing,
-    // or removed here.
-    try {
       if (Files.exists(record, LinkOption.NOFOLLOW_LINKS)) {
         if (Files.exists(jar) && Files.isSameFile(record, jar)) {
           return "--record-targets aliases --jar; refusing before mutation";
@@ -490,6 +471,30 @@ public final class Main {
       return "--record-targets preflight unreadable (" + e.getMessage() + "); refusing before mutation";
     }
     return null;
+  }
+
+  /** Namespace form of a path: the real path of its nearest existing
+   * ancestor plus the remaining leaf names. Every level is probed
+   * without following its final link, so the stopping ancestor's own
+   * symlinks resolve through {@code toRealPath} while absent leaves
+   * (which cannot hide symlinks) stay lexical. A missing ancestor
+   * chain refuses instead of degrading to a spelling comparison. */
+  private static Path canonicalNamespace(Path path) throws IOException {
+    Path absolute = path.toAbsolutePath().normalize();
+    List<String> rest = new ArrayList<>();
+    Path existing = absolute;
+    while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+      rest.add(0, existing.getFileName().toString());
+      existing = existing.getParent();
+    }
+    if (existing == null) {
+      throw new IOException("record preflight found no existing ancestor for " + path);
+    }
+    Path base = existing.toRealPath();
+    for (String leaf : rest) {
+      base = base.resolve(leaf);
+    }
+    return base;
   }
 
   private static String sha256Hex(byte[] input) throws IOException {
