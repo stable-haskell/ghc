@@ -137,6 +137,25 @@ countBranch :: Counters -> Counters
 countBranch Quiet = Quiet
 countBranch (Count stats) = Count (stats { ssTasksScheduled = ssTasksScheduled stats + 1 })
 
+-- A reference-only schema contributes no boolean constraint of its own.
+-- Dispatch its target directly instead of wrapping it in True && target.
+-- The target remains an ordinary Eval: depth checks, reachable cycles and
+-- refusals retain their order. Preparation still checks every unused schema.
+-- Only the removed Push/Collect tasks cease consuming fuel; every remaining
+-- task retains its unit cost and the two-million-task cap is unchanged.
+tailReference :: [(String, JVal)] -> [(String, JVal)] -> Maybe JVal
+tailReference defs fields
+  | all ((`elem` ["$ref", "$defs", "$schema", "$id", "title", "description"]) . fst) fields
+  , Just (JStr name) <- lookup "$ref" fields = lookup (drop 8 name) defs
+  | otherwise = Nothing
+
+countTailReference :: Counters -> Counters
+countTailReference Quiet = Quiet
+countTailReference (Count stats) = Count (stats
+  { ssTasksScheduled = ssTasksScheduled stats + 1
+  , ssRefEvalsScheduled = ssRefEvalsScheduled stats + 1
+  })
+
 finish :: Int -> Either String Bool -> Counters -> (Either String Bool, Counters)
 finish _ result Quiet = (result, Quiet)
 finish fuel result (Count stats) = (result, Count (stats
@@ -248,15 +267,18 @@ run defs fuel (task : rest) results counters
           | depth > 8192 -> finish fuel (Left "schema evaluation depth bound exceeded") observed
           | otherwise -> case assertions fields doc of
               Left reason -> finish fuel (Left reason) observed
-              Right basic ->
-                let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
-                    ref = case lookup "$ref" fields of
-                      Just (JStr name) -> maybe [] (\s -> [[Eval (depth + 1) s doc]]) (lookup (drop 8 name) defs)
-                      _ -> []
-                    groups = ref ++ children ++ applicators depth fields doc
-                    tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
-                    expanded = countExpansion basic fields ref groups observed
-                in next (tasks ++ rest) results expanded
+              Right basic
+                | basic, Just target <- tailReference defs fields ->
+                    next (Eval (depth + 1) target doc : rest) results (countTailReference observed)
+                | otherwise ->
+                    let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
+                        ref = case lookup "$ref" fields of
+                          Just (JStr name) -> maybe [] (\s -> [[Eval (depth + 1) s doc]]) (lookup (drop 8 name) defs)
+                          _ -> []
+                        groups = ref ++ children ++ applicators depth fields doc
+                        tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
+                        expanded = countExpansion basic fields ref groups observed
+                    in next (tasks ++ rest) results expanded
         Eval _ _ _ -> finish fuel (Left "unsupported non-object schema") observed
   where
     next tasks values observed = observed `seq` run defs (fuel - 1) tasks values observed
