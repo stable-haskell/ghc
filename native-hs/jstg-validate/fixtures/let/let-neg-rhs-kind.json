@@ -1,0 +1,1 @@
+{"binds":[{"binder":{"id":{"entity":"binding","name":"y","ns":"v","ord":1},"reps":["lifted"]},"rhs":{"kind":"thunk"}}],"body":{"e":"lit"},"e":"let","rec":false}

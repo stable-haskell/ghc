@@ -1,0 +1,1 @@
+{"binds":[{"binder":{"id":{"entity":"binding","module":"M","name":"x","ns":"v","unit":"main"},"reps":["lifted"]},"rhs":{"args":[],"body":{"e":"lit"},"ccs":"dont-care","free":[],"kind":"closure","update":"reentrant"}}],"body":{"e":"lit"},"e":"let","rec":false}

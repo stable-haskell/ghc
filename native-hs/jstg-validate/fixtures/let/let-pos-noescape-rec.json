@@ -1,0 +1,1 @@
+{"binds":[{"binder":{"id":{"entity":"binding","name":"odd","ns":"v","ord":0},"reps":["lifted"]},"rhs":{"args":[],"body":{"e":"lit"},"ccs":"dont-care","free":[],"kind":"closure","update":"reentrant"}}],"body":{"e":"lit"},"e":"let-no-escape","rec":true}
