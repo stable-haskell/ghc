@@ -34,7 +34,13 @@
 module Main where
 
 import Capture (DrainOutcome (..))
-import Control.Exception (bracket)
+import Control.Exception
+  ( AsyncException (ThreadKilled)
+  , Exception
+  , asyncExceptionToException
+  , bracket
+  , toException
+  )
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
@@ -43,7 +49,7 @@ import InstalledResources (InstalledLayout (..), schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
-import PruneStage (PruneTools (..))
+import PruneStage (PruneFailure (..), PruneTools (..))
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
@@ -53,7 +59,9 @@ import SourceToJar
   , checkUsage
   , compileCommand
   , freshStageDir
+  , isAsync
   , renderFailure
+  , renderPrune
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
@@ -69,7 +77,7 @@ import System.Directory
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStrLn, stderr, userError)
 
 -- | Fixed test schema document (usage legs never parse it).
 testSchema :: JVal
@@ -356,6 +364,65 @@ pruneLegs = do
     isPruneRefusal (Left (JarUsage why)) = "prune not yet migrated" `isInfixOf` why
     isPruneRefusal _ = False
 
+-- | Async-classification legs (pure, no tools): RTS async and custom
+-- 'SomeAsyncException' values (e.g. a provider's
+-- 'asyncExceptionToException') classify async and rethrow after
+-- cleanup; sync failures stay refusal values. ThreadKilled keeps its
+-- existing async behavior.
+asyncLegs :: IO Int
+asyncLegs = do
+  first <-
+    check
+      "custom SomeAsyncException classifies async"
+      (isAsync (asyncExceptionToException CheckAsync))
+  second <-
+    check
+      "ThreadKilled still classifies async"
+      (isAsync (toException ThreadKilled))
+  third <-
+    check
+      "sync IOException stays a refusal value"
+      (not (isAsync (toException (userError "sync"))))
+  return (first + second + third)
+
+-- | Marker async exception for the classifier leg: only the
+-- 'SomeAsyncException' wrapper makes it async; the bare value would
+-- (correctly) stay sync.
+data CheckAsync = CheckAsync deriving (Show)
+
+instance Exception CheckAsync
+
+-- | Prune-rendering legs (pure, no tools): a prune refusal renders
+-- decoded bounded text plus reason/argv, never raw @[Word8]@ numeric
+-- lists; usage reasons pass through verbatim.
+pruneRenderLegs :: IO Int
+pruneRenderLegs = do
+  let bytes s = map (fromIntegral . fromEnum) s
+      drain s =
+        let kept = bytes s
+         in DrainOutcome kept (length kept) False 0 True False
+      outcome =
+        CapturedOutcome
+          (ProcExit 1)
+          (Right (drain ""))
+          (Right (drain "pruner: bad input\n"))
+      rendered =
+        renderPrune
+          (PruneFilter ["java", "Pruner"] outcome ["java", "Validate"] Nothing "filter failed")
+  first <-
+    check
+      "prune refusal renders decoded text, not byte lists"
+      ( "pruner: bad input\n" `isInfixOf` rendered
+          && "filter failed" `isInfixOf` rendered
+          && "java Pruner" `isInfixOf` rendered
+          && not ("[112,114" `isInfixOf` rendered)
+      )
+  second <-
+    check
+      "prune usage reason passes through"
+      (renderPrune (PruneUsage "cap refused") == "prune usage: cap refused")
+  return (first + second)
+
 -- | Announcer legs (no tools): a preflight refusal returns the same
 -- 'JarUsage' through the announced entry and never fires the
 -- announcer; success-path announcements are owed to a real run.
@@ -383,7 +450,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs])
         return (sum own))
   if fails /= 0
     then do

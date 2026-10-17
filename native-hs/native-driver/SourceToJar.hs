@@ -95,6 +95,8 @@ module SourceToJar
   , runSourceToJarPruned
   , Announcer
   , renderFailure
+  , renderPrune
+  , isAsync
   ) where
 
 import qualified AtomicOutput
@@ -106,6 +108,7 @@ import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception
   ( AsyncException
   , IOException
+  , SomeAsyncException
   , SomeException
   , catch
   , finally
@@ -136,7 +139,8 @@ import Pipeline
   )
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage
-  ( PruneRequest (..)
+  ( PruneFailure (..)
+  , PruneRequest (..)
   , PruneTools (..)
   , PrunedStage (..)
   , runPruneStage
@@ -256,9 +260,20 @@ assembleCommand java layout programJar out =
         "--out", out])
 
 -- | Async cancels propagate so a killed caller stays killed;
--- everything else becomes a refusal value.
-fromAsync :: SomeException -> Maybe AsyncException
-fromAsync = fromException
+-- everything else becomes a refusal value. Both RTS async
+-- ('AsyncException', including 'ThreadKilled') and custom async
+-- ('SomeAsyncException', e.g. a trusted provider's
+-- 'asyncExceptionToException' value) classify async and rethrow the
+-- ORIGINAL exception after cleanup; only sync failures become
+-- 'JarPublish'.
+isAsync :: SomeException -> Bool
+isAsync err =
+  case fromException err :: Maybe SomeAsyncException of
+    Just _ -> True
+    Nothing ->
+      case fromException err :: Maybe AsyncException of
+        Just _ -> True
+        Nothing -> False
 
 -- | Raw bytes decoded one-to-one (tool output is ASCII; non-ASCII
 -- bytes never satisfy the predicates below, so they refuse rather
@@ -334,10 +349,10 @@ entryWith spec ann req = do
       Right () -> maskedRun spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
   case result of
     Right outcome -> return outcome
-    Left err -> case fromAsync err of
-      Just async -> throwIO async
-      Nothing ->
-        return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+    Left err
+      | isAsync err -> throwIO err
+      | otherwise ->
+          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
 
 -- | Staged run with no async leak: root allocation, subdirectory
 -- setup, and the stages all sit under one mask, with the stages
@@ -501,7 +516,7 @@ finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup t
             , prDigest = digest
             })
       case pruned of
-        Left failure -> return (Left (JarPrune (show failure)))
+        Left failure -> return (Left (JarPrune (renderPrune failure)))
         Right ps -> do
           staged <- tryFileSize (psStagedJar ps)
           case staged of
@@ -771,6 +786,31 @@ renderFailure failure = tailCap 8192 (go failure)
     go (JarPublish why) = why
     go (JarStage why) = why
     go (JarPrune why) = why
+
+-- | Render a prune-stage refusal for the 'JarPrune' carrier: reason and
+-- argv evidence plus decoded bounded stream tails, never raw @[Word8]@
+-- numeric lists. Cap-refusal and stream-loss reasons are preserved
+-- verbatim; this is display only, typed receipts unchanged.
+renderPrune :: PruneFailure -> String
+renderPrune failure = tailCap 8192 (go failure)
+  where
+    go (PruneUsage why) = "prune usage: " ++ why
+    go (PruneAttestation argv captured why) =
+      "prune attestation refused: " ++ why
+        ++ "\n--- argv ---\n" ++ unwords argv
+        ++ maybe "" (("\n" ++) . renderOutcome "attestation") captured
+    go (PruneFilter validateArgv validated argv captured why) =
+      "prune filter refused: " ++ why
+        ++ "\n--- validate argv ---\n" ++ unwords validateArgv
+        ++ "\n" ++ renderOutcome "attestation" validated
+        ++ "\n--- filter argv ---\n" ++ unwords argv
+        ++ maybe "" (("\n" ++) . renderOutcome "filter") captured
+    go (PruneStagedDigest validateArgv validated argv captured why) =
+      "prune staged digest refused: " ++ why
+        ++ "\n--- validate argv ---\n" ++ unwords validateArgv
+        ++ "\n" ++ renderOutcome "attestation" validated
+        ++ "\n--- filter argv ---\n" ++ unwords argv
+        ++ "\n" ++ renderOutcome "filter" captured
 
 -- | Render one pipeline refusal with the same decoded-tail shape as
 -- 'runStage' diagnostics.
