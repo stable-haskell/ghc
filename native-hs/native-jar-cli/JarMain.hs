@@ -109,8 +109,10 @@ jarCaps =
 
 -- | Usage text: exact setup, command, defaults, and unverified
 -- limits. Setup is the install target's PREFIX layout (@make
--- install-demo-native PREFIX=...@ writes the tool records this CLI
--- reads); the command needs only a source file once installed.
+-- install-demo-native PREFIX=...@ builds this CLI with the pinned
+-- GHC and writes the tool records it reads; @NATIVE_JAR_BIN=<abs>@
+-- overrides the built binary for development); the command needs
+-- only a source file once installed.
 usage :: String -> String
 usage prog =
   "usage: "

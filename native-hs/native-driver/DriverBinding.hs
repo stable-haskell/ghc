@@ -148,9 +148,11 @@ bindSchemaFile maxBytes schemaPath provider installedSchema = do
               ("schema text refused by canonical size/depth preflight: " ++ show other))
 
 -- | Read an installed tool record (@<home>\/libexec\/ghc-jvm\/<name>@,
--- written by the native install target): first non-blank line, which
--- must be absolute. Missing, unreadable, blank, or relative refuses
--- loudly -- no PATH search, no guessing, no silent fallback.
+-- written by the native install target): exactly one absolute path
+-- line (interior spaces preserved, one trailing newline stripped).
+-- Missing, unreadable, oversized, non-UTF8, blank, relative, or
+-- multi-line records refuse loudly -- no PATH search, no guessing,
+-- no silent fallback.
 -- | Tool-record cap: records hold one absolute path line, never bulk data.
 toolRecordCap :: Integer
 toolRecordCap = 4096

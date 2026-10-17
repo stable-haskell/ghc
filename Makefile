@@ -580,15 +580,26 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
 	echo "install-demo-java: installed to $$P"
 
-install-demo-native: install-demo ## Install experimental native source-to-JAR CLI as bin/jvm-unknown-java25-ghc-native (same PREFIX layout; builds frozen C supervisor, records tool paths; working Python command untouched)
-	@if [ -z "$(PREFIX)" ]; then echo "install-demo-native: PREFIX=<dir> is required" >&2; exit 2; fi
-	@if [ -z "$(NATIVE_JAR_BIN)" ]; then echo "install-demo-native: NATIVE_JAR_BIN=<strict-built JarMain binary> is required (built in a Root strict window, never here)" >&2; exit 2; fi
+NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
+native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
-	P="$(PREFIX)"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	"$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
+	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
+	  -inative-hs/proc-adapter \
+	  native-hs/native-jar-cli/JarMain.hs \
+	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
+
+install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) ## Install experimental native source-to-JAR CLI as bin/jvm-unknown-java25-ghc-native (same PREFIX layout; builds the CLI with PINNED_GHC unless NATIVE_JAR_BIN=<abs> overrides for development; builds frozen C supervisor, records tool paths; working Python command untouched)
+	@if [ -z "$(PREFIX)" ]; then echo "install-demo-native: PREFIX=<dir> is required" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; JAR_BIN="$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"; \
 	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-demo-native: no jdk-home.txt; run make install-demo first" >&2; exit 2; fi; \
 	if [ ! -f "$$P/libexec/ghc-jvm/schemas/jstg-v2.schema.json" ]; then echo "install-demo-native: no schema; run make install-demo first" >&2; exit 2; fi; \
-	case "$(NATIVE_JAR_BIN)" in /*) ;; *) echo "install-demo-native: NATIVE_JAR_BIN must be absolute" >&2; exit 2;; esac; \
-	if [ ! -x "$(NATIVE_JAR_BIN)" ]; then echo "install-demo-native: NATIVE_JAR_BIN not executable: $(NATIVE_JAR_BIN)" >&2; exit 2; fi; \
+	case "$$JAR_BIN" in /*) ;; *) echo "install-demo-native: CLI binary path must be absolute: $$JAR_BIN" >&2; exit 2;; esac; \
+	if [ ! -x "$$JAR_BIN" ]; then echo "install-demo-native: CLI binary not executable: $$JAR_BIN" >&2; exit 2; fi; \
 	TOOLS_DIR=$$(cat "$$P/libexec/ghc-jvm/frontend-tools-path.txt"); \
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-native: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
 	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I jvm/compiler/native -o "$$P/libexec/ghc-jvm/supervisor" jvm/compiler/native/supervisor.c; \
@@ -596,7 +607,7 @@ install-demo-native: install-demo ## Install experimental native source-to-JAR C
 	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-demo-native: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
 	printf '%s\n' "$$P/libexec/ghc-jvm/supervisor" > "$$P/libexec/ghc-jvm/supervisor-path.txt"; \
 	printf '%s\n' "$$SHA_BIN" > "$$P/libexec/ghc-jvm/sha256sum-path.txt"; \
-	install -m 755 "$(NATIVE_JAR_BIN)" "$$P/bin/jvm-unknown-java25-ghc-native"; \
+	install -m 755 "$$JAR_BIN" "$$P/bin/jvm-unknown-java25-ghc-native"; \
 	"$$P/bin/jvm-unknown-java25-ghc-native" --version; \
 	echo "install-demo-native: installed to $$P"
 
