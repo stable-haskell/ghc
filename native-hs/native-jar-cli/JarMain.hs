@@ -20,20 +20,18 @@
 --   discovery otherwise), schema (defaults to the discovered
 --   installed validator schema, which satisfies byte-identity by
 --   construction while the pinned-hash leg still recomputes),
---   source spelling resolved against the working directory, output
---   default (@takeBaseName SRC.jar@);
--- * still manual (explicit tool bindings, operator-trusted): the
---   supervisor binary and @sha256sum@ paths. No install-recorded
---   source exists for either yet; folding them into the Make install
---   path (pinned Nix tool paths provided by the installation) is
---   remaining work -- the user must not pass them in the final UX,
---   but this slice does not pretend otherwise.
+--   supervisor and @sha256sum@ (default to the installed tool
+--   records @libexec\/ghc-jvm\/supervisor-path.txt@ and
+--   @sha256sum-path.txt@, written by the native install target;
+--   flags override), source spelling resolved against the working
+--   directory, output default (@takeBaseName SRC.jar@). Tool
+--   bindings stay explicit: a missing\/unreadable\/relative record
+--   refuses loudly (no PATH search, no guessing).
 --
--- Install path (documented, not yet wired): the binary installs next
--- to the Java CLI through the @install-demo@ PREFIX layout
--- (@bin\/@ plus pinned Nix tool paths provided by the
--- installation); adding the native target to that flow belongs to a
--- build-capable window, not this source slice.
+-- Install path: the binary installs next to the Java CLI through the
+-- @install-demo-native@ PREFIX layout below (@bin\/@ plus the pinned
+-- supervisor binary and tool records); the Python and Java commands
+-- are untouched.
 --
 -- Actual remaining native-CLI support (NOT claimed as migrated):
 --
@@ -55,8 +53,12 @@
 module Main where
 
 import Data.List (isPrefixOf)
-import DriverBinding (bindSchemaFile, installedSchemaOf, shaProvider)
-import InstalledResources (discoverInstalledResources)
+import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord, shaProvider)
+import InstalledResources
+  ( DiscoveredResources (..)
+  , InstalledLayout (..)
+  , discoverInstalledResources
+  )
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
@@ -83,8 +85,8 @@ nativeVersion =
 data JarCliOpts = JarCliOpts
   { coHome :: !(Maybe FilePath)
   , coSchema :: !(Maybe FilePath)
-  , coSupervisor :: !FilePath
-  , coSha256sum :: !FilePath
+  , coSupervisor :: !(Maybe FilePath)
+  , coSha256sum :: !(Maybe FilePath)
   , coSource :: !FilePath
   , coJarOut :: !(Maybe FilePath)
   , coOpt :: !String
@@ -105,18 +107,24 @@ jarCaps =
     , drainStderr = 1048576
     }
 
--- | Usage text naming every flag plus the positional source.
+-- | Usage text: exact setup, command, defaults, and unverified
+-- limits. Setup is the install target's PREFIX layout (@make
+-- install-demo-native PREFIX=...@ writes the tool records this CLI
+-- reads); the command needs only a source file once installed.
 usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
     ++ " [SRC] [-o OUT] [-O0|-O1] [--home H] [--schema S]"
-    ++ " --supervisor SV --sha256sum E"
+    ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--help] [--version]\n"
-    ++ "  SRC defaults are not accepted: exactly one source file is required;\n"
-    ++ "  OUT defaults to <Base>.jar beside the working directory; schema\n"
-    ++ "  defaults to the installed validator schema."
+    ++ "  exactly one source file is required; OUT defaults to\n"
+    ++ "  <Base>.jar beside the working directory; home, schema,\n"
+    ++ "  supervisor, and sha256sum default to the installed layout\n"
+    ++ "  and its tool records (flags override).\n"
+    ++ "  prototype limits (unverified): no prune, no timings, fixed\n"
+    ++ "  1MiB caps, native validation without Python-parity proof."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@ like the reference CLI.
@@ -128,8 +136,8 @@ parseArgs argv = go argv emptyOpts
       JarCliOpts
         { coHome = Nothing
         , coSchema = Nothing
-        , coSupervisor = ""
-        , coSha256sum = ""
+        , coSupervisor = Nothing
+        , coSha256sum = Nothing
         , coSource = ""
         , coJarOut = Nothing
         , coOpt = "-O1"
@@ -142,8 +150,8 @@ parseArgs argv = go argv emptyOpts
     go [] opts = finish opts
     go ("--home" : v : rest) opts = go rest (opts {coHome = Just v})
     go ("--schema" : v : rest) opts = go rest (opts {coSchema = Just v})
-    go ("--supervisor" : v : rest) opts = go rest (opts {coSupervisor = v})
-    go ("--sha256sum" : v : rest) opts = go rest (opts {coSha256sum = v})
+    go ("--supervisor" : v : rest) opts = go rest (opts {coSupervisor = Just v})
+    go ("--sha256sum" : v : rest) opts = go rest (opts {coSha256sum = Just v})
     go ("-o" : v : rest) opts = go rest (opts {coJarOut = Just v})
     go ("-o" : []) _ = Left "missing value for -o"
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
@@ -167,8 +175,6 @@ parseArgs argv = go argv emptyOpts
       | otherwise = Left "at most one source file"
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
-      | null (coSupervisor opts) = Left "missing --supervisor"
-      | null (coSha256sum opts) = Left "missing --sha256sum"
       | null (coSource opts) = Left "missing source file"
       | otherwise = Right opts
 
@@ -180,9 +186,19 @@ resolvePaths opts = do
   cwd <- getCurrentDirectory
   let src = cwd </> coSource opts
       out = case coJarOut opts of
-        Just given -> given
+        Just given
+          | isAbsolutePath given -> given
+          | otherwise -> cwd </> given
         Nothing -> cwd </> (takeBaseName (coSource opts) ++ ".jar")
   return (src, out)
+
+-- | Explicit flag wins; otherwise the installed tool record binds (no
+-- PATH search, no guessing).
+resolveTool :: FilePath -> FilePath -> Maybe FilePath -> IO (Either String FilePath)
+resolveTool home recordName given =
+  case given of
+    Just path -> return (Right path)
+    Nothing -> readToolRecord home recordName
 
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
@@ -194,7 +210,22 @@ runJar opts = do
       hPutStrLn stderr ("install undiscoverable: " ++ show refusal)
       return (ExitFailure 2)
     Right resources -> do
-      let provider = shaProvider (coSupervisor opts) (coSha256sum opts) (coTimeoutSecs opts) (coCpuSecs opts)
+      let home = installHome (discoveredLayout resources)
+      supFile <- resolveTool home "supervisor-path.txt" (coSupervisor opts)
+      case supFile of
+        Left why -> do
+          hPutStrLn stderr why
+          return (ExitFailure 2)
+        Right sup -> do
+          shaFile <- resolveTool home "sha256sum-path.txt" (coSha256sum opts)
+          case shaFile of
+            Left why -> do
+              hPutStrLn stderr why
+              return (ExitFailure 2)
+            Right sha -> runWith sup sha resources
+  where
+    runWith sup sha resources = do
+      let provider = shaProvider sup sha (coTimeoutSecs opts) (coCpuSecs opts)
           installed = installedSchemaOf resources
           schemaPath = case coSchema opts of
             Just given -> given
@@ -213,7 +244,7 @@ runJar opts = do
                 , jrDigestProvider = Just provider
                 , jrSchema = val
                 , jrMaxJstgBytes = coMaxJstgBytes opts
-                , jrSupervisor = coSupervisor opts
+                , jrSupervisor = sup
                 , jrTimeoutSecs = coTimeoutSecs opts
                 , jrCpuSecs = coCpuSecs opts
                 , jrCaps = jarCaps

@@ -14,12 +14,15 @@ module DriverBinding
   , shaProvider
   , installedSchemaOf
   , bindSchemaFile
+  , readToolRecord
+  , isAbsolutePath
   ) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import qualified CanonicalValidate
 import Capture (DrainOutcome (..))
 import Data.Char (chr)
+import System.FilePath ((</>))
 import InstalledResources
   ( DigestProvider
   , DiscoveredResources (..)
@@ -143,3 +146,44 @@ bindSchemaFile maxBytes schemaPath provider installedSchema = do
           return
             (Left
               ("schema text refused by canonical size/depth preflight: " ++ show other))
+
+-- | Read an installed tool record (@<home>\/libexec\/ghc-jvm\/<name>@,
+-- written by the native install target): first non-blank line, which
+-- must be absolute. Missing, unreadable, blank, or relative refuses
+-- loudly -- no PATH search, no guessing, no silent fallback.
+-- | Tool-record cap: records hold one absolute path line, never bulk data.
+toolRecordCap :: Integer
+toolRecordCap = 4096
+
+readToolRecord :: FilePath -> FilePath -> IO (Either String FilePath)
+readToolRecord home name = do
+  result <- readBoundedInput toolRecordCap record
+  case result of
+    Left failure ->
+      return
+        (Left
+          ("installed tool record unreadable: " ++ record ++ ": "
+            ++ show failure
+            ++ "; reinstall with the native install target"))
+    Right input -> return (parseToolRecord record (decodedText input))
+  where
+    record :: FilePath
+    record = home </> "libexec/ghc-jvm" </> name
+    parseToolRecord :: FilePath -> String -> Either String FilePath
+    parseToolRecord path content =
+      case lines (stripTrailingNewline content) of
+        [l] | isAbsolutePath l -> Right l
+        _ ->
+          Left
+            ("installed tool record must hold exactly one absolute path line: "
+              ++ path)
+    stripTrailingNewline :: String -> String
+    stripTrailingNewline s =
+      case reverse s of
+        ('\n' : rest) -> reverse (dropWhile (== '\r') rest)
+        _ -> s
+
+-- | Absolute POSIX path predicate shared by the driver CLIs.
+isAbsolutePath :: FilePath -> Bool
+isAbsolutePath (c : _) = c == '/'
+isAbsolutePath [] = False

@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -579,6 +579,26 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	install -m 755 scripts/jvm_java_toolchain.sh "$$P/bin/jvm-unknown-java25-ghc-java"; \
 	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
 	echo "install-demo-java: installed to $$P"
+
+install-demo-native: install-demo ## Install experimental native source-to-JAR CLI as bin/jvm-unknown-java25-ghc-native (same PREFIX layout; builds frozen C supervisor, records tool paths; working Python command untouched)
+	@if [ -z "$(PREFIX)" ]; then echo "install-demo-native: PREFIX=<dir> is required" >&2; exit 2; fi
+	@if [ -z "$(NATIVE_JAR_BIN)" ]; then echo "install-demo-native: NATIVE_JAR_BIN=<strict-built JarMain binary> is required (built in a Root strict window, never here)" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; \
+	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-demo-native: no jdk-home.txt; run make install-demo first" >&2; exit 2; fi; \
+	if [ ! -f "$$P/libexec/ghc-jvm/schemas/jstg-v2.schema.json" ]; then echo "install-demo-native: no schema; run make install-demo first" >&2; exit 2; fi; \
+	case "$(NATIVE_JAR_BIN)" in /*) ;; *) echo "install-demo-native: NATIVE_JAR_BIN must be absolute" >&2; exit 2;; esac; \
+	if [ ! -x "$(NATIVE_JAR_BIN)" ]; then echo "install-demo-native: NATIVE_JAR_BIN not executable: $(NATIVE_JAR_BIN)" >&2; exit 2; fi; \
+	TOOLS_DIR=$$(cat "$$P/libexec/ghc-jvm/frontend-tools-path.txt"); \
+	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-native: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
+	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I jvm/compiler/native -o "$$P/libexec/ghc-jvm/supervisor" jvm/compiler/native/supervisor.c; \
+	SHA_BIN=$$(command -v sha256sum); \
+	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-demo-native: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
+	printf '%s\n' "$$P/libexec/ghc-jvm/supervisor" > "$$P/libexec/ghc-jvm/supervisor-path.txt"; \
+	printf '%s\n' "$$SHA_BIN" > "$$P/libexec/ghc-jvm/sha256sum-path.txt"; \
+	install -m 755 "$(NATIVE_JAR_BIN)" "$$P/bin/jvm-unknown-java25-ghc-native"; \
+	"$$P/bin/jvm-unknown-java25-ghc-native" --version; \
+	echo "install-demo-native: installed to $$P"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test
