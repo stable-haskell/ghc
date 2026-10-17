@@ -13,10 +13,12 @@
 -- (SIGKILL fallback) even when a check fails, and the writer exit
 -- status is asserted, so a cancelled or crashed writer fails loudly
 -- instead of passing silently.
+-- Sandboxed runs need process-fork and signal(target children) for
+-- these owned fixtures; the outer owner still bounds the whole run.
 --
 -- Pinned invocation (interpreter-free, owned outputs under /tmp):
 --
--- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc --make -Wall -rtsopts -inative-hs\/proc-adapter native-hs\/proc-adapter\/CaptureCheck.hs -o \/tmp\/capture-check && \/tmp\/capture-check@
+-- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc --make -Wall -Werror -threaded -rtsopts -inative-hs\/proc-adapter native-hs\/proc-adapter\/CaptureCheck.hs -o \/tmp\/capture-check && \/tmp\/capture-check@
 --
 -- Bounded-heap replay (retention discriminator: a run that retains
 -- discarded bytes exhausts this cap and dies instead of passing):
@@ -25,19 +27,23 @@
 module Main (main) where
 
 import Capture
-import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException, bracket, catch)
-import Control.Monad (unless)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, readMVar, threadDelay, threadWaitRead, throwTo)
+import Control.Exception (AsyncException (ThreadKilled), IOException, SomeException, bracket, bracketOnError, catch, finally, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
+import Control.Monad (unless, when)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf)
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (withArray)
 import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import System.Exit (ExitCode (..), exitFailure)
+import GHC.Conc (BlockReason (BlockedOnException), ThreadStatus (ThreadBlocked, ThreadFinished), threadStatus)
 import System.Posix.IO (closeFd, createPipe, fdReadBuf, fdWriteBuf)
 import System.Posix.Process (ProcessStatus (..), exitImmediately, forkProcess, getProcessStatus)
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.Types (ByteCount, Fd, ProcessID)
+import System.IO.Error (isDoesNotExistError)
+import System.Timeout (timeout)
 
 -- | Fail-fast check line.
 check :: String -> Bool -> IO ()
@@ -88,12 +94,8 @@ writeAllBuf fd bytes =
 -- | Fork a finite writer child feeding exactly the given bytes down
 -- a pipe, then closing and exiting. Returns the parent-held read
 -- end (write end already closed) plus the child pid for reaping.
-spawnWriter :: [Word8] -> IO (Fd, ProcessID)
-spawnWriter bytes = do
-  (r, w) <- createPipe
-  pid <- forkProcess (writerChild r w bytes)
-  closeFd w
-  return (r, pid)
+spawnWriter :: [Word8] -> IO Child
+spawnWriter bytes = spawnChild (\r w -> writerChild r w bytes)
 
 -- | Writer-child body: never throws past 'exitImmediately' (a crash
 -- is reported as a nonzero exit the parent asserts on).
@@ -111,12 +113,8 @@ writerChild r w bytes =
 -- | Fork a constant-memory writer child emitting exactly @total@
 -- bytes of 'streamCycle' in 4096-byte blocks (@total@ must be a
 -- multiple of 4096). The parent never materializes the stream.
-spawnBlockWriter :: Int -> IO (Fd, ProcessID)
-spawnBlockWriter total = do
-  (r, w) <- createPipe
-  pid <- forkProcess (blockChild r w total)
-  closeFd w
-  return (r, pid)
+spawnBlockWriter :: Int -> IO Child
+spawnBlockWriter total = spawnChild (\r w -> blockChild r w total)
 
 -- | Block-writer child body: never throws past 'exitImmediately'.
 blockChild :: Fd -> Fd -> Int -> IO ()
@@ -138,37 +136,78 @@ blockChild r w total =
 closeQuiet :: Fd -> IO ()
 closeQuiet fd = catch (closeFd fd) (\(_ :: SomeException) -> return ())
 
--- | SIGKILL quietly (cleanup path: a dead pid reports ESRCH here).
-killQuiet :: ProcessID -> IO ()
-killQuiet pid = catch (signalProcess sigKILL pid) (\(_ :: SomeException) -> return ())
+-- | Ownership is allocated before fork and updated in the same masked
+-- step that observes a reap. No diagnostic can expose a stale live pid.
+data Child = Child
+  { childRead :: Fd
+  , childPid :: ProcessID
+  , childReaped :: IORef Bool
+  }
 
--- | Bounded zombie collection after a kill (outcome ignored: the
--- failing check already reported).
-collectBounded :: ProcessID -> Int -> IO ()
-collectBounded pid n = do
-  mst <- getProcessStatus False False pid
+spawnChild :: (Fd -> Fd -> IO ()) -> IO Child
+spawnChild body = mask_ $ do
+  reaped <- newIORef False
+  bracketOnError createPipe (\(r, w) -> closeQuiet r >> closeQuiet w) $ \(r, w) -> do
+    pid <- forkProcess (body r w)
+    let child = Child r pid reaped
+    (closeFd w >> return child) `onException` collectChild child
+
+pollChild :: Child -> IO (Maybe ProcessStatus)
+pollChild child = mask_ $ do
+  already <- readIORef (childReaped child)
+  if already
+    then ioError (userError "capture check: attempted to reap an already-reaped child")
+    else do
+      mst <- getProcessStatus False False (childPid child)
+      case mst of
+        Just _ -> writeIORef (childReaped child) True
+        Nothing -> return ()
+      return mst
+
+-- | A bounded wait reports exhaustion instead of claiming collection.
+collectBounded :: Child -> Int -> IO ()
+collectBounded child n = do
+  mst <- pollChild child
   case mst of
     Just _ -> return ()
     Nothing
-      | n <= 0 -> return ()
-      | otherwise -> threadDelay 50000 >> collectBounded pid (n - 1)
+      | n <= 0 -> ioError (userError "capture check: child unreaped after cleanup bound")
+      | otherwise -> threadDelay 50000 >> collectBounded child (n - 1)
+
+-- | Only bounded, nonblocking reap polls and one owned-pid signal run
+-- uninterruptibly; a second cancellation cannot abandon this cleanup.
+collectChild :: Child -> IO ()
+collectChild child = uninterruptibleMask_ $ do
+  already <- readIORef (childReaped child)
+  unless already $ do
+    mst <- pollChild child
+    case mst of
+      Just _ -> return ()
+      Nothing -> do
+        sent <- try (signalProcess sigKILL (childPid child)) :: IO (Either IOException ())
+        collectBounded child 20 `catch` \(err :: IOException) ->
+          ioError (userError (show err ++ case sent of
+            Left sendError -> "; owned-child SIGKILL failed: " ++ show sendError
+            Right () -> "; owned-child SIGKILL sent"))
+        case sent of
+          Left err | not (isDoesNotExistError err) -> throwIO err
+          _ -> return ()
+
+cleanupChild :: Child -> IO ()
+cleanupChild child = closeQuiet (childRead child) `finally` collectChild child
 
 -- | Assert the writer exited cleanly (reaps it). A cancelled or
 -- crashed writer fails loudly here instead of passing silently.
-expectWriterOk :: String -> ProcessID -> IO ()
-expectWriterOk name pid = go (100 :: Int)
+expectWriterOk :: String -> Child -> IO ()
+expectWriterOk name child = go (100 :: Int)
   where
     go n = do
-      mst <- getProcessStatus False False pid
+      mst <- pollChild child
       case mst of
         Just (Exited ExitSuccess) -> putStrLn ("PASS " ++ name)
-        Just st -> do
-          putStrLn ("FAIL " ++ name ++ " (writer status: " ++ show st ++ ")")
-          exitFailure
+        Just st -> ioError (userError (name ++ " (writer status: " ++ show st ++ ")"))
         Nothing
-          | n <= 0 -> do
-              putStrLn ("FAIL " ++ name ++ " (writer unreaped)")
-              exitFailure
+          | n <= 0 -> ioError (userError (name ++ " (writer unreaped)"))
           | otherwise -> threadDelay 50000 >> go (n - 1)
 
 -- | Run a body against a writer child's read end, then assert the
@@ -177,21 +216,10 @@ expectWriterOk name pid = go (100 :: Int)
 -- exited child is collected; a still-running child (wedged on a
 -- full pipe after an early failure) is SIGKILLed and collected
 -- under a bound. The body must NOT close or reap.
-withChild :: String -> IO (Fd, ProcessID) -> (Fd -> IO ()) -> IO ()
-withChild name spawn body = do
-  (r, pid) <- spawn
-  reaped <- newIORef False
-  bracket
-    (return (r, pid))
-    (\(r', pid') -> do
-      closeQuiet r'
-      already <- readIORef reaped
-      unless already $ do
-        mst <- getProcessStatus False False pid'
-        case mst of
-          Just _ -> return ()
-          Nothing -> killQuiet pid' >> collectBounded pid' 20)
-    (\(r', pid') -> body r' >> expectWriterOk (name ++ "-writer-ok") pid' >> writeIORef reaped True)
+withChild :: String -> IO Child -> (Fd -> IO ()) -> IO ()
+withChild name spawn body =
+  bracket spawn cleanupChild $ \child ->
+    body (childRead child) >> expectWriterOk (name ++ "-writer-ok") child
 
 -- | True once a drained fd reads empty (the pipe holds nothing).
 provesDrained :: Fd -> IO Bool
@@ -199,6 +227,85 @@ provesDrained fd =
   allocaBytes 16 $ \buf -> do
     n <- fdReadBuf fd (castPtr buf) 16
     return (n == 0)
+
+-- | Time bounds on test coordination, not a deadline added to Capture.
+bounded :: String -> IO a -> IO a
+bounded name action = do
+  result <- timeout 3000000 action
+  case result of
+    Just value -> return value
+    Nothing -> ioError (userError (name ++ " exceeded 3s coordination bound"))
+
+-- | A nonempty prefix is written before READY; the child then holds
+-- stdout open without writing. The owner, not Capture, releases the
+-- blocked safe foreign read by collecting this writer after requesting
+-- cancellation. This is deliberate: unix fdReadBuf is safe, not an
+-- interruptible foreign call.
+cancelPartialCheck :: IO ()
+cancelPartialCheck =
+  bracket createPipe (\(r, w) -> closeQuiet r >> closeQuiet w) $ \(readyR, readyW) -> do
+    let prefixBytes = 1024 * 1024
+        writer r w = do
+          closeFd r
+          closeFd readyR
+          let writeBlocks 0 = return ()
+              writeBlocks n = writeAllBuf w streamBlock >> writeBlocks (n - 4096)
+          writeBlocks prefixBytes
+          writeAllBuf readyW [82]
+          closeFd readyW
+          threadDelay 30000000
+          closeFd w
+          exitImmediately ExitSuccess
+    bracket (spawnChild writer) cleanupChild $ \child -> mask $ \restore -> do
+      done <- newEmptyMVar
+      cancelled <- newEmptyMVar
+      senderStarted <- newIORef False
+      tid <- forkIO $ restore $ mask $ \unmask -> do
+        result <- try (unmask (drainFd (childRead child) 16 (2 * 1024 * 1024)))
+        putMVar done (result :: Either SomeException (Either CaptureFailure DrainOutcome))
+      let cleanup = do
+            collectChild child
+            bounded "cancel-drainer cleanup" (throwTo tid ThreadKilled)
+            _ <- bounded "cancel-drainer completion" (readMVar done)
+            started <- readIORef senderStarted
+            when started $ bounded "cancel sender cleanup" (readMVar cancelled)
+      restore (do
+        bounded "cancel-writer READY" $ do
+          threadWaitRead (fromIntegral readyR)
+          allocaBytes 1 $ \buf -> do
+            got <- fdReadBuf readyR (castPtr buf) 1
+            check "live-cancel-writer-ready" (got == 1)
+        killer <- mask_ $ do
+          sender <- forkIO (restore (throwTo tid ThreadKilled) `finally` putMVar cancelled ())
+          writeIORef senderStarted True
+          return sender
+        bounded "cancellation request" $ do
+          let wait = do
+                status <- threadStatus killer
+                case status of
+                  ThreadBlocked BlockedOnException -> return ()
+                  -- Delivery between reads can finish immediately.
+                  ThreadFinished -> return ()
+                  _ -> threadDelay 1000 >> wait
+          wait
+        -- The writer is still holding the output fd here. Its owned
+        -- collection allows a queued cancellation to be delivered;
+        -- immediate delivery between reads is equally valid.
+        collectChild child
+        result <- bounded "cancel-drainer result" (readMVar done)
+        bounded "cancel sender completion" (readMVar cancelled)
+        check "live-cancel-writer-collected" =<< readIORef (childReaped child)
+        case result of
+          Right (Left failure) -> do
+            let partial = cfPartial failure
+                total = doTotal partial
+            check "live-cancel-reason" ("thread killed" `isInfixOf` cfReason failure)
+            check "live-cancel-nonempty-prefix" (doKept partial == take 16 streamCycle)
+            check "live-cancel-processed-count" (total >= 16 && total <= prefixBytes)
+            check "live-cancel-discard-count" (doDrained partial == total - 16)
+            check "live-cancel-status" (doCapped partial && not (doEOF partial) && not (doHitDrainBound partial))
+          _ -> check "live-cancel-failure-value" False)
+        `finally` cleanup
 
 main :: IO ()
 main = do
@@ -384,5 +491,31 @@ main = do
           "live-read-failure-partial-bounded"
           (length (doKept (cfPartial cf)) <= 100 && doTotal (cfPartial cf) == 0)
       Right _ -> check "live-read-failure-reported" False
+
+  cancelPartialCheck
+
+  -- Reaping a failed writer is recorded before reporting its error;
+  -- cleanup must neither reap again nor replace the original reason.
+  failedChild <- newIORef Nothing
+  failed <- try (withChild "failed-writer"
+    (do child <- spawnChild (\r w -> closeFd r >> closeFd w >> exitImmediately (ExitFailure 7))
+        writeIORef failedChild (Just child)
+        return child)
+    (\_ -> return ())) :: IO (Either IOException ())
+  check "failed-writer-original-reason" (case failed of Left err -> "ExitFailure 7" `isInfixOf` show err; Right _ -> False)
+  owned <- readIORef failedChild
+  check "failed-writer-reap-recorded" =<< maybe (return False) (readIORef . childReaped) owned
+
+  -- An exception in the body also collects a writer that may still
+  -- be blocked on its full output pipe.
+  abandonedChild <- newIORef Nothing
+  abandoned <- try (withChild "abandoned-writer"
+    (do child <- spawnBlockWriter (4 * 1024 * 1024)
+        writeIORef abandonedChild (Just child)
+        return child)
+    (\_ -> ioError (userError "intentional body failure"))) :: IO (Either IOException ())
+  check "abandoned-writer-original-reason" (case abandoned of Left err -> "intentional body failure" `isInfixOf` show err; Right _ -> False)
+  abandonedOwned <- readIORef abandonedChild
+  check "abandoned-writer-collected" =<< maybe (return False) (readIORef . childReaped) abandonedOwned
 
   putStrLn "ALL CAPTURE CHECKS PASSED"

@@ -194,11 +194,6 @@ data CaptureFailure = CaptureFailure
   }
   deriving (Eq, Show)
 
--- | Empty outcome for paths that consumed nothing (refusals and
--- failures before the first processed read).
-emptyOutcome :: DrainOutcome
-emptyOutcome = DrainOutcome [] 0 False 0 False False
-
 -- | Build a success outcome from accumulator state. Forcing
 -- 'doDrained' from the kept spine means a constructed value holds
 -- no lazy pile behind it.
@@ -236,16 +231,27 @@ toFailure st consumed why =
 drainFd :: Fd -> Int -> Int -> IO (Either CaptureFailure DrainOutcome)
 drainFd fd cap drainBound =
   case validateCap cap of
-    Left why -> return (Left (CaptureFailure emptyOutcome why))
+    Left why -> failure (newCapture 1) 0 why
     Right vcap -> case validateDrainBound drainBound of
-      Left why -> return (Left (CaptureFailure emptyOutcome why))
+      Left why -> failure (newCapture vcap) 0 why
       Right vdrain -> do
         er <- try (drainLoop (newCapture vcap) (vcap + vdrain) 0)
         case er of
           Right (Right outcome) -> return (Right outcome)
-          Right (Left failure) -> return (Left failure)
-          Left err -> return (Left (CaptureFailure emptyOutcome (renderReason err)))
+          Right (Left captureFailure) -> return (Left captureFailure)
+          Left err -> failure (newCapture vcap) 0 (renderReason err)
   where
+    -- Force records before Either wraps them: its payload fields are lazy.
+    failure :: CaptureState -> Int -> String -> IO (Either CaptureFailure DrainOutcome)
+    failure st consumed why = do
+      let !result = toFailure st consumed why
+      return (Left result)
+
+    success :: CaptureState -> Int -> Bool -> Bool -> IO (Either CaptureFailure DrainOutcome)
+    success st consumed eof hitBound = do
+      let !result = finish st consumed eof hitBound
+      return (Right result)
+
     drainLoop :: CaptureState -> Int -> Int -> IO (Either CaptureFailure DrainOutcome)
     drainLoop st0 bound consumed0 = allocaBytes readChunkBytes $ \buf -> go buf st0 consumed0
       where
@@ -255,12 +261,12 @@ drainFd fd cap drainBound =
             n <- fdReadBuf fd (castPtr buf) (fromIntegral readChunkBytes :: ByteCount)
             let got = fromIntegral n :: Int
             if got <= 0
-              then return (Right (finish st consumed True False))
+              then success st consumed True False
               else do
                 bytes <- peekArray got (castPtr buf)
                 let !st' = feedBytes st bytes
                     !consumed' = consumed + got
                 if consumed' > bound
-                  then return (Right (finish st' consumed' False True))
+                  then success st' consumed' False True
                   else go buf st' consumed')
-            `catch` (\err -> return (Left (toFailure st consumed (renderReason err))))
+            `catch` (\err -> failure st consumed (renderReason err))
