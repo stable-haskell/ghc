@@ -360,6 +360,34 @@ public final class AutoArchiveCheckTest {
     Path parentRecord = record(owned, "parent-row",
         mutateRow(originalRecord, r -> r.put("worker", parentedWorker)));
     run(owned, "parent-row-success", 0, parentRecord.toString(), parentJar.toString());
+    // A field-selector row (non-v namespace with parent) that matches its
+    // link binding exactly also validates: general raw identity admits any
+    // stable ns form, and selected-worker admission stays plan-gated.
+    Map<String, Object> fieldLink = parse(json(link.value()));
+    int fieldMatching = 0;
+    for (Object item : array(fieldLink.get("bindings"))) {
+      Map<String, Object> binding = object(item);
+      if (worker.equals(binding.get("id"))) {
+        Map<String, Object> id = new LinkedHashMap<>(object(binding.get("id")));
+        id.put("ns", "f");
+        id.put("parent", "test-only-field-parent");
+        binding.put("id", id);
+        fieldMatching++;
+      }
+    }
+    check("actual full-identity link row exists exactly once", fieldMatching == 1);
+    Path fieldJar = jar(owned, "field-link", baseJar,
+        Map.of(link.entry(), json(fieldLink)), Set.of());
+    Map<String, Object> fieldWorker = new LinkedHashMap<>(worker);
+    fieldWorker.put("ns", "f");
+    fieldWorker.put("parent", "test-only-field-parent");
+    Path fieldRecord = record(owned, "field-row",
+        mutateRow(originalRecord, r -> r.put("worker", fieldWorker)));
+    run(owned, "field-row-success", 0, fieldRecord.toString(), fieldJar.toString());
+    Map<String, Object> unknownNs = new LinkedHashMap<>(worker);
+    unknownNs.put("ns", "q");
+    recordCase(owned, "unknown-ns", baseJar,
+        mutateRow(originalRecord, r -> r.put("worker", unknownNs)));
     recordCase(owned, "stale-owner", baseJar, mutateRow(originalRecord, r -> r.put("owner", owner + "/MissingOwner")));
     String staleMethod = "b2147483647".equals(row.get("method")) ? "b2147483646" : "b2147483647";
     recordCase(owned, "stale-method", baseJar, mutateRow(originalRecord, r -> r.put("method", staleMethod)));

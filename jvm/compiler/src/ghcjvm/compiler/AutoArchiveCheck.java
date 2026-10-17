@@ -66,6 +66,8 @@ public final class AutoArchiveCheck {
       Set.of("entity", "unit", "module", "name", "ns", "parent");
   private static final Set<String> INTERNAL_ID_PARENT_KEYS =
       Set.of("entity", "unit", "module", "name", "ns", "ord", "parent");
+  /** Stable namespace forms (normative JSTG schema); unknown ns refuses. */
+  private static final Set<String> NS_FORMS = Set.of("v", "d", "t", "tv", "f");
 
   private record Row(Map<String, Object> worker, String owner, String method, String classEntry) {}
   private record Record(String module, List<Row> rows) {}
@@ -172,6 +174,16 @@ public final class AutoArchiveCheck {
     return Json.str(value, "archive binding string");
   }
 
+  /**
+   * GENERAL raw record/link identity (frozen identity seam): any stable
+   * ns form with optional parent/ord. This is deliberately NOT
+   * selected-worker admission — record rows may legitimately carry
+   * non-v namespaces/field parents (entry labels cover every unrefused
+   * closure binding), and narrowing here would refuse those legitimate
+   * rows. The selected native worker stays parent-absent ns=v under
+   * the unchanged plan gates Haskell-side; here, exact link-map
+   * equality below remains the binding proof for every row.
+   */
   private static Map<String, Object> identity(Object value) throws Json.Refused {
     Map<String, Object> id = object(value);
     boolean parented = id.containsKey("parent");
@@ -179,8 +191,8 @@ public final class AutoArchiveCheck {
         ? (parented ? INTERNAL_ID_PARENT_KEYS : INTERNAL_ID_KEYS)
         : (parented ? ID_PARENT_KEYS : ID_KEYS)),
         "worker identity keys are not exact");
-    require("binding".equals(id.get("entity")) && "v".equals(id.get("ns")),
-        "worker is not a value binding");
+    require("binding".equals(id.get("entity")) && NS_FORMS.contains(id.get("ns")),
+        "worker identity is not a stable namespace form");
     for (String key : List.of("unit", "module", "name")) {
       require(!string(id.get(key)).isEmpty(), "worker identity has an empty field");
     }
