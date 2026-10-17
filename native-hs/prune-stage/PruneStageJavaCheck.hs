@@ -21,11 +21,11 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch)
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf)
 import DriverBinding (shaProvider)
 import PruneStage
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..))
-import System.Directory (canonicalizePath, createDirectory)
+import System.Directory (canonicalizePath, createDirectory, listDirectory)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitWith, ExitCode (..))
 import System.FilePath ((</>), isAbsolute, searchPathSeparator)
@@ -92,6 +92,7 @@ check args@[java, compiler, rts, bcprov, supervisor, shaTool, original, owned] =
         (CaptureCaps 1048576 4194304 1048576 4194304) provider
   result <- runPruneStage request
   writeFile (root </> "outcome.txt") (show result ++ "\n")
+  checkSnapshots root stage "after-first-call"
   receipt <- case result of
     Left failure -> do
       failureEvidence root failure
@@ -106,7 +107,8 @@ check args@[java, compiler, rts, bcprov, supervisor, shaTool, original, owned] =
   assert "real output must be a regular file" (isRegularFile status)
   outputHash <- digest "pruned-before-repeat" output
   after <- digest "original-after" source
-  let common = [java, "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp",
+  let common = [java, "-Xmx1g", "-XX:ActiveProcessorCount=4",
+        "-Djava.io.tmpdir=" ++ stage, "-cp",
         intercalate [searchPathSeparator] [compiler, rts, bcprov]]
   assert "original bytes unchanged and exact original SHA attested"
     (before == after && psOriginalSha256 receipt == before)
@@ -118,6 +120,7 @@ check args@[java, compiler, rts, bcprov, supervisor, shaTool, original, owned] =
     (psPruneArgv receipt == common ++ ["ghcjvm.compiler.prune.Pruner", "--program", source,
       "--out", output, "--validated-sha256", before])
   repeated <- runPruneStage request
+  checkSnapshots root stage "after-repeat-refusal"
   writeFile (root </> "repeat-outcome.txt") (show repeated ++ "\n")
   assert "existing output refuses before another transform"
     (case repeated of Left (PruneUsage _) -> True; _ -> False)
@@ -139,3 +142,10 @@ main = (getArgs >>= check) `catch` failed
     -- propagate, including through the adapter's owned-child cleanup.
     failed :: IOException -> IO ()
     failed why = hPutStrLn stderr ("prune-stage-java: " ++ show why) >> exitFailure
+
+checkSnapshots :: FilePath -> FilePath -> String -> IO ()
+checkSnapshots root stage label = do
+  entries <- listDirectory stage
+  writeFile (root </> (label ++ ".stage-entries.txt")) (show entries ++ "\n")
+  assert "validation snapshot temporary files were removed"
+    (all (not . isPrefixOf "ghcjvm-prune-validate-") entries)

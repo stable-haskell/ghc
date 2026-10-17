@@ -38,7 +38,7 @@ import ProcAdapter
 import SupervisedCapture
   ( CaptureCaps (..), CapturedOutcome (..), runCaptured )
 import System.Directory (canonicalizePath)
-import System.FilePath ((</>), isAbsolute, searchPathSeparator)
+import System.FilePath (takeDirectory, (</>), isAbsolute, searchPathSeparator)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files
   ( deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isDirectory
@@ -91,7 +91,7 @@ runPruneStage req = do
   case ready of
     Left why -> pure (Left (PruneUsage why))
     Right (Left why) -> pure (Left (PruneUsage why))
-    Right (Right (assembled, staged)) -> attest req assembled staged
+    Right (Right (assembled, staged)) -> attest (req {prStageDir = takeDirectory staged}) assembled staged
 
 -- No files are created here. Resolve parent aliases for output identity, keep
 -- one exact canonical original spelling for both Java invocations/attestation.
@@ -153,7 +153,7 @@ invocation req args = SupervisedRequest
   (prTimeoutSecs req) (prCpuSecs req) (prAdapterSecs req)
 
 javaArgs :: PruneRequest -> [String]
-javaArgs req = ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp",
+javaArgs req = ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-Djava.io.tmpdir=" ++ prStageDir req, "-cp",
   intercalate [searchPathSeparator] (ptClasspath (prTools req))]
 
 attest :: PruneRequest -> FilePath -> FilePath -> IO (Either PruneFailure PrunedStage)

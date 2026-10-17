@@ -39,7 +39,7 @@ import System.Directory
   , removeDirectoryRecursive )
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
-import System.FilePath ((</>), isAbsolute, searchPathSeparator)
+import System.FilePath ((</>), isAbsolute, searchPathSeparator, takeDirectory)
 import System.IO (hPutStrLn, stderr, stdout)
 import System.Posix.Files
   ( createLink, createSymbolicLink, getSymbolicLinkStatus, isDirectory
@@ -83,11 +83,13 @@ attested path = "{\"validated\":true,\"jar\":" ++ jsonString path
 -- three-component classpath and all Java flags/options are checked before IO.
 fakeJava :: [String] -> IO ()
 fakeJava args = case args of
-  "-Xmx1g" : "-XX:ActiveProcessorCount=4" : "-cp" : cp : rest -> do
+  "-Xmx1g" : "-XX:ActiveProcessorCount=4" : tmpOption : "-cp" : cp : rest -> do
     raw <- BS.readFile (takeWhile (/= searchPathSeparator) cp)
     fixture <- case readMaybe (Text.unpack (Encoding.decodeUtf8 raw)) of
       Nothing -> fixtureBad "cannot decode controlled fixture"
       Just value -> pure value
+    unless (tmpOption == "-Djava.io.tmpdir=" ++ takeDirectory (fxOutput fixture))
+      (fixtureBad "both Java invocations must use the owned stage for temporary files")
     unless (cp == fxClasspath fixture) (fixtureBad "classpath order/identity changed")
     case rest of
       ["ghcjvm.rts.PrePruneValidate", "--jar", source]
@@ -252,7 +254,8 @@ runChecks root supervisor java = do
       bytes <- BS.readFile (fxOutput f)
       original <- BS.readFile (fxSource f)
       let cp = fxClasspath f
-          common = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp]
+          common = [java,"-Xmx1g","-XX:ActiveProcessorCount=4",
+            "-Djava.io.tmpdir=" ++ prStageDir r,"-cp",cp]
           evidence = case result of
             Right got -> psStagedJar got == fxOutput f
               && psOriginalSha256 got == originalSha && psPrunedSha256 got == stagedSha
