@@ -37,6 +37,7 @@ import Capture (DrainOutcome (..))
 import Control.Exception (bracket)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
+import Data.Word (Word8)
 import DriverBinding (readToolRecord)
 import InstalledResources (InstalledLayout (..))
 import Jstg.Json (JVal (..), parseJson)
@@ -252,7 +253,9 @@ recordLegs sandbox = do
 renderLegs :: IO Int
 renderLegs = do
   let bytes s = map (fromIntegral . fromEnum) s
-      drain s = DrainOutcome (bytes s) 0 False 0 True False
+      drain s =
+        let kept = bytes s
+         in DrainOutcome kept (length kept) False (length kept) True False
       outcome =
         CapturedOutcome
           (ProcExit 1)
@@ -277,7 +280,21 @@ renderLegs = do
                 (Right (drain (replicate 20000 'x')))
                 (Right (drain "")))))
   third <- check "rendering stays bounded" (length huge <= 8192)
-  return (first + second + third)
+  -- Discriminating UTF-8 fixture: U+00E9/U+00E0 multibyte bytes must
+  -- decode to the real characters, not Latin-1 mojibake.
+  let utfErr = [0x64, 0xC3, 0xA9, 0x6A, 0xC3, 0xA0, 0x0A] :: [Word8]
+      utfDrain = DrainOutcome utfErr (length utfErr) False (length utfErr) True False
+      utfRendered =
+        renderFailure
+          (JarJSTG
+            (FrontendFailed
+              (CapturedOutcome (ProcExit 1) (Right (drain "")) (Right utfDrain))))
+  fourth <-
+    check
+      "utf-8 diagnostics decode without mojibake"
+      (utfRendered
+        == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
+  return (first + second + third + fourth)
 
 -- | Announcer legs (no tools): a preflight refusal returns the same
 -- 'JarUsage' through the announced entry and never fires the

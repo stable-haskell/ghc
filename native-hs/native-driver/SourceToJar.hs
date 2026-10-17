@@ -93,6 +93,9 @@ module SourceToJar
   ) where
 
 import qualified AtomicOutput
+import qualified Data.ByteString as BS
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Encoding
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception
@@ -142,7 +145,7 @@ import System.Directory
   , listDirectory
   , removeDirectoryRecursive
   )
-import System.FilePath ((</>), takeBaseName, takeDirectory)
+import System.FilePath ((</>), takeBaseName, takeDirectory, takeFileName)
 import System.Posix.Files (deviceID, fileID, getFileStatus)
 
 -- | One source-to-JAR run. The digest provider and schema are
@@ -268,10 +271,11 @@ runSourceToJar :: JarRequest -> IO (Either JarFailure JarSuccess)
 runSourceToJar = runSourceToJarAnnounced silentAnnouncer
 
 -- | 'runSourceToJar' with stage announcements. The announcer fires
--- exactly twice on the success path (before compile, before
--- assembly) and never on preflight refusal; typed receipts and raw
--- bytes are unchanged, so this stays compatible with the additive
--- pruning consumer shape.
+-- exactly twice on the success path (before the frontend pipeline,
+-- before the Java compiler) and never on preflight refusal, so a
+-- source syntax error still shows under its source phase; typed
+-- receipts and raw bytes are unchanged, so this stays compatible
+-- with the additive pruning consumer shape.
 runSourceToJarAnnounced :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
 runSourceToJarAnnounced ann req = do
   result <- try (do
@@ -369,6 +373,7 @@ runStages ann req stage = do
                   cpu = jrCpuSecs req
                   sup = jrSupervisor req
                   cp = buildClasspath layout
+              ann ("Compiling " ++ takeFileName (jrSource req))
               jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
               case jstg of
                 Left failure -> return (Left (JarJSTG failure))
@@ -388,13 +393,12 @@ runStages ann req stage = do
                             Left failure -> return (Left failure)
                             Right () -> do
                               let cc = compileCommand java cp programJar (bootPaths resources ++ files)
-                              ann ("Compiling " ++ takeBaseName (jrSource req))
+                              ann ("Linking " ++ takeFileName (jrOutput req))
                               compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
                               case compiled of
                                 Left why -> return (Left (JarCompile why))
                                 Right () -> do
                                   let ac = assembleCommand java layout programJar buildingJar
-                                  ann ("Linking " ++ takeBaseName (jrOutput req))
                                   assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                                   case assembled of
                                     Left why -> return (Left (JarAssemble why))
@@ -625,8 +629,8 @@ runStage sup tool args timeout cpu caps stageName = do
               return
                 (Left
                   (stageName ++ " failed: " ++ show proc
-                    ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeBytes (doKept err))
-                    ++ "\n--- stdout ---\n" ++ tailCap 4096 (decodeBytes (doKept out))))
+                    ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay (doKept err))
+                    ++ "\n--- stdout ---\n" ++ tailCap 4096 (decodeDisplay (doKept out))))
     _ -> return (Left (stageName ++ " streams undrained; refusing"))
 
 -- | Keep at most the last @n@ characters of evidence.
@@ -634,6 +638,16 @@ tailCap :: Int -> String -> String
 tailCap n s
   | length s <= n = s
   | otherwise = drop (length s - n) s
+
+-- | Decode captured bytes for display with the pinned UTF-8 decoder
+-- (same as 'BoundedInput', so multibyte diagnostics never mojibake);
+-- undecodable bytes fall back to Latin-1 mapping so diagnostics stay
+-- total. Raw receipts are unchanged.
+decodeDisplay :: [Word8] -> String
+decodeDisplay bytes =
+  case Encoding.decodeUtf8' (BS.pack bytes) of
+    Right text -> Text.unpack text
+    Left _ -> map (chr . fromIntegral) bytes
 
 -- | Human-readable bounded rendering of a run refusal for CLI
 -- diagnostics. This is a display view only: typed receipts and raw
@@ -677,7 +691,7 @@ renderOutcome stage outcome =
     ++ "\n--- stderr ---\n" ++ tailCap 4096 (renderDrain (coStderr outcome))
     ++ "\n--- stdout ---\n" ++ tailCap 4096 (renderDrain (coStdout outcome))
   where
-    renderDrain (Right drained) = decodeBytes (doKept drained)
+    renderDrain (Right drained) = decodeDisplay (doKept drained)
     renderDrain (Left partial) =
       "stream failed: " ++ cfReason partial
         ++ " (kept " ++ show (doTotal (cfPartial partial)) ++ " bytes)"

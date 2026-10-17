@@ -62,7 +62,6 @@ import InstalledResources
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
-  , JarSuccess (..)
   , renderFailure
   , runSourceToJarAnnounced
   )
@@ -71,7 +70,7 @@ import System.Directory (getCurrentDirectory)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
-import System.IO (hPutStrLn, stderr, stdout)
+import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 
 -- | Installed-program version line for @--version@ (parallel to the
@@ -267,9 +266,9 @@ runJar opts = do
               case failure of
                 JarUsage _ -> return (ExitFailure 2)
                 _ -> return (ExitFailure 1)
-            Right success -> do
-              hPutStrLn stdout ("published " ++ jsOutput success ++ " " ++ show (jsBytes success) ++ "B")
-              return ExitSuccess
+            -- The typed receipt stays internal: required stdout is
+            -- exactly the two phase lines from the announcer.
+            Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.
 main :: IO ()
