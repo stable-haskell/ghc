@@ -247,6 +247,22 @@ negativeDocuments =
           ,("duplicate value", alter [Key "lit"] (duplicate "value" (JStr "2")) (lit "1"))
           ,("wrong tag", alter [Key "lit"] (put "l" (JStr "char")) (lit "1"))
           ,("not object", JObj [("lit", JStr "1")])]]
+-- OR/XOR-focused refusal legs mirroring the Int check: same-shape
+-- both-literal and same-formal bodies refuse for every op, Int bit-literal
+-- op names stay unsupported here, and neighbouring reps/literal types refuse.
+  ++ [("both literals refuse or#", document "or#" [lit "0", lit "18446744073709551615"])
+     ,("both literals refuse xor#", document "xor#" [lit "18446744073709551615", lit "0"])
+     ,("same-formal var/var refuses and#", document "and#" [var first, var first])
+     ,("same-formal var/var refuses xor#", document "xor#" [var first, var first])]
+  ++ [("int bit-literal op refused " ++ operation, alter (bodyPath ++ [Key "op"]) (put "name" (JStr operation)) base)
+      | operation <- ["andI#", "orI#", "xorI#"]]
+  ++ [("result rep int64", alter rhsPath (put "type_reps" (JArr [JStr "int64"])) base)
+     ,("op result rep int64", alter bodyPath (put "result_reps" (JArr [JStr "int64"])) base)]
+  ++ [("literal type " ++ rep, document "or#" [var first,
+        alter [Key "lit"] (put "type" (JStr rep)) (lit "1")])
+      | rep <- ["int8", "int64"]]
+  ++ [("noncanonical unsigned literal " ++ show digits, document "xor#" [var first, lit digits])
+      | digits <- ["+0", "-00", "-01"]]
 
 -- A synthetic two-formal app wrapper remains outside the unary direct gate.
 -- This is a refusal model, not a claim about a captured compiler worker name.
