@@ -4,6 +4,8 @@
 -- SOURCE ONLY until a controlled strict build and all three real legs pass.
 -- Args (absolute): INSTALL_HOME PUBLIC_INSTALLED_CLI PINNED_GHC SUPERVISOR
 -- SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE ABSENT_OWNED_DIR.
+-- Optional prefix: --cases one,zero,multiple selects a nonempty subset in
+-- the fixed corpus order. Default is all three; all fixture bytes stay bound.
 -- PUBLIC_INSTALLED_CLI is INSTALL_HOME/bin/jvm-unknown-java25-ghc. Every
 -- public call is Main.hs ONLY: no home/worker/sidecar/entry/tool/resource
 -- override. InstalledCompiler clears GHC_JVM_HOME/JAVA_HOME; default resource
@@ -11,7 +13,7 @@
 --
 -- Three immutable fixtures: one rawNegate worker -> plan+six-key receipt;
 -- Hello -> neither; three raw arithmetic workers -> neither. All fresh
--- pinned native -O1 controls run BEFORE the first public CLI invocation.
+-- pinned native -O1 controls for selected cases run BEFORE any public CLI call.
 -- Sources, raw captures, input bindings, products, extracted plan/class/entry
 -- evidence and copied-JAR results remain in the exclusively acquired directory.
 -- Python is TEST ONLY the existing receipt/archive contract and sandbox
@@ -43,7 +45,7 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Monad (forM, forM_, unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import Data.List (isPrefixOf, sort)
+import Data.List (isPrefixOf, nub, sort)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Utf8
 import Data.Word (Word8)
@@ -84,6 +86,23 @@ fixtures =
       "d4d1bbe78915fc976bc002fe6015cf8396e92377ab6ccc4e0d3450627ff94917" Nothing 12
   ]
 
+fixtureCase :: Fixture -> String
+fixtureCase (Fixture name _ _ _ _) = takeWhile (/= '-') name
+
+selectCases :: [String] -> Either String ([Fixture], [String])
+selectCases ("--cases":value:args)
+  | any null names || any (`notElem` map fixtureCase fixtures) names
+      || length names /= length (nub names) =
+      Left "UNRUN: --cases requires distinct names from one,zero,multiple"
+  | otherwise = Right (filter ((`elem` names) . fixtureCase) fixtures, args)
+  where
+    names = split value
+    split text = case break (== ',') text of
+      (name, []) -> [name]
+      (name, _:rest) -> name : split rest
+selectCases ["--cases"] = Left "UNRUN: --cases needs a comma-separated selection"
+selectCases args = Right (fixtures, args)
+
 pinnedGhc :: FilePath
 pinnedGhc = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
@@ -96,16 +115,16 @@ require = either (ioError . userError . show) return
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  args <- getArgs
+  (selected, args) <- getArgs >>= require . selectCases
   case args of
     [home, cli, ghc, sup, sha, py, repo, jdk, profile, owned] -> do
       assert "absolute NUL-free paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
       assert "exact pinned native GHC" (ghc == pinnedGhc)
-      check (Tools home cli ghc sup sha py repo jdk profile) owned
+      check (Tools home cli ghc sup sha py repo jdk profile) owned selected
     _ -> ioError (userError "UNRUN: expected INSTALL_HOME PUBLIC_INSTALLED_CLI PINNED_GHC SUPERVISOR SHA256SUM PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE ABSENT_OWNED_DIR")
 
-check :: Tools -> FilePath -> IO ()
-check tools spelling = do
+check :: Tools -> FilePath -> [Fixture] -> IO ()
+check tools spelling selected = do
   actualCli <- canonicalizePath (installedCli tools)
   expectedCli <- canonicalizePath (installHome tools </> "bin/jvm-unknown-java25-ghc")
   assert "actual PUBLIC installed canonical CLI" (actualCli == expectedCli)
@@ -125,10 +144,10 @@ check tools spelling = do
   createDirectory spelling
   owned <- canonicalizePath spelling
   before <- bindings tools paths
-  writeFile (owned </> "input-bindings.before.txt") (show (tools, before) ++ "\n")
-  report owned 0
-  -- No installed compile occurs until ALL three independent native controls.
-  products <- forM fixtures (prepare tools owned java jdk)
+  writeFile (owned </> "input-bindings.before.txt") (show (tools, map fixtureCase selected, before) ++ "\n")
+  report owned selected 0
+  -- All selected independent native controls precede any installed compile.
+  products <- forM selected (prepare tools owned java jdk)
   forM_ (zip ([1..] :: [Int]) products) $ \(completed, Product name dir source native worker) -> do
     let output = dir </> "Main.jar"
         inspectDir = dir </> "receipt-evidence"
@@ -159,16 +178,19 @@ check tools spelling = do
       [path] -> BS.readFile (repository tools </> path)
       _ -> ioError (userError "missing/ambiguous fixed fixture")
     assert "compiled source stays exact" . (== original) =<< BS.readFile source
-    report owned completed
+    report owned selected completed
     putStrLn ("PASS " ++ name ++ ": actual public automatic-plan behavior + native-equal copied Main IO JAR")
   after <- bindings tools paths
   writeFile (owned </> "input-bindings.after.txt") (show after ++ "\n")
   assert "all consumed tools/helpers/fixtures unchanged" (before == after)
-  putStrLn "PASS 3/3 PUBLIC auto-plan cases (one/zero/multiple); consumed-document independent hash proof remains separate"
+  putStrLn ("PASS " ++ show (length selected) ++ "/" ++ show (length selected)
+    ++ " selected PUBLIC auto-plan cases " ++ show (map fixtureCase selected)
+    ++ " (corpus_total=3); consumed-document independent hash proof remains separate")
 
-report :: FilePath -> Int -> IO ()
-report owned passed = writeFile (owned </> "case-status.txt")
-  ("selected=3; pass=" ++ show passed ++ "; remaining_unqualified=" ++ show (3-passed) ++ "\n")
+report :: FilePath -> [Fixture] -> Int -> IO ()
+report owned selected passed = writeFile (owned </> "case-status.txt")
+  ("selected=" ++ show (length selected) ++ "; corpus_total=3; cases=" ++ show (map fixtureCase selected)
+    ++ "; pass=" ++ show passed ++ "; remaining_unqualified=" ++ show (length selected-passed) ++ "\n")
 
 prepare :: Tools -> FilePath -> FilePath -> FilePath -> Fixture -> IO Product
 prepare tools owned java jdk (Fixture name relative expected worker count) = do
