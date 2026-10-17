@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | TEST ONLY: actual Haskell arithmetic/predicate/chain/chain-three/negate acceptance.
+-- | TEST ONLY: actual Haskell whole-method family acceptance.
 -- SOURCE ONLY until the controlled native/frontend/compiler/runtime run.
 --
 -- Args (absolute): INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC
 -- PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK COMPILER_PROFILE FRESH_OWNED_DIR.
 -- Optional leading --families NAME[,NAME...] selects known families in corpus
--- order. All five fixture files remain bound before/after every run.
+-- order. ALL corpus fixture paths remain bound before/after every run;
+-- shared fixture paths repeat once per family record.
 -- PLAN_ENCODER is the existing production plan-model/EncoderMain executable,
 -- built with all current PlanRoute lanes. INSTALL_HOME must bind a compiler
 -- containing the aceef9c4 --trace-phases first-target record. An old compiler
@@ -94,6 +95,9 @@ families =
   , Family "chain" "native-hs/plan-int-chain/fixtures/chain/Main.hs" "rawChain" 12
   , Family "chain-three" "native-hs/plan-int-chain-three/fixtures/chain-three/Main.hs" "rawThree" 12
   , Family "negate" "native-hs/plan-int-negate/fixtures/negate/Main.hs" "rawNegate" 9
+  , Family "order-le" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawLeCase" 36
+  , Family "order-ge" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawGeCase" 36
+  , Family "neq-case" "native-hs/plan-int-ordercase/fixtures/ordercase/Main.hs" "rawNeqCase" 36
   ]
 
 pinnedGhc :: FilePath
