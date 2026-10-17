@@ -51,8 +51,12 @@
 --   'FullValidation'. Python-validator parity for the fresh-JSTG lane
 --   is outstanding: cross-check results via the Java path until that
 --   parity is qualified. Python stays dev\/oracle tooling otherwise.
--- * Metadata pruning is NOT wired: @jrPrune = True@ refuses loudly.
---   The Java @Pruner@ path is untouched.
+-- * Metadata pruning through the legacy entry is NOT wired:
+--   @jrPrune = True@ via 'runSourceToJar' refuses loudly. The
+--   additive 'runSourceToJarPruned' entry wires supervised
+--   attestation + filtering before atomic publication instead
+--   (real-Java-Pruner and Python-oracle legs owed before any support
+--   claim). The Java @Pruner@ path itself is untouched.
 -- * Phase announcements (@Compiling@\/@Linking@ demo parity) stay
 --   with the CLI wrapper, not this library.
 -- * This module is a prototype slice, not the installed compiler: no
@@ -88,6 +92,7 @@ module SourceToJar
   , assembleCommand
   , runSourceToJar
   , runSourceToJarAnnounced
+  , runSourceToJarPruned
   , Announcer
   , renderFailure
   ) where
@@ -130,6 +135,12 @@ import Pipeline
   , runPipeline
   )
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import PruneStage
+  ( PruneRequest (..)
+  , PruneTools (..)
+  , PrunedStage (..)
+  , runPruneStage
+  )
 import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
@@ -177,6 +188,7 @@ data JarFailure
   | JarAssemble !String
   | JarPublish !String
   | JarStage !String
+  | JarPrune !String
   deriving (Eq, Show)
 
 -- | Admission evidence for one published JAR: paths, byte counts, and
@@ -268,7 +280,11 @@ silentAnnouncer :: Announcer
 silentAnnouncer _ = return ()
 
 runSourceToJar :: JarRequest -> IO (Either JarFailure JarSuccess)
-runSourceToJar = runSourceToJarAnnounced silentAnnouncer
+runSourceToJar req = do
+  outcome <- entryWith Nothing silentAnnouncer req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, _) -> return (Right success)
 
 -- | 'runSourceToJar' with stage announcements. The announcer fires
 -- exactly twice on the success path (before the frontend pipeline,
@@ -278,11 +294,39 @@ runSourceToJar = runSourceToJarAnnounced silentAnnouncer
 -- with the additive pruning consumer shape.
 runSourceToJarAnnounced :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
 runSourceToJarAnnounced ann req = do
+  outcome <- entryWith Nothing ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, _) -> return (Right success)
+
+-- | Pruning consumer: like 'runSourceToJar' but the assembled staging
+-- JAR passes through supervised prune attestation + filtering before
+-- atomic publication, returning the pruned receipt alongside. The
+-- entry implies pruning ('PruneTools' supplied); the legacy entry
+-- keeps its loud 'jrPrune' refusal unchanged. 'JarRequest' shape is
+-- untouched for harness compatibility; publication stays atomic and
+-- final here, never inside the prune module. Real-Java-Pruner and
+-- Python-oracle legs are owed to qualification before any support
+-- claim; the adapter bound must exceed the tool timeout (enforced
+-- inside 'runPruneStage').
+runSourceToJarPruned :: PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
+runSourceToJarPruned tools adapterSecs req = do
+  outcome <- entryWith (Just (tools, adapterSecs)) silentAnnouncer req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, Just pruned) -> return (Right (success, pruned))
+    Right _ ->
+      return (Left (JarPublish (jrOutput req ++ ": pruned stage missing after success")))
+
+-- | Shared guarded entry: usage/identity preflight, masked staging,
+-- and genuine-async propagation are identical for every consumer.
+entryWith :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+entryWith spec ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRun ann req) :: IO (Either SomeException (Either JarFailure JarSuccess))
+      Right () -> maskedRun spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
   case result of
     Right outcome -> return outcome
     Left err -> case fromAsync err of
@@ -296,8 +340,8 @@ runSourceToJarAnnounced ann req = do
 -- successfully allocated root on every path (normal exit, sync
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
-maskedRun :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
-maskedRun ann req =
+maskedRun :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+maskedRun spec ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -306,7 +350,7 @@ maskedRun ann req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStages ann req stage))
+          restore (runStages spec ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -349,8 +393,8 @@ freshStageDir base = go candidates
 
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
-runStages :: Announcer -> JarRequest -> FilePath -> IO (Either JarFailure JarSuccess)
-runStages ann req stage = do
+runStages :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runStages spec ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -402,24 +446,60 @@ runStages ann req stage = do
                                   assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                                   case assembled of
                                     Left why -> return (Left (JarAssemble why))
-                                    Right () -> do
-                                      -- Size the fully assembled staging
-                                      -- JAR first: a sizing failure
-                                      -- refuses with the previous output
-                                      -- untouched, and publication stays
-                                      -- the final failable product step.
-                                      staged <- tryFileSize buildingJar
-                                      case staged of
-                                        Left why -> return (Left (JarPublish why))
-                                        Right n -> do
-                                          published <- tryPublish (jrOutput req) buildingJar
-                                          case published of
-                                            Left why -> return (Left (JarPublish why))
-                                            Right () ->
-                                              return
-                                                (Right
-                                                  (JarSuccess
-                                                    (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac)))
+                                    Right () ->
+                                      finishAssembly spec req stage got cc ac buildingJar sup timeout cpu caps
+
+-- | Post-assembly finish: size the staging JAR first (a sizing
+-- failure refuses with the previous output untouched), then publish
+-- atomically as the final failable product step. With a prune spec,
+-- the assembled JAR passes through supervised attestation +
+-- filtering first and the STAGED output is what gets sized and
+-- published; without one the assembled JAR publishes directly, so
+-- the legacy path is byte-for-byte the old behavior.
+finishAssembly :: Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly Nothing req _ got cc ac buildingJar _ _ _ _ = do
+  staged <- tryFileSize buildingJar
+  case staged of
+    Left why -> return (Left (JarPublish why))
+    Right n -> do
+      published <- tryPublish (jrOutput req) buildingJar
+      case published of
+        Left why -> return (Left (JarPublish why))
+        Right () ->
+          return
+            (Right
+              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
+finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps =
+  case jrDigestProvider req of
+    Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
+    Just digest -> do
+      pruned <-
+        runPruneStage
+          (PruneRequest
+            { prTools = tools
+            , prSupervisor = sup
+            , prAssembledJar = buildingJar
+            , prStageDir = stage
+            , prTimeoutSecs = timeout
+            , prCpuSecs = cpu
+            , prAdapterSecs = adapterSecs
+            , prCaps = caps
+            , prDigest = digest
+            })
+      case pruned of
+        Left failure -> return (Left (JarPrune (show failure)))
+        Right ps -> do
+          staged <- tryFileSize (psStagedJar ps)
+          case staged of
+            Left why -> return (Left (JarPublish why))
+            Right n -> do
+              published <- tryPublish (jrOutput req) (psStagedJar ps)
+              case published of
+                Left why -> return (Left (JarPublish why))
+                Right () ->
+                  return
+                    (Right
+                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Just ps))
 
 -- | Caller-input checks that need no IO: absolute paths, known opt
 -- level, and the explicit prune refusal (pruning is outstanding,
@@ -667,6 +747,7 @@ renderFailure failure = tailCap 8192 (go failure)
     go (JarAssemble why) = why
     go (JarPublish why) = why
     go (JarStage why) = why
+    go (JarPrune why) = why
 
 -- | Render one pipeline refusal with the same decoded-tail shape as
 -- 'runStage' diagnostics.

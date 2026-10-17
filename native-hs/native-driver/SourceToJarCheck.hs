@@ -43,6 +43,7 @@ import InstalledResources (InstalledLayout (..), schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
+import PruneStage (PruneTools (..))
 import SourceToJar
   ( JarFailure (..)
   , JarRequest (..)
@@ -55,6 +56,7 @@ import SourceToJar
   , renderFailure
   , runSourceToJar
   , runSourceToJarAnnounced
+  , runSourceToJarPruned
   )
 import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
 import System.Directory
@@ -333,6 +335,26 @@ schemaLegs sandbox = do
     isDigestRefusal (Left why) = "pinned schema hash" `isInfixOf` why
     isDigestRefusal _ = False
 
+-- | Pruning-consumer contract legs (no tools): the pruned entry
+-- guards usage before any spawn exactly like the legacy entry, and
+-- the legacy entry keeps its loud prune refusal. Full prune flow
+-- plus real-Java-Pruner and Python-oracle legs are owed to
+-- qualification with tools.
+pruneLegs :: IO Int
+pruneLegs = do
+  let tools = PruneTools "/bin/java" ["/abs/cp.jar"]
+      badReq = (baseReq "/abs/in.hs" "/abs/out.jar") {jrPrune = True, jrOpt = "bogus"}
+  prunedRefused <- runSourceToJarPruned tools 6.0 badReq
+  first <- check "pruned entry refuses usage before any spawn" (isUsage prunedRefused)
+  legacyRefused <- runSourceToJar badReq
+  second <- check "legacy entry keeps loud prune refusal" (isPruneRefusal legacyRefused)
+  return (first + second)
+  where
+    isUsage (Left (JarUsage _)) = True
+    isUsage _ = False
+    isPruneRefusal (Left (JarUsage why)) = "prune not yet migrated" `isInfixOf` why
+    isPruneRefusal _ = False
+
 -- | Announcer legs (no tools): a preflight refusal returns the same
 -- 'JarUsage' through the announced entry and never fires the
 -- announcer; success-path announcements are owed to a real run.
@@ -360,7 +382,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs])
         return (sum own))
   if fails /= 0
     then do
