@@ -129,6 +129,7 @@ import Control.Exception
   , IOException
   , SomeAsyncException
   , SomeException
+  , bracket
   , catch
   , finally
   , fromException
@@ -1081,12 +1082,14 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
 -- file this call created is ever removed, and only on a failed write;
 -- a failed open removes nothing.
 --
--- Async discipline: the whole acquisition runs masked and only the
--- blocking write restores interruptibility. The raw descriptor is
--- closed ONLY before the handle transfer; after the transfer the
--- handle is the single owner and only 'hClose' runs, so no
--- double-close can hand a recycled descriptor to another thread.
--- Cleanup on failure closes and unlinks exactly once per outcome.
+-- Async discipline through the standard 'bracket' ownership: the
+-- whole acquisition runs masked and only the blocking write restores
+-- interruptibility. The raw descriptor is closed ONLY before the
+-- handle transfer (transfer failure closes and unlinks); after the
+-- transfer the handle is the single owner closed exactly once by the
+-- bracket release, so no double-close can hand a recycled descriptor
+-- to another thread. Every failure unlinks the owned created path
+-- and async cancellations propagate; a failed open removes nothing.
 writeBytesExclusive :: FilePath -> BS.ByteString -> IO (Either String ())
 writeBytesExclusive path bytes = mask $ \restore -> do
   opened <-
@@ -1095,10 +1098,10 @@ writeBytesExclusive path bytes = mask $ \restore -> do
     Left _ ->
       return (Left ("refusing to create over an existing path: " ++ path))
     Right fd -> do
-      result <- try (do
-        handle <- fdToHandle fd `onException` closeRaw fd
-        restore (BS.hPut handle bytes) `onException` abandon handle
-        hClose handle) :: IO (Either IOException ())
+      result <- try (bracket
+        (fdToHandle fd `onException` (closeRaw fd >> unlinkOwned))
+        hClose
+        (\handle -> restore (BS.hPut handle bytes) `onException` unlinkOwned)) :: IO (Either IOException ())
       case result of
         Left err -> do
           removeFile path `catch` ignoreOwned
@@ -1106,7 +1109,7 @@ writeBytesExclusive path bytes = mask $ \restore -> do
         Right () -> return (Right ())
   where
     closeRaw fd = closeFd fd `catch` ignoreOwned
-    abandon handle = (hClose handle `catch` ignoreOwned) >> (removeFile path `catch` ignoreOwned)
+    unlinkOwned = removeFile path `catch` ignoreOwned
     ignoreOwned :: IOException -> IO ()
     ignoreOwned _ = return ()
 

@@ -476,7 +476,13 @@ autoGuardLegs sandbox = do
       (isRefusal takenRes && keptBytes == "untouchable")
   danglingRes <- writeBytesExclusive dangling (BS.pack (bytes "plan"))
   eighth <- check "exclusive write refuses a dangling symlink" (isRefusal danglingRes)
-  return (first + second + third + fourth + fifth + sixth + seventh + eighth)
+  parentlessRes <-
+    writeBytesExclusive (sandbox </> "no-such-dir" </> "x.bin") (BS.pack (bytes "plan"))
+  ninth <-
+    check
+      "exclusive write fails closed with nothing created on a missing parent"
+      (isRefusal parentlessRes)
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth + ninth)
   where
     isUsage (Left (JarUsage _)) = True
     isUsage _ = False
