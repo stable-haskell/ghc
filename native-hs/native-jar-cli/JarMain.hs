@@ -141,10 +141,8 @@ usage prog =
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
-    ++ "  prototype limits (unverified): prune passed bound\n"
-    ++ "  closed-profile runs on one pinned prefix only (evidence\n"
-    ++ "  IDs live in project status, not here), no timings, fixed\n"
-    ++ "  1MiB caps, native validation without Python-parity proof."
+    ++ "  Early demo: --prune enables experimental metadata pruning.\n"
+    ++ "  Per-stage diagnostic cap: 1 MiB; timings unavailable."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@ like the reference CLI.
