@@ -590,6 +590,9 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
 	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
@@ -602,6 +605,9 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
 	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-check \
 	  native-hs/native-driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"
@@ -614,6 +620,9 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
 	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-check \
 	  native-hs/native-jar-accept/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
@@ -751,16 +760,19 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
 	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix outcome-check \
 	  native-hs/native-jar-accept/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
 
-native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, jstg-reader, jstg-lowerer, worker-encoder, native-driver, native-pipeline, driver-slice, jstg-input, installed-resources, jstg-validate, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
+native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan-auto, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, jstg-reader, jstg-lowerer, worker-encoder, native-driver, native-pipeline, driver-slice, jstg-input, installed-resources, jstg-validate, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/targetaccept-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/targetaccept-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
+	  -inative-hs/plan-auto -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate \
 	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
 	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-validate \

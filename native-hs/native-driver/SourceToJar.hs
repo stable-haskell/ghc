@@ -59,6 +59,11 @@
 --   claim). The Java @Pruner@ path itself is untouched.
 -- * Phase announcements (@Compiling@\/@Linking@ demo parity) stay
 --   with the CLI wrapper, not this library.
+-- * The legacy entries never attempt automatic worker selection: only
+--   the additive 'runSourceToJarAuto' entry compiles with
+--   @--record-targets@ and binds the record through the frozen
+--   compiler-owned archive helper (see the auto section below). A
+--   selection never falls back to ordinary output.
 -- * This module is a prototype slice, not the installed compiler: no
 --   version binding beyond the Java probe, no timings record, no
 --   boot-index revalidation beyond 'Pipeline' admission. Discovery
@@ -95,6 +100,13 @@ module SourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
   , runSourceToJarPrunedAnnounced
+  , runSourceToJarAuto
+  , runSourceToJarAutoAnnounced
+  , AutoTools (..)
+  , AutoApplied (..)
+  , compileRecordCommand
+  , autoArchiveCommand
+  , planSidecarFor
   , Announcer
   , renderFailure
   , renderPrune
@@ -105,6 +117,8 @@ import qualified AtomicOutput
 import qualified Data.ByteString as BS
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
+import qualified NativePlanAuto as Auto
+import qualified PlanRoute
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception
@@ -132,13 +146,16 @@ import InstalledResources
   , JavaBinding (..)
   , discoverInstalledResources
   )
-import Jstg.Json (JVal)
+import Jstg.Gate (Ident (..))
+import Jstg.Json (JVal (..), parseJson)
 import Pipeline
   ( PipelineFailure (..)
   , PipelineRequest (..)
   , PipelineSuccess (..)
   , runPipeline
   )
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanModel (Plan, WorkerIdent (..), encodePlan)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage
   ( PruneFailure (..)
@@ -195,6 +212,7 @@ data JarFailure
   | JarPublish !String
   | JarStage !String
   | JarPrune !String
+  | JarAuto !String
   deriving (Eq, Show)
 
 -- | Admission evidence for one published JAR: paths, byte counts, and
@@ -556,6 +574,458 @@ finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup t
                     (Right
                       (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Just ps))
 
+-- ------------------------------------------------------------------
+-- Automatic native single-worker consumer (Goal 0029 direction).
+--
+-- SOURCE ONLY, UNRUN: strict pinned-GHC-9.14 -Wall -Werror
+-- typecheck, focused legs, and execution are owed to a Root strict
+-- window (heavy lease held elsewhere); no GHC\/java\/build launch here.
+--
+-- Opt-in entry 'runSourceToJarAuto': the legacy entries behave
+-- byte-for-byte as before. With auto enabled, the stages run the
+-- ordinary pipeline, then thread ExpectedBindings (entry "Main" per
+-- the slice entry contract shared with 'entryDocFile', doc/source
+-- SHAs via the caller digest provider), compile once with the same
+-- Java writer plus @--record-targets@ into owned staging, bounded
+-- decode (1MiB, 1024 rows) plus per-row lane classification over the
+-- actual entry document, and 'decideAuto'. KeepOrdinary
+-- (zero\/multiple\/budget\/geometry) finishes the ordinary product;
+-- RefuseAuto and every post-selection failure refuse loudly with no
+-- fallback. RecompileOne binds every recorded targetClasses key
+-- against the ACTUAL ordinary JAR through the frozen compiler-owned
+-- archive helper (see 'autoArchiveCommand'), writes the per-document
+-- plan sidecar (mirroring PlanBridge.sidecarFor), recompiles with the
+-- same writer, revalidates the recompiled JAR through the helper,
+-- assembles, and publishes atomically. A record failure fails the
+-- compiler even when the ordinary JAR was already written; this
+-- consumer then refuses and never publishes. Staging names are fixed
+-- ONLY inside fresh exclusively-owned staging; the sidecar name
+-- derives per-document and the --record\/--jar paths are always
+-- distinct owned paths, so no shared resource collides.
+-- ------------------------------------------------------------------
+
+-- | Enabling marker for the automatic single-worker path. The
+-- archive-binding helper resolves from the installed layout at
+-- runtime (frozen @ghcjvm.compiler.AutoArchiveCheck@ argv, see
+-- 'autoArchiveCommand'); nothing extra for the caller to bind.
+data AutoTools = AutoTools deriving (Eq, Show)
+
+-- | Evidence for one applied automatic recompilation: the selected
+-- worker plus its helper-bound emitted class entry. 'Nothing' when
+-- the ordinary product stands (zero\/multiple\/budget\/geometry).
+-- Class bytes remain the Java receipt's business (ADR 0026);
+-- this is the selection record, not a second receipt.
+data AutoApplied = AutoApplied
+  { aaWorker :: !WorkerIdent
+  , aaClassEntry :: !String
+  } deriving (Eq, Show)
+
+-- | 'runSourceToJar' with automatic single-worker selection. The
+-- announcer fires exactly twice on the success path just like the
+-- plain announced entry; internal auto steps (record decode,
+-- helper binding, recompile) carry typed receipts, not announcements.
+runSourceToJarAuto :: AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runSourceToJarAuto tools = runSourceToJarAutoAnnounced silentAnnouncer tools
+
+-- | 'runSourceToJarAuto' with stage announcements.
+runSourceToJarAutoAnnounced :: Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runSourceToJarAutoAnnounced ann tools req = do
+  outcome <- entryAuto tools ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, applied) -> return (Right (success, applied))
+
+-- | Shared guarded auto entry: the full legacy usage preflight
+-- (including the prune refusal -- auto does not prune either),
+-- identity checks, masked staging, and genuine-async propagation are
+-- identical to every other consumer.
+entryAuto :: AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+entryAuto tools ann req = do
+  result <- try (do
+    pre <- preflight req
+    case pre of
+      Left failure -> return (Left failure)
+      Right () -> maskedRunAuto tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
+  case result of
+    Right outcome -> return outcome
+    Left err
+      | isAsync err -> throwIO err
+      | otherwise ->
+          return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
+
+-- | Staged auto run with no async leak: same ownership discipline as
+-- 'maskedRun' (fresh exclusively-owned root under one mask, always
+-- removed). Duplicated rather than generalized so the shared legacy
+-- path stays byte-identical in source.
+maskedRunAuto :: AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+maskedRunAuto tools ann req =
+  mask $ \restore -> do
+    fresh <- freshStageDir (jrOutput req)
+    case fresh of
+      Left why -> return (Left (JarStage why))
+      Right stage ->
+        (do
+          createDirectoryIfMissing True (stage </> "jstg")
+          createDirectoryIfMissing True (stage </> "ghc")
+          restore (runStagesAuto tools ann req stage))
+        `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
+  where
+    ignoreIO :: IOException -> IO ()
+    ignoreIO _ = return ()
+
+-- | The auto stages in order: discovery, JDK probe, JSTG stage,
+-- document collection, and sibling validation are the same calls as
+-- the legacy path; only the compile step carries @--record-targets@
+-- and the continuation decides ordinary finish versus selected
+-- recompile. The first refusal wins.
+runStagesAuto :: AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runStagesAuto _tools ann req stage = do
+  disco <- discoverInstalledResources (jrHome req)
+  case disco of
+    Left refusal -> return (Left (JarDiscovery (show refusal)))
+    Right resources -> do
+      let layout = layoutOf resources
+      case javaExeOf resources of
+        Left why -> return (Left (JarDiscovery why))
+        Right java -> do
+          probe <- checkJava25 req java
+          case probe of
+            Left why -> return (Left (JarJdk why))
+            Right () -> do
+              let jstgDir = stage </> "jstg"
+                  ghcDir = stage </> "ghc"
+                  jstgFile = entryDocFile jstgDir
+                  programJar = stage </> "program.jar"
+                  buildingJar = stage </> "out.jar"
+                  recordFile = stage </> "targets.json"
+              ann ("Compiling " ++ takeFileName (jrSource req))
+              jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
+              case jstg of
+                Left failure -> return (Left (JarJSTG failure))
+                Right got -> do
+                  docs <- collectDocs jstgDir
+                  case docs of
+                    Left why ->
+                      return (Left (JarJSTG (JstgUnreadable jstgDir why)))
+                    Right files
+                      | null files ->
+                          return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
+                      | psPublish got `notElem` files ->
+                          return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                      | otherwise -> do
+                          extra <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                          case extra of
+                            Left failure -> return (Left failure)
+                            Right () -> autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile
+
+-- | Post-JSTG auto continuation: ExpectedBindings, one record
+-- compile, decode\/classify\/decide, then the ordinary finish or the
+-- selected recompile. The --record and --jar paths are always
+-- distinct owned staging paths (the compiler additionally rejects
+-- aliases before mutation); a record failure fails the compile stage
+-- and never reaches publication.
+autoAfterDocs :: Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile = do
+  let layout = layoutOf resources
+      cp = buildClasspath layout
+      caps = jrCaps req
+      timeout = jrTimeoutSecs req
+      cpu = jrCpuSecs req
+      sup = jrSupervisor req
+  bound <- autoBindings req jstgFile
+  case bound of
+    Left failure -> return (Left failure)
+    Right expected -> do
+      let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
+      ann ("Linking " ++ takeFileName (jrOutput req))
+      compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+      case compiled of
+        Left why -> return (Left (JarCompile why))
+        Right () -> do
+          decision <- decideAutoFor req expected recordFile jstgFile
+          case decision of
+            Left failure -> return (Left failure)
+            Right (Auto.KeepOrdinary _, _) -> do
+              let ac = assembleCommand java layout programJar buildingJar
+              assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+              case assembled of
+                Left why -> return (Left (JarAssemble why))
+                Right () -> finishOrdinaryAuto req got cc ac buildingJar
+            Right (Auto.RefuseAuto reason, _) ->
+              return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
+            Right (Auto.RecompileOne worker plan, decoded) ->
+              recompileAuto req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan
+
+-- | Ordinary finish for the auto entry: size then atomic publish,
+-- exactly the legacy product shape, with no applied worker.
+finishOrdinaryAuto :: JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+finishOrdinaryAuto req got cc ac buildingJar = do
+  staged <- tryFileSize buildingJar
+  case staged of
+    Left why -> return (Left (JarPublish why))
+    Right n -> do
+      published <- tryPublish (jrOutput req) buildingJar
+      case published of
+        Left why -> return (Left (JarPublish why))
+        Right () ->
+          return
+            (Right
+              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
+
+-- | Entry module named in ExpectedBindings: the slice entry contract
+-- shared with 'entryDocFile' (this slice runs @Main.main@), never a
+-- parsed Haskell name or a guessed @-main-is@ spelling.
+autoEntryModule :: String
+autoEntryModule = "Main"
+
+-- | Thread ExpectedBindings through the established caller digest
+-- provider: the actual source SHA over the compiled source file and
+-- the actual document SHA over the entry bytes the compiler just
+-- consumed. No hash is computed in Haskell. A missing provider or a
+-- provider refusal fails the auto path loudly.
+autoBindings :: JarRequest -> FilePath -> IO (Either JarFailure Auto.ExpectedBindings)
+autoBindings req entryDoc =
+  case jrDigestProvider req of
+    Nothing ->
+      return (Left (JarUsage "automatic worker selection needs a digest provider; refusing"))
+    Just provider -> do
+      srcSha <- provider (jrSource req)
+      case srcSha of
+        Left why -> return (Left (JarAuto ("source digest refused: " ++ why)))
+        Right src -> do
+          docSha <- provider entryDoc
+          case docSha of
+            Left why -> return (Left (JarAuto ("entry document digest refused: " ++ why)))
+            Right doc -> return (Right (Auto.ExpectedBindings autoEntryModule doc src))
+
+-- | Bounded record read plus entry-document reread, strict decode,
+-- per-row classification, and the frozen 'decideAuto'. Returns the
+-- decision with the decoded record (the recompile path binds the
+-- selection against it). Every failure is a refusal value; nothing
+-- here executes a plan or touches output.
+decideAutoFor :: JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (Auto.AutoDecision, Auto.TargetRecord))
+decideAutoFor req expected recordFile entryDoc = do
+  record <- readBoundedInput targetRecordCap recordFile
+  case record of
+    Left failure ->
+      return (Left (JarAuto ("target record unreadable: " ++ show failure)))
+    Right bounded ->
+      case parseJson (decodedText bounded) of
+        Left why -> return (Left (JarAuto ("target record unparsable: " ++ why)))
+        Right raw ->
+          case Auto.decodeTargetRecord expected raw of
+            Left why -> return (Left (JarAuto ("target record refused: " ++ show why)))
+            Right decoded -> do
+              doc <- readBoundedInput (jrMaxJstgBytes req) entryDoc
+              case doc of
+                Left failure ->
+                  return (Left (JarAuto ("entry document reread refused: " ++ show failure)))
+                Right docBounded ->
+                  case parseJson (decodedText docBounded) of
+                    Left why ->
+                      return (Left (JarAuto ("entry document reparse refused: " ++ why)))
+                    Right docVal ->
+                      case classifyRows expected decoded docVal of
+                        Left why -> return (Left (JarAuto why))
+                        Right classified ->
+                          return
+                            (Right
+                              (Auto.decideAuto expected docVal decoded classified, decoded))
+
+-- | Classify every recorded row over the actual entry document: the
+-- row's own full identity selects the wanted worker and its recorded
+-- method selects the lane parameters. A row without a full qualified
+-- identity refuses rather than classifying a prefix of it.
+classifyRows :: Auto.ExpectedBindings -> Auto.TargetRecord -> JVal -> Either String [(Ident, MethodSpec, PlanRoute.LaneVerdict)]
+classifyRows expected decoded docVal = mapM classify (Auto.targetRows decoded)
+  where
+    classify (ident, method) =
+      case wantedOf ident of
+        Left why -> Left why
+        Right want ->
+          Right
+            (ident, method,
+              PlanRoute.classifyWorker want method (Auto.expDocSha expected) (Auto.expSrcSha expected) docVal)
+
+-- | Wanted worker from a decoded record identity. The decoder already
+-- enforced binding shape; a missing component still refuses here so
+-- classification can never run on a partial identity.
+wantedOf :: Ident -> Either String WantedWorker
+wantedOf ident =
+  case (identUnit ident, identModule ident, identName ident, identNs ident) of
+    (Just unit, Just modul, Just name, Just ns) ->
+      Right (WantedWorker unit modul name ns)
+    _ ->
+      Left "automatic worker selection refused: record worker lacks a full qualified identity"
+
+-- | Selected-worker recompile: bind the record against the actual
+-- ordinary JAR first, then write the per-document plan sidecar,
+-- recompile with the same writer and document list, revalidate the
+-- recompiled JAR through the helper, assemble, and publish
+-- atomically. EVERY failure after selection refuses with no fallback
+-- to ordinary output: a missing\/failing helper, a sidecar write
+-- failure, a recompile failure, a revalidation failure, an assembly
+-- failure, or a publish failure all end here.
+recompileAuto :: JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+recompileAuto req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan = do
+  let layout = layoutOf resources
+      cp = buildClasspath layout
+      caps = jrCaps req
+      timeout = jrTimeoutSecs req
+      cpu = jrCpuSecs req
+      sup = jrSupervisor req
+      stageDir = takeDirectory programJar
+      programAuto = stageDir </> "program-auto.jar"
+  bound <- bindArchive sup java cp timeout cpu caps recordFile programJar
+  case bound of
+    Left failure -> return (Left failure)
+    Right () ->
+      case selectApplied decoded worker of
+        Left why -> return (Left (JarAuto why))
+        Right classEntry -> do
+          side <- writePlanSidecar entryDoc plan
+          case side of
+            Left why -> return (Left (JarAuto why))
+            Right () -> do
+              let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
+              recompiled <- runStage sup (scTool rc) (scArgs rc) timeout cpu caps "compiler"
+              case recompiled of
+                Left why ->
+                  return (Left (JarAuto ("automatic recompile refused with no fallback: " ++ why)))
+                Right () -> do
+                  recheck <- bindArchive sup java cp timeout cpu caps recordFile programAuto
+                  case recheck of
+                    Left failure -> return (Left failure)
+                    Right () -> do
+                      let ac = assembleCommand java layout programAuto buildingJar
+                      assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                      case assembled of
+                        Left why -> return (Left (JarAssemble why))
+                        Right () -> do
+                          staged <- tryFileSize buildingJar
+                          case staged of
+                            Left why -> return (Left (JarPublish why))
+                            Right n -> do
+                              published <- tryPublish (jrOutput req) buildingJar
+                              case published of
+                                Left why -> return (Left (JarPublish why))
+                                Right () ->
+                                  return
+                                    (Right
+                                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
+                                        Just (AutoApplied worker classEntry)))
+
+-- | Run the frozen compiler-owned archive helper over one JAR:
+-- @AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ exits 0 silently only
+-- after exact record\/entry\/class-bytes\/method\/link-label
+-- verification, nonzero with a bounded diagnostic otherwise. No
+-- result protocol: the helper returns status only, and Haskell
+-- already owns the ExpectedBindings\/decode\/classify\/decide side.
+-- A missing helper class or any nonzero exit refuses with no fallback
+-- to ordinary output. FROZEN helper contract (for the retained helper
+-- author; no shared-file writes): new path
+-- @jvm\/compiler\/src\/ghcjvm\/compiler\/AutoArchiveCheck.java@ built
+-- by the existing compiler-build driver (java.base JarFile\/ClassFile
+-- plus @ghcjvm.rts.Json@, no new dependency, no Goal 0030 scope
+-- change); argv exactly @RECORD_FILE ORDINARY_JAR@, both absolute;
+-- 0 with silent streams after full verification; 2 on usage error
+-- (argc, relative paths) with a diagnostic; 3 on content refusal;
+-- 4 on IO\/unreadable\/oversized; empty stdout always; read-only, no
+-- network. Bounds: record at most 1048576 bytes, 1..1024 rows, class
+-- entries at most 16MiB, link manifests at most 1MiB. Budget-marker
+-- records refuse (the decision layer turns budget into ordinary
+-- before the helper ever runs).
+bindArchive :: FilePath -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> FilePath -> FilePath -> IO (Either JarFailure ())
+bindArchive sup java cp timeout cpu caps recordFile jarFile = do
+  let hc = autoArchiveCommand java cp recordFile jarFile
+  checked <- runStage sup (scTool hc) (scArgs hc) timeout cpu caps "archive-helper"
+  case checked of
+    Left why ->
+      return (Left (JarAuto ("archive binding refused with no fallback: " ++ why)))
+    Right () -> return (Right ())
+
+-- | Pick the selected worker's recorded class entry from the decoded
+-- record's exact targetClasses keys: exactly one row must carry its
+-- unit\/module\/name\/ns. Zero or several matches refuse rather than
+-- recompiling an ambiguous worker. Duplicate identities cannot occur
+-- (the decoder rejects them), so several matches mean a caller bug.
+selectApplied :: Auto.TargetRecord -> WorkerIdent -> Either String String
+selectApplied decoded worker =
+  case [entry | (ident, entry) <- Auto.targetClasses decoded, identMatchesWorker ident worker] of
+    [entry] -> Right entry
+    _ ->
+      Left "automatic worker selection refused: selected worker lacks a unique recorded class entry"
+
+-- | Full-identity match of a decoded record worker against the
+-- selected worker: unit, module, name, and ns must equal. Surrounding
+-- record keys (entity, ord) are the record's own and stay out of this
+-- comparison.
+identMatchesWorker :: Ident -> WorkerIdent -> Bool
+identMatchesWorker ident worker =
+  identUnit ident == Just (wUnit worker)
+    && identModule ident == Just (wModule worker)
+    && identName ident == Just (wName worker)
+    && identNs ident == Just (wNs worker)
+
+-- | Compilation invocation with the structured target record: the
+-- same Java writer, entry gate, output, and document order as
+-- 'compileCommand', plus @--record-targets@ into an owned staging
+-- file. The record flag never changes the program JAR bytes (the
+-- producer proves this); the legacy command is untouched.
+compileRecordCommand :: FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
+compileRecordCommand java cp programJar recordFile docs =
+  stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
+    "--require-entry", "--record-targets=" ++ recordFile, "--jar", programJar] ++ docs)
+
+-- | Archive-helper invocation: the frozen
+-- @ghcjvm.compiler.AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ argv
+-- (see 'bindArchive'). Built once here so evidence and execution
+-- cannot drift; both paths are caller-owned and absolute.
+autoArchiveCommand :: FilePath -> FilePath -> FilePath -> FilePath -> StageCommand
+autoArchiveCommand java cp recordFile jarFile =
+  stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.AutoArchiveCheck",
+    recordFile, jarFile])
+
+-- | Plan sidecar path for an input document: the exact Haskell mirror
+-- of @PlanBridge.sidecarFor@ (sibling of the document as passed to
+-- the writer; @.jstg.json@ becomes @.plan.json@, anything else gains
+-- @.plan.json@). Per-document derivation, never a fixed shared name.
+planSidecarFor :: FilePath -> FilePath
+planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
+  where
+    suffix = ".jstg.json"
+    sidecarBase base
+      | suffix `isSuffixOf` base =
+          take (length base - length suffix) base ++ ".plan.json"
+      | otherwise = base ++ ".plan.json"
+
+-- | Write the selected plan beside the entry document for the
+-- recompiling writer: canonical 'encodePlan' bytes (the same bytes
+-- the public plan inspection proves canonical). A preexisting sidecar
+-- refuses rather than overwriting; an unwritable path refuses. The
+-- writer treats a present-but-invalid sidecar as fatal, so a bad
+-- write here can only fail the recompile, never silently pass.
+writePlanSidecar :: FilePath -> Plan -> IO (Either String ())
+writePlanSidecar entryDoc plan = do
+  let sidecar = planSidecarFor entryDoc
+  clash <- try (doesFileExist sidecar) :: IO (Either IOException Bool)
+  case clash of
+    Left _ ->
+      return (Left ("plan sidecar state unreadable: " ++ sidecar ++ "; refusing"))
+    Right True ->
+      return (Left ("plan sidecar already present: " ++ sidecar ++ "; refusing rather than overwriting"))
+    Right False -> do
+      written <-
+        try (BS.writeFile sidecar (Encoding.encodeUtf8 (Text.pack (encodePlan plan)))) :: IO (Either IOException ())
+      case written of
+        Left err -> return (Left ("plan sidecar unwritable: " ++ sidecar ++ ": " ++ show err))
+        Right () -> return (Right ())
+
+-- | Target-record read cap: the producer's @TARGET_RECORD_MAX_BYTES@
+-- (1MiB). Anything larger refuses instead of truncating.
+targetRecordCap :: Integer
+targetRecordCap = 1048576
+
 -- | Caller-input checks that need no IO: absolute paths, known opt
 -- level, and the explicit prune refusal (pruning is outstanding,
 -- never silently skipped).
@@ -812,6 +1282,7 @@ renderFailure failure = tailCap 8192 (go failure)
     go (JarPublish why) = why
     go (JarStage why) = why
     go (JarPrune why) = why
+    go (JarAuto why) = why
 
 -- | Render a prune-stage refusal for the 'JarPrune' carrier: reason and
 -- argv evidence plus decoded bounded stream tails, never raw @[Word8]@

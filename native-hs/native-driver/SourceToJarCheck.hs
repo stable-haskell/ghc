@@ -6,7 +6,7 @@
 --
 -- Run from @native-hs/native-driver@ (sandbox resolves relatively):
 --
--- > ghc --make SourceToJarCheck.hs -o /tmp/sourceto jarcheck -i. -i../jstg-reader -i../jstg-validate -i../jstg-input -i../installed-resources -i../driver-slice -i../proc-adapter -i../native-pipeline
+-- > ghc --make SourceToJarCheck.hs -o /tmp/sourceto jarcheck -i. -i../jstg-reader -i../jstg-validate -i../jstg-input -i../installed-resources -i../driver-slice -i../proc-adapter -i../native-pipeline -i../plan-auto -i../plan-model -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-ordercase -i../plan-int-negate -i../jstg-lowerer -i../worker-encoder
 -- > /tmp/sourceToJarcheck
 --
 -- What this proves:
@@ -29,6 +29,10 @@
 --   @Main.jstg.json@); a non-entry module is unnameable, so a program
 --   without @Main@ fails loudly at the missing-document check and the
 --   compiler-owned @--require-entry@ gate.
+-- * the record compile adds only a distinct owned @--record-targets@
+--   path to the frozen writer argv; the helper argv is exactly the
+--   frozen @AutoArchiveCheck RECORD JAR@ verifier call; sidecar names
+--   derive per document, never a fixed shared name.
 --
 -- The boot++fresh wiring into 'compileCommand' is pinned by the
 -- ordering legs above; executing the full pipeline is owed to a Root
@@ -61,12 +65,15 @@ import SourceToJar
   , JarRequest (..)
   , StageCommand (..)
   , assembleCommand
+  , autoArchiveCommand
   , buildClasspath
   , checkUsage
   , compileCommand
+  , compileRecordCommand
   , entryDocFile
   , freshStageDir
   , isAsync
+  , planSidecarFor
   , renderFailure
   , renderPrune
   , runSourceToJar
@@ -382,6 +389,47 @@ pruneLegs = do
     isPruneRefusal (Left (JarUsage why)) = "prune not yet migrated" `isInfixOf` why
     isPruneRefusal _ = False
 
+-- | Automatic-consumer contract legs (pure, no tools): the record
+-- compile keeps the writer, entry gate, jar, and document order while
+-- adding only a distinct owned @--record-targets@ path; the helper
+-- argv is the frozen verifier call; sidecar names derive per
+-- document. Helper execution, classification, and the full auto flow
+-- are owed to a Root strict window (helper class plus heavy lease).
+autoLegs :: IO Int
+autoLegs = do
+  let record =
+        compileRecordCommand
+          "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs)
+      helper = autoArchiveCommand "/bin/java" "/cp" "/p/targets.json" "/p/program.jar"
+  first <-
+    check
+      "record compile adds only a distinct owned record path"
+      (scEvidence record == scTool record : scArgs record
+        && scTool record == "/bin/java"
+        && "--require-entry" `elem` scArgs record
+        && "--jar" `elem` scArgs record
+        && "--record-targets=/p/targets.json" `elem` scArgs record
+        && "--record-targets=/p/program.jar" `notElem` scArgs record
+        && "--enable-native-access=ALL-UNNAMED" `notElem` scArgs record
+        && orderedIn (scEvidence record) (bootDocs ++ freshDocs))
+  second <-
+    check
+      "helper argv is the frozen verifier call"
+      (scEvidence helper
+        == ["/bin/java", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", "/cp",
+            "ghcjvm.compiler.AutoArchiveCheck", "/p/targets.json", "/p/program.jar"]
+        && scTool helper == "/bin/java"
+        && case scArgs helper of
+          (found : _) -> found /= "/bin/java"
+          [] -> False)
+  third <-
+    check
+      "sidecar derives per document, never a fixed shared name"
+      (planSidecarFor "/stage/jstg/Main.jstg.json" == "/stage/jstg/Main.plan.json"
+        && planSidecarFor "/stage/jstg/Dep.jstg.json" == "/stage/jstg/Dep.plan.json"
+        && planSidecarFor "/stage/jstg/notes.txt" == "/stage/jstg/notes.txt.plan.json")
+  return (first + second + third)
+
 -- | Async-classification legs (pure, no tools, classification-only):
 -- RTS async and custom 'SomeAsyncException' values (e.g. a provider's
 -- 'asyncExceptionToException') classify async; sync failures stay
@@ -469,7 +517,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs])
         return (sum own))
   if fails /= 0
     then do
