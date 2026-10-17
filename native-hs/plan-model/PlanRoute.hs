@@ -25,6 +25,12 @@
 --   IR only, no lowerer). Single-DEFAULT cases never enter the LT/Eq
 --   lanes (both demand a @1#@ arm), and case bodies never enter the
 --   Arithmetic/Predicate lanes (both demand @e == "op" bodies);
+-- * one strict direct @negateInt#@ worker with exactly one formal
+--   routes @projectNegatePlan@ ONLY into its own already-physical
+--   plan (the Negate lane; no lowerer). The unary lane takes a
+--   bankless 'MethodRef', so the route enforces bank 0 and derives
+--   the ref; two-formal and case lanes refuse one formal and op
+--   bodies respectively, and Negate refuses everything else;
 -- * a document no projector admits refuses outright -- a malformed Eq
 --   worker is never reinterpreted as any other lane (and vice versa
 --   for every pair), and there is no Java-side fallback;
@@ -43,11 +49,12 @@ module PlanRoute (routeWorker) where
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
 import IntChain (projectChainPlan)
+import IntNegate (projectNegatePlan)
 import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal)
-import PlanAdmission (MethodSpec, WantedWorker, projectMvpWorker)
+import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
-import PlanModel (Plan)
+import PlanModel (MethodRef (..), Plan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -58,15 +65,27 @@ routeWorker want method docHash srcHash doc =
        , projectEqualWorker want method docHash srcHash doc
        , projectArithmeticPlan want method docHash srcHash doc
        , projectPredicatePlan want method docHash srcHash doc
-       , projectChainPlan want method docHash srcHash doc) of
-    (Right ltSpec, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
-    (Left _, Right eqSpec, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
-    (Left _, Left _, Right arithPlan, Left _, Left _) -> Right arithPlan
-    (Left _, Left _, Left _, Right predPlan, Left _) -> Right predPlan
-    (Left _, Left _, Left _, Left _, Right chainPlan) -> Right chainPlan
-    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy) ->
+       , projectChainPlan want method docHash srcHash doc
+       , negateLane) of
+    (Right ltSpec, Left _, Left _, Left _, Left _, Left _) -> lowerMvpWorker ltSpec
+    (Left _, Right eqSpec, Left _, Left _, Left _, Left _) -> lowerEqualWorker eqSpec
+    (Left _, Left _, Right arithPlan, Left _, Left _, Left _) -> Right arithPlan
+    (Left _, Left _, Left _, Right predPlan, Left _, Left _) -> Right predPlan
+    (Left _, Left _, Left _, Left _, Right chainPlan, Left _) -> Right chainPlan
+    (Left _, Left _, Left _, Left _, Left _, Right negPlan) -> Right negPlan
+    (Left ltWhy, Left eqWhy, Left arithWhy, Left predWhy, Left chainWhy, Left negWhy) ->
       Left ("no lane admitted (LT refused: " ++ ltWhy ++ "; Eq refused: " ++ eqWhy
         ++ "; Arithmetic refused: " ++ arithWhy ++ "; Predicate refused: " ++ predWhy
-        ++ "; Chain refused: " ++ chainWhy ++ ")")
+        ++ "; Chain refused: " ++ chainWhy ++ "; Negate refused: " ++ negWhy ++ ")")
     _ ->
       Left "ambiguous: more than one lane admitted; refusing rather than guessing"
+  where
+    -- | The unary lane takes a bankless 'MethodRef': one fixed bank
+    -- admits no remap, so the route enforces bank 0 here and derives
+    -- the ref. Bank Y is vestigial under the single production
+    -- caller, which always supplies banks 0 and 1.
+    negateLane :: Either String Plan
+    negateLane =
+      if msBankX method /= 0
+        then Left "negate lane needs bank 0"
+        else projectNegatePlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc

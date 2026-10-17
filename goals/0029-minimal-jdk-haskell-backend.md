@@ -287,6 +287,23 @@ finding, no driver repair in this slice). No overlap with shared
 PlanRoute or the static8 RTS qualification. Status PROPOSED, not
 dispatched; no qualification claim.
 
+## Reserved: installed-CLI outcome regression (basename RED retention)
+
+Retained lowering and test author owns ONLY NEW
+native-hs/native-jar-accept/SourceToJarCliOutcomeCheck.hs: it
+exercises the PUBLIC installed native CLI on the UNCHANGED c796
+EchoMain, UncaughtMain, and Exit7Main files with filenames
+preserved (thereby retaining the actual basename RED), with
+independent native runs plus copied plain-JAR outputs against
+unchanged check_outcomes.py and cases.json, following the typed
+per-child sandbox pattern of cfe and e1. No new framework, no
+production, Make, or oracle changes; the existing
+SourceToJarOutcomeCheck stays API-only. This is the focused
+regression for the concrete bug, not duplicate API qualification.
+The author reports actual case counts and UNRUN state and keeps
+the original RED evidence. Status PROPOSED, not dispatched; no
+qualification claim.
+
 ## Reserved: recorded-target family acceptance adapter (plan-target seam)
 
 The compiler records its final admitted map under --trace-phases

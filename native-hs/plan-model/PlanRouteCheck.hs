@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain).
+-- (LT/Eq/Arithmetic/Predicate/Chain/Negate).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
--- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain
+-- > ghc --make PlanRouteCheck.hs -o /tmp/planroutecheck -i. -i../jstg-reader -i../jstg-lowerer -i../worker-encoder -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-negate
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a
@@ -36,7 +36,12 @@
 --   while all four other lanes refuse it (and it refuses the case and
 --   direct-op documents), and 'routeWorker' lowers it to a plan
 --   holding the mul-sub chain and no branch; a quint refusal names
---   the Chain lane.
+--   the Chain lane;
+-- * the Negate projector admits one strict direct @negateInt#@
+--   document while all five other lanes refuse it (and it refuses the
+--   case and direct-op documents), the route additionally refuses on
+--   nonzero bank, and 'routeWorker' lowers it to a plan holding sub
+--   and no branch; a sext refusal names the Negate lane.
 --
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
@@ -52,10 +57,15 @@ import Data.List (isInfixOf, isPrefixOf)
 import EqualProject (projectEqualWorker)
 import IntArithmetic (projectArithmeticPlan)
 import IntChain (projectChainPlan)
+import IntNegate (projectNegatePlan)
 import IntPredicate (projectPredicatePlan)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
-import PlanModel (Op (..), Plan (..), validatePlan)
+import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
+
+-- | Bankless ref for the unary lane (route enforces bank 0).
+toRef :: MethodSpec -> MethodRef
+toRef spec = MethodRef (msOwner spec) (msName spec)
 import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -68,6 +78,34 @@ wantEq = WantedWorker "main" "Main" "$wequalWorker" "v"
 -- depend on it).
 methodEq :: MethodSpec
 methodEq = MethodSpec "hs/main/Equal" "b0" 0 1
+
+-- | Strict negate worker identity (mirrors the IntNegateCheck rawNegate shape).
+wantNeg :: WantedWorker
+wantNeg = WantedWorker "main" "Main" "rawNegate" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane (route
+-- enforces, projector takes a bankless ref).
+methodNeg :: MethodSpec
+methodNeg = MethodSpec "hs/main/Main" "b7" 0 1
+
+negGlobal :: JVal
+negGlobal = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawNegate"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+-- | Minimal direct negateInt# worker document: one formal, direct op
+-- body. Not a frontend export.
+docNeg :: JVal
+docNeg =
+  let only = arithLocal "x"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", negGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [arithArg only]), ("body", JObj
+            [("args", JArr [arithVar only]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "negateInt#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
 
 -- | Strict chain worker identity (mirrors the IntChainCheck rawChain shape).
 wantChain :: WantedWorker
@@ -269,6 +307,7 @@ main = do
   arithPlan <- routedPlan "Arithmetic document routes" (routeWorker wantArith methodArith docHashA docHashB docArith)
   predPlan <- routedPlan "Predicate document routes" (routeWorker wantPred methodPred docHashA docHashB docPred)
   chainPlan <- routedPlan "Chain document routes" (routeWorker wantChain methodChain docHashA docHashB docChain)
+  negPlan <- routedPlan "Negate document routes" (routeWorker wantNeg methodNeg docHashA docHashB docNeg)
   fails <-
     fmap sum
       (sequence
@@ -428,6 +467,59 @@ main = do
             "quint refusal names the Chain lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Chain refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Negate projector admits direct negate document"
+            (case projectNegatePlan wantNeg (toRef methodNeg) docHashA docHashB docNeg of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "LT projector refuses direct negate document"
+            (case projectMvpWorker wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Eq projector refuses direct negate document"
+            (case projectEqualWorker wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Arithmetic projector refuses direct negate document"
+            (case projectArithmeticPlan wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Predicate projector refuses direct negate document"
+            (case projectPredicatePlan wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Chain projector refuses direct negate document"
+            (case projectChainPlan wantNeg methodNeg docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses actual ==# case document"
+            (case projectNegatePlan wantEq (toRef methodEq) docHashA docHashB docEq of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Negate projector refuses direct -# document"
+            (case projectNegatePlan wantArith (toRef methodArith) docHashA docHashB docArith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "route refuses negate document on nonzero bank"
+            (case routeWorker wantNeg (methodNeg { msBankX = 5 }) docHashA docHashB docNeg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "routed Negate plan holds sub and no branch"
+            (maybe False (\p -> hasOp isOLSub p && not (hasOp isIfeq p) && not (hasOp isIflt p)) negPlan)
+        , check
+            "sext refusal names the Negate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Negate refused" `isInfixOf` why
               Right _ -> False)
         ])
   if fails /= 0
