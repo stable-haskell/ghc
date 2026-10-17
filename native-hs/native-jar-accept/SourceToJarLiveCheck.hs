@@ -1,0 +1,198 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Actual native SourceToJar acceptance. Build against the frozen parent
+-- SourceToJar/Pipeline modules READ ONLY. This test neither assembles JARs
+-- itself nor substitutes cached JSTG. A separate strict runtime check runs
+-- ONLY the copied products and independent native-GHC oracle binaries.
+-- Args: INSTALL_HOME C_SUPERVISOR PINNED_SHA256SUM FIXTURES FRESH_OWNED_DIR.
+module Main (main) where
+
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import Capture (DrainOutcome (..))
+import Control.Exception (IOException, catch)
+import Control.Monad (filterM, unless)
+import qualified Data.ByteString as BS
+import Data.Char (chr)
+import Data.IORef (modifyIORef', newIORef, readIORef)
+import GHC.Clock (getMonotonicTime)
+import InstalledResources
+import Jstg.Json (parseJson)
+import Pipeline (PipelineFailure (..), defaultMaxJstgBytes)
+import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import SourceToJar (JarFailure (..), JarRequest (..), JarSuccess (..), runSourceToJar)
+import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
+import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, getFileSize, listDirectory)
+import System.Environment (getArgs)
+import System.FilePath ((</>), takeDirectory, takeFileName)
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
+import System.Posix.Types (Fd)
+import System.Timeout (timeout)
+
+assert :: String -> Bool -> IO ()
+assert label ok = unless ok (ioError (userError label))
+
+bounded :: String -> IO a -> IO a
+bounded label action = do
+  result <- timeout (300 * 1000000) action
+  case result of
+    Just value -> return value
+    Nothing -> ioError (userError (label ++ ": exceeded 300-second case bound"))
+
+fds :: IO [Fd]
+fds = filterM open [0..511]
+  where
+    open fd = catch (queryFdOption fd CloseOnExec >> return True) absent
+    absent :: IOException -> IO Bool
+    absent _ = return False
+
+-- Same established raw-byte provider as the qualified Pipeline acceptance:
+-- pinned coreutils sha256sum through the actual frozen C/capture boundary.
+-- A digest is never inferred from a manifest or supplied as a constant PASS.
+digestWith :: FilePath -> FilePath -> FilePath -> IO (Either String String)
+digestWith supervisor sha path = do
+  got <- runCaptured (SupervisedRequest supervisor sha ["--",path] 10 5 15)
+    (CaptureCaps 4096 8192 4096 8192)
+  case (coProc got,coStdout got,coStderr got) of
+    (ProcOk,Right out,Right err)
+      | doEOF out && doEOF err && not (doCapped out) && not (doCapped err)
+        && bytes (doKept err) == "supervisor: tool-terminal si_code si_status 1 0\n" ->
+          case words (bytes (doKept out)) of
+            hash : _ | length hash == 64 && all (`elem` "0123456789abcdef") hash -> return (Right hash)
+            _ -> return (Left ("malformed sha256sum output: " ++ show got))
+    _ -> return (Left ("sha256sum failed: " ++ show got))
+  where
+    bytes = map (chr . fromIntegral)
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  args <- getArgs
+  case args of
+    [home,supervisor,sha,fixtures,owned] -> check home supervisor sha fixtures owned
+    _ -> ioError (userError "expected INSTALL_HOME C_SUPERVISOR SHA256SUM FIXTURES FRESH_OWNED_DIR")
+
+check :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO ()
+check home supervisor sha fixtures owned = do
+  createDirectory owned
+  discovered <- discoverInstalledResources (Just home)
+  resources <- case discovered of Left why -> ioError (userError (show why)); Right value -> return value
+  let layout = discoveredLayout resources
+      expectedDigests = length (digestRequests resources)
+      boot = [bootPath doc | doc <- bootDocs resources]
+  java <- case discoveredJava resources of
+    AmbientJava path -> return path
+    RecordedJava path -> return path
+    SearchPathJava -> ioError (userError "actual install must bind its Java executable")
+  assert "frozen actual 207-doc/217-digest install and explicit production obligations" (length boot == 207 && expectedDigests == 217 && not (null (pendingChecks resources)))
+  writeFile (owned </> "initial-discovery-obligations.txt") (show (pendingChecks resources) ++ "\n")
+  boundSchema <- digestWith supervisor sha (validatorSchema layout)
+  assert "exact installed schema binding" (boundSchema == Right schemaSha256)
+  input <- readBoundedInput 1048576 (validatorSchema layout)
+  schema <- case input of
+    Left why -> ioError (userError (show why))
+    Right value -> case parseJson (decodedText value) of Left why -> ioError (userError why); Right doc -> return doc
+  count <- newIORef (0 :: Int)
+  let provider path = do
+        modifyIORef' count (+1)
+        value <- digestWith supervisor sha path
+        appendFile (owned </> "digest-observations.txt") (show (path,value) ++ "\n")
+        return value
+      sourceDir = owned </> "source with spaces"
+      outputDir = owned </> "output with spaces"
+      source = sourceDir </> "Main.hs"
+      output = outputDir </> "Greeting app.jar"
+      unowned = output ++ ".stage"
+      sentinel = unowned </> "user-owned.bin"
+      sentinelBytes = BS.pack [0,117,115,101,114,255,10]
+      req out = JarRequest
+        { jrHome = Just home, jrDigestProvider = Just provider
+        , jrSchema = schema, jrMaxJstgBytes = defaultMaxJstgBytes
+        , jrSupervisor = supervisor, jrTimeoutSecs = 120, jrCpuSecs = 60
+        , jrCaps = CaptureCaps 1048576 4194304 1048576 4194304
+        , jrSource = source, jrOutput = out, jrOpt = "-O1", jrPrune = False }
+      run name request = do
+        before <- readIORef count
+        start <- getMonotonicTime
+        outcome <- bounded name (runSourceToJar request)
+        end <- getMonotonicTime
+        after <- readIORef count
+        writeFile (owned </> (name ++ ".outcome.txt")) (show outcome ++ "\n")
+        putStrLn (name ++ " seconds=" ++ show (end-start) ++ " digestCalls=" ++ show (after-before) ++ " outcome=" ++ show outcome)
+        assert (name ++ ": reached admitted JSTG stage") (after-before == expectedDigests)
+        return outcome
+      clean out = do
+        names <- listDirectory outputDir
+        let prefix = takeFileName out ++ "."
+            survivors = filter (starts prefix) names
+            permitted = if out == output then [takeFileName unowned] else []
+        assert ("no owned staging/atomic partials: " ++ out) (survivors == permitted)
+        actual <- BS.readFile sentinel
+        assert "unowned existing <out>.stage bytes preserved" (actual == sentinelBytes)
+        entries <- listDirectory unowned
+        assert "unowned existing <out>.stage entries preserved" (entries == ["user-owned.bin"])
+      success name result = case result of
+        Left why -> ioError (userError (name ++ ": " ++ show why))
+        Right receipt -> do
+          size <- getFileSize output
+          assert "receipt binds actual final JAR bytes" (jsOutput receipt == output && jsBytes receipt == size && size > 0 && jsJstgBytes receipt > 0)
+          checkReceipt java layout boot output receipt
+          clean output
+  createDirectory sourceDir
+  createDirectory outputDir
+  createDirectory unowned
+  BS.writeFile sentinel sentinelBytes
+  beforeFds <- fds
+  copyFile (fixtures </> "Hello.hs") source
+  assert "fresh output absent before real source build" . not =<< doesFileExist output
+  hello <- run "fresh-hello-spaces-unowned-stage" (req output)
+  success "fresh hello" hello
+  copyFile output (owned </> "hello.jar")
+  helloBytes <- BS.readFile output
+  copyFile (fixtures </> "Changed.hs") source
+  changed <- run "changed-greeting-rebuild" (req output)
+  success "changed greeting" changed
+  changedBytes <- BS.readFile output
+  assert "changed source produces different product bytes" (changedBytes /= helloBytes)
+  copyFile output (owned </> "changed.jar")
+  copyFile (fixtures </> "Broken.hs") source
+  let failedOut = outputDir </> "bad fresh.jar"
+      isFrontendFailure result = case result of
+        Left (JarJSTG (FrontendFailed capture)) -> coProc capture == ProcExit 1
+        _ -> False
+  failed <- run "failed-fresh" (req failedOut)
+  assert "fresh invalid Haskell reaches real frontend failure" (isFrontendFailure failed)
+  assert "failed fresh build creates no final JAR" . not =<< doesFileExist failedOut
+  clean failedOut
+  rebuilt <- run "failed-rebuild" (req output)
+  assert "invalid rebuild reaches real frontend failure" (isFrontendFailure rebuilt)
+  preserved <- BS.readFile output
+  assert "failed rebuild preserves previous JAR byte-for-byte" (preserved == changedBytes)
+  copyFile output (owned </> "preserved-after-failure.jar")
+  clean output
+  afterFds <- fds
+  assert "no descriptors leak across four real source-to-JAR stages" (beforeFds == afterFds)
+  writeFile (owned </> "fd-observations.txt") (show (beforeFds,afterFds) ++ "\n")
+  putStrLn "PASS 4 native SourceToJar builds/refusals; copied-JAR runtime/native-oracle acceptance still REQUIRED"
+  where
+    starts prefix value = take (length prefix) value == prefix
+
+-- Independently spell the frozen reference argv, rather than using the
+-- implementation's command builders to assert their own result. Both Java
+-- stages must contain the executable exactly once, followed by actual args.
+checkReceipt :: FilePath -> InstalledLayout -> [FilePath] -> FilePath -> JarSuccess -> IO ()
+checkReceipt java layout boot output receipt = do
+  let cc = jsCompileArgv receipt
+      ac = jsAssembleArgv receipt
+      cp = compilerJar layout ++ ":" ++ rtsJar layout ++ ":" ++ bcprovJar layout
+  program <- case drop 8 cc of
+    path : _ -> return path
+    _ -> ioError (userError "compiler receipt missing --jar output")
+  let stage = takeDirectory program
+      fresh = stage </> "jstg/Main.jstg.json"
+      expectedCC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--require-entry","--jar",program] ++ boot ++ [fresh]
+      expectedAC = [java,"--enable-native-access=ALL-UNNAMED","-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.AssembleExecutable","--program",program,"--rts",rtsClasses layout,"--dep",bcprovJar layout,"--native",nativeDir layout,"--licenses",licensesDir layout,"--out",stage </> "out.jar"]
+  assert "exact compiler argv includes bootDocs in index order, no duplicated Java" (cc == expectedCC)
+  assert "exact assembler argv, no duplicated Java" (ac == expectedAC)
+  assert "owned stage is adjacent to final output" (takeDirectory stage == takeDirectory output && stage /= output ++ ".stage")
+  assert "owned exclusive stage removed after success" . not =<< doesDirectoryExist stage
