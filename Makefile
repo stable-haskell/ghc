@@ -13,7 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
-  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo install-demo-java install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-plan-targetaccept-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build \
   w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast rts-contents-check rts-startup-check rts-threadid-check rts-decode-check jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
@@ -581,7 +581,7 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	echo "install-demo-java: installed to $$P"
 
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
-.NOTPARALLEL: install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build
+.NOTPARALLEL: install-demo-native install-native-cli supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-plan-targetaccept-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
@@ -688,6 +688,20 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix outcome-check \
 	  native-hs/native-jar-accept/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
+
+native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, jstg-reader, jstg-lowerer, worker-encoder, native-driver, native-pipeline, driver-slice, jstg-input, installed-resources, jstg-validate, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/targetaccept-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/targetaccept-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain \
+	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
+	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-validate \
+	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix targetaccept-check \
+	  native-hs/plan-model/PlanTargetAcceptCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-targetaccept-check"
 
 native-jar-localmodulecheck-build: ## Strict single-job build of the local-module acceptance helper (same qualified argv/packages/closure as native-jar-outcomecheck-build; separate owned obj/dumps; public installed command bound by the caller at run time)
 	@set -eu; \

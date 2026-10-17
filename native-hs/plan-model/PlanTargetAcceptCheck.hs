@@ -1,0 +1,470 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | TEST ONLY: actual Haskell arithmetic/predicate/chain acceptance.
+-- SOURCE ONLY until the controlled native/frontend/compiler/runtime run.
+--
+-- Args (absolute): INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC
+-- PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR.
+-- PLAN_ENCODER is the existing production plan-model/EncoderMain executable,
+-- built with all current PlanRoute lanes. INSTALL_HOME must bind a compiler
+-- containing the aceef9c4 --trace-phases first-target record. An old compiler
+-- without that record refuses here; no bN label is guessed or supplied.
+--
+-- Reuses runPipeline, compileCommand, assembleCommand, the native plan
+-- encoder, routeWorker, validatePlan, and existing sandbox/receipt helpers.
+-- It creates no production pipeline/IR/provider/fixture and uses no Python
+-- driver. Python is TEST ONLY ZIP/receipt inspection and sandbox-profile
+-- preparation. Receipt digests are checked with the established hashlib;
+-- external file digests use the existing DriverBinding.shaProvider.
+--
+-- The caller binds the full install/tool/JDK/helper/module closure and
+-- original fixture bytes before/after, supplies the proven clean SDK env
+-- (both wrapper role flags, pinned frontend tools and otool on PATH, owned
+-- TMPDIR/HOME), and the existing deny-network compiler sandbox/owned-tree
+-- RSS4GiB/process24/log32MiB/live-host/total-wall guard. This adapter is not
+-- a replacement for that guard. All child tools use the frozen supervisor
+-- and bounded capture: wall120s/CPU60, adapter135s. Compile -Wall -Werror
+-- -threaded -rtsopts; existing six boot packages and native modules only.
+--
+-- Native -O1 binaries provide fresh independent exact output. Each fixture
+-- keeps all of its ordinary Main/main calls; ONE selected worker per family
+-- is lowered natively, the other workers keep the ordinary Java backend.
+-- Fresh source, admitted JSTG, ordinary successful program/log/target,
+-- encoder output, sidecar, plan program/JAR, six-key receipt, emitted class,
+-- entry/runMainIO metadata, native outputs and raw captures are retained.
+-- Owned output must be absent. Nothing is deleted; caller owns final cleanup.
+-- Genuine async cancellation propagates through the existing adapters.
+module Main (main) where
+
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import Capture (CaptureFailure (..), DrainOutcome (..))
+import Control.Monad (forM_, unless)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as C8
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Utf8
+import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
+import Data.Word (Word8)
+import DriverBinding (bindSchemaFile, shaProvider)
+import GHC.Clock (getMonotonicTime)
+import InstalledResources
+  ( BootDoc (..), DiscoveredResources (..), InstalledLayout (..)
+  , JavaBinding (..), discoverInstalledResources )
+import Jstg.Json (JVal (..), parseJson)
+import Pipeline (PipelineRequest (..), PipelineSuccess (..), defaultMaxJstgBytes, runPipeline)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanModel (decodePlan, encodePlan, validatePlan)
+import PlanRoute (routeWorker)
+import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import SourceToJar (StageCommand (..), assembleCommand, buildClasspath, compileCommand)
+import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
+import System.Directory
+  ( canonicalizePath, copyFile, createDirectory, doesFileExist, getFileSize
+  , listDirectory, withCurrentDirectory )
+import System.Environment (getArgs)
+import System.FilePath ((</>), isAbsolute)
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import System.Posix.Files
+  ( getSymbolicLinkStatus, isDirectory, isRegularFile, isSymbolicLink, setFileMode )
+import T1Encoder (selectTopWorker)
+
+data Tools = Tools
+  { tHome :: FilePath, tSupervisor :: FilePath, tSha :: FilePath
+  , tGhc :: FilePath, tEncoder :: FilePath, tPython :: FilePath
+  , tRepo :: FilePath, tJdk :: FilePath }
+  deriving (Show)
+
+data Family = Family String FilePath String Int
+
+families :: [Family]
+families =
+  [ Family "arithmetic" "native-hs/plan-int-arithmetic/fixtures/arith/Main.hs" "rawSub" 12
+  , Family "predicate" "native-hs/plan-int-predicate/fixtures/predicate/Main.hs" "rawLt" 72
+  , Family "chain" "native-hs/plan-int-chain/fixtures/chain/Main.hs" "rawChain" 12
+  ]
+
+pinnedGhc :: FilePath
+pinnedGhc = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+
+assert :: String -> Bool -> IO ()
+assert label ok = unless ok (ioError (userError ("FAIL: " ++ label)))
+
+require :: Show e => Either e a -> IO a
+require = either (ioError . userError . show) return
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  args <- getArgs
+  case args of
+    [home, sup, sha, ghc, encoder, py, repo, jdk, owned] -> do
+      assert "absolute NUL-free caller paths" (all (\p -> isAbsolute p && '\0' `notElem` p) args)
+      assert "exact pinned native GHC" (ghc == pinnedGhc)
+      check (Tools home sup sha ghc encoder py repo jdk) owned
+    _ -> ioError (userError
+      "UNRUN: expected INSTALL_HOME C_SUPERVISOR SHA256SUM PINNED_GHC PLAN_ENCODER PYTHON REPOSITORY RELOCATED_JDK FRESH_OWNED_DIR")
+
+check :: Tools -> FilePath -> IO ()
+check tools ownedSpelling = do
+  forM_ [tSupervisor tools, tSha tools, tGhc tools, tEncoder tools, tPython tools,
+      tJdk tools </> "bin/java"] $ \path -> do
+    present <- doesFileExist path
+    unless present (ioError (userError ("UNRUN: prerequisite unavailable: " ++ path)))
+  createDirectory ownedSpelling
+  owned <- canonicalizePath ownedSpelling
+  resources <- discoverInstalledResources (Just (tHome tools)) >>= require
+  let layout = discoveredLayout resources
+      digest = shaProvider (tSupervisor tools) (tSha tools) 10 5
+  java <- case discoveredJava resources of
+    AmbientJava path -> return path
+    RecordedJava path -> return path
+    SearchPathJava -> ioError (userError "UNRUN: build Java must be install-bound")
+  jdk <- canonicalizePath (tJdk tools)
+  assert "standalone JDK relocated outside Nix" (not ("/nix/store/" `isPrefixOf` (jdk ++ "/")))
+  runtimeJava <- canonicalizePath (jdk </> "bin/java")
+  schema <- bindSchemaFile 1048576 (validatorSchema layout) digest (validatorSchema layout) >>= require
+  let fixtures = [tRepo tools </> path | Family _ path _ _ <- families]
+      helpers = [tRepo tools </> "scripts/jvm_sandbox.py",
+        tRepo tools </> "tests/e2e/test_native_plan_mvp.py",
+        tRepo tools </> "tests/e2e/fixtures/jarhello/jar_builder.py",
+        tRepo tools </> "native-hs/native-jar-accept/native_layout_check.py"]
+      bound = fixtures ++ helpers ++ [java, runtimeJava, compilerJar layout, rtsJar layout,
+        bcprovJar layout, tEncoder tools, tGhc tools, tSupervisor tools, tSha tools, tPython tools]
+  before <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
+  writeFile (owned </> "caller-bindings.before.txt") (show (tools, before, pendingChecks resources) ++ "\n")
+  (versionOut, versionErr) <- run tools owned "java-version" owned java ["-version"]
+  assert "install-bound Java 25 probe"
+    (BS.null versionOut && any (\line -> C8.pack "version \"25." `BS.isInfixOf` line
+      || C8.pack "version \"25\"" `BS.isInfixOf` line) (C8.lines versionErr))
+  forM_ families (checkFamily tools owned resources java runtimeJava jdk schema)
+  after <- mapM (\path -> (,) path <$> (digest path >>= require)) bound
+  writeFile (owned </> "caller-bindings.after.txt") (show after ++ "\n")
+  assert "original fixtures, compiler, encoder, tools and helper bytes unchanged" (before == after)
+  putStrLn "PASS actual Haskell plan-target families: arithmetic/rawSub predicate/rawLt chain/rawChain; 3 native-equal copied Main IO JARs and strict six-key receipts"
+
+checkFamily :: Tools -> FilePath -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> JVal -> Family -> IO ()
+checkFamily tools owned resources java runtimeJava jdk schema (Family name fixtureRelative workerName expectedLines) = do
+  let dir = owned </> (name ++ " family with spaces")
+      sourceDir = dir </> "source"
+      source = sourceDir </> "Main.hs"
+      nativeObj = dir </> "native obj"
+      dumps = dir </> "native dumps"
+      nativeBinary = dir </> "native-oracle"
+      jstgDir = dir </> "jstg"
+      ghcDir = dir </> "frontend obj"
+      docPath = jstgDir </> "Main.jstg.json"
+      sidecar = jstgDir </> "Main.plan.json"
+      ordinary = dir </> "ordinary-program.jar"
+      planned = dir </> "planned-program.jar"
+      output = dir </> "Main.jar"
+      layout = discoveredLayout resources
+      digest path = shaProvider (tSupervisor tools) (tSha tools) 10 5 path >>= require
+      fixture = tRepo tools </> fixtureRelative
+  mapM_ createDirectory [dir, sourceDir, nativeObj, dumps, jstgDir, ghcDir]
+  fixtureBytes <- BS.readFile fixture
+  copyFile fixture source
+  sourceHash <- digest source
+  _ <- run tools dir "native-build" sourceDir (tGhc tools)
+    ["--make", "-O1", "-fforce-recomp", "-rtsopts", "Main.hs",
+      "-outputdir", nativeObj, "-dumpdir", dumps, "-ddump-file-prefix", "native-family", "-o", nativeBinary]
+  nativeOut <- runtime tools dir "native-run" runtimeJava jdk nativeBinary Nothing
+  let rows = C8.lines nativeOut
+      signedDecimal text = case C8.uncons text of
+        Just ('-', rest) -> not (BS.null rest) && C8.all digit rest
+        _ -> not (BS.null text) && C8.all digit text
+      digit c = c >= '0' && c <= '9'
+  assert "fresh native oracle has the fixture's full numeric observation count"
+    (length rows == expectedLines && all signedDecimal rows && C8.isSuffixOf (C8.pack "\n") nativeOut)
+  let frontend = SupervisedRequest (tSupervisor tools) (frontendExe layout)
+        ["--jstg-out", jstgDir, "-O1", "-no-link", "-outputdir", ghcDir, "-i" ++ sourceDir, source] 120 60 135
+      request = PipelineRequest
+        { plHome = Just (tHome tools), plDigestProvider = Just (shaProvider (tSupervisor tools) (tSha tools) 10 5)
+        , plFrontend = frontend, plCaps = caps, plJstgOut = docPath
+        , plMaxJstgBytes = defaultMaxJstgBytes, plSchema = schema, plPublish = docPath }
+  writeFile (dir </> "pipeline-request.txt") (show frontend ++ "\n")
+  putStrLn ("START " ++ name ++ " fresh qualified frontend/native admission")
+  captured <- withCurrentDirectory dir (runPipeline request)
+  writeFile (dir </> "pipeline-outcome.txt") (show captured ++ "\n")
+  receipt <- require captured
+  assert "pipeline receipt binds this exact fresh document and frontend"
+    (psPublish receipt == docPath && psTool receipt == frontendExe layout && psJstgBytes receipt > 0)
+  names <- sort <$> listDirectory jstgDir
+  assert "ordinary first compile has ONLY the fresh source document, no sidecar" (names == ["Main.jstg.json"])
+  input <- readBoundedInput defaultMaxJstgBytes docPath >>= require
+  document <- require (parseJson (decodedText input))
+  docHash <- digest docPath
+  (want, binderId) <- require (qualifiedWorker workerName document)
+  let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
+      command jar = compileCommand java (buildClasspath layout) jar docs
+      ordinaryCommand = command ordinary
+  -- The ordinary command succeeds completely BEFORE its record is consumed.
+  -- This invocation owns the log and output; no old record can be supplied.
+  (_, ordinaryTrace) <- run tools dir "ordinary-compile" dir (scTool ordinaryCommand)
+    ("--trace-phases" : scArgs ordinaryCommand)
+  regularNonempty ordinary
+  target@(owner, method) <- require (recordedTarget binderId ordinaryTrace)
+  ordinaryHash <- digest ordinary
+  traceHash <- digest (dir </> "ordinary-compile/stderr.bin")
+  compilerHash <- digest (compilerJar layout)
+  writeFile (dir </> "first-target-binding.txt")
+    (show (want, binderId, target, sourceHash, docHash, compilerHash, ordinaryHash, traceHash) ++ "\n")
+  localPlan <- require (routeWorker want (MethodSpec owner method 0 1) docHash sourceHash document)
+  require (validatePlan localPlan)
+  let planBytes = Utf8.encodeUtf8 (Text.pack (encodePlan localPlan))
+  -- Encoder output must equal the same native gate/lowerer result byte-for-byte;
+  -- the route's fixed bank protocol and complete validatePlan run are mandatory.
+  (encoded, encoderErr) <- run tools dir "native-plan-encoder" dir (tEncoder tools)
+    [docPath, "--worker", wwUnit want, wwModule want, wwName want, wwNs want,
+      "--source", source, "--doc-sha256", docHash, "--source-sha256", sourceHash,
+      "--method-owner", owner, "--method-name", method]
+  assert "real native encoder emits exactly the routed canonical plan, no diagnostics"
+    (encoded == planBytes && BS.null encoderErr)
+  encodedText <- require (Utf8.decodeUtf8' encoded)
+  encodedValue <- require (parseJson (Text.unpack encodedText))
+  decodedPlan <- require (decodePlan encodedValue)
+  require (validatePlan decodedPlan)
+  assert "encoder plan round-trips exactly" (decodedPlan == localPlan)
+  BS.writeFile sidecar encoded
+  let plannedCommand = command planned
+  _ <- run tools dir "plan-compile" dir (scTool plannedCommand) (scArgs plannedCommand)
+  regularNonempty planned
+  let assembledCommand = assembleCommand java layout planned output
+  _ <- run tools dir "assemble" dir (scTool assembledCommand) (scArgs assembledCommand)
+  regularNonempty output
+  (_, inspectErr) <- run tools dir "receipt-inspection" dir (tPython tools)
+    ["-I", "-B", "-c", receiptScript, tRepo tools, source, docPath, sidecar, ordinary, planned, output,
+      dir </> "receipt-evidence", dir </> "first-target-binding.txt"]
+  assert "receipt inspection has no stderr" (BS.null inspectErr)
+  actual <- runtime tools dir "copied-jar-run" runtimeJava jdk output (Just output)
+  assert (name ++ ": copied standalone Main IO output equals the fresh native oracle") (actual == nativeOut)
+  assert "source and admitted document unchanged across target/encoder/compiler/assembly"
+    . (== sourceHash) =<< digest source
+  assert "same admitted document bytes throughout" . (== docHash) =<< digest docPath
+  assert "ordinary compiler artifact retained unchanged" . (== ordinaryHash) =<< digest ordinary
+  assert "successful first-target log retained unchanged" . (== traceHash) =<< digest (dir </> "ordinary-compile/stderr.bin")
+  assert "compiler bytes unchanged throughout" . (== compilerHash) =<< digest (compilerJar layout)
+  assert "protected original fixture unchanged" . (== fixtureBytes) =<< BS.readFile fixture
+  assert "fresh source copy still exactly equals the compiled fixture" . (== fixtureBytes) =<< BS.readFile source
+  putStrLn ("PASS " ++ name ++ " selected " ++ show want ++ " target " ++ show target)
+
+-- Json input is already production-admitted. Select exactly one TOP-LEVEL
+-- qualified definition by the actual document unit/module and recorded name.
+qualifiedWorker :: String -> JVal -> Either String (WantedWorker, JVal)
+qualifiedWorker wanted doc = do
+  top <- object doc
+  unit <- field "unit" top >>= string
+  modul <- field "module" top >>= string
+  groups <- field "bindings" top >>= array
+  let entries group = case group of
+        JObj fields | Just (JArr binds) <- lookup "binds" fields -> binds
+        JObj fields | Just _ <- lookup "binder" fields, Just _ <- lookup "rhs" fields -> [group]
+        _ -> []
+      candidates = [ident | entry <- concatMap entries groups,
+        JObj fields <- [entry], Just (JObj binder) <- [lookup "binder" fields],
+        Just (ident@(JObj fieldsId)) <- [lookup "id" binder], lookup "name" fieldsId == Just (JStr wanted),
+        lookup "unit" fieldsId == Just (JStr unit), lookup "module" fieldsId == Just (JStr modul)]
+  ident <- case candidates of
+    [value] -> Right value
+    _ -> Left "missing/ambiguous actual top-level fixture worker"
+  fieldsId <- object ident
+  namespace <- field "ns" fieldsId >>= string
+  let want = WantedWorker unit modul wanted namespace
+  _ <- selectTopWorker unit modul wanted namespace doc
+  Right (want, ident)
+
+recordedTarget :: JVal -> BS.ByteString -> Either String (String, String)
+recordedTarget binderId trace = do
+  decoded <- either (Left . show) Right (Utf8.decodeUtf8' trace)
+  let records = [record | line <- lines (Text.unpack decoded),
+        Just record <- [stripPrefix "ghc-jvm-compiler: " line], ": plan-target " `contains` record]
+  parsed <- mapM parseRecord records
+  case [(owner, label) | (owner, label, ident) <- parsed, sameObject ident binderId] of
+    [target] -> Right target
+    _ -> Left "successful current ordinary compiler has no unique exact-Ident first-target record"
+  where
+    contains needle value = any (isPrefixOf needle) (suffixes value)
+    suffixes [] = [[]]
+    suffixes value@(_ : rest) = value : suffixes rest
+    parseRecord value = do
+      (owner, rest) <- splitMarker [] value
+      let (label, remaining) = span (/= ' ') rest
+      keyText <- maybe (Left "malformed target record key") Right (stripPrefix " " remaining)
+      unless (validLabel label) (Left "malformed target b-label")
+      ident <- parseJson keyText
+      _ <- object ident
+      Right (owner, label, ident)
+    splitMarker _ [] = Left "malformed plan-target record"
+    splitMarker acc value@(c : rest) = case stripPrefix ": plan-target " value of
+      Just remainder -> Right (reverse acc, remainder)
+      Nothing -> splitMarker (c : acc) rest
+    validLabel ('b' : digits) = not (null digits) && all (\c -> c >= '0' && c <= '9') digits
+    validLabel _ = False
+    sameObject (JObj left) (JObj right) = sortOn fst left == sortOn fst right
+    sameObject _ _ = False
+
+object :: JVal -> Either String [(String, JVal)]
+object (JObj fields) = Right fields
+object _ = Left "expected object"
+
+field :: String -> [(String, JVal)] -> Either String JVal
+field name = maybe (Left ("missing " ++ name)) Right . lookup name
+
+string :: JVal -> Either String String
+string (JStr value) = Right value
+string _ = Left "expected string"
+
+array :: JVal -> Either String [JVal]
+array (JArr values) = Right values
+array _ = Left "expected array"
+
+caps :: CaptureCaps
+caps = CaptureCaps 1048576 1048576 8388608 1048576
+
+run :: Tools -> FilePath -> String -> FilePath -> FilePath -> [String] -> IO (BS.ByteString, BS.ByteString)
+run tools owned label cwd executable argv = do
+  let logDir = owned </> label
+      tmp = logDir </> "tmp"
+      home = logDir </> "home"
+      request = SupervisedRequest (tSupervisor tools) "/usr/bin/env"
+        (["TMPDIR=" ++ tmp, "HOME=" ++ home, executable] ++ argv) 120 60 135
+  mapM_ createDirectory [logDir, tmp, home]
+  writeFile (logDir </> "request.txt") (show (cwd, request) ++ "\n")
+  putStrLn ("START " ++ label)
+  start <- getMonotonicTime
+  outcome <- withCurrentDirectory cwd (runCaptured request caps)
+  end <- getMonotonicTime
+  saveDrain logDir "stdout" (coStdout outcome)
+  saveDrain logDir "stderr" (coStderr outcome)
+  writeFile (logDir </> "outcome.txt") (show (coProc outcome, end-start) ++ "\n")
+  putStrLn ("END " ++ label ++ " " ++ show (coProc outcome) ++ " seconds=" ++ show (end-start))
+  out <- BS.pack <$> complete (coStdout outcome)
+  err <- BS.pack <$> complete (coStderr outcome)
+  assert (label ++ ": actual tool exit 0; inspect retained logs on refusal") (coProc outcome == ProcOk)
+  let marker = C8.pack "supervisor: tool-terminal si_code si_status 1 0\n"
+  assert "exact successful supervisor terminal evidence" (marker `BS.isSuffixOf` err)
+  return (out, BS.take (BS.length err - BS.length marker) err)
+
+saveDrain :: FilePath -> String -> Either CaptureFailure DrainOutcome -> IO ()
+saveDrain dir label result = do
+  let value = either cfPartial id result
+  BS.writeFile (dir </> (label ++ ".bin")) (BS.pack (doKept value))
+  writeFile (dir </> (label ++ ".capture.txt"))
+    (show (either (Just . cfReason) (const Nothing) result, doTotal value,
+      doEOF value, doCapped value, doHitDrainBound value) ++ "\n")
+
+complete :: Either CaptureFailure DrainOutcome -> IO [Word8]
+complete (Right value) | doEOF value && not (doCapped value) && not (doHitDrainBound value) = return (doKept value)
+complete _ = ioError (userError "FAIL: incomplete/capped captured stream; raw partial evidence retained")
+
+regularNonempty :: FilePath -> IO ()
+regularNonempty path = do
+  status <- getSymbolicLinkStatus path
+  size <- getFileSize path
+  assert "actual nonempty regular product" (isRegularFile status && not (isSymbolicLink status) && size > 0)
+
+-- The existing protected receipt validator is specialized to planWorker.
+-- Reuse its exact six-key contract/hex checks without changing its oracle or
+-- globals; apply those same checks to this actual plan's selected worker.
+receiptScript :: String
+receiptScript = unlines
+  [ "import hashlib, importlib.util, json, sys, zipfile"
+  , "from pathlib import Path"
+  , "repo, src, doc, side, ordinary, planned, final, evidence, target = map(Path, sys.argv[1:])"
+  , "def load(name, path):"
+  , "    spec = importlib.util.spec_from_file_location(name, path); mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod); return mod"
+  , "protected = load('plan_receipt_contract', repo / 'tests/e2e/test_native_plan_mvp.py')"
+  , "builder = load('jar_contract', repo / 'tests/e2e/fixtures/jarhello/jar_builder.py')"
+  , "assets = load('native_asset_contract', repo / 'native-hs/native-jar-accept/native_layout_check.py')"
+  , "def unique(pairs):"
+  , "    result = {}"
+  , "    for k, v in pairs:"
+  , "        assert k not in result, ('duplicate key', k)"
+  , "        result[k] = v"
+  , "    return result"
+  , "decode = lambda raw: json.loads(raw.decode('utf-8'), object_pairs_hook=unique)"
+  , "sha = lambda raw: hashlib.sha256(raw).hexdigest()"
+  , "plan_bytes = side.read_bytes(); plan = decode(plan_bytes)"
+  , "assert plan['doc_sha256'] == sha(doc.read_bytes()) and plan['source_sha256'] == sha(src.read_bytes())"
+  , "assert plan['admission'] == dict(worker=plan['worker'], doc_sha256=plan['doc_sha256'], source_sha256=plan['source_sha256'], gate=protected.PLAN_GATE)"
+  , "assert target.is_file() and target.stat().st_size > 0"
+  , "evidence.mkdir()"
+  , "with zipfile.ZipFile(ordinary) as z:"
+  , "    assert protected.PLAN_PATH not in z.namelist() and protected.PLAN_RECEIPT_PATH not in z.namelist()"
+  , "    m = decode(z.read(plan['method']['owner'] + '.link.json'))"
+  , "    rows = [b for b in m['bindings'] if all(b['id'].get(k) == v for k, v in plan['worker'].items())]"
+  , "    assert len(rows) == 1 and rows[0]['kind'] == 'function' and 'refusal' not in rows[0]"
+  , "    assert 'b' + str(rows[0]['label']) == plan['method']['name']"
+  , "previous = None"
+  , "for tag, path in [('program', planned), ('standalone', final)]:"
+  , "    with zipfile.ZipFile(path) as z:"
+  , "        assert len(z.namelist()) == len(set(z.namelist()))"
+  , "        raw = z.read(protected.PLAN_RECEIPT_PATH); receipt = decode(raw)"
+  , "        assert set(receipt) == protected.PLAN_RECEIPT_KEYS and type(receipt['plan_receipt_schema']) is int and receipt['plan_receipt_schema'] == 1"
+  , "        assert receipt['worker'] == plan['worker']"
+  , "        assert all(protected._is_sha256_hex(receipt[k]) for k in ('source_sha256', 'plan_sha256', 'class_sha256'))"
+  , "        assert receipt['source_sha256'] == sha(src.read_bytes())"
+  , "        assert z.read(protected.PLAN_PATH) == plan_bytes and receipt['plan_sha256'] == sha(plan_bytes)"
+  , "        cls = plan['method']['owner'] + '.class'; assert receipt['emitted_class'] == cls"
+  , "        cls_bytes = z.read(cls); assert receipt['class_sha256'] == sha(cls_bytes)"
+  , "        assert raw == json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')"
+  , "        if previous is not None: assert previous == (raw, cls_bytes)"
+  , "        previous = raw, cls_bytes"
+  , "        entry_raw = z.read('META-INF/ghcjvm/entry.json'); assert not builder.validate_entry_json(entry_raw)"
+  , "        entry = decode(entry_raw); assert entry['io'] is True and entry['declaring_module'] == 'Main'"
+  , "        for name, payload in [('receipt.json', raw), ('entry.json', entry_raw), ('emitted.class', cls_bytes)]: (evidence / (tag + '-' + name)).write_bytes(payload)"
+  , "        if tag == 'standalone':"
+  , "            assert not builder.validate_manifest(z.read('META-INF/MANIFEST.MF'))"
+  , "            assert any(n.startswith(builder.LICENSE_DIR) for n in z.namelist()); assets.validate_native_archive(z)"
+  , "print('PASS strict six-key method-plan receipt, source/doc/plan/class binding, ordinary target and Main IO entry')"
+  ]
+
+profileScript :: String
+profileScript = unlines
+  [ "import sys"
+  , "from pathlib import Path"
+  , "repo, kind, exe, jdk, data, work, cwd, output = sys.argv[1:]"
+  , "sys.path.insert(0, str(Path(repo) / 'scripts'))"
+  , "from jvm_sandbox import profile, native_inputs"
+  , "exe = Path(exe).resolve(); extra = ['(allow file-read* (literal \"/dev/null\"))']"
+  , "assert kind in ('native', 'jar')"
+  , "inputs = native_inputs(exe) if kind == 'native' else [Path(data)]"
+  , "jdk = None if kind == 'native' else Path(jdk).resolve()"
+  , "if kind == 'jar': extra.append('(deny file-read* (subpath \"/nix/store\"))')"
+  , "Path(output).write_text(profile(Path(work), exe, inputs, jdk, literals=(Path(cwd),), extra=tuple(extra)))"
+  ]
+
+runtime :: Tools -> FilePath -> String -> FilePath -> FilePath -> FilePath -> Maybe FilePath -> IO BS.ByteString
+runtime tools dir label java jdk input jar = do
+  let assets = dir </> (label ++ " assets")
+      cwd = assets </> "copied product only"
+      work = assets </> "work"
+      home = work </> "home"
+      profile = assets </> "runtime.sb"
+      copied = cwd </> "Main.jar"
+      kind = maybe "native" (const "jar") jar
+      exe = maybe input (const java) jar
+  mapM_ createDirectory [assets, cwd, work, home]
+  case jar of
+    Nothing -> return ()
+    Just path -> do
+      copyFile path copied
+      setFileMode copied 0o444
+      assert "ONLY the standalone JAR was copied" . (== ["Main.jar"]) =<< listDirectory cwd
+      original <- BS.readFile path
+      assert "copied JAR exact bytes" . (== original) =<< BS.readFile copied
+  (outProfile, errProfile) <- run tools dir (label ++ "-profile") assets (tPython tools)
+    ["-I", "-B", "-c", profileScript, tRepo tools, kind, exe, jdk, copied, work, cwd, profile]
+  assert "profile construction is silent" (BS.null outProfile && BS.null errProfile)
+  let productArgs = maybe ["+RTS", "-M64m", "-RTS"] (const ["-jar", copied]) jar
+  (out, err) <- run tools dir label cwd "/usr/bin/env"
+    (["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" ++ home, "TMPDIR=" ++ work,
+      "/usr/bin/sandbox-exec", "-f", profile, exe] ++ productArgs)
+  assert "empty native/JAR runtime stderr" (BS.null err)
+  entries <- sort <$> listDirectory work
+  writeFile (assets </> "runtime-residue.txt") (show entries ++ "\n")
+  assert "no extracted native assets or unexpected runtime work survives"
+    (null (filter (\name -> name /= "home" && not ("hsperfdata_" `isPrefixOf` name)) entries))
+  status <- getSymbolicLinkStatus home
+  assert "owned HOME remains a directory" (isDirectory status && not (isSymbolicLink status))
+  assert "empty owned runtime HOME" . null =<< listDirectory home
+  return out
