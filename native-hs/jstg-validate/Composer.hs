@@ -1,0 +1,356 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Compose the committed envelope and expression slices over 'JVal'
+-- (second checker, never the oracle).
+--
+-- Toolchain: @/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc@
+-- @ghc --make -Wall@, base-only (base-4.22.0.0); no cabal, no extra
+-- packages, no handwritten FFI. The JSON layer is the committed
+-- 'Jstg.Json' module (imported read-only); the verdict constructors
+-- are the committed 'Validate.Verdict' (this composer owns no verdict
+-- fork: @Validate@, @ExprValidate@, @CaseValidate@ and @LetValidate@
+-- are imported read-only and never edited).
+--
+-- Composition contract, each citing @schemas/jstg-v2.schema.json@
+-- (frozen, read-only):
+--
+-- * The envelope ('Validate.validateDoc': R-TOP through R-CON plus
+--   R-BIND\/R-REPS\/R-CLOSURE\/R-CONRHS shallow legs) runs first. Its
+--   'Fail' refuses and its 'Uncovered' (duplicate top-level names,
+--   unknown item or @rhs@ kinds) propagates unchanged: 'Uncovered' is
+--   never a pass anywhere in this module.
+-- * On an envelope 'Pass', every top-level @bind@ entry's @rhs@ is
+--   deepened by 'validateRhsDeep': closure @args@ elements go to
+--   'ExprValidate.validateLocalBinder' (R-BINDER), closure @free@
+--   elements go to 'ExprValidate.validateIdentity' (R-IDENT),
+--   constructor @args@ elements go to 'ExprValidate.validateArg'
+--   (R-ARG), and every @body@ goes to 'validateExprFull'. A nested
+--   deep 'Fail' refuses; a nested 'Uncovered' stays uncovered.
+-- * 'validateExprFull' is the recursive expression seam: the in-slice
+--   @lit@\/@app@\/@con@\/@op@ forms go to 'ExprValidate.validateExpr'
+--   (R-EXPR and below), @case@ goes to 'CaseValidate.validateCase'
+--   with this module as the callback (R-CASE and below), and
+--   @let@\/@let-no-escape@ first takes the shallow
+--   'LetValidate.validateLet' verdict (R-LET and below) and, on
+--   'Pass', deepens each @binds@ entry (@binder@ via R-BINDER, @rhs@
+--   via 'validateRhsDeep') and the @body@ via 'validateExprFull'. The
+--   @tick@ shape, a missing or unknown @e@ discriminator, and any
+--   deeper shape no slice owns yield 'Uncovered', never a pass.
+--
+-- Helpers this module needs but no slice exports (closed-object
+-- discipline, the closure @update@\/@ccs@ enums, the @ticks@ enum, the
+-- constructor identity, the rep vocabulary for @type_reps@) are
+-- replicated locally with schema citations, mirroring how the sibling
+-- slices replicate rather than depend.
+module Composer
+  ( validateComposed
+  , validateComposedJson
+  , validateExprFull
+  , validateRhsDeep
+  ) where
+
+import qualified CaseValidate
+import qualified ExprValidate
+import Jstg.Json (JVal (..), parseJson)
+import qualified LetValidate
+import Validate (Verdict (..))
+import qualified Validate
+
+-- | Parse then compose; a JSON syntax error is a 'Fail'.
+validateComposedJson :: String -> Verdict
+validateComposedJson input =
+  case parseJson input of
+    Left err -> Fail ("json syntax: " ++ err)
+    Right val -> validateComposed val
+
+-- | Envelope first, then the per-binding deepening. An envelope
+-- 'Fail' or 'Uncovered' propagates unchanged; only an envelope
+-- 'Pass' reaches the slices.
+validateComposed :: JVal -> Verdict
+validateComposed v@(JObj top) =
+  case Validate.validateDoc v of
+    Pass ->
+      case lookup "bindings" top of
+        Just (JArr items) -> combine (map deepItem items)
+        _ -> Fail "R-TOP: bindings is not an array"
+    other -> other
+validateComposed v = Validate.validateDoc v
+
+-- | Deepen one top-level @bindings@ element. @bind@ entries deepen
+-- each @rhs@; @string@ entries carry no expressions. Anything else is
+-- outside the rule set ('Uncovered'); it is unreachable after an
+-- envelope 'Pass' and is kept only so this function never passes
+-- what the envelope did not admit.
+deepItem :: JVal -> Verdict
+deepItem (JObj kvs) =
+  case lookup "kind" kvs of
+    Just (JStr "bind") ->
+      case lookup "binds" kvs of
+        Just (JArr binds) -> combine (map deepBindEntry binds)
+        _ -> Fail "R-BIND: bind item needs binds array and rec"
+    Just (JStr "string") -> Pass
+    Just (JStr k) -> Uncovered ("outside rule set: bindings item kind: " ++ k)
+    _ -> Fail "R-BIND: bindings item has no string kind"
+deepItem _ = Fail "R-BIND: bindings item is not an object"
+
+-- | Deepen one top-level @binds@ entry: the @binder@ shape already
+-- passed the envelope, so only the @rhs@ is deepened here.
+deepBindEntry :: JVal -> Verdict
+deepBindEntry (JObj kvs) =
+  case lookup "rhs" kvs of
+    Just rhs@(JObj _) -> validateRhsDeep rhs
+    _ -> Fail "R-BIND: bind entry needs binder and rhs objects"
+deepBindEntry _ = Fail "R-BIND: bind entry is not an object"
+
+-- | Deepen a right-hand side. Dispatch mirrors R-LET-RHS (schema
+-- @$defs\/rhs@: closed @oneOf@ of @closure@, @conRhs@), so an unknown
+-- @kind@ is a 'Fail', never Uncovered.
+validateRhsDeep :: JVal -> Verdict
+validateRhsDeep (JObj kvs) =
+  case lookup "kind" kvs of
+    Just (JStr "closure") -> deepClosure kvs
+    Just (JStr "con") -> deepCon kvs
+    Just (JStr k) -> Fail ("R-LET-RHS: unknown rhs kind: " ++ k)
+    _ -> Fail "R-LET-RHS: rhs has no string kind"
+validateRhsDeep _ = Fail "R-LET-RHS: rhs is not an object"
+
+-- | Deepen a @closure@ rhs (schema @$defs\/closure@): the envelope
+-- legs first (required keys, @kind@ const, @update@\/@ccs@ enums,
+-- @type_reps@\/@dead_end@ optionals), then @args@ via R-BINDER,
+-- @free@ via R-IDENT, and @body@ via 'validateExprFull'.
+deepClosure :: [(String, JVal)] -> Verdict
+deepClosure kvs =
+  case closureContainers kvs of
+    Left err -> Fail ("R-CLOSURE: " ++ err)
+    Right (args, free, body) ->
+      combine
+        ( map ExprValidate.validateLocalBinder args
+            ++ map ExprValidate.validateIdentity free
+            ++ [validateExprFull body]
+        )
+
+-- | Deepen a @con@ rhs (schema @$defs\/conRhs@): the envelope legs
+-- first (required keys, @kind@ const, @ccs@ enum, @ticks@
+-- @minItems: 1@), then the @con@ constructor identity and each
+-- @args@ element via R-ARG.
+deepCon :: [(String, JVal)] -> Verdict
+deepCon kvs =
+  case conContainers kvs of
+    Left err -> Fail ("R-CONRHS: " ++ err)
+    Right (conIdent, args) ->
+      case constructorIdentity conIdent of
+        Left err -> Fail ("R-CONRHS: " ++ err)
+        Right () -> combine (map ExprValidate.validateArg args)
+
+-- | The recursive expression seam. In-slice leaves go to R-EXPR;
+-- @case@ recurses through 'CaseValidate' with this module as the
+-- callback; @let@\/@let-no-escape@ deepens through 'deepLet'. The
+-- @tick@ shape and unknown shapes are outside every slice:
+-- 'Uncovered', never a pass.
+validateExprFull :: JVal -> Verdict
+validateExprFull v@(JObj kvs) =
+  case lookup "e" kvs of
+    Just (JStr e)
+      | e `elem` ["lit", "app", "con", "op"] -> ExprValidate.validateExpr v
+      | e == "case" -> CaseValidate.validateCase validateExprFull v
+      | e == "let" || e == "let-no-escape" -> deepLet v
+      | e == "tick" -> Uncovered "outside expression slice: recursive shape: tick"
+      | otherwise -> Uncovered ("outside expression slice: expression kind: " ++ e)
+    _ -> Uncovered "outside expression slice: expression has no string e"
+validateExprFull _ = Fail "R-EXPR: expression is not an object"
+
+-- | Deepen a @let@\/@let-no-escape@ node (schema @$defs\/letExpr@):
+-- the shallow 'LetValidate' verdict first, then each @binds@ entry
+-- (@binder@ via R-BINDER, @rhs@ via 'validateRhsDeep') and the
+-- @body@ via 'validateExprFull'. A shallow 'Fail' or 'Uncovered'
+-- propagates unchanged.
+deepLet :: JVal -> Verdict
+deepLet v@(JObj kvs) =
+  case LetValidate.validateLet v of
+    Fail err -> Fail err
+    Uncovered u -> Uncovered u
+    Pass ->
+      case (lookup "binds" kvs, lookup "body" kvs) of
+        (Just (JArr binds), Just body@(JObj _)) ->
+          combine (map deepLetBind binds ++ [validateExprFull body])
+        _ -> Fail "R-LET: binds array and body object missing after shallow pass"
+deepLet _ = Fail "R-LET: let is not an object"
+
+-- | Deepen one nested @binds@ entry.
+deepLetBind :: JVal -> Verdict
+deepLetBind (JObj kvs) =
+  case (lookup "binder" kvs, lookup "rhs" kvs) of
+    (Just binder@(JObj _), Just rhs@(JObj _)) ->
+      combine [ExprValidate.validateLocalBinder binder, validateRhsDeep rhs]
+    _ -> Fail "R-LET: binds entry needs binder and rhs objects"
+deepLetBind _ = Fail "R-LET: binds entry is not an object"
+
+-- | Verdict conjunction with refusal priority: the first 'Fail'
+-- wins, else the first 'Uncovered' wins, else 'Pass'. In
+-- particular 'Uncovered' never becomes a pass.
+combine :: [Verdict] -> Verdict
+combine = foldr step Pass
+  where
+    step (Fail err) _ = Fail err
+    step (Uncovered _) (Fail err) = Fail err
+    step (Uncovered u) _ = Uncovered u
+    step Pass rest = rest
+
+-- | Closed-object key discipline (schema @additionalProperties: false@
+-- plus @required@): every required key present, no other key admitted.
+closedKeys :: [String] -> [String] -> [(String, JVal)] -> Either String ()
+closedKeys required optional kvs = do
+  mapM_ (requireKey kvs) required
+  case filter (`notElem` (required ++ optional)) (map fst kvs) of
+    (k : _) -> Left ("unexpected key: " ++ k)
+    [] -> Right ()
+
+requireKey :: [(String, JVal)] -> String -> Either String ()
+requireKey kvs k
+  | k `elem` map fst kvs = Right ()
+  | otherwise = Left ("missing key: " ++ k)
+
+getKey :: String -> [(String, JVal)] -> Either String JVal
+getKey k kvs =
+  case lookup k kvs of
+    Just v -> Right v
+    Nothing -> Left ("missing key: " ++ k)
+
+-- | Schema @$defs\/name@ (@minLength: 1@).
+checkName :: JVal -> Either String ()
+checkName (JStr s) | not (null s) = Right ()
+checkName _ = Left "expected a non-empty string"
+
+-- | Schema @$defs\/closure@ @update@ enum.
+checkUpdate :: JVal -> Either String ()
+checkUpdate (JStr u)
+  | u `elem` ["reentrant", "updatable", "single-entry", "jumped-to"] = Right ()
+checkUpdate _ = Left "unknown closure update"
+
+-- | Schema @$defs\/ccs@.
+checkCcs :: JVal -> Either String ()
+checkCcs (JStr c)
+  | c `elem` ["current", "dont-care", "caf", "singleton"] = Right ()
+checkCcs _ = Left "unknown ccs"
+
+-- | Schema @$defs\/tickKind@.
+checkTickKind :: JVal -> Either String ()
+checkTickKind (JStr t)
+  | t `elem` ["prof", "hpc", "breakpoint", "source"] = Right ()
+checkTickKind _ = Left "unknown tick kind"
+
+-- | Schema @$defs\/rep@ pattern, including @vec:N:T@ (mirrors the
+-- R-REPS vocabulary of the envelope slice).
+checkRep :: JVal -> Either String ()
+checkRep (JStr r) | validRep r = Right ()
+checkRep (JStr r) = Left ("bad rep: " ++ r)
+checkRep _ = Left "rep is not a string"
+
+validRep :: String -> Bool
+validRep r | r `elem` baseReps = True
+validRep ('v' : 'e' : 'c' : ':' : rest) = validVec rest
+validRep _ = False
+
+baseReps :: [String]
+baseReps =
+  [ "lifted", "unlifted", "boxed"
+  , "int", "int8", "int16", "int32", "int64"
+  , "word", "word8", "word16", "word32", "word64"
+  , "addr", "float", "double"
+  ]
+
+validVec :: String -> Bool
+validVec s =
+  case break (== ':') s of
+    (n, ':' : t) -> validVecNat n && t `elem` vecTypes
+    _ -> False
+
+vecTypes :: [String]
+vecTypes =
+  [ "int8", "int16", "int32", "int64"
+  , "word8", "word16", "word32", "word64"
+  , "float", "double"
+  ]
+
+-- | Canonical non-negative decimal: @0@ or @[1-9][0-9]*@.
+validVecNat :: String -> Bool
+validVecNat "0" = True
+validVecNat (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
+validVecNat _ = False
+
+-- | Schema @$defs\/reps@ container (members via the rep vocabulary).
+checkRepsArray :: JVal -> Either String ()
+checkRepsArray (JArr xs) = mapM_ checkRep xs
+checkRepsArray _ = Left "reps is not an array"
+
+-- | Schema @$defs\/constructorIdentity@ (@entity@ constructor, @ns@ d).
+constructorIdentity :: JVal -> Either String ()
+constructorIdentity (JObj kvs) = do
+  closedKeys ["entity", "module", "name", "ns", "unit"] [] kvs
+  case lookup "entity" kvs of
+    Just (JStr "constructor") -> Right ()
+    _ -> Left "wrong entity const"
+  getKey "module" kvs >>= checkName
+  getKey "name" kvs >>= checkName
+  getKey "unit" kvs >>= checkName
+  case lookup "ns" kvs of
+    Just (JStr "d") -> Right ()
+    _ -> Left "constructor ns is not d"
+constructorIdentity _ = Left "expected a constructor identity object"
+
+-- | Closure envelope legs (schema @$defs\/closure@): required keys,
+-- @kind@ const, @update@\/@ccs@ enums, array @args@\/@free@, object
+-- @body@, optional @type_reps@ and @dead_end@ const true. Returns the
+-- dispatched containers.
+closureContainers :: [(String, JVal)] -> Either String ([JVal], [JVal], JVal)
+closureContainers kvs = do
+  closedKeys ["args", "body", "ccs", "free", "kind", "update"] ["type_reps", "dead_end"] kvs
+  case lookup "kind" kvs of
+    Just (JStr "closure") -> Right ()
+    _ -> Left "closure kind is not closure"
+  getKey "update" kvs >>= checkUpdate
+  getKey "ccs" kvs >>= checkCcs
+  args <- getKey "args" kvs
+  argsList <- case args of
+    JArr items -> Right items
+    _ -> Left "closure args is not an array"
+  free <- getKey "free" kvs
+  freeList <- case free of
+    JArr items -> Right items
+    _ -> Left "closure free is not an array"
+  body <- getKey "body" kvs
+  case body of
+    JObj _ -> Right ()
+    _ -> Left "closure body is not an object"
+  case lookup "type_reps" kvs of
+    Just v -> checkRepsArray v
+    Nothing -> Right ()
+  case lookup "dead_end" kvs of
+    Just (JBool True) -> Right ()
+    Just _ -> Left "dead_end is not const true"
+    Nothing -> Right ()
+  Right (argsList, freeList, body)
+
+-- | Constructor-rhs envelope legs (schema @$defs\/conRhs@): required
+-- keys, @kind@ const @con@, @ccs@ enum, object @con@, array @args@,
+-- optional @ticks@ with @minItems: 1@. Returns the dispatched
+-- containers.
+conContainers :: [(String, JVal)] -> Either String (JVal, [JVal])
+conContainers kvs = do
+  closedKeys ["args", "ccs", "con", "kind"] ["ticks"] kvs
+  case lookup "kind" kvs of
+    Just (JStr "con") -> Right ()
+    _ -> Left "con rhs kind is not con"
+  getKey "ccs" kvs >>= checkCcs
+  conIdent <- getKey "con" kvs
+  case conIdent of
+    JObj _ -> Right ()
+    _ -> Left "con is not an object"
+  args <- getKey "args" kvs
+  argsList <- case args of
+    JArr items -> Right items
+    _ -> Left "con rhs args is not an array"
+  case lookup "ticks" kvs of
+    Just (JArr ticks) | not (null ticks) -> mapM_ checkTickKind ticks
+    Just _ -> Left "con rhs ticks needs minItems 1"
+    Nothing -> Right ()
+  Right (conIdent, argsList)
