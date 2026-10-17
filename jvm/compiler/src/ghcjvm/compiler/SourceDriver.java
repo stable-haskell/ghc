@@ -166,8 +166,18 @@ public final class SourceDriver {
           } catch (NumberFormatException e) {
             return usageError("bad --timeout value: " + argv[i]);
           }
-          if (!(timeoutS > 0)) {
-            return usageError("--timeout must be positive seconds: " + argv[i]);
+          // Finite, positive, and within the CLI input bound: NaN,
+          // infinities, non-positive values, and anything past the cap
+          // are usage errors, never silent saturation into
+          // Duration.ofMillis. The cap keeps timeoutS*1000 far inside
+          // long arithmetic (1e6 s -> 1e9 ms); the Request constructor
+          // stays as the positivity backstop.
+          if (Double.isNaN(timeoutS) || Double.isInfinite(timeoutS) || timeoutS <= 0) {
+            return usageError("--timeout must be finite positive seconds: " + argv[i]);
+          }
+          if (timeoutS > MAX_TIMEOUT_S) {
+            return usageError("--timeout past the " + ((long) MAX_TIMEOUT_S)
+                + "s input bound: " + argv[i]);
           }
           break;
         case "--timings":
@@ -213,7 +223,10 @@ public final class SourceDriver {
     }
     switch (result.status()) {
       case OK:
-        System.out.println(result.output() + " " + result.outputSha256());
+        // Demo parity: the stdout contract is exactly the Compiling /
+        // Linking phase lines the pipeline already printed; success
+        // itself prints nothing further (the SHA stays in the result
+        // and the timings record, never on stdout).
         return 0;
       case REFUSED:
         System.err.println("refused: " + result.message());
@@ -223,6 +236,9 @@ public final class SourceDriver {
         return 1;
     }
   }
+
+  /** CLI input bound for --timeout seconds (finite, long-ms-safe; see parse). */
+  private static final double MAX_TIMEOUT_S = 1_000_000;
 
   private static final String USAGE =
       "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1]\n"

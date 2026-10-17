@@ -101,6 +101,11 @@ public final class DriverPipeline {
       Path ghcDir = tmp.resolve("ghc");
       Files.createDirectories(jstgDir);
       Files.createDirectories(ghcDir);
+      // Demo stdout contract (scripts/ghc_jvm.py parity): exactly
+      // `Compiling <src>` / `Linking <out>`; nothing else on stdout.
+      System.out.println(
+          "Compiling " + Path.of(request.sourceSpelling()).getFileName());
+      System.out.flush();
       diagnostics.mark("frontend");
       Subprocess.Outcome frontend = Subprocess.run(
           SourceCompile.frontendArgv(resources, identity, request.opt(), jstgDir, ghcDir),
@@ -134,6 +139,8 @@ public final class DriverPipeline {
       requireStage("compiler", compiled, request.timeout());
 
       Path building = publishStage.resolve("out.jar");
+      System.out.println("Linking " + request.output().getFileName());
+      System.out.flush();
       diagnostics.mark("assembly");
       Subprocess.Outcome assembly = Subprocess.run(
           assembleArgv(resources, programJar, building),
@@ -275,7 +282,12 @@ public final class DriverPipeline {
       throw new IOException(stage + " reader threads lingered; refusing on lost diagnostics");
     }
     if (outcome.exit() != 0) {
-      throw new IOException(stage + " exited " + outcome.exit() + ": " + tail(outcome.stderr()));
+      // Demo parity (executable_step relays the FULL stage output to
+      // stderr): the failure message carries complete bounded stage
+      // diagnostics, never just the last line.
+      throw new IOException(stage + " exited " + outcome.exit()
+          + "\n--- stderr ---\n" + capped(outcome.stderr(), 16_384)
+          + "\n--- stdout ---\n" + cappedTail(outcome.stdout(), 4_096));
     }
   }
 
@@ -328,15 +340,31 @@ public final class DriverPipeline {
     return List.copyOf(argv);
   }
 
-  /** Last capped line of stage output for failure messages. */
-  private static String tail(String text) {
-    String trimmed = text.strip();
-    if (trimmed.isEmpty()) {
-      return "(no output)";
+  /**
+   * Stage output for failure messages, bounded with an explicit omission
+   * marker: head is kept (errors usually lead), the tail is kept, and the
+   * dropped middle is counted, never silently lost.
+   */
+  private static String capped(String text, int bound) {
+    String content = text == null ? "" : text;
+    if (content.length() <= bound) {
+      return content.isEmpty() ? "(no output)" : content;
     }
-    int newline = trimmed.lastIndexOf('\n');
-    String last = newline < 0 ? trimmed : trimmed.substring(newline + 1);
-    return last.length() <= 500 ? last : last.substring(last.length() - 500);
+    int keep = bound / 2;
+    int omitted = content.length() - 2 * keep;
+    return content.substring(0, keep)
+        + "\n[... " + omitted + " chars omitted ...]\n"
+        + content.substring(content.length() - keep);
+  }
+
+  /** Bounded tail of stage output (see {@link #capped}). */
+  private static String cappedTail(String text, int bound) {
+    String content = text == null ? "" : text;
+    if (content.length() <= bound) {
+      return content.isEmpty() ? "(no output)" : content;
+    }
+    return "[... " + (content.length() - bound) + " leading chars omitted ...]\n"
+        + content.substring(content.length() - bound);
   }
 
   private static String message(Exception e) {
