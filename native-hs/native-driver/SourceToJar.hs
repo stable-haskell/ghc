@@ -219,7 +219,7 @@ stageCommand tool args = StageCommand (tool : args) tool args
 
 -- | Compilation invocation: validated boot documents in index order
 -- plus fresh documents sorted, exactly the reference document order.
-compileCommand :: FilePath -> FilePath -> [FilePath] -> [FilePath] -> StageCommand
+compileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
 compileCommand java cp programJar docs =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
     "--require-entry", "--jar", programJar] ++ docs)
