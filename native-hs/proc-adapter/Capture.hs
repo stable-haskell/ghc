@@ -24,11 +24,25 @@
 -- * Total bytes consumed from the fd never exceed
 --   @cap + drainBound + readChunkBytes@ ('drainFd' stops at EOF or
 --   as soon as the running total passes @cap + drainBound@).
--- * 'drainFd' never throws: refusals and mid-drain IO failures are
---   'Left' values, never exceptions.
+-- * 'drainFd' never throws: validation refusals, mid-drain IO
+--   failures, and asynchronous cancellation delivered to the
+--   draining thread are all 'Left' 'CaptureFailure' values carrying
+--   the bounded partial capture plus a reason -- never a bare
+--   string, and never an escaping exception. Callers that need kill
+--   semantics must supervise the draining thread externally.
+-- * Every read forces the bounded accumulator state (strict fields,
+--   forced lengths), so the discarded tail is released promptly each
+--   iteration instead of piling up as thunks behind the kept
+--   prefix. The final success and failure payloads are forced
+--   inside the protected action, never as lazy values that blow up
+--   in the caller.
 -- * Reads use 'fdReadBuf' (exact octets, base + unix only); no
 --   locale decoding is involved, so counts and content agree for
 --   arbitrary byte values.
+-- * A zero drain bound still performs reads until the running total
+--   passes @cap@: up to @readChunkBytes@ past-cap bytes may be
+--   consumed as overshoot before stopping with 'doHitDrainBound'
+--   (the fd is then NOT fully drained).
 --
 -- Toolchain (same discipline as 'ProcAdapter'): pinned oracle GHC
 -- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc@,
@@ -46,10 +60,11 @@ module Capture
   , captureTotal
   , captureCapped
   , DrainOutcome (..)
+  , CaptureFailure (..)
   , drainFd
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeException, catch, try)
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
@@ -70,14 +85,15 @@ maxDrainBytes = 64 * 1024 * 1024
 
 -- | Single fd read size. Also the overshoot granularity: the total
 -- consumed on the drain-bound path is at most
--- @cap + drainBound + readChunkBytes@.
+-- @cap + drainBound + readChunkBytes@. Even a zero drain bound may
+-- consume up to @readChunkBytes@ past @cap@ (one overshoot read)
+-- before stopping.
 readChunkBytes :: Int
 readChunkBytes = 4096
 
 -- | Keep-prefix cap must lie in @[1, maxCapBytes]@. Zero is refused
 -- (a zero cap keeps nothing yet still drains, a shape callers must
--- ask for explicitly via drain bound 0 is NOT the same thing: be
--- explicit, pass at least 1).
+-- ask for explicitly: be explicit, pass at least 1).
 validateCap :: Int -> Either String Int
 validateCap cap
   | cap < 1 =
@@ -87,8 +103,11 @@ validateCap cap
   | otherwise = Right cap
 
 -- | Drain bound must lie in @[0, maxDrainBytes]@. Zero means "keep
--- the prefix, consume nothing past it" (the fd is then NOT fully
--- drained: 'doEOF' reports that honestly).
+-- the prefix, then stop at the first overshoot read": the loop still
+-- reads until the running total passes @cap@, so up to
+-- @readChunkBytes@ past-cap bytes may be consumed before stopping
+-- with 'doHitDrainBound' (the fd is then NOT fully drained; 'doEOF'
+-- reports that honestly).
 validateDrainBound :: Int -> Either String Int
 validateDrainBound bound
   | bound < 0 =
@@ -100,11 +119,15 @@ validateDrainBound bound
 -- | Pure capture accumulator. 'csKeptRev' holds the kept prefix
 -- (first @cap@ stream bytes) in reverse for O(chunk) feeds;
 -- 'csTotal' counts every stream byte offered, kept or discarded.
+-- All fields are strict: 'feedBytes' forces the offered chunk's
+-- spine (counting, then releasing the discarded tail) and the new
+-- totals on every call, so feeding a multi-MiB stream under a small
+-- cap retains only the kept prefix, never the discarded bytes.
 data CaptureState = CaptureState
-  { csCap :: Int
-  , csKeptRev :: [Word8]
-  , csKeptLen :: Int
-  , csTotal :: Int
+  { csCap :: !Int
+  , csKeptRev :: ![Word8]
+  , csKeptLen :: !Int
+  , csTotal :: !Int
   }
   deriving (Eq, Show)
 
@@ -113,17 +136,18 @@ newCapture :: Int -> CaptureState
 newCapture cap = CaptureState cap [] 0 0
 
 -- | Offer one chunk. The kept prefix grows only to @cap@; the total
--- always grows by the full chunk length.
+-- always grows by the full chunk length. The chunk spine is forced
+-- (to count it) and the discarded surplus is released immediately:
+-- no thunk behind the result references the discarded bytes.
 feedBytes :: CaptureState -> [Word8] -> CaptureState
 feedBytes st chunk =
   let need = csCap st - csKeptLen st
-      add = take need chunk
-   in CaptureState
-        { csCap = csCap st
-        , csKeptRev = reverse add ++ csKeptRev st
-        , csKeptLen = csKeptLen st + length add
-        , csTotal = csTotal st + length chunk
-        }
+      add = if need <= 0 then [] else take need chunk
+      !addLen = length add
+      !chunkLen = length chunk
+      !keptLen' = csKeptLen st + addLen
+      !total' = csTotal st + chunkLen
+   in CaptureState (csCap st) (reverse add ++ csKeptRev st) keptLen' total'
 
 -- | Kept prefix in stream order (length always @<= cap@).
 captureKept :: CaptureState -> [Word8]
@@ -144,58 +168,99 @@ captureCapped st = csTotal st > csCap st
 -- discarded tail (@doTotal - length doKept@); 'doEOF' means the fd
 -- was read to EOF (fully drained, a follow-up read sees empty);
 -- 'doHitDrainBound' means the run stopped early at the drain bound
--- (the fd is NOT fully drained).
+-- (the fd is NOT fully drained). All fields are strict, and
+-- 'doDrained' is computed from the kept spine, so a constructed
+-- value holds no lazy pile behind it.
 data DrainOutcome = DrainOutcome
-  { doKept :: [Word8]
-  , doTotal :: Int
-  , doCapped :: Bool
-  , doDrained :: Int
-  , doEOF :: Bool
-  , doHitDrainBound :: Bool
+  { doKept :: ![Word8]
+  , doTotal :: !Int
+  , doCapped :: !Bool
+  , doDrained :: !Int
+  , doEOF :: !Bool
+  , doHitDrainBound :: !Bool
   }
   deriving (Eq, Show)
 
+-- | What 'drainFd' reports on refusal or mid-drain failure.
+-- 'cfPartial' is the bounded capture of every byte fully processed
+-- before the failure (kept prefix @<= cap@; byte counts reflect
+-- fully processed reads -- a failure inside one read may leave up to
+-- @readChunkBytes@ consumed-but-uncounted bytes); 'cfReason' names
+-- the refusal, IO error, or cancellation. Validation refusals carry
+-- the empty outcome plus the refusal text.
+data CaptureFailure = CaptureFailure
+  { cfPartial :: !DrainOutcome
+  , cfReason :: !String
+  }
+  deriving (Eq, Show)
+
+-- | Empty outcome for paths that consumed nothing (refusals and
+-- failures before the first processed read).
+emptyOutcome :: DrainOutcome
+emptyOutcome = DrainOutcome [] 0 False 0 False False
+
+-- | Build a success outcome from accumulator state. Forcing
+-- 'doDrained' from the kept spine means a constructed value holds
+-- no lazy pile behind it.
+finish :: CaptureState -> Int -> Bool -> Bool -> DrainOutcome
+finish st consumed eof hitBound =
+  let kept = captureKept st
+   in DrainOutcome
+        { doKept = kept
+        , doTotal = consumed
+        , doCapped = captureCapped st
+        , doDrained = consumed - length kept
+        , doEOF = eof
+        , doHitDrainBound = hitBound
+        }
+
+-- | Render an exception to a reason string.
+renderReason :: SomeException -> String
+renderReason = show
+
+-- | Build a failure from pre-failure state, forcing the partial
+-- outcome and the reason spine now (inside the protected action).
+toFailure :: CaptureState -> Int -> String -> CaptureFailure
+toFailure st consumed why =
+  let !wlen = length why
+      !partial = finish st consumed False False
+   in wlen `seq` CaptureFailure partial why
+
 -- | Drain an output fd under @cap@ kept bytes and @drainBound@
--- discard bytes. Reads nothing on refusal ('Left'). Otherwise loops
--- 'fdReadBuf' until EOF (empty read) or the running total passes
--- @cap + drainBound@, then reports. Never throws.
-drainFd :: Fd -> Int -> Int -> IO (Either String DrainOutcome)
+-- discard bytes. Reads nothing on refusal ('Left' with the empty
+-- outcome). Otherwise loops 'fdReadBuf' until EOF (empty read) or
+-- the running total passes @cap + drainBound@, then reports. Never
+-- throws: read errors and cancellation delivered to the draining
+-- thread become 'Left' 'CaptureFailure' with the bounded partial
+-- capture consumed so far.
+drainFd :: Fd -> Int -> Int -> IO (Either CaptureFailure DrainOutcome)
 drainFd fd cap drainBound =
   case validateCap cap of
-    Left why -> return (Left why)
+    Left why -> return (Left (CaptureFailure emptyOutcome why))
     Right vcap -> case validateDrainBound drainBound of
-      Left why -> return (Left why)
-      Right vdrain -> try (drainLoop (newCapture vcap) (vcap + vdrain) 0) >>= squash
+      Left why -> return (Left (CaptureFailure emptyOutcome why))
+      Right vdrain -> do
+        er <- try (drainLoop (newCapture vcap) (vcap + vdrain) 0)
+        case er of
+          Right (Right outcome) -> return (Right outcome)
+          Right (Left failure) -> return (Left failure)
+          Left err -> return (Left (CaptureFailure emptyOutcome (renderReason err)))
   where
-    squash :: Either SomeException DrainOutcome -> IO (Either String DrainOutcome)
-    squash (Right outcome) = return (Right outcome)
-    squash (Left err) = return (Left ("capture failed: " ++ show err))
-
-    drainLoop :: CaptureState -> Int -> Int -> IO DrainOutcome
+    drainLoop :: CaptureState -> Int -> Int -> IO (Either CaptureFailure DrainOutcome)
     drainLoop st0 bound consumed0 = allocaBytes readChunkBytes $ \buf -> go buf st0 consumed0
       where
-        go :: Ptr Word8 -> CaptureState -> Int -> IO DrainOutcome
-        go buf st consumed = do
-          n <- fdReadBuf fd (castPtr buf) (fromIntegral readChunkBytes :: ByteCount)
-          let got = fromIntegral n :: Int
-          if got <= 0
-            then return (finish st consumed True False)
-            else do
-              bytes <- peekArray got (castPtr buf)
-              let st' = feedBytes st bytes
-                  consumed' = consumed + got
-              if consumed' > bound
-                then return (finish st' consumed' False True)
-                else go buf st' consumed'
-
-    finish :: CaptureState -> Int -> Bool -> Bool -> DrainOutcome
-    finish st consumed eof hitBound =
-      let kept = captureKept st
-       in DrainOutcome
-            { doKept = kept
-            , doTotal = consumed
-            , doCapped = captureCapped st
-            , doDrained = consumed - length kept
-            , doEOF = eof
-            , doHitDrainBound = hitBound
-            }
+        go :: Ptr Word8 -> CaptureState -> Int -> IO (Either CaptureFailure DrainOutcome)
+        go buf st consumed =
+          (do
+            n <- fdReadBuf fd (castPtr buf) (fromIntegral readChunkBytes :: ByteCount)
+            let got = fromIntegral n :: Int
+            if got <= 0
+              then return (Right (finish st consumed True False))
+              else do
+                bytes <- peekArray got (castPtr buf)
+                let !st' = feedBytes st bytes
+                    !consumed' = consumed + got
+                if consumed' > bound
+                  then return (Right (finish st' consumed' False True))
+                  else go buf st' consumed')
+            `catch` (\err -> return (Left (toFailure st consumed (renderReason err))))
