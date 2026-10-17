@@ -59,7 +59,7 @@ import System.Directory
   )
 import System.FilePath ((</>))
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, readFile, stderr, writeFile)
+import System.IO (hPutStrLn, stderr)
 
 -- | Fixed test schema document (usage legs never parse it).
 testSchema :: JVal
