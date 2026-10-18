@@ -24,8 +24,9 @@ lowering is Haskell-owned.
 
 Bounds (all required, all refuse otherwise):
 
-- Same validated raw document and already-decoded Ast; full 7-field target
-  identity with optional presence; same record owner, bank label, and class.
+- Same validated raw document and already-decoded Ast; full target
+  identity with required parent absence (`ns=v`) and optional `ord`
+  presence; same record owner, bank label, and class.
 - Actual `FUNCTION` closed/reentrant unary `[int] -> [int]`; no captures,
   self/mutual/imported calls, PAPs, or unknown callees.
 - Target re-resolved against the FINAL successful Codegen `BlockSpec`
@@ -70,8 +71,8 @@ New gate `native-plan-v1.5` (`Plan.GATE_V15` alongside `GATE_V14` in
 Two dedicated wire ops (never generic `getfield`/`putfield`):
 
 - `get_own_info` with exactly one operand object `target`:
-  `{identity: <full 7-field identity with optional presence>, method:
-  {owner, name}, class_entry}`.
+  `{identity: <5 required keys, parent required-absent for ns=v,
+  optional ord>, method: {owner, name}, class_entry}`.
 - `put_next` with `{op only}` and no operands.
 
 Haskell surface (in `PlanModel`, following `OI2L` style; no module cycle
@@ -88,19 +89,31 @@ Haskell surface (in `PlanModel`, following `OI2L` style; no module cycle
   MethodRef, tbClassEntry :: String }`.
 - Opaque resolved lookup adapter in `NativePlanAuto` (already importing
   `PlanModel` acyclically, never the reverse):
-  `lookupTargetBinding :: TargetRecord -> Ident -> Either Refusal
-  TargetBinding` binding BOTH the method row (converted to `MethodRef`)
-  and the class row (`targetClasses`) by exact full identity from the
-  SAME verified record. Anything less than exact match refuses.
+  `lookupTargetBinding :: TargetRecord -> AstIdent -> Either RecordError
+  TargetBinding` consuming the full validated value ID and converting to
+  the existing six-field `Ident` projection only after proving `ns=v`
+  and `parent` is `Nothing` (the `Ident` API already rejects parent on
+  `v`); returns the existing `RecordError`, never an undefined
+  `Refusal`. Binds BOTH the method row (converted to `MethodRef`) and
+  the class row (`targetClasses`) by exact full identity from the SAME
+  verified record. Anything less than exact match refuses.
+- The SourceToJar/Route callback is `Ident -> Either String
+  TargetBinding`, keeping the Auto→Route→projector→Auto edge acyclic.
 
 Wire `target.identity` key rules (enforced at decode, no generic
 receiver/field/index strings taken from the plan):
 
 - Required keys exactly `entity`, `unit`, `module`, `name`, `ns`;
   `entity` is `"binding"`, `ns` is `"v"`, all strings nonempty.
-- `parent` and `ord` are OPTIONAL and OMITTED when absent; `ord`, when
-  present, is a bounded canonical `int` (`0`–`2147483647`, no leading
-  zeros); `parent`, when present, is a nonempty string.
+- Schema (`readIdent`) admits `parent` if and only if `ns=f`; this seam
+  requires `ns=v`, so `parent` MUST be absent and any present `parent`
+  refuses. `tbParent` exists only to represent and refuse malformed
+  input — a `Just` parent is never admitted for `v`.
+- `ord` is OPTIONAL with presence preserved (absent vs `0` distinct);
+  when present, a bounded canonical `int` (`0`–`2147483647`, no leading
+  zeros).
+- The full seven-field provenance comparison includes required parent
+  absence as a checked condition; it never erases it.
 - Extra, missing, null, or duplicated keys refuse.
 
 Java surface (in `PlanReplay`, legacy `replay` preserved and refusing
