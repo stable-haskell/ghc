@@ -107,9 +107,11 @@ module SourceToJar
   , runSourceToJarPruned
   , runSourceToJarPrunedAnnounced
   , runSourceToJarPrunedAnnouncedTimed
+  , runSourceToJarPrunedAnnouncedTimedWithVerifier
   , runSourceToJarAuto
   , runSourceToJarAutoAnnounced
   , runSourceToJarAutoAnnouncedTimed
+  , runSourceToJarAutoAnnouncedTimedWithVerifier
   , AutoTools (..)
   , AutoApplied (..)
   , compileRecordCommand
@@ -165,7 +167,9 @@ import Pipeline
   ( PipelineFailure (..)
   , PipelineRequest (..)
   , PipelineSuccess (..)
+  , ResourceVerifier
   , runPipelineTimed
+  , runPipelineTimedWithVerifier
   )
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -395,20 +399,38 @@ runSourceToJarPrunedAnnouncedTimed timing ann tools adapterSecs req = do
     Right _ ->
       return (Left (JarPublish (jrOutput req ++ ": pruned stage missing after success")))
 
+-- | Pruned entry with an explicit installed-resource integrity strategy. Only
+-- Pipeline's digest stage uses it, on Pipeline's own fresh discovery; source
+-- digests, schema binding, prune tools, staging and publication are unchanged.
+-- Pipeline owns the ResourceDigests interval; pass a timing-free verifier.
+runSourceToJarPrunedAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
+runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier ann tools adapterSecs req = do
+  outcome <- entryWithWorker (Just verifier) timing (Just (tools, adapterSecs)) ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, Just pruned) -> return (Right (success, pruned))
+    Right _ ->
+      return (Left (JarPublish (jrOutput req ++ ": pruned stage missing after success")))
+
 -- | Shared guarded entry: usage/identity preflight, masked staging,
 -- and genuine-async propagation are identical for every consumer.
 -- The pruned entry uses the prune-aware preflight (usage core plus
 -- identity, WITHOUT the legacy prune refusal); the legacy entry
 -- keeps the full refusal.
 entryWith :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-entryWith timing spec ann req = do
+entryWith = entryWithWorker Nothing
+
+entryWithWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+entryWithWorker verifier timing spec ann req = do
   result <- try (do
     pre <- case spec of
       Nothing -> preflight req
       Just _ -> preflightPruned req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRun timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
+      Right () -> case verifier of
+        Nothing -> maskedRun timing spec ann req
+        Just _ -> maskedRunWorker verifier timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
   case result of
     Right outcome -> return outcome
     Left err
@@ -423,7 +445,10 @@ entryWith timing spec ann req = do
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
 maskedRun :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-maskedRun timing spec ann req =
+maskedRun = maskedRunWorker Nothing
+
+maskedRunWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+maskedRunWorker verifier timing spec ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -432,7 +457,9 @@ maskedRun timing spec ann req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStages timing spec ann req stage))
+          restore (case verifier of
+            Nothing -> runStages timing spec ann req stage
+            Just _ -> runStagesWorker verifier timing spec ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -500,7 +527,12 @@ entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
 runStages :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-runStages timing spec ann req stage = do
+runStages = runStagesWorker Nothing
+
+-- Only the installed-resource digest strategy varies. The original stage
+-- body, its provider-dependent source work and all later receipts stay shared.
+runStagesWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runStagesWorker verifier timing spec ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -524,7 +556,7 @@ runStages timing spec ann req stage = do
                   sup = jrSupervisor req
                   cp = buildClasspath layout
               ann ("Compiling " ++ takeFileName (jrSource req))
-              jstg <- runPipelineTimed timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+              jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
               case jstg of
                 Left failure -> return (Left (JarJSTG failure))
                 Right got -> do
@@ -677,17 +709,32 @@ runSourceToJarAutoAnnouncedTimed timing ann tools req = do
     Left failure -> return (Left failure)
     Right (success, applied) -> return (Right (success, applied))
 
+-- | Automatic-selection entry with the same additive integrity strategy as
+-- the pruned entry. The legacy digest provider remains bound for source
+-- stability and target-record work; only Pipeline's resource verifier varies.
+runSourceToJarAutoAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runSourceToJarAutoAnnouncedTimedWithVerifier timing verifier ann tools req = do
+  outcome <- entryAutoWorker (Just verifier) timing tools ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, applied) -> return (Right (success, applied))
+
 -- | Shared guarded auto entry: the full legacy usage preflight
 -- (including the prune refusal -- auto does not prune either),
 -- identity checks, masked staging, and genuine-async propagation are
 -- identical to every other consumer.
 entryAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-entryAuto timing tools ann req = do
+entryAuto = entryAutoWorker Nothing
+
+entryAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+entryAutoWorker verifier timing tools ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRunAuto timing tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
+      Right () -> case verifier of
+        Nothing -> maskedRunAuto timing tools ann req
+        Just _ -> maskedRunAutoWorker verifier timing tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
   case result of
     Right outcome -> return outcome
     Left err
@@ -697,10 +744,12 @@ entryAuto timing tools ann req = do
 
 -- | Staged auto run with no async leak: same ownership discipline as
 -- 'maskedRun' (fresh exclusively-owned root under one mask, always
--- removed). Duplicated rather than generalized so the shared legacy
--- path stays byte-identical in source.
+-- removed). Both integrity strategies share this ownership boundary.
 maskedRunAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-maskedRunAuto timing tools ann req =
+maskedRunAuto = maskedRunAutoWorker Nothing
+
+maskedRunAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+maskedRunAutoWorker verifier timing tools ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -709,7 +758,9 @@ maskedRunAuto timing tools ann req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStagesAuto timing tools ann req stage))
+          restore (case verifier of
+            Nothing -> runStagesAuto timing tools ann req stage
+            Just _ -> runStagesAutoWorker verifier timing tools ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -721,7 +772,10 @@ maskedRunAuto timing tools ann req =
 -- and the continuation decides ordinary finish versus selected
 -- recompile. The first refusal wins.
 runStagesAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runStagesAuto timing _tools ann req stage = do
+runStagesAuto = runStagesAutoWorker Nothing
+
+runStagesAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runStagesAutoWorker verifier timing _tools ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -749,7 +803,7 @@ runStagesAuto timing _tools ann req stage = do
                 Left failure -> return (Left failure)
                 Right srcPre -> do
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runPipelineTimed timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -768,6 +822,10 @@ runStagesAuto timing _tools ann req stage = do
                               case extra of
                                 Left failure -> return (Left failure)
                                 Right () -> autoAfterDocs timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
+
+runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runBoundPipeline Nothing = runPipelineTimed
+runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timing verifier
 
 -- | Post-JSTG auto continuation: ExpectedBindings, one record
 -- compile, decode\/classify\/decide, then the ordinary finish or the

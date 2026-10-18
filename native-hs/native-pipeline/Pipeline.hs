@@ -78,6 +78,8 @@ module Pipeline
   , defaultMaxJstgBytes
   , runPipeline
   , runPipelineTimed
+  , ResourceVerifier
+  , runPipelineTimedWithVerifier
   , bindTool
   ) where
 
@@ -97,6 +99,7 @@ import Control.Exception
 import qualified FullValidation
 import InstalledResources
   ( DigestProvider
+  , DigestSnapshot
   , DiscoveredResources (..)
   , InstalledLayout (..)
   , ResourceRefusal (..)
@@ -175,8 +178,24 @@ runPipeline = runPipelineTimed noTiming
 
 -- | Optional observations only; the existing entry remains timing-free.
 runPipelineTimed :: Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
-runPipelineTimed timing req = do
-  result <- try (runStages timing req) :: IO (Either SomeException (Either PipelineFailure PipelineSuccess))
+runPipelineTimed timing req = protectPipeline req (runStages timing req)
+
+-- | Integrity strategy over this invocation's freshly discovered resources.
+-- The strategy must bind every requested digest; the existing admission stage
+-- still checks its snapshots. It must not rediscover or cache the install tree.
+-- Timing belongs to the pipeline, so a timed strategy uses 'noTiming' itself.
+type ResourceVerifier = DiscoveredResources -> IO (Either ResourceRefusal [DigestSnapshot])
+
+-- | Additive integrity strategy entry. Discovery, admission, tool binding and
+-- every later stage are the same as 'runPipelineTimed'. Existing entries keep
+-- the caller-bound per-file provider from 'PipelineRequest'.
+runPipelineTimedWithVerifier :: Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runPipelineTimedWithVerifier timing verifier req =
+  protectPipeline req (runStagesWithVerifier timing verifier req)
+
+protectPipeline :: PipelineRequest -> IO (Either PipelineFailure PipelineSuccess) -> IO (Either PipelineFailure PipelineSuccess)
+protectPipeline req action = do
+  result <- try action :: IO (Either SomeException (Either PipelineFailure PipelineSuccess))
   case result of
     Right outcome -> return outcome
     Left err -> case fromAsync err of
@@ -186,13 +205,17 @@ runPipelineTimed timing req = do
 
 -- | The nine stages in order; the first refusal wins.
 runStages :: Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
-runStages timing req = do
+runStages timing req =
+  runStagesWithVerifier timing (verifyResourceDigests (plDigestProvider req)) req
+
+runStagesWithVerifier :: Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runStagesWithVerifier timing verifier req = do
   discovered <- discoverInstalledResources (plHome req)
   case discovered of
     Left refusal -> return (Left (DiscoveryFailed refusal))
     Right disco -> do
       snapshots <- withPhase timing ResourceDigests $
-        verifyResourceDigests (plDigestProvider req) disco
+        verifier disco
       case snapshots of
         Left refusal -> return (Left (IntegrityFailed refusal))
         Right snaps -> case ResourceAdmission.admitResources disco snaps of
