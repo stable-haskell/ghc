@@ -208,14 +208,14 @@ checkTree width formals nested progress (AstCase scrut binder (PrimAlt (AstRep "
   identity <- localBinder [AstRep "int"] binder
   unless (identity `notElem` seenLocals progress) (Left "case binder collides with an existing full local identity")
   (name, firstLoad, secondLoad) <- binary [AstRep "int"] formals scrut
-  Norm swapLoads useEq swapArms <- comparisonRow width name
-  let loads = if swapLoads then secondLoad ++ firstLoad else firstLoad ++ secondLoad
+  normalization <- comparisonRow width name
+  let loads = if normSwapLoads normalization then secondLoad ++ firstLoad else firstLoad ++ secondLoad
   (yes, no) <- splitAlts alternatives
   let opened = Progress (index + 1) (identity : seenLocals progress) (nested || hasNested progress)
   (fallTree, afterFall) <- checkTree width formals True opened no
   (takenTree, afterTaken) <- checkTree width formals True afterFall yes
-  let (taken, fall) = if swapArms then (fallTree, takenTree) else (takenTree, fallTree)
-  Right (Branch useEq loads index taken fall, afterTaken)
+  let (taken, fall) = if normSwapArms normalization then (fallTree, takenTree) else (takenTree, fallTree)
+  Right (Branch (normUseEq normalization) loads index taken fall, afterTaken)
 checkTree _ _ _ _ (AstCase _ _ _ _) = Left "case alt_type must be primitive int"
 checkTree width formals _ progress expression = do
   (name, firstLoad, secondLoad) <- binary [AstRep (widthRep width)] formals expression
