@@ -222,8 +222,50 @@ class AdapterTest(unittest.TestCase):
                                                    str(self.compiler), *args])
         self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
 
-    def test_supplied_native_lint_diagnostic_rts_other_verbosity_and_unknown_flags_refuse(self):
-        for option in ('-v1', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-rtsopts',
+    def test_qualified_quiet_flag_preserves_order_repeats_and_optimization_default(self):
+        args = ['--make', '-v0', '-o', 'program', 'Main.hs', '-O1', '-v0', '-O0']
+        self.assertEqual(adapter.compile_arguments(args), args[1:])
+        self.assertEqual(adapter.compile_arguments(['-v0', 'Main.hs', '-o', 'program', '-v0']),
+                         ['-O0', '-v0', 'Main.hs', '-o', 'program', '-v0'])
+
+    def test_quiet_spelling_variants_refuse_without_exec_or_signal_restore(self):
+        for option in ('-v', '-v1', '-v00', '-v=0', '--quiet', '-v0 -O1'):
+            with self.subTest(option=option):
+                rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
+                self.assertEqual((rc, out), (2, ''))
+                self.assertIn('unsupported compiler flag', err)
+                execute.assert_not_called()
+
+    def test_quiet_common_flags_preserve_every_channel_and_shell_token(self):
+        options = ['-v0', '-dcore-lint', '-O1', '-dstg-lint', '-dcore-lint',
+                   '-v0', '-dcmm-lint', '-O0']
+        for channel in ('ghc_compiler_always_flags', 'TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
+            namespace, env = self.namespace(), dict(self.env)
+            (namespace if channel == 'ghc_compiler_always_flags' else env)[channel] = shlex.join(options)
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+            flags = shlex.split(' '.join(namespace['config'].compiler_always_flags))
+            self.assertEqual(flags, ['-O0', *options])
+            self.assertEqual(adapter.compile_arguments(['Main.hs', '-o', 'program', *flags]),
+                             ['Main.hs', '-o', 'program', *flags])
+
+    def test_exact_lint_flags_preserve_order_repetition_and_optimization_default(self):
+        options = ['-dstg-lint', '-dcore-lint', '-dcmm-lint', '-dstg-lint']
+        args = ['--make', *options[:2], '-o', 'program', 'Main.hs', '-O1', *options[2:], '-v0']
+        self.assertEqual(adapter.compile_arguments(args), args[1:])
+        self.assertEqual(adapter.compile_arguments(['Main.hs', *options, '-o', 'program']),
+                         ['-O0', 'Main.hs', *options, '-o', 'program'])
+
+    def test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape(self):
+        for option in ('-dcore-lint=yes', '-dstg-lint=1', '--dcmm-lint', '-dcmm-lint-all',
+                       '-dcore-lint -dstg-lint', '-ddump-simpl', '-dasm-lint', '--ghc-arg'):
+            with self.subTest(option=option):
+                rc, out, err, execute = self.invoke(['Main.hs', '-o', 'program', option])
+                self.assertEqual((rc, out), (2, ''))
+                self.assertIn('unsupported compiler flag', err)
+                execute.assert_not_called()
+
+    def test_supplied_native_diagnostic_rts_and_unknown_flags_refuse(self):
+        for option in ('-rtsopts',
                        '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
                        '-dno-debug-output', '-O2', '-c', '-package', '+RTS', '--home'):
             rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
@@ -292,6 +334,22 @@ class AdapterTest(unittest.TestCase):
                 mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
             self.assertEqual(adapter.main(['-o', 'prog', 'Main.hs'], self.env), 2)
 
+    def test_qualified_options_reach_one_sandbox_exec_without_filtering(self):
+        args = ['-v0', '-dcore-lint', 'Main.hs', '-o', 'program', '-dstg-lint',
+                '-dcmm-lint', '-dcore-lint', '-v0']
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(adapter, 'restore_python_signals') as restore, \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            with self.assertRaises(Executed):
+                adapter.main(args, self.env)
+        restore.assert_called_once_with()
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[:2],
+                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
+                                            str(self.compiler), '-O0', *args]))
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+
     def test_restore_only_python_ignored_signal_cases_without_real_signal_changes(self):
         with mock.patch.object(adapter.signal, 'SIGXFZ', 10001, create=True), \
                 mock.patch.object(adapter.signal, 'getsignal', return_value=adapter.signal.SIG_IGN), \
@@ -356,7 +414,7 @@ class AdapterTest(unittest.TestCase):
             adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
             flags = namespace['config'].compiler_always_flags
             self.assertEqual(flags, ['-O0', '-dcore-lint', '-O1', '-O0', '-O1', '-rtsopts'])
-            with self.assertRaisesRegex(adapter.AdapterError, '-dcore-lint'):
+            with self.assertRaisesRegex(adapter.AdapterError, '-rtsopts'):
                 adapter.compile_arguments(['-o', 'prog', 'Main.hs', *flags])
 
     def test_common_quiet_flags_reach_native_in_order_once_with_default_opt(self):
@@ -422,6 +480,19 @@ class AdapterTest(unittest.TestCase):
                          "test('cgrun003', normal, compile_and_run, [''])")
         raw = (adapter.PINNED_SOURCE / 'testsuite/config/ghc').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(), adapter.GHC_CONFIG_SHA256)
+
+    def test_maintained_runner_binds_exact_adapter_and_unchanged_siblings(self):
+        module = ast.parse((SCRIPTS / 'ghc_testsuite_run.py').read_text())
+        helpers = next(ast.literal_eval(node.value) for node in module.body
+                       if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id == 'HELPERS'
+                               for target in node.targets))
+        self.assertEqual(helpers['scripts/ghc_testsuite_compiler_adapter.py'],
+                         hashlib.sha256(Path(adapter.__file__).read_bytes()).hexdigest())
+        self.assertEqual(helpers['scripts/ghc_testsuite_target_wrapper.py'],
+                         '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc')
+        self.assertEqual(helpers['tests/ghc-testsuite/jvm-normal-config.py'],
+                         hashlib.sha256(CONFIG.read_bytes()).hexdigest())
 
 
 if __name__ == '__main__':
