@@ -546,3 +546,19 @@ require exact full64 results. Pinned GHC leaves upper result bits undefined
 for16/32; original narrow programs observe only low16/32 bits. Zero upper
 bits are the JVM target choice, not a full-word native compatibility claim.
 No post-run stdout normalization is used.
+
+## Narrow Word bit-reversal native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-bit-reverse-check-build native-word-bit-reverse-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-bit-reverse-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-bit-reverse-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original bitReverse8#/16# word-to-word source rows use existing v1.2
+LONG stages,47/59 ops,slots2/4. Original observers mask only defined low8/16
+bits before stdout; JVM zero upper bits are a separate target choice.
+32/64/full-word reversals remain outside this slice; no cap/ABI/gate changes.
