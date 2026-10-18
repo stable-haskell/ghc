@@ -453,6 +453,7 @@ gateChecks = concat [checks name physical project base | (name, physical, projec
         let withGate gate value = value {pAdmission = (pAdmission value) {aGate = gate}}
             raw value = parseJson (encodePlan value) >>= decodePlan
             oldOnly = plan {pCode = literalCode physical}
+            arithOnly = plan {pCode = arithCode}
             extraKeys = case parseJson (encodePlan plan) of
               Right value -> decodePlan (alter [Key "code", Index 13] (put "extra" (JBool True)) value)
               Left why -> Left why
@@ -477,7 +478,6 @@ gateChecks = concat [checks name physical project base | (name, physical, projec
       , OLLoad 2, OLdcInt 3, op, OLStore 4
       , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn
       ]
-    arithOnly = plan {pCode = arithCode}
     arithCode =
       [ OLabel "entry" [0, 1]
       , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
@@ -553,8 +553,8 @@ reverseLaneChecks =
       (alter rhsPath (put "args" (JArr [argWord first])) baseL)
     litBaseRL = alter bodyPath (put "args" (JArr [var first, lit "3"]))
       (alter rhsPath (put "args" (JArr [argWord first])) baseRL)
-    litCount3 = documentFor globalL "uncheckedShiftL#" [var first, lit "3"]
-    litCount64 = documentFor globalL "uncheckedShiftL#" [var first, lit "64"]
+    litCount3 = litBaseL
+    litCount64 = alter bodyPath (put "args" (JArr [var first, lit "64"])) litBaseL
 
 main :: IO ()
 main = do

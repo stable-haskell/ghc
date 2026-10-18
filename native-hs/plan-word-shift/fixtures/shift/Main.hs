@@ -36,4 +36,4 @@ counts = [0, 1, 3, 31, 32, 63]
 
 main :: IO ()
 main = mapM_ (\(operation, count) -> mapM_ (print . (`operation` count)) inputs)
-  [(shiftL, count) | count <- counts] ++ [(shiftRL, count) | count <- counts]
+  ([(shiftL, count) | count <- counts] ++ [(shiftRL, count) | count <- counts])
