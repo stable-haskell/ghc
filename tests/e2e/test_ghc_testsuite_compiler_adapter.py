@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -333,6 +334,21 @@ class AdapterTest(unittest.TestCase):
             env = dict(self.env, TEST_HC_OPTS=values[1], EXTRA_HC_OPTS=values[2])
             with self.subTest(values=values), self.assertRaisesRegex(adapter.AdapterError, 'ambiguous'):
                 adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+
+    def test_upstream_shell_join_preserves_single_supplied_tokens_and_refuses_them(self):
+        for token in ('-O1 -O0', '-O1\t-O0', "-O1 ' -O0", '-O1;true'):
+            namespace = self.namespace()
+            namespace['ghc_compiler_always_flags'] = shlex.join([token])
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', self.env, [])
+            config = namespace['config']
+            # Exact testlib.simple_build boundary: ' '.join(common flags),
+            # then shell argv. No shell or subprocess is actually executed.
+            command = (config.compiler + ' -o cgrun003 cgrun003.hs '
+                       + ' '.join(config.compiler_always_flags) + ' -O1')
+            words = shlex.split(command)
+            self.assertEqual(words[3:], ['-o', 'cgrun003', 'cgrun003.hs', '-O0', token, '-O1'])
+            with self.assertRaisesRegex(adapter.AdapterError, 'unsupported compiler flag'):
+                adapter.compile_arguments(words[3:])
 
     def test_explicit_other_ways_and_invalid_common_flags_refuse(self):
         for argv in (['--way=optasm'], ['--way', 'ghci'], ['--way']):

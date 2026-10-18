@@ -305,7 +305,10 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
     # Keep its way definitions/classes for unchanged all.T evaluation. Only
     # normal is selected; unsupported explicit --way requests refused above.
     exec(compile(raw, str(upstream), 'exec'), namespace)
-    config.compiler_always_flags = flags
+    # testlib.simple_build joins this list into a shell command without
+    # quoting. Keep each supplied token intact until the adapter can refuse
+    # it; a single '-O1 -O0' must never turn into two accepted options.
+    config.compiler_always_flags = [shlex.quote(token) for token in flags]
     config.compile_ways, config.run_ways, config.cmdline_ways = ['normal'], ['normal'], ['normal']
     config.compiler = shlex.join([sys.executable, '-B', str(adapter.resolve(strict=True))])
     namespace['get_compiler_info'] = lambda: config  # never call upstream host probes
