@@ -290,6 +290,50 @@ Rebuilds each positive corpus program with the oracle `ghc` binary and compares
 its output with `oracle/0022/expected/`. `--write` records every output, and
 refuses before writing anything if any of them already exists.
 
+## Upstream GHC testsuite adapters
+
+`nix develop -c make ghc-testsuite-adapter-check` checks the compiler/config
+adapter and JAR target wrapper without launching GHC, Java, a sandbox or the
+upstream harness. These controls do not qualify a compiled Haskell program.
+
+The official-harness milestone is recorded in
+[Goal 0029](goals/0029-minimal-jdk-haskell-backend.md#upstream-ghc-testsuite-harness-integration).
+The initial case is the unchanged `codeGen/should_run/cgrun003`, normal way,
+with expected stdout `42\n`. Its target recipe is `-O0`; supplied test flags
+are preserved or explicitly refused. This is separate from GHC's native
+lint/diagnostic recipe and Goal 0017's broader campaign.
+
+Actual execution needs a qualified installed native compiler, its recorded
+JDK 25, caller-bound compiler/runtime sandbox profiles, owned test outputs
+and fresh admission under the existing resource controller. The small
+configuration at `tests/ghc-testsuite/jvm-normal-config.py` documents the
+official command shape. Invoke the target wrapper with the pinned Python by passing one quoted
+command string as the upstream --target-wrapper value; do not depend on
+its environment-selected shebang. The compiler config already selects
+the harness's Python interpreter. The upstream timeout_prog instead needs
+one executable path implementing its seconds/command protocol, not a
+Python command prefix or the incompatible coreutils timeout interface. Use a
+relative upstream discovery root and an owned `TMPDIR`, because the pinned
+harness does not provide `--testdir` and an absolute discovery root escapes
+its temporary-output prefix. The planned `ghc-testsuite-check` execution
+target follows the first actual official-harness result; it is not provided
+by the source-only adapter check.
+
+The pending native CLI verbosity slice accepts exact `-v0` to suppress
+routine compilation/linking announcements. Diagnostics and explicitly
+requested `--timings` output keep their existing paths. Default progress
+output stays unchanged. This source slice has not qualified installed
+behavior, and the upstream adapter continues to refuse `-v0` until it does.
+
+Under fresh admission for the existing single heavy job, build the focused
+parser/callback checker with
+`nix develop -c make native-cli-verbosity-check-build`, then run
+`.build/native-cli/bin/native-cli-verbosity-check` under the same bound
+controller. It uses the existing native CLI import closure and separate
+object/dump directories. Its expected completion marker is
+`native CLI verbosity: 28 controls passed`; this is separate from fresh
+source-to-JAR acceptance.
+
 ## Native driver retirement gaps (provisional, bound results only)
 
 Accepted R stays exactly scoped and unchanged: the normal command
