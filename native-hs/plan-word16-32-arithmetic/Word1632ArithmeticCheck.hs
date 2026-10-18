@@ -396,7 +396,9 @@ layoutChecks = case project base of
     ,("old gate cannot admit land", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aGate = planGate}})))
     ,("old raw gate cannot decode land", refused (parseJson (encodePlan (plan {pAdmission =
         (pAdmission plan) {aGate = planGate}})) >>= decodePlan))
-    ,("return code malformed", refused (validatePlan (plan {pCode = init (pCode plan) ++ [OLdcInt 0, OIReturn]})))
+    ,("return code malformed", case reverse (pCode plan) of
+       [] -> False -- Unexpected empty code must fail this control.
+       _ : prefix -> refused (validatePlan (plan {pCode = reverse prefix ++ [OLdcInt 0, OIReturn]})))
     ,("instruction cap", refused (validatePlan (plan {pCode = pCode plan ++ replicate limitMaxInstructions OIReturn})))
     ,("slot cap", refused (validatePlan (plan {pSlots = pSlots plan ++ [SlotDecl 16 2 TyLong]})))
     ]

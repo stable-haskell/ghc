@@ -277,8 +277,10 @@ negativeDocuments conversion =
   , ("top-level wrong namespace", alter (bindingPath ++ [Key "binder", Key "id"])
       (put "ns" (JStr "d")) original)
   , ("wrong operation kind", alter (bodyPath ++ [Key "op"]) (put "k" (JStr "foreign")) original)
-  , ("wrong source operation", alter (bodyPath ++ [Key "op"])
-      (put "name" (JStr (otherOperation conversion))) original)
+  , ("wrong source operation", case otherOperation conversion of
+      Just other -> alter (bodyPath ++ [Key "op"])
+        (put "name" (JStr other)) original
+      Nothing -> original)
   , ("operation extra key", alter (bodyPath ++ [Key "op"])
       (put "selector" (JStr "int8")) original)
   , ("closure result rep mismatch", alter rhsPath (put "type_reps" (JArr [JStr (inputRep conversion)])) original)
@@ -289,9 +291,11 @@ negativeDocuments conversion =
   where
     original = base conversion
 
-otherOperation :: Conversion -> String
-otherOperation conversion = head (filter (/= operationName conversion)
-  [operationName candidate | candidate <- conversions])
+otherOperation :: Conversion -> Maybe String
+otherOperation conversion = case filter (/= operationName conversion)
+  [operationName candidate | candidate <- conversions] of
+    (other : _) -> Just other
+    [] -> Nothing
 
 negativeChecks :: Conversion -> [(String, Bool)]
 negativeChecks conversion =

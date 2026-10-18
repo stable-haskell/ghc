@@ -417,7 +417,9 @@ layoutChecks = case project base of
         {pAdmission = (pAdmission plan) {aGate = "native-plan-unknown"}})) >>= decodePlan of
           Left _ -> False
           Right decoded -> refused (validatePlan decoded))
-    ,("return code malformed", refused (validatePlan (plan {pCode = init (pCode plan) ++ [OLdcInt 0, OIReturn]})))
+    ,("return code malformed", case reverse (pCode plan) of
+       [] -> False -- Unexpected empty code must fail this control.
+       _ : prefix -> refused (validatePlan (plan {pCode = reverse prefix ++ [OLdcInt 0, OIReturn]})))
     ,("instruction cap", refused (validatePlan (plan {pCode = pCode plan ++ replicate limitMaxInstructions OIReturn})))
     ,("slot cap", refused (validatePlan (plan {pSlots = pSlots plan ++ [SlotDecl 16 2 TyLong]})))
     ]
