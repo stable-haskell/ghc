@@ -652,6 +652,14 @@ native-plan-collection-pipeline-check: ## Run the original two-worker Haskell/na
 	  { echo "native-plan-collection-pipeline-check: requires the installed command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_plan_collection_pipeline.py NativePlanCollectionPipeline.test_two_return_workers -v
 
+.PHONY: native-int-primitive-case-pipeline-check
+native-int-primitive-case-pipeline-check: ## Run the original unary Int-case Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-int-primitive-case-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_int_primitive_case_pipeline.py NativeIntPrimitiveCasePipeline.test_choose -v
+
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

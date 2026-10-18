@@ -663,3 +663,19 @@ This is a focused two-method result; ordinary IO and general closure/control
 flow lowering still use the Java backend. The Make target uses the same
 qualified test selector; its wiring was checked without replaying unchanged
 compiled-program evidence.
+
+The unary primitive `Int#` case slice uses one original Haskell source with
+24 signed inputs, both literal alternatives and the default branch. It uses
+the existing v1 plan and automatic worker selection. Build its focused checks
+with `native-int-primitive-case-check-build` and
+`native-int-primitive-case-route-check-build`. Inside the existing admitted
+controller, with the same three environment selectors described above, run:
+
+```sh
+nix develop -c make native-int-primitive-case-pipeline-check
+```
+
+This target requires an installed candidate containing the new family. An
+older qualified compiler does not qualify this slice. Its fresh native-GHC,
+source-capture and copied-JAR acceptance results are still pending; Goal0028's
+CURRENT roster records their status and bindings.
