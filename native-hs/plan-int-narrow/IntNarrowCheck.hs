@@ -380,7 +380,7 @@ crossChecks lane =
     binary = MethodSpec (mOwner method) (mName method) 0 1
     int64Doc = alter rhsPath (put "type_reps" (JArr [JStr "int64"]))
       (alter bodyPath (put "result_reps" (JArr [JStr "int64"]))
-        (alter (bodyPath ++ [Key "op"]) (put "name" (JStr "intToInt64#")) (base lane))
+        (alter (bodyPath ++ [Key "op"]) (put "name" (JStr "intToInt64#")) (base lane)))
 
 gateChecks :: Lane -> [(String, Bool)]
 gateChecks lane = case project lane (base lane) of

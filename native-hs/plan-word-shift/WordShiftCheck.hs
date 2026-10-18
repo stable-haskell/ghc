@@ -178,7 +178,7 @@ positiveChecks = concatMap checks lanes
           (alter (operandPath1 ++ [Key "var"]) (put "ord" (JNum "2147483647"))
             (alter (operandPath0 ++ [Key "var"]) (put "ord" (JNum "2147483647"))
               (alter formalPath1 (put "id" (local "n" "2147483647"))
-                (alter formalPath0 (put "id" (local "x" "2147483647")) base))) roundTrip)
+                (alter formalPath0 (put "id" (local "x" "2147483647")) base)))) roundTrip)
       ,("consistent renamed formals " ++ name, accepted project (renamed base) roundTrip)
       ,("global ordinal retained at selection " ++ name, accepted project
           (alter (bindingPath ++ [Key "binder", Key "id"]) (put "ord" (JNum "7")) base) roundTrip)]
