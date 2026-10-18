@@ -681,3 +681,20 @@ outcomes preserving admission-vs-lowering distinction (admitted Spec with
 failed lowering STILL counts for ambiguity), all-refusal diagnostic
 ordering, no fallback, exact old behavior. This append does not change
 Goal 29 status or its existing acceptance criteria.
+
+## Proposed v1.5 saturated tail-call seam (ADR 0029; frozen on Root review)
+
+Proposed: one Haskell-owned unary Int# caller with a single saturated tail
+App (`use x = divide3 (x +# 2#)` vs same-doc `quotInt# x 3#` leaf) proving
+caller application lowering only. Bounds: same validated raw+Ast, full
+7-field identity, `FUNCTION` closed/reentrant `[int] -> [int]`, target
+re-resolved against FINAL Codegen entryLabel+BlockSpec
+(kind/formalArity/wordArgs 1/refArgs 0), `CONTINUE = 0`, `RETURN2`
+unchanged. New versioned gate/template only (`w0`, fixed own-Info,
+fixed `Fiber.next`, empty stack, `ldc0`/`ireturn`); receipt schema and
+v1–v1.4 semantics unchanged; no new budget class. Additive classifier
+(opaque exact-ID `TargetBinding` lookup) and additive replay entry
+(Codegen-resolved target); legacy entries preserved. Evidence gate owed:
+fresh JSTG must prove arithmetic `DEFAULT` to single saturated tail App.
+No consumer dispatch before the freeze; this append does not change
+Goal 29 status or its existing acceptance criteria.
