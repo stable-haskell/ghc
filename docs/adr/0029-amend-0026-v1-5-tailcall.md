@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0029: Amendment to ADR 0026 — scoped saturated tail-call seam
 
-- **Status:** Proposed freeze for Root review; no writer dispatch until frozen.
+- **Status:** Adopted SOURCE contract; Goal 0029 stage active. No goal
+  completion and no runtime/qualification claims.
 - **Date:** 2026-10-18
 - **Goal:** 0029 (native Haskell backend)
 - **Amends:** ADR 0026's case/call refusal only, for exactly the shape below.
@@ -15,9 +16,11 @@ single saturated tail App, e.g. caller `use x = divide3 (x +# 2#)`
 against the same-doc entries for Haskell-owned callee `divide3` whose
 body is exactly `quotInt# <its own formal> <canonical 3#>`. This proves
 caller application lowering only — not native-to-native calls, not a
-full backend. The callee is applied to the caller sum only; `quotInt#`
-itself is never applied to `(caller-sum, 3#)` at the caller (that would
-be oversaturated).
+full backend. The callee is applied to the caller sum only; applying
+`quotInt#` directly to `(caller-sum, 3#)` at the caller would erase the
+callee transfer and is outside this profile (`quotInt#` is itself
+binary). The callee bytecode remains Java-lowered; only the caller
+lowering is Haskell-owned.
 
 Bounds (all required, all refuse otherwise):
 
@@ -127,12 +130,20 @@ Frozen refusal rules (each refuses loudly, none falls through):
 - Caller not unary `[int] -> [int]` closed/reentrant `FUNCTION` whose
   body is exactly a saturated unary App `callee (formal +# 2#)` with
   canonical literal two.
-- Callee outside the whitelist `["divide3"]`, or not Haskell-owned
-  unary closed/reentrant.
-- Callee body not exactly `quotInt# <its own formal> <canonical 3#>`.
+- Callee ID not resolved from the actual `AstApp` callee position to an
+  exact full identity; no generated-name guessing (`divide3` is an
+  illustrative source name only).
+- Callee not Haskell-owned unary closed/reentrant, or its body not
+  exactly the bounded `quotInt# <its own formal> <canonical 3#>`.
+- `target.method` without exact keys `owner`/`name`; `owner` not equal
+  to the caller's emitted owner; `name` not the canonical bank label
+  (bounded int, final-checked).
+- `target.class_entry` not exactly `owner ++ ".class"`, or not the
+  recorded caller class.
 - Target not re-resolved against the FINAL successful Codegen
-  `entryLabel` + `BlockSpec` (`formalArity`, `wordArgs = 1`,
-  `refArgs = 0`); stale record label alone never suffices.
+  `BlockSpec` entry map yielding the `int infoLabel` (`formalArity`,
+  `wordArgs = 1`, `refArgs = 0`); stale record label alone never
+  suffices.
 - `CONTINUE /= 0`; operand stack nonempty at the terminal template.
 - Captures, self/mutual/imported calls, PAPs, unknown callees.
 
