@@ -76,6 +76,7 @@ import SourceToJar
   , JarRequest (..)
   , renderFailure
   , runSourceToJarAutoAnnouncedTimed
+  , runSourceToJarPairAnnouncedTimed
   , runSourceToJarPrunedAnnouncedTimed
   )
 import SupervisedCapture (CaptureCaps (..))
@@ -113,6 +114,7 @@ data JarCliOpts = JarCliOpts
   , coTimings :: !Bool
   , coQuiet :: !Bool
   , coFrontendChecks :: ![FrontendCheck]
+  , coNativePlanPair :: !Bool
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -143,12 +145,13 @@ usage prog =
     ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
-    ++ " [--timings] [--help] [--version]\n"
+    ++ " [--native-plan-pair] [--timings] [--help] [--version]\n"
     ++ "  exactly one source file is required; OUT defaults to\n"
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
+    ++ "  --native-plan-pair is an experimental opt-in for two return-only methods; default off, incompatible with --prune.\n"
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
     ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
@@ -176,6 +179,7 @@ parseArgs argv = go argv emptyOpts
         , coTimings = False
         , coQuiet = False
         , coFrontendChecks = []
+        , coNativePlanPair = False
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -205,6 +209,7 @@ parseArgs argv = go argv emptyOpts
         Just n | n > 0 -> go rest (opts {coMaxJstgBytes = n})
         _ -> Left ("--max-jstg-bytes needs a positive integer, got: " ++ v)
     go ("--prune" : rest) opts = go rest (opts {coPrune = True})
+    go ("--native-plan-pair" : rest) opts = go rest (opts {coNativePlanPair = True})
     go ("--timings" : rest) opts = go rest (opts {coTimings = True})
     go (arg : rest) opts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
@@ -213,6 +218,7 @@ parseArgs argv = go argv emptyOpts
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
+      | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
       | otherwise = Right opts
 
 -- | Resolve the source spelling against the working directory (the
@@ -275,6 +281,9 @@ withVerbosity opts announce
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
+runJar opts | coNativePlanPair opts && coPrune opts = do
+  hPutStrLn stderr "--native-plan-pair is incompatible with --prune"
+  return (ExitFailure 2)
 runJar opts = do
   disco <- discoverInstalledResources (coHome opts)
   case disco of
@@ -341,8 +350,9 @@ runJar opts = do
           -- same two phase lines and returns the ordinary product
           -- unless exactly one worker selects a native plan. The
           -- legacy 'runSourceToJar' functions stay available in the
-          -- library for API callers; no new flag, worker guess, or
-          -- protocol is added here.
+          -- library for API callers. The separate --native-plan-pair
+          -- opt-in permits the frozen exact-two profile; the default
+          -- remains single-worker auto, with no worker-name selector.
           if coPrune opts
             then case pruneTools resources of
               Left why -> do
@@ -353,8 +363,13 @@ runJar opts = do
                   runSourceToJarPrunedAnnouncedTimed timing (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAutoAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
-              report (fmap fst outcome)
+              if coNativePlanPair opts
+                then do
+                  outcome <- runSourceToJarPairAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  report (fmap fst outcome)
+                else do
+                  outcome <- runSourceToJarAutoAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do

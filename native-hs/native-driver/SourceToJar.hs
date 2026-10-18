@@ -114,11 +114,14 @@ module SourceToJar
   , runSourceToJarAutoAnnounced
   , runSourceToJarAutoAnnouncedTimed
   , runSourceToJarAutoAnnouncedTimedWithVerifier
+  , runSourceToJarPairAnnouncedTimed
   , AutoTools (..)
   , AutoApplied (..)
   , compileRecordCommand
   , autoArchiveCommand
   , planSidecarFor
+  , planCollectionSidecarFor
+  , writePlanPairSidecar
   , writeBytesExclusive
   , digestSource
   , checkSourceStable
@@ -176,7 +179,8 @@ import Pipeline
   )
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
-import PlanModel (Plan, WorkerIdent (..), encodePlan)
+import PlanCollection (PlanPair, encodePlanPair, pairPlans)
+import PlanModel (Plan (..), MethodRef (..), WorkerIdent (..), encodePlan)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage
   ( PruneFailure (..)
@@ -203,7 +207,8 @@ import System.Directory
   )
 import System.FilePath ((</>), takeDirectory, takeFileName)
 import System.IO (hClose)
-import System.Posix.Files (deviceID, fileID, getFileStatus)
+import System.IO.Error (isDoesNotExistError)
+import System.Posix.Files (deviceID, fileID, getFileStatus, getSymbolicLinkStatus)
 import System.Posix.IO
   ( OpenMode (..)
   , closeFd
@@ -707,6 +712,20 @@ data AutoApplied = AutoApplied
   , aaClassEntry :: !String
   } deriving (Eq, Show)
 
+-- Private policy/receipt adapters share the SAME supervised pipeline. Packing
+-- is checked before any sidecar/recompile/publication, never after publishing.
+data AutoMode = SingleAuto | PairAuto
+data SelectedPlans = SelectedOne WorkerIdent Plan | SelectedPair PlanPair
+
+singleApplied :: [AutoApplied] -> Either String AutoApplied
+singleApplied [applied] = Right applied
+singleApplied _ = Left "single-worker mode produced an invalid applied receipt count"
+
+runSourceToJarPairAnnouncedTimed :: Timing -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe [AutoApplied]))
+runSourceToJarPairAnnouncedTimed timing ann tools req
+  | jrPrune req = return (Left (JarUsage "--native-plan-pair is incompatible with --prune"))
+  | otherwise = entryAutoMode PairAuto Right Nothing timing tools ann req
+
 -- | 'runSourceToJar' with automatic single-worker selection. The
 -- announcer fires exactly twice on the success path just like the
 -- plain announced entry; internal auto steps (record decode,
@@ -743,14 +762,17 @@ entryAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFai
 entryAuto = entryAutoWorker Nothing
 
 entryAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-entryAutoWorker verifier timing tools ann req = do
+entryAutoWorker = entryAutoMode SingleAuto singleApplied
+
+entryAutoMode :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+entryAutoMode mode pack verifier timing tools ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
       Right () -> case verifier of
-        Nothing -> maskedRunAuto timing tools ann req
-        Just _ -> maskedRunAutoWorker verifier timing tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
+        Nothing -> maskedRunAuto mode pack timing tools ann req
+        Just _ -> maskedRunAutoWorker mode pack verifier timing tools ann req)
   case result of
     Right outcome -> return outcome
     Left err
@@ -761,11 +783,11 @@ entryAutoWorker verifier timing tools ann req = do
 -- | Staged auto run with no async leak: same ownership discipline as
 -- 'maskedRun' (fresh exclusively-owned root under one mask, always
 -- removed). Both integrity strategies share this ownership boundary.
-maskedRunAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-maskedRunAuto = maskedRunAutoWorker Nothing
+maskedRunAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+maskedRunAuto mode pack = maskedRunAutoWorker mode pack Nothing
 
-maskedRunAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-maskedRunAutoWorker verifier timing tools ann req =
+maskedRunAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+maskedRunAutoWorker mode pack verifier timing tools ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -775,8 +797,8 @@ maskedRunAutoWorker verifier timing tools ann req =
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
           restore (case verifier of
-            Nothing -> runStagesAuto timing tools ann req stage
-            Just _ -> runStagesAutoWorker verifier timing tools ann req stage))
+            Nothing -> runStagesAuto mode pack timing tools ann req stage
+            Just _ -> runStagesAutoWorker mode pack verifier timing tools ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -787,11 +809,11 @@ maskedRunAutoWorker verifier timing tools ann req =
 -- the legacy path; only the compile step carries @--record-targets@
 -- and the continuation decides ordinary finish versus selected
 -- recompile. The first refusal wins.
-runStagesAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runStagesAuto = runStagesAutoWorker Nothing
+runStagesAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
+runStagesAuto mode pack = runStagesAutoWorker mode pack Nothing
 
-runStagesAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runStagesAutoWorker verifier timing _tools ann req stage = do
+runStagesAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
+runStagesAutoWorker mode pack verifier timing _tools ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -837,7 +859,7 @@ runStagesAutoWorker verifier timing _tools ann req stage = do
                                 validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
                               case extra of
                                 Left failure -> return (Left failure)
-                                Right () -> autoAfterDocs timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
+                                Right () -> autoAfterDocs mode pack timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -849,8 +871,8 @@ runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timin
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-autoAfterDocs timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs mode pack timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -872,25 +894,30 @@ autoAfterDocs timing ann req resources java jstgFile got files programJar buildi
           case compiled of
             Left why -> return (Left (JarCompile why))
             Right () -> do
-              decision <- decideAutoFor req expected recordFile jstgFile
+              decision <- case mode of
+                SingleAuto -> fmap (fmap (\(verdict, record) -> (Auto.ExistingAuto verdict, record)))
+                  (decideAutoFor req expected recordFile jstgFile)
+                PairAuto -> decideAutoForWith Auto.decideAutoPairDoc req expected recordFile jstgFile
               case decision of
                 Left failure -> return (Left failure)
-                Right (Auto.KeepOrdinary _, _) -> do
+                Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _) -> do
                   let ac = assembleCommand java layout programJar buildingJar
                   assembled <- withPhase timing Assembly $
                     runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                   case assembled of
                     Left why -> return (Left (JarAssemble why))
                     Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre
-                Right (Auto.RefuseAuto reason, _) ->
+                Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _) ->
                   return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
-                Right (Auto.RecompileOne worker plan, decoded) ->
-                  recompileAuto timing req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan srcPre
+                Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded) ->
+                  recompileAuto pack timing req resources java jstgFile got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre
+                Right (Auto.RecompilePair pair, decoded) ->
+                  recompileAuto pack timing req resources java jstgFile got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
 
 -- | Ordinary finish for the auto entry: size, source-stability
 -- recheck, then atomic publish -- exactly the legacy product shape,
 -- with no applied worker.
-finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
 finishOrdinaryAuto timing req got cc ac buildingJar srcPre = do
   staged <- tryFileSize buildingJar
   case staged of
@@ -974,7 +1001,10 @@ autoBindings req entryDoc srcPre =
 -- recompile path binds the selection against it). Every failure is a refusal
 -- value; nothing here executes a plan or touches output.
 decideAutoFor :: JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (Auto.AutoDecision, Auto.TargetRecord))
-decideAutoFor req expected recordFile entryDoc = do
+decideAutoFor = decideAutoForWith Auto.decideAutoDoc
+
+decideAutoForWith :: (Auto.ExpectedBindings -> Ast.AstDoc -> Auto.TargetRecord -> [(Ident, MethodSpec, PlanRoute.LaneVerdict)] -> decision) -> JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (decision, Auto.TargetRecord))
+decideAutoForWith choose req expected recordFile entryDoc = do
   record <- readBoundedInput targetRecordCap recordFile
   case record of
     Left failure ->
@@ -1004,7 +1034,7 @@ decideAutoFor req expected recordFile entryDoc = do
                             Right classified ->
                               return
                                 (Right
-                                  (Auto.decideAutoDoc expected ast decoded classified, decoded))
+                                  (choose expected ast decoded classified, decoded))
 
 -- | Classify every recorded row over the actual entry document and the
 -- already-decoded AST: the row's own full identity selects the wanted
@@ -1045,8 +1075,8 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-recompileAuto timing req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan srcPre = do
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto pack timing req resources java entryDoc got files programJar buildingJar recordFile decoded selected srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1059,10 +1089,10 @@ recompileAuto timing req resources java entryDoc got files programJar buildingJa
   case bound of
     Left failure -> return (Left failure)
     Right () ->
-      case selectApplied decoded worker of
+      case selectedApplied decoded selected >>= pack of
         Left why -> return (Left (JarAuto why))
-        Right classEntry -> do
-          side <- writePlanSidecar entryDoc plan
+        Right applied -> do
+          side <- writeSelectedSidecar entryDoc selected
           case side of
             Left why -> return (Left (JarAuto why))
             Right () -> do
@@ -1098,7 +1128,28 @@ recompileAuto timing req resources java entryDoc got files programJar buildingJa
                                       return
                                         (Right
                                           (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
-                                            Just (AutoApplied worker classEntry)))
+                                            Just applied))
+
+selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
+selectedApplied decoded (SelectedOne worker _) = do
+  entry <- selectApplied decoded worker
+  Right [AutoApplied worker entry]
+selectedApplied decoded (SelectedPair pair) = mapM exact (pairPlans pair)
+  where
+    -- Pair selection proved projection uniqueness over the COMPLETE document.
+    -- Recover the unique recorded full ID with its exact method, retaining ord
+    -- presence when looking up BOTH class keys. Never derive owner.class.
+    exact plan = case [ident | (ident, method) <- Auto.targetRows decoded,
+        identMatchesWorker ident (pWorker plan),
+        msOwner method == mOwner (pMethod plan), msName method == mName (pMethod plan)] of
+      [ident] -> case [entry | (key, entry) <- Auto.targetClasses decoded, key == ident] of
+        [entry] -> Right (AutoApplied (pWorker plan) entry)
+        _ -> Left "pair worker lacks its exact recorded class entry"
+      _ -> Left "pair worker lacks a unique full recorded identity/method"
+
+writeSelectedSidecar :: FilePath -> SelectedPlans -> IO (Either String ())
+writeSelectedSidecar entryDoc (SelectedOne _ plan) = writePlanSidecar entryDoc plan
+writeSelectedSidecar entryDoc (SelectedPair pair) = writePlanPairSidecar entryDoc pair
 
 -- | Run the frozen compiler-owned archive helper over one JAR:
 -- @AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ exits 0 silently only
@@ -1184,6 +1235,30 @@ planSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
       | suffix `isSuffixOf` base =
           take (length base - length suffix) base ++ ".plan.json"
       | otherwise = base ++ ".plan.json"
+
+-- | Distinct collection suffix, frozen independently of the old single path.
+planCollectionSidecarFor :: FilePath -> FilePath
+planCollectionSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
+  where
+    suffix = ".jstg.json"
+    sidecarBase base
+      | suffix `isSuffixOf` base = take (length base - length suffix) base ++ ".plans.json"
+      | otherwise = base ++ ".plans.json"
+
+-- | Existing single sidecars (including dangling links) refuse. The plural
+-- file uses the same O_EXCL writer; Java independently refuses dual sidecars
+-- before consumption. Only owned staging is touched; no existing file removed.
+writePlanPairSidecar :: FilePath -> PlanPair -> IO (Either String ())
+writePlanPairSidecar entryDoc pair = do
+  single <- try (getSymbolicLinkStatus (planSidecarFor entryDoc))
+  case single of
+    Right _ -> return (Left "single-plan and collection sidecars cannot coexist")
+    Left err
+      | not (isDoesNotExistError err) -> return (Left ("single sidecar absence unreadable: " ++ show err))
+      | otherwise -> case encodePlanPair pair of
+          Left why -> return (Left ("selected collection encoding refused: " ++ why))
+          Right text -> writeBytesExclusive (planCollectionSidecarFor entryDoc)
+            (Encoding.encodeUtf8 (Text.pack text))
 
 -- | Write bytes to a path that must not exist, via 'openFd' with
 -- creation mode in flags (@creat = Just 0o644, exclusive = True@
