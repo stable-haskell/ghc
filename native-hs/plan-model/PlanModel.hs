@@ -231,9 +231,11 @@ planGateV15 = "native-plan-v1.5"
 -- +1 under @g@, to -1 under @l@). Int results return through the
 -- established w0 word-bank store as LONG 0\/1 branch constants (the
 -- Int-predicate convention), keeping @ldc_int 2, ireturn@ and every
--- template fixed. Tail-transfer ops stay v1.5-only: v1.6 is a closed
--- comparison dialect, not a v1.5 superset. Older constants and every
--- older equation stay byte-identical; older readers refuse v1.6
+-- template fixed. v1.6 is a closed comparison dialect: the v1.4
+-- grammar plus the four comparison ops. Tail-transfer stays v1.5-only
+-- at the typed level (raw decode stays structural); gate adoption
+-- itself remains a later decision per Goal29. Older constants and
+-- every older equation stay byte-identical; older readers refuse v1.6
 -- plans.
 planGateV16 :: String
 planGateV16 = "native-plan-v1.6"
@@ -951,9 +953,6 @@ gateVocabulary gate ops
       Just _ -> True
       Nothing -> False
     isCmpOp op = case cmpOpName op of
-      Just _ -> True
-      Nothing -> False
-    isTailOp op = case tailOpName op of
       Just _ -> True
       Nothing -> False
     isTailOp op = case tailOpName op of
