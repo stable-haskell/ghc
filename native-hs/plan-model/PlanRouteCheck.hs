@@ -1558,7 +1558,12 @@ methodInt64Pred = MethodSpec "hs/main/Main" "b35" 0 1
 
 -- | Minimal direct ltInt64# worker document. Not a frontend export.
 docInt64Pred :: JVal
-docInt64Pred =
+docInt64Pred = docInt64PredWithClosureRep "int"
+
+-- ltInt64# returns Int#: closure type_reps describes that result,
+-- while both original formals retain their distinct int64 representation.
+docInt64PredWithClosureRep :: String -> JVal
+docInt64PredWithClosureRep closureRep =
   let first = intLocal "x"
       second = intLocal "y"
       entry = JObj
@@ -1568,7 +1573,7 @@ docInt64Pred =
             ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltInt64#")])
             ,("result_reps", JArr [JStr "int"])])
           ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
-          ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
+          ,("type_reps", JArr [JStr closureRep]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
 -- | Direct Word64 predicate worker identity (mirrors the
@@ -1767,13 +1772,15 @@ methodWordCaseTree = MethodSpec "hs/main/Main" "b68" 0 1
 wordCaseTopId :: AstIdent
 wordCaseTopId = AstIdent BindingEntity (Just "main") (Just "Main") "v" "rawNestedWord" Nothing Nothing
 
-wordCaseFirst, wordCaseSecond :: AstIdent
+wordCaseFirst, wordCaseSecond, wordCaseOuter, wordCaseInnerId :: AstIdent
 wordCaseFirst = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)
 wordCaseSecond = AstIdent BindingEntity Nothing Nothing "v" "y" Nothing (Just 1)
+wordCaseOuter = AstIdent BindingEntity Nothing Nothing "v" "outer" Nothing (Just 2)
+wordCaseInnerId = AstIdent BindingEntity Nothing Nothing "v" "inner" Nothing (Just 3)
 
 wordCaseCompare :: String -> AstExpr
 wordCaseCompare name =
-  AstOp (PrimOp name) [AstVar wordCaseFirst, AstVar wordCaseSecond] [AstRep "word"] Nothing
+  AstOp (PrimOp name) [AstVar wordCaseFirst, AstVar wordCaseSecond] [AstRep "int"] Nothing
 
 wordCaseLeaf :: String -> AstExpr
 wordCaseLeaf name =
@@ -1782,7 +1789,7 @@ wordCaseLeaf name =
 wordCaseInner :: AstExpr
 wordCaseInner =
   AstCase (wordCaseCompare "eqWord#")
-    (AstBinder wordCaseTopId [] Nothing)
+    (AstBinder wordCaseInnerId [AstRep "int"] Nothing)
     (PrimAlt (AstRep "int"))
     [ AstAlt (LitAlt (NumberLiteral "int" "1")) [] (wordCaseLeaf "minusWord#")
     , AstAlt DefaultAlt [] (wordCaseLeaf "timesWord#")
@@ -1791,19 +1798,22 @@ wordCaseInner =
 wordCaseTree :: AstExpr
 wordCaseTree =
   AstCase (wordCaseCompare "ltWord#")
-    (AstBinder wordCaseTopId [] Nothing)
+    (AstBinder wordCaseOuter [AstRep "int"] Nothing)
     (PrimAlt (AstRep "int"))
     [ AstAlt (LitAlt (NumberLiteral "int" "1")) [] (wordCaseLeaf "plusWord#")
     , AstAlt DefaultAlt [] wordCaseInner
     ]
 
 astWordCaseTree :: AstDoc
-astWordCaseTree = AstDoc "2.2-draft" "main" "Main" [] [AstBindGroup False [AstBind topBinder topClosure]] [] [] []
+astWordCaseTree = astWordCaseTreeWithBody wordCaseTree
+
+astWordCaseTreeWithBody :: AstExpr -> AstDoc
+astWordCaseTreeWithBody body = AstDoc "2.2-draft" "main" "Main" [] [AstBindGroup False [AstBind topBinder topClosure]] [] [] []
   where
     topBinder = AstBinder wordCaseTopId [AstRep "lifted"] (Just True)
     topClosure = AstClosure "reentrant" "dont-care" []
       [AstBinder wordCaseFirst [AstRep "word"] Nothing, AstBinder wordCaseSecond [AstRep "word"] Nothing]
-      wordCaseTree
+      body
       (Just [AstRep "word"])
       Nothing
 
@@ -3637,6 +3647,12 @@ main = do
               Left _ -> False
               Right _ -> True)
         , check
+            "Int64Predicate projector refuses int64 closure result rep"
+            (case projectInt64PredicatePlan wantInt64Pred methodInt64Pred docHashA docHashB
+                (docInt64PredWithClosureRep "int64") of
+              Left why -> "type_reps" `isInfixOf` why
+              Right _ -> False)
+        , check
             "routed Int64Predicate plan holds ltInt64#"
             (maybe False (\p -> hasOp isOLCmp p) int64PredPlan)
         , check
@@ -4039,6 +4055,27 @@ main = do
                 case validatePlan plan of
                   Right () -> True
                   Left _ -> False
+              _ -> False)
+        , check
+            "WordCaseTree typed refuses word comparison result rep"
+            (case wordCaseTree of
+              AstCase (AstOp operation args _ tycon) binder alt alternatives ->
+                let wrongComparison = AstOp operation args [AstRep "word"] tycon
+                    malformed = astWordCaseTreeWithBody
+                      (AstCase wrongComparison binder alt alternatives)
+                in case classifyWorkerDoc wantWordCaseTree methodWordCaseTree docHashA docHashB malformed docBad of
+                  OutsideNativeIR -> True
+                  _ -> False
+              _ -> False)
+        , check
+            "WordCaseTree typed refuses qualified empty-rep case binder"
+            (case wordCaseTree of
+              AstCase scrut _ alt alternatives ->
+                let malformed = astWordCaseTreeWithBody
+                      (AstCase scrut (AstBinder wordCaseTopId [] Nothing) alt alternatives)
+                in case classifyWorkerDoc wantWordCaseTree methodWordCaseTree docHashA docHashB malformed docBad of
+                  OutsideNativeIR -> True
+                  _ -> False
               _ -> False)
         , check
             "WordCaseTree typed refuses single-formal document"
