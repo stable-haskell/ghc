@@ -310,7 +310,14 @@ The maintained entry is `scripts/ghc_testsuite_run.py`. Its Make target
 `ghc-testsuite-check` defaults to that one case, normal way and explicit
 `-O0`. The maintained entry/Make target passed the same one-case check: a
 fresh JVM compilation matched the exact-bound native oracle, with one normal
-pass and one `g1` skip. It reuses pinned upstream `runtests.py`, discovery, actions,
+pass and one `g1` skip. Two further fresh cases passed through this Make
+entry: `codeGen/should_run/cgrun007` printed `5\n`, and
+`primops/should_run/T21624` printed `True\n`. Both matched fresh native GHC,
+with empty compiler/runtime stderr and exit 0. Their exact common flags
+were `-O0 -v0 -dcore-lint -dstg-lint -dcmm-lint`; all flags, including
+the repeated default/common `-O0`, reached the compiler in order.
+These are three distinct cases over separately bound recipes, not a
+227-case pass rate. It reuses pinned upstream `runtests.py`, discovery, actions,
 ways, expected outputs and normalizers. Test flags reach the compiler or
 are explicitly refused; setup skips and unsupported requests are not passes.
 
@@ -375,7 +382,9 @@ end-to-end selectors are `NativeCliVerbosity.test_auto_default`,
 `test_auto_quiet`, `test_auto_timed_default` and `test_auto_timed_quiet`
 in `tests/e2e/test_native_cli_verbosity.py`. Run only the required mode;
 unchanged accepted evidence need not be repeated. The upstream adapter's
-supported flag set stays separate until deliberately qualified.
+exact `-v0` and three lint flags were qualified by the two additional
+official cases above. Other requested flags still need their own
+supported implementation or an explicit refusal.
 
 The frontend-check slice forwards exact `-dcore-lint`, `-dstg-lint` and
 `-dcmm-lint` through the pinned producer. Its 42 compiled controls passed;
