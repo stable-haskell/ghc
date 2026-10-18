@@ -842,5 +842,12 @@ The current packaged runtime does not parse RTS controls: effective RTS
 markers or nonempty GHCRTS require an explicit unsupported refusal, not
 silent removal or delivery as ordinary getArgs. Preserve literal arguments
 after the upstream '--' escape. Outer admission, supervision and resource
-limits still apply. This source preparation is not an executed-harness or
+limits still apply. The trusted harness/controller stays outside the guest
+sandbox. Compilation requires the caller-bound absolute
+GHC_JVM_TEST_COMPILER_PROFILE; target execution requires
+GHC_JVM_TEST_RUNTIME_PROFILE. Each boundary execs sandbox-exec once with
+its corresponding profile and refuses missing setup. The actual run manifest
+and admission bind profile bytes, owned paths and tools; existence or an
+environment flag alone proves neither admission nor qualification.
+This source preparation is not an executed-harness or
 compatibility claim; the first real run requires an admitted bound cohort.
