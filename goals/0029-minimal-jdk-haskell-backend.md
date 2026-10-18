@@ -1349,3 +1349,57 @@ This corrects an invalid proposed positive fixture, not the Java verifier.
 The target record's independent `class_entry` still comes from its exact
 full-Ident row; never derive that key from the method owner. All earlier
 goal acceptance and ordinary single-plan behavior remain unchanged.
+
+## Additive native source family: unary primitive Int# case
+
+Goal0029 step 5 now includes this bounded control-flow slice. It moves the
+primitive-literal comparison/dispatch currently performed by Java Codegen
+into Haskell lowering. Existing goal acceptance, default routes, gates,
+JSTG/RTS ABIs and protected oracles remain unchanged.
+
+The stable pure API in NEW `native-hs/plan-int-primitive-case/IntPrimitiveCase.hs`
+is `projectIntPrimitiveCasePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan`.
+The caller supplies the same fully validated, canonical and source/document/
+target-record-bound current AST as existing projectors; hashes are assertions,
+not a source-semantics proof. Select the unique qualified original worker
+across all top bindings and strings, refusing projection collisions including
+absent/present ordinals. Keep existing bounded traversal, complete value IDs,
+canonical compiler-recorded b<label>, owner law and argument banks X0/Y1.
+
+The worker is a closed, reentrant, nonprofiling closure with one ordinal-bearing
+original local Int# formal, an Int# result and no dead_end/free variables.
+Only current/dont-care cost-centre markers qualify. Its body is exactly
+`AstCase (AstApp formal []) freshBinder (PrimAlt int) alternatives`, matching
+the full original formal identity. The fresh unused local case binder has
+[int] reps, no exported field and a full identity distinct from the formal.
+Require exactly [DEFAULT, literal-A, literal-B], no alternative binders, two
+distinct canonical signed-64 Int# tags and three canonical signed-64 Int#
+literal returns. Preserve the relative literal order. JSTG-V2 V6.4 requires
+DEFAULT first; Java's permissive extraction does not broaden this envelope.
+Bound literal text before parsing and refuse -0, leading zeros, Unicode
+numerals, out-of-range numbers, other literal types, ticks and other shapes.
+
+Use the existing v1 LONG vocabulary only: read w0 into slot2; compare against
+both tags using lcmp/ifeq; each of the three arms stores its literal in slot4;
+join and write w0, then RETURN2. The first taken arm must jump over the second
+arm. The fixed template has 32 ops, four forward labels, LONG locals2/4,
+six physical local slots and peak stack4. Taken labels initialize[0,1,2];
+the join initializes[0,1,2,4]. Validate the final plan with existing limits.
+No call, allocation, safe point, tail target, gate or representation is added.
+The local-App scrutinee/literal-return shape is disjoint from existing
+comparison-Op case trees and legacy arithmetic/predicate routes.
+
+Retained author sized_word_shift owns only NEW plan-int-primitive-case/**,
+including focused positive/refusal/edge/physical-model checks and an original
+NOINLINE rawChoose fixture. Root owns private shared PlanRoute/build/acceptance
+wiring; Muse remains the sole live integrator. Keep independent worktree
+ownership and the single heavy lease. Fresh read-only assessment by
+upstream_normal2 confirmed the existing geometry and identified the normative
+DEFAULT ordering above; Root read the AST, source projector, Model and V6.4.
+These are source decisions, not executed-Haskell or compatibility evidence.
+
+The first runnable result is that original fixture through the installed
+compiler and a copied executable JAR, exercising all three arms and signed
+boundaries against fresh pinned native GHC. Actual producer shape, unique
+auto eligibility, strict compilation and JVM qualification remain UNRUN/BET.
+Diagnose a different capture shape instead of silently widening this contract.
