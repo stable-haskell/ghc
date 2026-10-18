@@ -401,6 +401,7 @@ import Word64CaseTree (projectWord64CaseTreePlan)
 import SizedIntCaseTree (projectSizedIntCaseTreePlan)
 import IntBitCaseTree (projectIntBitCaseTreePlan)
 import WordBitCaseTree (projectWordBitCaseTreePlan)
+import Word64BitCaseTree (projectWord64BitCaseTreePlan)
 import IntTailCall (projectIntTailCallPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
@@ -899,7 +900,7 @@ classifyWorker want method docHash srcHash doc =
     isAdmitted _ = False
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
--- sized-Int, Int-bit and Word-bit case-tree projectors run over
+-- sized-Int, Int-bit, Word-bit and Word64-bit case-tree projectors run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
@@ -924,6 +925,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectSizedIntCaseTreePlan want method docHash srcHash ast
       , projectIntBitCaseTreePlan want method docHash srcHash ast
       , projectWordBitCaseTreePlan want method docHash srcHash ast
+      , projectWord64BitCaseTreePlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions
