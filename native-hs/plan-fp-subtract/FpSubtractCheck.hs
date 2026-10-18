@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+{-# LANGUAGE LambdaCase #-}
 -- | Synthetic typed source and full physical-plan checks, not capture oracles.
 -- Pinned GHC strict compilation needs this directory, plan-model, jstg-ast,
 -- jstg-reader, jstg-lowerer and worker-encoder; base only.
@@ -117,7 +118,7 @@ positiveChecks = concatMap checks lanes
           (changeAllIDs (\i -> i {identName = "same"}) doc) roundTrip)
       ,(show lane ++ " maximum right formal ordinal", accepted
           (changeAllIDs (\i -> if i == rightID then i {identOrdinal = Just 2147483647} else i) doc) roundTrip)
-      ,(show lane ++ " current marker", accepted (mapRhs (\r -> r {closureCcs = "current"}) doc) roundTrip)
+      ,(show lane ++ " current marker", accepted (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}; _ -> error "closure mutation expected AstClosure") doc) roundTrip)
       ,(show lane ++ " exported true", accepted (mapTop (\b -> b {binderExported = Just True}) doc) roundTrip)
       ,(show lane ++ " maximum canonical method", case projectFpSubtractPlan wanted
           (method {msName = "b2147483647"}) docHash sourceHash doc of Right p -> roundTrip p; Left _ -> False)
@@ -159,22 +160,22 @@ refusalChecks = concatMap checks lanes
         ,("qualified formal aliases",changeAllIDs (\i -> i {identUnit = Just "main",identModule = Just "Main"}) doc)
         ,("formal wrong rep",mapFormal (\b -> b {binderReps = [AstRep "word"]}) doc)
         ,("formal multi rep",mapFormal (\b -> b {binderReps = reps ++ reps}) doc)
-        ,("closure wrong rep",mapRhs (\r -> r {closureTypeReps = Just [AstRep "word"]}) doc)
-        ,("closure missing rep",mapRhs (\r -> r {closureTypeReps = Nothing}) doc)
-        ,("zero formals",mapRhs (\r -> r {closureArgs = []}) doc)
-        ,("unary",mapRhs (\r -> r {closureArgs = [formal lane leftID]}) doc)
-        ,("third dummy",mapRhs (\r -> r {closureArgs = [formal lane leftID,formal lane rightID,formal lane rightID]}) doc)
-        ,("duplicate formals",mapRhs (\r -> r {closureArgs = [formal lane leftID,formal lane leftID]}) doc)
+        ,("closure wrong rep",mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word"]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("closure missing rep",mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("zero formals",mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("unary",mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane leftID]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("third dummy",mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane leftID,formal lane rightID,formal lane rightID]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("duplicate formals",mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane leftID,formal lane leftID]}; _ -> error "closure mutation expected AstClosure") doc)
         ,("swapped operands",setBody (AstOp (PrimOp (operation lane)) [AstVar rightID,AstVar leftID] reps Nothing) doc)
         ,("same operands",setBody (AstOp (PrimOp (operation lane)) [AstVar leftID,AstVar leftID] reps Nothing) doc)
         ,("zero operands",setBody (AstOp (PrimOp (operation lane)) [] reps Nothing) doc)
-        ,("capture",mapRhs (\r -> r {closureFree = [leftID]}) doc)
-        ,("updatable",mapRhs (\r -> r {closureUpdate = "updatable"}) doc)
-        ,("dead end",mapRhs (\r -> r {closureDeadEnd = Just True}) doc)
-        ,("false dead_end present",mapRhs (\r -> r {closureDeadEnd = Just False}) doc)
-        ,("CAF context",mapRhs (\r -> r {closureCcs = "caf"}) doc)
-        ,("singleton context",mapRhs (\r -> r {closureCcs = "singleton"}) doc)
-        ,("unknown context",mapRhs (\r -> r {closureCcs = "unknown"}) doc)
+        ,("capture",mapRhs (\case r@AstClosure {} -> r {closureFree = [leftID]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("updatable",mapRhs (\case r@AstClosure {} -> r {closureUpdate = "updatable"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("dead end",mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just True}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("false dead_end present",mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just False}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("CAF context",mapRhs (\case r@AstClosure {} -> r {closureCcs = "caf"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("singleton context",mapRhs (\case r@AstClosure {} -> r {closureCcs = "singleton"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("unknown context",mapRhs (\case r@AstClosure {} -> r {closureCcs = "unknown"}; _ -> error "closure mutation expected AstClosure") doc)
         ,("tick",setBody (AstTick "source" (body lane)) doc)
         ,("call",setBody (AstApp topID [AstVar leftID,AstVar rightID]) doc)
         ,("let",setBody (AstLet False [] (body lane)) doc)
