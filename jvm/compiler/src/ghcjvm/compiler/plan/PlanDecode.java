@@ -145,6 +145,7 @@ public final class PlanDecode {
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
     if (Plan.GATE_V16.equals(gate)) {
+      rejectTailOps(code);
       return;
     }
     if (Plan.GATE_V15.equals(gate)) {

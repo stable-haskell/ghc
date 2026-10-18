@@ -324,6 +324,12 @@ public final class PlanCheck {
             "{\"op\":\"ireturn\",\"op\":\"ireturn\"}"));
     expectRefused("unknown op refuses",
         doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"lneg\"}"));
+    expectRefused("v16 tail refuses",
+        doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"put_next\"}")
+            .replace("native-plan-v1\"", "native-plan-v1.6\""));
+    expectRefused("v15 cmp refuses",
+        doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"fcmpg\"}")
+            .replace("native-plan-v1\"", "native-plan-v1.5\""));
     expectRefused("extra op key refuses",
         doc(LINEAR).replace("{\"op\":\"ladd\"}", "{\"op\":\"ladd\",\"x\":1}"));
     expectRefused("ldc_int range refuses",

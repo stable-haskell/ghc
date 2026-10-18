@@ -70,9 +70,11 @@ public final class Plan {
   public static final String GATE_V15 = "native-plan-v1.5";
   /**
    * Proposed v1.6 wire-dialect tag (frozen typed FP comparison contract
-   * Goal29): the v1.5 grammar plus {@code fcmpg}/{@code fcmpl}/
+   * Goal29): the v1.4 grammar plus {@code fcmpg}/{@code fcmpl}/
    * {@code dcmpg}/{@code dcmpl}, each popping two same-lane stack values
-   * and pushing one strand {@code int}. Older readers refuse v1.6 plans.
+   * and pushing one strand {@code int}. Tail-transfer stays v1.5-only;
+   * gate adoption itself remains a later decision. Older readers refuse
+   * v1.6 plans.
    */
   public static final String GATE_V16 = "native-plan-v1.6";
 
