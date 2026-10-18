@@ -1216,3 +1216,50 @@ Pin vendor8ef00edb963-972, Prim.hs a7b483ea848-857/3593-3598 and pinned
 rts/prim/popcnt.c32126005. No existing native projector/owner was found.
 Family/check/fixtures and separate NEW E2E file have disjoint authors.
 All Haskell controls, actual capture/auto/native/JVM/JAR remain UNRUN.
+
+## Word trailing-zero source family (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-ctz/**`, private API
+`projectWordCtzPlan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Existing projectors/oracles/goal criteria stand.
+Muse retains live integration; shared routing/build remain integration-owned.
+Original ctz8#/16#/32# have word input/word result, ctz64# word64 input/word
+result, ctz# word input/word result64profile. EVERY result bit is defined;
+zero LOW-N input returns N, including high-only inputs in narrow rows.
+
+Use the same bounded/full-ID/closed nonprofiling reentrant unary source
+envelope as population count, operation-derived input rep and singleton word
+closure/body results. No capture/tick/dead_end/alias/literal/call/case/let/foreign
+shape. Caller owes SAME fully validated bounded original document/exact hashes.
+
+Uniform existing emitAdmissionV12/v1.2, X0/Y1, reserved0/1, LONGslots2/4.
+Start with the unchanged6-op bank prefix storing ORIGINAL raw input slot2.
+Emit exactly `lload2; ldc_long(-1); lxor; lload2; ldc_long1; lsub; land;`
+then ONLY for8/16/32 `ldc_long(2^N-1); land;`, finally `lstore2`.
+The narrow mask is AFTER this transform: masking only before it would
+incorrectly return64 for low-zero input. Subtraction wraps modulo64.
+Append the exact32-op LEFT-first SWAR population-count stages from15724cbd
+(M1=6148914691236517205,M2=3689348814741910323,
+M4=1085102592571150095,H=72340172838076673,mod64mul,shifts1/2/4/56),
+then unchanged7-op w0/RETURN2 suffix. Total53full/55narrow ops,one label,
+six occupied locals/peak six JVM stack words. No newopcode/gate/ABI/cap,
+call/macro/dynamic count or performance claim. Keep helpers family-owned;
+do not change/export population-count internals as an unfrozen shared seam.
+
+Freeze five NEW original NOINLINE rawCtz fixtures early, with FULL W#result
+observations/no observer-output mask; word64 INPUT conversion only. Include
+zero/high-only values, all width boundaries, walking/complement/asymmetric
+inputs, subtraction wrap and count0..N. Independent oracle scans original
+low bits from least significant until the first1, returningN if absent;
+do not use the lowering's popcount identity as its sole oracle. Discriminate
+missing complement/wrong subtraction/OR combine/missing postmask/pre-mask-only,
+width/result reps and meaningful SWAR mutants. Preserve canonical wire without
+claiming arithmetic-right differences when masks/invariants make them equivalent.
+Fresh native FIRST, exact raw stdout, unique auto/full worker-plan-method-class-
+recordedentry/runMainIO attribution, two copied JARs and cleanup are required.
+
+Root and independent source prep read pinned vendor8ef00edb1056-1065,
+Prim.hs a7b483ea896-905/3621-3626 and complete rts/prim/ctz.c
+SHA51d9d1f587c2153565bdf38ca4241e663e56f48a9fefe6220e2bd70770a69d73.
+Family/check/fixtures and NEW E2E file have disjoint authors. No existing
+native projector/owner found. All Haskell/capture/auto/native/JAR remain UNRUN.
