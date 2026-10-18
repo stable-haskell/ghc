@@ -231,6 +231,9 @@ class RunEntry(unittest.TestCase):
         opened[0][2].write.assert_called_once_with(plan.timeout)
         request = ''.join(c.args[0] for c in opened[1][2].write.call_args_list)
         self.assertIn('"request_only_not_outcome": true', request)
+        self.assertIn('"adapter_default_optimization": "-O0"', request)
+        self.assertIn('actual argv authoritative', request)
+        self.assertNotIn('normal/O0', request)
         self.assertNotIn('expected_passes', request)
 
     def test_refusal_precedes_any_setup_or_exec(self):

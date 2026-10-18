@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Exec the pinned official GHC harness using the JVM normal/O0 recipe.
+"""Exec the pinned GHC harness in normal way with adapter default -O0.
 
 Run ONLY inside the existing admitted complete-tree resource controller:
   PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED_DIR
@@ -219,7 +219,9 @@ def materialize(plan: RunPlan) -> None:
         stream.write(plan.timeout)
     (plan.work / 'timeout').chmod(0o700)
     request = {'request_only_not_outcome': True, 'ghc_source': str(PINNED_SOURCE),
-               'ghc_revision': PINNED_REV, 'recipe': 'JVM64/Java25 normal/O0',
+               'ghc_revision': PINNED_REV,
+               'recipe': 'JVM64/Java25 normal; supplied common/per-test options preserved; actual argv authoritative',
+               'adapter_default_optimization': '-O0',
                'selected_requests': plan.selected, 'cwd': str(plan.discovery),
                'discovery_source': str(plan.source), 'argv': plan.argv,
                'source_tool_profile_sha256': plan.bindings,
