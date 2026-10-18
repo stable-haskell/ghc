@@ -144,6 +144,11 @@ testsuite-exec-check: ## Upstream GHC testsuite executable-JAR route (selected T
 ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness adapters; no GHC, JVM or harness execution
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_compiler_adapter.py -v
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_target_wrapper.py -v
+	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_run.py -v
+
+.PHONY: ghc-testsuite-check
+ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
+	@$(PYTHON) -B scripts/ghc_testsuite_run.py --work-root "$$GHC_JVM_TEST_WORK_ROOT"
 
 # MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
 array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)
