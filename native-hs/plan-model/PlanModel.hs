@@ -1468,7 +1468,7 @@ checkCanonicalBoundedInt ctx text = do
   if null text || length text > 10 || any (not . isAsciiDigit) text
     then Left (ctx ++ " is not canonical ASCII int text")
     else Right ()
-  if length text > 1 && head text == '0'
+  if length text > 1 && take 1 text == "0"
     then Left (ctx ++ " has leading zeros")
     else Right ()
   case reads text :: [(Integer, String)] of
