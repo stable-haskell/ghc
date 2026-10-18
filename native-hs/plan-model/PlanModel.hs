@@ -869,8 +869,8 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14
-    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15
+    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, or native-plan-v1.5"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
   if aWorker a /= pWorker p
@@ -893,18 +893,25 @@ checkTop p = do
 -- every earlier gate before its historical otherwise branch can admit them.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV15 = mapM_ admitV15 ops
   | gate == planGateV14 = Right ()
   | any isFpOp ops = Left "FP op requires gate native-plan-v1.4"
   | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
   | gate == planGateV11 = mapM_ admitV11 ops
   | gate == planGate = mapM_ admitV1 ops
-  | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
+  | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
   where
     isFpOp op = case fpOpName op of
       Just _ -> True
       Nothing -> False
+    isTailOp op = case tailOpName op of
+      Just _ -> True
+      Nothing -> False
+    admitV15 _ = Right ()
     admitV1 op
+      | isTailOp op =
+          Left "tail op requires gate native-plan-v1.5"
       | op `elem` [OLAnd, OLOr, OLXor] =
           Left "bitwise op requires gate native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
       | op `elem` [OLShl, OLShr, OLUShr] =
@@ -913,16 +920,24 @@ gateVocabulary gate ops
           Left "l2i requires gate native-plan-v1.3"
       | otherwise = Right ()
     admitV11 op
+      | isTailOp op =
+          Left "tail op requires gate native-plan-v1.5"
       | op `elem` [OLShl, OLShr, OLUShr] =
           Left "shift op requires gate native-plan-v1.2 or native-plan-v1.3"
       | op == OL2I =
           Left "l2i requires gate native-plan-v1.3"
       | otherwise = Right ()
-    admitV12 OL2I =
-      Left "l2i requires gate native-plan-v1.3"
-    admitV12 _ = Right ()
-    admitV13 OL2I = Right ()
-    admitV13 op = admitV12 op
+    admitV12 op
+      | isTailOp op =
+          Left "tail op requires gate native-plan-v1.5"
+      | op == OL2I =
+          Left "l2i requires gate native-plan-v1.3"
+      | otherwise = Right ()
+    admitV13 op
+      | isTailOp op =
+          Left "tail op requires gate native-plan-v1.5"
+      | op == OL2I = Right ()
+      | otherwise = admitV12 op
 
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
 -- Returns the lookup table and the full occupied index list.
@@ -1010,6 +1025,10 @@ checkFlow gate table code = do
     else Right ()
   if length code > limitMaxInstructions
     then Left "code exceeds max_instructions"
+    else Right ()
+  let expanded = length code + 2 * length [() | OGetOwnInfo _ <- code]
+  if expanded > limitMaxInstructions
+    then Left "code exceeds max_instructions with expanded tail ops"
     else Right ()
   case code of
     (OLabel _ _ : _) -> Right ()
@@ -1100,8 +1119,9 @@ checkCmpNext (_ : rest) = checkCmpNext rest
 -- gate carrying tail ops refuses, so in-memory plans cannot bypass
 -- decode. Budgets count expanded emitted instructions (the single
 -- get_own_info emits three physical instructions) against the
--- unchanged 64 cap at emission; the plan-level op count cap is
--- unchanged.
+-- unchanged 64 cap, enforced Haskell-side as serialized length + 2
+-- per get_own_info and again at emission; the plan-level op count cap
+-- is unchanged.
 checkTailTerminal :: String -> [Op] -> Either String ()
 checkTailTerminal gate code = do
   let infos = [tb | OGetOwnInfo tb <- code]
@@ -1152,26 +1172,28 @@ checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
         (OLLoad _ : _, shift : _)
           | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
         (OLLoad _ : _, OIntBitsToFloat : _) | gate == planGateV14 -> Right ()
+        (OLLoad _ : _, OIntBitsToFloat : _) | gate == planGateV15 ->
+          Left "l2i/int_bits_to_float conversion excluded from the v1.5 first profile"
         _ | gate == planGateV14 -> Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
         _ -> Left "l2i outside the adjacent lload/l2i/shift template"
     requireFloatReturn idx =
       case drop (idx - 1) code of
         (OFloatToRawIntBits : OI2L : OLdcLong 4294967295 : OLAnd : OLStore _ : _)
           | gate == planGateV14 -> Right ()
+          | gate == planGateV15 ->
+            Left "float_to_raw_int_bits/i2l conversion excluded from the v1.5 first profile"
         _ -> Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template"
 
 -- | Every @getfield@ sits in a canonical bank template and every
 -- @laload@\/@lastore@ belongs to one; the single @ireturn@ is
 -- preceded by @ldc_int 2@. Under v1.5 only the non-terminal prefix is
--- covered here: the exact 7-op terminal suffix (with its own lastore
--- and the @ldc_int 0@ return) is owned by checkTailTerminal, which
--- runs first.
+-- covered here: the last 6 transfer ops are excluded while the leading
+-- @lastore@ of the 7-op terminal suffix stays in the prefix, keeping
+-- the complete canonical w0 bank write under template coverage. The
+-- exact suffix (with its @ldc_int 0@ return) is owned by
+-- checkTailTerminal, which runs first.
 checkTemplates :: String -> [Op] -> Either String ()
 checkTemplates gate code = do
-  let body =
-        if gate == planGateV15
-          then take (length code - 7) code
-          else code
   let indexed = zip ([0 ..] :: [Int]) body
   covered <- fmap concat (mapM coverGet indexed)
   mapM_ (checkStray covered) indexed
@@ -1181,6 +1203,10 @@ checkTemplates gate code = do
       (OIReturn : OLdcInt 2 : _) -> Right ()
       _ -> Left "ireturn is not preceded by ldc_int 2"
   where
+    body =
+      if gate == planGateV15
+        then take (length code - 6) code
+        else code
     at i
       | i < 0 = Nothing
       | otherwise =
@@ -1318,7 +1344,7 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
         _ -> Left "ireturn stack mismatch"
     step (OGetOwnInfo _) s =
       case fStack s of
-        (StkRef : StkRef : rest) -> Right (s {fStack = StkRef : rest})
+        (StkRef : StkRef : _) -> Right s
         _ -> Left "get_own_info stack mismatch"
     step OPutNext s =
       case fStack s of
@@ -1373,3 +1399,60 @@ validatePlan p = do
   (table, _) <- checkSlots (pSlots p)
   let full = [(rSlot r, (rCat r, rType r)) | r <- pReserved p] ++ table
   checkFlow (aGate (pAdmission p)) full (pCode p)
+  checkTargetBindings p
+
+-- | v1.5 resolved-target validation (accepted ADR 0029 amendment).
+-- Applies equally to raw decoded and manually constructed bindings:
+-- required strings, entity binding, ns v, no parent, bounded ord,
+-- exact bounded canonical bank method, owner equality with the caller
+-- method, class_entry owner.class, caller unit/module agreement, and a
+-- non-self target method. Final Codegen resolution is additional
+-- required defense, not a replacement.
+checkTargetBindings :: Plan -> Either String ()
+checkTargetBindings p = mapM_ (checkOne (pWorker p) (pMethod p)) tbs
+  where
+    tbs = [tb | OGetOwnInfo tb <- pCode p]
+    checkOne w m tb = do
+      mapM_
+        (nonEmpty "tail target")
+        [tbEntity tb, tbUnit tb, tbModule tb, tbName tb, tbNs tb]
+      if tbEntity tb /= "binding"
+        then Left "tail target entity is not binding"
+        else Right ()
+      if tbNs tb /= "v"
+        then Left "tail target ns is not v"
+        else Right ()
+      if tbParent tb /= Nothing
+        then Left "parent admitted on ns=v tail target"
+        else Right ()
+      case tbOrd tb of
+        Nothing -> Right ()
+        Just n ->
+          if n < 0 || n > 2147483647
+            then Left "tail target ord out of int range"
+            else Right ()
+      checkBankLabel "tail target method" (mName (tbMethod tb))
+      if mOwner (tbMethod tb) /= mOwner m
+        then Left "tail target owner differs from caller method owner"
+        else Right ()
+      if tbClassEntry tb /= mOwner (tbMethod tb) ++ ".class"
+        then Left "tail target class_entry is not owner.class"
+        else Right ()
+      if tbUnit tb /= wUnit w || tbModule tb /= wModule w
+        then Left "tail target unit/module differs from caller worker"
+        else Right ()
+      if mName (tbMethod tb) == mName m
+        then Left "tail target method is the caller method"
+        else Right ()
+
+-- | Exact bounded canonical bank label: @b@ followed by canonical
+-- digits (no leading zeros) with an int-range number.
+checkBankLabel :: String -> String -> Either String ()
+checkBankLabel ctx name =
+  case name of
+    'b' : digits
+      | not (null digits) && all isDigit digits && validDigits digits ->
+        case reads digits :: [(Integer, String)] of
+          [(n, "")] | n <= 2147483647 -> Right ()
+          _ -> Left (ctx ++ " bank number out of int range")
+    _ -> Left (ctx ++ " is not a canonical b<label>")
