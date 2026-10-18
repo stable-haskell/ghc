@@ -957,3 +957,45 @@ and the existing raw LONG carriers. They are source findings, not qualification.
 Module/check/fixture paths are family-owned; shared routing, build/install,
 metadata and inventory remain integration-owned. Muse retains live integration.
 Existing goal criteria/status and older source envelopes remain unchanged.
+
+## Additive unary FP absolute-value source family (existing v1.1)
+
+Goal0029 authorizes NEW `native-hs/plan-fp-abs/**` after two fresh read-only
+source/carrier checks. Muse retains live integration. No existing criterion,
+status, gate, source envelope, opcode, carrier or ABI changes.
+
+Frozen API: `projectFpAbsPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Select one fully qualified original
+lifted top, closed reentrant closure, current/dont-care context, no captures,
+ticks or dead_end, and one ordinal local formal. Require exact complete-ID
+VAR use, matching singleton formal/closure/body reps and exactly the original
+`fabsFloat#` (`float`) or `fabsDouble#` (`double`). Other shapes refuse;
+do not broaden admission when an actual producer shape differs. The caller
+owes the SAME bounded, fully validated source document and exact bindings.
+
+Use uniform `native-plan-v1.1`, existing `emitAdmissionV11`, X0/Y1,
+reserved slots0/1, LONG slots2/4, word-bank0 input/output and RETURN2.
+Float AND2147483647; Double AND9223372036854775807. Both use 17 physical
+operations, with no FP materialization, calls, branches or new stack state.
+Float upper bits are zero. The model clears the sign and retains remaining
+bits; native arithmetic qualification requires exact non-NaN magnitude bits,
+including both zero signs becoming +0, subnormals, finite limits and infinity.
+Observe NaNs as NaNs under the existing arithmetic convention. This is NOT
+qualification of raw fabs-to-bitcast NaN sign/payload/signaling compositions;
+those require separate exact-bit evidence/decision. Preserve every raw
+bitcast requirement, existing oracle/normalizer and emitter golden.
+
+The author owns only the new family module, check and original
+`fixtures/{float,double}/Main.hs`. Separate E2E ownership may use a NEW
+family test; shared route/build/metadata remain integration-owned. Freeze
+original NOINLINE fixtures before writing the E2E consumer. Fresh capture,
+unique automatic selection, full source/document/worker/method attribution,
+independent native comparison and two copied standalone JAR launches through
+runMainIO remain BET/UNRUN. Source models are not execution qualification.
+
+Pinned primops2c2ebfa8 vendor SHA256
+`8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`;
+StgToCmm/Prim.hs maps fabs to MO_F32/F64_Fabs. AArch64 emits FABS
+(CodeGen SHA256 `397dd7c3397c9bfba2c9ce663bd499ad5dc28d19e781c0a3985d52b61fab1b08`);
+x86 and current Java families use sign-clear masks. These are source findings,
+not retained native/JVM NaN-bit evidence or a broader compatibility claim.
