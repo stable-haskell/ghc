@@ -698,3 +698,56 @@ v1–v1.4 semantics unchanged; no new budget class. Additive classifier
 fresh JSTG must prove arithmetic `DEFAULT` to single saturated tail App.
 No consumer dispatch before the freeze; this append does not change
 Goal 29 status or its existing acceptance criteria.
+
+
+## Bounded native-host bootstrap cohort (Goal 0029)
+
+The native Haskell compiler's build host is distinct from the matching GHC
+frontend and differential oracle. This cohort uses the already declared flake
+GHC0/bootstrap-ghc, GHC 9.8.4:
+    /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4
+Wrapper SHA256: 0ad119e7e7e79ae86f133b0219965c9d04a60f26f26096d45c72ff660ac88c26.
+Root NAR: sha256-UA6QCIclqk0IswLH5HR19g4kzNSR6K5BbO+09+mUgT0=,
+1,485,491,688 bytes. The exact reachable input closure has 48 paths and
+3,533,243,360 NAR bytes, bound by bootstrap-closure.json SHA256
+21f1f0b33ebc640df00af19f4d758fbbfc5c56efc3f56773491e62ef1f209050
+in /private/tmp/jvm-ghc-host-bootstrap-readiness-20261018-js5yy6cb.
+Record the actual host package versions, registered paths, tools and hashes.
+
+A read-only official-cache metadata lookup matched the local NAR. It does not
+qualify installation, execution, a speedup or compiler compatibility. Local
+9.14 builds still stop for sustained host swap. The exact bootstrap is absent
+on runners 1, 3, 4 and 5 as of the recorded probes.
+
+Permit ONE bounded provisioning attempt on the selected runner, initially
+aarch64-darwin-5.lan, fetching only that closure from
+https://cache.nixos.org with normal signature verification retained. No
+arbitrary source build, alternate cache, unchecked signature or automatic
+retry. The three spent Goal 0028 matching-9.14 local-store transport attempts
+remain RED and closed; this is a separately pinned host-tool route.
+
+Provisioning limits: 240 seconds total, including 60 seconds reserved for
+cleanup; the fetch gets at most 120 seconds, CPU 30 seconds, 1 GiB observed
+RSS, 12 processes, 4 MiB physical logs and 45 seconds without output.
+Preserve partial immutable outputs and original failures. Independently bind
+registration/NAR/closure/tool results; investigate before any new attempt.
+
+The existing Make native compiler/check targets remain the build route.
+Use a fixed committed source cohort, fresh owned outputs and an explicit
+host-tool manifest. Compilation retains 600 seconds total, a 90-second
+cleanup reserve, 420 seconds per compile phase, CPU 60 seconds, 4 GiB observed
+RSS, 24 processes, 32 MiB physical logs, 120 seconds without output, one Make
+job and at most four cores. One heavy job globally; no concurrent heavy gate.
+Run the heavy work on the runner with its normal host memory/swap/disk and
+process supervision. Local SSH/control operations remain small, bounded and
+credential-sanitized. Remote supervision, deadlines and owned cleanup must
+remain effective if the SSH connection is lost; do not leave unbounded work.
+Refresh ownership, leases, host resources and cleanup for actual execution.
+
+The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
+Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
+meaning remain unchanged. No existing admission, partial compiler objects or
+qualification is inherited merely by changing the host compiler. Qualify the
+fresh native binary, focused checks and installed fresh-source/JAR behavior
+before reporting outcomes. Java/backend dependencies may carry only with
+explicit exact bindings and the gates they actually support. No push.
