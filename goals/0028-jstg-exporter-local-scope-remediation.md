@@ -2324,3 +2324,20 @@ Exec-route `execution` now derives from actual per-case outcomes
 RED-UNVERIFIED); 40 tests green, raw evidence byte-identical.
 Committed as three pathspec slices; 5 operator blobs still
 staged. Roster back to integrator-only; heavy FREE.
+
+## v1.5 shared seam + family batch: source-complete, UNRUN
+Functional milestone: the v1.5 tail-call consumer path is fully
+wired in source. Haskell (`9503ac53`+`22cc9015`+`7e4a1fba`+
+`8876d0c9` Model; `283667f8` lookup/classifier/SourceToJar) and
+Java (`283667f8` decode/verify/replay/Codegen resolution) meet at
+the frozen `AstIdent -> Either String TargetBinding` callback;
+`bca97751` registers 8 lanes (complement/shifts/dynshifts +
+Word typed entry) and all Make closures/targets. Families
+intaken source-only: wordcase `ec2bcad6`, complement `069b981f`,
+word-shift, int-shift `434a4646`, tail `c8ce335e`, shift E2E
+`387b9410`, ModelCheck `e7b0b4b7`. Nothing compiled or run.
+Dependencies, in order: admitted GHC `-Wall -Werror` build of
+new/changed modules; admitted JVM replay/verify run; fresh
+installed Hello. Owed: RouteCheck/TargetAccept coverage for the
+new lanes; WordShift Check correction (author-owned); dyn-shift
+check-build targets. 5 operator blobs staged; sequencer intact.
