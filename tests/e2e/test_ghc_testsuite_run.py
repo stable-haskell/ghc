@@ -187,6 +187,21 @@ class RunEntry(unittest.TestCase):
                     patch.object(Path, 'iterdir', return_value=iter([])):
                 self.assertEqual(run.owned_empty_work(str(WORK)), WORK)
 
+    def test_work_root_rejects_upstream_shell_and_format_syntax(self):
+        for raw in ['/owned/$(id)', '/owned/`id`', '/owned/$HOME', '/owned/{field}',
+                    "/owned/'quoted'", '/owned/a"b', '/owned/a\\b', '/owned/a\tb',
+                    '/owned/a\nb', '/owned/a\x7fb', '/owned/é']:
+            with self.subTest(raw=raw), patch.object(run, 'canonical_path') as canonical, \
+                    self.assertRaises(run.Refused):
+                run.owned_empty_work(raw)
+            canonical.assert_not_called()
+        spaced = Path('/owned/test path_1.2+3-4')
+        with patch.object(run, 'canonical_path', return_value=spaced), \
+                patch.object(run.os, 'geteuid', return_value=123), \
+                patch.object(Path, 'stat', return_value=SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=123)), \
+                patch.object(Path, 'iterdir', return_value=iter([])):
+            self.assertEqual(run.owned_empty_work(str(spaced)), spaced)
+
     def test_profile_cannot_live_in_writable_outputs(self):
         with patch.object(run, 'canonical_path', return_value=WORK / 'runtime.sb'), \
                 patch.object(Path, 'is_file', return_value=True), patch.object(run.os, 'geteuid', return_value=123), \

@@ -107,6 +107,12 @@ def canonical_path(raw: str, label: str) -> Path:
 
 
 def owned_empty_work(raw: str) -> Path:
+    # Upstream embeds its derived testdir in double-quoted /bin/sh commands
+    # and Python format strings. Canonical filesystem paths alone do not
+    # prevent shell expansion or format placeholders at that later boundary.
+    # Keep spaces (which the upstream suite tests), but no shell/format syntax.
+    if re.fullmatch(r'[A-Za-z0-9 /._+-]+', raw) is None:
+        raise Refused('--work-root contains unsupported upstream shell/format characters')
     work = canonical_path(raw, '--work-root')
     info = work.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() \
