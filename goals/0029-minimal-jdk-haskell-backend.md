@@ -851,3 +851,59 @@ and admission bind profile bytes, owned paths and tools; existence or an
 environment flag alone proves neither admission nor qualification.
 This source preparation is not an executed-harness or
 compatibility claim; the first real run requires an admitted bound cohort.
+
+
+## Additive unary FP negation source family (existing v1.1)
+
+Goal 0029 authorizes an isolated implementation of this separate source
+family, following fresh read-only review by sized_word_shift and source
+assessment by upstream_normal2 on the current cf9b7d69 cohort. Muse retains
+shared-file integration. Goal status and acceptance criteria do not change.
+ADR 0028's addition projectors and all existing gates remain unchanged.
+
+The frozen API in NEW `native-hs/plan-fp-negate/FpNegate.hs` is:
+
+```haskell
+projectFpNegatePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+```
+
+The projector selects one fully qualified original, closed, reentrant top
+worker with a lifted binder and exactly one ordinal-bearing local formal.
+The formal, closure result and body result must agree on exactly `[float]`
+or `[double]`. The body is exactly the corresponding pinned primitive,
+`negateFloat#` or `negateDouble#`, applied to the same full formal identity.
+Context, captures, dead-end workers, literals, aliases, calls, cases, foreign
+operations and representation mismatches refuse. The caller still owes
+canonical/schema/header/semantic validation of the same document and exact
+source/document bindings; hashes alone do not establish correct lowering.
+
+Use `MethodSpec`, existing `emitAdmissionV11` and the existing physical LONG
+vocabulary. Fix banks X0/Y1; read w0 into LONG slot 2, compute into LONG slot
+4, store w0 and return RETURN2. Slots 0/1 stay reserved. Float computes
+`(x xor 2147483648) and 4294967295`; Double computes
+`x xor (-9223372036854775808)`. Float's upper 32 bits are zero. The 19/17
+physical-op estimates are size bounds, not performance findings. There are
+no calls, branches, safe points, FP locals, FP/bitcast operations or Java
+stack state. This adds no opcode, gate, carrier, schema or ABI and does not
+broaden an existing source projector. ADR 0027's generic LONG bitwise
+operations and accepted unary Word64Not/SizedWordComplement establish the
+physical seam; the new projector supplies the separate source proof.
+
+The retained author owns only NEW `native-hs/plan-fp-negate/**`, including
+`FpNegateCheck.hs` and `fixtures/{float,double}/Main.hs`. Shared route,
+registration, Java replay, Make, inventory and manifests remain Muse-owned.
+Keep source/refusal tests and actual Haskell fixtures in the repository.
+
+First prove the NOINLINE fixture's actual producer shape; capture and
+unique route eligibility are currently unproven. If the captured source
+shape differs, diagnose it rather than broaden admission. Qualification
+requires actual compiled Haskell and independent native GHC results:
+exact finite, subnormal, maximum finite, infinity and signed-zero bits;
+NaN-class outcomes under the declared convention, retaining raw native/JVM
+observations. No signaling-NaN quieting, payload/sign preservation or raw
+native NaN-bit equivalence is claimed. Source-only work is not qualification.
+
+Review bindings: ADR 0027 `6e6d973ef1d8136801514ea2e635002fa45d11f1c016a73da85e35db66b15883`;
+ADR 0028 `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
+PlanModel `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
+Pinned primops are DoubleNegOp at line 1167 and FloatNegOp at line 1345.
