@@ -711,6 +711,10 @@ public final class PlanCheck {
       }
       check("v1 " + fpOp + " decode refuses", v1DecodeRefused);
       expectRefused("v1 " + fpOp + " refuses", v1FpJson);
+      expectRefused("v1.1 " + fpOp + " decode refuses",
+          v1FpJson.replace("native-plan-v1", "native-plan-v1.1"));
+      expectRefused("v1.2 " + fpOp + " decode refuses",
+          v1FpJson.replace("native-plan-v1", "native-plan-v1.2"));
       expectRefused("v1.3 " + fpOp + " decode refuses",
           v1FpJson.replace("native-plan-v1", "native-plan-v1.3"));
     }
@@ -777,6 +781,13 @@ public final class PlanCheck {
             doc(floatBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
                 v14Admission),
             fNeg15, f225)));
+    long fNeg225 = Float.floatToRawIntBits(-2.25f) & 0xFFFFFFFFL;
+    long fNeg075 = Float.floatToRawIntBits(-0.75f) & 0xFFFFFFFFL;
+    check("v1.4 fadd replays 1.5+-2.25=-0.75 through the mask",
+        Long.valueOf(fNeg075).equals(runWorkerDoc(
+            doc(floatBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+                v14Admission),
+            f15, fNeg225)));
 
     // Manually-built plans bypass decode: typed verification still
     // refuses an older gate carrying newer ops.
@@ -795,7 +806,8 @@ public final class PlanCheck {
     } catch (PlanRefused expected) {
       typedV1DaddRefused = true;
     }
-    check("typed v1 dadd refuses", typedV1DaddRefused);
+    check("typed v1 double body refuses at long_bits_to_double",
+        typedV1DaddRefused);
     boolean typedV1I2lRefused = false;
     try {
       PlanVerify.verify(new Plan.PlanData(
@@ -811,7 +823,8 @@ public final class PlanCheck {
     } catch (PlanRefused expected) {
       typedV1I2lRefused = true;
     }
-    check("typed v1 i2l refuses", typedV1I2lRefused);
+    check("typed v1 float body refuses at l2i template",
+        typedV1I2lRefused);
     boolean typedV13L2iFloatRefused = false;
     try {
       PlanVerify.verify(new Plan.PlanData(
