@@ -1248,15 +1248,92 @@ final class Codegen {
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     spec.formalArity = cl.args().size();
-    spec.body = cb -> guarded(() -> {
-      try {
-        PlanReplay.replay(cb, plan);
-      } catch (PlanRefused e) {
-        throw new Failure("method plan replay refused for " + fn.pretty() + ": " + e.getMessage(), fn);
-      }
-    });
+    if (Plan.GATE_V15.equals(plan.admission().gate())) {
+      spec.body = cb -> guarded(() -> {
+        try {
+          replayTailResolved(cb, plan, fn);
+        } catch (PlanRefused e) {
+          throw new Failure("tail plan replay refused for " + fn.pretty() + ": " + e.getMessage(), fn);
+        }
+      });
+    } else {
+      spec.body = cb -> guarded(() -> {
+        try {
+          PlanReplay.replay(cb, plan);
+        } catch (PlanRefused e) {
+          throw new Failure("method plan replay refused for " + fn.pretty() + ": " + e.getMessage(), fn);
+        }
+      });
+    }
     usedPlan = planSel;
     usedWorker = fn;
+  }
+
+  /**
+   * v1.5 tail-call resolution and replay (accepted ADR 0029
+   * amendment). Runs at emission time, so the callee key resolves
+   * against the final entry map after any retry or renumbering — a
+   * stale target-record label alone never suffices. Refuses when the
+   * caller or callee is recursive-top (the frozen immediate
+   * {@code CONTINUE 0} must not bypass Codegen's {@code recursiveTop}
+   * continue-or-yield path), when the callee has no entry block, when
+   * the resolved label disagrees with the hashed method name, or when
+   * the callee block is not unary {@code FUNCTION} with
+   * wordArgs 1/refArgs 0. No fallback.
+   */
+  private void replayTailResolved(CodeBuilder cb, Plan.PlanData plan, Ident caller) throws Failure {
+    Plan.TailTarget hashed = null;
+    for (Plan.Op op : plan.code()) {
+      if (op instanceof Plan.GetOwnInfoOp get) {
+        if (hashed != null) {
+          throw new Failure("v1.5 plan has duplicate get_own_info");
+        }
+        hashed = get.target();
+      }
+    }
+    if (hashed == null) {
+      throw new Failure("v1.5 plan has no get_own_info");
+    }
+    Map<String, Object> keyMap = new HashMap<>();
+    keyMap.put("entity", hashed.identity().entity());
+    keyMap.put("module", hashed.identity().module());
+    keyMap.put("name", hashed.identity().name());
+    keyMap.put("ns", hashed.identity().ns());
+    keyMap.put("unit", hashed.identity().unit());
+    if (hashed.identity().ord() != null) {
+      keyMap.put("ord", hashed.identity().ord());
+    }
+    String calleeKey = Json.render(keyMap);
+    if (recursiveTop.contains(caller.key())) {
+      throw new Failure("tail caller is recursive-top: " + caller.pretty());
+    }
+    if (recursiveTop.contains(calleeKey)) {
+      throw new Failure("tail callee is recursive-top");
+    }
+    Integer calleeLabel = entryLabel.get(calleeKey);
+    if (calleeLabel == null) {
+      throw new Failure("tail target has no entry block");
+    }
+    BlockSpec callee = blocks.get(calleeLabel);
+    if (callee == null) {
+      throw new Failure("tail target entry has no block");
+    }
+    if (callee.kind != Abi.FUNCTION) {
+      throw new Failure("tail target is not a FUNCTION block");
+    }
+    if (callee.formalArity != 1 || callee.wordArgs != 1 || callee.refArgs != 0) {
+      throw new Failure("tail target is not unary wordArgs 1/refArgs 0");
+    }
+    if (!("b" + calleeLabel).equals(hashed.method().name())) {
+      throw new Failure("resolved label disagrees with the hashed method name");
+    }
+    Plan.ResolvedTarget resolved =
+        new Plan.ResolvedTarget(hashed, className, calleeLabel);
+    try {
+      PlanReplay.replayResolved(cb, plan, resolved);
+    } catch (PlanRefused e) {
+      throw new Failure("tail plan replay refused for " + caller.pretty() + ": " + e.getMessage(), caller);
+    }
   }
 
   /**

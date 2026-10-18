@@ -91,8 +91,128 @@ public final class PlanVerify {
       labelsAndBranches();
       templates();
       shifts();
+      tailCalls();
       reachability();
       dataflow();
+    }
+
+    /**
+     * v1.5 terminal template and resolved-target validation (accepted
+     * ADR 0029 amendment). Mirrors the Haskell {@code
+     * checkTailTerminal} plus {@code checkTargetBindings}: exactly one
+     * {@code get_own_info}/{@code put_next} pair, the expanded
+     * instruction cap, the complete 11-op canonical w0-write-plus-
+     * transfer suffix, and the full target binding rules. Any other
+     * gate carrying tail ops refuses, so manually-built plans cannot
+     * bypass decode. Final Codegen resolution is additional required
+     * defense, not a replacement.
+     */
+    void tailCalls() {
+      String gate = plan.admission().gate();
+      List<Plan.TailTarget> targets = new ArrayList<>();
+      int puts = 0;
+      for (Plan.Op op : code) {
+        if (op instanceof Plan.GetOwnInfoOp get) {
+          targets.add(get.target());
+        } else if (op instanceof Plan.PutNextOp) {
+          puts++;
+        }
+      }
+      if (!Plan.GATE_V15.equals(gate)) {
+        if (!targets.isEmpty() || puts != 0) {
+          refuse("tail ops require gate `" + Plan.GATE_V15 + "`");
+        }
+        return;
+      }
+      if (targets.size() != 1) {
+        refuse("v1.5 code has not exactly one get_own_info");
+      }
+      if (puts != 1) {
+        refuse("v1.5 code has not exactly one put_next");
+      }
+      if (code.size() + 2 * targets.size() > Plan.LIMIT_MAX_INSTRUCTIONS) {
+        refuse("code exceeds max_instructions with expanded tail ops");
+      }
+      int n = code.size();
+      boolean shape = n >= 11
+          && code.get(n - 11) instanceof Plan.LoadOp a1
+          && "aload".equals(a1.op()) && a1.slot() == 1
+          && code.get(n - 10) instanceof Plan.GetFieldOp field
+          && Plan.FIBER_OWNER.equals(field.owner())
+          && Plan.FIBER_BANK.equals(field.name())
+          && Plan.FIBER_BANK_DESC.equals(field.descriptor())
+          && code.get(n - 9) instanceof Plan.LdcIntOp idx
+          && idx.value() == 0
+          && code.get(n - 8) instanceof Plan.LoadOp value
+          && "lload".equals(value.op())
+          && code.get(n - 7) instanceof Plan.SimpleOp store
+          && "lastore".equals(store.op())
+          && code.get(n - 6) instanceof Plan.LoadOp fiber
+          && "aload".equals(fiber.op()) && fiber.slot() == 1
+          && code.get(n - 5) instanceof Plan.LoadOp self
+          && "aload".equals(self.op()) && self.slot() == 0
+          && code.get(n - 4) instanceof Plan.GetOwnInfoOp
+          && code.get(n - 3) instanceof Plan.PutNextOp
+          && code.get(n - 2) instanceof Plan.LdcIntOp zero
+          && zero.value() == 0
+          && code.get(n - 1) instanceof Plan.IreturnOp;
+      if (!shape) {
+        refuse("v1.5 terminal template mismatch");
+      }
+      checkTailTarget(targets.get(0));
+    }
+
+    void checkTailTarget(Plan.TailTarget target) {
+      Plan.TargetIdent id = target.identity();
+      if (!"binding".equals(id.entity())) {
+        refuse("tail target entity is not binding");
+      }
+      if (!"v".equals(id.ns())) {
+        refuse("tail target ns is not v");
+      }
+      if (id.ord() != null && id.ord() < 0) {
+        refuse("tail target ord out of int range");
+      }
+      if (!canonicalBank(target.method().name())) {
+        refuse("tail target method is not a canonical b<label>");
+      }
+      if (!target.method().owner().equals(plan.method().owner())) {
+        refuse("tail target owner differs from caller method owner");
+      }
+      if (!target.classEntry().equals(target.method().owner() + ".class")) {
+        refuse("tail target class_entry is not owner.class");
+      }
+      if (!id.unit().equals(plan.worker().unit())
+          || !id.module().equals(plan.worker().module())) {
+        refuse("tail target unit/module differs from caller worker");
+      }
+      if (target.method().name().equals(plan.method().name())) {
+        refuse("tail target method is the caller method");
+      }
+    }
+
+    static boolean canonicalBank(String name) {
+      if (name == null || name.length() < 2 || name.charAt(0) != 'b') {
+        return false;
+      }
+      String digits = name.substring(1);
+      if (digits.length() > 10) {
+        return false;
+      }
+      for (int i = 0; i < digits.length(); i++) {
+        char c = digits.charAt(i);
+        if (c < '0' || c > '9') {
+          return false;
+        }
+      }
+      if (digits.length() > 1 && digits.charAt(0) == '0') {
+        return false;
+      }
+      try {
+        return Long.parseLong(digits) <= Integer.MAX_VALUE;
+      } catch (NumberFormatException e) {
+        return false;
+      }
     }
 
     void refuse(String reason) {
@@ -100,12 +220,17 @@ public final class PlanVerify {
     }
 
     /**
-     * Demands the exact v1.4 gate for a typed FP op. Manually-built
-     * plans bypass decode, so every FP dataflow arm enforces its own
-     * gate here in addition to the raw per-gate vocabulary.
+     * Demands the v1.4 gate or its exact v1.5 inheritance for a typed
+     * FP op (accepted ADR 0029 amendment: v1.5 carries the full v1.4
+     * physical vocabulary plus the two fixed tail ops; caller-profile
+     * FP refusal lives at the projector/adapter, not here).
+     * Manually-built plans bypass decode, so every FP dataflow arm
+     * enforces its own gate here in addition to the raw per-gate
+     * vocabulary. Older gates still refuse with the unchanged message.
      */
     void requireV14(String op, String where) {
-      if (!Plan.GATE_V14.equals(plan.admission().gate())) {
+      if (!Plan.GATE_V14.equals(plan.admission().gate())
+          && !Plan.GATE_V15.equals(plan.admission().gate())) {
         refuse(op + " requires gate `" + Plan.GATE_V14 + "` at " + where);
       }
     }
@@ -163,10 +288,12 @@ public final class PlanVerify {
           && !Plan.GATE_V11.equals(admission.gate())
           && !Plan.GATE_V12.equals(admission.gate())
           && !Plan.GATE_V13.equals(admission.gate())
-          && !Plan.GATE_V14.equals(admission.gate())) {
+          && !Plan.GATE_V14.equals(admission.gate())
+          && !Plan.GATE_V15.equals(admission.gate())) {
         refuse("admission.gate must be `" + Plan.GATE + "`, `"
             + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, `"
-            + Plan.GATE_V13 + "`, or `" + Plan.GATE_V14 + "`");
+            + Plan.GATE_V13 + "`, `" + Plan.GATE_V14 + "`, or `"
+            + Plan.GATE_V15 + "`");
       }
     }
 
@@ -411,12 +538,14 @@ public final class PlanVerify {
           // also feeds `int_bits_to_float` through the same adjacent
           // `lload`/`l2i` pair. Older gates keep the shift-only shape.
           boolean floatAfter =
-              Plan.GATE_V14.equals(plan.admission().gate())
+              (Plan.GATE_V14.equals(plan.admission().gate())
+                  || Plan.GATE_V15.equals(plan.admission().gate()))
                   && i + 1 < code.size()
                   && code.get(i + 1) instanceof Plan.SimpleOp convNext
                   && "int_bits_to_float".equals(convNext.op());
           if (!before || !(shiftAfter || floatAfter)) {
-            if (Plan.GATE_V14.equals(plan.admission().gate())) {
+            if (Plan.GATE_V14.equals(plan.admission().gate())
+                || Plan.GATE_V15.equals(plan.admission().gate())) {
               refuse("`l2i` outside the adjacent lload/l2i/shift"
                   + " or lload/l2i/int_bits_to_float template at index "
                   + i);
@@ -432,7 +561,8 @@ public final class PlanVerify {
           // `float_to_raw_int_bits, i2l, ldc_long 4294967295, land,
           // lstore`. Anything else — including a bare or reordered
           // conversion — refuses here, on every gate.
-          boolean shape = Plan.GATE_V14.equals(plan.admission().gate())
+          boolean shape = (Plan.GATE_V14.equals(plan.admission().gate())
+              || Plan.GATE_V15.equals(plan.admission().gate()))
               && i >= 1
               && code.get(i - 1) instanceof Plan.SimpleOp prev
               && "float_to_raw_int_bits".equals(prev.op())
@@ -665,7 +795,8 @@ public final class PlanVerify {
             if (!Plan.GATE_V11.equals(plan.admission().gate())
                 && !Plan.GATE_V12.equals(plan.admission().gate())
                 && !Plan.GATE_V13.equals(plan.admission().gate())
-                && !Plan.GATE_V14.equals(plan.admission().gate())) {
+                && !Plan.GATE_V14.equals(plan.admission().gate())
+                && !Plan.GATE_V15.equals(plan.admission().gate())) {
               refuse("bitwise op requires gate `" + Plan.GATE_V11
                   + "`, `" + Plan.GATE_V12 + "`, or `" + Plan.GATE_V13
                   + "` at " + where);
@@ -677,7 +808,8 @@ public final class PlanVerify {
           case "lshl", "lshr", "lushr" -> {
             if (!Plan.GATE_V12.equals(plan.admission().gate())
                 && !Plan.GATE_V13.equals(plan.admission().gate())
-                && !Plan.GATE_V14.equals(plan.admission().gate())) {
+                && !Plan.GATE_V14.equals(plan.admission().gate())
+                && !Plan.GATE_V15.equals(plan.admission().gate())) {
               refuse("shift op requires gate `" + Plan.GATE_V12 + "` or `"
                   + Plan.GATE_V13 + "` at " + where);
             }
@@ -687,7 +819,8 @@ public final class PlanVerify {
           }
           case "l2i" -> {
             if (!Plan.GATE_V13.equals(plan.admission().gate())
-                && !Plan.GATE_V14.equals(plan.admission().gate())) {
+                && !Plan.GATE_V14.equals(plan.admission().gate())
+                && !Plan.GATE_V15.equals(plan.admission().gate())) {
               refuse("`l2i` requires gate `" + Plan.GATE_V13 + "` at "
                   + where);
             }
@@ -754,6 +887,20 @@ public final class PlanVerify {
         if (!cur.w0stored) {
           refuse("reachable exit without a w[0] result store");
         }
+        return;
+      }
+      if (op instanceof Plan.GetOwnInfoOp) {
+        // Consumes THIS Code and produces Info with Fiber retained
+        // below: two refs stay two refs.
+        Type[] top = cur.stack.toArray(new Type[0]);
+        if (top.length < 2 || top[0] != Type.REF || top[1] != Type.REF) {
+          refuse("get_own_info needs [Code, Fiber] refs at " + where);
+        }
+        return;
+      }
+      if (op instanceof Plan.PutNextOp) {
+        pop(cur, Type.REF, where);
+        pop(cur, Type.REF, where);
         return;
       }
       refuse("unknown op at " + where);

@@ -999,13 +999,17 @@ decideAutoFor req expected recordFile entryDoc = do
 classifyRows :: Auto.ExpectedBindings -> Ast.AstDoc -> Auto.TargetRecord -> JVal -> Either String [(Ident, MethodSpec, PlanRoute.LaneVerdict)]
 classifyRows expected ast decoded docVal = mapM classify (Auto.targetRows decoded)
   where
+    resolve aid =
+      case Auto.lookupTargetBinding decoded aid of
+        Left err -> Left (show err)
+        Right binding -> Right binding
     classify (ident, method) =
       case wantedOf ident of
         Left why -> Left why
         Right want ->
           Right
             (ident, method,
-              PlanRoute.classifyWorkerDoc want method (Auto.expDocSha expected) (Auto.expSrcSha expected) ast docVal)
+              PlanRoute.classifyWorkerDocWithTargets want method (Auto.expDocSha expected) (Auto.expSrcSha expected) resolve ast docVal)
 
 -- | Wanted worker from a decoded record identity. The decoder already
 -- enforced binding shape; a missing component still refuses here so

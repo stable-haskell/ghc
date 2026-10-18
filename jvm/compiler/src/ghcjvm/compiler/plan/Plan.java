@@ -61,6 +61,13 @@ public final class Plan {
    * v1.4 plans.
    */
   public static final String GATE_V14 = "native-plan-v1.4";
+  /**
+   * Additive v1.5 wire-dialect tag (accepted ADR 0029 amendment): the
+   * v1.4 grammar plus {@code get_own_info}/{@code put_next}, each
+   * admitted only in the exact terminal template. The v1 through v1.4
+   * constants are frozen; older validated readers refuse v1.5 plans.
+   */
+  public static final String GATE_V15 = "native-plan-v1.5";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
@@ -168,7 +175,7 @@ public final class Plan {
   /** One physical JVM op; the closed v1 grammar. */
   public sealed interface Op
       permits LoadOp, StoreOp, LdcLongOp, LdcIntOp, GetFieldOp, SimpleOp,
-          BranchOp, LabelOp, IreturnOp {}
+          BranchOp, LabelOp, IreturnOp, GetOwnInfoOp, PutNextOp {}
 
   /** {@code aload}/{@code lload}/{@code iload} with a slot operand. */
   public record LoadOp(String op, int slot) implements Op {
@@ -241,4 +248,65 @@ public final class Plan {
 
   /** Terminal {@code ireturn}: exactly one, last. */
   public record IreturnOp() implements Op {}
+
+  /**
+   * Resolved tail-call target identity {@code {entity, unit, module,
+   * name, ns}} with optional bounded {@code ord}. The parent key is
+   * absent by construction: this record cannot represent a parented
+   * identity, so a parented wire identity refuses at decode instead
+   * of laundering through here.
+   */
+  public record TargetIdent(
+      String entity, String unit, String module, String name, String ns, Integer ord) {
+    /** Compact constructor canonicalizing null rejection. */
+    public TargetIdent {
+      Objects.requireNonNull(entity, "target.identity.entity");
+      Objects.requireNonNull(unit, "target.identity.unit");
+      Objects.requireNonNull(module, "target.identity.module");
+      Objects.requireNonNull(name, "target.identity.name");
+      Objects.requireNonNull(ns, "target.identity.ns");
+    }
+  }
+
+  /**
+   * Resolved tail-call target {@code {identity, method: {owner, name},
+   * class_entry}}: exact full identity plus the bound method and class
+   * rows from the same verified record. Owner equality, {@code
+   * owner.class} shape, and non-self rules are enforced by validation,
+   * not by this carrier.
+   */
+  public record TailTarget(TargetIdent identity, MethodBind method, String classEntry) {
+    /** Compact constructor canonicalizing null rejection. */
+    public TailTarget {
+      Objects.requireNonNull(identity, "target.identity");
+      Objects.requireNonNull(method, "target.method");
+      Objects.requireNonNull(classEntry, "target.class_entry");
+    }
+  }
+
+  /** {@code get_own_info} with its exact resolved target operand. */
+  public record GetOwnInfoOp(TailTarget target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public GetOwnInfoOp {
+      Objects.requireNonNull(target, "get_own_info.target");
+    }
+  }
+
+  /** {@code put_next} with no operands. */
+  public record PutNextOp() implements Op {}
+
+  /**
+   * Codegen-resolved tail-call context: the plan-hashed target, the
+   * actual emitted owner binary name, and the {@code int} info label
+   * built only after the final Codegen block/entry-map checks.
+   * Replay verifies the context matches the plan target exactly;
+   * legacy replay without a context refuses v1.5 plans.
+   */
+  public record ResolvedTarget(TailTarget target, String actualOwner, int infoLabel) {
+    /** Compact constructor canonicalizing null rejection. */
+    public ResolvedTarget {
+      Objects.requireNonNull(target, "resolved.target");
+      Objects.requireNonNull(actualOwner, "resolved.actualOwner");
+    }
+  }
 }

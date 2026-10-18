@@ -11,6 +11,7 @@ module NativePlanAuto
   ( ExpectedBindings (..), TargetRecord, targetRows, targetClasses
   , RecordError (..), KeepReason (..), RefuseReason (..), AutoDecision (..)
   , decodeTargetRecord, decideAuto, decideAutoDoc
+  , lookupTargetBinding
   ) where
 
 import Control.Monad (unless)
@@ -69,6 +70,51 @@ candidates rows = [(ident, method, entry) | Row full method entry <- rows,
 -- successful ordinary archive. No owner-to-entry conversion or normalization.
 targetClasses :: TargetRecord -> [(Ident, String)]
 targetClasses (TargetRecord _ _ rows) = [(ident, entry) | (ident, _, entry) <- candidates rows]
+
+-- | Opaque resolved tail-call lookup (accepted ADR 0029 amendment).
+-- Consumes a full validated value 'AstIdent' and converts it to the
+-- six-field 'Ident' projection only after proving @ns=v@, parent
+-- absence, binding entity, and present unit/module; then binds BOTH
+-- the method row (as 'MethodRef') and the class row ('targetClasses')
+-- by exact full identity from the SAME verified record, requiring the
+-- row itself to carry no parent. Anything less refuses with the
+-- existing 'RecordError'. Nonrecursive-singleton eligibility and the
+-- exact caller/callee body shapes are enforced by the family
+-- projector; final Codegen resolution is enforced downstream.
+lookupTargetBinding :: TargetRecord -> Ast.AstIdent -> Either RecordError TargetBinding
+lookupTargetBinding (TargetRecord _ _ rows) aid = do
+  unless (Ast.identNamespace aid == "v") bad
+  unless (Ast.identParent aid == Nothing) bad
+  unless (Ast.identEntity aid == Ast.BindingEntity) bad
+  unit <- maybe bad Right (Ast.identUnit aid)
+  modul <- maybe bad Right (Ast.identModule aid)
+  let ident =
+        Ident
+          (Just "binding")
+          (Just modul)
+          (Just (Ast.identName aid))
+          (Just "v")
+          (Just unit)
+          (fmap show (Ast.identOrdinal aid))
+      matches =
+        [ (method, entry)
+        | Row full method entry <- rows
+        , full == BindingIdentity ident Nothing
+        ]
+  case matches of
+    [(MethodSpec owner name _ _, entry)] ->
+      Right
+        (TargetBinding
+          "binding"
+          unit
+          modul
+          (Ast.identName aid)
+          "v"
+          Nothing
+          (Ast.identOrdinal aid)
+          (MethodRef owner name)
+          entry)
+    _ -> bad
 
 type Fields = [(String, JVal)]
 

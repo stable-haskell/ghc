@@ -71,6 +71,87 @@ public final class PlanReplay {
     }
   }
 
+  /**
+   * Resolved v1.5 replay (accepted ADR 0029 amendment): replays a
+   * tail-call plan with the concrete Codegen-resolved target context.
+   * The context must match the plan-hashed target exactly (identity,
+   * method, class entry) and name the plan's own method owner;
+   * {@code infoLabel} arrives built from the final Codegen
+   * block/entry-map checks. Legacy {@link #replay} without a context
+   * refuses v1.5 plans; there is no fallback.
+   *
+   * @param cb the method body builder owned by the caller
+   * @param plan the decoded v1.5 plan to replay
+   * @param resolved the Codegen-resolved target context
+   */
+  public static void replayResolved(
+      CodeBuilder cb, Plan.PlanData plan, Plan.ResolvedTarget resolved) {
+    if (cb == null || plan == null || resolved == null) {
+      throw new PlanRefused("resolved replay needs a builder, a plan, and a target");
+    }
+    if (!Plan.GATE_V15.equals(plan.admission().gate())) {
+      throw new PlanRefused("resolved replay needs the v1.5 gate");
+    }
+    PlanVerify.verify(plan);
+    Plan.TailTarget hashed = null;
+    int infos = 0;
+    int puts = 0;
+    for (Plan.Op op : plan.code()) {
+      if (op instanceof Plan.GetOwnInfoOp get) {
+        hashed = get.target();
+        infos++;
+      } else if (op instanceof Plan.PutNextOp) {
+        puts++;
+      }
+    }
+    if (hashed == null || infos != 1 || puts != 1) {
+      throw new PlanRefused("resolved replay needs one get_own_info and one put_next");
+    }
+    if (!resolved.target().equals(hashed)) {
+      throw new PlanRefused("resolved target differs from the plan-hashed target");
+    }
+    if (!resolved.actualOwner().equals(plan.method().owner())) {
+      throw new PlanRefused("resolved owner differs from the plan method owner");
+    }
+    try {
+      replayResolvedChecked(cb, plan, resolved);
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("resolved replay internal refusal: " + e);
+    }
+  }
+
+  private static void replayResolvedChecked(
+      CodeBuilder cb, Plan.PlanData plan, Plan.ResolvedTarget resolved) {
+    Map<String, java.lang.classfile.Label> labels = new HashMap<>();
+    for (Plan.Op op : plan.code()) {
+      if (op instanceof Plan.LabelOp label) {
+        labels.computeIfAbsent(label.name(), name -> cb.newLabel());
+      }
+    }
+    ClassDesc infoArray = ClassDesc.of("ghcjvm.rts.Info").arrayType();
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    for (Plan.Op op : plan.code()) {
+      if (op instanceof Plan.GetOwnInfoOp get) {
+        if (!get.target().equals(resolved.target())) {
+          throw new PlanRefused("resolved replay target mismatch at get_own_info");
+        }
+        cb.getfield(
+            ClassDesc.of(resolved.actualOwner().replace('/', '.')),
+            "infos",
+            infoArray);
+        cb.ldc(resolved.infoLabel());
+        cb.aaload();
+      } else if (op instanceof Plan.PutNextOp) {
+        cb.putfield(fiber, "next", info);
+      } else {
+        replayOne(cb, labels, op);
+      }
+    }
+  }
+
   private static void replayChecked(CodeBuilder cb, Plan.PlanData plan) {
     Map<String, java.lang.classfile.Label> labels = new HashMap<>();
     for (Plan.Op op : plan.code()) {
@@ -79,6 +160,13 @@ public final class PlanReplay {
       }
     }
     for (Plan.Op op : plan.code()) {
+      replayOne(cb, labels, op);
+    }
+  }
+
+  private static void replayOne(
+      CodeBuilder cb, Map<String, java.lang.classfile.Label> labels, Plan.Op op) {
+    {
       if (op instanceof Plan.LoadOp load) {
         switch (load.op()) {
           case "aload" -> cb.aload(load.slot());
@@ -149,6 +237,12 @@ public final class PlanReplay {
         cb.labelBinding(target);
       } else if (op instanceof Plan.IreturnOp) {
         cb.ireturn();
+      } else if (op instanceof Plan.GetOwnInfoOp) {
+        throw new PlanRefused(
+            "get_own_info needs resolved replay with a Codegen target");
+      } else if (op instanceof Plan.PutNextOp) {
+        throw new PlanRefused(
+            "put_next needs resolved replay with a Codegen target");
       } else {
         throw new PlanRefused("replay unknown op shape");
       }

@@ -49,6 +49,14 @@ public final class PlanDecode {
       Set.of("op", "owner", "name", "descriptor");
   private static final Set<String> BARE_KEYS = Set.of("op");
   private static final Set<String> BRANCH_KEYS = Set.of("op", "target");
+  private static final Set<String> TAIL_TARGET_KEYS = Set.of("op", "target");
+  private static final Set<String> TAIL_KEYS =
+      Set.of("identity", "method", "class_entry");
+  private static final Set<String> TAIL_IDENT_KEYS =
+      Set.of("entity", "unit", "module", "name", "ns");
+  private static final Set<String> TAIL_IDENT_ORD_KEYS =
+      Set.of("entity", "unit", "module", "name", "ns", "ord");
+  private static final Set<String> TAIL_METHOD_KEYS = Set.of("owner", "name");
   private static final Set<String> LABEL_KEYS =
       Set.of("op", "name", "initialized");
 
@@ -58,7 +66,7 @@ public final class PlanDecode {
       "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
       "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
       "long_bits_to_double", "double_to_raw_long_bits", "i2l",
-      "ifeq", "iflt", "goto", "label", "ireturn");
+      "ifeq", "iflt", "goto", "label", "ireturn", "get_own_info", "put_next");
 
   /**
    * Decodes one plan document; refuses every wire-shape deviation.
@@ -217,6 +225,58 @@ public final class PlanDecode {
         nonEmpty(str(m.get("name"), "plan.method.name"), "plan.method.name"));
   }
 
+  private static Plan.TailTarget tailTarget(Map<String, Object> m, String where) {
+    String what = where + ".target";
+    exactKeys(m, TAIL_KEYS, what);
+    return new Plan.TailTarget(
+        targetIdent(obj(m.get("identity"), what + ".identity"), what),
+        targetMethod(obj(m.get("method"), what + ".method"), what),
+        nonEmpty(str(m.get("class_entry"), what + ".class_entry"),
+            what + ".class_entry"));
+  }
+
+  private static Plan.TargetIdent targetIdent(Map<String, Object> m, String what) {
+    String at = what + ".identity";
+    if (m.containsKey("parent")) {
+      throw new PlanRefused(at + " parent must be absent for ns=v");
+    }
+    if (m.containsKey("ord")) {
+      exactKeys(m, TAIL_IDENT_ORD_KEYS, at);
+    } else {
+      exactKeys(m, TAIL_IDENT_KEYS, at);
+    }
+    String entity =
+        nonEmpty(str(m.get("entity"), at + ".entity"), at + ".entity");
+    String unit = nonEmpty(str(m.get("unit"), at + ".unit"), at + ".unit");
+    String module =
+        nonEmpty(str(m.get("module"), at + ".module"), at + ".module");
+    String name = nonEmpty(str(m.get("name"), at + ".name"), at + ".name");
+    String ns = nonEmpty(str(m.get("ns"), at + ".ns"), at + ".ns");
+    if (!"binding".equals(entity)) {
+      throw new PlanRefused(at + ".entity must be `binding`");
+    }
+    if (!"v".equals(ns)) {
+      throw new PlanRefused(at + ".ns must be `v`");
+    }
+    Integer ord = null;
+    if (m.containsKey("ord")) {
+      long n = longVal(m.get("ord"), at + ".ord");
+      if (n < 0 || n > Integer.MAX_VALUE) {
+        throw new PlanRefused(at + ".ord out of int range");
+      }
+      ord = (int) n;
+    }
+    return new Plan.TargetIdent(entity, unit, module, name, ns, ord);
+  }
+
+  private static Plan.MethodBind targetMethod(Map<String, Object> m, String what) {
+    String at = what + ".method";
+    exactKeys(m, TAIL_METHOD_KEYS, at);
+    return new Plan.MethodBind(
+        nonEmpty(str(m.get("owner"), at + ".owner"), at + ".owner"),
+        nonEmpty(str(m.get("name"), at + ".name"), at + ".name"));
+  }
+
   private static List<Plan.ReservedSlot> reserved(List<Object> list) {
     List<Plan.ReservedSlot> out = new ArrayList<>();
     for (int i = 0; i < list.size(); i++) {
@@ -314,6 +374,15 @@ public final class PlanDecode {
       case "ireturn" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.IreturnOp();
+      }
+      case "get_own_info" -> {
+        exactKeys(m, TAIL_TARGET_KEYS, where);
+        yield new Plan.GetOwnInfoOp(
+            tailTarget(obj(m.get("target"), where + ".target"), where));
+      }
+      case "put_next" -> {
+        exactKeys(m, BARE_KEYS, where);
+        yield new Plan.PutNextOp();
       }
       default -> throw new PlanRefused(where + " unknown op `" + name + "`");
     };

@@ -317,7 +317,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck is owed to a Root strict window; no GHC\/java\/build
 -- launch happened here.
-module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, negateLaneFor) where
+module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, negateLaneFor) where
 
 import Data.List (intercalate)
 import EqualProject (projectEqualWorker)
@@ -338,11 +338,11 @@ import IntShiftLiteral (projectIntShiftLiteralPlan)
 import IntOrderCase (projectNeqCasePlan, projectOrderCasePlan)
 import IntPredicate (projectPredicatePlan)
 import IntPredicateLiteral (projectIntPredicateLiteralPlan)
-import Jstg.Ast (AstDoc)
+import Jstg.Ast (AstDoc, AstIdent)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
-import PlanModel (MethodRef (..), Plan)
+import PlanModel (MethodRef (..), Plan, TargetBinding (..))
 import WordBit (projectWordBitPlan)
 import WordBitLiteral (projectWordBitLiteralPlan)
 import WordCast (projectInt2WordPlan, projectWord2IntPlan)
@@ -390,6 +390,7 @@ import Word64OrderCase (projectWord64OrderCasePlan)
 import SizedWordCast (projectSizedWordCastPlan)
 import SizedIntCast (projectSizedIntCastPlan)
 import IntCaseTree (projectIntCaseTreePlan)
+import IntTailCall (projectIntTailCallPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -870,6 +871,20 @@ classifyWorker want method docHash srcHash doc =
 classifyWorkerDoc :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> JVal -> LaneVerdict
 classifyWorkerDoc want method docHash srcHash ast doc =
   case (projectIntCaseTreePlan want method docHash srcHash ast, classifyWorker want method docHash srcHash doc) of
+    (Right plan, OutsideNativeIR) -> UniqueAdmitted plan
+    (Right _, _) -> AmbiguousLanes
+    (Left _, legacy) -> legacy
+
+-- | Additive typed tail-call classifier (accepted ADR 0029 amendment):
+-- the tail projector runs over the already-decoded 'AstDoc' with the
+-- acyclic 'AstIdent' target callback, while the legacy-plus-case-tree
+-- entry classifies as before. A typed tail admission with no other
+-- admission selects; alongside any other admission it is ambiguous; a
+-- typed refusal defers to the existing verdict. Decoder failure never
+-- reaches this entry (the caller refuses first); there is no fallback.
+classifyWorkerDocWithTargets :: WantedWorker -> MethodSpec -> String -> String -> (AstIdent -> Either String TargetBinding) -> AstDoc -> JVal -> LaneVerdict
+classifyWorkerDocWithTargets want method docHash srcHash resolve ast doc =
+  case (projectIntTailCallPlan want method docHash srcHash resolve ast, classifyWorkerDoc want method docHash srcHash ast doc) of
     (Right plan, OutsideNativeIR) -> UniqueAdmitted plan
     (Right _, _) -> AmbiguousLanes
     (Left _, legacy) -> legacy
