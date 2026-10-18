@@ -375,6 +375,7 @@ import WordByteSwap (projectWordByteSwapPlan)
 import WordBitReverse (projectWordBitReversePlan)
 import WordPopCount (projectWordPopCountPlan)
 import WordCtz (projectWordCtzPlan)
+import WordClz8 (projectWordClz8Plan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -960,6 +961,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordBitReversePlan want method docHash srcHash ast
       , projectWordPopCountPlan want method docHash srcHash ast
       , projectWordCtzPlan want method docHash srcHash ast
+      , projectWordClz8Plan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

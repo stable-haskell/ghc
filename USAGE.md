@@ -596,3 +596,20 @@ ops. ctz64# takes word64 and returns word; other rows take/return word.
 Zero LOW-N input, including high-only narrow inputs, returns N. The narrow
 mask follows (~x)&(x-1); all result bits are defined, with no observer mask.
 An independent oracle scans original low bits. No new ABI or performance claim.
+
+## Word8 leading-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-clz8-check-build native-word-clz8-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz8-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz8-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original clz8#word->word is admitted:61 existing v1.2 ops/peak6 words.
+Low8 zero, including high-only input, returns8. Every result bit is defined;
+the original observer prints FULL Word. Final shifted-term-first addition
+keeps the declared stack bound. Wider assessed templates exceed64 ops;
+no wider impossibility, ABI change or performance claim is established.
