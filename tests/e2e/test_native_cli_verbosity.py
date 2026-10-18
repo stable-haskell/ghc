@@ -8,6 +8,7 @@ Pure selector (no children/writes):
 Actual opt-in, under the existing admitted outer resource controller:
   GHC_JVM_NATIVE_CLI_VERBOSITY=1 GHC_JVM_NATIVE_PLAN_LEASED=1 \
     GHC_JVM_DEMO_CMD=/ABS/PREFIX/bin/jvm-unknown-java25-ghc \
+    GHC_JVM_TEST_COMPILER_PROFILE=/ABS/owned/compiler.sb \
     python3 -B tests/e2e/test_native_cli_verbosity.py NativeCliVerbosity.test_auto -v
 The independent prune selector additionally requires
 GHC_JVM_NATIVE_CLI_VERBOSITY_PRUNE=1 and an install qualified for --prune:
@@ -27,12 +28,16 @@ All actual GHC/native/JVM/sandbox execution is UNRUN under the resource HOLD.
 Lease/env markers are prerequisites, not resource admission. Existing helpers
 own process-group/sandbox/asset cleanup; compile children receive CPU60 and
 native RTS384MiB, Java receives the established 1GiB/four-processor caps.
+Every compiler/refusal child enters the caller-bound compiler profile once;
+the trusted controller stays outside it. Root must bind this profile's bytes,
+allowed owned paths and complete tool closure in the actual admission.
 procgroup's 16MiB stream cap is an integrity check, not a hard memory bound;
 the outer controller must enforce whole-tree CPU/RSS/process/log/wall limits.
 Completion capture cannot establish when individual progress lines flushed.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -66,6 +71,7 @@ PINNED_GHC, PINNED_GHC_SHA256 = shared.PINNED_GHC, shared.PINNED_GHC_SHA256
 FIXTURE = demo.FIXTURES / "hello/Main.hs"
 ENABLED = "GHC_JVM_NATIVE_CLI_VERBOSITY"
 PRUNE_ENABLED = "GHC_JVM_NATIVE_CLI_VERBOSITY_PRUNE"
+PROFILE_ENV = "GHC_JVM_TEST_COMPILER_PROFILE"
 COMPILE_TIMEOUT = 300
 MODES = (("default", False, False), ("quiet", True, False),
          ("timed-default", False, True), ("timed-quiet", True, True))
@@ -82,11 +88,27 @@ def _compile_argv(cli, output, *, quiet=False, timings=False, prune=False):
             *(["--timings"] if timings else []), "Main.hs", "-o", str(output)]
 
 
+def _compiler_profile(test):
+    value = os.environ.get(PROFILE_ENV, "")
+    test.assertTrue(value and Path(value).is_absolute()
+                    and not any(c in value for c in "\0\r\n"),
+                    "absolute caller-bound compiler profile required")
+    profile = Path(value).resolve(strict=True)
+    test.assertTrue(profile.is_file(), "compiler profile must be a file")
+    return profile
+
+
+def _run_compiler(test, log, label, argv, cwd, timeout, env, profile):
+    # The CPU shell execs this one sandbox; the trusted controller remains out.
+    command = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv]
+    return demo.run_child(test, log, label, _limited(command), cwd, timeout, env)
+
+
 def _timing_phases(test, stderr, *, prune):
     """Validate all bytes, ordered BEGIN/END pairs and independent durations."""
     test.assertTrue(stderr.endswith(b"\n"), "timings must end in LF")
     stack, phases, previous = [], [], -1
-    for line in stderr.decode("utf-8", errors="strict").splitlines():
+    for line in stderr[:-1].decode("utf-8", errors="strict").split("\n"):
         begin = re.fullmatch(r"timing: BEGIN ([a-z-]+) monotonic_ns=([0-9]+)", line)
         end = re.fullmatch(r"timing: END ([a-z-]+) monotonic_ns=([0-9]+) elapsed_ns=([0-9]+) outcome=(returned|exception)", line)
         test.assertTrue(begin or end, "unexpected timing stderr/diagnostic bytes")
@@ -142,7 +164,8 @@ def _need_install(test, *, prune=False):
         test.assertIn(stream.read(4), (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\x7fELF"))
     prefix = cli.parent.parent
     lib = prefix / "libexec/ghc-jvm"
-    paths = {"cli": cli, "boot_index": prefix / "share/ghc-jvm/bootlib.index.json",
+    paths = {"cli": cli, "compiler_profile": _compiler_profile(test),
+             "boot_index": prefix / "share/ghc-jvm/bootlib.index.json",
              "jdk_record": lib / "jdk-home.txt", "frontend_tools": lib / "frontend-tools-path.txt",
              "schema": lib / "schemas/jstg-v2.schema.json", "frontend": lib / "frontend/bin/ghc-jvm-frontend",
              "compiler_jar": lib / "jvm/ghc-jvm-compiler.jar", "rts_jar": lib / "jvm/ghc-jvm-rts.jar",
@@ -236,7 +259,8 @@ def _run_route(test, *, prune):
     bindings = _bindings(paths)
     native_bin = native_dir / "hello-native"
     native_argv = [str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)]
-    built = demo.run_child(test, log, "native-build", _limited(native_argv), native_dir, COMPILE_TIMEOUT, env)
+    built = _run_compiler(test, log, "native-build", native_argv, native_dir, COMPILE_TIMEOUT, env,
+                          paths["compiler_profile"])
     demo.retain_build(log, "native", native_dir / "Main.hs", native_bin)
     test.assertEqual(built.returncode, 0)
     test.assertTrue(native_bin.is_file())
@@ -267,7 +291,8 @@ def _run_route(test, *, prune):
         bindings[label + "_source"] = _binding(work / "Main.hs")
         save()
         before = demo.snapshot_tree(tmp)
-        compiled = demo.run_child(test, log, label + "-compile", _limited(commands[label]), work, COMPILE_TIMEOUT, env)
+        compiled = _run_compiler(test, log, label + "-compile", commands[label], work, COMPILE_TIMEOUT, env,
+                                 paths["compiler_profile"])
         demo.retain_build(log, label, work / "Main.hs", jar)
         _compile_result(test, compiled, quiet=quiet, timings=timings, prune=prune, output=jar)
         test.assertTrue(jar.is_file(), "fresh successful compile must publish the requested JAR")
@@ -289,8 +314,8 @@ def _run_route(test, *, prune):
         before = demo.snapshot_tree(tmp)
         commands[label] = _compile_argv(cli, bad / "failed.jar", quiet=quiet, prune=prune)
         save()
-        result = demo.run_child(test, log, label, _limited(commands[label]),
-                                bad, COMPILE_TIMEOUT, env)
+        result = _run_compiler(test, log, label, commands[label], bad, COMPILE_TIMEOUT, env,
+                               paths["compiler_profile"])
         test.assertEqual(result.returncode, 1)
         test.assertEqual(result.stdout, b"" if quiet else b"Compiling Main.hs\n")
         test.assertIn(b"source-to-jar refused: frontend failed:", result.stderr)
@@ -312,7 +337,8 @@ def _run_route(test, *, prune):
         label = "identity-" + str(quiet)
         commands[label] = _compile_argv(cli, identity / "Main.hs", quiet=quiet, prune=prune)
         save()
-        result = demo.run_child(test, log, label, _limited(commands[label]), identity, COMPILE_TIMEOUT, env)
+        result = _run_compiler(test, log, label, commands[label], identity, COMPILE_TIMEOUT, env,
+                               paths["compiler_profile"])
         test.assertEqual((result.returncode, result.stdout), (1, b""))
         test.assertIn(b"output is the source file", result.stderr)
         test.assertEqual((identity / "Main.hs").read_bytes(), source)
@@ -343,8 +369,8 @@ class NativeCliVerbosity(unittest.TestCase):
             pair = []
             for quiet in (False, True):
                 argv = [str(cli), *(["-v0"] if quiet else []), flag, "Main.hs", "-o", "refused.jar"]
-                result = demo.run_child(self, log, "invalid-" + str(INVALID_FLAGS.index(flag)) + "-" + str(quiet),
-                                        _limited(argv), work, 30, env)
+                result = _run_compiler(self, log, "invalid-" + str(INVALID_FLAGS.index(flag)) + "-" + str(quiet),
+                                       argv, work, 30, env, paths["compiler_profile"])
                 self.assertEqual((result.returncode, result.stdout), (2, b""))
                 self.assertIn(("unknown or incomplete flag: " + flag).encode(), result.stderr)
                 self.assertFalse((work / "refused.jar").exists())
@@ -352,8 +378,8 @@ class NativeCliVerbosity(unittest.TestCase):
             self.assertEqual(*pair)
         missing = []
         for quiet in (False, True):
-            result = demo.run_child(self, log, "missing-source-" + str(quiet),
-                _limited([str(cli), *(["-v0"] if quiet else [])]), work, 30, env)
+            result = _run_compiler(self, log, "missing-source-" + str(quiet),
+                [str(cli), *(["-v0"] if quiet else [])], work, 30, env, paths["compiler_profile"])
             self.assertEqual((result.returncode, result.stdout), (2, b""))
             self.assertIn(b"missing source file", result.stderr)
             missing.append(result.stderr)
@@ -367,6 +393,69 @@ class PureVerbosity(unittest.TestCase):
     def test_original_fixture_and_oracle_are_reused(self):
         self.assertEqual(FIXTURE.read_bytes(), demo.HELLO_SRC.encode())
         self.assertEqual(len(demo.HELLO_OUT), 11)
+
+    def test_compiler_profile_required_and_resolved(self):
+        for value in ("", "relative.sb", "/owned/bad\n.sb", "/owned/bad\r.sb", "/owned/bad\0.sb"):
+            with self.subTest(value=value), mock.patch.object(os, "environ", {PROFILE_ENV: value}), \
+                    mock.patch.object(Path, "resolve") as resolve:
+                with self.assertRaises(AssertionError):
+                    _compiler_profile(self)
+                resolve.assert_not_called()
+        canonical = Path("/owned/canonical/compiler.sb")
+        with mock.patch.dict(os.environ, {PROFILE_ENV: "/owned/compiler.sb"}, clear=True), \
+                mock.patch.object(Path, "resolve", return_value=canonical) as resolve, \
+                mock.patch.object(Path, "is_file", return_value=True):
+            self.assertEqual(_compiler_profile(self), canonical)
+            resolve.assert_called_once_with(strict=True)
+        with mock.patch.dict(os.environ, {PROFILE_ENV: "/owned/compiler.sb"}, clear=True), \
+                mock.patch.object(Path, "resolve", return_value=canonical), \
+                mock.patch.object(Path, "is_file", return_value=False), self.assertRaises(AssertionError):
+            _compiler_profile(self)
+
+    def test_compiler_boundary_preserves_commands_caps_and_result(self):
+        commands = [[str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", "/owned/native"],
+                    ["/installed/cli"], ["/installed/cli", "-v0"]]
+        commands += [_compile_argv("/installed/cli", "/owned/program.jar", quiet=q, timings=t, prune=p)
+                     for p in (False, True) for _, q, t in MODES]
+        commands += [["/installed/cli", *(["-v0"] if q else []), flag, "Main.hs", "-o", "refused.jar"]
+                     for q in (False, True) for flag in INVALID_FLAGS]
+        env, profile, cwd, log = {"TMPDIR": "/owned/tmp"}, Path("/owned/compiler.sb"), Path("/owned/work"), Path("/owned/log")
+        sentinel = object()
+        for command in commands:
+            original = list(command)
+            with self.subTest(command=command), mock.patch.object(demo, "run_child", return_value=sentinel) as child:
+                self.assertIs(_run_compiler(self, log, "compile", command, cwd, 37, env, profile), sentinel)
+                child.assert_called_once()
+                test, actual_log, label, argv, actual_cwd, timeout, actual_env = child.call_args.args
+                self.assertIs(test, self)
+                self.assertEqual((actual_log, label, actual_cwd, timeout), (log, "compile", cwd, 37))
+                self.assertIs(actual_env, env)
+                self.assertEqual(child.call_args.kwargs, {})
+                self.assertEqual(argv[:5], ["/bin/sh", "-c", 'ulimit -t "$1" || exit 125; shift; exec "$@"',
+                                           "sized-int-predicate-cpu-limit", "60"])
+                self.assertEqual(argv[5:], [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *original])
+                self.assertEqual(argv.count(jvm_sandbox.SANDBOX_EXEC), 1)
+                self.assertEqual(command, original)
+
+    def test_all_compiler_sites_use_the_sandbox_boundary(self):
+        # A direct run_child call around /bin/sh bypasses its Java-only SB rule.
+        # Keep native compilation, success, syntax, identity and parser refusals
+        # behind the tested boundary; only copied guest JARs own another one.
+        functions = [node for node in ast.walk(ast.parse(Path(__file__).read_text()))
+                     if isinstance(node, ast.FunctionDef)]
+        direct, compiler = {}, {}
+        for function in functions:
+            calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
+            sites = [node.lineno for node in calls if isinstance(node.func, ast.Attribute)
+                     and isinstance(node.func.value, ast.Name) and node.func.value.id == "demo"
+                     and node.func.attr == "run_child"]
+            if sites:
+                direct[function.name] = len(sites)
+            sites = [node for node in calls if isinstance(node.func, ast.Name) and node.func.id == "_run_compiler"]
+            if function.name in ("_run_route", "test_invalid_flags"):
+                compiler[function.name] = len(sites)
+        self.assertEqual(direct, {"_run_compiler": 1, "_copied_runs": 1})
+        self.assertEqual(compiler, {"_run_route": 4, "test_invalid_flags": 2})
 
     def test_command_matrix_preserves_explicit_flags_and_output(self):
         self.assertEqual(len(MODES), 4)
@@ -420,6 +509,16 @@ class PureVerbosity(unittest.TestCase):
                 _timing_phases(self, value, prune=False)
         with self.assertRaises(AssertionError):
             _timing_phases(self, good, prune=True)
+
+    def test_timing_line_separators_are_not_normalized(self):
+        good = self.timing()
+        _timing_phases(self, good, prune=False)
+        for separator in (b"\r\n", b"\r", b"\v", b"\f", b"\x1c", b"\x1d", b"\x1e",
+                          "\x85".encode(), "\u2028".encode(), "\u2029".encode()):
+            # Retain final LF so it cannot be the sole reason for refusal.
+            changed = good[:-1].replace(b"\n", separator) + b"\n"
+            with self.subTest(separator=separator), self.assertRaises(AssertionError):
+                _timing_phases(self, changed, prune=False)
 
     def test_word64_timing_boundary_independently(self):
         def shifted(offset):
