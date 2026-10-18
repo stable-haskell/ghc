@@ -77,6 +77,7 @@ main = do
          , checkGateV11 plan golden
          , checkGateV12 plan golden
          , checkGateV14 plan
+         , checkGateV15 plan
          ])
   if fails /= 0
     then do
@@ -695,3 +696,205 @@ checkGateV14 old = fmap sum (mapM check vectors)
       if verdict
         then putStrLn ("PASS gate-v14 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v14 " ++ label) >> return 1
+
+
+-- | ADR 0029 v1.5's single saturated tail-transfer model. These are
+-- serialization and plan-validation controls only; the target binding is
+-- synthetic and is not evidence of JSTG capture or Codegen resolution.
+checkGateV15 :: Plan -> IO Int
+checkGateV15 old = fmap sum (mapM check vectors)
+  where
+    callerWorker = WorkerIdent "main" "Main" "caller" "v"
+    callerMethod = MethodRef "hs/main/Main" "b7"
+    owner = mOwner callerMethod
+    target = TargetBinding "binding" "main" "Main" "callee" "v" Nothing Nothing
+      (MethodRef owner "b9") (owner ++ ".class")
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+    codeFor tb =
+      [ OLabel "entry" [0, 1]
+      , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+      , OLLoad 2, OLdcLong 2, OLAdd, OLStore 4
+      , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+      , OALoad 1, OALoad 0, OGetOwnInfo tb, OPutNext, OLdcInt 0, OIReturn
+      ]
+    makeWith tb = old
+      { pWorker = callerWorker
+      , pMethod = callerMethod
+      , pSlots = slots
+      , pCode = codeFor tb
+      , pAdmission = (pAdmission old) {aWorker = callerWorker, aGate = planGateV15}
+      }
+    plan = makeWith target
+    withCode code = plan {pCode = code}
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    roundtrip p = (parseJson (encodePlan p) >>= decodePlan) == Right p
+    rawRefuses text = case parseJson text of
+      Left _ -> True
+      Right value -> isLeft (decodePlan value)
+    rawValidatedRefuses text = case rawPlan text of
+      Left _ -> True
+      Right decoded -> isLeft (validatePlan decoded)
+    rawPlan text = parseJson text >>= decodePlan
+    rawEdit needle replacement p = replaceOnce needle replacement (encodePlan p)
+    valid = isRight (validatePlan plan)
+    identityNeedle = "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}"
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13, planGateV14]
+    oldGateCases = concat
+      [ [ (gate ++ "-typed-refuses-v15-ops", isLeft (validatePlan (withGate gate plan)))
+        , (gate ++ "-raw-refuses-get-own-info", rawPlan (encodePlan (withGate gate plan)) == Left "unknown op: get_own_info")
+        ] | gate <- oldGates ]
+    terminal = drop 15 (pCode plan)
+    targetOrdinal p = case [tbOrd tb | OGetOwnInfo tb <- pCode p] of
+      [value] -> value
+      _ -> Nothing
+    splitAtCode n code = let (left, right) = splitAt n code in left ++ [OLabel "split" [0, 1, 2, 4]] ++ right
+    removeAt n code = take n code ++ drop (n + 1) code
+    replaceAt n value code = take n code ++ [value] ++ drop (n + 1) code
+    addFiller count code =
+      let (prefix, suffix) = splitAt 10 code
+      in prefix ++ [OLabel "budget" [0, 1, 2, 4]]
+           ++ concat (replicate count [OLLoad 4, OLStore 4]) ++ suffix
+    addFillerWithoutLabel count code =
+      let (prefix, suffix) = splitAt 10 code
+      in prefix ++ concat (replicate count [OLLoad 4, OLStore 4]) ++ suffix
+    identityMutation replacement = rawEdit identityNeedle replacement plan
+    validRawTarget text = case rawPlan text of
+      Right decoded -> isRight (validatePlan decoded)
+      Left _ -> False
+    withRawOrd number = identityMutation
+      ("\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"ord\":" ++ number ++ ",\"unit\":\"main\"}")
+    exactKeysCases =
+      [ ("identity-missing-entity", identityMutation "\"identity\":{\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}")
+      , ("identity-duplicate-entity", identityMutation "\"identity\":{\"entity\":\"binding\",\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}")
+      , ("identity-null-entity", identityMutation "\"identity\":{\"entity\":null,\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}")
+      , ("identity-parent-null", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"parent\":null,\"unit\":\"main\"}")
+      , ("identity-parent-empty", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"parent\":\"\",\"unit\":\"main\"}")
+      , ("identity-parent-string", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"parent\":\"P\",\"unit\":\"main\"}")
+      , ("identity-entity-wrong", identityMutation "\"identity\":{\"entity\":\"function\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}")
+      , ("identity-ns-wrong", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"f\",\"unit\":\"main\"}")
+      , ("identity-name-empty", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"\",\"ns\":\"v\",\"unit\":\"main\"}")
+      , ("identity-unknown-key", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\",\"x\":0}")
+      ]
+    targetClass = "\"class_entry\":\"" ++ owner ++ ".class\""
+    targetWire = "\"target\":{\"class_entry\":\"" ++ owner
+      ++ ".class\",\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"},\"method\":{\"name\":\"b9\",\"owner\":\"" ++ owner ++ "\"}}"
+    ownInfoWire = "\"op\":\"get_own_info\"," ++ targetWire
+    putNextWire = "\"op\":\"put_next\""
+    rawTargetEdit needle replacement = rawEdit needle replacement plan
+    invalidIds = [
+      ("identity-ord-null", withRawOrd "null"), ("identity-ord-bool", withRawOrd "true"),
+      ("identity-ord-float", withRawOrd "1.0"), ("identity-ord-negative", withRawOrd "-1"),
+      ("identity-ord-range", withRawOrd "2147483648"), ("identity-ord-leading-zero", withRawOrd "01")]
+    rawOpCases =
+      [ ("get-own-info-extra-key", rawEdit "\"op\":\"get_own_info\",\"target\":" "\"op\":\"get_own_info\",\"extra\":0,\"target\":" plan)
+      , ("get-own-info-missing-target", rawEdit ownInfoWire "\"op\":\"get_own_info\"" plan)
+      , ("get-own-info-null-target", rawEdit targetWire "\"target\":null" plan)
+      , ("get-own-info-duplicate-op", rawEdit "\"op\":\"get_own_info\"" "\"op\":\"get_own_info\",\"op\":\"get_own_info\"" plan)
+      , ("put-next-extra-key", rawEdit putNextWire "\"op\":\"put_next\",\"extra\":0" plan)
+      , ("put-next-duplicate-op", rawEdit putNextWire "\"op\":\"put_next\",\"op\":\"put_next\"" plan)
+      ]
+    targetMutationCases =
+      [ ("target-extra-key", rawTargetEdit targetClass (targetClass ++ ",\"extra\":0"))
+      , ("target-method-extra-key", rawTargetEdit "\"method\":{\"name\":\"b9\",\"owner\":"
+          "\"method\":{\"extra\":0,\"name\":\"b9\",\"owner\":")
+      , ("target-method-missing-name", rawTargetEdit "\"method\":{\"name\":\"b9\"," "\"method\":{")
+      , ("target-method-missing-owner", rawTargetEdit ("\"method\":{\"name\":\"b9\",\"owner\":\"" ++ owner ++ "\"}") "\"method\":{\"name\":\"b9\"}")
+      , ("target-method-duplicate-owner", rawTargetEdit ("\"method\":{\"name\":\"b9\",\"owner\":\"" ++ owner)
+          ("\"method\":{\"name\":\"b9\",\"owner\":\"" ++ owner ++ "\",\"owner\":\"" ++ owner))
+      , ("target-class-missing", rawTargetEdit (targetClass ++ ",") "")
+      , ("target-class-null", rawTargetEdit targetClass "\"class_entry\":null")
+      , ("target-wrong-owner", rawTargetEdit ("\"method\":{\"name\":\"b9\",\"owner\":\"" ++ owner ++ "\"}")
+          "\"method\":{\"name\":\"b9\",\"owner\":\"hs/other/Owner\"}")
+      , ("target-wrong-class", rawTargetEdit (owner ++ ".class") "hs/main/Other.class")
+      , ("target-self-method", rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b7\"")
+      , ("target-label-too-large", rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b2147483648\"")
+      , ("target-label-leading-zero", rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b01\"")
+      , ("target-label-non-ascii-digit", rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b١\"")
+      ]
+    inheritedFloatCode = insertManyAt 10
+      [ OLLoad 4, OL2I, OIntBitsToFloat, OFloatToRawIntBits, OI2L
+      , OLdcLong 4294967295, OLAnd, OLStore 6
+      ] (pCode plan)
+    inheritedFloatPlan = plan
+      { pSlots = slots ++ [SlotDecl 6 2 TyLong]
+      , pCode = inheritedFloatCode
+      }
+    identityContextCases =
+      [ ("identity-unit-context", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"other\"}")
+      , ("identity-module-context", identityMutation "\"identity\":{\"entity\":\"binding\",\"module\":\"Other\",\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"}")
+      ]
+    typedTargets =
+      [ ("typed-parent-refused", target {tbParent = Just "parent"})
+      , ("typed-empty-entity-refused", target {tbEntity = ""})
+      , ("typed-ns-refused", target {tbNs = "f"})
+      , ("typed-empty-unit-refused", target {tbUnit = ""})
+      , ("typed-empty-module-refused", target {tbModule = ""})
+      , ("typed-empty-name-refused", target {tbName = ""})
+      , ("typed-unit-context-refused", target {tbUnit = "other"})
+      , ("typed-module-context-refused", target {tbModule = "Other"})
+      , ("typed-entity-kind-refused", target {tbEntity = "function"})
+      , ("typed-ord-negative-refused", target {tbOrd = Just (-1)})
+      , ("typed-ord-range-refused", target {tbOrd = Just 2147483648})
+      , ("typed-owner-refused", target {tbMethod = MethodRef "hs/other/Owner" "b9"})
+      , ("typed-class-refused", target {tbClassEntry = "hs/main/Other.class"})
+      , ("typed-self-refused", target {tbMethod = MethodRef owner (mName callerMethod)})
+      ]
+    mutations =
+      [ ("wrong-w0-bank-one", replaceAt 12 (OLdcInt 1) (pCode plan))
+      , ("missing-fiber-load", removeAt 15 (pCode plan))
+      , ("missing-code-load", removeAt 16 (pCode plan))
+      , ("info-outside-terminal", insertManyAt 10 [OALoad 1, OALoad 0, OGetOwnInfo target, OPutNext] (pCode plan))
+      , ("duplicate-info-put-pair", insertManyAt 15 [OALoad 1, OALoad 0, OGetOwnInfo target, OPutNext] (pCode plan))
+      , ("return-two-instead-of-continue-zero", replaceAt 19 (OLdcInt 2) (pCode plan))
+      , ("split-transfer-template", splitAtCode 18 (pCode plan))
+      , ("missing-w0-write", removeAt 14 (pCode plan))
+      , ("w0-write-from-uninitialized-long", removeAt 9 (pCode plan))
+      ]
+    insertManyAt n values code = take n code ++ values ++ drop n code
+    budget64 = addFiller 20 (pCode plan)
+    budget65 = addFillerWithoutLabel 21 (pCode plan)
+    vectors =
+      [ ("v15-exact-plan-valid", valid)
+      , ("v15-21-serialized-23-expanded", length (pCode plan) == 21
+          && length (pCode plan) + 2 * length [() | OGetOwnInfo _ <- pCode plan] == 23)
+      , ("v15-slots-and-terminal", pSlots plan == slots && pWorker plan == callerWorker
+          && pMethod plan == callerMethod && terminal ==
+          [OALoad 1, OALoad 0, OGetOwnInfo target, OPutNext, OLdcInt 0, OIReturn])
+      , ("v15-canonical-roundtrip", valid && roundtrip plan)
+      , ("v15-inherits-v14-float-roundtrip-template", isRight (validatePlan inheritedFloatPlan))
+      , ("v15-inherited-float-mask-mutation-refused", isLeft (validatePlan
+          (inheritedFloatPlan {pCode = replaceAt 15 (OLdcLong 4294967294) inheritedFloatCode})))
+      , ("v15-canonical-target-label-max-valid", isRight (validatePlan
+          (makeWith (target {tbMethod = MethodRef owner "b2147483647"}))))
+      , ("v15-canonical-target-label-max-wire-valid", maybe False validRawTarget
+          (rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b2147483647\"" plan))
+      , ("v15-optional-ord-presence-zero", let withZero = makeWith (target {tbOrd = Just 0})
+          in isRight (validatePlan withZero) && encodePlan withZero /= encodePlan plan
+             && roundtrip withZero && rawPlan (encodePlan plan) == Right plan)
+      , ("v15-optional-ord-zero-wire-valid", maybe False (\text -> case rawPlan text of
+          Right decoded -> isRight (validatePlan decoded) && targetOrdinal decoded == Just 0
+          Left _ -> False) (withRawOrd "0"))
+      , ("v15-ord-max-valid", isRight (validatePlan (makeWith (target {tbOrd = Just 2147483647}))))
+      , ("v15-ord-max-wire-valid", maybe False (\text -> case rawPlan text of
+          Right decoded -> isRight (validatePlan decoded) && targetOrdinal decoded == Just 2147483647
+          Left _ -> False) (withRawOrd "2147483647"))
+      , ("v15-parent-not-laundered-by-encoder", let malformed = makeWith (target {tbParent = Just "P"})
+          in isLeft (validatePlan malformed) && "\"parent\"" `isInfixOf` encodePlan malformed
+             && rawRefuses (encodePlan malformed))
+      , ("v15-expanded-cap64-valid", length budget64 == 62
+          && length budget64 + 2 == 64 && isRight (validatePlan (withCode budget64)))
+      , ("v15-expanded-cap65-refused-under-serialized64", length budget65 == 63
+          && length budget65 <= limitMaxInstructions && isLeft (validatePlan (withCode budget65)))
+      ]
+      ++ [ ("v15-target-binding-" ++ label, isLeft (validatePlan (makeWith tb))) | (label, tb) <- typedTargets ]
+      ++ [ ("v15-refusal-" ++ label, isLeft (validatePlan (withCode code))) | (label, code) <- mutations ]
+      ++ [ ("v15-raw-refusal-" ++ label, maybe False rawRefuses text) | (label, text) <- exactKeysCases ]
+      ++ [ ("v15-raw-refusal-" ++ label, maybe False rawRefuses text) | (label, text) <- invalidIds ]
+      ++ [ ("v15-raw-op-refusal-" ++ label, maybe False rawRefuses text) | (label, text) <- rawOpCases ]
+      ++ [ ("v15-context-refusal-" ++ label, maybe False rawValidatedRefuses text) | (label, text) <- identityContextCases ]
+      ++ [ ("v15-target-refusal-" ++ label, maybe False rawValidatedRefuses text) | (label, text) <- targetMutationCases ]
+      ++ [ ("v15-old-gate-" ++ label, verdict) | (label, verdict) <- oldGateCases ]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v15 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v15 " ++ label) >> return 1
