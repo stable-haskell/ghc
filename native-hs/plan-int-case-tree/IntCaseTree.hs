@@ -1,0 +1,217 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Typed, bounded control-flow lowering, not another JSON reader or admission
+-- validator. The caller supplies the SAME fully validated/raw-byte-bound AST
+-- and document/source digests used for record classification. Hashes are
+-- assertions, not semantic proofs. Public AST constructors are checked here.
+--
+-- Two original Int# formals, <#/==# case trees and direct +#/-#/*# leaves.
+-- Every case has exactly 1#/DEFAULT, no alternative binders, and an unused
+-- fresh local Int# case identity. There must be a nested comparison. No
+-- application, allocation, call, suspension, or safe point is emitted.
+module IntCaseTree (projectIntCaseTreePlan) where
+
+import Control.Monad (unless)
+import Jstg.Ast
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanLower (emitAdmission)
+import PlanModel
+
+-- A checked tree contains only already-resolved physical operand loads.
+-- Literal text and identities cannot change between checking and emission.
+data Tree = Leaf [Op] | Branch Bool [Op] Int Tree Tree
+
+data Progress = Progress
+  { nextCase :: Int, seenLocals :: [AstIdent], hasNested :: Bool }
+
+boundedNonempty :: String -> Bool
+boundedNonempty [] = False
+boundedNonempty value = within 1048576 value
+  where
+    within :: Int -> [a] -> Bool
+    within _ [] = True
+    within n (_ : rest) = n > 0 && within (n - 1) rest
+
+ordinal :: Maybe Integer -> Bool
+ordinal Nothing = True
+ordinal (Just n) = n >= 0 && n <= 2147483647
+
+valueIdent :: Bool -> AstIdent -> Either String ()
+valueIdent top ident = do
+  unless (identEntity ident == BindingEntity && identNamespace ident == "v"
+      && identParent ident == Nothing && boundedNonempty (identName ident)
+      && ordinal (identOrdinal ident)) (Left "invalid full value identity")
+  if top
+    then case (identUnit ident, identModule ident) of
+      (Just unit, Just modul) | boundedNonempty unit && boundedNonempty modul -> Right ()
+      _ -> Left "top identity is not fully qualified"
+    else unless (identUnit ident == Nothing && identModule ident == Nothing
+        && identOrdinal ident /= Nothing) (Left "local identity is not ordinal-bearing and unqualified")
+
+localBinder :: AstBinder -> Either String AstIdent
+localBinder binder = do
+  valueIdent False (binderIdent binder)
+  unless (binderReps binder == [AstRep "int"] && binderExported binder == Nothing)
+    (Left "local binder must have exactly [int] reps and no exported field")
+  Right (binderIdent binder)
+
+-- Select every possible matching TOP identity, including strings. Do not
+-- silently drop a second match or infer an emitted b<label>. This finite
+-- selection budget is no narrower than the caller's <=65537 raw-node bound;
+-- both each top item and each group binding consume a unit. Exhaustion
+-- refuses instead of accepting a prefix, even if a worker was already found.
+selectWorker :: WantedWorker -> AstDoc -> Either String (AstBinder, AstRhs)
+selectWorker wanted doc = do
+  (_, found) <- items 65537 Nothing (astItems doc)
+  maybe (Left "wanted worker is absent") Right found
+  where
+    matches binder = let ident = binderIdent binder in
+      identUnit ident == Just (wwUnit wanted) && identModule ident == Just (wwModule wanted)
+      && identName ident == wwName wanted && identNamespace ident == wwNs wanted
+    add found binder rhs
+      | not (matches binder) = Right found
+      | otherwise = case (found, rhs) of
+          (Nothing, Just body) -> Right (Just (binder, body))
+          (Nothing, Nothing) -> Left "wanted top binding is a string, not a closure"
+          _ -> Left "wanted full qualified worker is not unique"
+    items :: Int -> Maybe (AstBinder, AstRhs) -> [AstItem]
+      -> Either String (Int, Maybe (AstBinder, AstRhs))
+    items fuel found [] = Right (fuel, found)
+    items fuel found (item : rest)
+      | fuel <= 0 = Left "typed document selection bound exceeded"
+      | otherwise = do
+          (remaining, selected) <- case item of
+            AstString binder _ -> do
+              chosen <- add found binder Nothing
+              Right (fuel - 1, chosen)
+            AstBindGroup recursive binds -> do
+              case (recursive, binds) of
+                (_, []) -> Left "empty top binding group"
+                (False, [_]) -> Right ()
+                (False, _) -> Left "nonrecursive group has more than one binding"
+                (True, _) -> Right ()
+              bindings (fuel - 1) found binds
+          items remaining selected rest
+    bindings :: Int -> Maybe (AstBinder, AstRhs) -> [AstBind]
+      -> Either String (Int, Maybe (AstBinder, AstRhs))
+    bindings fuel found [] = Right (fuel, found)
+    bindings fuel found (AstBind binder rhs : rest)
+      | fuel <= 0 = Left "typed document selection bound exceeded"
+      | otherwise = do
+          chosen <- add found binder (Just rhs)
+          bindings (fuel - 1) chosen rest
+
+operand :: [AstIdent] -> AstArg -> Either String [Op]
+operand formals (AstVar ident) = do
+  valueIdent False ident
+  case formals of
+    [first, second]
+      | ident == first -> Right [OLLoad 2]
+      | ident == second -> Right [OLLoad 4]
+    _ -> Left "operand is not an exact original formal identity"
+operand _ (AstLitArg (NumberLiteral "int" text)) = do
+  -- Bound before the existing numeric checker; do not admit Unicode digits,
+  -- host floats, -0, noncanonical decimal or values outside signed 64 bits.
+  unless (not (null text) && length (take 21 text) <= 20
+      && all (\c -> c == '-' || c >= '0' && c <= '9') text)
+    (Left "literal exceeds canonical Int64 text bounds")
+  number <- checkCanonicalInt64 text
+  Right [OLdcLong number]
+operand _ _ = Left "operand must be an original formal or canonical int literal"
+
+binary :: [AstIdent] -> AstExpr -> Either String (String, [Op])
+binary formals (AstOp (PrimOp name) args reps Nothing) = do
+  unless (reps == [AstRep "int"]) (Left "operation result reps must be [int]")
+  loads <- case args of
+    [left, right] -> (++) <$> operand formals left <*> operand formals right
+    _ -> Left "operation arity is not exactly two"
+  Right (name, loads)
+binary _ _ = Left "expected a direct primitive operation without result_tycon"
+
+splitAlts :: [AstAlt] -> Either String (AstExpr, AstExpr)
+splitAlts [AstAlt (LitAlt (NumberLiteral "int" "1")) [] yes, AstAlt DefaultAlt [] no] = Right (yes, no)
+splitAlts [AstAlt DefaultAlt [] no, AstAlt (LitAlt (NumberLiteral "int" "1")) [] yes] = Right (yes, no)
+splitAlts _ = Left "case needs exactly an int 1# arm and DEFAULT, with no alternative binders"
+
+-- Each recursive call either finishes a leaf or allocates two labels. The
+-- existing 16-label ceiling permits at most seven comparisons, so checking
+-- visits at most fifteen tree nodes; malformed/deeper input refuses, never
+-- truncates. Case IDs are tracked across BOTH arms, not just the active scope.
+checkTree :: [AstIdent] -> Bool -> Progress -> AstExpr -> Either String (Tree, Progress)
+checkTree formals nested progress (AstCase scrut binder (PrimAlt (AstRep "int")) alternatives) = do
+  let index = nextCase progress
+  unless (1 + 2 * (index + 1) <= limitMaxLabels) (Left "case-tree label/traversal cap exceeded")
+  identity <- localBinder binder
+  unless (identity `notElem` seenLocals progress) (Left "case binder collides with an existing full local identity")
+  (name, loads) <- binary formals scrut
+  equality <- case name of
+    "<#" -> Right False
+    "==#" -> Right True
+    _ -> Left "comparison is not original <# or ==#"
+  (yes, no) <- splitAlts alternatives
+  let opened = Progress (index + 1) (identity : seenLocals progress) (nested || hasNested progress)
+  (fallTree, afterFall) <- checkTree formals True opened no
+  (takenTree, afterTaken) <- checkTree formals True afterFall yes
+  Right (Branch equality loads index takenTree fallTree, afterTaken)
+checkTree _ _ _ (AstCase _ _ _ _) = Left "case alt_type must be primitive int"
+checkTree formals _ progress expression = do
+  (name, loads) <- binary formals expression
+  physical <- case name of
+    "+#" -> Right OLAdd
+    "-#" -> Right OLSub
+    "*#" -> Right OLMul
+    _ -> Left "leaf is not original +#/-#/*#"
+  Right (Leaf (loads ++ [physical, OLStore 6]), progress)
+
+emitTree :: Tree -> [Op]
+emitTree (Leaf code) = code
+emitTree (Branch equality loads index yes no) =
+  let taken = "case_taken_" ++ show index
+      join = "case_join_" ++ show index
+      branch = if equality then OIfeq else OIflt
+  in loads ++ [OLCmp, branch taken]
+     ++ emitTree no ++ [OGoto join, OLabel taken [0, 1, 2, 4]]
+     ++ emitTree yes ++ [OLabel join [0, 1, 2, 4, 6]]
+
+-- | Existing v1 block ABI only. No hash computation, target discovery,
+-- source rewriting, schema admission, recursion or runtime fallback lives here.
+projectIntCaseTreePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+projectIntCaseTreePlan wanted method docHash sourceHash doc = do
+  let worker = WorkerIdent (wwUnit wanted) (wwModule wanted) (wwName wanted) (wwNs wanted)
+  admission <- emitAdmission worker docHash sourceHash
+  unless (wwNs wanted == "v") (Left "wanted namespace is not v")
+  unless (astVersion doc == "2.2-draft" && boundedNonempty (astUnit doc)
+      && boundedNonempty (astModule doc)) (Left "typed document header is not current complete 2.2")
+  unless (msBankX method == 0 && msBankY method == 1) (Left "argument banks must be exactly (0,1)")
+  case msName method of
+    'b' : digits | not (null digits) && length (take 11 digits) <= 10
+      && all (\c -> c >= '0' && c <= '9') digits
+      && (digits == "0" || head digits /= '0')
+      && (length digits < 10 || digits <= "2147483647") -> Right ()
+    _ -> Left "method name must be canonical b<label>"
+  (top, rhs) <- selectWorker wanted doc
+  valueIdent True (binderIdent top)
+  unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
+    (Left "top closure binder must be exported-present with [lifted] reps")
+  (formals, body) <- case rhs of
+    AstClosure "reentrant" ccs [] args expression (Just [AstRep "int"]) Nothing
+      | ccs `elem` ["current", "dont-care", "caf", "singleton"] -> do
+          identities <- case args of
+            [first, second] -> do
+              left <- localBinder first
+              right <- localBinder second
+              unless (left /= right) (Left "formal identities are not distinct")
+              Right [left, right]
+            _ -> Left "worker needs exactly two original Int# formals"
+          Right (identities, expression)
+    _ -> Left "worker must be a closed reentrant Int# closure with no dead_end"
+  (tree, progress) <- checkTree formals False (Progress 0 formals False) body
+  unless (hasNested progress) (Left "case tree has no nested comparison; old lanes remain disjoint")
+  let readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+      code = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4 ++ emitTree tree
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+  unless (length code <= limitMaxInstructions) (Left "case-tree instruction cap exceeded")
+  let plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash exactReserved
+        [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong] code admission
+  validatePlan plan
+  Right plan

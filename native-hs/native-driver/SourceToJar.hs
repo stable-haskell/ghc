@@ -984,19 +984,20 @@ decideAutoFor req expected recordFile entryDoc = do
                         Left why ->
                           return (Left (JarAuto ("entry document AST refused: " ++ why)))
                         Right ast ->
-                          case classifyRows expected decoded docVal of
+                          case classifyRows expected ast decoded docVal of
                             Left why -> return (Left (JarAuto why))
                             Right classified ->
                               return
                                 (Right
                                   (Auto.decideAutoDoc expected ast decoded classified, decoded))
 
--- | Classify every recorded row over the actual entry document: the
--- row's own full identity selects the wanted worker and its recorded
--- method selects the lane parameters. A row without a full qualified
--- identity refuses rather than classifying a prefix of it.
-classifyRows :: Auto.ExpectedBindings -> Auto.TargetRecord -> JVal -> Either String [(Ident, MethodSpec, PlanRoute.LaneVerdict)]
-classifyRows expected decoded docVal = mapM classify (Auto.targetRows decoded)
+-- | Classify every recorded row over the actual entry document and the
+-- already-decoded AST: the row's own full identity selects the wanted
+-- worker and its recorded method selects the lane parameters, with the
+-- additive typed case-tree lane evaluated on the AST. A row without a
+-- full qualified identity refuses rather than classifying a prefix of it.
+classifyRows :: Auto.ExpectedBindings -> Ast.AstDoc -> Auto.TargetRecord -> JVal -> Either String [(Ident, MethodSpec, PlanRoute.LaneVerdict)]
+classifyRows expected ast decoded docVal = mapM classify (Auto.targetRows decoded)
   where
     classify (ident, method) =
       case wantedOf ident of
@@ -1004,7 +1005,7 @@ classifyRows expected decoded docVal = mapM classify (Auto.targetRows decoded)
         Right want ->
           Right
             (ident, method,
-              PlanRoute.classifyWorker want method (Auto.expDocSha expected) (Auto.expSrcSha expected) docVal)
+              PlanRoute.classifyWorkerDoc want method (Auto.expDocSha expected) (Auto.expSrcSha expected) ast docVal)
 
 -- | Wanted worker from a decoded record identity. The decoder already
 -- enforced binding shape; a missing component still refuses here so

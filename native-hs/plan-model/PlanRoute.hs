@@ -317,7 +317,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck is owed to a Root strict window; no GHC\/java\/build
 -- launch happened here.
-module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, negateLaneFor) where
+module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, negateLaneFor) where
 
 import Data.List (intercalate)
 import EqualProject (projectEqualWorker)
@@ -338,6 +338,7 @@ import IntShiftLiteral (projectIntShiftLiteralPlan)
 import IntOrderCase (projectNeqCasePlan, projectOrderCasePlan)
 import IntPredicate (projectPredicatePlan)
 import IntPredicateLiteral (projectIntPredicateLiteralPlan)
+import Jstg.Ast (AstDoc)
 import Jstg.Json (JVal)
 import PlanAdmission (MethodSpec (..), WantedWorker, projectMvpWorker)
 import PlanLower (lowerEqualWorker, lowerMvpWorker)
@@ -388,6 +389,7 @@ import Int64OrderCase (projectInt64OrderCasePlan)
 import Word64OrderCase (projectWord64OrderCasePlan)
 import SizedWordCast (projectSizedWordCastPlan)
 import SizedIntCast (projectSizedIntCastPlan)
+import IntCaseTree (projectIntCaseTreePlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -858,3 +860,16 @@ classifyWorker want method docHash srcHash doc =
     admissions = [isAdmitted outcome | outcome <- outcomes]
     isAdmitted (_, LaneAdmitted _) = True
     isAdmitted _ = False
+
+-- | Additive typed classifier: the case-tree projector runs over the
+-- already-decoded 'AstDoc' while every legacy lane classifies the raw
+-- document value. A typed admission with no legacy admission selects; a
+-- typed admission alongside any legacy admission is ambiguous; a typed
+-- refusal defers to the legacy verdict. Decoder failure never reaches
+-- this entry (the caller refuses first); there is no fallback.
+classifyWorkerDoc :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> JVal -> LaneVerdict
+classifyWorkerDoc want method docHash srcHash ast doc =
+  case (projectIntCaseTreePlan want method docHash srcHash ast, classifyWorker want method docHash srcHash doc) of
+    (Right plan, OutsideNativeIR) -> UniqueAdmitted plan
+    (Right _, _) -> AmbiguousLanes
+    (Left _, legacy) -> legacy
