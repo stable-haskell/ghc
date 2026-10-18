@@ -334,6 +334,14 @@ object/dump directories. Its expected completion marker is
 `native CLI verbosity: 28 controls passed`; this is separate from fresh
 source-to-JAR acceptance.
 
+The pending frontend-check slice forwards the exact `-dcore-lint`,
+`-dstg-lint` and `-dcmm-lint` options through the existing pinned GHC
+producer. Cmm lint checks its oracle-native Cmm stream, not JVM lowering.
+The separate JSTG-only producer does not support Cmm lint. No installed
+flag qualification is claimed yet. The focused build target is
+`native-cli-frontend-checks-check-build`; the resulting checker ends with
+`native CLI frontend checks: 42 controls passed` when all controls pass.
+
 ## Native driver retirement gaps (provisional, bound results only)
 
 Accepted R stays exactly scoped and unchanged: the normal command
