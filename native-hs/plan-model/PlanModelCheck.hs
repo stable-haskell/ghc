@@ -78,6 +78,7 @@ main = do
          , checkGateV12 plan golden
          , checkGateV14 plan
          , checkGateV15 plan
+         , checkGateV16 plan
          ])
   if fails /= 0
     then do
@@ -697,6 +698,65 @@ checkGateV14 old = fmap sum (mapM check vectors)
         then putStrLn ("PASS gate-v14 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v14 " ++ label) >> return 1
 
+
+-- | Proposed v1.6 FP comparison gate (frozen typed contract Goal29).
+-- Raw/codec and gate-vocabulary controls only; the four strand ops
+-- carry no lowering, writer, or fixture evidence in this slice.
+checkGateV16 :: Plan -> IO Int
+checkGateV16 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    floatBody op = floatLoad 2 ++ floatLoad 4 ++ [op, OIReturn]
+    doubleBody op = doubleLoad 2 ++ doubleLoad 4 ++ [op, OIReturn]
+    make body = (withGate planGateV16 old) {pSlots = slots, pCode = prefix ++ body}
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    refused body = isLeft (validatePlan (make body))
+    accepted p = isRight (validatePlan p)
+    cmpOps =
+      [ (OFCmpG, "fcmpg", floatBody), (OFCmpL, "fcmpl", floatBody)
+      , (ODCmpG, "dcmpg", doubleBody), (ODCmpL, "dcmpl", doubleBody)
+      ]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13, planGateV14, planGateV15]
+    perOp (op, name, body) =
+      let carrier = make (body op)
+          encoded = bare name `isInfixOf` encodePlan carrier
+      in [ ("v16-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v16-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v16-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         , ("v16-valid-" ++ name, accepted carrier)
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "comparison op requires gate native-plan-v1.6")
+             ] | gate <- oldGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    badStacks =
+      [ ("fcmpg-double-loads", refused (doubleLoad 2 ++ doubleLoad 4 ++ [OFCmpG, OIReturn]))
+      , ("fcmpl-long-loads", refused ([OLLoad 2, OLLoad 4] ++ [OFCmpL, OIReturn]))
+      , ("dcmpg-float-loads", refused (floatLoad 2 ++ floatLoad 4 ++ [ODCmpG, OIReturn]))
+      , ("dcmpl-single-value", refused (floatLoad 2 ++ [ODCmpL, OIReturn]))
+      , ("fcmpg-no-values", refused [OFCmpG, OIReturn])
+      ]
+    vectors = concatMap perOp cmpOps
+      ++ [("v16-bad-stack-" ++ name, verdict) | (name, verdict) <- badStacks]
+      ++ [("v16-oldops-roundtrip", raw (withGate planGateV16 old) == Right (withGate planGateV16 old))]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v16 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v16 " ++ label) >> return 1
 
 -- | ADR 0029 v1.5's single saturated tail-transfer model. These are
 -- serialization and plan-validation controls only; the target binding is

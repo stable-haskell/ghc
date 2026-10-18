@@ -32,6 +32,7 @@ module PlanModel
   , planGateV13
   , planGateV14
   , planGateV15
+  , planGateV16
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -113,6 +114,10 @@ data Op
   | OFAdd
   | ODAdd
   | OI2L
+  | OFCmpG
+  | OFCmpL
+  | ODCmpG
+  | ODCmpL
   | OIfeq String
   | OIflt String
   | OGoto String
@@ -218,6 +223,16 @@ planGateV14 = "native-plan-v1.4"
 -- all five dialects.
 planGateV15 :: String
 planGateV15 = "native-plan-v1.5"
+
+-- | Proposed v1.6 FP comparison seam (frozen typed contract Goal29):
+-- the v1.5 grammar plus four fixed typed comparison ops @fcmpg@,
+-- @fcmpl@, @dcmpg@, @dcmpl@, each popping two same-lane stack values
+-- (@F,F@ or @D,D@) and pushing one @I@ strand value (NaN strands to
+-- +1 under @g@, to -1 under @l@). Older constants and every older
+-- equation stay byte-identical; older readers refuse v1.6 plans, new
+-- readers accept all six dialects.
+planGateV16 :: String
+planGateV16 = "native-plan-v1.6"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -384,6 +399,10 @@ encodeOp ODoubleToRawLongBits = PObj [("op", PStr "double_to_raw_long_bits")]
 encodeOp OFAdd = PObj [("op", PStr "fadd")]
 encodeOp ODAdd = PObj [("op", PStr "dadd")]
 encodeOp OI2L = PObj [("op", PStr "i2l")]
+encodeOp OFCmpG = PObj [("op", PStr "fcmpg")]
+encodeOp OFCmpL = PObj [("op", PStr "fcmpl")]
+encodeOp ODCmpG = PObj [("op", PStr "dcmpg")]
+encodeOp ODCmpL = PObj [("op", PStr "dcmpl")]
 encodeOp (OIfeq t) = PObj [("op", PStr "ifeq"), ("target", PStr t)]
 encodeOp (OIflt t) = PObj [("op", PStr "iflt"), ("target", PStr t)]
 encodeOp (OGoto t) = PObj [("op", PStr "goto"), ("target", PStr t)]
@@ -609,6 +628,10 @@ decodeOpBody "double_to_raw_long_bits" kvs = noOperands kvs >> Right ODoubleToRa
 decodeOpBody "fadd" kvs = noOperands kvs >> Right OFAdd
 decodeOpBody "dadd" kvs = noOperands kvs >> Right ODAdd
 decodeOpBody "i2l" kvs = noOperands kvs >> Right OI2L
+decodeOpBody "fcmpg" kvs = noOperands kvs >> Right OFCmpG
+decodeOpBody "fcmpl" kvs = noOperands kvs >> Right OFCmpL
+decodeOpBody "dcmpg" kvs = noOperands kvs >> Right ODCmpG
+decodeOpBody "dcmpl" kvs = noOperands kvs >> Right ODCmpL
 decodeOpBody "ifeq" kvs = OIfeq <$> targetField kvs
 decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
 decodeOpBody "goto" kvs = OGoto <$> targetField kvs
@@ -720,20 +743,23 @@ noOperands kvs = do
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op =
   case tailOpName op of
-    Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
+    Just name | gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
     _ ->
       case fpOpName op of
-        Just name | gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
+        Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
         _ ->
           case bitOpName op of
-            Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
+            Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
             _ ->
               case shiftOpName op of
-                Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
+                Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
                 _ ->
                   case convOpName op of
-                    Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
-                    _ -> Right ()
+                    Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+                    _ ->
+                      case cmpOpName op of
+                        Just name | gate /= planGateV16 -> Left ("unknown op: " ++ name)
+                        _ -> Right ()
 
 tailOpName :: Op -> Maybe String
 tailOpName (OGetOwnInfo _) = Just "get_own_info"
@@ -765,6 +791,13 @@ shiftOpName _ = Nothing
 convOpName :: Op -> Maybe String
 convOpName OL2I = Just "l2i"
 convOpName _ = Nothing
+
+cmpOpName :: Op -> Maybe String
+cmpOpName OFCmpG = Just "fcmpg"
+cmpOpName OFCmpL = Just "fcmpl"
+cmpOpName ODCmpG = Just "dcmpg"
+cmpOpName ODCmpL = Just "dcmpl"
+cmpOpName _ = Nothing
 
 decodeAdmission :: JVal -> Either String Admission
 decodeAdmission val = do
@@ -871,8 +904,8 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15
-    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, or native-plan-v1.5"
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16
+    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
   if aWorker a /= pWorker p
@@ -893,11 +926,16 @@ checkTop p = do
 -- gate carrying any code, are both hard refusals.
 -- v1.4 adds the seven fixed typed FP ops. Reject those explicitly on
 -- every earlier gate before its historical otherwise branch can admit them.
+-- v1.6 adds the four fixed typed FP comparison ops. Reject those
+-- explicitly on every earlier gate the same way.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV16 = Right ()
   | gate == planGateV15 = mapM_ admitV15 ops
+  | gate == planGateV14 && any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
   | gate == planGateV14 = Right ()
   | any isFpOp ops = Left "FP op requires gate native-plan-v1.4"
+  | any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
   | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
   | gate == planGateV11 = mapM_ admitV11 ops
@@ -907,10 +945,16 @@ gateVocabulary gate ops
     isFpOp op = case fpOpName op of
       Just _ -> True
       Nothing -> False
+    isCmpOp op = case cmpOpName op of
+      Just _ -> True
+      Nothing -> False
     isTailOp op = case tailOpName op of
       Just _ -> True
       Nothing -> False
-    admitV15 _ = Right ()
+    admitV15 op
+      | isCmpOp op =
+          Left "comparison op requires gate native-plan-v1.6"
+      | otherwise = Right ()
     admitV1 op
       | isTailOp op =
           Left "tail op requires gate native-plan-v1.5"
@@ -1331,6 +1375,10 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step OFAdd s = fpAdd "fadd" StkFloat s
     step ODAdd s = fpAdd "dadd" StkDouble s
     step OI2L s = convertOp "i2l" StkInt StkLong s
+    step OFCmpG s = fpCmp "fcmpg" StkFloat s
+    step OFCmpL s = fpCmp "fcmpl" StkFloat s
+    step ODCmpG s = fpCmp "dcmpg" StkDouble s
+    step ODCmpL s = fpCmp "dcmpl" StkDouble s
     step OLCmp s =
       case fStack s of
         (StkLong : StkLong : rest) -> Right (s {fStack = StkInt : rest})
@@ -1385,6 +1433,11 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       case fStack s of
         (right : left : rest) | right == want && left == want ->
           Right (s {fStack = want : rest})
+        _ -> Left (name ++ " stack mismatch")
+    fpCmp name want s =
+      case fStack s of
+        (right : left : rest) | right == want && left == want ->
+          Right (s {fStack = StkInt : rest})
         _ -> Left (name ++ " stack mismatch")
     shiftOp s =
       case fStack s of
