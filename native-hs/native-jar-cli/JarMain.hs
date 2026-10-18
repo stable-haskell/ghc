@@ -82,7 +82,7 @@ import System.Directory (getCurrentDirectory)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import Text.Read (readMaybe)
 
 -- | Installed-program version line for @--version@: the ACTUAL
@@ -246,6 +246,11 @@ pruneTools resources =
 pruneAdapterSecs :: JarCliOpts -> Double
 pruneAdapterSecs opts = coTimeoutSecs opts + 30
 
+-- | Make each existing stage line visible to pipe readers immediately.
+-- Other stdout users keep their normal buffering and exact output bytes.
+announceProgress :: String -> IO ()
+announceProgress message = putStrLn message >> hFlush stdout
+
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
@@ -323,10 +328,10 @@ runJar opts = do
                 return (ExitFailure 2)
               Right tools -> do
                 outcome <-
-                  runSourceToJarPrunedAnnouncedTimed timing putStrLn tools (pruneAdapterSecs opts) req
+                  runSourceToJarPrunedAnnouncedTimed timing announceProgress tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAutoAnnouncedTimed timing putStrLn AutoTools req
+              outcome <- runSourceToJarAutoAnnouncedTimed timing announceProgress AutoTools req
               report (fmap fst outcome)
     report outcome =
       case outcome of
