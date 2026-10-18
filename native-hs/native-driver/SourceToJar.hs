@@ -659,7 +659,7 @@ finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJa
 -- late hash -- plus the actual document SHA), compile once with the
 -- same Java writer plus @--record-targets@ into owned staging,
 -- bounded decode (1MiB, 1024 rows) plus per-row lane classification
--- over the actual entry document, and 'decideAuto'. KeepOrdinary
+-- over the actual entry document, and 'Auto.decideAutoDoc'. KeepOrdinary
 -- (zero\/multiple\/budget\/geometry) finishes the ordinary product;
 -- RefuseAuto and every post-selection failure refuse loudly with no
 -- fallback. RecompileOne binds every recorded targetClasses key
