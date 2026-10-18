@@ -1403,3 +1403,59 @@ compiler and a copied executable JAR, exercising all three arms and signed
 boundaries against fresh pinned native GHC. Actual producer shape, unique
 auto eligibility, strict compilation and JVM qualification remain UNRUN/BET.
 Diagnose a different capture shape instead of silently widening this contract.
+
+## Additive native source family: unary primitive Word# case
+
+This BUILD slice extends the existing native compiler family scope. It does
+not alter prior criteria, library exports, compatibility claims or the v1 ABI.
+Root read the typed AST/model, V6.4/V7.2/V8.1 and existing Word literal/case
+lowering after Sized's source map and Upstream's fresh read-only adversarial
+review. The reviewed decision is unsigned literal equality over the existing
+LONG carrier; an unsigned ordering operation is not needed.
+
+Interface and ownership:
+
+- New family-only path: `native-hs/plan-word-primitive-case/**`.
+- Function: `projectWordPrimitiveCasePlan :: WantedWorker -> MethodSpec ->
+  String -> String -> AstDoc -> Either String Plan`.
+- Sized owns that module, focused checks, route checks and original fixture.
+- Upstream owns only new `tests/e2e/test_native_word_primitive_case_pipeline.py`.
+- Root owns private shared PlanRoute/Make wiring; Muse owns live integration.
+  No writer changes the model, ABI, registration, carrier, or existing oracles.
+
+Frozen accepted envelope:
+
+- One closed reentrant current/dont-care closure, no free variables, tick or
+  dead_end field; one original ordinal-bearing local [word] formal and
+  exactly [word] result. Inherit complete identity, bounded all-top selection
+  including strings and projection collisions, exact source/document binding,
+  owner law, canonical b<label> and X0/Y1 checks from the Int primitive slice.
+- Body is exactly a direct AstCase of AstApp SAME_FULL_FORMAL [] with a fresh
+  unused local [word] case binder and PrimAlt word. Exactly three binder-free
+  alternatives: DEFAULT first, then two distinct number/word literal tags.
+  Each arm returns one original number/word literal. Other reps stay outside.
+- Parse bounded canonical ASCII decimal 0..18446744073709551615 before
+  conversion; reject overflow, signs, leading zeroes, Unicode and other types.
+  Privately map BOTH tags and returns to u when u<2^63, otherwise u-2^64.
+  This bijection preserves equality across the entire unsigned range; never
+  truncate modulo 2^63, accept overflow modulo 2^64, or add an ordering bias.
+- Emit the existing v1 32-op Int-case layout with four forward labels, LONG
+  locals 2/4 (six physical slots), peak stack four and canonical w0 RETURN2.
+  Keep the first taken arm's jump past the second arm. No call, allocation,
+  safe point, tail target, new gate or IR extension is introduced.
+
+The old WordCaseTree requires binary comparison-Op scrutinees, PrimAlt int,
+two formals and arithmetic leaves, so this direct unary Word case is disjoint.
+Unexpected capture shapes must be diagnosed without silently widening scope.
+
+First runnable result: an original NOINLINE Word# worker dispatches tag zero
+to maxWord, tag maxWord to 2^63, and DEFAULT to one. Observe through W#/show
+with 24 full unsigned inputs spanning zero, high-bit boundaries and maxWord.
+Freeze that source before capture. Prove exact selected worker/plan/compiled
+method/recorded entry/runMainIO and two copied-JAR launches against fresh
+matching native GHC plus an independent unsigned piecewise oracle; retain
+empty runtime stderr, exit 0, process and extracted-asset cleanup checks.
+Focused controls include high-bit tags AND returns, overflow-before-mapping
+refusals, wrong-bank, branch-target and missing-join witnesses.
+Source capture, unique auto eligibility, native/JVM execution and qualification
+are BET/UNRUN until measured. This adds no registry primop name by itself.
