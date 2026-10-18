@@ -1060,3 +1060,60 @@ Root verified their delta is title/status/adoption headings only. Preserve
 that operator-owned working edit; this append changes neither ADR blob.
 PlanModel remains `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
 Existing goal status and criteria remain unchanged.
+
+## Unary Word byte-swap source family (existing v1.2; BUILD)
+
+Authorize NEW `native-hs/plan-word-byte-swap/**` after two fresh read-only
+source/physical assessments and Root's pinned-source check. This is separate
+source authorization, not a widening of old projectors or an IR/ABI change.
+Muse retains live integration. Prior goal criteria/status and oracles stand.
+
+Frozen API: `projectWordByteSwapPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. The original op fixes this table:
+
+| Original | Formal/closure/body rep | Width | Native result obligation |
+|---|---|---|---|
+| `byteSwap#` | `word` | 64 on jvm64 | All64 bits |
+| `byteSwap64#` | `word64` | 64 | All64 bits |
+| `byteSwap16#` | `word` | 16 | Only low16 bits |
+| `byteSwap32#` | `word` | 32 | Only low32 bits |
+
+Select one original fully qualified lifted top, closed reentrant
+current/dont-care closure, one ordinal local formal and its exact full-ID
+VAR operand, matching singleton reps. Reject captures/ticks/dead_end,
+aliases/literals/calls/cases/lets/foreign operations and other shapes/reps.
+Caller owes the SAME bounded fully validated original document, jvm64
+profile and exact source/document/target bindings.
+
+Use existing `emitAdmissionV12` and uniform `native-plan-v1.2`, X0/Y1,
+LONGinput2/result4, reserved0/1, w0/RETURN2. For N bits, n=N/8 bytes,
+i=0..n-1, s=8i, t=N-8-s and d=t-s: if d>0, emit
+`lload2,ldc_long(255<<s),land,ldc_int(d),lshl`; otherwise emit
+`lload2,ldc_int(-d),lushr,ldc_long(255<<t),land`. OR each subsequent
+term into the accumulator; lstore4 and the canonical7-op result suffix.
+Including label/bank prologue6: 25/37/61 ops, one label, six occupied slots,
+peak six JVM stack words. Counts8/24/40/56 satisfy existing literal-shift
+constraints; no macro/spill/call or new gate. Canonical lushr is pinned;
+post-mask arithmetic shift is equivalent here, not a discriminating numeric
+mutant. Wrong byte masks/counts/order or missing OR must discriminate.
+
+Pinned narrow declarations explicitly leave upper result bits undefined.
+Keep the existing JVM target choice of zero upper bits in source/physical
+checks. Do NOT require full-word native equality for16/32: pinned AArch64
+REV16 W32 can retain upper bytes. Freeze separate original narrow programs
+whose lifted observer masks only declared low16/32 bits; the raw NOINLINE
+worker still contains exactly its original primop. This is source semantics
+chosen BEFORE execution, not stdout normalization. Preserve raw stdout and
+all older tests. Full64 programs require exact unsigned bits.
+Freeze all four fixtures early; implement fully defined64 rows first,
+then narrow rows as a separate small slice. Retain the author through fixes.
+
+Require independent byte-list reversal, zero/max/sign/walking-byte/complement/
+asymmetric/high-input/narrow-boundary/involution checks and fresh native
+FIRST versus two copied standalone JAR launches. Actual original capture,
+unique automatic selection, full plan/worker/recordedentry/runMainIO
+attribution and qualification remain BET/UNRUN. No registry-name addition
+or broader compatibility claim follows from source work.
+Bindings: pinned vendor `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`
+lines1067–1076; Prim.hs827–834/3579; AArch64CodeGen2217–2234;
+current WordFamily381–389 and unchanged WordBitSlice narrow observers.
