@@ -79,9 +79,29 @@ public final class PlanCollectionBridge {
     } catch (PlanRefused refused) {
       throw failure(side, refused.getMessage());
     }
+    Jstg.Doc document;
+    try {
+      document = Reader.read(originalBytes);
+    } catch (ghcjvm.rts.Json.Refused refused) {
+      throw failure(side, "document does not parse (" + refused.getMessage() + ")");
+    }
     List<PlanBridge.Selected> members = new ArrayList<>();
     for (byte[] member : pair.planBytes()) {
-      members.add(PlanBridge.validateBytes(side, member, originalBytes));
+      PlanBridge.Selected selected = PlanBridge.validateBytes(side, member, originalBytes);
+      int projections = 0;
+      for (Jstg.Item item : document.bindings()) {
+        if (item instanceof Jstg.BindGroup group) {
+          for (Jstg.Bind binding : group.binds()) {
+            if (PlanBridge.matches(selected, binding.binder().id())) projections++;
+          }
+        } else if (item instanceof Jstg.StringItem string) {
+          if (PlanBridge.matches(selected, string.binder().id())) projections++;
+        }
+      }
+      if (projections != 1) {
+        throw failure(side, "ambiguous projection across all top-level binders");
+      }
+      members.add(selected);
     }
     return new Selected(pair, members);
   }
