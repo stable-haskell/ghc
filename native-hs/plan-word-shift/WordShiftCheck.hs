@@ -187,7 +187,7 @@ positiveChecks = concatMap checks lanes
     renamed doc = alter (operandPath1 ++ [Key "var"]) (const (local "b" "5"))
       (alter (operandPath0 ++ [Key "var"]) (const (local "a" "3"))
         (alter formalPath1 (put "id" (local "b" "5"))
-          (alter formalPath0 (put "id" (local "a" "3")) doc))
+          (alter formalPath0 (put "id" (local "a" "3")) doc)))
 
 negativeDocuments :: [(String, JVal -> Either String Plan, JVal)]
 negativeDocuments = concatMap documents lanes
