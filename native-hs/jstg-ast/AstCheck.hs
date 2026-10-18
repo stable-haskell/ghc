@@ -1,0 +1,264 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Decoder data/shape checks, NOT schema/scope/admission or codegen oracles.
+-- Optional --actual PATH reads an externally hash-bound retained document via
+-- BoundedInput; canonical admission protects the existing recursive parser.
+-- Compilation and execution are UNRUN until an admitted resource window.
+module Main where
+
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import CanonicalValidate (validateCanonical)
+import Data.Either (isLeft, isRight)
+import Jstg.Ast
+import Jstg.Json (JVal (..), parseJson)
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import Validate (Verdict (..))
+
+obj :: [(String, JVal)] -> JVal
+obj = JObj
+texts :: [String] -> JVal
+texts = JArr . map JStr
+set :: String -> JVal -> JVal -> JVal
+set key value (JObj fields) = JObj ((key, value) : filter ((/= key) . fst) fields)
+set _ _ value = value
+dropKey :: String -> JVal -> JVal
+dropKey key (JObj fields) = JObj (filter ((/= key) . fst) fields)
+dropKey _ value = value
+
+global, local, conId, tyconId :: JVal
+global = obj [("entity", JStr "binding"), ("unit", JStr "main"), ("module", JStr "Main"), ("ns", JStr "v"), ("name", JStr "worker")]
+local = obj [("entity", JStr "binding"), ("ns", JStr "v"), ("name", JStr "x"), ("ord", JNum "0")]
+conId = obj [("entity", JStr "constructor"), ("unit", JStr "main"), ("module", JStr "Main"), ("ns", JStr "d"), ("name", JStr "C")]
+tyconId = set "entity" (JStr "tycon") (set "ns" (JStr "t") (set "name" (JStr "T") conId))
+binder :: Bool -> JVal -> JVal
+binder top identity = (if top then set "exported" (JBool False) else id)
+  (obj [("id", identity), ("reps", texts ["int"])])
+literal, litExpr, varArg, app, closure, binding :: JVal
+literal = obj [("l", JStr "number"), ("type", JStr "int"), ("value", JStr "3")]
+litExpr = obj [("e", JStr "lit"), ("lit", literal)]
+varArg = obj [("var", local)]
+app = obj [("e", JStr "app"), ("fun", global), ("args", JArr [varArg, obj [("lit", literal)]])]
+closure = obj [("kind", JStr "closure"), ("args", JArr [binder False local]), ("body", litExpr)
+  , ("ccs", JStr "current"), ("free", JArr []), ("update", JStr "reentrant")]
+binding = obj [("binder", binder True global), ("rhs", closure)]
+
+document :: JVal -> JVal
+document body = obj
+  [ ("format", JStr "jstg"), ("version", JStr "2.2-draft")
+  , ("module", obj [("unit", JStr "main"), ("name", JStr "Main")])
+  , ("producer", obj [("frontend", JStr "check"), ("ghc", JStr "9.14")])
+  , ("opt", JStr "-O0"), ("opt_flags", JArr []), ("requires", JArr [])
+  , ("profile", obj [("jstg_abi", JStr "jstg-2.2-draft"), ("word_bits", JNum "64")
+      , ("machine_model", JStr "jvm64"), ("profile_id", JStr "stable-ghc-9.14"), ("source_profile", JStr "stable-ghc-9.14")])
+  , ("interface", obj [("hash", JStr (replicate 32 '0')), ("imports", JArr [])])
+  , ("bindings", JArr [obj [("kind", JStr "bind"), ("rec", JBool False)
+      , ("binds", JArr [set "rhs" (set "body" body closure) binding])]])
+  , ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr [])
+  ]
+
+readBody :: JVal -> Either String AstExpr
+readBody value = do
+  doc <- readAstDoc (document value)
+  case astItems doc of
+    [AstBindGroup False [AstBind _ AstClosure {closureBody = body}]] -> Right body
+    _ -> Left "synthetic closure shape changed"
+readClosure :: JVal -> Either String AstRhs
+readClosure rhs = do
+  doc <- readAstDoc (set "bindings" (JArr [obj [("kind", JStr "bind"), ("rec", JBool False)
+    , ("binds", JArr [set "rhs" rhs binding])]]) (document litExpr))
+  case astItems doc of
+    [AstBindGroup False [AstBind _ found]] -> Right found
+    _ -> Left "synthetic closure shape changed"
+
+expectedLocal, expectedGlobal :: AstIdent
+expectedLocal = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)
+expectedGlobal = AstIdent BindingEntity (Just "main") (Just "Main") "v" "worker" Nothing Nothing
+
+vectors :: [(String, Bool)]
+vectors = literalVectors ++ expressionVectors ++ refusalVectors ++ identityVectors ++ boundaryVectors
+  ++ [ ("closure-optional-presence", case (readClosure closure, readClosure (set "type_reps" (texts []) (set "dead_end" (JBool True) closure))) of
+          (Right AstClosure {closureTypeReps = Nothing, closureDeadEnd = Nothing},
+            Right AstClosure {closureTypeReps = Just [], closureDeadEnd = Just True}) -> True
+          _ -> False)
+     , ("closure-update-free-argument-order", case readClosure (set "free" (JArr [local]) (set "update" (JStr "single-entry") closure)) of
+          Right AstClosure {closureUpdate = "single-entry", closureFree = [identity], closureArgs = [arg]} ->
+            identity == expectedLocal && binderIdent arg == expectedLocal && binderExported arg == Nothing
+          _ -> False)
+     , ("closure-argument-order", case readClosure (set "args" (JArr [binder False local, binder False (set "name" (JStr "y") local)]) closure) of
+          Right AstClosure {closureArgs = args} -> map (identName . binderIdent) args == ["x", "y"]
+          _ -> False)
+     , ("constructor-rhs-ticks-presence", let rhs = obj [("kind", JStr "con"), ("ccs", JStr "caf"), ("con", conId), ("args", JArr [varArg])] in
+          case (readClosure rhs, readClosure (set "ticks" (texts ["source", "hpc"]) rhs)) of
+            (Right (AstConRhs "caf" _ [AstVar _] Nothing), Right (AstConRhs "caf" _ [AstVar _] (Just ["source", "hpc"]))) -> True
+            _ -> False)
+     , ("constructor-rhs-empty-ticks-refused", isLeft (readClosure (obj [("kind", JStr "con"), ("ccs", JStr "caf"), ("con", conId), ("args", JArr []), ("ticks", texts [])])))
+     , ("top-string-and-export-preserved", case readAstDoc (set "bindings" (JArr [obj [("kind", JStr "string")
+          , ("binder", set "exported" (JBool True) (binder True global)), ("bytes", JStr "000aff")]]) (document litExpr)) of
+          Right AstDoc {astItems = [AstString top "000aff"]} -> binderExported top == Just True && binderIdent top == expectedGlobal
+          _ -> False)
+     , ("opaque-metadata-retained-not-admitted", let raw = obj [("unmodeled", JArr [JNum "7"])] in
+          case readAstDoc (set "producer" raw (document litExpr)) of
+            Right doc -> lookup "producer" (astHeader doc) == Just raw
+            _ -> False)
+     , ("tables-preserve-order-and-optional-fields", tableControl)
+     ]
+
+literalVectors :: [(String, Bool)]
+literalVectors =
+  [("literal-" ++ name, readBody (obj [("e", JStr "lit"), ("lit", value)]) == Right (AstLit wanted))
+    | (name, value, wanted) <-
+      [ ("number", literal, NumberLiteral "int" "3")
+      , ("negative-int64", set "type" (JStr "int64") (set "value" (JStr "-9223372036854775808") literal), NumberLiteral "int64" "-9223372036854775808")
+      , ("word64", set "type" (JStr "word64") (set "value" (JStr "18446744073709551615") literal), NumberLiteral "word64" "18446744073709551615")
+      , ("bignat-text", set "type" (JStr "bignat") (set "value" (JStr (replicate 100 '9')) literal), NumberLiteral "bignat" (replicate 100 '9'))
+      , ("char", obj [("l", JStr "char"), ("value", JStr "128512")], CharLiteral "128512")
+      , ("bytes", obj [("l", JStr "string"), ("bytes", JStr "00ff")], StringLiteral "00ff")
+      , ("null-addr", obj [("l", JStr "null-addr")], NullAddrLiteral)
+      , ("signaling-float-bits", obj [("l", JStr "float"), ("bits", JStr "7f800001")], FloatBits "7f800001")
+      , ("negative-zero-double", obj [("l", JStr "double"), ("bits", JStr "8000000000000000")], DoubleBits "8000000000000000")
+      , ("rubbish-empty", obj [("l", JStr "rubbish"), ("reps", texts [])], RubbishLiteral [])
+      , ("label", obj [("l", JStr "label"), ("name", JStr "symbol"), ("what", JStr "function")], LabelLiteral "symbol" "function")
+      ]]
+
+expressionVectors :: [(String, Bool)]
+expressionVectors =
+  [ ("app-full-IDs-and-argument-order", readBody app == Right (AstApp expectedGlobal [AstVar expectedLocal, AstLitArg (NumberLiteral "int" "3")]))
+  , ("con-expression", isRight (readBody conExpr))
+  , ("primop-and-result-reps", readBody opExpr == Right (AstOp (PrimOp "+#") [AstVar expectedLocal] [AstRep "int"] Nothing))
+  , ("tagToEnum-result-identity", isRight (readBody (set "op" (obj [("k", JStr "primop"), ("name", JStr "tagToEnum#")]) (set "result_tycon" tyconId opExpr))))
+  , ("let-and-LNE-remain-distinct", case (readBody (letExpr "let"), readBody (letExpr "let-no-escape")) of
+      (Right (AstLet False [AstBind localBinder _] (AstApp _ _)), Right (AstLetNoEscape False [_] _)) -> binderIdent localBinder == expectedLocal
+      _ -> False)
+  , ("tick-nests-expression", readBody (obj [("e", JStr "tick"), ("tick", JStr "source"), ("body", app)]) ==
+      Right (AstTick "source" (AstApp expectedGlobal [AstVar expectedLocal, AstLitArg (NumberLiteral "int" "3")])))
+  , ("case-three-alternative-forms", case readBody caseExpr of
+      Right (AstCase _ _ PolyAlt [AstAlt DefaultAlt [] _, AstAlt (LitAlt _) [] _, AstAlt (DataAlt _) [_] _]) -> True
+      _ -> False)
+  , ("case-empty-2.2-retained", isRight (readBody (set "alts" (JArr []) caseExpr)))
+  ] ++ [("op-" ++ label, isRight (readBody (set "op" op opExpr))) | (label, op) <-
+    [("primcall", obj [("k", JStr "primcall"), ("label", JStr "f"), ("unit", JStr "u")])
+    , ("foreign-dynamic", obj [("k", JStr "foreign"), ("conv", JStr "ccall"), ("safety", JStr "safe"), ("target", JStr "dynamic")])
+    , ("foreign-static", obj [("k", JStr "foreign"), ("conv", JStr "capi"), ("safety", JStr "interruptible"), ("target", JStr "static"), ("label", JStr "f"), ("is_function", JBool False)])]]
+    ++ [("alt-type-" ++ label, isRight (readBody (set "alt_type" alt caseExpr))) | (label, alt) <-
+      [("multi", obj [("t", JStr "multi"), ("arity", JNum "2")]), ("alg", obj [("t", JStr "alg"), ("tycon", tyconId)])
+      , ("prim", obj [("t", JStr "prim"), ("rep", JStr "int")])]]
+
+conExpr, opExpr, caseExpr :: JVal
+conExpr = obj [("e", JStr "con"), ("con", conId), ("args", JArr [varArg]), ("arg_reps", JArr [])]
+opExpr = obj [("e", JStr "op"), ("op", obj [("k", JStr "primop"), ("name", JStr "+#")]), ("args", JArr [varArg]), ("result_reps", texts ["int"])]
+caseExpr = obj [("e", JStr "case"), ("scrut", app), ("binder", binder False local), ("alt_type", obj [("t", JStr "poly")])
+  , ("alts", JArr [alt (obj [("c", JStr "default")]) [], alt (obj [("c", JStr "lit"), ("lit", literal)]) []
+      , alt (obj [("c", JStr "data"), ("con", conId)]) [binder False local]])]
+  where alt con binders = obj [("con", con), ("binders", JArr binders), ("rhs", litExpr)]
+letExpr :: String -> JVal
+letExpr kind = obj [("e", JStr kind), ("rec", JBool False)
+  , ("binds", JArr [obj [("binder", binder False local), ("rhs", closure)]]), ("body", app)]
+
+refusalVectors :: [(String, Bool)]
+refusalVectors = [("refuse-" ++ name, isLeft (readAstDoc value)) | (name, value) <-
+  [("unknown-root-key", set "future" (JBool True) base), ("missing-bindings", dropKey "bindings" base)
+  , ("old-version-explicitly-unsupported", set "version" (JStr "2.1-draft") base)
+  , ("duplicate-root", case base of JObj fields -> JObj (("bindings", JArr []) : fields); _ -> base)
+  , ("raw-metadata-duplicate", set "producer" (JObj [("a", JBool True), ("a", JBool False)]) base)]]
+  ++ [("refuse-expression-" ++ name, isLeft (readBody value)) | (name, value) <-
+    [("unknown-tag", obj [("e", JStr "lambda")]), ("extra-key", set "future" (JBool True) app)
+    , ("missing-args", dropKey "args" app), ("nonempty-con-arg-reps", set "arg_reps" (JArr [texts []]) conExpr)
+    , ("tagToEnum-missing-tycon", set "op" (obj [("k", JStr "primop"), ("name", JStr "tagToEnum#")]) opExpr)
+    , ("spurious-result-tycon", set "result_tycon" tyconId opExpr)
+    , ("both-argument-kinds", set "args" (JArr [obj [("var", local), ("lit", literal)]]) app)
+    , ("void-not-wire-rep", set "result_reps" (texts ["void"]) opExpr)
+    , ("vector-leading-zero", set "result_reps" (texts ["vec:01:int8"]) opExpr)
+    , ("let-empty", set "binds" (JArr []) (letExpr "let"))
+    , ("bad-number", set "lit" (set "value" (JStr "-0") literal) litExpr)
+    , ("float-bits-uppercase", obj [("e", JStr "lit"), ("lit", obj [("l", JStr "float"), ("bits", JStr "7FC00000")])])
+    , ("literal-extra-field", set "lit" (set "extra" (JBool True) literal) litExpr)]]
+  ++ [("refuse-rhs-" ++ name, isLeft (readClosure value)) | (name, value) <-
+    [("unknown-kind", set "kind" (JStr "future") closure), ("missing-body", dropKey "body" closure)
+    , ("false-dead-end", set "dead_end" (JBool False) closure), ("bad-update", set "update" (JStr "unknown") closure)]]
+  where base = document litExpr
+
+identityVectors :: [(String, Bool)]
+identityVectors =
+  [ ("field-parent-and-internal-ord-preserved", case bodyIdentity field of
+      Right identity -> identNamespace identity == "f" && identParent identity == Just "B1" && identOrdinal identity == Just 7
+        && identUnit identity == Just "main" && identModule identity == Just "Main"
+      _ -> False)
+  , ("field-top-binder-preserved", case readAstDoc (set "bindings" (JArr [obj [("kind", JStr "bind"), ("rec", JBool False)
+      , ("binds", JArr [set "binder" (binder True field) binding])]]) (document litExpr)) of
+      Right AstDoc {astItems = [AstBindGroup False [AstBind top _]]} ->
+        identParent (binderIdent top) == Just "B1" && identOrdinal (binderIdent top) == Just 7 && binderExported top == Just False
+      _ -> False)
+  , ("parent-identity-is-not-short-name-equality", bodyIdentity field /= bodyIdentity (set "parent" (JStr "B2") field))
+  , ("ord-identity-is-not-short-name-equality", bodyIdentity field /= bodyIdentity (set "ord" (JNum "8") field))
+  , ("max-ordinal-preserved", case bodyIdentity (set "ord" (JNum "2147483647") local) of
+      Right identity -> identOrdinal identity == Just 2147483647; _ -> False)
+  ] ++ [("refuse-identity-" ++ name, isLeft (bodyIdentity value)) | (name, value) <-
+      [("missing-field-parent", dropKey "parent" field), ("parent-on-value", set "parent" (JStr "B1") local)
+      , ("missing-local-ord", dropKey "ord" local), ("negative-ord", set "ord" (JNum "-1") local)
+      , ("oversized-ord", set "ord" (JNum "2147483648") local), ("missing-module", dropKey "module" global)
+      , ("constructor-in-var-position", conId), ("unknown-ID-field", set "unique" (JNum "9") local)]]
+  where
+    field = set "ns" (JStr "f") (set "parent" (JStr "B1") (set "ord" (JNum "7") global))
+    bodyIdentity identity = do
+      body <- readBody (set "fun" identity app)
+      case body of AstApp found _ -> Right found; _ -> Left "expected app"
+
+tableControl :: Bool
+tableControl = case readAstDoc value of
+  Right AstDoc {astConstructors = [AstConstructor _ _ 1 0 (FieldReps []), AstConstructor _ _ 2 0 (UnboxedLayout "tuple")]
+    , astTycons = [AstTycon _ [(_, 2), (_, 1)]]
+    , astExternals = [AstExternal _ 1 "function" "record-selector" Nothing Nothing,
+        AstExternal _ 1 "function" "record-selector" (Just []) (Just True)]} -> True
+  _ -> False
+  where
+    entry = obj [("id", conId), ("tycon", tyconId), ("tag", JNum "1"), ("rep_arity", JNum "0"), ("field_reps", texts [])]
+    tycon = obj [("id", tyconId), ("constructors", JArr [obj [("id", conId), ("tag", JNum "2")], obj [("id", conId), ("tag", JNum "1")]])]
+    external = obj [("id", global), ("arity", JNum "1"), ("lf", JStr "function"), ("details", JStr "record-selector")]
+    value = set "constructors" (JArr [entry, set "tag" (JNum "2") (set "unboxed" (JStr "tuple") (dropKey "field_reps" entry))])
+      (set "tycons" (JArr [tycon]) (set "externals" (JArr [external, set "reps" (texts []) (set "dead_end" (JBool True) external)]) (document litExpr)))
+
+-- These deliberately opaque-header trees isolate resource defense from
+-- schema/admission. They are not valid-program or accepted-corpus fixtures.
+boundaryVectors :: [(String, Bool)]
+boundaryVectors =
+  [ ("depth256-decoder-boundary", isRight (readAstDoc (set "profile" (nest 255) base)))
+  , ("depth257-decoder-refusal", isLeft (readAstDoc (set "profile" (nest 256) base)))
+  , ("width2049-decoder-boundary", isRight (readAstDoc (set "requires" (JArr (replicate 2049 (JBool True))) base)))
+  , ("width2050-decoder-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 2050 (JBool True))) base)))
+  , ("node-bound-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 40 (JArr (replicate 2048 (JBool True))))) base)))
+  , ("text-bound-refusal", isLeft (readAstDoc (set "opt" (JStr (replicate 1048577 'a')) base)))
+  , ("unbounded-vec-count-is-preserved-text", readBody (set "result_reps" (texts ["vec:" ++ replicate 50 '9' ++ ":double"]) opExpr) ==
+      Right (AstOp (PrimOp "+#") [AstVar expectedLocal] [AstRep ("vec:" ++ replicate 50 '9' ++ ":double")] Nothing))
+  ]
+  where
+    base = document litExpr
+    nest :: Int -> JVal
+    nest n = foldr (\_ value -> JArr [value]) JNull [1 .. n]
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  outcomes <- mapM (\(name, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ name) >> return ok) vectors
+  args <- getArgs
+  actual <- case args of
+    [] -> putStrLn "Actual AST input not requested; synthetic decoder checks only" >> return True
+    ["--actual", path] -> actualCheck path
+    _ -> putStrLn "usage: ast-check [--actual HASH_BOUND_OWNED_JSTG]" >> return False
+  putStrLn (show (length (filter id outcomes)) ++ "/" ++ show (length outcomes) ++ " synthetic decoder checks")
+  if and outcomes && actual then return () else exitFailure
+
+actualCheck :: FilePath -> IO Bool
+actualCheck path = do
+  input <- readBoundedInput 1048576 path
+  case input of
+    Left why -> putStrLn ("FAIL actual bounded input: " ++ show why) >> return False
+    Right got -> case validateCanonical (decodedText got) of
+      Pass -> case parseJson (decodedText got) >>= readAstDoc of
+        Left why -> putStrLn ("FAIL actual AST: " ++ why) >> return False
+        Right doc -> do
+          let ok = astUnit doc == "main" && astModule doc == "Main" && not (null (astItems doc))
+          putStrLn ((if ok then "PASS " else "FAIL ") ++ "actual Main AST (data reading only), bytes=" ++ show (byteCount got))
+          return ok
+      verdict -> putStrLn ("FAIL actual canonical precondition: " ++ show verdict) >> return False
