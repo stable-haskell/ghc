@@ -26,6 +26,7 @@ module PlanLower
   , emitAdmissionV11
   , emitAdmissionV12
   , emitAdmissionV13
+  , emitAdmissionV14
   , resolveOperand
   ) where
 
@@ -204,6 +205,13 @@ emitAdmissionV13 :: WorkerIdent -> String -> String -> Either String Admission
 emitAdmissionV13 w docH srcH = do
   a <- emitAdmission w docH srcH
   Right (a {aGate = planGateV13})
+
+-- | ADR 0028's typed FP gate with the same exact keys, identity and hash
+-- checks as the original admission. This is an assertion, not a source proof.
+emitAdmissionV14 :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmissionV14 w docH srcH = do
+  a <- emitAdmission w docH srcH
+  Right (a {aGate = planGateV14})
 
 checkBank :: String -> Integer -> Either String ()
 checkBank ctx idx =

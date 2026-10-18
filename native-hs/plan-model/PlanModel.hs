@@ -29,6 +29,7 @@ module PlanModel
   , planGateV11
   , planGateV12
   , planGateV13
+  , planGateV14
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -79,7 +80,8 @@ data ReservedSlot = ReservedSlot
   , rRole :: String
   } deriving (Eq, Show)
 
--- | Physical JVM ops of plan v1 (exact grammar, no @invoke*@).
+-- | Physical JVM ops (exact grammar, no generic @invoke*@). The four FP
+-- bitcasts name only ADR 0028's fixed JDK methods, never caller-supplied calls.
 data Op
   = OALoad Int
   | OLLoad Int
@@ -102,6 +104,13 @@ data Op
   | OLShr
   | OLUShr
   | OL2I
+  | OIntBitsToFloat
+  | OFloatToRawIntBits
+  | OLongBitsToDouble
+  | ODoubleToRawLongBits
+  | OFAdd
+  | ODAdd
+  | OI2L
   | OIfeq String
   | OIflt String
   | OGoto String
@@ -174,6 +183,12 @@ planGateV12 = "native-plan-v1.2"
 -- plans, new readers accept all four dialects.
 planGateV13 :: String
 planGateV13 = "native-plan-v1.3"
+
+-- | ADR 0028: v1.3 plus seven fixed typed FP stack operations. Float and
+-- double values exist only on the operand stack; locals and the Fiber ABI
+-- stay unchanged. The two constrained conversion templates are checked below.
+planGateV14 :: String
+planGateV14 = "native-plan-v1.4"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -333,6 +348,13 @@ encodeOp OLShl = PObj [("op", PStr "lshl")]
 encodeOp OLShr = PObj [("op", PStr "lshr")]
 encodeOp OLUShr = PObj [("op", PStr "lushr")]
 encodeOp OL2I = PObj [("op", PStr "l2i")]
+encodeOp OIntBitsToFloat = PObj [("op", PStr "int_bits_to_float")]
+encodeOp OFloatToRawIntBits = PObj [("op", PStr "float_to_raw_int_bits")]
+encodeOp OLongBitsToDouble = PObj [("op", PStr "long_bits_to_double")]
+encodeOp ODoubleToRawLongBits = PObj [("op", PStr "double_to_raw_long_bits")]
+encodeOp OFAdd = PObj [("op", PStr "fadd")]
+encodeOp ODAdd = PObj [("op", PStr "dadd")]
+encodeOp OI2L = PObj [("op", PStr "i2l")]
 encodeOp (OIfeq t) = PObj [("op", PStr "ifeq"), ("target", PStr t)]
 encodeOp (OIflt t) = PObj [("op", PStr "iflt"), ("target", PStr t)]
 encodeOp (OGoto t) = PObj [("op", PStr "goto"), ("target", PStr t)]
@@ -524,6 +546,13 @@ decodeOpBody "lshl" kvs = noOperands kvs >> Right OLShl
 decodeOpBody "lshr" kvs = noOperands kvs >> Right OLShr
 decodeOpBody "lushr" kvs = noOperands kvs >> Right OLUShr
 decodeOpBody "l2i" kvs = noOperands kvs >> Right OL2I
+decodeOpBody "int_bits_to_float" kvs = noOperands kvs >> Right OIntBitsToFloat
+decodeOpBody "float_to_raw_int_bits" kvs = noOperands kvs >> Right OFloatToRawIntBits
+decodeOpBody "long_bits_to_double" kvs = noOperands kvs >> Right OLongBitsToDouble
+decodeOpBody "double_to_raw_long_bits" kvs = noOperands kvs >> Right ODoubleToRawLongBits
+decodeOpBody "fadd" kvs = noOperands kvs >> Right OFAdd
+decodeOpBody "dadd" kvs = noOperands kvs >> Right ODAdd
+decodeOpBody "i2l" kvs = noOperands kvs >> Right OI2L
 decodeOpBody "ifeq" kvs = OIfeq <$> targetField kvs
 decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
 decodeOpBody "goto" kvs = OGoto <$> targetField kvs
@@ -555,9 +584,9 @@ noOperands kvs = do
 
 -- | Per-gate raw opcode vocabulary (accepted ADR26 amendment plus
 -- the frozen v1.2 shift seam and the frozen v1.3 dynamic-count seam):
--- the three bitwise ops decode ONLY under the exact v1.1, v1.2, or
--- v1.3 gate, the three shift ops ONLY under the exact v1.2 or v1.3
--- gate, and @l2i@ ONLY under the exact v1.3 gate. Older or unknown
+-- the bitwise, shift and @l2i@ ops retain their older gates and also
+-- decode under v1.4. The seven FP ops decode ONLY under exact v1.4.
+-- Older or unknown
 -- gates carrying a newer op refuse in the historical unknown-op
 -- class; unknown gates with old ops still decode structurally (their
 -- refusal stays at validation, preserving existing fixtures). Typed
@@ -565,15 +594,28 @@ noOperands kvs = do
 -- manually-built plans that bypass decode.
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op =
-  case bitOpName op of
-    Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 -> Left ("unknown op: " ++ name)
+  case fpOpName op of
+    Just name | gate /= planGateV14 -> Left ("unknown op: " ++ name)
     _ ->
-      case shiftOpName op of
-        Just name | gate /= planGateV12 && gate /= planGateV13 -> Left ("unknown op: " ++ name)
+      case bitOpName op of
+        Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
         _ ->
-          case convOpName op of
-            Just name | gate /= planGateV13 -> Left ("unknown op: " ++ name)
-            _ -> Right ()
+          case shiftOpName op of
+            Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
+            _ ->
+              case convOpName op of
+                Just name | gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
+                _ -> Right ()
+
+fpOpName :: Op -> Maybe String
+fpOpName OIntBitsToFloat = Just "int_bits_to_float"
+fpOpName OFloatToRawIntBits = Just "float_to_raw_int_bits"
+fpOpName OLongBitsToDouble = Just "long_bits_to_double"
+fpOpName ODoubleToRawLongBits = Just "double_to_raw_long_bits"
+fpOpName OFAdd = Just "fadd"
+fpOpName ODAdd = Just "dadd"
+fpOpName OI2L = Just "i2l"
+fpOpName _ = Nothing
 
 bitOpName :: Op -> Maybe String
 bitOpName OLAnd = Just "land"
@@ -696,8 +738,8 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13
-    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14
+    then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
   if aWorker a /= pWorker p
@@ -716,14 +758,21 @@ checkTop p = do
 -- structural and retains any gate, so every validated-use path
 -- refuses here: an older gate carrying a newer op, and any unknown
 -- gate carrying any code, are both hard refusals.
+-- v1.4 adds the seven fixed typed FP ops. Reject those explicitly on
+-- every earlier gate before its historical otherwise branch can admit them.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV14 = Right ()
+  | any isFpOp ops = Left "FP op requires gate native-plan-v1.4"
   | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
   | gate == planGateV11 = mapM_ admitV11 ops
   | gate == planGate = mapM_ admitV1 ops
   | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
   where
+    isFpOp op = case fpOpName op of
+      Just _ -> True
+      Nothing -> False
     admitV1 op
       | op `elem` [OLAnd, OLOr, OLXor] =
           Left "bitwise op requires gate native-plan-v1.1, native-plan-v1.2, or native-plan-v1.3"
@@ -781,9 +830,10 @@ checkSlots decls = do
 slotInfo :: [(Int, (Int, SlotType))] -> Int -> Maybe (Int, SlotType)
 slotInfo table s = lookup s table
 
--- | Operand-stack value classes (one entry per pushed value; the
--- slot table enforces category pairing structurally).
-data Stk = StkLong | StkInt | StkRef
+-- | Operand-stack computational types, one entry per value. Float is
+-- category 1 and double category 2, distinct from int and long respectively.
+-- Neither has a local-slot type or carrier; no swap/spill operation exists.
+data Stk = StkLong | StkInt | StkRef | StkFloat | StkDouble
   deriving (Eq, Show)
 
 data FlowSt = FlowSt
@@ -822,8 +872,8 @@ fallsThrough _ = True
 -- templates, @lcmp@-then-branch pairing, empty stack at every
 -- label and branch, definite-initialization joins, typed loads,
 -- and occupied-slot accounting.
-checkFlow :: [(Int, (Int, SlotType))] -> [Op] -> Either String ()
-checkFlow table code = do
+checkFlow :: String -> [(Int, (Int, SlotType))] -> [Op] -> Either String ()
+checkFlow gate table code = do
   if null code
     then Left "empty code"
     else Right ()
@@ -842,7 +892,7 @@ checkFlow table code = do
   checkReturns code
   checkCmpNext code
   checkTemplates code
-  checkShifts code
+  checkShifts gate code
   walk labelAt table code (FlowSt [] [] [])
   checkReachable labelAt code
   where
@@ -897,11 +947,11 @@ checkCmpNext (_ : rest) = checkCmpNext rest
 
 -- | Every shift op is immediately preceded by its bounded count
 -- literal (@ldc_int@ 0..63 directly before lshl/lshr/lushr, with the
--- shifted LONG below it), or — under the frozen v1.3 seam only — by
--- the adjacent @lload@\/@l2i@ conversion pair. Gate membership itself
--- is enforced by the per-gate vocabulary (older gates cannot carry
--- @l2i@ at all), so this linear rule is gate-independent: any @l2i@
--- anywhere must sit exactly inside an @lload@\/@l2i@\/shift triple.
+-- shifted LONG below it), or — under v1.3 and retained by v1.4 — by
+-- the adjacent @lload@\/@l2i@ conversion pair. v1.4 also permits
+-- @lload,l2i,int_bits_to_float@ and restricts @i2l@ to the exact
+-- zero-extending float return template. Older gate diagnostics and
+-- the original shift-count rules remain unchanged.
 -- The linear predecessor check is sound because branches are
 -- label-only and every label requires an empty operand stack: no
 -- control path can arrive at a shift with stack values pushed
@@ -911,8 +961,8 @@ checkCmpNext (_ : rest) = checkCmpNext rest
 -- here. Slot initialization and LONG\/INT typing of the triple ride
 -- the typed dataflow, which independently refuses uninitialized
 -- loads and stack mismatches.
-checkShifts :: [Op] -> Either String ()
-checkShifts code = go (zip ([0 ..] :: [Int]) code)
+checkShifts :: String -> [Op] -> Either String ()
+checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
   where
     go [] = Right ()
     go ((idx, op) : rest) = do
@@ -921,6 +971,7 @@ checkShifts code = go (zip ([0 ..] :: [Int]) code)
         OLShr -> requireCount idx
         OLUShr -> requireCount idx
         OL2I -> requireTemplate idx
+        OI2L -> requireFloatReturn idx
         _ -> Right ()
       go rest
     requireCount idx =
@@ -935,7 +986,14 @@ checkShifts code = go (zip ([0 ..] :: [Int]) code)
       case (drop (idx - 1) code, drop (idx + 1) code) of
         (OLLoad _ : _, shift : _)
           | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
+        (OLLoad _ : _, OIntBitsToFloat : _) | gate == planGateV14 -> Right ()
+        _ | gate == planGateV14 -> Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
         _ -> Left "l2i outside the adjacent lload/l2i/shift template"
+    requireFloatReturn idx =
+      case drop (idx - 1) code of
+        (OFloatToRawIntBits : OI2L : OLdcLong 4294967295 : OLAnd : OLStore _ : _)
+          | gate == planGateV14 -> Right ()
+        _ -> Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template"
 
 -- | Every @getfield@ sits in a canonical bank template and every
 -- @laload@\/@lastore@ belongs to one; the single @ireturn@ is
@@ -1062,6 +1120,13 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       case fStack s of
         (StkLong : rest) -> Right (s {fStack = StkInt : rest})
         _ -> Left "l2i stack mismatch"
+    step OIntBitsToFloat s = convertOp "int_bits_to_float" StkInt StkFloat s
+    step OFloatToRawIntBits s = convertOp "float_to_raw_int_bits" StkFloat StkInt s
+    step OLongBitsToDouble s = convertOp "long_bits_to_double" StkLong StkDouble s
+    step ODoubleToRawLongBits s = convertOp "double_to_raw_long_bits" StkDouble StkLong s
+    step OFAdd s = fpAdd "fadd" StkFloat s
+    step ODAdd s = fpAdd "dadd" StkDouble s
+    step OI2L s = convertOp "i2l" StkInt StkLong s
     step OLCmp s =
       case fStack s of
         (StkLong : StkLong : rest) -> Right (s {fStack = StkInt : rest})
@@ -1100,6 +1165,15 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       case fStack s of
         (StkLong : StkLong : rest) -> Right (s {fStack = StkLong : rest})
         _ -> Left "arithmetic stack mismatch"
+    convertOp name from to s =
+      case fStack s of
+        (top : rest) | top == from -> Right (s {fStack = to : rest})
+        _ -> Left (name ++ " stack mismatch")
+    fpAdd name want s =
+      case fStack s of
+        (right : left : rest) | right == want && left == want ->
+          Right (s {fStack = want : rest})
+        _ -> Left (name ++ " stack mismatch")
     shiftOp s =
       case fStack s of
         (StkInt : StkLong : rest) -> Right (s {fStack = StkLong : rest})
@@ -1116,4 +1190,4 @@ validatePlan p = do
   checkTop p
   (table, _) <- checkSlots (pSlots p)
   let full = [(rSlot r, (rCat r, rType r)) | r <- pReserved p] ++ table
-  checkFlow full (pCode p)
+  checkFlow (aGate (pAdmission p)) full (pCode p)

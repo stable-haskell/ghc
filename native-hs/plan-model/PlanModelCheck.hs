@@ -16,8 +16,8 @@
 module Main where
 
 import Data.Either (isLeft, isRight)
-import Data.List (isPrefixOf)
-import Jstg.Json (parseJson)
+import Data.List (isInfixOf, isPrefixOf)
+import Jstg.Json (JVal (..), parseJson)
 import PlanLower
 import PlanModel
 import System.Exit (exitFailure)
@@ -76,6 +76,7 @@ main = do
          , checkCanonical
          , checkGateV11 plan golden
          , checkGateV12 plan golden
+         , checkGateV14 plan
          ])
   if fails /= 0
     then do
@@ -525,3 +526,172 @@ checkGateV12 plan golden = fmap sum (sequence legs)
         else do
           hPutStrLn stderr ("FAIL gate-v12 " ++ label)
           return 1
+
+-- | ADR 0028's typed stack seam. These are physical-plan controls, not a
+-- source-envelope or floating-point oracle. Existing fixtures and v1 checks
+-- above remain unchanged. Source projection and native/JVM edges are separate.
+checkGateV14 :: Plan -> IO Int
+checkGateV14 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+    make body = (withGate planGateV14 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    floatReturn = [OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6]
+    floatInputs = floatLoad 2 ++ floatLoad 4
+    doubleInputs = doubleLoad 2 ++ doubleLoad 4
+    floatBody = floatInputs ++ [OFAdd] ++ floatReturn
+    doubleBody = doubleInputs ++ [ODAdd, ODoubleToRawLongBits, OLStore 6]
+    floatPlan = make floatBody
+    doublePlan = make doubleBody
+    accepted p = isRight (validatePlan p)
+    refused body = isLeft (validatePlan (make body))
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    roundtrip p = raw p == Right p && pipeline (encodePlan p) == Right p
+    fpOps =
+      [ (OIntBitsToFloat, "int_bits_to_float")
+      , (OFloatToRawIntBits, "float_to_raw_int_bits")
+      , (OLongBitsToDouble, "long_bits_to_double")
+      , (ODoubleToRawLongBits, "double_to_raw_long_bits")
+      , (OFAdd, "fadd"), (ODAdd, "dadd"), (OI2L, "i2l")
+      ]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13]
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    -- Each opcode is checked directly at raw decode, independent of stack
+    -- validation. The invalid stack in this one-op carrier cannot mask a gate
+    -- or extra-key refusal behind an unrelated later flow error.
+    perOp (op, name) =
+      let carrier = make [op]
+          encoded = bare name `isInfixOf` encodePlan carrier
+          flowControl = if op == OI2L
+            then ("v14-out-of-context-i2l", validatePlan (make [op, OLStore 6]) ==
+              Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template")
+            else ("v14-underflow-" ++ name, refused [op, OLStore 6])
+      in [ ("v14-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v14-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v14-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         , flowControl
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "FP op requires gate native-plan-v1.4")
+             ] | gate <- oldGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    -- Avoid depending on a new parser or any altered golden for type refusal.
+    fpLocal kind =
+      let changeSlots ("slots", JArr (JObj first : rest)) =
+            ("slots", JArr (JObj (map changeType first) : rest))
+          changeSlots pair = pair
+          changeType ("type", _) = ("type", JStr kind)
+          changeType pair = pair
+      in case parseJson (encodePlan floatPlan) of
+        Right (JObj fields) -> decodePlan (JObj (map changeSlots fields))
+        Left why -> Left why
+        _ -> Left "encoded plan is not an object"
+    shiftOps = [(OLShl, "lshl"), (OLShr, "lshr"), (OLUShr, "lushr")]
+    perShift (op, name) =
+      let dyn = make [OLLoad 2, OLLoad 4, OL2I, op, OLStore 6]
+          literal n = make [OLLoad 2, OLdcInt n, op, OLStore 6]
+      in [ ("v14-dynamic-" ++ name, roundtrip dyn)
+         , ("v13-dynamic-" ++ name, roundtrip (withGate planGateV13 dyn))
+         , ("v14-literal0-" ++ name, roundtrip (literal 0))
+         , ("v14-literal63-" ++ name, roundtrip (literal 63))
+         , ("v14-literal64-refuses-" ++ name, isLeft (validatePlan (literal 64)))
+         , ("v14-literalneg-refuses-" ++ name, isLeft (validatePlan (literal (-1))))
+         , ("v14-ref-count-refuses-" ++ name, refused [OLLoad 2, OALoad 1, op, OLStore 6])
+         , ("v14-uninitialized-count-refuses-" ++ name,
+             isLeft (validatePlan (dyn {pCode = [OLabel "entry" [0, 1]] ++
+               [OLdcLong 0, OLLoad 4, OL2I, op, OLStore 6] ++ suffix})))
+         ]
+    originalVocabulary =
+      [(OLAnd, "land"), (OLOr, "lor"), (OLXor, "lxor")]
+      ++ shiftOps ++ [(OL2I, "l2i")]
+    unknownOld = withGate "native-plan-future" old
+    emptyJoin = prefix ++ floatLoad 2 ++ [OLabel "split" [0, 1, 2, 4]]
+      ++ floatLoad 4 ++ [OFAdd] ++ floatReturn ++ suffix
+    skipResult = prefix ++ [OLdcInt 0, OIfeq "join"] ++ floatBody
+      ++ [OLabel "join" [0, 1, 2, 4, 6]] ++ suffix
+    extraLabels :: Int -> [Op]
+    extraLabels n =
+      [OLabel ("extra" ++ show i) [0, 1, 2, 4, 6] | i <- [1 .. n]]
+    codeAtCap = prefix ++ floatBody ++ concat (replicate 17 [OLLoad 6, OLStore 6]) ++ suffix
+    badBodies =
+      [ ("I-to-F-ref", [OALoad 1, OIntBitsToFloat, OLStore 6])
+      , ("I-to-F-long", [OLLoad 2, OIntBitsToFloat, OLStore 6])
+      , ("J-to-D-int", [OLdcInt 0, OLongBitsToDouble, ODoubleToRawLongBits, OLStore 6])
+      , ("F-to-I-double", doubleLoad 2 ++ floatReturn)
+      , ("D-to-J-float", floatLoad 2 ++ [ODoubleToRawLongBits, OLStore 6])
+      , ("fadd-double-category2", doubleInputs ++ [OFAdd] ++ floatReturn)
+      , ("dadd-float-category1", floatInputs ++ [ODAdd, ODoubleToRawLongBits, OLStore 6])
+      , ("fadd-one-value", floatLoad 2 ++ [OFAdd] ++ floatReturn)
+      , ("dadd-one-value", doubleLoad 2 ++ [ODAdd, ODoubleToRawLongBits, OLStore 6])
+      , ("fadd-mixed-types", floatLoad 2 ++ doubleLoad 4 ++ [OFAdd] ++ floatReturn)
+      , ("dadd-mixed-types", doubleLoad 2 ++ floatLoad 4 ++ [ODAdd, ODoubleToRawLongBits, OLStore 6])
+      , ("float-not-long-local", floatLoad 2 ++ [OLStore 6])
+      , ("double-not-long-local", doubleLoad 2 ++ [OLStore 6])
+      , ("upper-TOP-not-loadable", floatLoad 3 ++ floatLoad 4 ++ [OFAdd] ++ floatReturn)
+      , ("l2i-not-general-conversion", [OLLoad 2, OL2I, OIStore 6])
+      , ("l2i-float-input-needs-lload", [OLdcLong 0, OL2I, OIntBitsToFloat] ++ floatReturn)
+      , ("l2i-label-split", [OLLoad 2, OL2I, OLabel "split" [0, 1, 2, 4], OIntBitsToFloat] ++ floatReturn)
+      , ("float-return-missing-mask", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLAnd, OLStore 6])
+      , ("float-return-missing-land", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLStore 6])
+      , ("float-return-wrong-op", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLOr, OLStore 6])
+      , ("float-return-ref-mask", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OALoad 1, OLAnd, OLStore 6])
+      , ("float-return-loaded-mask", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLLoad 4, OLAnd, OLStore 6])
+      , ("float-return-int-store", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OIStore 6])
+      , ("float-return-label-split", floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLabel "split" [0, 1, 2, 4], OLdcLong 4294967295, OLAnd, OLStore 6])
+      , ("i2l-general-int", [OLdcInt 0, OI2L, OLStore 6])
+      , ("i2l-without-float-bits", [OLdcInt 0, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6])
+      ]
+    badMasks = [0, -1, 4294967294, 4294967296]
+    emitter =
+      let w = pWorker old
+          doc = pDocHash old
+          src = pSrcHash old
+      in case (emitAdmission w doc src, emitAdmissionV14 w doc src) of
+        (Right original, Right fp) -> fp == (original {aGate = planGateV14})
+        _ -> False
+    vectors = concatMap perOp fpOps ++ concatMap perShift shiftOps
+      ++ [("unknown-preserves-raw-refusal-" ++ name,
+            raw (withGate "native-plan-future" (make [op])) == Left ("unknown op: " ++ name))
+          | (op, name) <- originalVocabulary]
+      ++ [("bad-template-" ++ name, refused body) | (name, body) <- badBodies]
+      ++ [("float-return-mask-refuses-" ++ show mask,
+            refused (floatInputs ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong mask, OLAnd, OLStore 6]))
+          | mask <- badMasks]
+      ++ [ ("float-30-physical-ops", length (pCode floatPlan) == 30 && roundtrip floatPlan)
+         , ("double-25-physical-ops", length (pCode doublePlan) == 25 && roundtrip doublePlan)
+         , ("v14-oldops-roundtrip", roundtrip (withGate planGateV14 old))
+         , ("unknown-oldops-structural-only", raw unknownOld == Right unknownOld && isLeft (validatePlan unknownOld))
+         , ("no-float-locals", isLeft (fpLocal "float"))
+         , ("no-double-locals", isLeft (fpLocal "double"))
+         , ("nonempty-FP-join-refused", isLeft (validatePlan (floatPlan {pCode = emptyJoin})))
+         , ("result-definite-init-intersection", isLeft (validatePlan (floatPlan {pCode = skipResult})))
+         , ("slot-cap16-accepted", accepted (floatPlan {pSlots = slots ++ [SlotDecl 14 2 TyLong]}))
+         , ("slot-cap-unchanged", isLeft (validatePlan (floatPlan {pSlots = slots ++ [SlotDecl 16 2 TyLong]})))
+         , ("instruction-cap64-accepted", length codeAtCap == 64 && accepted (floatPlan {pCode = codeAtCap}))
+         , ("instruction-cap65-refused", isLeft (validatePlan (floatPlan {pCode = prefix ++ floatBody ++ concat (replicate 17 [OLLoad 6, OLStore 6]) ++ extraLabels 1 ++ suffix})))
+         , ("label-cap16-accepted", accepted (floatPlan {pCode = prefix ++ floatBody ++ extraLabels 15 ++ suffix}))
+         , ("label-cap17-refused", isLeft (validatePlan (floatPlan {pCode = prefix ++ floatBody ++ extraLabels 16 ++ suffix})))
+         , ("float-canonicalizing-bitcast-unknown", rawMutation floatPlan "float_to_raw_int_bits" "float_to_int_bits")
+         , ("double-canonicalizing-bitcast-unknown", rawMutation doublePlan "double_to_raw_long_bits" "double_to_long_bits")
+         , ("admission-v14-bindings", emitter)
+         , ("admission-v14-bad-hash", isLeft (emitAdmissionV14 (pWorker old) "bad" (pSrcHash old)))
+         , ("admission-v14-empty-worker", isLeft (emitAdmissionV14 ((pWorker old) {wName = ""}) (pDocHash old) (pSrcHash old)))
+         , ("v13-l2i-diagnostic-retained", validatePlan (withGate planGateV13 (make [OLLoad 2, OL2I, OIStore 6])) == Left "l2i outside the adjacent lload/l2i/shift template")
+         ]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v14 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v14 " ++ label) >> return 1
